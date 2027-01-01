@@ -693,6 +693,80 @@ TEST(AArch64GuardCoverage, AllCallersAndAllEqualityExitsAreRequired) {
   EXPECT_FALSE(Lift(Extra).hasCompleteLiftCoverage());
 }
 
+TEST(AArch64GuardCoverage, ComparesAnEarlierFieldBeforeRecomputingIt) {
+  const std::vector<uint32_t> Code{
+      0x5318652a,             // ubfx w10, w9, #24, #2
+      0x34000041,             // cbz w1, test
+      0x2a0303e2,             // mov w2, w3
+      0x7100055f,             // test: cmp w10, #1
+      0x540001e8,             // b.hi default
+      0xd358652a,             // ubfx x10, x9, #24, #2
+      0x100001cb,             // adr x11, table
+      0x1000008c,             // adr x12, base
+      0x386a696b,             // ldrb w11, [x11, x10]
+      0x8b0b098c,             // add x12, x12, x11, lsl #2
+      0xd61f0180,             // br x12
+      0x52800140, 0xd65f03c0, // base: mov w0, #10; ret
+      0x52800160, 0xd65f03c0, // mov w0, #11; ret
+      0x52800180, 0xd65f03c0, // mov w0, #12; ret
+      0x528001a0, 0xd65f03c0, // mov w0, #13; ret
+      0xd65f03c0,             // default: ret
+      0x06040200,             // table: 0, 2, 4, 6
+  };
+  const auto Check = [&](const std::vector<uint32_t> &Words, size_t Cases) {
+    const auto F = liftGuard(Words);
+    EXPECT_TRUE(F.hasCompleteLiftCoverage());
+    ASSERT_EQ(F.JumpTables.size(), 1u);
+    const auto &Table = F.JumpTables.front();
+    ASSERT_EQ(Table.Targets.size(), Cases);
+    for (size_t I = 0; I < Cases; ++I)
+      EXPECT_EQ(Table.Targets[I], 0x102c + 8 * I);
+  };
+  Check(Code, 2);
+
+  const auto WithoutBound = [&](size_t At, uint32_t Word) {
+    SCOPED_TRACE(At);
+    SCOPED_TRACE(Word);
+    auto Other = Code;
+    Other[At] = Word;
+    Check(Other, 4);
+  };
+  WithoutBound(2, 0x2a0003e9); // mov w9, w0 changes the source on one path
+  WithoutBound(2, 0x2a0003ea); // mov w10, w0 changes the compared value
+  WithoutBound(5, 0xd357612a); // shift by 23
+  WithoutBound(5, 0xd358650a); // use x8 instead of x9
+  WithoutBound(1, 0x34000081); // bypass the guard
+  WithoutBound(1, 0x34000061); // bypass the compare
+
+  auto WideField = Code;
+  WideField[0] = 0x531f7d2a; // ubfx w10, w9, #31, #1
+  WideField[5] = 0xd35f812a; // ubfx x10, x9, #31, #2 includes bit 32
+  Check(WideField, 4);
+
+  auto Other = Code;
+  Other[0] = 0xd503201f; // nop
+  Other[1] = 0xd503201f; // nop
+  Other[2] = 0x53186528; // ubfx w8, w9, #24, #2
+  Other[3] = 0x7100051f; // cmp w8, #1
+  Check(Other, 2);
+
+  auto Mask = Other;
+  Mask[2] = 0x12000528; // and w8, w9, #3
+  Mask[5] = 0x9240052a; // and x10, x9, #3
+  Check(Mask, 2);
+  Mask[5] = 0x9240056a; // and x10, x11, #3
+  Check(Mask, 4);
+
+  Other[1] = Other[2];
+  Other[2] = Other[3];
+  Other[3] = 0x54000208; // b.hi default
+  Other[4] = 0x2a0903e8; // mov w8, w9
+  Other[5] = 0xd358650a; // ubfx x10, x8, #24, #2
+  Check(Other, 2);
+  Other[4] = 0x2a0103e8; // mov w8, w1
+  Check(Other, 4);
+}
+
 TEST(AArch64GuardCoverage, PrivateReloadSurvivesOnlyDisjointWriteArms) {
   // Spill a byte as X14 at SP+48. After BL the store uses either an
   // external pointer or SP+24. The dispatch compares W8 but indexes

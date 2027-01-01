@@ -94,6 +94,21 @@ separate one function's locals is unavailable. `--json` always contains
 the original text and its source mappings; do not pass `--stack-layout`.
 A manual `--stack-frame` policy already preserves the explicit storage.
 
+For one function, use `--stack-offset-names` to compare a C local with a
+displacement from the **entry** stack pointer. For example:
+
+```sh
+neverd decompile program.exe --func 0x140001000 --stack-offset-names
+```
+
+`local_C` names the slot 12 bytes below entry SP; `entry_10` names the
+slot 16 bytes above it. The suffix is hexadecimal. These names describe
+storage, not whether a value came from a caller. A local must have a
+matching source-variable offset and an unambiguous standalone declaration.
+Record members and conflicting names stay unchanged. This display option
+works with compact C or `--stack-layout`, including `--llvm`. Omit it for
+`--json`, `--exact`, `--callees`, `--no-opt` and manual frame policies.
+
 To inspect the stack **analysis** and save an editable JSON policy:
 
 ```sh

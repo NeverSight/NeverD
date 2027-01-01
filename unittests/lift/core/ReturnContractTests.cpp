@@ -5674,6 +5674,64 @@ LowFunc liftedCode(Arch Target, std::vector<uint8_t> Bytes) {
   return CFGBuilder().build(Image, Decode, CalleeEntry);
 }
 
+TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
+  // GCC -fzero-call-used-regs=all, SysV x64. A real return of zero
+  // clears EAX before the x87 stack, not among the discarded registers.
+  for (bool ZeroResult : {false, true}) {
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = Image.Entry = CalleeEntry;
+    Segment Code;
+    Code.VA = CalleeEntry;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    auto &B = Code.Data;
+    B = {0x89, 0x37}; // *rdi = esi
+    if (ZeroResult)
+      B.insert(B.end(), {0x31, 0xc0});
+    for (int I = 0; I < 8; ++I)
+      B.insert(B.end(), {0xd9, 0xee}); // fldz
+    for (int I = 0; I < 8; ++I)
+      B.insert(B.end(), {0xdd, 0xd8}); // fstp st(0)
+    if (!ZeroResult)
+      B.insert(B.end(), {0x31, 0xc0});
+    B.insert(B.end(), {0x31, 0xd2, 0x31, 0xc9, 0x31, 0xf6, 0x31, 0xff});
+    for (unsigned I = 0; I < 8; ++I)
+      B.insert(B.end(), {0x66, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    for (unsigned I = 0; I < 4; ++I)
+      B.insert(B.end(), {0x45, 0x31, static_cast<uint8_t>(0xc0 + I * 9)});
+    for (unsigned I = 0; I < 8; ++I)
+      B.insert(B.end(),
+               {0x66, 0x45, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    B.push_back(0xc3);
+    Code.Size = Code.FileSz = B.size();
+    auto Function = Symbol::makeFunc(CalleeEntry, B.size());
+    Function.Name = "set_value";
+    Image.Symbols.push_back(std::move(Function));
+    Image.Segments.push_back(std::move(Code));
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {CalleeEntry};
+    llvm::LLVMContext Context;
+    auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, !ZeroResult);
+    CEmitterOptions COptions;
+    COptions.TheArch = Image.Arch;
+    COptions.Format = Image.Format;
+    COptions.Image = &Image;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions));
+    EXPECT_EQ(Source.find("void set_value(") != std::string::npos, !ZeroResult);
+    EXPECT_EQ(Source.find("zero_call_used_regs(\"all\")") != std::string::npos,
+              !ZeroResult);
+    EXPECT_EQ(Source.find("fldz") != std::string::npos, ZeroResult);
+  }
+}
+
 TEST(ReturnComputations, AResultMadeForAReturnAloneShowsAValue) {
   struct Case {
     const char *Name;

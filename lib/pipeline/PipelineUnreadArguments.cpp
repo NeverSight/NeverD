@@ -20,9 +20,9 @@
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
-#include "neverd/ir/med/AArch64/AArch64LinuxFormat.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 

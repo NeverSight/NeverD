@@ -1,14 +1,18 @@
-"""Extract one self-contained, unsigned LP64 function per eligible Clang definition."""
+"""Extract one self-contained reference per eligible Clang definition."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 import subprocess
 
+if __package__:
+    from . import function_corpus_integer as integer
+else:
+    import function_corpus_integer as integer
+
 
 U64 = {"unsigned long", "unsigned long long"}
-SUFFIX = {"int": "", "unsigned int": "U", "long": "L", "unsigned long": "UL",
-          "long long": "LL", "unsigned long long": "ULL"}
+SUFFIX = integer.SUFFIX
 SIGNATURE = "unsigned long long f(unsigned long long a, unsigned long long b, unsigned long long c)"
 
 
@@ -93,7 +97,7 @@ def _statement(node, params):
     raise ValueError("unsupported-statement:" + kind)
 
 
-def _definition(node, body, source, aliases):
+def _definition(node, body, aliases):
     children = node["inner"]
     params = [p for p in children if p["kind"] == "ParmVarDecl"]
     signature = node["type"]["qualType"]
@@ -109,18 +113,20 @@ def _definition(node, body, source, aliases):
     text, returns = _statement(body, names)
     if not returns:
         raise ValueError("missing-return")
-    # Clang ranges refer to UTF-8 bytes, ending at the *start* of the last token.
-    start, end = node["range"]["begin"]["offset"], node["range"]["end"]
-    definition = source[start:end["offset"] + end["tokLen"]].decode()
-    return {"definition": definition, "reference": SIGNATURE + " { " + text + " }\n", "normalized": text}
+    return {"reference": SIGNATURE + " { " + text + " }\n", "normalized": text}
 
 
-def extract_definitions(compiler: str, root: Path, flags: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
+def extract_definitions(compiler: str, root: Path, flags: list[str], *,
+                        profile="u64x3") -> tuple[dict[str, dict], dict[str, str]]:
     """Read program.c with the fixture builder's trusted target and compile flags.
 
     Unreadable or ill-formed translation units fail as a whole. A well-formed
     but unsupported definition is excluded by name, not silently omitted.
     """
+    if profile not in ("u64x3", integer.PROFILE):
+        raise ValueError("unknown source profile")
+    extract = integer.definition if profile == integer.PROFILE else _definition
+
     def clang(*options, data=None):
         run = subprocess.run([compiler, *flags, *options], cwd=root, input=data, capture_output=True)
         if run.returncode:
@@ -146,7 +152,11 @@ def extract_definitions(compiler: str, root: Path, flags: list[str]) -> tuple[di
             if name in definitions or name in rejected:
                 raise ValueError("ambiguous function definition: " + name)
             try:
-                definitions[name] = _definition(node, body, source, aliases)
+                item = extract(node, body, aliases)
+                # Clang ranges are UTF-8 bytes through the start of the last token.
+                start, end = node["range"]["begin"]["offset"], node["range"]["end"]
+                item["definition"] = source[start:end["offset"] + end["tokLen"]].decode()
+                definitions[name] = item
             except ValueError as error:
                 rejected[name] = str(error)
     return definitions, rejected

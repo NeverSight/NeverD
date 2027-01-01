@@ -68,6 +68,96 @@ public:
     return true;
   }
 
+  // old = *slot; if (old) return use(old);
+  // fresh = make(); *slot = fresh; return use(fresh);
+  // The load and the published value can share one private name. Never
+  // substitute a second load of the slot for the value passed to use().
+  bool joinPublishedWord(std::vector<HighStmt> &Body,
+                         const std::vector<size_t> &Positions, size_t N,
+                         const std::vector<size_t> &Arm) {
+    if (!N || Arm.size() != 2 || Positions.size() - N != 5)
+      return false;
+    const auto &Read = Body[Positions[N - 1]];
+    auto &Guard = Body[Positions[N]];
+    auto &Make = Body[Positions[N + 1]];
+    auto &Store = Body[Positions[N + 2]];
+    auto &Miss = Body[Positions[N + 3]];
+    const auto &Hit = Guard.Body[Arm.front()];
+    auto Local = [&](const HighStmt &S, size_t Uses) {
+      if (S.Kind != StmtKind::Assign || S.IsPhiCopy || !S.Val || !S.Dst ||
+          S.Dst->Kind != ExprKind::Var ||
+          (S.Dst->Var.Kind != MedVar::Temp && S.Dst->Var.Kind != MedVar::Reg) ||
+          Targets.count(S.Addr))
+        return false;
+      auto It = AllNames.find(varKey(S.Dst->Var));
+      return It != AllNames.end() && It->second == Uses;
+    };
+    auto Same = [](const ExprPtr &A, const ExprPtr &B) {
+      return A && B && A->Kind == ExprKind::Var && B->Kind == ExprKind::Var &&
+             A->Var == B->Var && equalSourceTypes(A->Type, B->Type);
+    };
+    auto ReturnedCall = [&](const HighStmt &Call, const HighStmt &Ret) {
+      return Local(Call, 2) && Call.Val->Kind == ExprKind::Call &&
+             !Call.Val->IsIndirectCall && !Call.Val->DoesNotReturn &&
+             Same(Call.Dst, Ret.RetVal) && !Targets.count(Ret.Addr) &&
+             Ret.CxxContinuationReturnTargets.empty();
+    };
+    if (!ReturnedCall(Hit, Guard.Body[Arm.back()]) ||
+        !ReturnedCall(Miss, Body[Positions.back()]) ||
+        !equalSourceTypes(Hit.Dst->Type, Miss.Dst->Type) || !Local(Read, 3) ||
+        !Local(Make, 3) || Read.Dst->Var.Kind != MedVar::Temp ||
+        !equalSourceTypes(Read.Dst->Type, Make.Dst->Type) || !Read.Dst->Type ||
+        Read.Dst->Type->Kind != NdTypeKind::Int ||
+        !equalSourceTypes(Read.Val->Type, Read.Dst->Type) || !Make.Val->Type ||
+        Make.Val->Type->Kind != NdTypeKind::Int ||
+        Make.Val->Type->Size != Make.Dst->Type->Size)
+      return false;
+    const auto &Test = Guard.Cond;
+    if (Test->Kind != ExprKind::BinOp || Test->Op != NdOp::INT_NOTEQUAL ||
+        Test->Operands.size() != 2 || !Same(Test->Operands[0], Read.Dst) ||
+        Test->Operands[1]->Kind != ExprKind::Const ||
+        Test->Operands[1]->ConstVal || Read.Val->Kind != ExprKind::Load ||
+        Read.Val->Operands.size() != 1 || Read.Val->SourceObservedLoad ||
+        Read.Val->MemoryOrdering != NdMemoryOrdering::None ||
+        Read.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Make.Val->Kind != ExprKind::Call ||
+        !Make.Val->IntrinsicOutputs.empty() || Make.Val->DoesNotReturn ||
+        Store.Kind != StmtKind::Store || Store.ObservedStore ||
+        Store.MemoryOrdering != NdMemoryOrdering::None ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !Same(Store.StoreVal, Make.Dst) || !Store.StoreAddr ||
+        (Store.StoreAddr->Kind != ExprKind::Const &&
+         Store.StoreAddr->Kind != ExprKind::Var) ||
+        !expression(Read.Val->Operands[0], Store.StoreAddr))
+      return false;
+    // Counts are per statement: the producer itself could also read the
+    // old value of its destination (e.g. across loop iterations).
+    HighStmt Producer;
+    Producer.Val = Make.Val;
+    Counts Inputs;
+    countNames(Producer, Inputs);
+    if (Inputs.count(varKey(Make.Dst->Var)))
+      return false;
+    // Compare the complete call contract with only the newly published
+    // word substituted. Make a private copy; other expressions can share
+    // the original call node.
+    auto Shared = std::make_shared<HighExpr>(*Miss.Val);
+    bool Replaced = false;
+    for (auto &Arg : Shared->Operands)
+      if (Same(Arg, Make.Dst)) {
+        Arg = Read.Dst;
+        Replaced = true;
+      }
+    if (!Replaced || !expression(Hit.Val, Shared))
+      return false;
+    // The two destinations have the same source type. In particular
+    // any conversion of the producer's signedness still happens here.
+    Make.Dst = Read.Dst;
+    Store.StoreVal = Read.Dst;
+    Miss.Val = std::move(Shared);
+    return true;
+  }
+
 private:
   const Counts &AllNames;
   const std::set<va_t> &Targets;
@@ -258,6 +348,7 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
       const size_t Tail = Positions[Positions.size() - Arm.size()];
       // No existing label may acquire the inverted guard when its prefix moves.
       bool Entered = false;
+      bool StraightLine = true;
       for (size_t J = I + 1; J < Tail; ++J) {
         const auto Check = [&](const HighStmt &S) {
           if (!Budget) {
@@ -266,6 +357,10 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
           }
           --Budget;
           Entered |= Targets.count(S.Addr) != 0;
+          StraightLine &=
+              S.Kind == StmtKind::Assign || S.Kind == StmtKind::ExprStmt ||
+              S.Kind == StmtKind::Store || S.Kind == StmtKind::Call ||
+              S.Kind == StmtKind::Block || S.Kind == StmtKind::Nop;
         };
         Check(Body[J]);
         walkStmts(Body[J].Body, Check);
@@ -276,8 +371,20 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
         for (const auto &Clause : Body[J].EHClauseBodies)
           walkStmts(Clause, Check);
       }
-      if (Entered || !TerminalMatch(AllNames, Targets, Budget)
-                          .match(Guard.Body, Body, Tail))
+      if (Entered)
+        continue;
+      // When a guard skips straight-line work, two distinct bare exits
+      // share no computation. Preserve the early return and both sites.
+      // A branching region can still benefit from a shared outer exit.
+      const auto &Early = Guard.Body[Arm.back()];
+      const auto &Final = Body[Positions.back()];
+      if (StraightLine && Arm.size() == 1 && !Early.RetVal && !Final.RetVal &&
+          Early.Addr && Final.Addr && Early.Addr != Final.Addr)
+        continue;
+      if (!TerminalMatch(AllNames, Targets, Budget)
+               .match(Guard.Body, Body, Tail) &&
+          !TerminalMatch(AllNames, Targets, Budget)
+               .joinPublishedWord(Body, Positions, N, Arm))
         continue;
       Guard.Cond = invertHighCond(std::move(Guard.Cond));
       Guard.Body.assign(std::make_move_iterator(Body.begin() + I + 1),

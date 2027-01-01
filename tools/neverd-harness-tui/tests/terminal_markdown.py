@@ -11,7 +11,7 @@ from terminal_workspace import command, ESC
 def exercise(tui, cli, root, server):
     fence = chr(96) * 4
     block = "first = '二'\n" + chr(96) * 3 + "\nsecond = 23"
-    prefix = "## Notes 📝\n\n~~~~~py\n" + block + "\n~~~~~\n\n" + fence + "text\n"
+    prefix = "## Notes 📝 𐐀\n\n~~~~~py\n" + block + "\n~~~~~\n\n" + fence + "text\n"
     reply = prefix + block + "\n" + fence + "\n\n## Summary\n\nDone."
     # Only completed evidence citations in reading text may be shortened.
     source = "nd-evidence://7d0e5cb0-a2fa-4865-b037-dfb9a918f59b"
@@ -38,6 +38,18 @@ def exercise(tui, cli, root, server):
         assert "Accent [2] associé." in screen, screen
         menu = command(view, "map", "Conversation map", "Show my notes", "Summary", "[1]", "[2]")
         assert "[7]" not in menu and "[8]" not in menu and "[9]" not in menu, menu
+        # Deseret capitals and small letters each occupy two UTF-16 units.
+        # A second word can match the same heading or a citation's saved ID.
+        view.write("𐐨 nOtEs".encode())
+        view.expect("Notes 📝 𐐀", "Filter  𐐨 nOtEs", absent=("#1  Show my notes", "Summary"))
+        view.write(b"\x15A2FA citation")
+        view.expect("Filter  A2FA citation", "Citation", "[1]", absent=("Summary", "[2]"))
+        view.write(b"x")
+        view.expect("No matches.")
+        view.write(b"\x7f")
+        view.expect("Citation", "[1]", absent=("No matches.",))
+        view.write(b"\x15")
+        view.expect("#1  Show my notes", "Summary", "[1]", "[2]")
         view.write(b"summary\r")
         view.expect("Summary", "Esc Latest", "Explain this exact block")
         # A second visit should highlight the section we just opened, not

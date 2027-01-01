@@ -63,13 +63,6 @@ pageTableInstallSignature(const BinaryImage &Image, const LowFunc &Body,
 bool returnsViaW0(const BinaryImage &Image, const LowFunc &Body,
                   unsigned ValueBytes);
 
-/// A role identifies a candidate, not the arguments retained by this build.
-inline bool variableVCPUCall(AArch64LinuxRoutineABI ABI) {
-  using Role = AArch64LinuxRoutineABI;
-  return ABI == Role::KVMVGICPut || ABI == Role::KVMVGICv4Put ||
-         ABI == Role::KVMVCPUBlock;
-}
-
 /// The wakeup list and the source boolean can both disappear under LTO.
 bool specializedWakeIRQ(const BinaryImage &Image, const LowFunc &Body);
 

@@ -13,11 +13,13 @@
 #define NEVERD_LOADER_AARCH64LINUXKERNEL_H
 
 #include "neverd/Common.h"
+#include "neverd/types/BTFTypeImport.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <array>
 #include <map>
 #include <memory>
 #include <optional>
@@ -61,6 +63,9 @@ struct AArch64LinuxAlternative {
   bool ReplacementNops = false;
   /// Neither arm contains a control transfer, including internal branches.
   bool StraightLine = false;
+  /// The original first instruction falls through and the replacement
+  /// has no control transfer. It rejoins immediately after the patch.
+  bool LinearReplacement = false;
 
   va_t continuation() const { return Site + Size; }
   bool containsReplacement(va_t Address) const {
@@ -204,6 +209,16 @@ enum class AArch64LinuxRoutineABI {
   WarnSlowpathNull,
   AtomicFetch,
   AtomicFetch64,
+  SyscallWrapper,
+  StringWrite,
+  BoundedStringWrite,
+  MemorySet16,
+  MemorySet32,
+  MemorySet64,
+  // Candidates only. The source declaration needs the full physical bank.
+  SVEContext,
+  SVEGuestWithFFR,
+  WarnPrintk,
   FileIoctl,
   CheckClassChanging,
   KillFAsync,
@@ -460,6 +475,72 @@ constexpr bool aarch64LinuxGuardedCallback(AArch64LinuxRoutineABI ABI) {
          ABI == AArch64LinuxRoutineABI::CheckClassChanging;
 }
 
+// The ABI role identifies a possible declaration. A unique definition
+// in this image must settle it, even when only its caller was selected.
+constexpr bool aarch64LinuxNeedsBTF(AArch64LinuxRoutineABI ABI) {
+  return aarch64LinuxInetLookup(ABI) || aarch64LinuxMMIOTrace(ABI) ||
+         ABI == AArch64LinuxRoutineABI::KVMGuestSMCCC ||
+         ABI == AArch64LinuxRoutineABI::KVMIOMMUInitHyp ||
+         ABI == AArch64LinuxRoutineABI::KVMStage2Map ||
+         ABI == AArch64LinuxRoutineABI::KVMStage2Unmap ||
+         ABI == AArch64LinuxRoutineABI::KVMStage2Split ||
+         ABI == AArch64LinuxRoutineABI::KVMHostDonateGuestSGList;
+}
+
+constexpr bool aarch64LinuxVariableInputs(AArch64LinuxRoutineABI ABI) {
+  using Kind = AArch64LinuxRoutineABI;
+  return ABI == Kind::RCUEnterCommon || ABI == Kind::KernelNEON ||
+         ABI == Kind::OptionalTracePointer || ABI == Kind::OptionalCPU ||
+         ABI == Kind::ArmPMUFreeIRQ || ABI == Kind::KVMTraceHostHCall ||
+         ABI == Kind::KVMPSCIRelay || ABI == Kind::KVMModuleLoad;
+}
+
+/// A role identifies a candidate, not the arguments retained by this build.
+constexpr bool aarch64LinuxVariableVCPUCall(AArch64LinuxRoutineABI ABI) {
+  using Role = AArch64LinuxRoutineABI;
+  return ABI == Role::KVMVGICPut || ABI == Role::KVMVGICv4Put ||
+         ABI == Role::KVMVCPUBlock;
+}
+
+/// This image must settle the retained arguments before using a declaration.
+/// Fast source cannot assume the unspecialized parameter list.
+constexpr bool aarch64LinuxNeedsBody(AArch64LinuxRoutineABI ABI) {
+  using Kind = AArch64LinuxRoutineABI;
+  return aarch64LinuxVariableInputs(ABI) || ABI == Kind::PageTableInstall ||
+         ABI == Kind::ContextTrackingTransition || ABI == Kind::LockRelease ||
+         ABI == Kind::KeyLink || ABI == Kind::UFSHPBDestroyLU ||
+         ABI == Kind::WakeIRQInsert || aarch64LinuxNeedsBTF(ABI) ||
+         aarch64LinuxVariableVCPUCall(ABI) ||
+         ABI == Kind::KVMHypInitProtection || ABI == Kind::KVMModuleUnmap ||
+         ABI == Kind::KVMVGICv3SetLR || ABI == Kind::SVEProbeVQs ||
+         ABI == Kind::NodePageAllocation;
+}
+
+/// Number of named parameters through the format pointer, or zero if
+/// this routine has no such contract.
+constexpr unsigned aarch64LinuxFormatPrefix(AArch64LinuxRoutineABI ABI) {
+  switch (ABI) {
+  case AArch64LinuxRoutineABI::WarnPrintk:
+  case AArch64LinuxRoutineABI::Printk:
+  case AArch64LinuxRoutineABI::Panic:
+    return 1;
+  case AArch64LinuxRoutineABI::BinderDebug:
+  case AArch64LinuxRoutineABI::DeviceLog:
+    return 2;
+  case AArch64LinuxRoutineABI::WarnSlowpathFormat:
+    return 3;
+  case AArch64LinuxRoutineABI::WarnSlowpathFormatTaint:
+    return 4;
+  default:
+    return 0;
+  }
+}
+
+constexpr bool aarch64LinuxSVEContext(AArch64LinuxRoutineABI ABI) {
+  return ABI == AArch64LinuxRoutineABI::SVEContext ||
+         ABI == AArch64LinuxRoutineABI::SVEGuestWithFFR;
+}
+
 constexpr bool aarch64LinuxMemoryRoutine(AArch64LinuxRoutineABI ABI) {
   return ABI == AArch64LinuxRoutineABI::ClearPage ||
          ABI == AArch64LinuxRoutineABI::CopyPage ||
@@ -636,6 +717,22 @@ struct AArch64LinuxKernelMetadata {
   }
   std::optional<va_t> vectorEnd(const BinaryImage &Image, va_t Entry) const;
 
+  /// Complete scalar declarations from BTF, a checked Clang CFI group or
+  /// a versioned module export. In entry order, independent of image storage.
+  std::vector<std::pair<va_t, types::BTFScalarDefinition>> ScalarDefinitions;
+  /// Local Clang CFI entries paired with the address carrying the
+  /// declaration. Sorted by local entry. The two addresses remain distinct.
+  std::vector<std::pair<va_t, va_t>> ScalarForwarders;
+  /// Number of scalar arguments on a unique static void FUNC with a
+  /// closed body. Entry order. Only a cross-check for an unobserved
+  /// return, never a declaration or evidence for argument recovery.
+  std::vector<std::pair<va_t, uint8_t>> LocalVoidCandidates;
+  /// Source parameters proved unused by disabled lockdep or a checked
+  /// callback body. Keep their positions in the source declaration.
+  llvm::DenseMap<va_t, uint8_t> UnusedArgumentRegisters;
+  /// Widths of x0..x7 at a verified tracepoint callback instruction.
+  /// Zero leaves a register unconstrained. This is site-specific evidence.
+  llvm::DenseMap<va_t, std::array<uint8_t, 8>> TraceArguments;
   /// Additional caller-saved X registers proved to survive a kernel helper.
   std::vector<std::pair<va_t, uint32_t>> PreservedGPRs;
   /// Separate code fragments which branch back into their owner's frame.
@@ -687,16 +784,26 @@ struct AArch64LinuxKernelMetadata {
   /// an actual call target without promoting internal labels to functions.
   std::vector<std::pair<va_t, uint64_t>> EmbeddedData;
   std::vector<va_t> EmbeddedTextStarts;
+  /// Sorted starts independently corroborated by a function definition,
+  /// an entry instruction or a validated CFI slot. They do not claim the
+  /// gap to the next symbol as executable instructions.
+  std::vector<va_t> EmbeddedFunctionStarts;
+  /// Interior prologue markers in closed local switch bodies. Suppress
+  /// only guesses based on these words, never a label or a call target.
+  std::vector<va_t> EmbeddedSwitchMarkers;
   /// One bit per text start: only a single local text symbol, no aliases.
   /// Local linkage alone does not rule out an indirect reference.
   std::vector<bool> LocalTextStarts;
-  /// Compressed spellings of the admitted starts. Text labels are not
-  /// function symbols and do not authorize automatic names.
+  /// Compressed spellings of the admitted starts. A text label alone
+  /// does not establish a function or authorize an automatic name.
   std::shared_ptr<const linux_arm64::KernelTextNames> EmbeddedTextNames;
   /// A literal body cannot extend into a replacement or beyond a proved
   /// range. Only a new entry also needs to fit before the next label.
   bool supportsTextLabel(va_t Address, llvm::StringRef Name,
                          uint64_t Length = 0, bool Discovered = false) const;
+  /// Check an exact termination contract, including global linkage where
+  /// required for an embedded text name.
+  bool isNoReturnTextLabel(va_t Address, llvm::StringRef Name) const;
   std::optional<va_t> LinkedTextBase;
   /// Kernel linker reservations and section boundaries establish addresses
   /// without establishing the presence of file-backed bytes.
@@ -733,12 +840,19 @@ struct AArch64LinuxKernelMetadata {
   /// guest-specific processing. The second element is a byte count.
   std::pair<va_t, uint64_t> BootRelocations{};
   std::optional<std::pair<va_t, uint64_t>> embeddedDataAt(va_t Address) const;
+  /// A direct logging call's complete read-only format at this argument
+  /// position. Empty when the string or its storage is unproved.
+  llvm::StringRef formatString(const BinaryImage &Image, va_t Target,
+                               unsigned Argument, va_t Addr) const;
   bool hasEmbeddedTextStart(va_t Address) const;
+  bool hasEmbeddedFunctionStart(va_t Address) const;
   bool isFatalBugAt(va_t Address, const BinaryImage &Image) const;
   bool isWarningAt(va_t Address, const BinaryImage &Image) const;
 };
 
 inline constexpr uint16_t kAArch64LinuxBugBreakCode = 0x800;
+inline constexpr uint32_t kAArch64LinuxBugWord =
+    0xd4200000 | (uint32_t(kAArch64LinuxBugBreakCode) << 5);
 
 /// The boot header's effective image size, or zero for an absent size or
 /// an unrecognized header.

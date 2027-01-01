@@ -1371,6 +1371,58 @@
       "ru": "Суффикс ,pn предсказывает, что переход не выполняется.",
       "ar": "اللاحقة ,pn تتنبأ بأن التفرع لن يُؤخذ."
     },
+    "spu.channel.sync": {
+      "en": "The c suffix waits until earlier channel operations have taken effect before the next instruction.",
+      "zh-CN": "后缀 c 等到先前的通道操作生效后，才执行下一条指令。",
+      "zh-TW": "後綴 c 等到先前的通道操作生效後，才執行下一條指令。",
+      "ja": "接尾辞 c は、先行するチャネル操作が効いてから次の命令へ進みます。",
+      "ko": "접미사 c는 앞선 채널 연산이 반영된 뒤에야 다음 명령으로 넘어갑니다.",
+      "fr": "Le suffixe c attend que les opérations de canal précédentes aient pris effet avant l'instruction suivante.",
+      "de": "Das Suffix c wartet, bis frühere Kanaloperationen wirksam sind, bevor der nächste Befehl läuft.",
+      "es": "El sufijo c espera a que las operaciones de canal anteriores hayan surtido efecto antes de la instrucción siguiente.",
+      "it": "Il suffisso c attende che le operazioni di canale precedenti abbiano effetto prima dell'istruzione successiva.",
+      "ru": "Суффикс c ждёт, пока предыдущие канальные операции вступят в силу, и только потом выполняет следующую команду.",
+      "ar": "اللاحقة c تنتظر حتى تسري عمليات القناة السابقة قبل التعليمة التالية."
+    },
+    "spu.interrupt.disable": {
+      "en": "The d suffix disables interrupts after the branch.",
+      "zh-CN": "后缀 d 在分支之后禁止中断。",
+      "zh-TW": "後綴 d 在分支之後禁止中斷。",
+      "ja": "接尾辞 d は、分岐のあと割り込みを禁止します。",
+      "ko": "접미사 d는 분기 뒤에 인터럽트를 막습니다.",
+      "fr": "Le suffixe d désactive les interruptions après le branchement.",
+      "de": "Das Suffix d sperrt Unterbrechungen nach dem Sprung.",
+      "es": "El sufijo d desactiva las interrupciones después del salto.",
+      "it": "Il suffisso d disabilita le interruzioni dopo il salto.",
+      "ru": "Суффикс d запрещает прерывания после перехода.",
+      "ar": "اللاحقة d تعطّل المقاطعات بعد التفرع."
+    },
+    "spu.interrupt.enable": {
+      "en": "The e suffix enables interrupts after the branch.",
+      "zh-CN": "后缀 e 在分支之后允许中断。",
+      "zh-TW": "後綴 e 在分支之後允許中斷。",
+      "ja": "接尾辞 e は、分岐のあと割り込みを許可します。",
+      "ko": "접미사 e는 분기 뒤에 인터럽트를 허용합니다.",
+      "fr": "Le suffixe e active les interruptions après le branchement.",
+      "de": "Das Suffix e erlaubt Unterbrechungen nach dem Sprung.",
+      "es": "El sufijo e activa las interrupciones después del salto.",
+      "it": "Il suffisso e abilita le interruzioni dopo il salto.",
+      "ru": "Суффикс e разрешает прерывания после перехода.",
+      "ar": "اللاحقة e تفعّل المقاطعات بعد التفرع."
+    },
+    "spu.prefetch": {
+      "en": "The p suffix of hbrp is a prefetch hint and names no branch target.",
+      "zh-CN": "hbrp 的后缀 p 是预取提示，不给出分支目标。",
+      "zh-TW": "hbrp 的後綴 p 是預取提示，不給出分支目標。",
+      "ja": "hbrp の接尾辞 p はプリフェッチのヒントで、分岐先を示しません。",
+      "ko": "hbrp의 접미사 p는 프리페치 힌트이며 분기 대상을 가리키지 않습니다.",
+      "fr": "Le suffixe p de hbrp est une indication de préchargement et ne nomme aucune cible de branchement.",
+      "de": "Das Suffix p von hbrp ist ein Prefetch-Hinweis und nennt kein Sprungziel.",
+      "es": "El sufijo p de hbrp es una indicación de precarga y no nombra un destino de salto.",
+      "it": "Il suffisso p di hbrp è un suggerimento di prefetch e non indica una destinazione di salto.",
+      "ru": "Суффикс p у hbrp — подсказка предвыборки и не задаёт цель перехода.",
+      "ar": "اللاحقة p في hbrp تلميح للجلب المسبق ولا تسمّي هدف تفرع."
+    },
     "x86.vex": {
       "en": "AVX form (VEX/EVEX prefix) of the SSE instruction: same operation, usually with a separate destination operand and wider registers.",
       "zh-CN": "该 SSE 指令的 AVX 形式（VEX/EVEX 前缀）：运算相同，通常带独立的目的操作数并支持更宽的寄存器。",

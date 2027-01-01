@@ -273,6 +273,12 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 负长度先于路径或描述符检查返回 `EINVAL`。只读描述符返回 `EINVAL`，已关闭的描述符返回 `EBADF`，目录路径返回 `EISDIR`。缺少 `write_limit` 或新长度超过额度时，程序以 `unsupported_service` 停止，内容和元数据保持原样。启用 `track_write_metadata` 后，扩展形成的空洞不占块，缩短会释放完全移除的 4 KiB 页。修改时间和状态变更时间使用来宾实时时钟。
 
+[文件复制](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1240-L1636)只在两个已打开的来宾普通文件之间进行。目标文件需要 `write_limit`，超出额度会在写入前停止。成功写入按现有规则更新稀疏页和元数据。
+
+- `sendfile(out, in, offset, count)` 总是使用目标游标。`offset` 为空时使用源游标，也可以传入有符号 64 位源偏移地址。以 `O_APPEND` 打开的目标返回 `EINVAL`。同一文件内的重叠传输暂不支持。
+- `copy_file_range(in, in_offset, out, out_offset, count, 0)` 允许两端独立选择偏移地址或共享游标。标志非零或同一文件内的复制区间重叠返回 `EINVAL`。追加模式的目标返回 `EBADF`。两端元数据记录了不同设备号时返回 `EXDEV`。
+- 短复制按实际字节数推进选中的偏移。数据已经写入后，回写偏移仍可能返回 `EFAULT`。`copy_file_range` 会继续尝试更新另一端。`sendfile` 成功读取显式偏移后，即使遇到文件结尾或调用出错也会回写。
+
 启用 `track_write_metadata` 的普通文件，以及工作负载中新建的文件，支持通过原始 `lseek` 或 Bionic 的 `lseek`、`lseek64` 查询 `SEEK_DATA` 和 `SEEK_HOLE`。查询从指定字节开始，使用与块计数相同的 4 KiB 分配页。写入全零的页仍算数据，扩展时未分配的整页是空洞。连续数据一直延伸到文件末尾时，`SEEK_HOLE` 返回文件长度。
 
 起始偏移为负、达到或越过文件末尾，或 `SEEK_DATA` 找不到后续数据时，调用返回 `ENXIO`，已共享的游标保持原样。没有分配记录的文件仍会以 `unsupported_service` 停止。规则参考 Linux 的 [shmem 定位](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)和[页缓存查找](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898)。

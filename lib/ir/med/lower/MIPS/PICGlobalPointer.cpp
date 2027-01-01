@@ -87,7 +87,7 @@ std::optional<LowFunc> projectMIPSPICGlobalPointer(
                                     &Projected) ==
       mips::PICStatus::UnmappedGOTPage)
     throw LowToMedConversionError(
-        "MIPS static GOT page load requires a relocatable page and offset");
+        "MIPS local GOT page load requires a relocatable page and offset");
   return Projected;
 }
 

@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/ir/low/FuncDetectorDetail.h"
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
@@ -17,6 +18,7 @@
 #include "llvm/BinaryFormat/MachO.h"
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -357,19 +359,16 @@ uint32_t bl(va_t From, va_t To) {
 }
 
 /// The entries detection finds in AArch64 code a raw image loads at zero.
-std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0,
-                          std::vector<va_t> KernelText = {}) {
+std::set<va_t>
+rawImageEntries(const std::vector<uint32_t> &Words, va_t Entry,
+                std::shared_ptr<const AArch64LinuxKernelMetadata> Kernel,
+                uint64_t FirstSize = 0, std::set<va_t> Data = {}) {
   BinaryImage Img;
   Img.Arch = Arch::AArch64;
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::Raw;
   Img.Base = 0;
   Img.Entry = Entry;
-  if (!KernelText.empty()) {
-    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
-    Kernel->EmbeddedTextStarts = std::move(KernelText);
-    Img.AArch64LinuxKernel = std::move(Kernel);
-  }
   Segment Text;
   Text.VA = 0;
   Text.Size = 4 * Words.size();
@@ -378,12 +377,25 @@ std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0,
   for (size_t I = 0; I < Words.size(); ++I)
     writeLE<uint32_t>(Text.Data.data() + 4 * I, Words[I]);
   Img.Segments.push_back(std::move(Text));
+  Img.AArch64LinuxKernel = std::move(Kernel);
+  Img.DataInCode = std::move(Data);
+  if (FirstSize)
+    Img.addSymbol("dispatch", 0, FirstSize, true);
   Decoder Dec;
   EXPECT_TRUE(Dec.init(Arch::AArch64));
   std::set<va_t> Entries;
   for (const auto &Function : FuncDetector().detect(Img, Dec))
     Entries.insert(Function.first);
   return Entries;
+}
+
+std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0,
+                          std::vector<va_t> KernelText = {}) {
+  if (KernelText.empty())
+    return rawImageEntries(Words, Entry, nullptr);
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->EmbeddedTextStarts = std::move(KernelText);
+  return rawImageEntries(Words, Entry, std::move(Kernel));
 }
 
 TEST(AArch64FunctionDiscovery, KernelEntryOwnsItsPrefixBeforePaciasp) {
@@ -495,6 +507,134 @@ TEST(AArch64FunctionDiscovery, KernelInteriorFrameNeedsIndependentEvidence) {
   Words.push_back(bl(20, 8));
   Words.push_back(kRet);
   EXPECT_TRUE(rawEntries(Words, 0, {0, 12}).contains(8));
+}
+
+TEST(AArch64FunctionDiscovery, KernelConstantsCannotSupplyCallsOrLandingPads) {
+  // Both halves of the mapping contain real entry evidence. Only the
+  // constants between 8 and 24 resemble a second caller and a third pad.
+  const std::vector<uint32_t> Words{bl(0, 40), kRet, kPaciasp,  bl(12, 32),
+                                    kAutiasp,  kRet, kPaciasp,  kRet,
+                                    kMovX0One, kRet, kAddX0One, kRet};
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->EmbeddedTextStarts = {0, 24};
+  const auto Baseline = rawImageEntries(Words, 0, Kernel);
+  EXPECT_TRUE(Baseline.contains(8));
+  EXPECT_TRUE(Baseline.contains(32));
+  Kernel->ReadOnlyData = {8, 24};
+  const auto Found = rawImageEntries(Words, 0, Kernel);
+  EXPECT_FALSE(Found.contains(8));
+  EXPECT_FALSE(Found.contains(32));
+  EXPECT_TRUE(Found.contains(0));
+  EXPECT_TRUE(Found.contains(24));
+  EXPECT_TRUE(Found.contains(40));
+  // A contradictory text start prevents suppressing this part of a
+  // mixed mapping. Invalid interval ends supply no proof either.
+  for (va_t Contradiction : {8u, 12u}) {
+    Kernel->EmbeddedTextStarts = {0, Contradiction, 24};
+    EXPECT_TRUE(rawImageEntries(Words, 0, Kernel).contains(32));
+  }
+  Kernel->EmbeddedTextStarts = {0, 24};
+  for (const auto Range : {std::pair<va_t, va_t>{8, 23}, {24, 8}, {0, 24}}) {
+    Kernel->ReadOnlyData = Range;
+    EXPECT_EQ(Baseline, rawImageEntries(Words, 0, Kernel));
+  }
+}
+
+TEST(AArch64FunctionDiscovery, KernelTypeWordIsNotACallSite) {
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  for (size_t Words : {8u, 64u, 67u, 130u}) {
+    SCOPED_TRACE(Words);
+    std::vector<uint32_t> Code(Words, kNop);
+    Code[0] = kRet;
+    Code[1] = kMovX0One;
+    Code[2] = kRet;
+    const auto Site = (Words - 2) * 4;
+    Code[Words - 2] = bl(Site, 4);
+    Code.back() = kRet;
+    EXPECT_TRUE(rawImageEntries(Code, 0, Kernel).contains(4));
+    EXPECT_FALSE(rawImageEntries(Code, 0, Kernel, 0, {Site}).contains(4));
+    Code[3] = bl(12, 4);
+    EXPECT_TRUE(rawImageEntries(Code, 0, Kernel, 0, {Site}).contains(4));
+  }
+}
+
+TEST(AArch64FunctionDiscovery, KernelTestOfLoadedArgumentOwnsTheFrameSave) {
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto Detect = [&](uint32_t Read, uint32_t Test,
+                          uint32_t Second = kNop) {
+    return rawImageEntries({bl(0, 12), Second, kRet, Read, Test, kPaciasp,
+                            kMovX0One, kAutiasp, kRet},
+                           0, Kernel);
+  };
+  constexpr uint32_t Load = 0x39400008; // ldrb w8, [x0]
+  constexpr uint32_t Skip = 0x34000088; // cbz w8, 0x20
+  const auto Entries = Detect(Load, Skip);
+  EXPECT_TRUE(Entries.contains(12));
+  EXPECT_FALSE(Entries.contains(20));
+  EXPECT_FALSE(Detect(Load, 0x35000088).contains(20)); // cbnz
+  EXPECT_TRUE(Detect(Load, Skip, bl(4, 20)).contains(20));
+  EXPECT_TRUE(Detect(Load, Skip + 1).contains(20));   // tests w9
+  EXPECT_TRUE(Detect(0x39400108, Skip).contains(20)); // reads x8
+  EXPECT_TRUE(Detect(0x39400408, Skip).contains(20)); // offset 1
+  EXPECT_TRUE(Detect(kNop, Skip).contains(20));
+  EXPECT_TRUE(Detect(Load, 0xB4000088).contains(20)); // tests x8
+  EXPECT_TRUE(Detect(Load, 0x34001008).contains(20)); // beyond mapping
+}
+
+TEST(AArch64FunctionDiscovery, DirectCallToInteriorSwitchPrologue) {
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->EmbeddedTextStarts = {0, 16};
+  Kernel->EmbeddedSwitchMarkers = {4};
+  const auto Detect = [&](uint32_t Word) {
+    return rawImageEntries({kRet, kPaciasp, kAutiasp, kRet, Word, kRet}, 0,
+                           Kernel, 16);
+  };
+  EXPECT_FALSE(Detect(kNop).contains(4));
+  EXPECT_FALSE(Detect(0x17FFFFFD).contains(4)); // B, not BL
+  EXPECT_TRUE(Detect(bl(16, 4)).contains(4));
+  Kernel->EmbeddedSwitchMarkers.clear();
+  EXPECT_FALSE(Detect(bl(16, 4)).contains(4));
+}
+
+TEST(AArch64FunctionDiscovery, KernelCallToEarlyTestOwnsFrameSave) {
+  // No label for the body at 0xc. An early test can bypass the frame
+  // entirely. The end of the preceding function belongs to neither path.
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto Detect = [&](uint32_t Head, uint32_t Save, uint32_t Second,
+                          bool HasCall = true) {
+    const uint32_t Restore = Save == kPaciasp     ? kAutiasp
+                             : Save == kFramePush ? kFramePop
+                                                  : kNop;
+    return rawImageEntries({HasCall ? bl(0, 12) : kNop, Second, kRet, Head,
+                            Save, kMovX0One, Restore, kRet},
+                           0, Kernel);
+  };
+  constexpr uint32_t Early = 0xB4000080; // cbz x0, 0x1c
+  for (const uint32_t Head : {Early, 0x37F80082U}) {
+    for (const auto Save : {kFramePush, kPaciasp}) {
+      const auto Entries = Detect(Head, Save, kNop);
+      EXPECT_TRUE(Entries.contains(12));
+      EXPECT_FALSE(Entries.contains(16));
+      // A direct call to the save itself supplies independent evidence.
+      EXPECT_TRUE(Detect(Head, Save, bl(4, 16)).contains(16));
+      EXPECT_TRUE(Detect(Head, Save, kNop, false).contains(16));
+    }
+  }
+  // Keep an independent label at the save, even without a second call.
+  Kernel->EmbeddedTextStarts = {16};
+  EXPECT_TRUE(Detect(Early, kPaciasp, kNop).contains(16));
+  // A label at the test can own the complete prefix. Its direct call
+  // alone would be discarded because the preceding word falls through.
+  Kernel->EmbeddedTextStarts = {12};
+  const auto Named = rawImageEntries(
+      {bl(0, 12), kRet, kMovX0One, Early, kPaciasp, kMovX0One, kAutiasp, kRet},
+      0, Kernel);
+  EXPECT_TRUE(Named.contains(12));
+  EXPECT_FALSE(Named.contains(16));
+  Kernel->EmbeddedTextStarts.clear();
+  EXPECT_TRUE(Detect(kRet, kFramePush, kNop).contains(16));
+  EXPECT_TRUE(Detect(Early, 0xD503245F, kNop).contains(16)); // BTI c
+  EXPECT_TRUE(Detect(0xB4001000, kPaciasp, kNop).contains(16));
 }
 
 TEST(AArch64FunctionDiscovery, SplitRangesMustEachContainTheWholeCall) {
@@ -1592,6 +1732,61 @@ TEST(AArch64FunctionDiscovery,
   EXPECT_FALSE(
       std::any_of(Functions.begin(), Functions.end(),
                   [](const auto &F) { return F.first == Base + FrameOffset; }));
+}
+
+TEST(AArch64FunctionDiscovery, KernelScanPreservesCrossGroupTargetsAndPolling) {
+  using namespace func_detect_detail;
+  constexpr va_t Base = 0x1000;
+  constexpr size_t Words = 2056;
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::Raw;
+  Img.Entry = Img.Base = Base;
+  auto &Text = Img.Segments.emplace_back();
+  Text.VA = Base;
+  Text.Size = Words * 4 + 2;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  const auto Put = [&](size_t I, uint32_t Word) {
+    writeLE<uint32_t>(Text.Data.data() + 4 * I, Word);
+  };
+  for (size_t I = 0; I < Words; ++I)
+    Put(I, 0xd503201f);  // nop
+  Put(0, 0xd503233f);    // before the rounded start
+  Put(1, 0xd503245f);    // bti c
+  Put(63, 0xb5000040);   // cbnz x0, word 65
+  Put(64, 0x94000003);   // bl word 67
+  Put(65, 0xd503233f);   // paciasp
+  Put(2048, 0x54000080); // b.eq word 2052
+  Put(2049, 0xd503237f); // pacibsp in the tail
+  Put(2053, 0x94000001); // bl word 2054
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  size_t Checks = 0;
+  size_t Stop = 0;
+  const std::function<bool()> Probe = [&] { return ++Checks == Stop; };
+  const auto Scan = [&](AArch64EntryScan &Found) {
+    Cancellation Control{Probe};
+    scanSegmentCallsAArch64(Img, &Text, Base + 1, Base + Text.Size, Found,
+                            &Control);
+  };
+  AArch64EntryScan Found;
+  Scan(Found);
+  EXPECT_EQ(Checks, Words - 1);
+  EXPECT_EQ(Found.EntryCandidates,
+            (std::vector<va_t>{Base + 4, Base + 65 * 4, Base + 2049 * 4}));
+  EXPECT_EQ(Found.DirectTargets.size(), 2u);
+  EXPECT_TRUE(Found.DirectTargets.contains(Base + 67 * 4));
+  EXPECT_TRUE(Found.DirectTargets.contains(Base + 2054 * 4));
+  for (size_t Word : {65, 2052})
+    EXPECT_EQ(Found.lastConditionalTarget(Base + Word * 4), Base + Word * 4);
+  for (size_t Limit : {1, 64, 65, 2048, 2049}) {
+    Stop = Limit;
+    Checks = 0;
+    AArch64EntryScan Partial;
+    EXPECT_THROW(Scan(Partial), DiscoveryCancelled);
+    EXPECT_EQ(Checks, Stop);
+  }
 }
 
 TEST(AArch64FunctionDiscovery, MarkersAndBlockEndsAreOnlyBoundaryCandidates) {

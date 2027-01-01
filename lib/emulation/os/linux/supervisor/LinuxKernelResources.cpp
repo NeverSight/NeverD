@@ -280,6 +280,10 @@ void KernelDrivers::Record::reportResource(j::Object &O) const {
       O["references"] = "0x" + llvm::utohexstr(D->References);
       O["detached"] = D->Detached;
     }
+  } else if (auto *A = std::get_if<IRQAction>(&Resource)) {
+    O["irq_action"] = Symbol;
+    O["errno"] = Error;
+    A->report(O);
   } else if (auto *I = std::get_if<IRQController>(&Resource)) {
     auto Hex = [](uint64_t V) { return "0x" + llvm::utohexstr(V); };
     O[Kind] = Symbol;
@@ -460,6 +464,8 @@ KernelDrivers::handleResource(KernelServices &Services, ExecutionBackend &CPU,
   if (traceHelper(Name))
     return handleTrace(Services, CPU, ABI, Name, Args);
 
+  if (irqActionHelper(Name))
+    return handleIRQAction(Services, CPU, ABI, Name, Args);
   if (irqDomainHelper(Name))
     return handleIRQ(Services, CPU, ABI, Name, Args);
   if (Name == "rhashtable_init" || Name == "rhashtable_destroy")
@@ -483,9 +489,7 @@ KernelDrivers::handleResource(KernelServices &Services, ExecutionBackend &CPU,
       Name == "alloc_chrdev_region" || Name == "register_chrdev_region" ||
       Name == "unregister_chrdev_region")
     return handleCharacter(Services, CPU, ABI, Name, Args);
-  if (Name == "__tty_alloc_driver" || Name == "tty_register_driver" ||
-      Name == "tty_unregister_driver" || Name == "tty_driver_kref_put" ||
-      Name == "tty_termios_encode_baud_rate")
+  if (ttyHelper(Name))
     return handleTTY(Services, CPU, ABI, Name, Args);
   const auto Major = static_cast<uint32_t>(Args[0]);
   if (Name == "__cpuhp_setup_state" || Name == "__cpuhp_remove_state")

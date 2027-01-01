@@ -1,11 +1,12 @@
 # Offline function corpus
 
 The first task is to reproduce the behavior of a **known-entry** C function,
-not to discover its address or guess its types. The profile is little-endian
-x86-64 SysV or AArch64 AAPCS64 ELF, three unsigned 64-bit arguments and one
-unsigned 64-bit result. It covers self-contained integer expressions and
-returning conditionals, not general C, pointers, external calls, or arbitrary
-ELFs. Multiple builds and different renderings are correlated observations.
+not to discover its address or guess its types. Both profiles are little-endian
+x86-64 SysV or AArch64 AAPCS64 ELF. The default takes three unsigned 64-bit
+arguments and returns one unsigned 64-bit value. The opt-in native profile
+keeps the reviewed integer signature. Neither covers general C, pointers,
+external dependencies or arbitrary ELFs. Different builds of a function and
+different renderings of one build are correlated observations.
 
 ## Run a complete local example
 
@@ -14,7 +15,8 @@ build is needed, use the [Release build workflow](../CONTRIBUTING.md#choose-a-bu
 These are offline Python scripts, not new `neverd` subcommands. They use
 Python 3.11+, Clang, ld.lld, llvm-strip, pyelftools and Unicorn (tested with
 0.33 and 2.1.4 respectively). Use a Python interpreter compatible with the
-native library. The scripts don't install tools or download data.
+native library. The pipeline doesn't install tools. Only the separate,
+optional public source fetcher below uses the network.
 
 From the repository root, supply `NEVERD_TEST_LIBNEVERD` and put your LLVM
 tools on PATH. On macOS the library is typically
@@ -52,6 +54,56 @@ templates (14 train, 3 valid, 3 test). These are not 100 independent
 algorithms. The generator and examples are public, so a test split here
 exercises partitioning, not unseen real-world generalization.
 
+## Reviewed open-source definitions
+
+[The catalog](../scripts/fixtures/open_integer_sources.json) records upstream
+revisions, file and notice digests and inclusive source line ranges. Use a
+local cache laid out as `<owner>/<repo>/<path>` or, with network access,
+populate it explicitly. The optional command below uses curl to read only
+pinned text files from GitHub. It checks SHA-256 before writing, rechecks
+existing files and never runs upstream build scripts.
+
+```sh
+python3 -B scripts/fixtures/fetch_open_function_sources.py --cache "$run/cache"
+python3 -B scripts/fixtures/make_open_function_samples.py \
+  --cache "$run/cache" --output-dir "$run/review"
+```
+
+This default is **regression only**. Standalone units preserve each selected
+body, changing linkage, inlining and the surrounding header environment.
+[The generator](../scripts/fixtures/make_open_function_samples.py) supplies
+reviewed LP64 typedefs, configuration choices and arithmetic macros. For
+example, platform intrinsics may select portable C branches and assertions
+are disabled. These are not production images, full-project builds or claims
+about an upstream package's other configurations.
+
+Before enabling training, review source rights and notices, the selected
+input domains and [the Python expectations](../scripts/fixtures/open_integer_cases.py).
+Inspect split collisions on a regression-only P0 pass, not the quality of a
+decompiler's answers. A [partition](../scripts/fixtures/open_integer_partition.json)
+pins the catalog SHA-256, gives every project one split and lists any whole
+source exclusions with reasons. Never split a source's builds between sets.
+A change to sources, tools or the build matrix can introduce new collisions;
+P0 checks the actual artifacts again. Use fresh output directories:
+
+```sh
+python3 -B scripts/fixtures/make_open_function_samples.py \
+  --cache "$run/cache" --partition scripts/fixtures/open_integer_partition.json \
+  --allow-training --with-fixtures --output-dir "$run/combined"
+python3 -B scripts/prepare_function_corpus.py --spec "$run/combined/spec.json" \
+  --level O0 --level O1 --level O2 --level Os --output-dir "$run/expanded"
+```
+
+Use `$run/expanded/inputs` in P1 and `$run/expanded` in P2. The optional
+`--with-fixtures` includes the original extended split and regressions in the
+**same** leakage audit. Report upstream symbols, semantic families,
+template configurations, builds and unique machine bodies separately. The
+family assignments are a grouping policy, not a proof of distinct algorithms.
+Keep `combined/upstream/`, the full sources, specification and attribution
+with the dataset, separately from model-visible fields. A partition is not
+a license grant. As with the templates, published source material does not
+establish an unseen test distribution.
+
 ## P0: inputs, truth and partitioning
 
 [prepare_function_corpus.py](../scripts/prepare_function_corpus.py) takes a
@@ -68,18 +120,28 @@ translation unit with:
 - `source` and `vectors` artifacts, each with a spec-relative `path` and
   SHA-256 in `sha256`. Include required typedefs and macros in the C unit.
   A vectors file maps each source symbol to nonempty, disjoint `primary`
-  and `replay` arrays. Each row has `args` (three uint64 values) and
-  `expected` (one uint64). Derive expectations independently of fixture
-  execution. Missing evidence is not a zero result.
+  and `replay` arrays. Each row has `args` and `expected` integers matching
+  the signature. Derive expectations independently of fixture execution.
+  Missing evidence is not a zero result.
+- optional `profile` (`u64x3`, the default, or `integer-lp64`), and optional
+  `families`, an exhaustive symbol-to-family map for a multi-purpose unit.
+  The typed profile accepts one to three integer arguments and an integer
+  result, including signed and narrow widths. The Clang AST supplies the
+  signature privately. There is no ABI adapter or guessed prototype.
 
 The default matrix is `--arch x86_64 --arch aarch64 --level O1 --level Os`.
 Each build supplies both truth and its stripped copy. The producer checks
 [DWARF 4 body identity and runtime layout](binary-diff-benchmarks.md),
 rejecting aliases, clones, fragmented, missing and overlapping bodies. It
 uses the target Clang AST and preprocessed UTF-8 ranges to extract the
-definition and build an anonymous, standalone reference. The whitelist
-requires all paths to return, unsigned arithmetic, bounded shifts and
-literal nonzero divisors. Unsupported bodies are counted in `rejects.jsonl`.
+definition and build an anonymous, standalone reference. The default
+whitelist requires all paths to return, unsigned arithmetic, bounded shifts
+and literal nonzero divisors. The optional [native whitelist](../scripts/function_corpus_integer.py)
+supports local scalar state, casts, structured conditionals, loops, integer
+switches and selected compiler builtins. Native units fix plain char as
+signed, use `-fwrapv` and make uninitialized and unsequenced diagnostics
+fatal. Loops, shifts and divisors must still respect the reviewed domain.
+Unsupported bodies are counted in `rejects.jsonl`.
 Unacceptable files, such as an image with extra data sections or missing
 permissions, fail the stage. An all-rejected run retains diagnostics but
 returns nonzero.
@@ -129,9 +191,21 @@ for replay. The suites have different inputs and initial pages; this is
 not a controlled comparison of optimization levels. Only target code runs
 under Unicorn, never as a host library. The original and candidate must
 return to the sentinel, restore SP, leave the observed 4 KiB page unchanged
-and produce the independently expected 64-bit result. This is finite evidence,
-not a proof covering other memory or inputs. Use `--jobs` to opt into more
-than one worker.
+and produce the independently expected result at the declared width. An
+8-bit result is not a 64-bit register equality; noncanonical booleans are
+not normalized to true. A batch containing native functions also rebuilds
+the **reference** with Clang undefined-behavior trap instrumentation for
+both suites. A trap, missing result or disagreement vetoes admission. This
+is finite evidence under the selected compiler flags, not a proof covering
+other memory, inputs or language implementations. Use `--jobs` to opt into
+more than one worker.
+
+Only after P1 is sealed, P2 compares the ordered SDK instruction addresses,
+sizes and bytes with the private half-open DWARF extent and body SHA-256.
+Missing instructions, gaps (including skipped padding), overlaps and byte
+mismatches are retained as `body_alignment` diagnostics, not published.
+The check does not teach the SDK an end address or infer completeness
+from the output of a C renderer.
 
 `checks.jsonl` records the first failing vector, side and counts. Missing,
 unsupported, timed out and failed routes remain in the original denominator.
@@ -151,7 +225,9 @@ or re-generation by source ID.
 
 ### Optional isolated candidate check
 
-To check one candidate per instance, add `--candidates FILE --compiler-image
+Only an all-`u64x3` batch supports submissions. The trusted native C profile
+does **not** broaden the accepted model language. To check one candidate
+per instance, add `--candidates FILE --compiler-image
 sha256:…` to P2, choosing a fresh output directory. Each JSONL row has only
 `instance_id` and `expression`, for example `((a >> (b & 31)) & 255) + c`.
 Omitted candidates count as skipped. The input is **not arbitrary C**.
@@ -170,7 +246,9 @@ fallback on isolation failure. Only the resulting target ELF is emulated.
 
 ```sh
 python3 -B -m unittest -v scripts.tests.test_make_function_samples \
-  scripts.tests.test_function_corpus_source scripts.tests.test_prepare_function_corpus \
+  scripts.tests.test_fetch_open_function_sources scripts.tests.test_make_open_function_samples \
+  scripts.tests.test_function_corpus_source scripts.tests.test_function_corpus_integer \
+  scripts.tests.test_prepare_function_corpus \
   scripts.tests.test_export_function_views scripts.tests.test_check_function_corpus \
   scripts.tests.test_function_corpus_verifier scripts.tests.test_function_corpus_candidate
 PYTHONPATH=pluginsdk/python python3 -B -m unittest -v \

@@ -17,11 +17,11 @@ import sys
 
 if __package__:
     from .linux_cpu_topology import cpu_topology
-    from .linux_device_tree import property_files, read_tree
+    from .linux_device_tree import add_overlay_arguments, has_tree, kernel_inputs, property_files
     from .linux_image import image_headers, kernel_parameters, unique_object
 else:
     from linux_cpu_topology import cpu_topology
-    from linux_device_tree import property_files, read_tree
+    from linux_device_tree import add_overlay_arguments, has_tree, kernel_inputs, property_files
     from linux_image import image_headers, kernel_parameters, unique_object
 
 
@@ -152,7 +152,7 @@ def process_options(kernel, guest, base, *, gki_from_image=False, uts_files=Fals
             raise ValueError("kernel configuration changed between header queries")
         entries["/proc/config.gz"] = packed
     if (tree is not None) != bool(dt_properties):
-        raise ValueError("use --dtb with at least one --dt-property")
+        raise ValueError("use --dtb or --dtb-image with at least one --dt-property")
     if tree is not None:
         entries.update(property_files(tree, dt_properties, features))
     if entries:
@@ -163,7 +163,8 @@ def process_options(kernel, guest, base, *, gki_from_image=False, uts_files=Fals
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI path")
-    parser.add_argument("--kernel", required=True, type=Path, help="linked image or boot wrapper")
+    parser.add_argument("--kernel", required=True, type=Path, help="linked image or boot wrapper or Android package")
+    parser.add_argument("--kernel-image", metavar="NAME", help="exact kernel .img from the ZIP or full OTA")
     parser.add_argument("--options", type=Path, help="existing process options JSON file")
     parser.add_argument("--cpu-topology", type=Path,
                         help="JSON for task placement, optional allowed_cpus and five CPU sysfs files")
@@ -176,6 +177,7 @@ def main():
     parser.add_argument("--proc-config", action="store_true",
                         help="include the original /proc/config.gz for CONFIG_IKCONFIG_PROC=y")
     parser.add_argument("--dtb", type=Path, help="DTBs, Android DT table, boot v2 or vendor_boot v3/v4")
+    add_overlay_arguments(parser)
     parser.add_argument("--dtb-index", type=int, help="zero-based tree index for --dtb")
     parser.add_argument("--dt-property", action="append", default=[],
                         help="exact /proc/device-tree/ or sysfs property path to expose, repeatable")
@@ -185,13 +187,18 @@ def main():
     cli = shutil.which(args.neverd)
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
-    if bool(args.dtb) != bool(args.dt_property) or (args.dtb_index is not None and not args.dtb):
-        parser.error("use --dtb with at least one --dt-property and optionally --dtb-index")
+    selection = args.dtb_index is not None or args.dtb_image is not None or args.overlays
+    if has_tree(args) != bool(args.dt_property) or (selection and not has_tree(args)):
+        parser.error("use --dtb or --dtb-image with at least one --dt-property and optionally --dtb-index")
     try:
-        tree = None
-        if args.dtb:
-            with args.dtb.open("rb") as source:
-                tree = read_tree(source, args.dtb_index)
+        return prepare(args, cli)
+    except (OSError, KeyError, ValueError, subprocess.TimeoutExpired) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+def prepare(args, cli):
+    with kernel_inputs(args) as (kernel_path, tree):
         base = (json.loads(args.options.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
                 if args.options else {})
         topology = None
@@ -203,18 +210,15 @@ def main():
             topology = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
             if not isinstance(topology, dict):
                 raise ValueError("CPU topology must be a JSON object")
-        kernel = image_headers(cli, args.kernel, args.timeout)
+        kernel = image_headers(cli, kernel_path, args.timeout)
         guest = image_headers(cli, args.guest, args.timeout)
-        config = (image_headers(cli, args.kernel, args.timeout, kernel_config=True)
+        config = (image_headers(cli, kernel_path, args.timeout, kernel_config=True)
                   if args.proc_config else None)
         result = process_options(kernel, guest, base, gki_from_image=args.gki_from_image,
                                  uts_files=args.uts_files, proc_version=args.proc_version,
                                  proc_config=config, tree=tree, dt_properties=args.dt_property,
                                  topology=topology)
         print(json.dumps(result, separators=(",", ":"), allow_nan=False))
-    except (OSError, KeyError, ValueError, subprocess.TimeoutExpired) as error:
-        print(error, file=sys.stderr)
-        return 1
     return 0
 
 

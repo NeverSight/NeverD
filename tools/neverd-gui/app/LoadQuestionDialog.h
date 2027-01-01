@@ -42,7 +42,7 @@ public:
                      QWidget *parent = nullptr);
 
 protected:
-  void showEvent(QShowEvent *event) override;
+  bool event(QEvent *event) override;
 
 private:
   /// Fix the height to what the lines need at the dialog's width.

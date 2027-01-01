@@ -18,12 +18,27 @@ namespace {
 constexpr uint32_t Exclusive = 1;
 } // namespace
 
-llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
-                                                       llvm::StringRef Name,
-                                                       uint64_t Head,
-                                                       uint64_t Entry) {
+llvm::Expected<uint64_t>
+KernelServices::waitQueueCall(ExecutionBackend &CPU, llvm::StringRef Name,
+                              uint64_t Head, uint64_t Entry, uint32_t State) {
   if (!QSpinlocks)
     return failure("wait queue requires spinlock_layout");
+  const bool Prepare = Name == "prepare_to_wait_event";
+  const bool Schedule = Name == "schedule";
+  const bool FinishOrSchedule = Name == "finish_wait" || Schedule;
+  if ((Prepare || FinishOrSchedule || Name == "init_wait_entry") && !WaitEvent)
+    return failure(Name + " requires wait_event");
+  if (Schedule) {
+    if (!WaitEvent->ActiveEntry || !WaitEvent->ActiveState)
+      return failure("schedule requires an active wait_event");
+    Head = WaitEvent->ActiveHead;
+    Entry = WaitEvent->ActiveEntry;
+  }
+  if (Name == "init_wait_entry") {
+    if (auto E = WaitEvent->initialize(CPU, *this, Head, uint32_t(Entry)))
+      return std::move(E);
+    return 0;
+  }
   const bool I386 = CPU.architecture() == GuestArchitecture::X86;
   const unsigned Width = I386 ? 4 : 8;
   const uint64_t Max = I386 ? UINT32_MAX : UINT64_MAX;
@@ -42,6 +57,8 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
   QueueMemory Memory{CPU, *this};
   const uint64_t Sentinel = Head + Width;
   if (Name == "__init_waitqueue_head" || Name == "__init_swait_queue_head") {
+    if (WaitEvent && Head == WaitEvent->ActiveHead)
+      return failure("cannot reset an active wait_event queue");
     if (auto E = Memory.update({{Head, 0, 4},
                                 {Sentinel, Sentinel, Width},
                                 {Sentinel + Width, Sentinel, Width}}))
@@ -67,6 +84,9 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
   }
 
   const bool Remove = Name == "remove_wait_queue";
+  if (Remove && WaitEvent && WaitEvent->ActiveEntry &&
+      Entry == WaitEvent->ActiveEntry)
+    return failure("active wait_event requires finish_wait");
   const bool Tail = Name == "add_wait_queue_exclusive";
   const bool Single = Name == "add_wait_queue_priority_exclusive";
   const bool Priority = Single || Name == "add_wait_queue_priority";
@@ -95,13 +115,18 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
   for (uint64_t At = Ends->Next; At != Sentinel;) {
     if (At <= EntryLinks || !ValidEntry(At - EntryLinks))
       return failure("invalid wait queue link");
+    if ((Prepare || FinishOrSchedule) &&
+        At - EntryLinks <=
+            WaitEvent->Task + WaitEvent->Offset + WaitEvent->StateSize - 1 &&
+        WaitEvent->Task <= At - EntryLinks + (EntrySize - 1))
+      return failure("wait_event queue overlaps task");
     auto L = Links(At);
     if (!L)
       return L.takeError();
     if (L->Prev != Prior)
       return failure("inconsistent wait queue backlinks");
     if (At == Node) {
-      if (!Remove)
+      if (!Remove && !Prepare && !FinishOrSchedule)
         return failure("wait queue insertion requires a detached entry");
       Member = true;
       Next = L->Next;
@@ -112,7 +137,7 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
     Nodes.push_back(At);
     // Ordinary and priority additions follow the leading priority entries.
     // Old kernels without WQ_FLAG_PRIORITY always insert at the front.
-    if (!Remove && !Tail && At == Next &&
+    if (!Remove && !FinishOrSchedule && !Member && !Tail && At == Next &&
         (!WaitQueue || WaitQueue->PriorityFlag)) {
       auto Flags = ReadFlags(At - EntryLinks);
       if (!Flags)
@@ -135,9 +160,17 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
   }
   // A different embedded list node must not alias either neighbour we update.
   for (uint64_t At : Nodes)
-    for (uint64_t P : {Next, Prev})
+    for (uint64_t P : {Next, Prev, Prepare ? Ends->Prev : Sentinel})
       if (P != Sentinel && P != At && Overlap(At, P))
         return failure("overlapping wait queue neighbours");
+  if (Prepare || FinishOrSchedule) {
+    using Step = KernelWaitEvent::Step;
+    auto Call = Prepare    ? Step::Prepare
+                : Schedule ? Step::Schedule
+                           : Step::Finish;
+    return WaitEvent->transition(CPU, *this, Head, Entry, State, Call, Member,
+                                 Prev, Next, Ends->Prev);
+  }
   if (Remove) {
     if (!Member)
       return failure("wait queue entry is not in the queue");

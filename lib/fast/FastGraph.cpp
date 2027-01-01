@@ -120,8 +120,8 @@ void FunctionGraph::resolveIrreducible(llvm::ArrayRef<uint32_t> Preorder) {
 }
 
 void FunctionGraph::build(const ExploredFunction &Function,
-                          llvm::ArrayRef<JumpCases> CaseTargets,
-                          bool SplitGaps) {
+                          llvm::ArrayRef<JumpCases> CaseTargets, bool SplitGaps,
+                          llvm::ArrayRef<Choice> Selected) {
   const std::vector<ExploredInstruction> &Instructions = Function.Instructions;
   const uint32_t N = static_cast<uint32_t>(Instructions.size());
   Blocks.clear();
@@ -234,6 +234,11 @@ void FunctionGraph::build(const ExploredFunction &Function,
         }
   }
 
+  for (const Choice &Test : Selected) {
+    Block &B = Blocks[Test.Id];
+    (Test.Taken ? B.Next : B.Taken) = NoBlock;
+  }
+
   // Predecessors, one entry for each edge.
   for (const Block &B : Blocks)
     forEachSuccessor(B, [&](uint32_t S) { ++Blocks[S].PredCount; });
@@ -309,6 +314,17 @@ void FunctionGraph::build(const ExploredFunction &Function,
       std::reverse(Order.begin() + Begin, Order.end());
       ++Unwinding;
     }
+  // A discarded arm can still have an edge into a reachable join.
+  // A backwards walk starting there must not visit that arm.
+  if (!Selected.empty() && Order.size() != Blocks.size()) {
+    for (uint32_t Id : Order) {
+      Block &B = Blocks[Id];
+      auto Begin = Preds.begin() + B.FirstPred;
+      auto End = std::remove_if(Begin, Begin + B.PredCount,
+                                [&](uint32_t P) { return !Seen[P]; });
+      B.PredCount = static_cast<uint32_t>(End - Begin);
+    }
+  }
   // The evaluation reads the blocks only exception entries reach as the
   // children of one root, the last entry first, with an edge from each
   // block to every landing pad that covers a call of it: a block two

@@ -217,6 +217,11 @@ writable slice starts at 35. The report shows its actual guest `address`,
 `kind` set to `per_cpu` and the offset from `per_cpu_base`. Direct CPU
 offsets and symbolic references access the same bytes.
 
+For i386 use `I386-percpu.elf` and `I386-percpu.ko` in the same command.
+The template is 68 bytes at `0xc1001000`. The four-byte `kernel_ticks`
+starts at offset 64. Run `add_ticks` with argument 7 under Unicorn and the
+guest returns 42. Each new execution starts from the original template.
+
 For your own module use the kernel from its build. The script checks
 architecture, release when available, export addresses, variable sizes
 and the CRCs requested by the module. It rejects an untyped import inside
@@ -415,6 +420,35 @@ literal aliases with a bus prefix. To query up to 64 individual modules
 instead, replace `--modules-alias` with repeated `--module` options.
 That mode also reports the module path and firmware declarations.
 
+If a module package includes a text `modules.alias`, `--package-alias`
+reads it directly. This USB ID can select `ftdi_sio` in a matching GKI
+system DLKM image.
+
+```sh
+python3 scripts/match_linux_drivers.py --package /images/system_dlkm.img \
+  --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00'
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/system_dlkm.img --package-alias \
+  --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00' \
+  --stage-dir selected > modules.json
+```
+
+The first command previews the index without extracting any module. It
+reports the relative index path in `package_alias` and counts files for
+each candidate in `package_matches`. A count of zero means the file is
+missing from that release. More than one file needs disambiguation.
+The query accepts one `--image` and one `--partition`. For a device tree
+in the same archive, use `--dtb-image` and `--node` together.
+
+Without a path, `--package-alias` requires exactly one index in the primary
+package. With multiple releases, specify an exact path relative to
+`--package-root`, such as `--package-alias 6.12.0-gki/modules.alias`.
+The index directory limits the search for the target and its dependencies
+in that package. Explicit providers remain available for dependencies.
+The index stays in memory and must fit within 32 MiB. The selected module
+must still declare the alias in `.modinfo`. The same option works with
+`--node` and a device tree.
+
 The matcher applies [kmod's dash normalization](https://github.com/kmod-project/kmod/blob/v34/shared/util.c#L65-L106)
 and case-sensitive matching. Outside OF it understands `*`, `?` and
 alphanumeric classes such as `[0-9A-E]` in [module patterns](https://github.com/torvalds/linux/blob/v6.12/scripts/mod/file2alias.c).
@@ -428,6 +462,32 @@ It also accepts `--package` and `--stage-dir` in place of `--module-dir`.
 Use `--node` with a device tree separately to check node availability.
 Neither mode probes a device, applies host modprobe rules or selects
 built-in drivers.
+
+### Resolve a saved module request
+
+To check a [guest module request](#replay-module-requests) against a GKI
+system DLKM image, pass the recorded name without a bus prefix.
+
+```sh
+python3 scripts/match_linux_drivers.py --package /images/system_dlkm.img \
+  --request-name rtnl-link-can --request-name char-major-108-0
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/system_dlkm.img --package-alias --request-name rtnl-link-can \
+  --stage-dir selected > modules.json
+```
+
+The `requests` array preserves input order. Each `name` can contain up to
+59 printable ASCII bytes, with no path, colon or wildcard. The guest ABI
+may impose a shorter limit. A direct name takes priority over matching
+aliases and sets `by_name` to true. The preview counts matching files
+under `package_matches`. The second command requires a single file,
+verifies its module name and, for an alias, checks its own `.modinfo`.
+
+With `--modules-alias` alone, the query can see only declared aliases.
+Add `--module-dir` to include direct names and `directory_matches`, or use
+`--module` to check specific files instead of an index. The query does not
+apply host configuration, resolve built-ins, load code or change a replay
+result. Use `--modalias` for device requests such as `pci:…`.
 
 ### Read DLKM partitions from an Android super image
 
@@ -628,9 +688,109 @@ and [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partit
 [Table v0 and v1](https://android.googlesource.com/platform/system/libufdt/+/refs/heads/main/utils/src/mkdtboimg.py)
 entries may share an identical extent. Version 1 also supports zlib and
 gzip entries. A tree has a 16 MiB limit before and after decompression.
+In a raw DTB image, only the last tree may be followed by zero padding
+to the next block boundary (a power of two from 512 bytes to 64 KiB).
+The listed size excludes this padding. Trees in the list remain contiguous,
+and declared DTB extents in boot images still require an exact fit.
 A container holds up to 256 trees. Supply a zero-based `--dtb-index` for
 multiple entries. The vendor ramdisk index is independent. The reader
-does not search the kernel for appended trees or apply overlays.
+does not search the kernel for appended trees.
+
+To see the available indexes without applying any overlays, run
+
+```sh
+python3 scripts/linux_device_tree.py /images/vendor_boot.img --list-dtbs
+python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
+```
+
+Each row of `entries` gives the zero-based `index`, `kind` (`base` or
+`overlay`), absolute file `offset`, stored `size`, `compression` and
+`decoded_size` in bytes. Overlay rows include the fragment count.
+[Android table entries](https://source.android.com/docs/core/architecture/dto/partitions)
+retain `table_version`, `id`, `rev` and `custom`. Version 1 has a separate
+`flags` field. `shares_payload_with` points to the first index using the
+same data. Board metadata remains separate for each entry.
+
+Root `model` and `compatible` strings are included when available. Raw
+values that cannot be represented as these strings use a `_hex` suffix.
+Values over 4096 bytes are reported by size with a `_size` suffix.
+Listing checks every entry. It needs no overlay tool and does not resolve
+symbols or choose a board.
+
+For a board with [device tree overlays](https://source.android.com/docs/core/architecture/dto/multiple),
+put `fdtoverlay` from the device tree compiler on `PATH`. Only applying overlays
+requires this tool. Select the base first, then list the overlay files and
+their zero-based entry indexes in application order. This example applies
+entries 2 and 0 of a single `dtbo.img` to tree 1 in `vendor_boot.img`.
+
+```sh
+python3 scripts/linux_device_tree.py /images/vendor_boot.img --dtb-index 1 \
+  --dtbo /images/dtbo.img --dtbo-index 2 --dtbo-index 0 \
+  --node /soc/sensor@48 --device 0x5a00
+```
+
+An index belongs to the preceding `--dtbo` or `--dtbo-image`. Repeat
+the option to switch files. Omit the index only for a single entry. The same options work
+with `match_linux_drivers.py`, `prepare_linux_modules.py`,
+`prepare_linux_kernel.py` and `prepare_linux_process.py`. For those
+preparation scripts, supply the base image with `--dtb`. Matching,
+binding and property selection use the merged tree. NeverD does not
+infer the board or choose overlays based on hardware IDs.
+
+Use `--dtb-image` for an exact image in a local Android ZIP or full OTA.
+Select overlays from that same package with `--dtbo-image`. Local `--dtbo`
+files can be mixed in, using the order on the command line. Use the names
+from `--list-images`. Offsets in `--list-dtbs` refer to the selected image.
+
+```sh
+python3 scripts/linux_device_tree.py /images/ota.zip \
+  --dtb-image payload.bin/dtbo.img --list-dtbs
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/ota.zip --image payload.bin/vendor_boot.img --ramdisk-index 0 \
+  --kernel-image payload.bin/boot.img --dtb-image payload.bin/vendor_boot.img \
+  --dtb-index 1 --dtbo-image payload.bin/dtbo.img --dtbo-index 2 \
+  --node /soc/sensor@48 --modules-alias modules.alias --stage-dir selected
+```
+
+For module selection, `--package` supplies the archive. Use `--dtb-image`
+with `--image` and omit `--dtb`. A shared image such as `vendor_boot.img`
+is extracted and counted once. Supply the matching `modules.alias` as a
+local file or use `--package-alias` when it is inside the module tree.
+To read only the tree from a package in the other commands,
+supply the archive in place of the base DTB.
+
+To prepare a module or process with a kernel from a package, pass the
+archive as `--kernel` and select `--kernel-image`. With `--dtb-image`
+and no separate `--dtb`, the kernel, tree and packaged overlays share
+one selection and a combined 1 GiB limit. The module or user executable
+remains a local file.
+
+```sh
+python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
+  --kernel /images/ota.zip --kernel-image payload.bin/boot.img \
+  --dtb-image payload.bin/vendor_boot.img --dtb-index 1 \
+  --dtbo-image payload.bin/dtbo.img --dtbo-index 2 \
+  --node /soc/sensor@48 --device 0x5a00 /modules/sensor.ko
+python3 scripts/prepare_linux_process.py --neverd build/bin/neverd \
+  --kernel /images/ota.zip --kernel-image payload.bin/boot.img \
+  --dtb-image payload.bin/vendor_boot.img --dtb-index 1 \
+  --dt-property /proc/device-tree/model /bin/guest
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --edge-cases --kernel-image payload.bin/boot.img /images/ota.zip
+```
+
+For `verify_linux_kernel.py` the selector applies to every input archive.
+Its output records the archive path as `image`, the selected name as
+`kernel_image` and the SHA-256 of the selected image bytes as `sha256`.
+Preparation and verification discard temporary images on exit. To keep
+a kernel in a module catalogue, use `prepare_linux_modules.py` with
+`--stage-dir`.
+
+Each input must pass the FDT checks. An overlay must include a fragment
+with a target. There can be up to 256 selected overlays and 64 MiB of
+decoded overlays in total. The output must be a complete tree within
+16 MiB. Missing targets, invalid output and tool failures stop preparation.
+Only temporary copies are passed to [`fdtoverlay`](https://github.com/dgibson/dtc/blob/v1.7.2/fdtoverlay.c).
 
 Each `--dt-property` adds one literal catalogue path. Use the
 [Linux device tree paths](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-firmware-ofw)
@@ -1095,7 +1255,7 @@ python3 scripts/prepare_linux_modules.py --package target-files.zip \
   --load-index 0 --stage-dir selected-modules --check-symbols
 ```
 
-`--list-images` reads the ZIP directory without expanding members. It reports
+For ordinary images, `--list-images` reads the ZIP directory and reports
 names, sizes, compressed sizes, ZIP methods and recorded CRC32 values.
 For a catalogue, the first `--image` is the primary package. Further images
 supply dependencies from `lib/modules` like `--provider-package`. Use one
@@ -1112,7 +1272,39 @@ during expansion and never turns member names into host paths. The ZIP
 directory read is limited to 16 MiB, the index to 256 images and the
 selected images together to 1 GiB after expansion. The kernel and modules
 share the existing 512 MiB staging budget. ZIP signatures are outside
-this check. A `payload.bin` update or nested ZIP needs a separate reader.
+this check. Nested ZIPs are unsupported.
+
+### Select full Android OTA partitions
+
+The same commands accept [update_engine version 2 payloads](https://android.googlesource.com/platform/system/update_engine/+/refs/heads/main/update_metadata.proto).
+List the package first. A raw `payload.bin` exposes `<partition>.img`.
+A stored `payload.bin` at the root of an OTA ZIP adds the prefix
+`payload.bin/`. Pass the exact listed name, including that prefix.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package payload.bin --list-images
+python3 scripts/prepare_linux_modules.py --package payload.bin \
+  --image system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package ota.zip --list-images
+python3 scripts/prepare_linux_modules.py --package ota.zip \
+  --image payload.bin/system_dlkm.img --kernel-image payload.bin/boot.img \
+  --stage-dir ota-modules --load-index 0 --check-symbols
+```
+
+The index reports the partition size, block size, minor version, number of
+operations and recorded SHA-256. Listing reads the manifest without applying
+operations. Selecting an image requires a full payload (minor version zero),
+a partition hash and complete nonoverlapping destination ranges. Supported
+operations are `REPLACE`, `REPLACE_BZ`, `REPLACE_XZ` and `ZERO`. The reader
+follows each operation's extent order and verifies any recorded operation
+hash and the final partition hash. It rejects delta updates, `DISCARD`,
+source-dependent operations and incomplete partitions.
+
+The reader seeks directly to selected data. It does not verify the full
+OTA ZIP member's CRC or authenticate the package. The manifest is limited
+to 16 MiB and 65,536 operations. Each selected partition can describe up to
+262,144 destination extents. The image and staging limits above still apply.
+Only local temporary files are created. No updater or post-install code runs.
 
 ### Inspect an Android modules.load file
 
@@ -1550,9 +1742,10 @@ example, a GS access at offset 64 reads the same bytes as a guest read at
 for this layout. Each session gets a fresh copy of the initial bytes.
 There is no scheduler, CPU migration or initialization of a running task.
 
-For standalone x86-64 and arm64 modules without `kernel_id`, specify
+For standalone i386, x86-64 and arm64 modules without `kernel_id`, specify
 `"per_cpu":{"size":4096,"bytes_hex":"000000000000000029"}` to allocate a
-private block with GS or `TPIDR_EL1` pointing to its start. The byte at
+private block. Its base is [FS on i386 and GS on x86-64](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/percpu.h#L4-L9),
+or `TPIDR_EL1` on arm64. The byte at
 offset 8 starts at 41. The size must be a multiple of 4 KiB up to 1 MiB.
 The optional prefix starts at offset zero. The remainder starts at zero.
 Nested calls share writes. The report gives `per_cpu_base`, `per_cpu_size`
@@ -1654,6 +1847,7 @@ functions never service a call.
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
+| `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
 | `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest lists |
@@ -1662,6 +1856,7 @@ functions never service a call.
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
 | `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
+| `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
 | `i2c_transfer`, `__i2c_transfer` and `i2c_transfer_buffer_flags` | [Combined I²C messages, partial completions and single-buffer transfers](#replay-i2c-message-transfers) |
@@ -1686,7 +1881,9 @@ functions never service a call.
 | `devm_kmalloc`, `devm_kmemdup`, `devm_kstrdup`, `devm_kasprintf`, `devm_kfree` | Arena storage owned by one guest device |
 | `kmem_cache_alloc_trace`, `kmalloc_trace`, `__kmalloc_cache_noprof`, `kmem_cache_alloc` | Allocation from an explicitly declared kernel cache slot |
 | `printk`, `_printk`, `sprintf`, `snprintf`, `scnprintf`, `kasprintf` | LP64 integer, byte string and character conversions, %% and bounded widths and precision |
+| `dev_err_probe`, `dev_warn_probe` | [Probe errors and deferrals](#check-probe-errors-and-deferrals) with the original errno |
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
+| `netdev_printk`, `netdev_emerg` through `netdev_info`, `__dynamic_netdev_dbg` | [Network device log](#inspect-network-device-logs) with the original interface pointer |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
 | `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
@@ -2037,6 +2234,62 @@ the caller's nonzero `debug_descriptor` address. The device form also
 reports `device`, including a null device. The caller must already
 have taken the logging branch. NeverD does not change static keys,
 read descriptor flags or synthesize source, driver or task prefixes.
+
+### Inspect network device logs
+
+On i386, x86-64 and arm64, bind `device-O2.ko` as `core` and run
+`guest_net_log` with `arguments` set to `["0x1230", 0]`. The fixture
+returns 42 and records nine messages. A [network logging call](https://github.com/torvalds/linux/blob/v6.12/net/core/dev.c#L11087-L11143)
+adds `net_device` to its `printk` row. This is the original
+`struct net_device *`, including zero. The `device` field remains
+reserved for `struct device *`. NeverD records the driver-supplied
+message body without inventing an interface name or registration state.
+
+The `netdev_emerg` through `netdev_info` helpers select levels 0 through 6.
+`netdev_printk` reads an explicit kernel priority string (byte 1 and a
+digit from 0 through 7). [`__dynamic_netdev_dbg`](https://github.com/torvalds/linux/blob/v6.12/lib/dynamic_debug.c#L860-L894)
+records level 7 and the nonzero `debug_descriptor` from a site already
+selected by the guest. Invalid level strings, error pointers and missing
+debug descriptors stop the call before a message is added.
+
+### Check probe errors and deferrals
+
+Use `device-O2.ko` on i386, x86-64 or arm64. The fixture returns 42 after
+checking the return value of each call. The example records two ordinary
+messages and two deferred-probe reasons.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_probe",
+    "arguments": ["0x1230", 0],
+    "driver_policy": {
+      "probe_enomem_log": false,
+      "probe_deferred_debug": false
+    }
+  }
+}
+```
+
+`dev_err_probe` and [`dev_warn_probe`](https://github.com/torvalds/linux/blob/v6.18/drivers/base/core.c#L4764-L4821)
+take the device, a negative Linux errno (−4095 through −1), a format and
+its arguments. Both return that errno. Ordinary messages use the existing
+`%pe` error names or a decimal fallback, at level 3 for errors and 4 for
+warnings. On i386 the entire variadic call uses the guest stack.
+
+- For `-ENOMEM` declare `probe_enomem_log`. Set it to true for the
+  [Linux 6.1 behavior](https://github.com/torvalds/linux/blob/v6.1/drivers/base/core.c#L4558-L4575)
+  or false for [suppression in Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L4751-L4778).
+  Suppression skips even the format read. Check the target's behavior if
+  the vendor backported the change.
+- For `-EPROBE_DEFER` supply a nonzero device and declare
+  `probe_deferred_debug`. Each call adds the device and rendered body to
+  `deferred_probes` as `reason` or `reason_hex`, preserving the final
+  newline. True also adds a level 7 `printk` record. No device is queued
+  for reprobe. Up to 128 reasons of 512 bytes each are retained. The
+  same size limit includes the error prefix on printed messages.
 
 ### Bind a bus driver to a linked kernel
 
@@ -2738,12 +2991,15 @@ records and the single live heap allocation.
 * [Allocation](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3156-L3208)
   requires 1–4096 lines, `__this_module` and matching flags. A positive
   `errno` returns an error pointer. Success needs a guest heap large
-  enough for 256 bytes plus four arrays of eight-byte pointers per line,
-  rounded up to a power of two.
+  enough for 256 bytes plus four pointer arrays with one entry per line,
+  rounded up to a power of two. Each line uses 16 bytes on i386 or 32 bytes
+  on x86-64 and arm64.
 * `lp64-magic` keeps the legacy magic before the reference count.
   `lp64-short` has no magic. `lp64-enum` has wider type and subtype
-  fields. Use `--driver-layouts` with a matching image to fill or check
-  the layout. For this fixture the second argument selects 0, 1 or 2
+  fields. The i386 counterparts are `ilp32-magic`, `ilp32-short` and
+  `ilp32-enum`. Use `--driver-layouts` with a matching image to fill or check
+  the layout. With `--module-btf` the module needs definitions of
+  `tty_driver`, `kref` and `ktermios`. For this fixture the second argument selects 0, 1 or 2
   respectively. The legacy wrapper can pass zero and set flags later.
 * [Registration](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3252-L3290)
   accepts a normal serial driver using `REAL_RAW | DYNAMIC_DEV` (`0xC`)
@@ -2795,7 +3051,9 @@ passes an array of driver pointers, a name and a USB ID table. Use the
 array symbol for `usb_serial`. List the individual writable driver
 symbols in guest order without the null terminator. Both the three-argument
 legacy import and the four-argument import with `__this_module` are
-checked. The report records each relocated address. The fixture returns
+checked. On i386 the fourth argument is read from the stack. ID table
+entries occupy 24 bytes on i386 and 32 bytes on x86-64 and arm64.
+The report records each relocated address. The fixture returns
 `0x2A` after deregistering the same array. Argument 1 selects the legacy call.
 
 ### Track a heap-allocated USB parent
@@ -2827,7 +3085,12 @@ This example exercises the [USB serial core](https://github.com/torvalds/linux/b
 Use the allocation request size even if a larger kmalloc cache serves it.
 `driver_offset` is relative to each containing object. The serial child
 stores a pointer to the parent at `usb_driver_offset`. Its
-`device_driver` starts with the LP64 name, bus and owner pointers.
+`device_driver` starts with name, bus and owner pointers of guest width.
+For the i386 fixture, keep the 64-byte allocation, set the parent's
+`driver_offset` to 8, and set the child's `driver_offset` to 12 and
+`usb_driver_offset` to 44. The parent pointer ends at the last byte of
+the child object. For a real driver, use `--driver-layouts` with matching
+BTF to obtain the sizes and offsets.
 `remove_file` optionally names an attribute object whose removal the
 guest can report. No host sysfs file is touched.
 
@@ -3994,7 +4257,7 @@ no free mark still requires a build-specific shift.
 ```
 
 This explicit policy returns zero from `__cond_resched` and the
-x86-64 [dynamic call targets](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/core.c#L7945-L7966) `__SCT__cond_resched` and
+i386 and x86-64 [dynamic call targets](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/core.c#L7945-L7966) `__SCT__cond_resched` and
 `__SCT__might_resched`. The fixture returns `0x2A`. Omit the policy to
 stop at the first such call. A request to switch tasks is unsupported.
 `flush_workqueue`, [`__flush_workqueue`](https://github.com/torvalds/linux/blob/v6.12/kernel/workqueue.c#L3647)
@@ -4449,6 +4712,116 @@ undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
 
+### Replay a GPIO consumer
+
+A standalone module on i386, x86-64 or arm64 can match 1 to 4096 GPIO
+calls in order. In `gpio-O2.ko`, `guest_gpio` returns 44 after seeing a
+missing optional line as `NULL` and a missing required line as `ERR_PTR(-ENOENT)`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_gpio",
+    "arguments": ["0x1230"],
+    "gpio": [
+      {
+        "op": "devm_gpiod_get_index_optional",
+        "device": "0x1230",
+        "connection": "reset",
+        "index": 9,
+        "flags": 11,
+        "errno": 2
+      },
+      {"op": "gpiod_get", "device": "0x1230", "flags": 1, "errno": 2}
+    ]
+  }
+}
+```
+
+Use the exact [consumer function](https://github.com/torvalds/linux/blob/v6.12/include/linux/gpio/consumer.h)
+as `op`. For `gpiod_get` and its `_index`, `_optional` and `_index_optional`
+variants, including [managed acquisitions](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib-devres.c),
+supply `device` and numeric `flags` (0, 1, 3, 7, 11 or 15). Omit `connection`
+for a null pointer. Otherwise use the exact name (1 to 256 UTF-8 bytes).
+Supply an unsigned 32-bit `index` only for indexed calls. On success give
+a new `descriptor`. For failure give a positive `errno` up to 4095 and
+omit the descriptor. Only optional calls convert error 2 to null. Devices
+and descriptors are opaque nonzero guest pointers outside the error range.
+
+Later calls require a live `descriptor`. `gpiod_direction_input` and
+`gpiod_direction_output` require `errno` (0 on success). Give the output
+`value` for the latter. `gpiod_get_value`, `gpiod_set_value` and their
+`_cansleep` forms use logical values 0 and 1. Omit `value` on a failed read.
+For a write, omit `errno` for the [void interface](https://github.com/torvalds/linux/blob/v6.1/include/linux/gpio/consumer.h#L87-L114)
+and supply it for the [int interface](https://github.com/torvalds/linux/blob/v6.18/include/linux/gpio/consumer.h#L90-L115).
+`gpiod_to_irq` takes a positive signed 32-bit `value` on success or a
+positive `errno` on failure. Use `gpiod_put` for an unmanaged descriptor
+and `devm_gpiod_put` with the original `device` for a managed one.
+
+The `gpio` report counts `transactions`, `consumed` and `live` descriptors.
+Mismatches stop before consumption. There is no automatic device teardown,
+electrical simulation or access to host GPIO lines.
+
+### Check IRQ requests and releases
+
+On i386, x86-64 and arm64, `guest_irq_action` in `irq_action-O2.ko` returns
+42 after requesting two handlers for IRQ 17 and releasing them in reverse
+order. The guest checks the original name pointer returned by `free_irq`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_irq_action",
+    "arguments": [0],
+    "driver_registrations": [
+      {
+        "irq_action": "sensor",
+        "irq": 17,
+        "handler": "status_irq",
+        "thread_fn": "sample_irq",
+        "flags": "0x2081",
+        "dev_id_symbol": "cookie",
+        "errno": 0
+      },
+      {
+        "irq_action": "second",
+        "irq": 17,
+        "thread_fn": "sample_irq",
+        "flags": "0x2081",
+        "device": "0x41000400",
+        "dev_id": "0x42000400",
+        "errno": 0
+      }
+    ]
+  }
+}
+```
+
+Each record matches a [request](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/manage.c#L2014-L2053)
+in order. `irq_action` is the exact guest name. Set `handler`, `thread_fn`
+or both to module function symbols. Supply one of `dev_id_symbol` (a module
+object) and `dev_id` (a guest value). A nonzero `device` selects the
+[device-managed pair](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/devres.c)
+`devm_request_threaded_irq` and `devm_free_irq`. Otherwise the pair is
+`request_threaded_irq` and `free_irq`. The emulator reads the arguments
+from registers and the guest stack, including the seventh managed argument.
+
+Use an IRQ below 2³¹ and a positive `errno` up to 4095 for an expected
+failure. It consumes that record and returns the negative error. Successful
+requests (`errno` zero) stay active until an exact release by IRQ, cookie
+and, where applicable, device. A second release stops execution.
+[Flags](https://github.com/torvalds/linux/blob/v6.12/include/linux/interrupt.h#L70-L84)
+cover trigger bits, shared, no balancing, oneshot, no suspend, no thread,
+conditional suspend and no auto-enable. Two active users of one IRQ must
+both set `IRQF_SHARED`, have distinct nonzero cookies and agree on trigger
+and oneshot bits. The report retains callback addresses and release order.
+This checks ownership only. It does not deliver interrupts, schedule
+threads or release managed objects implicitly.
+
 ### Create a guest IRQ hierarchy
 
 `guest_irq_domain` in `irq_domain-O2.ko` returns 42 on i386, x86-64 and
@@ -4535,7 +4908,8 @@ buckets are empty and the fourth timer has been shut down.
   Set `poison_delta` to 0 or, on LP64, `"0xdead000000000000"` to match the
   module. The default `size` is 20 on i386 and 40 on LP64. A 56-byte Android
   layout with two reserved words requires `size: 56`. `--driver-layouts` can
-  check the LP64 BTF fields and supply the size.
+  check the LP64 BTF fields and supply the size. For i386, add `--module-btf`
+  to check the 20-byte timer and its two 4-byte list links against the module.
 * The clock stays at `jiffies`. Use a standalone module without `delays`,
   lockdep, pinning or timer flags. CPU 0 accepts unsigned expiry distances
   below `63 << 18` ticks across the first seven
@@ -5471,6 +5845,11 @@ timer firing and worker execution are outside this model.
 
 #### Work embedded in a device
 
+On i386, `--driver-layouts --module-btf` checks the 16-byte `work_struct`,
+20-byte `timer_list` and 44-byte `delayed_work`. For a named container it
+also checks the exact member type, size and 4-byte alignment. Without module
+BTF, supply explicit sizes and offsets for an embedded item.
+
 If there is no standalone symbol, provide a private zeroed device object.
 For example, on an arm64 or x86-64 build where `WORK_CPU_UNBOUND` is 32
 and the no-pool ID starts at bit 21, use the following `deferred_work`
@@ -6322,6 +6701,109 @@ all destinations before writing. The single stopped caller retains its
 interrupt mask and unlocked lock word. A busy lock stops execution.
 Debug locks, RT locks and concurrent writers require a different model.
 
+### Check one task waiting for a condition
+
+Use `wait_event-O2.ko` on i386, x86-64 or arm64. The fixture reserves a
+zero-filled page for a synthetic task and expects its state at byte 16.
+It returns 42 after checking the queue links, a repeated prepare, an
+exclusive waiter and an interrupted wait.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_wait_event",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "wait_event": {
+      "task": "0x60000000",
+      "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1},
+        {"state": 2},
+        {"state": 258},
+        {"state": 1, "interrupted": true}
+      ]
+    }
+  }
+}
+```
+
+For a standalone driver, use an aligned task address and the byte offset of
+its writable state field. On arm64 with a `current_task` block, select
+`"task":"current_task"` to use the same task as SP_EL0. If you set
+`mutex_owner` it must agree. Use `--wait-queue` with
+[the preparation script](../scripts/prepare_linux_kernel.py) to read
+`task_struct.__state` or the older `state` from BTF alongside the queue
+layout. Supply `--module-btf` to select the module's types. An explicit
+`state_offset` or `state_size` must match BTF. Without BTF, `state_size`
+defaults to four bytes and may also be eight on LP64.
+
+[`init_wait_entry`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L242-L249)
+stores the task and `autoremove_wake_function` identities. When the module
+imports the latter, mark the address-only import as `"function"` in
+`import_kinds` and omit `wake_function`. Otherwise supply its observed
+guest address. The emulator never calls that pointer.
+
+Give one `prepare` record per `prepare_to_wait_event` call, up to 256.
+The supported [task states](https://github.com/torvalds/linux/blob/v6.12/include/linux/sched.h#L95-L129)
+are interruptible (1), uninterruptible (2), normal (3), killable (258)
+and idle (1026). Interruptible and killable may also carry the freezable
+bit (`0x2001` and `0x2102`). For an interruptible or killable state, `interrupted`
+on a detached caller records a pending signal and returns `-ERESTARTSYS`
+(−512). Otherwise an ordinary waiter joins after priority entries, an
+exclusive one joins the tail and a second prepare keeps its position.
+[`finish_wait`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L333-L357)
+restores the running state and self-links. Inspect `wait_event` for the
+consumed count, interruptions, active entry and state. This single-caller
+mode excludes `kernel_thread`, actual scheduling and callback delivery.
+
+#### Replay a wake in a wait loop
+
+On the same fixture, `guest_wait_resume` returns 42 after two recorded
+calls to `schedule`. The example checks the queue between the wake and
+the next prepare.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_wait_resume",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "wait_event": {
+      "task": "0x60000000",
+      "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 2, "resume": "event"},
+        {"state": "0x2102", "resume": "signal"},
+        {"state": "0x2102", "interrupted": true}
+      ]
+    }
+  }
+}
+```
+
+Add `resume` only when this prepare reaches `schedule` in the
+[wait loop](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298).
+An `event` records a successful [autoremove wake](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)
+and restores the entry's self-links. A `signal` records a
+[direct task wake](https://github.com/torvalds/linux/blob/v6.12/kernel/signal.c#L715-L729).
+The task is runnable and still linked. Follow it with an interrupted
+prepare for the same state. That call unlinks the entry and returns
+`-ERESTARTSYS`. A missing, unexpected or repeated schedule stops execution.
+The `event_wakes` and `signal_wakes` counts appear in `wait_event`. The
+model does not run another task, set signal bits, freeze the process or
+change the driver's condition. For a separate check before waiting, declare
+`driver_policy.need_resched` false only when the check observed no pending
+reschedule.
+
 ### Manage a wait queue
 
 Bind `X64-wait-O2.ko` or `AArch64-wait-O2.ko` as `demo`. The two arguments
@@ -6643,9 +7125,27 @@ as process preparation. `--device`, `--of-node` and `--fwnode` declare a
 respectively. One node can have all three typed identities. This binds
 only the property helpers. Inline structure access needs actual guest RAM.
 
-For a self-contained example, bind `X64-of-O2.ko` or `AArch64-of-O2.ko` as
-`demo`. The fixture reads an empty flag and a big-endian gain cell. It
-returns `0x2A` on either ISA.
+To add one node directly to a standalone module configuration, supply
+`--dtb`, `--node` and at least one handle. Existing entries in `--options`
+are retained. Duplicate handles of the same type are rejected. These
+arguments bind properties and do not set function arguments or allocate
+a device.
+
+```sh
+python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
+  --kernel /images/boot.img --dtb /images/vendor_boot.img --dtb-index 1 \
+  --dtbo /images/dtbo.img --dtbo-index 2 --node /soc/sensor@48 \
+  --device 0x5a00 --options base.json /images/modules/sensor.ko > execution.json
+```
+
+Typed handles must fit the guest pointer width and avoid zero and the
+Linux error pointer range. On i386 the fourth and fifth arguments are
+stack words and string pointers occupy four bytes each. Numeric cells
+retain their declared width, including 64-bit cells.
+
+Bind `I386-of-O2.ko`, `X64-of-O2.ko` or `AArch64-of-O2.ko` as `demo`.
+The fixture reads an empty flag and a big-endian gain cell. It returns
+`0x2A` on all three architectures.
 
 ```json
 {
@@ -7599,6 +8099,20 @@ the number of calls per writer. The same cases cover
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+Use `--tty-baud` with `--backend` to call the image's
+[`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c).
+The image must provide this symbol. The `tty_baud` result counts 31 standard
+rates from B0 through B4000000 and 15 edge cases. The checks cover separate
+input and output rates, zero output speed, rounding, exact speeds with BOTHER
+and unsigned 32-bit values. Each call compares the control flags and both
+numeric speeds in the [44-byte `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h),
+and checks that all other bytes and both guards stay intact.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --tty-baud /images/kernel
 ```
 
 Use `--calendar` with `--backend` to call the kernel's

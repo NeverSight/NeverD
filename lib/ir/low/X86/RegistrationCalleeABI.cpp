@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../Windows/SEHScalarFormat.h"
 #include "RegistrationABIPrivate.h"
 #include "RegistrationCRTData.h"
 #include "RegistrationCRTFrame.h"
@@ -21,6 +22,7 @@
 
 #include "llvm/ADT/StringSwitch.h"
 
+#include <algorithm>
 #include <deque>
 #include <set>
 
@@ -157,6 +159,70 @@ bool checkedDirectRuntimeCall(const BinaryImage &Image, const LowOp &Op,
 
 const Import *checkedImportSlot(const BinaryImage &Image, va_t Target) {
   return checkedProviderImportSlot(Image, Target, nullptr);
+}
+
+bool isCheckedRegistrationPrint(const BinaryImage &Image, const LowOp &Call,
+                                const LowOp &Format, size_t Words,
+                                size_t &Work) {
+  constexpr uint16_t Word = sizeof(uint32_t);
+  if (!Words || Words > limits::kMaxCallArgs || Call.Opcode != NdOp::CALL ||
+      Call.NumInputs != 1 || !Call.Inputs[0].isConst() ||
+      Call.Inputs[0].Size != Word || Call.Addr > UINT32_MAX - 5 ||
+      Call.Inputs[0].Offset > UINT32_MAX - 6 || Format.Opcode != NdOp::STORE ||
+      Format.NumInputs != 2 || !Format.Inputs[1].isConst() ||
+      Format.Inputs[1].Size != Word || Format.Addr >= Call.Addr ||
+      (Call.Addr - Format.Addr != 5 && Call.Addr - Format.Addr != 6) ||
+      !chargeCalleeWork(Work, Image.Imports.size() + 1))
+    return false;
+  const auto Target = Call.Inputs[0].Offset;
+  const auto *Callee = Image.findImportStubAt(Target);
+  if (!Callee || Callee->Name != "printf" || Callee->IsDelayImport ||
+      !coff_loader::isX86LegacyCRTProvider(Callee->Module) ||
+      checkedRuntimeImportSlot(Image, Callee->IATAddr) != Callee)
+    return false;
+
+  // Require PUSH imm32 or MOV [EAX],imm32 followed by CALL rel32 and
+  // a jump through precisely the import slot checked above.
+  const auto Bytes = readImmutablePE32CodeBytes(
+      Image, Format.Addr, Call.Addr + 5 - Format.Addr, {Call.Addr - Word}, Work,
+      limits::kMaxRegistrationEHStateWork);
+  const auto Thunk =
+      readImmutablePE32CodeBytes(Image, Target, 6, {Target + 2}, Work,
+                                 limits::kMaxRegistrationEHStateWork);
+  const size_t At = Call.Addr - Format.Addr;
+  const auto Address = Format.Inputs[1].Offset;
+  if (!Bytes || !Thunk || (*Thunk)[0] != 0xff || (*Thunk)[1] != 0x25 ||
+      readLE<uint32_t>(Thunk->data() + 2) != Callee->IATAddr ||
+      (At == 5 ? (*Bytes)[0] != 0x68
+               : ((*Bytes)[0] != 0xc7 || (*Bytes)[1] != 0)) ||
+      readLE<uint32_t>(Bytes->data() + At - Word) != Address ||
+      (*Bytes)[At] != 0xe8 ||
+      uint32_t(Call.Addr + 5 + readLE<uint32_t>(Bytes->data() + At + 1)) !=
+          Target ||
+      !chargeCalleeWork(Work, Image.Segments.size() + 1))
+    return false;
+
+  // Use the segment only to locate a candidate terminator. Check the
+  // complete range including the NUL with the immutable storage owner.
+  const auto *Segment = Image.getSegmentFor(Address);
+  if (!Segment || Address - Segment->VA >= Segment->Data.size())
+    return false;
+  const size_t Begin = Address - Segment->VA;
+  const size_t Limit =
+      std::min(kMaxWindowsSEHFormatBytes, Segment->Data.size() - Begin);
+  if (!chargeCalleeWork(Work, Limit))
+    return false;
+  const auto *Start = Segment->Data.data() + Begin;
+  const size_t Size = std::find(Start, Start + Limit, 0) - Start;
+  if (Size == Limit || Size >= UINT16_MAX)
+    return false;
+  const auto Text =
+      readImmutableRegistrationImageBytes(Image, Address, Size + 1, Work);
+  if (!Text || Text->back())
+    return false;
+  const auto Count = seh_frame::x86IntegerArgumentWords(
+      llvm::StringRef(reinterpret_cast<const char *>(Text->data()), Size));
+  return Count && *Count + 1 == Words;
 }
 
 bool isCheckedRegistrationRaiseSlot(const BinaryImage &Image, va_t Target) {

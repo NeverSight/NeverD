@@ -1513,6 +1513,168 @@ TEST_P(MedPrologueSaves, APushedEntryValueIsAPrologueSave) {
   EXPECT_EQ(Func.Blocks[0].Ops.size(), 10u);
 }
 
+TEST(MedSourceStackAccesses, APrivateCallConsumesEveryRecordedWord) {
+  enum Change {
+    Match,
+    MissingWord,
+    WrongSlot,
+    DifferentValue,
+    DifferentTarget,
+    MissingStore,
+    RepeatedStore,
+    RepeatedOrigin,
+    EqualValues,
+    SameDestination,
+    OtherRegister,
+    ShiftSP,
+    UnknownWord,
+    RegisterArgument,
+    Reserved,
+    MovedWord,
+    ExtraStore,
+    AnotherCall,
+    ShortAddress,
+    AtomicStore,
+    SegmentStore,
+    LaterStore,
+    ObservedStore,
+    ShortStore,
+    WrongSequence,
+    WrongCall,
+    DeadCall,
+    Native,
+    Count
+  };
+  for (int I = Match; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(I);
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.CC = CallingConv::CDECL;
+    F.FrameSize = 96;
+    F.AnalysisOnly = Edit != Native;
+    auto &EH = F.ExceptionMetadata.emplace();
+    EH.CodeRange = {F.Entry, 0x1080};
+    EH.ParseStatus = ExceptionParseStatus::Complete;
+    EH.Encoding = ExceptionEncoding::X86ScopeTableEH3;
+    EH.Personality = ExceptionPersonality::ExceptHandler3;
+    EH.Registration.emplace();
+    auto &Facts = F.RegistrationStates.emplace().Display.emplace();
+    Facts.FrameFromEntry = -4;
+    Facts.StackFromEntry = -80;
+    Facts.PrivateStackCalls[{0x1020, 0}] = {0x1800, {{0x101b, 1}, {0x101a, 1}}};
+
+    const auto Format = MedVar::makeConst(0x2000, 4);
+    const auto Value = MedVar::makeConst(17, 4);
+    const auto Target = MedVar::makeConst(0x1800, 4);
+    auto &Block = F.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = F.Entry;
+    Block.EndAddr = 0x1025;
+    auto &Ops = Block.Ops;
+    const auto SP = [](int Version) {
+      auto V = sp(Version);
+      V.TheArch = Arch::X86;
+      V.Size = 4;
+      return V;
+    };
+    const auto Four = MedVar::makeConst(4, 4);
+    Ops = {op(NdOp::INT_SUB, SP(1), {SP(0), Four}),
+           op(NdOp::STORE, none(), {SP(1), Value}),
+           op(NdOp::INT_SUB, SP(2), {SP(1), Four}),
+           op(NdOp::STORE, none(), {SP(2), Format}),
+           op(NdOp::CALL, none(), {Target})};
+    if (Edit == Reserved || Edit == MovedWord) {
+      auto At = temp(4);
+      At.TheArch = Arch::X86;
+      At.Size = 4;
+      Ops[0] = op(NdOp::INT_ADD, At,
+                  {SP(0), Edit == Reserved ? Four : MedVar::makeConst(8, 4)});
+      Ops[1].Inputs[0] = At;
+      Ops[2] = op(NdOp::INT_ZEXT, temp(5), {SP(0)});
+      Ops[3].Inputs[0] = Ops[2].Output;
+    }
+    Ops[0].Addr = Ops[1].Addr = 0x101a;
+    Ops[2].Addr = Ops[3].Addr = 0x101b;
+    Ops[0].OriginSeq = Ops[2].OriginSeq = 0;
+    Ops[1].OriginSeq = Ops[3].OriginSeq = 1;
+    Ops[4].Addr = 0x1020;
+    Ops[4].OriginSeq = 0;
+
+    auto &Call = F.CallInfos.emplace_back();
+    Call.BlockId = 0;
+    Call.OpIdx = 4;
+    Call.IntegerRegisterArgCount = Call.FloatingRegisterArgCount = 0;
+    Call.VarArgFixedCount = 1;
+    Call.TargetAddr = Target.ConstVal;
+    Call.Args = {Format, Value};
+    Call.StackArgumentSlotBytes = 4;
+    Call.StackArgumentOffsets = {0, 4};
+    if (Edit == MissingWord)
+      Call.Args.pop_back();
+    if (Edit == WrongSlot)
+      Call.StackArgumentOffsets.back() = 8;
+    if (Edit == DifferentValue)
+      ++Call.Args.back().ConstVal;
+    if (Edit == DifferentTarget)
+      ++Call.TargetAddr;
+    if (Edit == MissingStore)
+      Ops[1].Dead = true;
+    if (Edit == RepeatedStore)
+      Ops.push_back(Ops[3]);
+    if (Edit == RepeatedOrigin || Edit == EqualValues) {
+      Ops[1].Inputs[1] = Call.Args.back() = Format;
+      if (Edit == RepeatedOrigin) {
+        auto &Stores = Facts.PrivateStackCalls.begin()->second.Stores;
+        Stores.back() = Stores.front();
+      }
+    }
+    if (Edit == SameDestination)
+      Ops[1].Inputs[0] = SP(2);
+    if (Edit == OtherRegister)
+      Ops[1].Inputs[0].RegOff = x86reg::RAX;
+    if (Edit == ShiftSP)
+      Ops[2].Inputs[1].ConstVal = 8;
+    if (Edit == UnknownWord)
+      Ops[1].Inputs[1] = Call.Args.back() =
+          MedVar::makeUnspecified(4, Arch::X86);
+    if (Edit == RegisterArgument)
+      Call.IntegerRegisterArgCount = 1;
+    if (Edit == ShortAddress)
+      Ops[1].Inputs[0].Size = 2;
+    if (Edit == ExtraStore || Edit == AnotherCall) {
+      auto More = Edit == ExtraStore ? Ops[1] : Ops[4];
+      More.Addr = 0x101c;
+      Ops.insert(Ops.begin() + 4, More);
+      ++Call.OpIdx;
+    }
+    if (Edit == AtomicStore)
+      Ops[1].MemoryOrdering = NdMemoryOrdering::Release;
+    if (Edit == SegmentStore)
+      Ops[1].MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    if (Edit == LaterStore) {
+      std::swap(Ops[1], Ops[4]);
+      Call.OpIdx = 1;
+    }
+    if (Edit == ObservedStore)
+      Ops[1].SourceObserved = true;
+    if (Edit == ShortStore)
+      Ops[1].Inputs[1].Size = 2;
+    if (Edit == WrongSequence)
+      ++Ops[3].OriginSeq;
+    if (Edit == WrongCall)
+      ++Call.OpIdx;
+    if (Edit == DeadCall)
+      Ops[4].Dead = true;
+
+    markKeptRegisterSpills(F, Arch::X86, BinaryFormat::COFF);
+    for (const auto &Op : Ops)
+      EXPECT_EQ(Op.PrologueSave,
+                Op.Opcode == NdOp::STORE &&
+                    (Edit == Match || Edit == EqualValues || Edit == Reserved));
+  }
+}
+
 TEST(MedSourceStackAccesses, EH3SavesNeedAnUnobservedCompletePushGroup) {
   enum class Use {
     Private,

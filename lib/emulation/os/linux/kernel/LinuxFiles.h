@@ -401,6 +401,9 @@ private:
   llvm::Expected<std::optional<uint64_t>>
   writeFile(OpenFile &File, llvm::ArrayRef<WriteBuffer> Buffers,
             ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>>
+  transferFile(ServiceKind Kind, const ProcessServiceEvent &Event,
+               ProcessResult &Result);
 
   static std::optional<uint64_t> unsupported(ProcessResult &Result,
                                              const char *Reason);

@@ -91,7 +91,7 @@ class Tokens {
 
 public:
   explicit Tokens(Text S) : Source(S) {}
-  bool next(Token &T, bool Arguments = false) {
+  bool next(Token &T, bool Expressions = false) {
     while (Pos < Source.size()) {
       const size_t Begin = Pos;
       const Text Rest = Source.substr(Pos);
@@ -137,8 +137,11 @@ public:
           ++Pos;
         if (!letter(C))
           continue;
+      } else if (Expressions && Rest.starts_with("->")) {
+        ++Pos;
       } else if (C != '{' && C != '}' && C != ';' &&
-                 !(Arguments && (C == '(' || C == ')' || C == ','))) {
+                 !(Expressions &&
+                   (C == '(' || C == ')' || C == ',' || C == '.'))) {
         continue;
       }
       T = {Begin, Pos};
@@ -1806,6 +1809,96 @@ std::optional<std::string> compactStacks(Text Source, const StackProof &Proof) {
       Apply(*Layout);
   } else if (!visitFrames(Source, {}, Apply)) {
     return std::nullopt;
+  }
+  if (!Copied)
+    return std::nullopt;
+  Result.append(Source.substr(Copied));
+  return Result;
+}
+
+std::optional<std::string>
+nameStackOffsets(Text Source, const std::vector<StackSlotName> &Slots) {
+  struct Candidate {
+    std::string Name;
+    size_t Body = Text::npos;
+    bool Rejected = false;
+  };
+  std::map<Text, Candidate> Names;
+  for (const auto &Slot : Slots) {
+    Text Hex = Slot.Name;
+    const bool Below = Slot.Offset < 0;
+    if (!take(Hex, Below ? "var_m" : "var_") || Hex.empty() ||
+        (Hex.size() > 1 && Hex.front() == '0') ||
+        Hex.find_first_not_of("0123456789ABCDEF") != Text::npos)
+      continue;
+    uint64_t Bytes = 0;
+    const auto Parsed =
+        std::from_chars(Hex.data(), Hex.data() + Hex.size(), Bytes, 16);
+    const auto At = static_cast<uint64_t>(Slot.Offset);
+    if (Parsed.ec != std::errc{} || Bytes != (Below ? 0 - At : At))
+      continue;
+    auto [It, Unique] = Names.try_emplace(
+        Slot.Name, Candidate{(Below ? "local_" : "entry_") + std::string(Hex)});
+    if (!Unique)
+      It->second.Rejected = true;
+  }
+  if (Names.empty())
+    return std::nullopt;
+
+  // Check the entire unit for a collision. A generated-looking field or
+  // helper in the prelude need not be the slot named in this function.
+  std::set<Text> Taken;
+  std::vector<std::pair<Token, const Candidate *>> Uses;
+  Lines Code(Source);
+  Tokens Lex(Source);
+  size_t Depth = 0, Body = Text::npos;
+  Token T;
+  Text Previous;
+  while (Lex.next(T, true)) {
+    const Text Name = T.text(Source);
+    if (Name == "{") {
+      if (Depth == 0)
+        Body = Previous == ")" ? T.Begin : Text::npos;
+      ++Depth;
+    } else if (Name == "}") {
+      if (!Depth)
+        return std::nullopt;
+      --Depth;
+      if (Depth == 0)
+        Body = Text::npos;
+    } else if (Name.starts_with("local_") || Name.starts_with("entry_")) {
+      Taken.insert(Name);
+    } else if (Name.starts_with("var_")) {
+      auto It = Names.find(Name);
+      if (It != Names.end() && !It->second.Rejected) {
+        auto &C = It->second;
+        if (Body == Text::npos || Previous == "." || Previous == "->") {
+          C.Rejected = true;
+        } else if (scalarBytes(Previous)) {
+          const auto Row = Code.row(T.Begin);
+          const auto F = readField(Code[Row], Row, 0);
+          if (Depth != 1 || C.Body != Text::npos || !F || !F->Bytes ||
+              F->Name.data() != Name.data())
+            C.Rejected = true;
+          C.Body = Body;
+        } else if (C.Body != Body) {
+          C.Rejected = true;
+        }
+        Uses.emplace_back(T, &C);
+      }
+    }
+    Previous = Name;
+  }
+  if (Depth || !Lex.complete())
+    return std::nullopt;
+  std::string Result;
+  size_t Copied = 0;
+  for (const auto &[Use, C] : Uses) {
+    if (C->Rejected || Taken.contains(C->Name))
+      continue;
+    Result.append(Source.substr(Copied, Use.Begin - Copied));
+    Result.append(C->Name);
+    Copied = Use.End;
   }
   if (!Copied)
     return std::nullopt;

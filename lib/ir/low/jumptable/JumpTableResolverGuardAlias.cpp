@@ -973,6 +973,11 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
             }
             return nullptr;
           };
+          const auto isLowWordField = [&](const Field &F) {
+            return Value.Size == 4 && IndependentKill->Output.Size == 8 &&
+                   F.Shift && F.Shift < 32 &&
+                   F.Mask <= (widthMask(4) >> F.Shift);
+          };
           int At = exactAt(Value, Before);
           if (At == -2)
             return true;
@@ -983,21 +988,17 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
             if (!tryCandidateEvidence())
               return true;
             if (At < 0) {
-              // The W extraction may precede the guard block. If this X
-              // extraction uses only low-word bits, keep the compare for the
-              // reaching-value proof. This does not claim identity: a source
-              // write, another field or an alternate predecessor must still
-              // pass that proof before the guard can supply a tighter bound.
-              if (!Value.isReg() || Value.Size != 4 || !(Cur == Value) ||
-                  IndependentKill->Output.Size != 8 ||
-                  IndependentKill->Output.Offset != Value.Offset)
+              // A W register live into the guard can hold a field extracted
+              // before the incoming paths split. A later UBFX of the low
+              // word into X may repeat it. Leave equality and the domain
+              // to the CFG proof below, not the local mask.
+              if (!sameVar(Cur, Value) || !Cur.isReg() || Cur.Size != 4 ||
+                  IndependentKill->Output.Size != 8)
                 return false;
-              const auto Recomputed =
-                  parseAnd(*IndependentKill, findBeforeKill);
-              return BudgetMiss ||
-                     (Recomputed && Recomputed->Shift &&
-                      Recomputed->Shift < 32 &&
-                      Recomputed->Mask <= (widthMask(4) >> Recomputed->Shift));
+              const auto Killed = parseAnd(*IndependentKill, findBeforeKill);
+              if (BudgetMiss)
+                return true;
+              return Killed && isLowWordField(*Killed);
             }
             const LowOp &Op = Ops[At];
             if (Op.NumInputs < 1 || Op.NumInputs > std::size(Op.Inputs))
@@ -1034,6 +1035,11 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
           if (Compared->Mask != Killed->Mask ||
               Compared->Shift != Killed->Shift)
             return false;
+          // The source can itself be a low-word copy. Equal extraction
+          // coordinates warrant the same CFG query even when the two
+          // destinations differ. This does not establish value identity.
+          if (isLowWordField(*Killed))
+            return true;
           const NdVar &Left = *Compared->Source;
           const NdVar &Right = *Killed->Source;
           if (!Left.isReg() || !Right.isReg() || Left.Space != Right.Space)

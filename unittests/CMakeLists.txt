@@ -366,6 +366,33 @@ target_include_directories(NeverDLocalTypesDebugContextTests PRIVATE
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi")
 
 if(TARGET neverd AND Python3_EXECUTABLE)
+  add_test(NAME NeverDArm64LinuxTraceCalls
+    COMMAND "${Python3_EXECUTABLE}" -B -m scripts.tests.test_arm64_linux_tracepoints
+      --neverd $<TARGET_FILE:neverd> --btf
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(NeverDArm64LinuxTraceCalls PROPERTIES
+    TIMEOUT 120 LABELS "NeverDArm64LinuxAlternatives")
+  if(NEVERD_ANDROID12_GKI_ABI)
+    set(_neverd_gki_test_options)
+    if(NEVERD_ANDROID12_GKI_BUILD)
+      list(APPEND _neverd_gki_test_options --build "${NEVERD_ANDROID12_GKI_BUILD}")
+    endif()
+    add_test(NAME NeverDArm64LinuxGKI
+      COMMAND "${Python3_EXECUTABLE}" -B -m scripts.tests.test_arm64_linux_gki
+        --neverd $<TARGET_FILE:neverd> --abi "${NEVERD_ANDROID12_GKI_ABI}"
+        ${_neverd_gki_test_options}
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(NeverDArm64LinuxGKI PROPERTIES
+      TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "NeverDArm64LinuxAlternatives")
+  endif()
+  if(NEVERD_ANDROID12_GKI_BUILD)
+    add_test(NAME NeverDArm64LinuxTracepoints
+      COMMAND "${Python3_EXECUTABLE}" -B -m scripts.tests.test_arm64_linux_tracepoints
+        --neverd $<TARGET_FILE:neverd> --build "${NEVERD_ANDROID12_GKI_BUILD}"
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(NeverDArm64LinuxTracepoints PROPERTIES
+      TIMEOUT 180 SKIP_RETURN_CODE 77 LABELS "NeverDArm64LinuxAlternatives")
+  endif()
   add_test(NAME NeverDArm64LinuxAddresses
     COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_linux_addresses.py"

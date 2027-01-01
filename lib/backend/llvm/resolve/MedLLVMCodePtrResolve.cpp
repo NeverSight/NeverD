@@ -1052,6 +1052,14 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
       return nullptr;
     }
   }
+  // A rounded MIPS page is not a mapped data pointer in the input. Its
+  // signed addend belongs to the initializer of the same writable mirror.
+  if (Img->MIPS)
+    for (const auto &[S, Binding] : runSlots(DataSymbolBindings))
+      if (Binding.Definition &&
+          std::binary_search(Img->MIPS->UnmappedGOTPageSlots.begin(),
+                             Img->MIPS->UnmappedGOTPageSlots.end(), S))
+        SlotsByVA.emplace(S, PtrSlot{PtrSlotKind::Data, {}});
   for (uint64_t S : runSlots(ConflictingImportStorageSlots)) {
     if (!FatalCodePointerResolution && !FatalDataPointerResolution)
       syncError()

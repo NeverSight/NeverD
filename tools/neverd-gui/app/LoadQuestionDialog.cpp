@@ -12,8 +12,8 @@
 #include "ScreenRoom.h"
 #include "Theme.h"
 
-#include <QCoreApplication>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFont>
 #include <QLabel>
 #include <QPushButton>
@@ -116,18 +116,22 @@ LoadQuestionDialog::LoadQuestionDialog(const QString &name, const Text &text,
 }
 
 void LoadQuestionDialog::fitHeight() {
-  // The lines reach the layout's size once its requests are handled.
-  QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
   layout()->activate();
-  setFixedHeight(heightForWidth(width()));
+  const int needed = heightForWidth(width());
+  if (maximumHeight() != needed)
+    setFixedHeight(needed);
 }
 
-void LoadQuestionDialog::showEvent(QShowEvent *event) {
-  // The style sheet gives the detail line its font as the dialog polishes,
-  // after the constructor measured it: a Chinese or Japanese detail then
-  // needed a pixel more than the dialog had.
-  fitHeight();
-  QDialog::showEvent(event);
+bool LoadQuestionDialog::event(QEvent *event) {
+  if (event->type() != QEvent::Show && event->type() != QEvent::LayoutRequest)
+    return QDialog::event(event);
+
+  // Polish can change the path font. A later change of reading size can
+  // rewrap the warning while the user is deciding which answer to give.
+  const bool handled = QDialog::event(event);
+  if (isVisible())
+    fitHeight();
+  return handled;
 }
 
 } // namespace neverd::gui

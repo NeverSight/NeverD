@@ -33,7 +33,6 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/AArch64/AArch64LinuxCallbacks.h"
-#include "neverd/ir/med/AArch64/AArch64LinuxFormat.h"
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedCallClobber.h"
@@ -8503,6 +8502,16 @@ void recoverCallAbi(
         StackPartOffsets.resize(
             std::min(StackPartOffsets.size(), StackPart.size()));
       }
+      if (PushedWords && (IsDirectImport || IsIndirectImport) &&
+          !PatchedCallee && !PrototypeArguments && !Op.SourceCallHint &&
+          !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+          !Op.IsTailCall && !IsTailJump && !CI.SourceCalleeType &&
+          IntPart.empty() && FoundFP.empty() && !StackPart.empty())
+        if (const auto Words =
+                PushedWords->printfSpills(Ctx, StackPart, StackPartOffsets)) {
+          StackPart.resize(*Words);
+          StackPartOffsets.resize(*Words);
+        }
       bool CompleteLogger = false;
       // Discard adjacent locals only after the entire proved argument
       // run is present, including both physical slots of wide integers.
@@ -9096,8 +9105,28 @@ void recoverCallAbi(
       if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF && CI.IsIndirect &&
           !IsIndirectImport && !IsTailJump && HaveCallSpDelta &&
           Func.FrameSize > 0 && CallSpDelta == -Func.FrameSize &&
-          CallLaneOps.empty())
+          CallLaneOps.empty()) {
         settleI386StackAddressCall(Ctx, CI);
+        // A register call can reload a private word just above the
+        // outgoing area. Once every argument up to it is accounted for,
+        // a second stack scan must not append the target as an argument.
+        constexpr int64_t Word = sizeof(uint32_t);
+        if (TargetSlot && OI && Blk.Ops[OI - 1].Addr != Op.Addr &&
+            !CI.ArgumentsFromPrototype && !CI.StackArgumentsCounted &&
+            !CI.SourceCalleeType && CI.VarArgFixedCount < 0 &&
+            CI.IntegerRegisterArgCount == 0 &&
+            CI.FloatingRegisterArgCount == 0 &&
+            CI.StackArgumentSlotBytes == Word && !CI.Args.empty() &&
+            CI.StackArgumentOffsets.size() == CI.Args.size() &&
+            *TargetSlot - CallSpDelta == int64_t(CI.Args.size()) * Word) {
+          bool Complete = true;
+          for (const auto &[K, Arg] : llvm::enumerate(CI.Args))
+            Complete &= Arg.Size == Word &&
+                        CI.StackArgumentOffsets[K] == int64_t(K) * Word;
+          if (Complete)
+            CI.StackAddressSetup = true;
+        }
+      }
       RecordCall();
     }
   }

@@ -25,7 +25,7 @@ extern "C" {
 /// does (`x86_64`, `aarch64`, `arm`, `mips64el`, `riscv64`, `powerpc64le`,
 /// `evm`, `sbf`, `jvm`, `dex`, `python`, `lua`, `luajit`, `luau`,
 /// `luastack`, `wasm`, `cil`, `avr`, `m68k`, `sparc`, `sparcv9`, `xtensa`,
-/// `xtensa-call0`, ...); NULL or empty means the loaded binary's,
+/// `xtensa-call0`, `spu`, ...); NULL or empty means the loaded binary's,
 /// which needs a loaded session. \p Mnemonic is the mnemonic as a listing
 /// writes it, with
 /// any prefixes (`rep movsb`, `jz`, `addseq`, `vpaddd`); it must not be empty.

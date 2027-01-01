@@ -56,6 +56,8 @@ def exercise(tui, cli, root, server):
     ws = Workspace(cli, server, root)
     try:
         ws.create({}, title="Library")
+        # Keep the scripted request pairs independent of idle memory generation.
+        assert ws.invoke("updateMemorySettings", True, False)
         ws.invoke("renameSession", ws.state["activeId"], "", "", "Permission notes")
         assert ws.state["activeProject"]["objectApprovalMode"] == "inherit"
         assert not ws.state["autoAddAnalysisObjects"]

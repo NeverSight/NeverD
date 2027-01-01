@@ -83,6 +83,38 @@ TEST(CalleeSignatureMemo, NoReturnNamesFollowTheAdoptedImage) {
   EXPECT_FALSE(Memo.noReturnTargets().contains(Other, 0x3000));
 }
 
+TEST(CalleeSignatureMemo, KernelIndexesFollowTheAdoptedImage) {
+  using namespace neverd;
+  BinaryImage Image, Other;
+  Symbol F = Symbol::makeFunc(0x4000, 8);
+  F.Name = "original";
+  F.Origin = NameOrigin::Stated;
+  Image.Symbols.push_back(F);
+  PipelineResult Result;
+  OmittedCalleeMemo Memo;
+  auto Owners = std::make_shared<const ExecutableCodeOwnerIndex>(
+      Image, ExecutableCodeOwnerIndex::SymbolLookup::Indexed);
+  auto Calls = Memo.callIndexes(Image);
+  Memo.InventoryCalls = Calls;
+  std::weak_ptr HeldOwners = Owners;
+  std::weak_ptr HeldCalls = Calls;
+  Memo.adopt(Image, Result, Owners);
+  EXPECT_EQ(&Memo.codeOwners(), Owners.get());
+  EXPECT_EQ(&Memo.functionNames(), &Calls->functionNames());
+  Owners.reset();
+  Calls.reset();
+  Memo.adopt(Image, Result);
+  EXPECT_FALSE(HeldOwners.expired());
+  EXPECT_FALSE(HeldCalls.expired());
+  Image.Exports.push_back({"published", 0, 0x4000});
+  EXPECT_EQ(Memo.functionNames().at(0x4000), "published");
+  EXPECT_TRUE(HeldCalls.expired());
+  EXPECT_FALSE(HeldOwners.expired());
+  Memo.adopt(Other, Result);
+  EXPECT_TRUE(HeldOwners.expired());
+  EXPECT_TRUE(Memo.functionNames().empty());
+}
+
 TEST(CalleeSignatureMemo, AKeptBodyServesWhileTheSummariesItReadHold) {
   // A callee body kept from one run serves another whose call summaries read
   // the same under every key the conversion read them under; summaries under

@@ -96,3 +96,68 @@ int guest_bad_device(struct Device *Dev, Word Mode) {
     _dev_err(Dev, "%p", p);
   return 0;
 }
+
+extern int dev_err_probe(const struct Device *, int, const char *, ...);
+extern int dev_warn_probe(const struct Device *, int, const char *, ...);
+
+Word guest_probe(struct Device *dev, unsigned mode) {
+  if (mode == 1)
+    return dev_err_probe(dev, 0, "not an error");
+  if (mode == 2)
+    return dev_err_probe(dev, -4096, "out of range");
+  if (mode == 3)
+    return dev_err_probe(0, -517, "missing device");
+  if (mode == 4)
+    return dev_err_probe(dev, -12, (const char *)1) == -12 ? 42 : 1;
+  if (mode == 5)
+    return dev_err_probe(dev, -517, "bad%q");
+  if (mode == 6)
+    return dev_err_probe(dev, -517, "%0512d", 1);
+  if (mode == 7)
+    return dev_err_probe(dev, -1, "denied") == -1 ? 42 : 1;
+  if (dev_err_probe(dev, -22, "sensor %u/%s/%d %llx %d %ld\n", 7U, "v1", -9,
+                    0x12345678deadbeefULL, 4, -2L) != -22)
+    return 1;
+  if (dev_warn_probe(dev, -4095, "code %u", 8U) != -4095)
+    return 2;
+  if (dev_err_probe(dev, -12, "allocation\n") != -12)
+    return 3;
+  if (dev_err_probe(dev, -517, "clock %s\n", "slow") != -517 ||
+      dev_warn_probe(dev, -517, "bus %d", 9) != -517)
+    return 4;
+  return 42;
+}
+
+struct NetDevice;
+#define DECLARE_LOG(level)                                                     \
+  extern void netdev_##level(struct NetDevice *, const char *, ...)
+DECLARE_LOG(emerg);
+DECLARE_LOG(alert);
+DECLARE_LOG(crit);
+DECLARE_LOG(err);
+DECLARE_LOG(warn);
+DECLARE_LOG(notice);
+DECLARE_LOG(info);
+extern void netdev_printk(const char *, struct NetDevice *, const char *, ...);
+extern void __dynamic_netdev_dbg(void *, struct NetDevice *, const char *, ...);
+
+Word guest_net_log(struct NetDevice *Dev, Word Mode) {
+  if (Mode == 1)
+    netdev_printk("bad", Dev, "invalid");
+  else if (Mode == 2)
+    netdev_warn((struct NetDevice *)-22, "invalid");
+  else if (Mode == 3)
+    __dynamic_netdev_dbg(0, Dev, "invalid");
+  else {
+    netdev_emerg(Dev, "power");
+    netdev_alert(Dev, "alert\n");
+    netdev_crit(Dev, "link %d", -1);
+    netdev_err(Dev, "termination: %pe\n", (void *)-22);
+    netdev_warn(Dev, "channel %d %llx", 2, 0x12345678deadbeefULL);
+    netdev_notice(Dev, "state:%s", "up");
+    netdev_info(Dev, "ids %d %d %d %d %d %d %d %d\n", 1, 2, 3, 4, 5, 6, 7, -8);
+    netdev_printk("\0015", 0, "\0013no interface");
+    __dynamic_netdev_dbg((void *)0x4350, Dev, "queue %u\n", 16U);
+  }
+  return 42;
+}

@@ -31,6 +31,7 @@
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/MachO/FunctionBody.h"
+#include "neverd/loader/MetadataOrder.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/Parallel.h"
@@ -176,12 +177,20 @@ struct AArch64EntryProofs {
   AArch64EntryProofs(const BinaryImage &Image,
                      const libc::NoReturnTargetIndex &Names)
       : Owners(Image), Roots(Image),
-        Callees(Image, nullptr, &Names, &Roots, &Owners) {}
+        Callees(Image, nullptr, &Names, &Roots, &Owners),
+        Kernel(Image.BytePatchRanges.empty() ? Image.AArch64LinuxKernel.get()
+                                             : nullptr) {}
   ExecutableCodeOwnerIndex Owners;
   detail::AbsoluteRelocationRootIndex Roots;
   InternalNoReturnIndex Callees;
+  const AArch64LinuxKernelMetadata *Kernel;
   /// Entries already accepted on their own metadata or ordinary decode.
   std::set<va_t> Accepted;
+
+  bool alreadyKnown(va_t Entry) const {
+    return Accepted.contains(Entry) ||
+           (Kernel && Kernel->hasEmbeddedFunctionStart(Entry));
+  }
 };
 } // namespace func_detect_detail
 
@@ -893,7 +902,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                     Proofs ? &*Proofs : nullptr);
     std::erase_if(DirectCallTargets, [&](va_t Addr) {
       return !IsEntryCandidate(Addr) ||
-             (Proofs && (Proofs->Accepted.contains(Addr) ||
+             (Proofs && (Proofs->alreadyKnown(Addr) ||
                          (!MarkedAArch64Entries.contains(Addr) &&
                           runsIntoAArch64(Img, Dec, Addr, Proofs->Callees))));
     });
@@ -1173,6 +1182,15 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     return Img.Format == BinaryFormat::MachO &&
            DirectCallTargets.count(Addr) != 0;
   };
+  // A switch extent is inferred from local paths. Its interior
+  // prologues alone have already been excluded from the marker scan.
+  // An independent BL to one still needs ordinary decode verification.
+  const auto IsCalledSwitchEntry = [&](va_t Addr) {
+    const auto *Kernel = Img.AArch64LinuxKernel.get();
+    return Kernel && Img.BytePatchRanges.empty() &&
+           llvm::binary_search(Kernel->EmbeddedSwitchMarkers, Addr) &&
+           DirectCallTargets.contains(Addr);
+  };
   auto IsCoveredImportCallTarget = [&](va_t Addr) {
     // One linker-generated unwind row can cover the whole PLT. A direct
     // call to an exact import veneer still names a distinct callable entry;
@@ -1200,7 +1218,15 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   Listed.reserve(Results.size());
   for (const auto &[Addr, Name] : Results)
     Listed.push_back(Addr);
-  llvm::sort(Listed);
+  // The embedded kernel table contributes a long ordered run, often
+  // between the image entry and independently discovered addresses.
+  const auto SortAddresses = [&](auto &Addresses) {
+    if (Img.AArch64LinuxKernel)
+      stableSortMetadata(Addresses);
+    else
+      llvm::sort(Addresses);
+  };
+  SortAddresses(Listed);
   auto NextListed = Listed.begin();
   for (va_t Addr : Entries) {
     func_detect_detail::checkCancellation(Cancellation);
@@ -1215,6 +1241,13 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
 
   if (hasEntryPoint(Img) || RelocationsOnly) {
     std::vector<va_t> Trusted{Img.Entry};
+    // Corroborated kernel definitions are starts even without a known
+    // size. Keep them distinct from scan hits and from the mutable set
+    // of entries that actually passed bounded semantic verification.
+    if (Img.AArch64LinuxKernel && Img.BytePatchRanges.empty()) {
+      const auto &Starts = Img.AArch64LinuxKernel->EmbeddedFunctionStarts;
+      Trusted.insert(Trusted.end(), Starts.begin(), Starts.end());
+    }
     // PE exports are untyped: executable-section data can legally appear in
     // the export directory alongside functions.  A COFF export is therefore
     // trusted only when unwind/function-symbol metadata below also identifies
@@ -1243,8 +1276,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       if (Sym.Size > 0 || StatedEntry)
         Trusted.push_back(Sym.Addr);
     }
-    llvm::sort(Trusted);
-    llvm::sort(ExplicitFunctionStarts);
+    SortAddresses(Trusted);
+    SortAddresses(ExplicitFunctionStarts);
 
     const auto &Known = Img.KnownCodeRanges;
     auto InsideKnownButNotStart = [&](va_t A) -> bool {
@@ -1293,7 +1326,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                UntypedCOFFExports.count(Addr) ||
                ARMUnwindCandidates.count(Addr) ||
                IsCoveredMachODirectCallTarget(Addr) ||
-               IsCoveredImportCallTarget(Addr) ||
+               IsCalledSwitchEntry(Addr) || IsCoveredImportCallTarget(Addr) ||
                sorted::contains64(
                    ExplicitFunctionStarts.data(), ExplicitFunctionStarts.size(),
                    normalizeCodeAddress(Addr, Img.Arch, Img.Mode)) ||
@@ -1479,7 +1512,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
 
   // All sources, including x86 forwarding targets, have contributed. The
   // remaining filters preserve order and publication also uses it.
-  std::sort(Results.begin(), Results.end());
+  SortAddresses(Results);
 
   // Reject auto-detected entries that fall strictly *inside* a sized function
   // symbol's [Addr, Addr+Size) range.  Such a symbol claims its whole extent as
@@ -1520,11 +1553,13 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     if (!SizedRanges.empty()) {
       // Walk both inputs in address order. A range can still cover the
       // candidate after a smaller nested range has ended.
-      if (!std::is_sorted(SizedRanges.begin(), SizedRanges.end()))
-        std::sort(SizedRanges.begin(), SizedRanges.end());
-      if (!std::is_sorted(FunctionSymbolStarts.begin(),
+      if (Img.AArch64LinuxKernel ||
+          !std::is_sorted(SizedRanges.begin(), SizedRanges.end()))
+        SortAddresses(SizedRanges);
+      if (Img.AArch64LinuxKernel ||
+          !std::is_sorted(FunctionSymbolStarts.begin(),
                           FunctionSymbolStarts.end()))
-        std::sort(FunctionSymbolStarts.begin(), FunctionSymbolStarts.end());
+        SortAddresses(FunctionSymbolStarts);
       // A sized function symbol ordinarily claims its whole [Addr, Addr+Size)
       // extent.  An explicit function symbol at an interior address is stronger
       // evidence, as is a Mach-O direct-call target that survived the
@@ -1551,7 +1586,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
             NextSymbol != FunctionSymbolStarts.end() && *NextSymbol == Addr;
         if (!IsSymbol && Addr < FurthestEnd &&
             !IsCoveredMachODirectCallTarget(Addr) &&
-            !IsCoveredImportCallTarget(Addr))
+            !IsCalledSwitchEntry(Addr) && !IsCoveredImportCallTarget(Addr))
           continue;
         if (Retained != I)
           Results[Retained] = std::move(Results[I]);
@@ -2032,6 +2067,42 @@ void FuncDetector::scanCallTargets(
       llvm::sort(Direct);
       Out.insert(Direct.begin(), Direct.end());
     }
+    // In an unlabelled gap a directly called body can test a register,
+    // or a byte loaded through an argument, before saving LR. The test
+    // skips the save. An independent call or label still owns its entry.
+    const auto FollowsCalledTest = [&](va_t Entry) {
+      if (!A64->Kernel || Entry < 8 || A64Entries.DirectTargets.contains(Entry))
+        return false;
+      const bool Load = !A64Entries.DirectTargets.contains(Entry - 4);
+      if (Load && (Entry < 12 || !A64Entries.DirectTargets.contains(Entry - 8)))
+        return false;
+      const va_t Start = Entry - (Load ? 8 : 4);
+      const auto &Starts = A64->Kernel->EmbeddedTextStarts;
+      const auto Next = llvm::lower_bound(Starts, Start);
+      if (Next != Starts.end() && *Next <= Entry)
+        return false;
+      const auto *Bytes = Img.readVA(Start - 4, Entry - Start + 8);
+      if (!Bytes || !isAArch64BlockEndWord(readLE<uint32_t>(Bytes)))
+        return false;
+      const auto Head = readLE<uint32_t>(Bytes + (Entry - Start));
+      const auto Save = readLE<uint32_t>(Bytes + (Entry - Start) + 4);
+      if (!(isAArch64FramePushWord(Save) || AArch64SignLR.matches(Save)) ||
+          !(branch::A64CompareBranch.matches(Head) ||
+            branch::A64TestBranch.matches(Head)))
+        return false;
+      if (Load) {
+        // LDRB Wt, [X0-X7] followed by CBZ/CBNZ Wt.
+        const auto Read = readLE<uint32_t>(Bytes + 4);
+        if ((Read & 0xffffff00u) != 0x39400000u ||
+            !branch::A64CompareBranch.matches(Head) || (Head >> 31) ||
+            (Read & 31) == 31 || (Read & 31) != (Head & 31))
+          return false;
+      }
+      const auto Delta = branch::a64ConditionalBranchDisplacement(Head);
+      return Delta && *Delta > 4 &&
+             static_cast<va_t>(*Delta) <= InvalidVA - (Entry - 4) &&
+             Img.hasExecutableCodeOwnerRange(Entry - 4 + *Delta, 4);
+    };
     auto &Markers = A64Entries.EntryCandidates;
     if (Markers.empty())
       return;
@@ -2045,7 +2116,7 @@ void FuncDetector::scanCallTargets(
         // A forwarding branch can leave its old frame save in linker-owned
         // code. A direct BL to it contributes independent evidence.
         const bool Seeded = Out.contains(Entry);
-        if (A64->Accepted.contains(Entry) ||
+        if (A64->alreadyKnown(Entry) || FollowsCalledTest(Entry) ||
             (!Seeded && machOInteriorAddressOwner(Img, Entry)))
           Markers[I] = InvalidVA;
         else
@@ -2221,6 +2292,21 @@ void FuncDetector::scanCallTargets(
       AddRange(Img.getSegmentFor(Start), Start, End - Start);
 
   // Sections, unwind records and sized symbols often cover the same words.
+  // A flat Image or EFI section can map the kernel's constants as
+  // executable. Skip their words as sources of calls, markers and
+  // conditional edges. Explicit entries and calls from code survive.
+  std::pair<va_t, va_t> Constants{};
+  if (A64 && A64->Kernel && !Img.IsRelocatable &&
+      (Img.Format == BinaryFormat::Raw || Img.Format == BinaryFormat::COFF)) {
+    const auto [Begin, Limit] = A64->Kernel->ReadOnlyData;
+    if (Begin < Limit && Begin % 4 == 0 && Limit % 4 == 0 &&
+        (Img.Entry < Begin || Img.Entry >= Limit)) {
+      const auto &Text = A64->Kernel->EmbeddedTextStarts;
+      const auto First = llvm::lower_bound(Text, Begin);
+      if (First == Text.end() || *First >= Limit)
+        Constants = {Begin, Limit};
+    }
+  }
   // Each AArch64 word yields the same evidence wherever the scan starts.
   for (auto &[Seg, Ranges] : A64Ranges) {
     llvm::sort(Ranges);
@@ -2230,14 +2316,24 @@ void FuncDetector::scanCallTargets(
         End = std::max(End, Ranges[I++].second);
         func_detect_detail::checkCancellation(Cancellation);
       }
-      const size_t ChunkSize =
-          llvm::alignTo(std::max<size_t>(MinChunk, (End - Start) / ThreadsN),
-                        branch::A64InstructionBytes);
-      while (Start < End) {
-        const va_t Next = Start + std::min<va_t>(ChunkSize, End - Start);
-        Chunks.push_back({Seg, Start, Next});
-        Start = Next;
-        func_detect_detail::checkCancellation(Cancellation);
+      const auto AddChunks = [&](va_t Lo, va_t Hi) {
+        if (Lo >= Hi)
+          return;
+        const size_t ChunkSize =
+            llvm::alignTo(std::max<size_t>(MinChunk, (Hi - Lo) / ThreadsN),
+                          branch::A64InstructionBytes);
+        while (Lo < Hi) {
+          const va_t Next = Lo + std::min<va_t>(ChunkSize, Hi - Lo);
+          Chunks.push_back({Seg, Lo, Next});
+          Lo = Next;
+          func_detect_detail::checkCancellation(Cancellation);
+        }
+      };
+      if (End <= Constants.first || Start >= Constants.second)
+        AddChunks(Start, End);
+      else {
+        AddChunks(Start, Constants.first);
+        AddChunks(Constants.second, End);
       }
     }
   }

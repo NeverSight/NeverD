@@ -2969,6 +2969,11 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
 
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::addressedRecordMember(const llvm::Value *Ptr) const {
+  // Only a derived pointer can name a member here. A parameter names
+  // the record itself, and integer arithmetic on its address can wrap.
+  // Neither a null check nor a sum of address bits requires a live object.
+  if (!Ptr->getType()->isPointerTy() || llvm::isa<llvm::Argument>(Ptr))
+    return std::nullopt;
   // Match the wider view first, keeping a nested record at its own start.
   if (auto Member = typedRecordAccess(Ptr, sizeof(uint64_t),
                                       /*EnterNestedAtZero=*/false))

@@ -1040,7 +1040,7 @@ public:
                                   c_detail::ArgumentTransfer &Step,
                                   c_detail::ParameterDomains &Seed) const;
   llvm::DenseMap<std::pair<const HighExpr *, unsigned>, std::string>
-      WindowsArgumentTexts;
+      CallArgumentTexts;
   llvm::DenseMap<std::pair<const HighExpr *, unsigned>,
                  c_detail::ArgumentDomain>
       WindowsArgumentDomains;

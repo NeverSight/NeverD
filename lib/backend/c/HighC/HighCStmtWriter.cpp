@@ -1318,6 +1318,145 @@ void HighCWriter::writeActingParts(const HighExpr &E, int Indent) {
   }
 }
 
+// A set of allowed tags has one continuation and one rejection:
+// if (tag != A) { if (tag != B) return error; } use(tag);
+// Inspect the original tests so that each case keeps its source location.
+// A switch must not capture a break belonging to an enclosing loop.
+static llvm::SmallVector<const HighStmt *, 4>
+allowedTagTests(const HighStmt &First) {
+  llvm::SmallVector<const HighStmt *, 4> Tests;
+  const HighStmt *Test = &First;
+  const HighExpr *Key = nullptr;
+  std::set<uint64_t> Values;
+  while (Test && Test->Kind == StmtKind::If && Test->ElseBody.empty() &&
+         Test->Cond && Test->Cond->Kind == ExprKind::BinOp &&
+         Test->Cond->Op == NdOp::INT_NOTEQUAL &&
+         Test->Cond->Operands.size() == 2) {
+    const auto &L = Test->Cond->Operands[0];
+    const auto &R = Test->Cond->Operands[1];
+    if (!L || L->Kind != ExprKind::Var ||
+        (L->Var.Kind != MedVar::Temp && L->Var.Kind != MedVar::Reg &&
+         L->Var.Kind != MedVar::Param) ||
+        !L->Type || L->Type->Kind != NdTypeKind::Int || !L->Type->Size ||
+        L->Type->Size > sizeof(uint64_t) || (Key && !Key->structuralEq(*L)) ||
+        !R || R->Kind != ExprKind::Const || !R->Type ||
+        R->Type->Size != L->Type->Size ||
+        isAddressProvenance(R->ConstProvenance))
+      return {};
+    Key = L.get();
+    const auto Bits = llvm::maskTrailingOnes<uint64_t>(8 * L->Type->Size);
+    if (!Values.insert(R->ConstVal & Bits).second)
+      return {};
+    Tests.push_back(Test);
+    const auto &Body = Test->Body;
+    Test = nullptr;
+    for (const auto &Part : Body) {
+      if (Part.Kind == StmtKind::Nop ||
+          (Part.Kind == StmtKind::Block && Part.Body.empty()))
+        continue;
+      if (Test)
+        return {};
+      Test = &Part;
+    }
+  }
+  if (!Test || Test->Kind != StmtKind::Return || Tests.size() < 2)
+    return {};
+  return Tests;
+}
+
+// A plain integer carrier needs neither a storage projection nor a second
+// write for availability. It can participate in an expression at the same
+// point on the same path.
+static bool plainIntegerCarrier(HighCWriter &W, const HighExpr &E,
+                                unsigned Bytes) {
+  if (E.Kind != ExprKind::Var ||
+      (E.Var.Kind != MedVar::Temp && E.Var.Kind != MedVar::Reg))
+    return false;
+  const auto Word = [Bytes](const TypeRef &T) {
+    return T && T->Kind == NdTypeKind::Int && !T->IsEnum && T->Size == Bytes;
+  };
+  const auto Name = W.varName(E.Var);
+  return Word(E.Type) && Word(W.declaredTypeNamed(Name)) &&
+         !W.AddressTakenNames.count(Name) && !W.statedVariableTypeNamed(Name) &&
+         !W.UnknownOnlyNames.count(Name) &&
+         !W.DeferredUnknownFlags.count(Name) && !W.CopyForward.count(Name) &&
+         !W.FieldForward.count(Name) && !W.ValueForward.count(Name) &&
+         !W.placeVarText(E, 0) && !W.frameSlotVarText(E);
+}
+
+// A sentinel check and a predicate guard the same retry. Keep the argument
+// read and the call sequenced *inside* the second operand: neither may run
+// on the sentinel path. In particular this is not an eager HighIR BOOL_AND.
+static bool writeGuardedRetry(HighCWriter &W, const HighStmt &Guard,
+                              int Indent) {
+  const auto *Loop = W.ContinuedLoop;
+  if (!Loop || Loop->Body.size() < 2 ||
+      &Loop->Body[Loop->Body.size() - 2] != &Guard ||
+      Loop->Body.back().Kind != StmtKind::Break || Guard.Kind != StmtKind::If ||
+      Guard.Body.size() < 2 || Guard.Cond->Kind != ExprKind::BinOp ||
+      Guard.Cond->Op != NdOp::INT_NOTEQUAL ||
+      Guard.Cond->Operands[1]->Kind != ExprKind::Const || W.GoLowered ||
+      W.FinallyTest || !W.GotoTargets.empty() || !W.GotoTargetUses.empty() ||
+      !W.SEHLandings.empty() || !W.SEHLandingsBehind.empty() ||
+      !W.ItaniumInvokes.empty() || !W.MsvcInvokes.empty())
+    return false;
+  const auto &Test = Guard.Body.back();
+  if (Test.Kind != StmtKind::If || !Test.Cond || Test.Body.empty() ||
+      Test.Cond->Kind != ExprKind::BinOp ||
+      (Test.Cond->Op != NdOp::INT_EQUAL &&
+       Test.Cond->Op != NdOp::INT_NOTEQUAL) ||
+      Test.Cond->Operands[1]->Kind != ExprKind::Const ||
+      Test.Body.back().Kind != StmtKind::Continue || W.stmtHiddenFromC(Test) ||
+      W.stmtSuppressedAsDead(Test) || W.BitFieldStatements.count(&Test))
+    return false;
+  const auto Captures = llvm::ArrayRef(Guard.Body).drop_back();
+  llvm::SmallVector<const HighStmt *, 2> Visible;
+  for (const auto &S : Captures) {
+    if (S.Kind != StmtKind::Assign || !S.Val || S.IsPhiCopy || S.KeepsName ||
+        S.LeavesTry || S.AbnormalExit || W.BitFieldStatements.count(&S))
+      return false;
+    if (&S == &Captures.back()) {
+      const auto *Call = returnedCall(*S.Val);
+      if (!Call || W.knownVoidCall(*Call) || isNoreturnCallExpr(*Call) ||
+          Call->IntrinsicId != Intrinsic::None)
+        return false;
+    } else if (S.Val->Kind != ExprKind::Load) {
+      return false;
+    }
+    if (W.stmtHiddenFromC(S))
+      continue;
+    if ((!Visible.empty() && &S != &Captures.back()) ||
+        W.stmtSuppressedAsDead(S) || !S.Val->Type ||
+        S.Val->Type->Kind != NdTypeKind::Int || !S.Dst ||
+        !plainIntegerCarrier(W, *S.Dst, S.Val->Type->Size))
+      return false;
+    Visible.push_back(&S);
+  }
+  auto &OS = W.OS;
+  OS << "if (" << W.exprStr(*Guard.Cond) << " && ";
+  if (!Visible.empty()) {
+    OS << "(";
+    for (const HighStmt *S : Visible)
+      W.writeMappedStmt(*S, [&] {
+        const auto Name = W.varName(S->Dst->Var);
+        OS << Name << " = "
+           << W.assignedText(W.declaredTypeNamed(Name), *S->Val,
+                             W.exprStr(*S->Val))
+           << ", ";
+      });
+  }
+  W.writeMappedStmt(Test, [&] {
+    OS << logicalConditionOperand(W.condStr(*Test.Cond), /*IsAnd=*/true);
+  });
+  if (!Visible.empty())
+    OS << ")";
+  OS << ") {\n";
+  W.writeBracedBody(Test.Body, Indent + 1);
+  W.emitIndent(Indent);
+  OS << "}\n";
+  return true;
+}
+
 void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   // A call that may unwind into a landing pad calls through the support
   // routine, which says when the pad receives its exception.
@@ -2428,6 +2567,74 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     };
     if (ElseIf != &Stmt)
       emitIndent(Indent);
+    // C's logical operators already produce precisely zero or one. A
+    // materialized truth value needs neither another branch nor a ternary.
+    // Keep both edge definitions mapped to the resulting assignment.
+    if (HasElse && ElseIf != &Stmt && PlainArm(Stmt.Body) &&
+        PlainArm(Stmt.ElseBody) && GotoTargets.empty() &&
+        GotoTargetUses.empty() && ItaniumInvokes.empty() &&
+        MsvcInvokes.empty() && Stmt.Cond->Kind == ExprKind::BinOp &&
+        (Stmt.Cond->Op == NdOp::BOOL_AND || Stmt.Cond->Op == NdOp::BOOL_OR)) {
+      auto SetsBit = [&](const HighStmt &S) {
+        return S.Kind == StmtKind::Assign && S.Dst && S.Val && S.Val->Type &&
+               S.Val->Kind == ExprKind::Const && S.Val->ConstVal <= 1 &&
+               S.Val->Type->Kind == NdTypeKind::Int && !S.KeepsName &&
+               !S.LeavesTry && !S.AbnormalExit && !stmtHiddenFromC(S) &&
+               !stmtSuppressedAsDead(S) &&
+               plainIntegerCarrier(*this, *S.Dst, S.Val->Type->Size);
+      };
+      const auto &Yes = Stmt.Body.front();
+      const auto &No = Stmt.ElseBody.front();
+      if (SetsBit(Yes) && SetsBit(No) &&
+          Yes.Val->ConstVal != No.Val->ConstVal &&
+          highSourceLocalIdentity(Yes.Dst->Var) ==
+              highSourceLocalIdentity(No.Dst->Var) &&
+          varName(Yes.Dst->Var) == varName(No.Dst->Var)) {
+        const auto Predicate = condStr(*Stmt.Cond);
+        writeObserved(Yes, [&] {
+          writeObserved(No, [&] {
+            OS << varName(Yes.Dst->Var) << " = "
+               << (Yes.Val->ConstVal ? Predicate : "!(" + Predicate + ")")
+               << ";\n";
+          });
+        });
+        break;
+      }
+    }
+    if (Stmt.Kind == StmtKind::If && ElseIf != &Stmt &&
+        Stmt.Cond->Op == NdOp::INT_NOTEQUAL && !GoLowered &&
+        GotoTargets.empty() && GotoTargetUses.empty() && !FinallyTest &&
+        SEHLandings.empty() && ItaniumInvokes.empty() && MsvcInvokes.empty()) {
+      const auto Tags = allowedTagTests(Stmt);
+      if (!Tags.empty()) {
+        const auto &Key = *Stmt.Cond->Operands[0];
+        const auto Enum = enumTypeOfExpr(Key);
+        auto Selector = exprStr(Key);
+        if (printsPointer(Key, Selector))
+          Selector = "(uintptr_t)(" + Selector + ")";
+        OS << "switch (" << Selector << ") {\n";
+        for (auto *Test : Tags) {
+          const auto Value = Test->Cond->Operands[1]->ConstVal;
+          emitIndent(Indent);
+          writeObserved(*Test, [&] {
+            OS << "case ";
+            if (auto Name = enumeratorDisplay(Enum, Value))
+              OS << *Name;
+            else
+              OS << constStr(Value, Key.Type);
+            OS << ":\n";
+          });
+        }
+        emitIndent(Indent + 1);
+        OS << "break;\n";
+        emitIndent(Indent);
+        OS << "default:\n";
+        writeBracedBody(Tags.back()->Body, Indent + 1);
+        emitIndent(Indent);
+        OS << "}\n";
+        break;
+      }
+    }
     // Two small tests with the same bypass require just one level.
     // The second operand remains short-circuited and owns its source span.
     // A named comparison is still a short test through an integer
@@ -2448,6 +2655,67 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       const auto *R = unwrapIntegerView(Test->Operands[1].get());
       return Name(R) || (R && R->Kind == ExprKind::Const);
     };
+    // Keep a guard separate from the work it protects, e.g. checking a
+    // cursor before reading its sentinel. Each edge still exits the same
+    // loop. Do not split eager operators or duplicate a label.
+    if (Stmt.Kind == StmtKind::If && ElseIf != &Stmt && PlainArm(Stmt.Body) &&
+        Stmt.Body.front().Kind == StmtKind::Break &&
+        !GotoTargets.count(Stmt.Body.front().Addr) && &Stmt != FinallyTest) {
+      const HighExpr *Test = Stmt.Cond.get();
+      const bool Negated = Test->Kind == ExprKind::UnaryOp &&
+                           Test->Op == NdOp::BOOL_NOT &&
+                           Test->Operands.size() == 1;
+      if (Negated)
+        Test = Test->Operands.front().get();
+      auto IndirectRead = [&](const ExprPtr &E) {
+        const auto *Load = peelIntegerViewOps(E.get());
+        return Load && Load->Kind == ExprKind::Load &&
+               Load->Operands.size() == 1 && Load->Operands[0] &&
+               Load->Operands[0]->Kind != ExprKind::Const;
+      };
+      // A polling loop can capture the sample before testing the limit.
+      // The timeout and the masked status are still separate exits.
+      auto LimitAndStatus = [&](const ExprPtr &Bound, const ExprPtr &Flag) {
+        const auto *Limit = unwrapIntegerView(Bound.get());
+        if (Limit && Limit->Op == NdOp::BOOL_NOT && Limit->Operands.size() == 1)
+          Limit = Limit->Operands.front().get();
+        if (!Limit ||
+            (Limit->Op != NdOp::INT_LESS && Limit->Op != NdOp::INT_LESSEQUAL) ||
+            Limit->Operands.size() != 2 ||
+            Limit->Operands[1]->Kind != ExprKind::Const ||
+            (Flag->Op != NdOp::INT_EQUAL && Flag->Op != NdOp::INT_NOTEQUAL) ||
+            Flag->Operands.size() != 2 ||
+            Flag->Operands[1]->Kind != ExprKind::Const ||
+            Flag->Operands[1]->ConstVal)
+          return false;
+        const auto *Mask = unwrapIntegerView(Flag->Operands.front().get());
+        if (!Mask || Mask->Op != NdOp::INT_AND || Mask->Operands.size() != 2 ||
+            Mask->Operands[1]->Kind != ExprKind::Const ||
+            !Mask->Operands[1]->ConstVal)
+          return false;
+        const auto *Sample = unwrapIntegerView(Mask->Operands[0].get());
+        return Sample && Sample->Kind == ExprKind::Var;
+      };
+      if (Test && Test->Op == (Negated ? NdOp::BOOL_AND : NdOp::BOOL_OR) &&
+          highOperandMayBeSkipped(*Test, 1) && Test->Operands.size() == 2 &&
+          Test->Operands[0] && Test->Operands[1] &&
+          (IndirectRead(Test->Operands[1]) ||
+           llvm::any_of(Test->Operands[1]->Operands, IndirectRead) ||
+           LimitAndStatus(Test->Operands[0], Test->Operands[1]))) {
+        auto ExitIf = [&](const HighExpr &C) {
+          OS << "if (" << (Negated ? invertCondStr(C) : condStr(C)) << ") {\n";
+          writeBracedBody(Stmt.Body, Indent + 1);
+          emitIndent(Indent);
+          OS << "}\n";
+        };
+        ExitIf(*Test->Operands[0]);
+        emitIndent(Indent);
+        ExitIf(*Test->Operands[1]);
+        break;
+      }
+    }
+    if (ElseIf != &Stmt && writeGuardedRetry(*this, Stmt, Indent))
+      break;
     if (!HasElse && CanJoin(Stmt.Body) && Simple(Stmt.Cond)) {
       const HighStmt &Inner = Stmt.Body.front();
       if (Inner.Kind == StmtKind::If && Simple(Inner.Cond) &&
@@ -2642,6 +2910,20 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     if (printsPointer(*Stmt.SwitchExpr, Selector) ||
         callPrintsPointer(*Stmt.SwitchExpr))
       Selector = "(uintptr_t)(" + Selector + ")";
+    else if (auto Bits = unsignedCarrierText(*Stmt.SwitchExpr, 0)) {
+      // Dispatch compares for equality. Where every label denotes the
+      // same value in both views, the modular arithmetic needs no signed
+      // reinterpretation. Leave promoted small integers and named cases
+      // on the original path.
+      const auto Type = printedIntegerType(*Stmt.SwitchExpr);
+      if (Type && Type->second && Type->first >= 4 &&
+          !enumTypeOfExpr(*Stmt.SwitchExpr) &&
+          llvm::all_of(Stmt.Cases, [&](const SwitchCase &C) {
+            return !CaseTexts.count(&C) &&
+                   llvm::isUIntN(Type->first * 8 - 1, C.Value);
+          }))
+        Selector = std::move(*Bits);
+    }
     OS << "switch (" << Selector << ") {\n";
     // A body that already leaves the case needs no `break` after it.
     auto endsInJump = [&](const std::vector<HighStmt> &Body) {
@@ -3256,11 +3538,70 @@ static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
   return nullptr;
 }
 
+// A predicated set/clear feeding one store is also a choice with an
+// empty join. Require complementary masks on the same integer. Do not
+// move an observable access or an address computation across the test.
+static bool isFlagUpdateChoice(const HighStmt &S) {
+  if (!S.StoreAddr || !S.StoreVal || S.ObservedStore ||
+      S.MemoryOrdering != NdMemoryOrdering::None ||
+      S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const auto &Choice = *S.StoreVal;
+  if (Choice.Kind != ExprKind::BinOp || Choice.Op != NdOp::SELECT ||
+      Choice.Operands.size() != 3 || !Choice.Operands[0] || !Choice.Type ||
+      Choice.Type->Kind != NdTypeKind::Int || !Choice.Type->Size ||
+      Choice.Type->Size > sizeof(uint64_t) || highEvaluationActs(Choice))
+    return false;
+  const auto &Addr = *S.StoreAddr;
+  if (Addr.Kind != ExprKind::Var &&
+      !(Addr.Kind == ExprKind::BinOp && Addr.Op == NdOp::INT_ADD &&
+        Addr.Operands.size() == 2 && Addr.Operands[0] && Addr.Operands[1] &&
+        Addr.Operands[0]->Kind == ExprKind::Var &&
+        Addr.Operands[1]->Kind == ExprKind::Const))
+    return false;
+  auto Arm = [&](const HighExpr *E) -> const HighExpr * {
+    auto Word = [&](const HighExpr *V) {
+      return V && V->Type && V->Type->Kind == NdTypeKind::Int &&
+             V->Type->Size == Choice.Type->Size;
+    };
+    if (Word(E) && E->Kind == ExprKind::Cast && E->Operands.size() == 1)
+      E = E->Operands[0].get();
+    if (!Word(E) || E->Kind != ExprKind::BinOp || E->Operands.size() != 2 ||
+        !Word(E->Operands[0].get()) || E->Operands[0]->Kind != ExprKind::Var ||
+        !Word(E->Operands[1].get()))
+      return nullptr;
+    return E;
+  };
+  const auto *Set = Arm(Choice.Operands[1].get());
+  const auto *Clear = Arm(Choice.Operands[2].get());
+  if (Set && Set->Op == NdOp::INT_AND)
+    std::swap(Set, Clear);
+  if (!Set || !Clear || Set->Op != NdOp::INT_OR || Clear->Op != NdOp::INT_AND ||
+      !Set->Operands[0]->structuralEq(*Clear->Operands[0]) ||
+      Set->Operands[1]->Kind != ExprKind::Const)
+    return false;
+  const auto Bit = Set->Operands[1]->ConstVal;
+  const auto Bits = llvm::maskTrailingOnes<uint64_t>(8 * Choice.Type->Size);
+  if (!llvm::isPowerOf2_64(Bit) || !(Bit & Bits))
+    return false;
+  const auto &Mask = *Clear->Operands[1];
+  if (Mask.Kind == ExprKind::Const)
+    return (Bits & ~Mask.ConstVal) == Bit;
+  return Mask.Kind == ExprKind::UnaryOp &&
+         (Mask.Op == NdOp::INT_NOT || Mask.Op == NdOp::INT_NEGATE) &&
+         Mask.Operands.size() == 1 && Mask.Operands[0] &&
+         Mask.Operands[0]->Kind == ExprKind::Const &&
+         Mask.Operands[0]->ConstVal == Bit;
+}
+
 const HighStmt *HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) {
   if (Body.empty() || Body.back().Kind != StmtKind::Return ||
       !Body.back().CxxContinuationReturnTargets.empty())
     return nullptr;
   const auto *S = beforeAnchors(Body.drop_back());
+  if (S && S->Kind == StmtKind::Store && !Body.back().RetVal &&
+      isFlagUpdateChoice(*S))
+    return S;
   if (!S || (S->Kind != StmtKind::If && S->Kind != StmtKind::IfElse &&
              S->Kind != StmtKind::While && S->Kind != StmtKind::DoWhile &&
              S->Kind != StmtKind::Switch))
@@ -3278,63 +3619,66 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
   // A real object, a partial value or an intervening conversion must
   // retain its assignment. A full integer local is just a result carrier.
   const auto &Read = *Ret.RetVal;
-  const auto Name = varName(Read.Var);
+  if (!plainIntegerCarrier(*this, Read, FuncReturnType->Size))
+    return false;
   const auto Word = [&](const TypeRef &T) {
     return T && T->Kind == NdTypeKind::Int && !T->IsEnum &&
            T->Size == FuncReturnType->Size;
   };
-  if ((Read.Var.Kind != MedVar::Temp && Read.Var.Kind != MedVar::Reg) ||
-      !Word(Read.Type) || !Word(declaredTypeNamed(Name)) ||
-      AddressTakenNames.count(Name) || statedVariableTypeNamed(Name) ||
-      UnknownOnlyNames.count(Name) || DeferredUnknownFlags.count(Name) ||
-      CopyForward.count(Name) || FieldForward.count(Name) ||
-      ValueForward.count(Name) || placeVarText(Read, 0) ||
-      frameSlotVarText(Read))
-    return false;
 
-  auto Result = [&](llvm::ArrayRef<HighStmt> Arm) -> const HighStmt * {
-    const auto *Last = beforeAnchors(Arm);
-    if (!Last)
-      return nullptr;
+  // Check the entire tree before printing. An arm that inherits the
+  // result from an earlier definition still needs the join.
+  auto Defines = [&](auto &Self, const HighStmt *Last) -> bool {
+    if (!Last || stmtHiddenFromC(*Last) || Last->AbnormalExit ||
+        Last->LeavesTry || BitFieldStatements.count(Last))
+      return false;
+    if (Last->Kind == StmtKind::IfElse)
+      return Last->Cond && Self(Self, beforeAnchors(Last->Body)) &&
+             Self(Self, beforeAnchors(Last->ElseBody));
     const auto &Set = *Last;
     if (Set.Kind != StmtKind::Assign || Set.KeepsName || !Set.Dst ||
         Set.Dst->Kind != ExprKind::Var || !Word(Set.Dst->Type) ||
         highSourceLocalIdentity(Set.Dst->Var) !=
             highSourceLocalIdentity(Read.Var) ||
-        !Set.Val || !Word(Set.Val->Type) || Set.Val->Kind == ExprKind::Undef ||
-        stmtHiddenFromC(Set) || BitFieldStatements.count(&Set))
-      return nullptr;
+        !Set.Val || !Word(Set.Val->Type) || Set.Val->Kind == ExprKind::Undef)
+      return false;
     if (const auto *Call = returnedCall(*Set.Val);
         Call && (knownVoidCall(*Call) || isNoreturnCallExpr(*Call) ||
                  Call->IntrinsicId != Intrinsic::None))
-      return nullptr;
-    return &Set;
+      return false;
+    return true;
   };
-  const auto *Yes = Result(Choice.Body);
-  const auto *No = Result(Choice.ElseBody);
-  if (!Yes || !No)
+  if (!Defines(Defines, &Choice))
     return false;
 
   // Emit the prefix on its own path and evaluate the RHS exactly where
   // the original edge assigned it. Keep both instruction mappings.
-  auto Arm = [&](const std::vector<HighStmt> &Body, const HighStmt &Set) {
-    writeStmtsIsolated(Body, Indent + 1, false, &Set - Body.data());
-    writeMappedStmt(Ret, [&] {
-      emitIndent(Indent + 1);
-      OS << "return ";
-      writeMappedStmt(Set, [&] { OS << formatReturnExpr(*Set.Val); });
-      OS << ";\n";
+  auto Emit = [&](auto &Self, const HighStmt &S, int Level) -> void {
+    if (S.Kind == StmtKind::Assign) {
+      writeMappedStmt(Ret, [&] {
+        emitIndent(Level);
+        OS << "return ";
+        writeMappedStmt(S, [&] { OS << formatReturnExpr(*S.Val); });
+        OS << ";\n";
+      });
+      return;
+    }
+    auto Arm = [&](const std::vector<HighStmt> &Body) {
+      const auto *Last = beforeAnchors(Body);
+      writeStmtsIsolated(Body, Level + 1, false, Last - Body.data());
+      Self(Self, *Last, Level + 1);
+      emitIndent(Level);
+    };
+    writeMappedStmt(S, [&] {
+      emitIndent(Level);
+      OS << "if (" << condStr(*S.Cond) << ") {\n";
+      Arm(S.Body);
+      OS << "} else {\n";
+      Arm(S.ElseBody);
+      OS << "}\n";
     });
-    emitIndent(Indent);
   };
-  writeMappedStmt(Choice, [&] {
-    emitIndent(Indent);
-    OS << "if (" << condStr(*Choice.Cond) << ") {\n";
-    Arm(Choice.Body, *Yes);
-    OS << "} else {\n";
-    Arm(Choice.ElseBody, *No);
-    OS << "}\n";
-  });
+  Emit(Emit, Choice, Indent);
   return true;
 }
 
@@ -3906,6 +4250,24 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       continue;
     }
     if (FinalJoin && !EmittedLabel) {
+      if (&S == FinalJoin && S.Kind == StmtKind::Store && InferredVoid &&
+          !BitFieldStatements.count(&S) && !stmtSuppressedAsDead(S)) {
+        const auto &Ops = S.StoreVal->Operands;
+        writeMappedStmt(S, [&] {
+          emitIndent(Indent);
+          OS << "if (" << condStr(*Ops[0]) << ") {\n";
+          HighStmt Arm = S;
+          Arm.StoreVal = Ops[1];
+          writeStmtImpl(Arm, Indent + 1, Stmts.back().Addr);
+          emitIndent(Indent);
+          OS << "} else {\n";
+          Arm.StoreVal = Ops[2];
+          writeStmtImpl(Arm, Indent + 1, Stmts.back().Addr);
+          emitIndent(Indent);
+          OS << "}\n";
+        });
+        continue;
+      }
       if (&S == FinalJoin && S.Kind == StmtKind::IfElse &&
           tryWriteFinalChoice(S, Stmts.back(), Indent))
         return nullptr;

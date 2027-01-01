@@ -1595,7 +1595,17 @@ bool CFGBuilder::aarch64OriginalTableLoadMatches(
   // lies inside it. Target and runtime-domain certification remain mandatory.
   const uint64_t LastIndex =
       Instruction->index() == kAddressMemoryRegisterMask ? 0 : Capacity - 1;
-  for (const va_t Base : Role.AllowedBases)
+  for (const va_t Base : Role.AllowedBases) {
+    // The register scale above is exactly the access width. A monotone,
+    // control-independent range therefore proves the same address for every
+    // index. Keep the per-slot evidence cost. A range crossing a preserved
+    // region can still pass individually, so retain the exact fallback and
+    // its first failing charge.
+    if (Instruction->controlIndependentAddressRange(Base, LastIndex)) {
+      if (!Charge(LastIndex + 1))
+        return false;
+      continue;
+    }
     for (uint64_t Index = 0; Index <= LastIndex; ++Index) {
       if (!Charge(1))
         return false;
@@ -1603,6 +1613,7 @@ bool CFGBuilder::aarch64OriginalTableLoadMatches(
       if (!Address || *Address != Base + Index * Instruction->accessBytes())
         return false;
     }
+  }
   const auto EveryBaseCoversIndices = [&](uint64_t MaximumIndex) {
     return std::all_of(Role.AllowedBases.begin(), Role.AllowedBases.end(),
                        [&](va_t Base) {

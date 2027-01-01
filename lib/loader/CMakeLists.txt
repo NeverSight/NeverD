@@ -39,6 +39,103 @@ add_custom_command(
 set_property(SOURCE ObjC/ObjCReceiverDeclarations.cpp APPEND PROPERTY
   INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/ObjC")
 
+set(NEVERD_ANDROID12_GKI_ABI "" CACHE FILEPATH
+  "Optional Android 12 arm64 common/android/abi_gki_aarch64.xml module interface")
+if(NEVERD_ANDROID12_GKI_ABI)
+  set(_neverd_gki_abi "${CMAKE_CURRENT_BINARY_DIR}/GKI/AArch64GKI.inc")
+  add_custom_command(
+    OUTPUT "${_neverd_gki_abi}"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/pack_android_gki_abi.py"
+            "${NEVERD_ANDROID12_GKI_ABI}" "${_neverd_gki_abi}"
+    DEPENDS "${PROJECT_SOURCE_DIR}/scripts/pack_android_gki_abi.py" "${NEVERD_ANDROID12_GKI_ABI}"
+    COMMENT "Packing Android 12 arm64 module declarations"
+    VERBATIM)
+  set_property(SOURCE AArch64LinuxFunctions.cpp APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/GKI")
+  set_property(SOURCE AArch64LinuxFunctions.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS NEVERD_ANDROID12_GKI_ABI)
+endif()
+
+set(NEVERD_ANDROID12_GKI_BUILD "" CACHE PATH
+  "Optional Android 12 arm64 GKI output tree with kernel.release, .config and matching sources")
+if(NEVERD_ANDROID12_GKI_BUILD)
+  file(GLOB_RECURSE _neverd_gki_sources CONFIGURE_DEPENDS
+       "${NEVERD_ANDROID12_GKI_BUILD}/source/include/*.h"
+       "${NEVERD_ANDROID12_GKI_BUILD}/source/arch/arm64/include/*.h")
+  file(GLOB _neverd_gki_versions CONFIGURE_DEPENDS
+       "${NEVERD_ANDROID12_GKI_BUILD}/Module.symvers"
+       "${NEVERD_ANDROID12_GKI_BUILD}/kernel/config_data.gz")
+  if(EXISTS "${NEVERD_ANDROID12_GKI_BUILD}/kernel/config_data.gz")
+    file(GLOB _libfdt_headers CONFIGURE_DEPENDS
+         "${NEVERD_ANDROID12_GKI_BUILD}/source/scripts/dtc/libfdt/libfdt.h"
+         "${NEVERD_ANDROID12_GKI_BUILD}/source/scripts/dtc/libfdt/libfdt_internal.h")
+    list(APPEND _neverd_gki_sources ${_libfdt_headers})
+    # Select headers next to Kbuild components, and C files only for
+    # corresponding objects. Do not read the saved compiler commands.
+    set(_neverd_gki_components)
+    foreach(_component IN ITEMS arch/arm64 block certs crypto drivers fs init io_uring ipc kernel lib mm net security sound usr virt)
+      file(GLOB_RECURSE _rules CONFIGURE_DEPENDS RELATIVE "${NEVERD_ANDROID12_GKI_BUILD}"
+           "${NEVERD_ANDROID12_GKI_BUILD}/${_component}/.built-in.a.cmd"
+           "${NEVERD_ANDROID12_GKI_BUILD}/${_component}/.*.o.cmd")
+      foreach(_rule IN LISTS _rules)
+        if(NOT IS_SYMLINK "${NEVERD_ANDROID12_GKI_BUILD}/${_rule}")
+          get_filename_component(_dir "${_rule}" DIRECTORY)
+          list(APPEND _neverd_gki_components "${_dir}")
+        endif()
+      endforeach()
+    endforeach()
+    list(REMOVE_DUPLICATES _neverd_gki_components)
+    foreach(_dir IN LISTS _neverd_gki_components)
+      file(GLOB _local_headers CONFIGURE_DEPENDS
+           "${NEVERD_ANDROID12_GKI_BUILD}/source/${_dir}/*.h")
+      list(APPEND _neverd_gki_sources ${_local_headers})
+      file(GLOB _local_sources CONFIGURE_DEPENDS
+           "${NEVERD_ANDROID12_GKI_BUILD}/source/${_dir}/*.c")
+      foreach(_source IN LISTS _local_sources)
+        get_filename_component(_stem "${_source}" NAME_WLE)
+        set(_object "${NEVERD_ANDROID12_GKI_BUILD}/${_dir}/.${_stem}.o.cmd")
+        if(EXISTS "${_object}" AND NOT IS_SYMLINK "${_object}" AND
+           NOT IS_DIRECTORY "${_object}" AND NOT IS_SYMLINK "${_source}")
+          list(APPEND _neverd_gki_sources "${_source}")
+        endif()
+      endforeach()
+    endforeach()
+  endif()
+  # Invalidate the packed output on removals or additions of older files.
+  set(_neverd_gki_inputs "${CMAKE_CURRENT_BINARY_DIR}/GKI/inputs.txt")
+  file(GENERATE OUTPUT "${_neverd_gki_inputs}"
+       CONTENT "${_neverd_gki_sources};${_neverd_gki_versions}\n")
+  set(_neverd_gki_headers "${CMAKE_CURRENT_BINARY_DIR}/GKI/AArch64GKIHeaders.inc")
+  set(_neverd_gki_packer "${PROJECT_SOURCE_DIR}/scripts/pack_android_gki_headers.py")
+  add_custom_command(
+    OUTPUT "${_neverd_gki_headers}"
+    COMMAND "${Python3_EXECUTABLE}" "${_neverd_gki_packer}"
+            "${NEVERD_ANDROID12_GKI_BUILD}" "${_neverd_gki_headers}"
+    DEPENDS "${_neverd_gki_packer}" "${_neverd_gki_inputs}"
+            ${_neverd_gki_sources} ${_neverd_gki_versions}
+            "${NEVERD_ANDROID12_GKI_BUILD}/include/config/kernel.release"
+            "${NEVERD_ANDROID12_GKI_BUILD}/.config"
+    COMMENT "Packing Android 12 arm64 public declarations and tracepoints"
+    VERBATIM)
+  set_property(SOURCE AArch64LinuxFunctions.cpp APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/GKI")
+  set_property(SOURCE AArch64LinuxFunctions.cpp AArch64LinuxKernel.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS NEVERD_ANDROID12_GKI_BUILD)
+endif()
+
+# Keep the target-specific Highway compilation local to the two kernel
+# word searches. The loader also uses the scalar implementation on its own.
+add_library(neverd_arm64_linux_scan OBJECT AArch64LinuxBranchScan.cpp)
+target_compile_features(neverd_arm64_linux_scan PRIVATE cxx_std_20)
+target_include_directories(neverd_arm64_linux_scan PRIVATE
+  "${CMAKE_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(neverd_arm64_linux_scan SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+set_target_properties(neverd_arm64_linux_scan PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NEVERD_ENABLE_HIGHWAY)
+  target_link_libraries(neverd_arm64_linux_scan PRIVATE hwy)
+  target_compile_definitions(neverd_arm64_linux_scan PRIVATE NEVERD_USE_HIGHWAY=1)
+endif()
+
 # The fixed frame Windows x64 unwind codes record, which the lift's frame
 # proof and the output gate both read; it needs nothing of the loader.
 add_neverd_component_library(NeverDX64UnwindFrame
@@ -48,6 +145,7 @@ add_neverd_component_library(NeverDX64UnwindFrame
 add_neverd_component_library(NeverDLoader
   Apple/Img4.cpp
   LinuxKallsyms.cpp
+  AArch64LinuxFunctions.cpp
   AArch64LinuxKallsyms.cpp
   AArch64LinuxEL1Vectors.cpp
   AArch64LinuxExceptions.cpp
@@ -58,6 +156,8 @@ add_neverd_component_library(NeverDLoader
   AArch64LinuxDebugSwitch.cpp
   AArch64LinuxGuest.cpp
   AArch64LinuxHypInit.cpp
+  ${_neverd_gki_abi}
+  ${_neverd_gki_headers}
   AArch64LinuxKernel.cpp
   AArch64LinuxPGD.cpp
   AArch64LinuxTrace.cpp
@@ -328,6 +428,7 @@ add_neverd_component_library(NeverDLoader
   LINK_LIBS
   LLVMSwiftDemangle
   ZLIB::ZLIB
+  neverd_arm64_linux_scan
   neverd_sorted_search
   neverd_text_acceleration
 )

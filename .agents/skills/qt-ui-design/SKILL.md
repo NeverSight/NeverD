@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.168"
+  version: "1.169"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Center tab crosses in their hit areas. Keep filters usable through a miss, and file paths and type evidence readable when the theme changes."
+  changelog: "Keep Quick Start for opening work. Reflow Find options and file warnings without stealing focus. Reveal shortened layout names before confirming changes."
 ---
 # Qt UI Design
 

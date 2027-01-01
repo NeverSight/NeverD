@@ -12,6 +12,7 @@
 #include "neverd/support/AArch64LinuxBug.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -32,6 +33,7 @@ constexpr uint32_t BugInstruction =
 using PatchRanges = std::vector<std::pair<va_t, va_t>>;
 using FrameRanges = std::vector<std::pair<va_t, va_t>>;
 
+/// Bytes in a single file-backed mapping of the loaded Image.
 inline const uint8_t *fileBytes(const BinaryImage &Image, va_t Address,
                                 uint64_t Size, bool Code = false) {
   const Segment *Segment = Image.getSegmentFor(Address);
@@ -59,7 +61,7 @@ inline std::optional<int64_t> branchDisplacement(uint32_t Word) {
 
 inline bool hasControlTransfer(uint32_t Word) {
   return isAArch64BlockEndWord(Word) || branchDisplacement(Word).has_value() ||
-         (Word & 0xfe000000u) == 0xd6000000u;
+         aarch64::isBranchRegisterGroup(Word);
 }
 
 inline bool hasPatch(const PatchRanges &PatchWords, va_t Begin, va_t End) {

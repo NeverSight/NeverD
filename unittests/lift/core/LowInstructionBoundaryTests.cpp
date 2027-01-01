@@ -788,6 +788,22 @@ const LowBlock *findBlock(const LowFunc &Function, va_t Address) {
   return nullptr;
 }
 
+TEST(LowInstructionBoundary, CountsASeparatelyEnteredDelaySlotOnlyOnce) {
+  const LowFunc Function = buildFunction(
+      Arch::MIPS32EL, InstructionMode::Default,
+      {0x00, 0x00, 0x80, 0x10, // beqz a0, .+4
+       0x01, 0x00, 0x42, 0x24, // addiu v0, v0, 1 (slot and branch target)
+       0x08, 0x00, 0xe0, 0x03, // jr ra
+       0x00, 0x00, 0x00, 0x00});
+  std::set<va_t> Starts;
+  for (const LowBlock &Block : Function.Blocks)
+    for (const auto &I : Block.InstructionBoundaries)
+      Starts.insert(I.Address);
+  ASSERT_TRUE(Starts.contains(kEntry + 4));
+  EXPECT_EQ(Function.DecodedInstructionCount, Starts.size());
+  EXPECT_EQ(Function.LiftedInstructionCount, Starts.size());
+}
+
 struct BackwardEpilogueFixture {
   static constexpr va_t Tail = 0x1000;
   static constexpr va_t ImportEntry = 0x3000;

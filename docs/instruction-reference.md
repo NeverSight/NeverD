@@ -59,7 +59,7 @@ variants (`mips64el`, `riscv32`, `powerpc64le`, ...). The bytecode families
 are named `jvm` (also `java`), `dex` (also `dalvik` or `smali`), `python`,
 `lua` (Lua 5 register bytecode), `luajit`, `luau`, `luastack` (classic Lua
 before 5.0), `wasm` and `cil`. The later CPU families are named `avr`,
-`m68k`, `sparc` (also `sparcv9`) and `xtensa` (also `xtensa-call0`).
+`m68k`, `sparc` (also `sparcv9`), `xtensa` (also `xtensa-call0`) and `spu`.
 `--lang` takes a code of
 the interface languages (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`,
 `it`, `ru`, `ar`); without it the command reads `LC_ALL`, `LC_MESSAGES` and
@@ -111,6 +111,7 @@ spelling, not only the entry names:
 | M68000 | a size suffix is read off the name (`move.b` as `move`) |
 | SPARC | a comma suffix is read off the name (`ba,a`, `ba,pn`, `ba,a,pn` as `ba`) |
 | Xtensa | the mnemonic a listing prints, including `.n` and `.s` (`add.n`, `add.s`) |
+| Cell SPU | interrupt, prefetch and channel-sync suffixes (`bie`, `bid`, `hbrp`, `syncc`) |
 
 A spelling that adds meaning (a condition, an ordering, a vector prefix) is
 explained in the reply's `notes`.
@@ -119,9 +120,9 @@ explained in the reply's `notes`.
 
 The EVM, Solana SBF and bytecode references are complete: every opcode the
 engine defines, and every WebAssembly and CIL mnemonic the reference lists,
-has an entry. AVR, M68000, SPARC and Xtensa likewise have an entry for every
-listing mnemonic in their inventories (`python3 scripts/isa_help.py check
---complete` compares the tables with those definitions). x86-64, ARM,
+has an entry. AVR, M68000, SPARC, Xtensa and Cell SPU likewise have an entry
+for every listing mnemonic in their inventories (`python3 scripts/isa_help.py
+check --complete` compares the tables with those definitions). x86-64, ARM,
 RISC-V, MIPS, PowerPC and AArch64 (SVE, SVE2, SME and SME2 included) answer
 every name the engine's Capstone prints, apart from the few listed under
 [Limits](#limits). An instruction without an entry is answered as
@@ -154,6 +155,7 @@ the ones a machine ran (see [The data](#the-data)):
 | M68000 | 158 | 0 | 158 | 148 |
 | SPARC | 410 | 0 | 410 | 396 |
 | Xtensa | 279 | 0 | 279 | 260 |
+| Cell SPU | 199 | 0 | 199 | 189 |
 
 ### Coverage of real code
 
@@ -259,7 +261,7 @@ runs the x86-64, AArch64, ARM, MIPS, RISC-V and PowerPC examples. An x86-64
 instruction Unicorn does not implement (AVX, FMA, BMI2) and every VEX or EVEX
 example run natively, through clang and Rosetta 2 on macOS (`--native` forces
 that for all x86-64 examples); small reference evaluators run the EVM, SBF,
-bytecode, AVR, M68000, SPARC and Xtensa examples. `check` fails when a recorded state does not follow the example's
+bytecode, AVR, M68000, SPARC, Xtensa and Cell SPU examples. `check` fails when a recorded state does not follow the example's
 `report`, so an edited example cannot keep a stale result.
 
 Some examples have no state to record: the instruction cannot run in an
@@ -302,7 +304,8 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   RISC-V examples. The M68000 privileged traps, SPARC reserved encodings and
   privileged returns, and the Xtensa divide/square-root adjustment helpers
   (`divn.s`, `mkdadj.s`, `mksadj.s`) and privileged returns stay in that
-  group.
+  group. Cell SPU `stop`, `stopd`, the halt-if compares, `bisled` and `fi`
+  stay there as well.
 - Some entries have no example. Many are instructions that cannot run in an
   emulator here: system and virtualization instructions (`wrmsr`, `lgdt`,
   `vmcall`, `tlbi`, `mret`, ...), the AArch64 memory-tagging instructions

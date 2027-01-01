@@ -8,6 +8,7 @@ add_neverd_component_library(NeverDEmulationLinuxSupervisor
   LinuxKernelExecution.cpp
   LinuxKernelFirmware.cpp
   LinuxKernelIOMappings.cpp
+  LinuxKernelIRQActions.cpp
   LinuxKernelIRQDomains.cpp
   LinuxKernelGenericNetlink.cpp
   LinuxKernelIORegions.cpp
@@ -36,6 +37,7 @@ add_neverd_component_library(NeverDEmulationLinuxSupervisor
   LinuxKernelScan.cpp
   LinuxKernelProtocols.cpp
   LinuxKernelSeqFile.cpp
+  LinuxKernelGPIO.cpp
   LinuxKernelRegmap.cpp
   LinuxKernelResources.cpp
   LinuxKernelCharacter.cpp
@@ -49,6 +51,7 @@ add_neverd_component_library(NeverDEmulationLinuxSupervisor
   LinuxKernelTime.cpp
   LinuxKernelTimers.cpp
   LinuxKernelTrace.cpp
+  LinuxKernelWaitEvent.cpp
   LinuxKernelWaitQueue.cpp
   LinuxKernelWarnings.cpp
   LinuxKernelWork.cpp

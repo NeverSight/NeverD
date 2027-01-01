@@ -32,6 +32,7 @@ struct KernelServices;
 /// fields never inherit the host's boot options or logging settings.
 struct KernelDriverPolicy {
   std::optional<bool> USBDisabled, FirmwareDriversOnly, HyperVInitialized;
+  std::optional<bool> ProbeENOMEMLog, ProbeDeferredDebug;
   std::optional<bool> ACPIResourcesEnforced;
   struct BacklightSelection {
     unsigned Type;
@@ -266,6 +267,14 @@ private:
     static constexpr const char *Names[] = {"alloc", "free", "activate"};
   };
 
+  struct IRQAction {
+    uint32_t IRQ = 0, Flags = 0;
+    uint64_t Device = 0, DevID = 0, NameAddress = 0;
+    std::string DevIDSymbol;
+    IRQController::Method Handler, Thread;
+    void report(llvm::json::Object &O) const;
+  };
+
   // The handle represents one guest reference. Event selection only
   // consumes explicit observations. No tracing backend is attached.
   struct TraceInstance {
@@ -367,6 +376,7 @@ private:
     enum class Layout { Magic, Short, Enum };
     Layout Format;
     uint32_t Lines, Flags;
+    bool I386 = false;
     bool Installed = false;
     llvm::StringRef layoutName() const;
   };
@@ -513,10 +523,10 @@ private:
     uint32_t Features = 0;
     std::optional<uint64_t> Transport;
     std::variant<std::monostate, Workqueue, SlabCache, EmptyHashTable, PerNet,
-                 NetDevice, Directory, IORegion, IRQController, TraceInstance,
-                 BlockDevice, PlatformDevice, PlatformGroup, CharacterDevice,
-                 DeviceClass, ClassDevice, HotplugState, TTYAllocation,
-                 TTYRegistration, USBGroup, USBHeap, USBChild>
+                 NetDevice, Directory, IORegion, IRQController, IRQAction,
+                 TraceInstance, BlockDevice, PlatformDevice, PlatformGroup,
+                 CharacterDevice, DeviceClass, ClassDevice, HotplugState,
+                 TTYAllocation, TTYRegistration, USBGroup, USBHeap, USBChild>
         Resource;
     bool namedResource() const {
       return !std::holds_alternative<std::monostate>(Resource);
@@ -656,6 +666,16 @@ private:
                                    ExecutionBackend &CPU, const IntegerABI &ABI,
                                    llvm::StringRef Name,
                                    llvm::ArrayRef<uint64_t> Args);
+
+  static bool irqActionHelper(llvm::StringRef Name);
+  static bool ttyHelper(llvm::StringRef Name);
+  static bool usbHelper(llvm::StringRef Name);
+  llvm::Error decodeIRQAction(const llvm::json::Object &O);
+  llvm::Expected<bool> handleIRQAction(KernelServices &Services,
+                                       ExecutionBackend &CPU,
+                                       const IntegerABI &ABI,
+                                       llvm::StringRef Name,
+                                       llvm::ArrayRef<uint64_t> Args);
 
   static bool irqDomainHelper(llvm::StringRef Name);
   llvm::Error decodeIRQ(const llvm::json::Object &O);

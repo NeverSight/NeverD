@@ -6,10 +6,12 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import CTRL_L, F5, F10, Workspace, run_fixture, stream, terminal
 from terminal_revisions import menu
+from terminal_syntax import capture, colored, highlighted
 from terminal_workspace import ESC, command
 from ChatReplay import TAIL
 
@@ -222,6 +224,7 @@ def exercise(tui, cli, root, server):
     if os.name != "nt":
         reconnect(tui, cli, root, server, lookup, saved)
     switch_answers(tui, cli, root, server)
+    thread_style(tui, root, server)
 
 
 def switch_answers(tui, cli, root, server):
@@ -257,6 +260,39 @@ def switch_answers(tui, cli, root, server):
         view.expect("F5 Send", "Question on the replacement", absent=(previous,))
         view.quit()
     assert len(server.requests) == 4
+
+
+def thread_style(tui, root, server):
+    """Keep speaker colors and search offsets across incomplete Markdown."""
+    server.plan.extend([stream("First example 界\r\n~~~cpp\n\treturn 42;\r"),
+                        stream("It is **independent**.")])
+    with (patch.dict(os.environ, COLORTERM="truecolor", NO_COLOR=""),
+          terminal(tui, root, columns=108, rows=30) as view):
+        main = capture(view, b"", "Main draft", "Replacement text.", "Answer 2 of 2")
+        command(view, "map follow-ups", "Follow-ups", "Draft")
+        view.write(b"\r")
+        view.expect("F5 Send", "Question on the replacement")
+        reply = capture(view, F5, "Question on the replacement", "return 42;", "F6 Message actions")
+        for label in (b"You", b"NeverD"):
+            assert colored(reply, label) == colored(main, label)
+        view.write(b"\r")
+        view.expect("F5 Send")
+        view.submit("Why **this**?\nNeverD", chat=False)
+        # The user's Markdown stays literal. An unclosed fence in the first
+        # answer must not turn the second answer into a code sample.
+        view.expect("Why **this**?", "It is independent.", "F6 Message actions",
+                    absent=("**independent**",))
+        hit = capture(view, CTRL_F + b"independent", "Find  independent", "1/1",
+                      "It is **independent**.")
+        highlighted(hit, b"independent")
+        view.resize(56, 14)
+        view.expect("Find  independent", "1/1", "It is **independent**.")
+        view.write(ESC)
+        view.expect("It is independent.", absent=("Find  independent",))
+        view.write(ESC)
+        view.expect("Main draft", "Follow-ups: 2", "F4", absent=("return 42;",))
+        view.quit()
+    assert len(server.requests) == 6
 
 
 def reconnect(tui, cli, root, server, lookup, saved):

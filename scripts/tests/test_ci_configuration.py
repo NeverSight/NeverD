@@ -451,6 +451,12 @@ find() { return 0; }
             )
             self.assert_link_configuration(root)
 
+    def workflow_job(self, source: str, name: str) -> str:
+        marker = f"\n  {name}:\n"
+        self.assertEqual(source.count(marker), 1, name)
+        body = source.split(marker, 1)[1]
+        return re.split(r"(?m)^  [\w-]+:", body, maxsplit=1)[0]
+
     def workflow_step_containing(self, source: str, needle: str) -> str:
         command_index = source.index(needle)
         step_start = source.rfind("      - name:", 0, command_index)
@@ -1284,6 +1290,35 @@ find() { return 0; }
         self.assertIn("NeverDSBFSolanaModelTests NeverDSBFIntegrationTests", details)
         self.assertNotIn("-E 'SBFIntegration'", overview)
         self.assertNotIn("-E 'SBFIntegration'", details)
+
+    def test_macos_unicorn_runs_in_full_ci_and_on_its_own(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        dispatch = source.split("      macos_unicorn_only:\n", 1)[1].split(
+            "\n      native_source_eh_only:\n", 1
+        )[0]
+        self.assertIn("default: false", dispatch)
+        self.assertIn("inputs.macos_unicorn_only && '-macos-unicorn'", source)
+        for name in ("repository-checks", "source-provenance", "build-and-test",
+                     "test-profiles", "windows-context-oracle"):
+            header = self.workflow_job(source, name).split("    runs-on:", 1)[0]
+            self.assertIn("!inputs.macos_unicorn_only", header, name)
+
+        job = self.workflow_job(source, "macos-unicorn")
+        self.assertIn("needs: repository-checks", job)
+        self.assertIn("inputs.macos_unicorn_only || needs.repository-checks.result == 'success'", job)
+        self.assertIn("runs-on: macos-15", job)
+        self.assertIn('"$(uname -m)" != arm64', job)
+        self.assertIn("ARCHFLAGS: -arch arm64", job)
+        self.assertNotIn("continue-on-error", job)
+        self.assertIn("git submodule update --init --depth 1 -- third_party/unicorn", job)
+        for flag in ("-DCMAKE_BUILD_TYPE=Release", "-DUNICORN_ARCH=x86",
+                     "-DUNICORN_BUILD_TESTS=ON", "HAVE_PTHREAD_JIT_PROTECT 1"):
+            self.assertIn(flag, job)
+        self.assertIn("build-unicorn-macos/test_x86_page_links test_return_to_until", job)
+        nested = self.workflow_step_containing(job, "build-unicorn-macos/test_nested_run")
+        for case in ("test_nested_error", "test_nested_code_buffer",
+                     "test_request_in_callback", "test_run_in_fetch_hook"):
+            self.assertIn(case, nested)
 
     def test_native_exception_source_dispatch_requires_each_applicable_fixture(self):
         source = WORKFLOW.read_text(encoding="utf-8")

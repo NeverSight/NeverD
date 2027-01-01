@@ -1,22 +1,32 @@
 """Test how image observations are combined with explicit workload options."""
+import argparse
 import gzip
 import hashlib
 import io
 import json
 from pathlib import Path
+import shutil
 import struct
 import sys
+import tempfile
 import unittest
+from unittest import mock
+import zipfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import linux_image_zip
+import prepare_linux_kernel as kernel_cli
+import prepare_linux_process as process_cli
+import verify_linux_kernel as verify_cli
 from prepare_linux_process import process_options, unique_object
 from linux_driver_callbacks import pointer_symbol, prepare_driver_objects
 from linux_module_providers import provider_paths
 from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_btf_types, driver_layouts, driver_types,
                                   module_options, per_cpu_template, queue_layout, socket_buffer_layout,
                                   driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
-from linux_device_tree import device_tree_node, node_properties, parse_tree, read_tree
+from linux_device_tree import (add_overlay_arguments, device_tree_node, node_properties, parse_tree,
+                              read_tree, tree_manifest)
 from linux_module_catalogue import DriverAliases, device_bus, of_node
 
 
@@ -54,7 +64,233 @@ def device_tree(model=b"demo\0", child=b"sensor@a", extra=b"", duplicate=False):
     return header + bytes(16) + data + names
 
 
+def tree_overlay(value=55, target=b"/sensor@a\0"):
+    """A path-based DT overlay that modifies a single cell."""
+    def node(name):
+        return struct.pack(">I", 1) + name + b"\0" + bytes(-(len(name) + 1) % 4)
+
+    names = b"target-path\0gain\0"
+    data = node(b"") + node(b"fragment@0")
+    data += struct.pack(">III", 3, len(target), 0) + target + bytes(-len(target) % 4)
+    data += node(b"__overlay__") + struct.pack(">4I", 3, 4, 12, value)
+    data += struct.pack(">4I", 2, 2, 2, 9)
+    header = struct.pack(">10I", 0xd00dfeed, 56 + len(data) + len(names), 56, 56 + len(data),
+                         40, 17, 16, 0, len(names), len(data))
+    return header + bytes(16) + data + names
+
+
+class PackagedKernelTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.archive = Path(folder.name) / "target.zip"
+        with zipfile.ZipFile(self.archive, "x") as package:
+            package.writestr("IMAGES/boot.img", b"kernel")
+            package.writestr("IMAGES/dtb.img", device_tree())
+        self.base = ["--kernel", self.archive, "--kernel-image", "IMAGES/boot.img"]
+        self.tree = ["--dtb-image", "IMAGES/dtb.img"]
+
+    def command(self, program, *args, status=0):
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["tool", "--neverd", sys.executable, *map(str, args)]
+        with mock.patch.object(sys, "argv", argv), mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            self.assertEqual(program.main(), status, err.getvalue())
+        return out.getvalue(), err.getvalue()
+
+    def test_kernel_and_properties_share_the_package_budget(self):
+        kernel, guest = images()
+        args = [*self.base, *self.tree, "--dt-property", "/proc/device-tree/model", "app"]
+        budget = len(b"kernel") + len(device_tree())
+        with mock.patch.object(linux_image_zip, "MAX_IMAGE_BYTES", budget - 1):
+            out, err = self.command(process_cli, *args, status=1)
+            self.assertFalse(out)
+            self.assertIn("oversized", err)
+
+        def headers(cli, path, timeout):
+            if path == Path("app"):
+                return guest
+            self.assertEqual(path.read_bytes(), b"kernel")
+            return kernel
+
+        with (mock.patch.object(linux_image_zip, "MAX_IMAGE_BYTES", budget),
+              mock.patch.object(process_cli, "image_headers", headers)):
+            out, _ = self.command(process_cli, *args)
+            self.assertEqual(json.loads(out)["linux_files"]["files"][0]["bytes_hex"], b"demo\0".hex())
+            again, _ = self.command(process_cli, "--dtb", self.archive, *args)
+            self.assertEqual(again, out)
+
+    def test_verifier_identifies_each_package_and_reports_missing_images(self):
+        missing = self.archive.parent / "other.zip"
+        with zipfile.ZipFile(missing, "x") as package:
+            package.writestr("other.img", b"other")
+        selected = []
+
+        def check(cli, path, options):
+            self.assertEqual(path.read_bytes(), b"kernel")
+            selected.append(path)
+            return {"image": str(path), "arch": "aarch64"}
+
+        with mock.patch.object(verify_cli, "check_image", check):
+            out, _ = self.command(verify_cli, *self.base[2:], missing, self.archive, status=1)
+        failure, success = map(json.loads, out.splitlines())
+        self.assertIn("missing Android", failure["error"])
+        self.assertEqual(failure["image"], str(missing))
+        self.assertEqual(failure["kernel_image"], "IMAGES/boot.img")
+        self.assertEqual(success, {"image": str(self.archive), "arch": "aarch64",
+                                   "kernel_image": "IMAGES/boot.img"})
+        self.assertFalse(selected[0].exists())
+
+
+class TTYBaudTests(unittest.TestCase):
+    def test_requires_a_backend_and_the_kernel_encoder(self):
+        with (mock.patch.object(sys, "argv", ["verify", "--tty-baud", "kernel"]),
+              mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
+              self.assertRaises(SystemExit) as exit_code):
+            verify_cli.main()
+        self.assertEqual(exit_code.exception.code, 2)
+        self.assertIn("--tty-baud requires --backend", errors.getvalue())
+        with self.assertRaisesRegex(ValueError, "missing tty_termios_encode_baud_rate"):
+            verify_cli.check_tty_baud(lambda *a, **kw: {"found": False}, "x86")
+
+    def test_checks_guest_layout_and_returned_bytes(self):
+        def request(op, **kw):
+            if op == "lookup":
+                self.assertEqual(kw, {"instance_id": "core", "symbol": "tty_termios_encode_baud_rate"})
+                return {"found": True, "address": "0x2000"}
+            if op == "invoke":
+                args = kw["invocation"]
+                self.assertEqual((args["abi"], args["entry"]), (abi, "0x2000"))
+                self.assertEqual(args["arguments"], [{"buffer": 0, "offset": 8},
+                                                     {"value": 0}, {"value": 0}])
+                buf, = args["buffers"]
+                self.assertTrue(buf["capture"])
+                data[:] = bytes.fromhex(buf["input_hex"])
+                self.assertEqual((buf["size"], len(data)), (60, 60))
+                self.assertEqual(struct.unpack_from("<I", data, 16), (0x4b0,))
+                return
+            self.assertEqual(op, "run")
+            if index is None:
+                return {"reason": "timeout"}
+            struct.pack_into("<II", data, 44, 0, 0)
+            data[index] ^= 1
+            return {"reason": "invocation_complete",
+                    "invocation": {"buffers": [{"bytes_hex": data.hex()}]}}
+
+        for arch, abi in (("x86", "linux_kernel_i386"), ("x86_64", "sysv_amd64"),
+                          ("aarch64", "aapcs64")):
+            for index in (None, 7, 8, 16, 43, 44, 48, 52):
+                with self.subTest(arch=arch, index=index):
+                    data = bytearray()
+                    reason = "stopped" if index is None else "wrong ktermios or guard"
+                    with self.assertRaisesRegex(ValueError, reason):
+                        verify_cli.check_tty_baud(request, arch)
+
+
 class DeviceTreeTests(unittest.TestCase):
+    def test_tree_manifest_tracks_wrapped_offsets_and_root_names(self):
+        first, second = device_tree(), tree_overlay()
+        rows = tree_manifest(io.BytesIO(first + second))["entries"]
+        self.assertEqual([row["kind"] for row in rows], ["base", "overlay"])
+        self.assertEqual(rows[0]["model"], "demo")
+        self.assertEqual(rows[0]["compatible"], ["board,v2", "board,v1"])
+        self.assertEqual(rows[0]["compression"], "none")
+        self.assertNotIn("id", rows[0])
+        self.assertEqual(rows[1]["offset"], len(first))
+        self.assertEqual(rows[1]["fragments"], 1)
+        for model, field, expected in ((b"a\xff\0", "model_hex", "61ff00"),
+                                       (b"a" * 4097, "model_size", 4097)):
+            row = tree_manifest(io.BytesIO(device_tree(model)))["entries"][0]
+            self.assertEqual(row[field], expected)
+        header = bytearray(2048)
+        struct.pack_into("<8s5I", header, 0, b"ANDROID!", 2, 0, 7, 0, 1)
+        struct.pack_into("<II", header, 36, 2048, 2)
+        struct.pack_into("<IQII", header, 1632, 6, 8192, 1660, len(first + second))
+        wrapped = header + bytes(8192) + first + second
+        self.assertEqual(tree_manifest(io.BytesIO(wrapped))["entries"],
+                         [dict(row, offset=row["offset"] + 10240) for row in rows])
+        with self.assertRaisesRegex(ValueError, "DT entry 1"):
+            tree_manifest(io.BytesIO(first + tree_overlay(target=b"bad")))
+
+    def test_tree_manifest_preserves_shared_table_ids_and_versioned_metadata(self):
+        image = device_tree()
+        for version, encoded in ((0, image), (1, gzip.compress(image))):
+            header = struct.pack(">8I", 0xd7b7ab1e, 96 + len(encoded), 32, 32, 2, 32, 4096, version)
+            entries = b"".join(struct.pack(">8I", len(encoded), 96, i, 42, 0x12, 3, 4, 5)
+                               for i in (0x80000000, 0x80000001))
+            rows = tree_manifest(io.BytesIO(header + entries + encoded))["entries"]
+            self.assertNotIn("shares_payload_with", rows[0])
+            self.assertEqual(rows[1]["shares_payload_with"], 0)
+            for i, row in enumerate(rows):
+                self.assertEqual((row["index"], row["id"], row["rev"]), (i, 0x80000000 + i, 42))
+                self.assertEqual(row["table_version"], version)
+                self.assertEqual(row["compression"], "gzip" if version else "none")
+                self.assertEqual(row.get("flags"), 0x12 if version else None)
+                self.assertEqual(row["custom"], [3, 4, 5] if version else [0x12, 3, 4, 5])
+                self.assertEqual((row["size"], row["decoded_size"]), (len(encoded), len(image)))
+
+    def test_overlay_selection_preserves_each_container_and_entry_order(self):
+        parser = argparse.ArgumentParser(exit_on_error=False)
+        add_overlay_arguments(parser)
+        self.assertEqual(parser.parse_args([]).overlays, ())
+        args = parser.parse_args(["--dtbo", "a", "--dtbo-index", "2", "--dtbo-index", "0",
+                                  "--dtbo", "b", "--dtbo", "c", "--dtbo-index", "1"])
+        self.assertEqual(args.overlays, ((Path("a"), 2), (Path("a"), 0), (Path("b"), None),
+                                         (Path("c"), 1)))
+        for argv in (["--dtbo-index", "0"], ["--dtbo", "a", "--dtbo-index", "-1"],
+                     ["--dtbo", "a"] * 257):
+            with self.assertRaises(argparse.ArgumentError):
+                parser.parse_args(argv)
+
+    def test_overlay_validates_base_fragments_and_merged_result(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "board.dtbo"
+
+            def apply(index=None, base=None):
+                return read_tree(io.BytesIO(base or device_tree()), overlays=[(path, index)])
+
+            with self.assertRaisesRegex(ValueError, "pending overlays"):
+                apply(base=tree_overlay())
+            for invalid in (device_tree(), tree_overlay(target=b"x"), tree_overlay()[:-1]):
+                path.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    apply()
+            path.write_bytes(tree_overlay() * 2)
+            with self.assertRaisesRegex(ValueError, "--dtbo-index"):
+                apply()
+            with mock.patch("linux_device_tree.shutil.which", return_value=None):
+                with self.assertRaisesRegex(ValueError, "fdtoverlay"):
+                    apply(0)
+
+            def merge(command, **kwargs):
+                self.assertEqual(Path(command[2]).read_bytes(), device_tree())
+                self.assertEqual(Path(command[5]).read_bytes(), tree_overlay())
+                Path(command[4]).write_bytes(tree_overlay())
+                return mock.Mock(returncode=0)
+
+            with (mock.patch("linux_device_tree.shutil.which", return_value="fdtoverlay"),
+                  mock.patch("linux_device_tree.subprocess.run", side_effect=merge)):
+                with self.assertRaisesRegex(ValueError, "pending overlays"):
+                    apply(1)
+
+    @unittest.skipUnless(shutil.which("fdtoverlay"), "requires the optional device tree compiler")
+    def test_fdtoverlay_applies_compressed_table_entries_in_the_requested_order(self):
+        raw = [zlib.compress(tree_overlay(25)), gzip.compress(tree_overlay(42))]
+        offset = 96
+        table = struct.pack(">8I", 0xd7b7ab1e, offset + sum(map(len, raw)), 32, 32, 2, 32, 4096, 1)
+        for i, entry in enumerate(raw):
+            table += struct.pack(">8I", len(entry), offset, 0, 0, i + 1, 0, 0, 0)
+            offset += len(entry)
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "board overlays.img"
+            path.write_bytes(table + b"".join(raw))
+            for first, second, expected in ((0, 1, 42), (1, 0, 25)):
+                tree = read_tree(io.BytesIO(device_tree()), overlays=[(path, first), (path, second)])
+                self.assertEqual(tree["/sensor@a"]["gain"], struct.pack(">I", expected))
+                self.assertEqual(tree["/sensor@a"]["status"], b"okay\0")
+            path.write_bytes(tree_overlay(target=b"/missing\0"))
+            with self.assertRaisesRegex(ValueError, "fdtoverlay failed"):
+                read_tree(io.BytesIO(device_tree()), overlays=[(path, None)])
+
     def test_module_node_has_typed_handles_and_raw_values(self):
         tree = parse_tree(device_tree())
         node = device_tree_node(tree, "/sensor@a", device=0x1000, fwnode=0x2000,
@@ -107,6 +343,33 @@ class DeviceTreeTests(unittest.TestCase):
                        table(1, compressed + b"tail", 2), table(1, compressed, 1)):
             with self.assertRaises(ValueError):
                 read_tree(stream, 1)
+
+    def test_raw_dtb_block_padding_is_outside_the_last_tree(self):
+        raw = device_tree()
+        other = device_tree(b"other\0")
+        for count in (1, 2, 256):
+            data = raw * (count - 1) + other
+            for block in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536):
+                padded = data + bytes(-len(data) % block)
+                source = io.BytesIO(padded)
+                entries = tree_manifest(source)["entries"]
+                self.assertEqual(len(entries), count)
+                self.assertEqual(entries[-1]["size"], len(other))
+                self.assertEqual(entries[-1]["offset"], len(data) - len(other))
+                self.assertEqual(read_tree(source, count - 1), parse_tree(other))
+        aligned = raw + bytes(-len(raw) % 4096)
+        for bad in (aligned[:-1], aligned[:-1] + b"x", raw + bytes(65536 * 2 - len(raw)),
+                    (raw + b"\0" + other).ljust(4096, b"\0"), bytes(4096), raw * 257):
+            with self.assertRaises(ValueError):
+                read_tree(io.BytesIO(bad), 0)
+        # The extent in a boot header must exclude alignment padding.
+        aligned = raw + bytes(-len(raw) % 2048)
+        header = bytearray(2048)
+        struct.pack_into("<8s5I", header, 0, b"ANDROID!", 2, 0, 7, 0, 1)
+        struct.pack_into("<II", header, 36, 2048, 2)
+        struct.pack_into("<IQII", header, 1632, 6, 8192, 1660, len(aligned))
+        with self.assertRaises(ValueError):
+            read_tree(io.BytesIO(header + bytes(8192) + aligned))
 
     def test_selects_a_complete_tree_by_index_and_preserves_property_bytes(self):
         raw = device_tree() + device_tree(b"second\0")
@@ -985,6 +1248,32 @@ class ModuleImageTests(unittest.TestCase):
                                     type="uint8_t *" if k in ("head", "data") else "uint32_t")
                                for k, v in self.fields.items()])
 
+    def test_packaged_kernel_stays_available_for_module_type_queries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "test.zip"
+            with zipfile.ZipFile(archive, "x") as package:
+                package.writestr("kernel.img", b"kernel")
+                package.writestr("board.img", device_tree())
+            seen = []
+
+            def types(cli, path, timeout, names, module):
+                self.assertEqual(path.read_bytes(), b"kernel")
+                self.assertEqual(names, ["sk_buff"])
+                seen.append(path)
+                return [self.record]
+
+            argv = ["tool", "--neverd", sys.executable, "--kernel", str(archive),
+                    "--kernel-image", "kernel.img", "--sk-buff", "--dtb-image", "board.img",
+                    "--node", "/sensor@a", "--device", "0x1000", "driver.ko"]
+            out, err = io.StringIO(), io.StringIO()
+            with (mock.patch.object(sys, "argv", argv), mock.patch("sys.stdout", out),
+                  mock.patch("sys.stderr", err), mock.patch.object(kernel_cli, "read_kernel_types", types),
+                  mock.patch.object(kernel_cli, "image_headers", side_effect=[self.kernel, self.module])):
+                self.assertEqual(kernel_cli.main(), 0, err.getvalue())
+            env = json.loads(out.getvalue())["environment"]
+            self.assertEqual(env["device_tree"][0]["properties"]["gain"], "0000002a12345678")
+            self.assertFalse(seen[0].exists())
+
     def test_import_provider_order_and_shared_types(self):
         def row(name, kind="unspecified", calls=0, addresses=1, other=0):
             return dict(name=name, kind=kind, branches=calls, addresses=addresses, other=other)
@@ -1372,6 +1661,48 @@ class ModuleImageTests(unittest.TestCase):
 
         required = names(calls)
         self.assertEqual(required, ["usb_driver", "device_driver", "usb_serial_driver"])
+        imports = dict(arch="x86", versions=[], imports=[
+            dict(name=name, kind="function", branches=1, addresses=0, other=0)
+            for name in ("usb_register_driver", "driver_register", "bus_register")])
+        self.assertEqual(driver_types(env, "x86", lambda: imports), required)
+        self.assertEqual(driver_btf_types(required, "x86", module_btf=True), required)
+        device32 = record("device_driver", 76, ("name", "const char *", 0, 4),
+                          ("bus", "struct bus_type *", 4, 4), ("owner", "struct module *", 8, 4))
+        usb32 = record("usb_driver", 140, ("name", "const char *", 0, 4),
+                       ("drvwrap", "struct usbdrv_wrap", 56, 80))
+        wrapper = record("usbdrv_wrap", 80, ("driver", "struct device_driver", 0, 76))
+        child32 = record("usb_serial_driver", 272, ("driver", "struct device_driver", 16, 76),
+                         ("usb_driver", "struct usb_driver *", 92, 4))
+        records32 = [device32, usb32, wrapper, child32]
+        expected32 = {"usb_heap": {"size": 140, "driver_offset": 56},
+                      "usb_serial_driver": {"driver_offset": 16, "usb_driver_offset": 92}}
+        self.assertEqual(driver_layouts(records32, required, i386=True), expected32)
+        with self.assertRaises(ValueError):
+            driver_layouts(records32, required)
+        for target in records32:
+            for field in target["members"]:
+                with self.subTest(i386=target["name"], field=field["name"]):
+                    field["size"] += 4
+                    with self.assertRaises(ValueError):
+                        driver_layouts(records32, required, i386=True)
+                    field["size"] -= 4
+
+        def prepare32(*registrations):
+            options = dict(environment=dict(driver_registrations=list(registrations)))
+            return module_options(dict(self.kernel, arch="x86"), dict(self.module, arch="x86"), options,
+                                  driver_reader=lambda: expected32, driver_objects=lambda group: None,
+                                  import_reader=lambda: imports)["environment"]["driver_registrations"]
+
+        sized = [dict(parent, **expected32["usb_heap"]), dict(child, **expected32["usb_serial_driver"])]
+        self.assertEqual(prepare32(parent, child), sized)
+        self.assertEqual(prepare32(*sized), sized)
+        group = dict(usb_serial="combo", drivers=["alpha", "beta"], ids="ids", driver_name="guest", errno=0)
+        self.assertEqual(prepare32(group), [group])
+        for bad in (dict(group, drivers=["alpha", "alpha"]), dict(group, drivers=[]), dict(group, ids=""),
+                    dict(parent, driver_offset=0), dict(parent, attach_empty=False), dict(child, remove_file=""),
+                    dict(child, driver_offset=16, usb_driver_offset=24), dict(child, usb_driver_offset=94)):
+            with self.assertRaises(ValueError):
+                prepare32(bad)
         with self.assertRaisesRegex(ValueError, "driver_register"):
             names(calls[:1])
         with self.assertRaisesRegex(ValueError, "usb_heap"):
@@ -1456,6 +1787,29 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "SERIAL_TYPE_NORMAL"):
                     driver_layouts(records[:-1], names)
             self.assertEqual(driver_layouts(records, names), {"tty_driver": layout})
+            # Explicit field offsets for each i386 ABI, including the 124-byte
+            # layout without magic and the two 128-byte forms.
+            offsets = {
+                "lp64-magic": (0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 42, 44, 88, 100, 104, 108, 116, 120),
+                "lp64-short": (0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 38, 40, 84, 96, 100, 104, 112, 116),
+                "lp64-enum": (0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 88, 100, 104, 108, 116, 120),
+            }[layout]
+            narrow = [(key, spelling.replace("uint64_t", "uint32_t"), pos,
+                       size // 2 if size in (8, 16) else size)
+                      for (key, spelling, _, size), pos in zip(fields, offsets, strict=True)]
+            small = record("tty_driver", offsets[-1] + 8, *narrow)
+            rows = [small, *records[1:]]
+            self.assertEqual(driver_layouts(rows, names, i386=True),
+                             {"tty_driver": layout.replace("lp64-", "ilp32-")})
+            for other, x86 in ((rows, False), (records, True)):
+                with self.assertRaises(ValueError):
+                    driver_layouts(other, names, i386=x86)
+            for field in small["members"]:
+                with self.subTest(i386=layout, field=field["name"]):
+                    field["bitOffset"] += 1
+                    with self.assertRaises(ValueError):
+                        driver_layouts(rows, names, i386=True)
+                    field["bitOffset"] -= 1
             for item in records[:3]:
                 for field in item["members"]:
                     with self.subTest(layout=layout, field=field["name"]):
@@ -1469,6 +1823,11 @@ class ModuleImageTests(unittest.TestCase):
         idr = record("idr", 24, ("idr_rt", "struct xarray", 0, 16),
                      ("idr_base", "uint32_t", 16, 4), ("idr_next", "uint32_t", 20, 4))
         self.assertEqual(driver_layouts([idr], ["idr"]), {})
+        idr32 = record("idr", 20, ("idr_rt", "struct xarray", 0, 12),
+                       ("idr_base", "uint32_t", 12, 4), ("idr_next", "uint32_t", 16, 4))
+        self.assertEqual(driver_layouts([idr32], ["idr"], i386=True), {})
+        with self.assertRaises(ValueError):
+            driver_layouts([idr], ["idr"], i386=True)
         with self.assertRaisesRegex(ValueError, "24-byte IDR"):
             driver_layouts([dict(idr, size=88)], ["idr"])
 
@@ -1771,6 +2130,18 @@ class ModuleImageTests(unittest.TestCase):
                         driver_layouts([device, operations], names)
                     field["bitOffset"] -= 8
 
+    def test_i386_per_cpu_template_uses_a_four_byte_slot(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        block = {"size": 4096, "bytes_hex": "23000000"}
+        slots = {"ticks": {"per_cpu_offset": 0, "size": 4}}
+        result = module_options(kernel, module, {}, per_cpu_reader=lambda _: (block, slots))
+        self.assertEqual(result["environment"]["per_cpu"], block)
+        self.assertEqual(result["environment"]["import_data"], slots)
+        self.assertEqual(module_options(kernel, module, result), result)
+        with self.assertRaisesRegex(ValueError, "per_cpu"):
+            module_options(kernel, module, {"environment": {"per_cpu": block}}, kernel_id="core")
+
     def test_per_cpu_bindings_match_the_template_and_export_version(self):
         name = "ticks"
         row = dict(name=name, kind="unspecified", branches=0, addresses=0, other=2)
@@ -1825,6 +2196,46 @@ class ModuleImageTests(unittest.TestCase):
                                         lambda a, n: bytes(n) if a == 0 else self.fail())
         self.assertEqual(block["size"], 8192)
         self.assertEqual(slots, {})
+
+    def test_i386_tty_preparation_checks_guest_width_and_ordered_records(self):
+        kernel, module = dict(self.kernel, arch="x86"), dict(self.module, arch="x86")
+        name = "tty_std_termios"
+        imp = dict(arch="x86", versions=[], imports=[
+            dict(name=name, kind="object", branches=0, addresses=2, other=0),
+            dict(name="__tty_alloc_driver", kind="function", branches=1, addresses=0, other=0)])
+        alloc = dict(tty_alloc=4, flags=12, errno=0)
+        reg = dict(tty="ttyS", driver_name="serial", ops="serial_ops", major=0,
+                   assigned_major=244, minor_start=64, errno=0)
+
+        def initial(address):
+            table = dict(arch="x86", exports=[dict(name=name, addr=hex(address))])
+            return tty_termios("x86", imp, table, lambda a, n: bytes(n))
+
+        def prepare(a=alloc, r=reg):
+            env = dict(driver_registrations=[a, r])
+            driver = lambda: {"tty_driver": "ilp32-short"}
+            return module_options(kernel, module, dict(environment=env),
+                                  import_reader=lambda: imp, driver_reader=driver,
+                                  driver_objects=lambda group: None,
+                                  termios_reader=lambda table: initial(4096))["environment"]
+
+        types = driver_types(dict(driver_registrations=[alloc, reg]), "x86", lambda: imp)
+        self.assertEqual(driver_btf_types(types, "x86", module_btf=True), ["tty_driver", "kref", "ktermios"])
+        result = prepare()
+        self.assertEqual(result["driver_registrations"], [dict(alloc, layout="ilp32-short"), reg])
+        self.assertEqual(result["import_data"], {name: initial(4096)})
+        self.assertEqual(initial(2**32 - 44), initial(4096))
+        for invalid in (0, 4097, 2**32 - 40, 2**32):
+            with self.assertRaises(ValueError):
+                initial(invalid)
+        for bad in (dict(alloc, flags=4), dict(alloc, tty_alloc=4097), dict(alloc, layout="lp64-short"),
+                    dict(alloc, layout="ilp32-magic"), dict(alloc, errno=-1), dict(alloc, layout=None)):
+            with self.assertRaises(ValueError):
+                prepare(a=bad)
+        for bad in (dict(reg, assigned_major=0), dict(reg, errno=5),
+                    dict(reg, minor_start=1 << 20), dict(reg, ops=""), dict(reg, extra=0)):
+            with self.assertRaises(ValueError):
+                prepare(r=bad)
 
     def test_tty_data_is_paired_with_the_selected_image(self):
         name = "tty_std_termios"
@@ -3070,6 +3481,63 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "user_buffer"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    def test_module_device_tree_checks_typed_guest_handles_and_cells(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            limit = (1 << (32 if arch == "x86" else 64)) - 4095
+            node = dict(device=hex(limit - 1), fwnode=limit - 1,
+                        properties={"enabled": "", "cells": "0080ff42"})
+            other = dict(of_node=limit - 1, properties={"gain": "0042"})
+            env = {"device_tree": [node, other]}
+            ready = module_options(kernel, module, {"environment": env})
+            self.assertEqual(ready["environment"]["device_tree"], [node, other])
+            for invalid in ([], None, [node] * 257, [{}], [dict(properties={})], [dict(device=1)],
+                            [dict(node, device=0)], [dict(node, fwnode=True)], [node, node],
+                            [node, dict(other, device=limit - 1)], [dict(other, of_node=limit)],
+                            [dict(other, a=0)], [dict(node, properties={"bad/name": "00"})],
+                            [dict(node, properties={"x": "0g"})], [dict(node, properties={"x": "0"})],
+                            [dict(node, properties={"x": "aa" * (1 << 20)}), other]):
+                with self.assertRaisesRegex(ValueError, "device_tree"):
+                    module_options(kernel, module, {"environment": {"device_tree": invalid}})
+            with self.assertRaisesRegex(ValueError, "device_tree"):
+                module_options(kernel, None, {"environment": env})
+            with self.assertRaisesRegex(ValueError, "device_tree"):
+                module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+
+    def test_module_gpio_validates_operation_and_descriptor_lifetime(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            limit = (1 << (32 if arch == "x86" else 64)) - 4095
+            get = dict(op="devm_gpiod_get_index_optional", device=7, connection="reset",
+                       index="0xffffffff", flags=15, descriptor=hex(limit - 1))
+            put = dict(op="devm_gpiod_put", device="0x7", descriptor=limit - 1)
+            value = dict(op="gpiod_get_value", descriptor=limit - 1, value=1)
+            optional = dict(op="gpiod_get_optional", device=7, flags=0, errno=2)
+            rows = [optional, get, value, put, get, put]
+            env = {"gpio": rows}
+            ready = module_options(kernel, module, {"environment": env})
+            self.assertEqual(ready["environment"]["gpio"], rows)
+            for invalid in (None, [], [optional] * 4097, [False], [get, get], [put],
+                            [get, put, value], [get, dict(put, device=8)],
+                            [get, dict(op="gpiod_put", descriptor=limit - 1)],
+                            [get, dict(value, value=2)], [get, dict(value, errno=5)],
+                            [get, dict(value, op="gpiod_direction_output")],
+                            [get, dict(value, op="gpiod_to_irq", value=0)],
+                            [get, dict(value, op="devm_gpiod_get_value")],
+                            [dict(get, device=limit)], [dict(get, descriptor=limit)],
+                            [dict(get, flags=2)], [dict(get, index=True)],
+                            [dict(get, connection="a\0")], [dict(get, connection="é" * 129)],
+                            [dict(get, errno=517)], [dict(optional, errno=4096)],
+                            [dict(optional, index=1)], [dict(optional, errno=0)]):
+                with self.assertRaisesRegex(ValueError, "gpio"):
+                    module_options(kernel, module, {"environment": {"gpio": invalid}})
+            with self.assertRaisesRegex(ValueError, "gpio"):
+                module_options(kernel, None, {"environment": env})
+            with self.assertRaisesRegex(ValueError, "gpio"):
+                module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+
     def test_module_transfer_handles_follow_guest_pointer_width(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)
@@ -3120,6 +3588,7 @@ class ModuleImageTests(unittest.TestCase):
         policy = dict(pci_devices="none", acpi_devices="none", idle_workqueues=["0x41234000"],
                       hyperv_initialized=False,
                       usb_disabled=False, firmware_drivers_only=True,
+                      probe_enomem_log=True, probe_deferred_debug=False,
                       need_resched=False, debugfs="off", network_devices="none", drm_debug="0x80000000")
         env = dict(driver_policy=policy, dmi={}, spinlock_layout="qspinlock", xarray_mark_shift=25,
                    random_bytes_hex="01020304", bitmap_abi={"next_bit_args": 6},
@@ -3135,6 +3604,7 @@ class ModuleImageTests(unittest.TestCase):
         self.assertEqual(result["environment"]["bitmap_abi"], env["bitmap_abi"])
         for bad in (dict(need_resched=0), dict(usb_disabled=1), dict(firmware_drivers_only=None),
                     dict(hyperv_initialized=1), dict(hyperv_initialized="false"),
+                    dict(probe_enomem_log=0), dict(probe_deferred_debug="false"),
                     dict(drm_debug=1 << 32), dict(drm_debug=True), {}, dict(debugfs="on"), [],
                     dict(acpi_devices="some"),
                     dict(idle_workqueues=[]), dict(idle_workqueues=[0]),
@@ -3269,9 +3739,10 @@ class ModuleImageTests(unittest.TestCase):
             if arch == "x86":
                 fixed = ["work_struct", "timer_list"]
                 self.assertEqual(driver_btf_types(fixed, arch), [])
-                self.assertEqual(driver_btf_types([*names, *fixed], arch, module_btf=True), names)
-                with self.assertRaisesRegex(ValueError, "i386 driver BTF"):
-                    driver_btf_types(fixed, arch, module_btf=True)
+                work = ["work_struct", "list_head", "timer_list", "hlist_node"]
+                self.assertEqual(driver_btf_types(fixed, arch, module_btf=True), work)
+                self.assertEqual(driver_btf_types([*names, *fixed], arch, module_btf=True),
+                                 list(dict.fromkeys([*names, *work])))
                 with self.assertRaisesRegex(ValueError, "i386 driver BTF"):
                     driver_btf_types([*names, "unrecognized"], arch)
             for bad in ([], [dict(row, branches=0)], [generic, dict(row, kind="object")]):
@@ -3873,6 +4344,44 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "duplicate"):
                     prepare([row, other])
 
+    def test_irq_actions_validate_both_request_abis_and_guest_widths(self):
+        primary = dict(irq_action="sensor", irq=17, flags="0x2081", dev_id_symbol="cookie",
+                       handler="status_irq", thread_fn="sample_irq", errno=0)
+        managed = dict(irq_action="second", irq=17, flags=8321, dev_id="0x42000400",
+                       device="0x41000400", thread_fn="sample_irq", errno=12)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(row):
+                env = dict(driver_registrations=[primary, row])
+                return module_options(kernel, module, {"environment": env})["environment"]
+
+            env = prepare(managed)
+            self.assertEqual(env["driver_registrations"], [primary, managed])
+            prepare(dict(managed, irq=0, dev_id=0, flags=0x2000))
+            imports = [dict(name=name, kind="function", branches=1)
+                       for name in ("request_threaded_irq", "devm_request_threaded_irq")]
+
+            def check(rows):
+                return driver_types(env, arch, lambda: {"arch": arch, "imports": rows})
+
+            self.assertEqual(check(imports), [])
+            for missing in imports:
+                with self.assertRaisesRegex(ValueError, missing["name"]):
+                    check([i for i in imports if i != missing])
+            limit = 1 << (32 if arch == "x86" else 64)
+            for invalid in (dict(managed, flags=0x80080), dict(managed, flags=0x40000),
+                            dict(managed, flags=0x44080), dict(managed, flags=0x10000),
+                            dict(managed, irq=1 << 31), dict(managed, errno=4096),
+                            dict(managed, device=0), dict(managed, dev_id=0),
+                            dict(managed, dev_id=limit - 1), dict(managed, device=limit),
+                            dict(managed, thread_fn=""), dict(managed, handler=False),
+                            dict(managed, dev_id_symbol="cookie"), dict(managed, flags=True),
+                            {k: v for k, v in managed.items() if k != "thread_fn"}):
+                with self.subTest(arch=arch, row=invalid), self.assertRaisesRegex(ValueError, "irq_action"):
+                    prepare(invalid)
+
     def test_irq_domain_uses_an_earlier_named_node_and_live_driver_data(self):
         node = dict(irq_fwnode="vector", node="0x4d001000")
         domain = dict(acpi_irq_domain="vector_ops", node=node["node"], domain="0x4d002000",
@@ -3983,6 +4492,47 @@ class ModuleImageTests(unittest.TestCase):
                         prepare(work=bad)
                 with self.assertRaisesRegex(ValueError, "delayed_work_timer_fn"):
                     prepare(import_kinds={"delayed_work_timer_fn": "opaque"})
+
+    def test_i386_module_btf_checks_work_timers_and_four_byte_aligned_owners(self):
+        item = dict(work="poll", function="read_status", container=dict(type="radio", pool_shift=5))
+        env = dict(jiffies=100, deferred_work=[item],
+                   module_timers=dict(poison_delta=0, items=[dict(delayed_work="poll", initial="initialized")]))
+        expected = ["work_struct", "list_head", "timer_list", "hlist_node", "delayed_work", "radio"]
+        names = driver_btf_types(driver_types(env, "x86", self.fail), "x86", module_btf=True, environment=env)
+        self.assertEqual(names, expected)
+        tables = [
+            self.table("work_struct", 16, [("data", 0, 4, "atomic_long_t"), ("entry", 4, 8, "struct list_head"),
+                                           ("func", 12, 4, "work_func_t")]),
+            self.table("list_head", 8, [("next", 0, 4, "struct list_head *"), ("prev", 4, 4, "struct list_head *")]),
+            self.table("timer_list", 20, [("entry", 0, 8, "struct hlist_node"), ("expires", 8, 4, "uint32_t"),
+                                          ("function", 12, 4, "void (*)(struct timer_list *)"),
+                                          ("flags", 16, 4, "u32")]),
+            self.table("hlist_node", 8, [("next", 0, 4, "struct hlist_node *"),
+                                         ("pprev", 4, 4, "struct hlist_node **")]),
+            self.table("delayed_work", 44, [("work", 0, 16, "struct work_struct"),
+                                            ("timer", 16, 20, "struct timer_list"),
+                                            ("wq", 36, 4, "struct workqueue_struct *"), ("cpu", 40, 4, "int32_t")]),
+            self.table("radio", 60, [("poll", 12, 44, "struct delayed_work")])]
+
+        def layouts():
+            return driver_layouts(tables, names, i386=True, work_members=[("radio", "poll")])
+
+        kernel, _ = images("x86")
+        result = module_options(kernel, dict(self.module, arch="x86"), {"environment": env},
+                                driver_reader=layouts, driver_objects=lambda e: None)["environment"]
+        self.assertEqual(result["module_timers"]["size"], 20)
+        self.assertEqual(result["deferred_work"][0]["container"],
+                         dict(size=60, offset=12, member_size=44, pool_shift=5))
+        for table in tables:
+            for field in table["members"]:
+                with self.subTest(table=table["name"], field=field["name"]):
+                    field["bitOffset"] += 8
+                    with self.assertRaisesRegex(ValueError, "layout"):
+                        layouts()
+                    field["bitOffset"] -= 8
+        tables[-1]["members"][0].update(offset=10, bitOffset=80)
+        with self.assertRaisesRegex(ValueError, "offset"):
+            layouts()
 
     def test_embedded_work_uses_the_exact_member_and_android_reserves(self):
         def reserved(start, prefix="android_kabi"):
@@ -4332,6 +4882,60 @@ class ModuleImageTests(unittest.TestCase):
                 else:
                     result = module_options(self.kernel, self.module, {})
                     self.assertEqual(result["environment"]["tick_hz"], value)
+
+    def test_wait_event_validates_guest_identity_and_btf_task_state(self):
+        for arch, offset in (("x86", 16), ("x86_64", 24), ("aarch64", 24)):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            current = {"current_task": {"size": 4096}} if arch == "aarch64" else {}
+            event = dict(task="current_task" if current else "0x60000000",
+                         wake_function="0x51000200",
+                         prepare=[dict(state=1), dict(state=2), dict(state=258, interrupted=True)])
+            field = dict(name="__state", type="uint32_t", offset=offset, bitOffset=8 * offset,
+                         size=4, kind="field")
+            record = dict(name="task_struct", origin="btf", size=4096, kind="struct", defined=True,
+                          members=[field])
+
+            def options(item, task=record, **extra):
+                env = dict(current, wait_event=item, **extra)
+                return module_options(kernel, module, dict(environment=env),
+                                      wait_reader=lambda: [task], queue_reader=lambda: "qspinlock")
+
+            with self.subTest(arch=arch):
+                result = options(event)["environment"]["wait_event"]
+                self.assertEqual(result, dict(event, state_offset=offset, state_size=4))
+                self.assertNotIn("state_offset", event)
+                wake = [dict(state=2, resume="event"), dict(state=0x2102, resume="signal"),
+                        dict(state=0x2102, interrupted=True)]
+                self.assertEqual(options(dict(event, prepare=wake))["environment"]["wait_event"]["prepare"], wake)
+                for bad in ([dict(state=1, resume=None)], [dict(state=1, resume="missing")],
+                            [dict(state=1, resume="event", interrupted=True)],
+                            [dict(state=2, resume="signal")], wake[:-1],
+                            [wake[1], dict(state=1, interrupted=True)], [wake[1], dict(state=0x2102)]):
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, prepare=bad))
+                for patch in (dict(state_offset=8), dict(state_size=8), dict(task=1),
+                              dict(wake_function=0), dict(prepare=[]), dict(extra=1),
+                              dict(prepare=[dict(state=1)] * 257),
+                              dict(prepare=[dict(state=2, interrupted=True)]),
+                              dict(prepare=[dict(state=1, interrupted=1)]),
+                              dict(prepare=[dict(state=0x4000)])):
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, **patch))
+                for members in ([], [field, field], [dict(field, size=8)],
+                                [dict(field, bitOffset=0)], [dict(field, type="void *")]):
+                    with self.assertRaises(ValueError):
+                        options(event, dict(record, members=members))
+                if arch == "x86":
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, task=1 << 32))
+                if arch == "aarch64":
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, wake_function=7))
+                if arch == "x86_64":
+                    old = dict(field, size=8, name="state", type="int64_t")
+                    legacy = options(event, dict(record, members=[old]))
+                    self.assertEqual(legacy["environment"]["wait_event"]["state_size"], 8)
 
     def test_queue_requires_links_and_a_complete_qspinlock_chain(self):
         def field(name, spelling, offset, width):

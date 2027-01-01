@@ -11943,6 +11943,47 @@ TEST(LLVMCValues, SelectedFunctionKeeps32BitSynthesizedTableStorage) {
 #endif
 }
 
+TEST(LLVMCValues, ZeroLengthStorageKeepsItsAddressWithoutAnElement) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+%Row = type { i32 }
+@empty_rows = internal constant [0 x %Row] zeroinitializer
+@__nd_data_3000.data = internal global [0 x i8] zeroinitializer
+@two_words = internal global [2 x i32] zeroinitializer
+define i64 @row_address() {
+  ret i64 ptrtoint (ptr @empty_rows to i64)
+}
+define i64 @byte_address() {
+  ret i64 ptrtoint (ptr @__nd_data_3000.data to i64)
+}
+define i32 @read_word(i32 %index) {
+  %at = getelementptr [2 x i32], ptr @two_words, i32 0, i32 %index
+  %word = load i32, ptr %at
+  ret i32 %word
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X64;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, Options));
+  Source += R"c(
+_Static_assert(sizeof(empty_rows) == 0, "record storage");
+_Static_assert(sizeof(unk_3000) == 0, "image storage");
+int main(void) {
+  return row_address() != (uintptr_t)empty_rows ||
+         byte_address() != (uintptr_t)unk_3000 ||
+         read_word(0) || read_word(1);
+}
+)c";
+  compileAndRun(Source, "-O2", {}, true, false, {}, {},
+                {"-Werror=excess-initializers"});
+}
+
 TEST(LLVMCValues, SelectedGlobalInitializersKeepForwardStorageAndProviders) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

@@ -1211,6 +1211,30 @@ private:
 };
 } // namespace
 
+// A jump after publishing a result should still meet the fallthrough path
+// at its reload. Duplicating the load here can turn a loop break into a
+// second return and repeat the update expression in the C projection.
+static bool reloadsPublishedResult(const HighStmt &Store,
+                                   llvm::ArrayRef<HighStmt> Tail) {
+  if (Store.Kind != StmtKind::Store || !Store.StoreAddr || !Store.StoreVal ||
+      !Store.StoreVal->Type || Tail.empty() || Tail.size() > 2 ||
+      Tail.back().Kind != StmtKind::Return || !Tail.back().RetVal)
+    return false;
+  const auto *Read = Tail.back().RetVal.get();
+  if (Tail.size() == 2) {
+    const auto &Capture = Tail.front();
+    if (Capture.Kind != StmtKind::Assign || !Capture.Dst || !Capture.Val ||
+        Capture.Dst->Kind != ExprKind::Var || Read->Kind != ExprKind::Var ||
+        Capture.Dst->Var != Read->Var)
+      return false;
+    Read = Capture.Val.get();
+  }
+  return Read->Kind == ExprKind::Load && Read->Type &&
+         Read->Type->Size == Store.StoreVal->Type->Size &&
+         Read->Operands.size() == 1 &&
+         Store.StoreAddr->structuralEq(*Read->Operands[0]);
+}
+
 bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
                                const std::set<va_t> &DispatcherEntries) {
   constexpr size_t kMaxTailAssigns = limits::kMaxReturnTailStatements;
@@ -1223,8 +1247,12 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
   if (Targets.empty())
     return false;
   const LabelStarts Starts(Body);
-  std::map<va_t, std::vector<HighStmt>> Tails;
-  std::map<va_t, TryContext> TailContexts;
+  struct ReturnTail {
+    std::vector<HighStmt> Code;
+    TryContext Context;
+    bool HasFallthrough;
+  };
+  std::map<va_t, ReturnTail> Tails;
   // Built on first use for each list; nothing changes the lists until every
   // tail is collected.
   std::map<const std::vector<HighStmt> *, RunReads> ListReads;
@@ -1292,8 +1320,8 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
       // Edge copies ahead of a jump to a shared return epilogue: the
       // tail is those copies followed by the epilogue's own tail.
       auto Target = Tails.find(Stmts[J].GotoTarget);
-      if (Target != Tails.end() && TailContexts.at(Target->first) == Ctx)
-        Rest = &Target->second;
+      if (Target != Tails.end() && Target->second.Context == Ctx)
+        Rest = &Target->second.Code;
     } else if (J == Stmts.size()) {
       Rest = Cont;
     }
@@ -1316,8 +1344,24 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
               !Tails.count(Label) && !DispatcherEntries.count(Label) &&
               beginsAddressGroup(Stmts, I, Parent))
             if (auto Tail = TailAt(Stmts, I, Cont, Ctx)) {
-              Tails.emplace(Label, std::move(*Tail));
-              TailContexts.emplace(Label, Ctx);
+              // Keep a shared calculation of a single output at its join.
+              // The region planner can structure the jump over its setup.
+              // A lone write, calls and distinct effects are still eligible
+              // for early exits, as are detached tails without fallthrough.
+              const bool FallsIn = I && !endsItsBlock(Stmts[I - 1]);
+              const bool JoinedStore =
+                  FallsIn && Tail->size() > 2 &&
+                  Tail->back().Kind == StmtKind::Return &&
+                  !Tail->back().RetVal &&
+                  (*Tail)[Tail->size() - 2].Kind == StmtKind::Store &&
+                  std::all_of(Tail->begin(), Tail->end() - 2,
+                              [](const HighStmt &S) {
+                                return S.Kind == StmtKind::Assign &&
+                                       isTailValue(*S.Val);
+                              });
+              if (!JoinedStore)
+                Tails.emplace(Label,
+                              ReturnTail{std::move(*Tail), Ctx, FallsIn});
             }
           // Falling off an if/else arm or block continues after it, and so
           // does falling off the protected body or a handler of a try with
@@ -1431,8 +1475,11 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
           if (Stmts[I].Kind == StmtKind::Goto) {
             auto It = Tails.find(Stmts[I].GotoTarget);
             if (It != Tails.end() &&
-                SameProtection(TailContexts.at(It->first), Ctx, It->second)) {
-              std::vector<HighStmt> Copy = It->second;
+                SameProtection(It->second.Context, Ctx, It->second.Code)) {
+              if (I && It->second.HasFallthrough &&
+                  reloadsPublishedResult(Stmts[I - 1], It->second.Code))
+                continue;
+              std::vector<HighStmt> Copy = It->second.Code;
               // The copies are not jump targets; keep the label unique.
               const va_t Site = Stmts[I].Addr;
               for (HighStmt &C : Copy)
@@ -2844,10 +2891,50 @@ bool recoverHighLoopTests(HighFunc &Function,
       return;
     }
 
+    // if (in_range) { work; if (done) { finish; } else { step; continue; } }
+    // break;
+    // Only the arm falling out of the inner choice reaches the break.
+    // Keep the step on its own path when promoting the range test.
+    auto &Again = Body[End - 2];
+    if (Forever && End - First == 2 && Body[End - 1].Kind == StmtKind::Break &&
+        Again.Kind == StmtKind::If && Again.Cond && Again.ElseBody.empty() &&
+        !Again.Body.empty()) {
+      auto &Last = Again.Body.back();
+      auto Retries = [](const std::vector<HighStmt> &Arm) {
+        return !Arm.empty() && Arm.back().Kind == StmtKind::Continue;
+      };
+      if (Last.Kind == StmtKind::IfElse && Last.Cond && !Last.Body.empty() &&
+          !Last.ElseBody.empty() &&
+          Retries(Last.Body) != Retries(Last.ElseBody)) {
+        const bool Flip = Retries(Last.Body);
+        auto &Finish = Flip ? Last.ElseBody : Last.Body;
+        if (!endsItsBlock(Finish.back())) {
+          auto Step = std::move(Flip ? Last.Body : Last.ElseBody);
+          Step.pop_back();
+          if (Flip) {
+            Last.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Last.Cond);
+            Last.Body = std::move(Last.ElseBody);
+          }
+          Last.Kind = StmtKind::If;
+          Last.ElseBody.clear();
+          Last.Body.push_back(std::move(Body[End - 1]));
+          auto Work = std::move(Again.Body);
+          MoveTest(First, /*RetryOnTrue=*/true);
+          Body.erase(Body.begin() + First);
+          Body.insert(Body.begin() + First,
+                      std::make_move_iterator(Work.begin()),
+                      std::make_move_iterator(Work.end()));
+          Body.insert(Body.begin() + First + Work.size(),
+                      std::make_move_iterator(Step.begin()),
+                      std::make_move_iterator(Step.end()));
+          return;
+        }
+      }
+    }
+
     // if (again) { work; continue; } break;
     // A bare retry can itself be the latch. Only earlier continues
     // bypass that test, including those in a switch but not a nested loop.
-    auto &Again = Body[End - 2];
     if (Body[End - 1].Kind == StmtKind::Break && Again.Kind == StmtKind::If &&
         Again.Cond && Again.ElseBody.empty() && !Again.Body.empty() &&
         Again.Body.back().Kind == StmtKind::Continue) {
@@ -3346,7 +3433,7 @@ static bool sameStatements(const std::vector<HighStmt> &AllA,
 bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
                              const std::set<va_t> &DispatcherEntries) {
   const std::set<va_t> Targets = collectEntryTargets(Body, DispatcherEntries);
-  auto Entered = [&](const std::vector<HighStmt> &L) {
+  auto Entered = [&](llvm::ArrayRef<HighStmt> L) {
     return std::any_of(L.begin(), L.end(), [&](const HighStmt &T) {
       return anyAddressEntered(T,
                                [&](va_t A) { return Targets.count(A) != 0; });
@@ -3360,16 +3447,20 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
-        for (size_t K = 0; K + 1 < L.size(); ++K) {
+        for (size_t K = 0; K < L.size(); ++K) {
           HighStmt &Guard = L[K];
           if (Guard.Kind != StmtKind::If || !Guard.Cond ||
-              !Guard.ElseBody.empty() || Guard.Body.size() != 1 ||
-              Guard.Body[0].Kind != StmtKind::Switch ||
-              Targets.count(Guard.Body[0].Addr))
+              !Guard.ElseBody.empty() || Guard.Body.empty() ||
+              Guard.Body.back().Kind != StmtKind::Switch)
             continue;
-          HighStmt &Switch = Guard.Body[0];
-          if (!Switch.SwitchExpr || Switch.SwitchExpr->Kind != ExprKind::Var ||
-              !Switch.SwitchExpr->Type || Switch.DefaultBody.empty())
+          HighStmt &Switch = Guard.Body.back();
+          const auto Prefix = llvm::ArrayRef<HighStmt>(Guard.Body).drop_back();
+          if (Targets.count(Switch.Addr) ||
+              !llvm::all_of(Prefix, isEmptyAnchor) || Entered(Prefix) ||
+              !Switch.SwitchExpr || Switch.SwitchExpr->Kind != ExprKind::Var ||
+              !Switch.SwitchExpr->Type ||
+              Switch.SwitchExpr->Type->Kind != NdTypeKind::Int ||
+              Switch.SwitchExpr->MemoryOrdering != NdMemoryOrdering::None)
             continue;
           // Every case label must pass the guard: a value that fails it then
           // matches no case and takes the default.
@@ -3388,18 +3479,21 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
           if (!Covered)
             continue;
           // A failing value continues after the guard at D; the default must
-          // run D too: by jumping to it, or by a copy of all of it.  A copy
+          // run D too: by leaving the switch, jumping to D or by a copy. A copy
           // stands for D only when D never falls out (the default would
           // then run D twice) and has no break (one in the default leaves
           // the switch instead).
           std::vector<HighStmt> &Default = Switch.DefaultBody;
-          const va_t RestLabel = L[K + 1].Addr;
+          const bool FallsOut =
+              Default.empty() ||
+              (Default.size() == 1 && Default.front().Kind == StmtKind::Break);
+          const va_t RestLabel = K + 1 < L.size() ? L[K + 1].Addr : InvalidVA;
           const bool JumpsToRest = Default.size() == 1 &&
                                    Default[0].Kind == StmtKind::Goto &&
                                    RestLabel != 0 && RestLabel != InvalidVA &&
                                    Default[0].GotoTarget == RestLabel;
           bool KeepDefault = false;
-          if (!JumpsToRest) {
+          if (!FallsOut && !JumpsToRest) {
             std::vector<HighStmt> Rest(L.begin() + K + 1, L.end());
             const HighStmt *RestLast = lastLeafStatement(Rest);
             if (!RestLast || !endsItsBlock(*RestLast) || hasLooseBreak(Rest) ||
@@ -3420,7 +3514,7 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
           }
           HighStmt Absorbed = std::move(Switch);
           // Falling out of the switch reaches D, as a failing value did.
-          if (!KeepDefault)
+          if (!KeepDefault && !FallsOut)
             Absorbed.DefaultBody.clear();
           size_t After = K + 1;
           if (Guard.Addr != 0 && Guard.Addr != InvalidVA &&

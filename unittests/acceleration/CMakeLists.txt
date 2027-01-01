@@ -53,6 +53,18 @@ endif()
 target_compile_features(NeverDAccelerationTests PRIVATE cxx_std_20)
 target_link_libraries(NeverDAccelerationTests PRIVATE
   neverd_text_acceleration neverd_sorted_search neverd_item_packing neverd_task_scheduler neverd_tool_json GTest::gtest_main)
+if(TARGET neverd_arm64_linux_scan)
+  target_sources(NeverDAccelerationTests PRIVATE AArch64LinuxBranchScanTests.cpp)
+  target_include_directories(NeverDAccelerationTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/lib/loader" ${LLVM_INCLUDE_DIRS})
+  target_link_libraries(NeverDAccelerationTests PRIVATE neverd_arm64_linux_scan LLVMSupport)
+endif()
+if(TARGET neverd_arm64_entry_masks)
+  target_sources(NeverDAccelerationTests PRIVATE AArch64EntryMasksTests.cpp)
+  target_include_directories(NeverDAccelerationTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/lib/ir/low/AArch64" ${LLVM_INCLUDE_DIRS})
+  target_link_libraries(NeverDAccelerationTests PRIVATE neverd_arm64_entry_masks LLVMSupport)
+endif()
 neverd_link_mimalloc(NeverDAccelerationTests)
 target_compile_definitions(NeverDAccelerationTests PRIVATE
   NEVERD_USE_TBB=$<BOOL:${NEVERD_ENABLE_TBB}>

@@ -79,6 +79,19 @@ std::optional<StackLayout> stackLayout(std::string_view Source,
 std::optional<std::string> compactStacks(std::string_view Source,
                                          const StackProof &Proof = {});
 
+/// One stack identity in the same function's source-variable inventory.
+/// The offset identifies storage, not the lifetime of a value in that slot.
+struct StackSlotName {
+  std::string Name;
+  int64_t Offset;
+};
+
+/// Show signed entry-SP coordinates on standalone locals. No membership
+/// in a frame record, width, binding or line number changes.
+std::optional<std::string>
+nameStackOffsets(std::string_view Source,
+                 const std::vector<StackSlotName> &Slots);
+
 } // namespace neverd::reading
 
 #endif // NEVERD_TOOLS_COMMON_READING_STACKLAYOUT_H

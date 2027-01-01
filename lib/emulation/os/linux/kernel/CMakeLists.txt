@@ -48,6 +48,7 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxProc.cpp
   LinuxProcRead.cpp
   LinuxProcMaps.cpp
+  LinuxFileTransfer.cpp
   LinuxFileWrite.cpp
   LinuxPIDFD.cpp
   LinuxPoll.cpp

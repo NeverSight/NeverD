@@ -54,7 +54,9 @@
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/DivisionByConstantInfo.h"
@@ -1509,9 +1511,12 @@ static bool budgetedResolverRootsEqual(const std::string &A,
 
 static ResolverValue
 resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
-               const std::function<bool(size_t)> &ConsumeWork = {},
+               llvm::function_ref<bool(size_t)> ConsumeWork = {},
                bool *AnalysisIncomplete = nullptr) {
-  std::map<const ResolverValueExpr *, ResolverValue> Memo;
+  // One walk owns the input DAG. Only exact identities are queried and no
+  // iterator crosses a recursive call. Keep the logical evidence charges
+  // below independent of the storage and its iteration order.
+  llvm::SmallDenseMap<const ResolverValueExpr *, ResolverValue, 8> Memo;
   auto incomplete = [&]() {
     if (AnalysisIncomplete)
       *AnalysisIncomplete = true;
@@ -1533,13 +1538,6 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
       return consume(std::numeric_limits<size_t>::max());
     return consume(Lookup + 5);
   };
-  auto remember = [&](const ResolverValue &Source,
-                      ResolverValue Result) -> ResolverValue {
-    if (!Result || !consumeMemoInsert(Memo.size()))
-      return {};
-    Memo.emplace(Source.get(), Result);
-    return Result;
-  };
   // This recursive walk never escapes. Keep its closure on the stack instead
   // of allocating a type-erased self-reference for every width query.
   auto Extend = [&](auto &&Self, const ResolverValue &Node,
@@ -1556,8 +1554,17 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
       return {};
     if (auto It = Memo.find(Node.get()); It != Memo.end())
       return It->second;
+    // The final result cannot be looked up again in this walk. Keep
+    // the exact insertion charge, but only retain reusable subexpressions.
+    const auto remember = [&](ResolverValue Result) -> ResolverValue {
+      if (!Result || !consumeMemoInsert(Memo.size()))
+        return {};
+      if (Depth != 0)
+        Memo.try_emplace(Node.get(), Result);
+      return Result;
+    };
     if (Node->K == ResolverValueExpr::Kind::Zero) {
-      return remember(Node, budgetedResolverZero(Size, consume));
+      return remember(budgetedResolverZero(Size, consume));
     }
     if (Node->K == ResolverValueExpr::Kind::Constant &&
         (!Signed || Size <= sizeof(uint64_t))) {
@@ -1568,8 +1575,7 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
         if (Value & Sign)
           Value |= ~resolverWidthMask(Node->Size);
       }
-      return remember(Node,
-                      budgetedResolverConstant(Value, Size, Node->Provenance,
+      return remember(budgetedResolverConstant(Value, Size, Node->Provenance,
                                                Node->AddressOwnerVA, consume,
                                                Node->ScalarModelOrigin));
     }
@@ -1582,7 +1588,7 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
       // to the top of the wider one, so it keeps the unsigned order as well.
       // A value past 64 bits has no constraint of its own.
       if (Size > sizeof(uint64_t))
-        return remember(Node, std::move(Extended));
+        return remember(std::move(Extended));
       uint64_t ExtendedConstant =
           Node->Constant & resolverWidthMask(Node->Size);
       if (Signed && Node->Size < sizeof(uint64_t)) {
@@ -1591,9 +1597,8 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
         if (ExtendedConstant & Sign)
           ExtendedConstant |= ~resolverWidthMask(Node->Size);
       }
-      return remember(
-          Node, budgetedResolverConstraint(Extended, ExtendedConstant,
-                                           Node->ConstraintKind, consume));
+      return remember(budgetedResolverConstraint(
+          Extended, ExtendedConstant, Node->ConstraintKind, consume));
     }
     if (Node->K == ResolverValueExpr::Kind::Merge) {
       if (!consumeResolverProduct(Node->Inputs.size(), 2, consume) ||
@@ -1607,8 +1612,8 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
           return {};
         Inputs.push_back(std::move(Extended));
       }
-      return remember(Node, budgetedResolverMerge(Size, Node->Root,
-                                                  std::move(Inputs), consume));
+      return remember(
+          budgetedResolverMerge(Size, Node->Root, std::move(Inputs), consume));
     }
     // Canonicalize consecutive extensions with the same signedness.  The
     // machine value of zext(zext(x, A), B) is zext(x, B), and likewise for two
@@ -1620,7 +1625,7 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
         ((!Signed && Node->K == ResolverValueExpr::Kind::ZeroExtend) ||
          (Signed && Node->K == ResolverValueExpr::Kind::SignExtend))) {
       ResolverValue Result = Self(Self, Node->Input, Depth + 1);
-      return Result ? remember(Node, std::move(Result)) : ResolverValue{};
+      return Result ? remember(std::move(Result)) : ResolverValue{};
     }
     if (!consume(4))
       return {};
@@ -1630,7 +1635,7 @@ resolverExtend(const ResolverValue &Input, uint16_t Size, bool Signed,
     E->Size = Size;
     E->includePropertiesOf(Node);
     E->Input = Node;
-    return remember(Node, std::move(E));
+    return remember(std::move(E));
   };
   return Extend(Extend, Input, 0);
 }
@@ -1711,10 +1716,11 @@ static bool lowBytesKeepConstraint(const ResolverValueExpr &Constraint,
 
 static ResolverValue
 resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
-              const std::function<bool(size_t)> &ConsumeWork = {},
+              llvm::function_ref<bool(size_t)> ConsumeWork = {},
               bool *AnalysisIncomplete = nullptr) {
   using SliceMemoKey = std::pair<const ResolverValueExpr *, uint16_t>;
-  std::map<SliceMemoKey, ResolverValue> Memo;
+  // A shared node may be sliced at different offsets in the same walk.
+  llvm::SmallDenseMap<SliceMemoKey, ResolverValue, 8> Memo;
   auto incomplete = [&]() {
     if (AnalysisIncomplete)
       *AnalysisIncomplete = true;
@@ -1742,16 +1748,8 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
       return consume(std::numeric_limits<size_t>::max());
     return consume(SliceMemoKeyWork * Lookup + RetainedWork);
   };
-  auto remember = [&](const ResolverValue &Source, uint16_t CurrentOffset,
-                      ResolverValue Result) -> ResolverValue {
-    if (!Result || !consumeMemoInsert(Memo.size()))
-      return {};
-    Memo.emplace(SliceMemoKey{Source.get(), CurrentOffset}, Result);
-    return Result;
-  };
-  std::function<ResolverValue(const ResolverValue &, uint16_t, unsigned)>
-      Slice = [&](const ResolverValue &Node, uint16_t CurrentOffset,
-                  unsigned Depth) -> ResolverValue {
+  auto Slice = [&](auto &&Self, const ResolverValue &Node,
+                   uint16_t CurrentOffset, unsigned Depth) -> ResolverValue {
     if (Depth > limits::kMaxJumpTableGuardExpressionDepth)
       return incomplete();
     if (!consume())
@@ -1765,8 +1763,17 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
       return {};
     if (auto It = Memo.find(MemoKey); It != Memo.end())
       return It->second;
+    // The final result cannot be looked up again in this walk. Keep
+    // the exact insertion charge, but only retain reusable subexpressions.
+    const auto remember = [&](ResolverValue Result) -> ResolverValue {
+      if (!Result || !consumeMemoInsert(Memo.size()))
+        return {};
+      if (Depth != 0)
+        Memo.try_emplace(MemoKey, Result);
+      return Result;
+    };
     if (Node->K == ResolverValueExpr::Kind::Zero) {
-      return remember(Node, CurrentOffset, budgetedResolverZero(Size, consume));
+      return remember(budgetedResolverZero(Size, consume));
     }
     if (Node->K == ResolverValueExpr::Kind::Constant) {
       const uint64_t SlicedConstant =
@@ -1780,27 +1787,24 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
           Provenance = ConstantAddressProvenance::AddressFragment;
         Owner = InvalidVA;
       }
-      return remember(Node, CurrentOffset,
-                      budgetedResolverConstant(SlicedConstant, Size, Provenance,
+      return remember(budgetedResolverConstant(SlicedConstant, Size, Provenance,
                                                Owner, consume));
     }
     if (Node->K == ResolverValueExpr::Kind::Constraint && Node->Input) {
-      ResolverValue Sliced = Slice(Node->Input, CurrentOffset, Depth + 1);
+      ResolverValue Sliced = Self(Self, Node->Input, CurrentOffset, Depth + 1);
       if (!Sliced)
         return {};
       // Equality implies equality of every slice. Any other comparison holds
       // for the low bytes only where those left out cannot change its truth.
       if (Node->ConstraintKind != ResolverConstraintKind::Equal &&
           (CurrentOffset != 0 || !lowBytesKeepConstraint(*Node, Size)))
-        return remember(Node, CurrentOffset, std::move(Sliced));
+        return remember(std::move(Sliced));
       const uint64_t SlicedConstant =
           CurrentOffset >= sizeof(uint64_t)
               ? 0
               : Node->Constant >> (unsigned(CurrentOffset) * 8u);
-      return remember(Node, CurrentOffset,
-                      budgetedResolverConstraint(Sliced, SlicedConstant,
-                                                 Node->ConstraintKind,
-                                                 consume));
+      return remember(budgetedResolverConstraint(
+          Sliced, SlicedConstant, Node->ConstraintKind, consume));
     }
     if (Node->K == ResolverValueExpr::Kind::Merge) {
       if (!consumeResolverProduct(Node->Inputs.size(), 2, consume) ||
@@ -1809,7 +1813,7 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
       std::vector<ResolverValue> Inputs;
       Inputs.reserve(Node->Inputs.size());
       for (const ResolverValue &Arm : Node->Inputs) {
-        ResolverValue Sliced = Slice(Arm, CurrentOffset, Depth + 1);
+        ResolverValue Sliced = Self(Self, Arm, CurrentOffset, Depth + 1);
         if (!Sliced || !consume())
           return {};
         Inputs.push_back(std::move(Sliced));
@@ -1826,7 +1830,6 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
         SliceRoot = SliceRootKey.view();
       }
       return remember(
-          Node, CurrentOffset,
           budgetedResolverMerge(Size, SliceRoot, std::move(Inputs), consume));
     }
     if (CurrentOffset == 0 && Node->Input &&
@@ -1842,18 +1845,16 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
               : resolverExtend(Node->Input, Size,
                                Node->K == ResolverValueExpr::Kind::SignExtend,
                                consume, AnalysisIncomplete);
-      return Result ? remember(Node, CurrentOffset, std::move(Result))
-                    : ResolverValue{};
+      return Result ? remember(std::move(Result)) : ResolverValue{};
     }
     if (Node->K == ResolverValueExpr::Kind::Slice && Node->Input) {
       const uint32_t CombinedOffset =
           uint32_t(Node->SliceOffset) + CurrentOffset;
       if (CombinedOffset > std::numeric_limits<uint16_t>::max())
         return incomplete();
-      ResolverValue Result =
-          Slice(Node->Input, static_cast<uint16_t>(CombinedOffset), Depth + 1);
-      return Result ? remember(Node, CurrentOffset, std::move(Result))
-                    : ResolverValue{};
+      ResolverValue Result = Self(
+          Self, Node->Input, static_cast<uint16_t>(CombinedOffset), Depth + 1);
+      return Result ? remember(std::move(Result)) : ResolverValue{};
     }
     if (!consume(4))
       return {};
@@ -1863,9 +1864,9 @@ resolverSlice(const ResolverValue &Input, uint16_t Offset, uint16_t Size,
     E->SliceOffset = CurrentOffset;
     E->includePropertiesOf(Node);
     E->Input = Node;
-    return remember(Node, CurrentOffset, std::move(E));
+    return remember(std::move(E));
   };
-  return Slice(Input, Offset, 0);
+  return Slice(Slice, Input, Offset, 0);
 }
 
 /// Recognize the direct unsigned-remainder form without creating any theorem

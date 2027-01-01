@@ -1304,6 +1304,25 @@ descriptor returns `EINVAL`, a closed descriptor returns `EBADF`, and a
 directory path returns `EISDIR`. Exceeding the reserved extent stops with
 `unsupported_service` before changing bytes or metadata.
 
+The LP64 [file transfer calls](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1240-L1636)
+copy between open regular guest files. Declare a `write_limit` on the output.
+Both calls stop before a write beyond that reservation. Successful copies
+use the usual sparse allocation and metadata rules. They never open host
+paths or move data to a host socket.
+
+- `sendfile(out, in, offset, count)` uses the output cursor and either the
+  input cursor or a pointer to a signed 64-bit input offset. An append-only
+  output returns `EINVAL`. Overlapping ranges in one file are unsupported.
+- `copy_file_range(in, in_offset, out, out_offset, count, 0)` accepts two
+  independent offset pointers. Each null pointer selects that description's
+  shared cursor. A nonzero flag or overlapping source and destination range
+  in the same file returns `EINVAL`. An append-only output returns `EBADF`.
+  Different observed device numbers return `EXDEV`.
+- A short copy advances the selected positions by the bytes transferred.
+  A failed offset store can return `EFAULT` after the data is already visible.
+  `copy_file_range` still attempts the other update. `sendfile` also stores
+  its explicit input offset on EOF and on errors following a successful fetch.
+
 Without an explicit `track_write_metadata` provider, any write or truncation
 invalidates captured stat observations. A later stat
 stops rather than returning stale size, block counts or timestamps. The known

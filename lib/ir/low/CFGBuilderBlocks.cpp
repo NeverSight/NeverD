@@ -26,6 +26,9 @@
 #include "neverd/loader/COFF/COFFSEH4Entry.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
@@ -206,39 +209,29 @@ void CFGBuilder::normalizeEntryBlock(LowFunc &Func) {
   const size_t EntryIndex =
       static_cast<size_t>(std::distance(Func.Blocks.begin(), EntryIt));
   const size_t NumBlocks = Func.Blocks.size();
-  std::vector<size_t> NewToOld;
-  NewToOld.reserve(NumBlocks);
-  NewToOld.push_back(EntryIndex);
-  for (size_t I = 0; I < NumBlocks; ++I)
-    if (I != EntryIndex)
-      NewToOld.push_back(I);
-
-  std::vector<int> OldToNew(NumBlocks, -1);
-  for (size_t NewId = 0; NewId < NumBlocks; ++NewId) {
-    const int OldId = Func.Blocks[NewToOld[NewId]].Id;
-    if (OldId < 0 || static_cast<size_t>(OldId) >= NumBlocks ||
-        OldToNew[OldId] != -1)
+  // rebuildBlocks assigns IDs in address order before linking. Only
+  // blocks before the entry move up one slot. Validate the old IDs
+  // and edges even when the permutation is the identity.
+  const auto NewID = [&](int Old) {
+    const size_t Id = static_cast<size_t>(Old);
+    return Id == EntryIndex ? 0 : static_cast<int>(Id + (Id < EntryIndex));
+  };
+  const auto Remap = [&](std::vector<int> &Edges) {
+    for (int &Id : Edges) {
+      if (Id < 0 || static_cast<size_t>(Id) >= NumBlocks)
+        llvm::report_fatal_error("CFGBuilder: invalid block edge");
+      Id = NewID(Id);
+    }
+  };
+  for (size_t I = 0; I < NumBlocks; ++I) {
+    auto &Block = Func.Blocks[I];
+    if (Block.Id < 0 || static_cast<size_t>(Block.Id) != I)
       llvm::report_fatal_error("CFGBuilder: invalid block identity");
-    OldToNew[OldId] = static_cast<int>(NewId);
+    Block.Id = NewID(Block.Id);
+    Remap(Block.Succs);
+    Remap(Block.Preds);
   }
-
-  std::vector<LowBlock> Normalized;
-  Normalized.reserve(NumBlocks);
-  for (size_t NewId = 0; NewId < NumBlocks; ++NewId) {
-    LowBlock Blk = std::move(Func.Blocks[NewToOld[NewId]]);
-    auto RemapEdges = [&](std::vector<int> &Edges) {
-      for (int &Id : Edges) {
-        if (Id < 0 || static_cast<size_t>(Id) >= NumBlocks || OldToNew[Id] < 0)
-          llvm::report_fatal_error("CFGBuilder: invalid block edge");
-        Id = OldToNew[Id];
-      }
-    };
-    RemapEdges(Blk.Succs);
-    RemapEdges(Blk.Preds);
-    Blk.Id = static_cast<int>(NewId);
-    Normalized.push_back(std::move(Blk));
-  }
-  Func.Blocks = std::move(Normalized);
+  std::rotate(Func.Blocks.begin(), EntryIt, std::next(EntryIt));
 }
 
 void CFGBuilder::prepareRelativeRelocationRootSourceCache() {
@@ -310,11 +303,11 @@ std::set<va_t> CFGBuilder::provisionalTableOwners(LowFunc &Func) {
   if (ResolvedTableInfo.empty())
     return {};
 
-  // A boundary can name an address recursive descent never decoded: the end of
-  // a guarded range an exception table declared, or the fall-through of a
+  // A boundary can name an address recursive descent never decoded: the end
+  // of a guarded range an exception table declared, or the fall-through of a
   // conditional branch at the edge of the mapped image.  A block there would
-  // carry no instruction and so would stand for nothing, so it is dropped.  The
-  // entry survives unconditionally — the function is defined by it.
+  // carry no instruction and so would stand for nothing, so it is dropped.
+  // The entry survives unconditionally — the function is defined by it.
   std::vector<va_t> Starts;
   Starts.reserve(BlockStarts.size());
   // Filtering the ordered BlockStarts set preserves address order.
@@ -324,8 +317,9 @@ std::set<va_t> CFGBuilder::provisionalTableOwners(LowFunc &Func) {
 
   // Owner reachability needs instruction membership and ordinary edges.
   // Only the last boundary of each provisional block is needed to link its
-  // successors. This control view is never published; final blocks materialize
-  // all retained boundaries and LowOps after instruction filtering below.
+  // successors. This control view is never published; final blocks
+  // materialize all retained boundaries and LowOps after instruction
+  // filtering below.
   std::map<va_t, int> AddrToBlock;
   std::map<va_t, int> InsnToBlock;
   for (size_t I = 0; I < Starts.size(); ++I) {
@@ -606,20 +600,23 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
         Result.SuppressedRelocationRoots.insert(Root);
     }
 
-    std::queue<va_t> InsnWorklist;
-    auto QueueInsn = [&](va_t Addr) {
-      if (!Insns.count(Addr) || !Result.ReachableInsns.insert(Addr).second)
+    // The decoded map is immutable throughout this walk. Keep its iterator
+    // until the instruction is visited, including for non-linear streams.
+    using InsnIt = decltype(Insns.cbegin());
+    std::queue<InsnIt> InsnWorklist;
+    auto QueueInsn = [&](InsnIt It) {
+      if (It == Insns.end() || !Result.ReachableInsns.insert(It->first).second)
         return false;
-      InsnWorklist.push(Addr);
+      InsnWorklist.push(It);
       return true;
     };
+    // Only suppressed starts need evidence of another boundary. They
+    // cannot enter the graph as independent roots here.
     auto QueueIndependentRoot = [&](va_t Root) {
       if (Result.SuppressedRelocationRoots.count(Root))
         return;
-      if (QueueInsn(Root))
+      if (QueueInsn(Insns.find(Root)))
         Result.AnalysisRoots.insert(Root);
-      if (Insns.count(Root))
-        Result.IndependentBoundaries.insert(Root);
     };
     for (va_t Root : PersistentCFGRoots)
       QueueIndependentRoot(Root);
@@ -631,16 +628,14 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
     auto QueueControlTarget = [&](va_t Target) {
       if (Target == InvalidVA)
         return;
-      Result.IndependentBoundaries.insert(Target);
-      QueueInsn(Target);
+      if (Result.SuppressedRelocationRoots.count(Target))
+        Result.IndependentBoundaries.insert(Target);
+      QueueInsn(Insns.find(Target));
     };
     auto FloodInstructions = [&] {
       while (!InsnWorklist.empty()) {
-        const va_t Addr = InsnWorklist.front();
+        const InsnIt It = InsnWorklist.front();
         InsnWorklist.pop();
-        const auto It = Insns.find(Addr);
-        if (It == Insns.end())
-          continue;
         const InsnRecord &Rec = It->second;
         if (Rec.IsRet && Rec.IsCond && Rec.IsBranch) {
           QueueControlTarget(Rec.BranchTarget);
@@ -658,8 +653,16 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
                 runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size));
           QueueControlTarget(Rec.BranchTarget);
         } else if (!Rec.IsBranch || Rec.IsCall) {
-          if (!Rec.IsNoReturnCall || Rec.IsCond)
-            QueueInsn(runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size));
+          if (!Rec.IsNoReturnCall || Rec.IsCond) {
+            const va_t Next =
+                runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size);
+            // A replacement, an overlapping stream or a gap can make the
+            // next record in address order a different instruction.
+            const auto Following = std::next(It);
+            QueueInsn(Following != Insns.end() && Following->first == Next
+                          ? Following
+                          : Insns.find(Next));
+          }
         }
       }
     };
@@ -675,11 +678,15 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
             std::any_of(Sources.begin(), Sources.end(), [&](va_t Source) {
               return Result.ReachableInsns.count(Source) != 0;
             });
-        if (!HasReachableSource || !Insns.count(Target))
+        if (!HasReachableSource)
+          continue;
+        const auto It = Insns.find(Target);
+        if (It == Insns.end())
           continue;
         Result.AnalysisRoots.insert(Target);
-        Result.IndependentBoundaries.insert(Target);
-        Added |= QueueInsn(Target);
+        if (Result.SuppressedRelocationRoots.count(Target))
+          Result.IndependentBoundaries.insert(Target);
+        Added |= QueueInsn(It);
       }
       FloodInstructions();
     }
@@ -764,18 +771,33 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
   }
   Func.Blocks.reserve(EffectiveStarts.size());
   std::map<va_t, int> EffectiveAddrToBlock;
+  // Merge the ordered reachable addresses with the decoded records
+  // once. Retain each block's records just long enough to allocate its
+  // operations and boundaries at their final sizes.
+  auto Record = Insns.cbegin();
+  auto Next = FinalView.ReachableInsns.cbegin();
+  llvm::SmallVector<decltype(Record), 16> Kept;
   for (size_t I = 0; I < EffectiveStarts.size(); ++I) {
     LowBlock Block;
     Block.Id = static_cast<int>(I);
     Block.StartAddr = EffectiveStarts[I];
     const va_t End =
         I + 1 < EffectiveStarts.size() ? EffectiveStarts[I + 1] : InvalidVA;
-    for (auto It = Insns.lower_bound(EffectiveStarts[I]); It != Insns.end();
-         ++It) {
-      if (It->first >= End)
-        break;
-      if (!FinalView.ReachableInsns.count(It->first))
+    Kept.clear();
+    size_t OpCount = 0;
+    for (; Next != FinalView.ReachableInsns.end() && *Next < End; ++Next) {
+      if (*Next < Block.StartAddr)
         continue;
+      while (Record != Insns.end() && Record->first < *Next)
+        ++Record;
+      if (Record == Insns.end() || Record->first != *Next)
+        continue;
+      Kept.push_back(Record);
+      OpCount += Record->second.Ops.size();
+    }
+    Block.Ops.reserve(OpCount);
+    Block.InstructionBoundaries.reserve(Kept.size());
+    for (auto It : Kept) {
       const uint64_t FirstOp = static_cast<uint64_t>(Block.Ops.size());
       Block.Ops.insert(Block.Ops.end(), It->second.Ops.begin(),
                        It->second.Ops.end());
@@ -927,13 +949,12 @@ void CFGBuilder::linkSuccessors(LowFunc &Func,
     // edge while the flattened LowOps retain both micro-CFG paths.  Stable
     // deduplication also prevents duplicate jump-table destinations from
     // manufacturing duplicate phi inputs.
-    std::vector<int> UniqueSuccs;
-    UniqueSuccs.reserve(Blk.Succs.size());
+    size_t Count = 0;
     for (int Succ : Blk.Succs)
-      if (std::find(UniqueSuccs.begin(), UniqueSuccs.end(), Succ) ==
-          UniqueSuccs.end())
-        UniqueSuccs.push_back(Succ);
-    Blk.Succs = std::move(UniqueSuccs);
+      if (!llvm::is_contained(llvm::ArrayRef(Blk.Succs).take_front(Count),
+                              Succ))
+        Blk.Succs[Count++] = Succ;
+    Blk.Succs.resize(Count);
 
     for (int S : Blk.Succs) {
       if (S >= 0 && S < static_cast<int>(Func.Blocks.size()))

@@ -9,6 +9,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/ir/high/structure/HighSourceRegions.h"
+
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/debug/DebugContext.h"
@@ -195,6 +197,68 @@ TEST(HighFrameStoreForwarding, ForwardsExactIntegerReadsAcrossArchitectures) {
         EXPECT_EQ(Function.Body.back().RetVal->Type->Size, Bytes);
         EXPECT_EQ(Function.Body.back().RetVal->Type->IsSigned, Signed);
       }
+}
+
+TEST(HighFrameStoreForwarding, RetainsTheHomeOfSuccessiveInPlaceUpdates) {
+  const auto A = Arch::X64;
+  const auto T = NdType::makeInt(8, false);
+  const auto Make = [&](bool SameInstruction, bool SameHome) {
+    auto F = roundTrip(A, T);
+    F.Body.pop_back();
+    for (int I = 0; I < 2; ++I) {
+      const auto Old = temporary(I, T, A);
+      auto Read = assign(Old, HighExpr::makeLoad(frameSlot(A), T));
+      Read.Addr = 0x1000 + 8 * I;
+      auto Add = HighExpr::makeBinop(NdOp::INT_ADD, Old,
+                                     HighExpr::makeConst(I + 2, 8));
+      Add->Type = T;
+      auto Write = store(frameSlot(A, SameHome ? 16 : 24), Add);
+      Write.Addr = Read.Addr + (SameInstruction ? 0 : 4);
+      F.Body.push_back(Read);
+      F.Body.push_back(Write);
+    }
+    F.Body.push_back(returning(HighExpr::makeLoad(frameSlot(A), T)));
+    return F;
+  };
+  auto F = Make(true, true);
+  F.Body.front().StoreVal = HighExpr::makeConst(0, 8);
+  for (int Pass = 0; Pass < 2; ++Pass) {
+    forwardPrivateFrameLoads(F, A);
+    EXPECT_EQ(F.Body.front().Kind, StmtKind::Store);
+    EXPECT_TRUE(hasLoad(F.Body[1].Val));
+    EXPECT_TRUE(hasLoad(F.Body[3].Val));
+    EXPECT_TRUE(hasLoad(F.Body.back().RetVal));
+  }
+  // An already named parameter can supply the first read. The second
+  // update and final read still belong to the accumulated value.
+  auto FromArgument = Make(true, true);
+  forwardPrivateFrameLoads(FromArgument, A);
+  EXPECT_TRUE(hasLoad(FromArgument.Body[3].Val));
+  EXPECT_TRUE(hasLoad(FromArgument.Body.back().RetVal));
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions Options;
+  Options.TheArch = A;
+  ASSERT_TRUE(HighCEmitter().emit({FromArgument}, Out, Options));
+  compileAndRun(Source + R"(
+int main(void) {
+    return frame_round_trip(3) != 8 || frame_round_trip(UINT64_MAX) != 4;
+}
+)");
+  auto Dynamic = Make(true, true);
+  for (int I : {2, 4})
+    Dynamic.Body[I].StoreVal->Operands[1] = parameter(0, T, A);
+  auto Reverse = Make(true, true);
+  for (int I : {2, 4}) {
+    auto &Value = Reverse.Body[I].StoreVal;
+    Value->Op = NdOp::INT_SUB;
+    std::swap(Value->Operands[0], Value->Operands[1]);
+  }
+  for (auto G : {Make(false, true), Make(true, false), Dynamic, Reverse}) {
+    forwardPrivateFrameLoads(G, A);
+    EXPECT_FALSE(hasLoad(G.Body[1].Val));
+    EXPECT_FALSE(hasLoad(G.Body.back().RetVal));
+  }
 }
 
 TEST(HighFrameStoreForwarding,
@@ -2888,6 +2952,250 @@ TEST(HighSourceExpressions, CallbackDeclaratorsBorrowIncompleteRecords) {
                 declarationToC(ByValue, "by_value") +
                 ";\nint main(void) { return visit!=0 || by_value!=0; }\n");
 }
+
+TEST(HighSourceExpressions, AGuardedCursorKeepsTheFinalStoreOnZeroTrips) {
+  const auto A = Arch::X64;
+  const auto U = NdType::makeInt(8, false);
+  const auto I = NdType::makeInt(8, true);
+  const auto P = NdType::makePtr();
+  auto Example = [&](uint16_t Width = 2) {
+    HighFunc F;
+    F.Params = {{"arg0", P}, {"arg1", I}};
+    F.ReturnType = U;
+    auto Base = parameter(0, P, A);
+    auto N = parameter(1, I, A);
+    auto Limit = temporary(3, U, A);
+    auto Cursor = temporary(4, U, A);
+    auto Step = HighExpr::makeConst(Width, 8);
+    auto Zero = HighExpr::makeConst(0, 8);
+    auto Stop = [&](ExprPtr Address) {
+      return store(HighExpr::makeBitCast(Address, U),
+                   HighExpr::makeConst(0, Width));
+    };
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Addr = 0x1020;
+    Guard.Cond = HighExpr::makeBinop(NdOp::INT_SLESSEQUAL, N, Zero);
+    Guard.Body = {Stop(Base), returning(Zero)};
+    auto Size = Width == 1 ? N : HighExpr::makeBinop(NdOp::INT_MULT, N, Step);
+    auto End = assign(Limit, HighExpr::makeBinop(NdOp::INT_ADD, Base, Size));
+    auto Init = assign(Cursor, Base);
+    Init.IsPhiCopy = true;
+    HighStmt Loop;
+    Loop.Kind = StmtKind::DoWhile;
+    Loop.LoopHeaderAddr = 0x1040;
+    Loop.Cond = HighExpr::makeUnary(
+        NdOp::BOOL_NOT, HighExpr::makeBinop(NdOp::INT_EQUAL, Cursor, Limit));
+    Loop.Body = {
+        assign(Cursor, HighExpr::makeBinop(NdOp::INT_ADD, Cursor, Step)),
+        store(HighExpr::makeBinop(NdOp::INT_SUB, Cursor, Step),
+              HighExpr::makeConst(42, Width))};
+    F.Body = {Guard, End, Init, Loop, Stop(Limit), returning(Zero)};
+    return F;
+  };
+  std::string Source;
+  for (uint16_t Width : {1, 2}) {
+    for (bool Rewrite : {false, true}) {
+      auto F = Example(Width);
+      F.Name = (Rewrite ? "fill_after" : "fill_before") + std::to_string(Width);
+      if (Rewrite) {
+        unsigned Moves = 0;
+        ASSERT_TRUE(recoverHighSourceRegions(
+            F, [&](const HighStmt &From, const HighStmt &To) {
+              EXPECT_EQ(From.sourceAddress(), 0x1020u);
+              EXPECT_EQ(To.sourceAddress(), From.sourceAddress());
+              EXPECT_EQ(To.LoopHeaderAddr, 0x1040u);
+              ++Moves;
+            }));
+        EXPECT_EQ(Moves, 1u);
+        ASSERT_EQ(F.Body.size(), 4u);
+        EXPECT_EQ(F.Body[1].Kind, StmtKind::While);
+        EXPECT_FALSE(recoverHighSourceRegions(F));
+      }
+      CEmitterOptions Options;
+      Options.TheArch = A;
+      llvm::raw_string_ostream OS(Source);
+      ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    }
+  }
+  compileAndRun(Source + R"(
+int main(void) {
+  for (int n=-3;n<15;++n) {
+    uint16_t x[16], y[16];
+    uint8_t p[16], q[16];
+    for (int i=0;i<16;++i) x[i]=y[i]=p[i]=q[i]=17;
+    if (fill_before1(p,n) || fill_after1(q,n) ||
+        fill_before2(x,n) || fill_after2(y,n)) return 1;
+    for (int i=0;i<16;++i) {
+      int expected = i<n ? 42 : i==(n>0?n:0) ? 0 : 17;
+      if (x[i]!=expected || y[i]!=expected ||
+          p[i]!=expected || q[i]!=expected) return 2;
+    }
+  }
+  return 0;
+}
+)");
+  for (unsigned Variant = 0; Variant < 9; ++Variant) {
+    auto F = Example();
+    auto &Loop = F.Body[3];
+    switch (Variant) {
+    case 0:
+      Loop.Body[0].Val->Operands[1] = HighExpr::makeConst(1, 8);
+      break;
+    case 1:
+      F.Body[1].Val->Operands[1]->Operands[1]->ConstVal = 4;
+      break;
+    case 2:
+      F.Body.front().Body.front().StoreVal = HighExpr::makeConst(1, 2);
+      break;
+    case 3:
+      Loop.Body.back().StoreVal = F.Body[1].Dst;
+      break;
+    case 4:
+      F.Body[4].ObservedStore = true;
+      break;
+    case 5:
+      Loop.Body.push_back(Loop.Body.front());
+      break;
+    case 6:
+      F.Body.back().RetVal = HighExpr::makeConst(1, 8);
+      break;
+    case 7:
+      Loop.Body.back().StoreAddr->Operands[1] = HighExpr::makeConst(1, 8);
+      break;
+    case 8:
+      Loop.Body.insert(
+          Loop.Body.begin(),
+          assign(F.Body.front().Cond->Operands[0], HighExpr::makeConst(3, 8)));
+      break;
+    }
+    EXPECT_FALSE(recoverHighSourceRegions(F)) << Variant;
+  }
+}
+
+TEST(HighSourceExpressions, SeparateVoidReturnsKeepTheirInstructionSites) {
+  const auto T = NdType::makeInt(8);
+  HighStmt Guard;
+  Guard.Kind = StmtKind::If;
+  Guard.Cond = parameter(0, T, Arch::X64);
+  Guard.Body = {returning(nullptr)};
+  Guard.Body.front().Addr = 0x1010;
+  HighFunc F;
+  F.Body = {Guard,
+            store(HighExpr::makeConst(0x3000, 8), HighExpr::makeConst(0, 8)),
+            returning(nullptr)};
+  F.Body.back().Addr = 0x1020;
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body.front().Body.front().Addr, 0x1010u);
+  auto Branching = F;
+  Guard.Body = {F.Body[1]};
+  Branching.Body[1] = Guard;
+  EXPECT_TRUE(foldDuplicateTerminalContinuations(Branching));
+  // A copied exit is a real duplicate and can still be factored.
+  F.Body.front().Body.front().Addr = F.Body.back().Addr;
+  EXPECT_TRUE(foldDuplicateTerminalContinuations(F));
+  EXPECT_EQ(F.Body.size(), 2u);
+}
+
+TEST(HighSourceExpressions, CommonTerminalCallUsesTheValueActuallyPublished) {
+  const auto A = Arch::X64;
+  const auto T = NdType::makeInt(8, false);
+  const auto P = NdType::makePtr(T);
+  auto Example = [&] {
+    HighFunc F;
+    F.ReturnType = T;
+    F.Params = {{"arg0", P}, {"arg1", T}};
+    auto Slot = parameter(0, P, A);
+    auto Old = temporary(11, T, A);
+    auto Fresh = temporary(12, T, A);
+    Fresh->Var.Kind = MedVar::Reg;
+    auto Finish = [&](unsigned Id, ExprPtr Word) {
+      auto Value = temporary(Id, T, A);
+      Value->Var.Kind = MedVar::Reg;
+      auto Call =
+          HighExpr::makeCall("consume", 0x3000, {parameter(1, T, A), Word});
+      Call->CallSiteAddr = 0x1000 + Id;
+      Call->Type = T;
+      return std::vector<HighStmt>{assign(Value, Call), returning(Value)};
+    };
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Cond =
+        HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Old, HighExpr::makeConst(0, 8));
+    Guard.Body = Finish(20, Old);
+    auto Create = HighExpr::makeCall("create_word", 0x2000, {});
+    Create->Type = NdType::makeInt(8, true);
+    Create->CallSiteAddr = 0x1010;
+    F.Body = {assign(Old, HighExpr::makeLoad(Slot, T)), Guard,
+              assign(Fresh, Create), store(Slot, Fresh)};
+    auto Miss = Finish(30, Fresh);
+    F.Body.insert(F.Body.end(), Miss.begin(), Miss.end());
+    return F;
+  };
+  std::string Source;
+  for (bool Fold : {false, true}) {
+    auto F = Example();
+    F.Name = Fold ? "after_publish" : "before_publish";
+    if (Fold) {
+      ASSERT_TRUE(foldDuplicateTerminalContinuations(F));
+      ASSERT_EQ(F.Body.size(), 4u);
+      EXPECT_EQ(F.Body[2].Val->CallSiteAddr, 0u);
+      EXPECT_EQ(F.Body[1].Body.front().Val->CallSiteAddr, 0x1010u);
+      EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+    }
+    CEmitterOptions Options;
+    Options.TheArch = A;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  }
+  Source += R"(
+static uint64_t next;
+static unsigned creates, consumes;
+int64_t create_word(void) { ++creates; return (int64_t)next; }
+int64_t consume(uint64_t a, uint64_t b) { ++consumes; return (int64_t)(a ^ b); }
+int main(void) {
+  for (unsigned initial=0;initial<3;++initial)
+    for (next=0;next<3;++next) {
+      uint64_t word=initial;
+      creates=consumes=0;
+      uint64_t expected=before_publish(&word, 9);
+      if (consumes!=1 || creates!=(!initial)) return 1;
+      word=initial; creates=consumes=0;
+      if (after_publish(&word, 9)!=expected ||
+          word!=(initial ? initial : next) || creates!=(!initial) || consumes!=1)
+        return 2;
+    }
+  return 0;
+}
+)";
+  compileAndRun(Source);
+  for (unsigned Variant = 0; Variant != 6; ++Variant) {
+    auto F = Example();
+    switch (Variant) {
+    case 0:
+      F.Body[3].StoreAddr = HighExpr::makeConst(0x4000, 8);
+      break;
+    case 1:
+      F.Body[4].Val->Operands[0] = HighExpr::makeConst(1, 8);
+      break;
+    case 2:
+      F.Body[4].Val->CallAddr = 0x4000;
+      break;
+    case 3:
+      F.Body[3].ObservedStore = true;
+      break;
+    case 4:
+      F.Body[2].Val->Operands.push_back(F.Body.front().Dst);
+      break;
+    case 5:
+      F.Body[2].Val->Operands.push_back(F.Body[2].Dst);
+      break;
+    }
+    EXPECT_FALSE(foldDuplicateTerminalContinuations(F)) << Variant;
+  }
+}
+
 HighFunc duplicatedContinuation() {
   const auto A = Arch::X64;
   const auto T = NdType::makeInt(8, false);

@@ -13,6 +13,7 @@
 
 #include "neverd/Common.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -22,6 +23,7 @@ struct BinaryImage;
 struct LowFunc;
 struct MedBlock;
 struct MedFunc;
+struct SourceFunctionTypeHint;
 enum class AArch64LinuxRoutineABI;
 
 inline constexpr uint32_t kAArch64ContextReturnLR = 0xd65f03c0;
@@ -37,6 +39,18 @@ std::shared_ptr<const std::string>
 recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
                                 std::optional<va_t> PredicateClearReturn = {},
                                 std::optional<va_t> IsolatedUpperClears = {});
+
+/// A Linux context leaf with complete Z or Q and predicate banks. The
+/// caller must establish contiguous, complete instruction coverage.
+std::shared_ptr<const std::string>
+recoverAArch64LinuxSVEBank(const BinaryImage &Image, va_t Entry,
+                           size_t InstructionCount);
+
+/// Check the scalar interface of a recognized kernel bank leaf. Physical
+/// register effects remain implicit in the assembly body.
+std::optional<SourceFunctionTypeHint>
+linuxSVEBankSignature(const BinaryImage &Image, va_t Entry,
+                      AArch64LinuxRoutineABI ABI);
 
 /// Recover a physical AArch64 context which saves or restores the incoming
 /// stack and callee-saved registers, or restores the reserved platform

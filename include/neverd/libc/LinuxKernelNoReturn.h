@@ -26,7 +26,15 @@ inline bool isLinuxKernelNoReturnName(llvm::StringRef Name,
       .Cases({"do_exit", "do_group_exit", "make_task_dead", "kthread_exit"},
              GlobalText)
       .Cases({"vpanic", "arm64_serror_panic", "panic_bad_stack"}, GlobalText)
-      .Cases({"cpu_startup_entry", "usercopy_abort"}, GlobalText)
+      // The arm64 CPU hotplug hook ends in BUG() if shutdown returns.
+      // Its panic path ends in local_cpu_stop. Do not fall through into
+      // the next entry's KCFI word after either kind of BL.
+      .Cases({"cpu_die", "panic_smp_self_stop", "__kvm_nvhe_hyp_panic",
+              "__kvm_nvhe_hyp_panic_bad_stack"},
+             GlobalText)
+      // Linux init/main.c ends rest_init in cpu_startup_entry even in
+      // releases predating the explicit __noreturn declaration.
+      .Cases({"cpu_startup_entry", "rest_init", "usercopy_abort"}, GlobalText)
       .Default(false);
 }
 

@@ -33,7 +33,7 @@ Native x64 KVM/WHP delivers actual `#XM` faults to driver C SEH through `X64SIMD
 
 `driver-strict` accepts x64 with backend-qualified capabilities; `software-cpu-v1` accepts i386, x64 and ARM64.
 Select `x86` for the 32-bit flat Unicorn profile. It exposes eight general
-registers, EIP and EFLAGS, uses 4 KiB pages and rejects guest addresses
+registers, EIP, EFLAGS and the 32-bit FS base. It uses 4 KiB pages and rejects guest addresses
 above `0xffffffff`. [Linux i386 kernel calls](linux-kernel.md#run-an-i386-kernel-function)
 use the same CPU.
 `checked-x64-v1` and `checked-aarch64-v1` require their named architecture
@@ -127,6 +127,14 @@ instruction does not enable the SSE4.1 bit in the fixed CPUID profile.
 `X64VectorOperands.def` owns complete operand rules for legacy SSE moves, arithmetic, shifts, conversions and masks. `MOVMSKPS`, `MOVMSKPD` and `PMOVMSKB` extract XMM sign bits into r32/r64 and zero the remaining destination bits. KVM, WHP and checked Unicorn share this admission; FLAGS, MXCSR and source registers are preserved. Mask memory operands, MMX and VEX/EVEX forms remain unsupported.
 
 `X64ShuffleInstructions.def` adds `PSHUFD`, `PSHUFHW`, `PSHUFLW`, `SHUFPS` and `SHUFPD`. `X64VectorOperands.def` requires the complete three-operand form: XMM destination, XMM or aligned m128 source, and imm8. Original instructions select raw lanes without changing FLAGS or MXCSR. Memory forms validate all 16 bytes; alignment faults precede data observations. KVM, WHP and checked Unicorn share these rules. The same inventory admits `UNPCKLPS`, `UNPCKHPS`, `UNPCKLPD` and `UNPCKHPD` with exactly two operands. They interleave raw elements from the original destination and source. Hardware may fetch only the selected 64 bits. Checked RAM validates the aligned m128 operand.
+
+A Clang-optimized Android file comparison can widen byte masks with `PMOVZXBW`.
+The checked XMM forms of [`PMOVZX`](https://cdrdv2-public.intel.com/774492/325383-sdm-vol-2abcd.pdf#page=1091)
+and [`PMOVSX`](https://cdrdv2-public.intel.com/789581/325383-sdm-vol-2abcd.pdf#page=1081)
+zero-extend or sign-extend the low source lanes. Memory sources allow
+unaligned reads. The `BW`, `WD` and `DQ` forms read 8 bytes, `BD` and `WQ`
+read 4, and `BQ` reads 2. Those widths also apply at a page boundary.
+These forms preserve FLAGS and MXCSR. The virtual CPUID is unchanged.
 
 When Clang compares a deleted file name from `/proc/self/fd` on Android x86-64, it can use [`PBLENDW`](https://cdrdv2-public.intel.com/835781/325462-sdm-vol-1-2abcd-3abcd-4.pdf#page=1468). Bit `i` of the immediate selects word `i` from the source when set and keeps the original destination word otherwise. The legacy XMM form validates all 16 bytes of an aligned memory source, even for a zero mask. The virtual CPUID does not advertise general SSE4.1 support.
 

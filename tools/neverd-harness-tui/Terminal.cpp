@@ -78,10 +78,11 @@ QString plain(QString value, bool multiline) {
   return value;
 }
 
-void appendLines(std::vector<Line> &lines, const QString &value, int width,
-                 LineKind style = LineKind::Text, QString language = {},
-                 bool compact = false, int titleSuffixWidth = 0) {
-  qsizetype offset = 0;
+// Return the UTF-8 offset of the next paragraph in a searchable document.
+qsizetype appendLines(std::vector<Line> &lines, const QString &value, int width,
+                      LineKind style = LineKind::Text, qsizetype offset = 0,
+                      QString language = {}, bool compact = false,
+                      int titleSuffixWidth = 0) {
   const bool conversation = language.isEmpty();
   MarkdownBlocks blocks;
   syntax::State state;
@@ -166,6 +167,7 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
     emitRow(bytes.size());
     offset += static_cast<qsizetype>(bytes.size()) + 1; // Paragraph break.
   }
+  return offset;
 }
 
 Element label(const QString &value) {
@@ -1182,16 +1184,22 @@ void WorkspaceScreen::wrapReader(int width) {
       static_cast<size_t>(ReaderTop) < ReaderLines.size())
     anchor = ReaderLines[ReaderTop].SourceOffset;
   ReaderLines.clear();
-  const auto kind = ReaderLanguage == "markdown" ? LineKind::Prose
-                    : ReaderLanguage.isEmpty()   ? LineKind::Text
-                                                 : LineKind::Code;
   const bool unwrapped = Preview && !WrapPreview;
-  // A passage thread uses conversation wrapping for prose, while fenced
-  // code keeps its syntax and byte offsets.
-  appendLines(
-      ReaderLines, Body, unwrapped ? std::numeric_limits<int>::max() : width,
-      kind, FollowUp.isEmpty() ? ReaderLanguage : QString{}, /*compact=*/false,
-      EvidenceId.isEmpty() ? 0 : EvidenceRevisionWidth);
+  if (!FollowUpSections.empty()) {
+    // Each reply starts a new Markdown document. Search spans the whole thread.
+    qsizetype offset = 0;
+    for (const auto &section : FollowUpSections)
+      offset =
+          appendLines(ReaderLines, section.Text, width, section.Kind, offset);
+  } else {
+    const auto kind = ReaderLanguage == "markdown" ? LineKind::Prose
+                      : ReaderLanguage.isEmpty()   ? LineKind::Text
+                                                   : LineKind::Code;
+    appendLines(ReaderLines, Body,
+                unwrapped ? std::numeric_limits<int>::max() : width, kind, 0,
+                ReaderLanguage, /*compact=*/false,
+                EvidenceId.isEmpty() ? 0 : EvidenceRevisionWidth);
+  }
   if (Preview)
     Preview->Longest = 0;
   if (Passage || unwrapped)
@@ -1633,6 +1641,24 @@ static Element readingRow(const Line &line, qsizetype begin = 0,
   return row;
 }
 
+static Element conversationRow(Element row, LineKind kind, int index,
+                               int margin = 0) {
+  if (kind == LineKind::ReplyHeading)
+    row |= bold | color(warm(Accent));
+  else if (kind == LineKind::UserHeading)
+    row |= bold | color(Muted);
+  const bool code = kind == LineKind::Code || kind == LineKind::Fence;
+  if (margin) {
+    auto edge = code ? text("▎ ") | color(Rule) : text("  ");
+    row = hbox({edge, row | xflex, text("  ")});
+  }
+  if (kind == LineKind::UserHeading || kind == LineKind::Question)
+    row |= bgcolor(Question);
+  else if (code || (kind == LineKind::Table && index % 2 == 0))
+    row |= bgcolor(Color::RGB(32, 32, 32));
+  return row;
+}
+
 // Every rendered transcript row belongs to the message whose first row
 // is at or immediately before it.
 size_t WorkspaceScreen::TranscriptLayout::messageAt(size_t row) const {
@@ -1714,7 +1740,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
                   user                  ? LineKind::Question
                   : role == "assistant" ? LineKind::Prose
                                         : LineKind::Text,
-                  {}, role == "assistant" && i != expanded);
+                  0, {}, role == "assistant" && i != expanded);
       lines.push_back({});
       Transcript.Rows += lines.size();
     }
@@ -1789,23 +1815,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
                        });
     };
     auto row = readingRow(line, begin, end, link);
-    if (line.Kind == LineKind::ReplyHeading)
-      row |= bold | color(warm(Accent));
-    else if (line.Kind == LineKind::UserHeading)
-      row |= bold | color(Muted);
-    const bool code =
-        line.Kind == LineKind::Code || line.Kind == LineKind::Fence;
-    if (margin) {
-      auto edge = code ? text("▎ ") | color(Rule) : text("  ");
-      row = hbox({edge, row | xflex, text("  ")});
-    }
-    if (line.Kind == LineKind::UserHeading || line.Kind == LineKind::Question)
-      row |= bgcolor(Question);
-    else if (code)
-      row |= bgcolor(Color::RGB(32, 32, 32));
-    else if (line.Kind == LineKind::Table && i % 2 == 0)
-      row |= bgcolor(Color::RGB(32, 32, 32));
-    body.push_back(std::move(row));
+    body.push_back(conversationRow(std::move(row), line.Kind, i, margin));
   }
   return vbox(std::move(body)) | flex;
 }
@@ -2514,6 +2524,8 @@ Element WorkspaceScreen::readerView(int width, int height) {
       row = sourceOrder && line.Colors.empty() ? sourceLine(line.Text, 0, 0)
                                                : readingRow(line);
     }
+    if (!FollowUpSections.empty())
+      row = conversationRow(std::move(row), line.Kind, i);
     if (evidence && i == 0)
       row |= bold;
     if (Preview && !WrapPreview && Preview->Longest > bodyWidth) {

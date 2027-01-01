@@ -428,16 +428,26 @@ std::optional<LinuxX86PerCPU> linuxX86PerCPU(const BinaryImage &Image) {
   return LinuxX86PerCPU{S, *Physical + *Bias};
 }
 
-std::vector<LinuxKernelExport> linuxKernelExports(const BinaryImage &Image) {
+std::vector<LinuxKernelExport>
+linux_arm64::flatKernelExports(const BinaryImage &Image,
+                               const AArch64LinuxKernelMetadata &Kernel) {
   Tables T;
   Section Flat[5];
+  if (!T.fromFlat(Kernel, Flat))
+    return {};
+  return T.read(Image, false);
+}
+
+std::vector<LinuxKernelExport> linuxKernelExports(const BinaryImage &Image) {
   if (Image.IsRelocatable)
     return {};
-  if (Image.isELF()) {
-    if (!T.fromELF(Image))
+  if (!Image.isELF()) {
+    if (Image.Arch != Arch::AArch64 || !Image.AArch64LinuxKernel)
       return {};
-  } else if (Image.Arch != Arch::AArch64 || !Image.AArch64LinuxKernel ||
-             !T.fromFlat(*Image.AArch64LinuxKernel, Flat))
+    return linux_arm64::flatKernelExports(Image, *Image.AArch64LinuxKernel);
+  }
+  Tables T;
+  if (!T.fromELF(Image))
     return {};
   return T.read(Image, false);
 }

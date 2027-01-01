@@ -58,6 +58,13 @@ inline constexpr uint32_t kLanguageEHGoMaxBitmaps = 1u << 12;
 inline constexpr uint32_t kLanguageEHGoMaxBits = 1u << 16;
 inline constexpr uint32_t kLanguageEHGoMaxTotalBytes = 1u << 20;
 
+// lib/loader/AArch64LinuxFunctions.cpp
+/// Check a short entry block for corroborating uses of live-in arguments.
+/// The terminating transfer must fit inside this window.
+inline constexpr unsigned kKernelEntryArgumentInstructions = 32;
+/// A word tag and two register masks per slot, 48 KiB per active image.
+inline constexpr unsigned kKernelRegisterCacheBits = 12;
+
 // lib/loader/AArch64LinuxKallsyms.cpp
 /// Candidate offsets checked together before reading a token dictionary.
 inline constexpr size_t kKernelTokenIndexBatch = 32;

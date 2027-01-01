@@ -5650,6 +5650,127 @@ void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
       Store.Op->PrologueSave = true;
 }
 
+/// A private outgoing area alone does not tell us whether source calls
+/// recovered every word. Require the original stores in the call's block,
+/// with the same values in the same argument positions.
+static void markEH3ArgumentStores(MedFunc &Func,
+                                  const RegistrationDisplayFacts &Facts) {
+  if (Facts.PrivateStackCalls.empty())
+    return;
+  using Origin = std::pair<va_t, int>;
+  struct Occurrence {
+    MedOp *Op;
+    const MedBlock *Block;
+    size_t Index;
+  };
+  std::map<Origin, Occurrence> Ops;
+  std::map<std::pair<int, int>, const MedCallInfo *> Calls;
+  for (const auto &Call : Func.CallInfos)
+    if (!Calls.emplace(std::pair{Call.BlockId, Call.OpIdx}, &Call).second)
+      return;
+  for (auto &Block : Func.Blocks)
+    for (auto [Index, Op] : llvm::enumerate(Block.Ops))
+      if (Op.OriginSeq >= 0 &&
+          (Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::CALL)) {
+        const Origin Key{Op.Addr, Op.OriginSeq};
+        if (!Ops.emplace(Key, Occurrence{&Op, &Block, Index}).second)
+          return;
+      }
+
+  constexpr uint16_t Word = sizeof(uint32_t);
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedDefSiteIndex Defs(Func);
+  const auto IsSP = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer;
+  };
+  for (const auto &[Site, Out] : Facts.PrivateStackCalls) {
+    const auto It = Ops.find(Site);
+    if (It == Ops.end() || Out.Stores.empty() ||
+        Out.Stores.size() > limits::kMaxCallArgs)
+      continue;
+    const auto &[Op, Block, Index] = It->second;
+    if (Op->Dead || Op->Opcode != NdOp::CALL || Op->NumInputs != 1 ||
+        !Op->Inputs[0].isConst() || Op->Inputs[0].ConstVal != Out.Target ||
+        Op->SourceCallHint)
+      continue;
+    const auto Info = Calls.find({Block->Id, int(Index)});
+    if (Info == Calls.end())
+      continue;
+    const auto &Call = *Info->second;
+    if (Call.IsIndirect || Call.SourceCallHint ||
+        Call.IntegerRegisterArgCount != 0 ||
+        Call.FloatingRegisterArgCount != 0 || Call.TargetAddr != Out.Target ||
+        Call.Args.size() != Out.Stores.size() ||
+        Call.StackArgumentSlotBytes != Word ||
+        Call.StackArgumentOffsets.size() != Call.Args.size())
+      continue;
+
+    // A handler may rejoin with no known entry-relative ESP. The
+    // outgoing words still have exact positions relative to this call.
+    // Use the last local definition or the incoming ESP used to address
+    // the reserved area when this block never adjusted it.
+    const MedVar *SP = nullptr;
+    const size_t Window = std::min(Index, limits::kMaxCallSetupStackProofWork);
+    for (size_t J = Index; J > Index - Window;) {
+      const auto &Before = Block->Ops[--J];
+      if (Before.Dead)
+        continue;
+      if (Before.Opcode == NdOp::CALL || Before.Opcode == NdOp::INDIR_CALL)
+        break;
+      if (IsSP(Before.Output)) {
+        SP = &Before.Output;
+        break;
+      }
+      for (unsigned K = 0; K < Before.NumInputs && !SP; ++K)
+        if (IsSP(Before.Inputs[K]))
+          SP = &Before.Inputs[K];
+    }
+    if (!SP || SP->Size != Word || SP->Id < 0)
+      continue;
+    std::map<SpOffsetKey, int64_t> Positions;
+    buildCallSpOffsets(Func, TRI, *SP, 0, Positions, 0, &Defs);
+
+    size_t First = Index;
+    llvm::DenseSet<const MedOp *> Stores;
+    for (const auto &[I, Key] : llvm::enumerate(Out.Stores)) {
+      const auto Entry = Ops.find(Key);
+      if (Entry == Ops.end() || Entry->second.Block != Block ||
+          Entry->second.Index < Index - Window || Entry->second.Index >= Index)
+        break;
+      First = std::min(First, Entry->second.Index);
+      auto &Store = *Entry->second.Op;
+      if (Store.Opcode != NdOp::STORE || Store.Dead || Store.SourceObserved ||
+          Store.NumInputs != 2 ||
+          Store.MemoryOrdering != NdMemoryOrdering::None ||
+          Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          (Store.Inputs[0].Kind != MedVar::Temp && !IsSP(Store.Inputs[0])) ||
+          (Store.Inputs[0].Size != Word &&
+           Store.Inputs[0].Size != sizeof(va_t)) ||
+          Store.Inputs[1].Kind == MedVar::Unspecified ||
+          Store.Inputs[1].Size != Word || Call.Args[I].Size != Word ||
+          Store.Inputs[1] != Call.Args[I] ||
+          Call.StackArgumentOffsets[I] != int64_t(I * Word) ||
+          relStackOff(Func, TRI, Store.Inputs[0], Positions, 0, &Defs) !=
+              Call.StackArgumentOffsets[I] ||
+          !Stores.insert(&Store).second)
+        break;
+    }
+    if (Stores.size() != Out.Stores.size())
+      continue;
+    // The setup had no intervening call or extra store. Neither a
+    // second consumer nor a later write may reuse an old observation.
+    const auto Setup = llvm::ArrayRef(Block->Ops).slice(First, Index - First);
+    if (llvm::any_of(Setup, [&](const MedOp &M) {
+          return !M.Dead &&
+                 (M.Opcode == NdOp::CALL || M.Opcode == NdOp::INDIR_CALL ||
+                  (M.Opcode == NdOp::STORE && !Stores.contains(&M)));
+        }))
+      continue;
+    for (const auto &Key : Out.Stores)
+      Ops.at(Key).Op->PrologueSave = true;
+  }
+}
+
 /// The EH3 prologue pushes EBX, ESI and EDI after publishing its chain.
 /// A source __try owns those saves. Keep all three when the body or any
 /// callback can observe a slot, or the entry and handler frames disagree.
@@ -5668,6 +5789,7 @@ static void markEH3SourceSaves(MedFunc &Func) {
   const auto &Facts = *Func.RegistrationStates->Display;
   if (!Facts.FrameFromEntry || !Facts.StackFromEntry)
     return;
+  markEH3ArgumentStores(Func, Facts);
   constexpr uint64_t Registers[] = {x86reg::RDI, x86reg::RSI, x86reg::RBX};
   constexpr int64_t Word = sizeof(uint32_t);
   static_assert(std::size(Registers) == registration_display::EH3SaveWords);

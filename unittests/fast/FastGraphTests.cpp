@@ -79,6 +79,49 @@ TEST(FastGraph, DominanceAcrossJoinsLoopsAndExceptionEntries) {
   }
 }
 
+TEST(FastGraph, ConstantBranchRemovesTheDeadInputOfAJoin) {
+  fast::ExploredFunction F;
+  F.Entry = 0x1000;
+  // One conditional branch and two arms that both jump to the return.
+  for (unsigned I = 0; I < 4; ++I) {
+    auto &Op = F.Instructions.emplace_back();
+    Op.Address = F.Entry + I * 4;
+    Op.Size = 4;
+    Op.Leaves = I == 0   ? fast::Transfer::ConditionalJump
+                : I == 3 ? fast::Transfer::Return
+                         : fast::Transfer::Jump;
+    Op.Target = F.Entry + (I == 0 ? 8 : 12);
+  }
+  fast::FunctionGraph Graph;
+  for (bool Taken : {true, false}) {
+    SCOPED_TRACE(Taken);
+    const fast::FunctionGraph::Choice Fixed{0, Taken};
+    const uint32_t Live = Taken ? 2 : 1;
+    const uint32_t Dead = Taken ? 1 : 2;
+    Graph.build(F, {}, false, {Fixed});
+    ASSERT_EQ(Graph.Blocks.size(), 4u);
+    ASSERT_EQ(Graph.Order.size(), 3u);
+    EXPECT_EQ(Graph.Blocks[Dead].OrderIndex, fast::NoBlock);
+    const auto Incoming = Graph.preds(Graph.Blocks[3]);
+    ASSERT_EQ(Incoming.size(), 1u);
+    EXPECT_EQ(Incoming.front(), Live);
+    checkDominance(Graph);
+
+    // The same arm can be reachable through a different entry.
+    F.ExceptionEntries.push_back(F.Instructions[Dead].Address);
+    Graph.build(F, {}, false, {Fixed});
+    EXPECT_EQ(Graph.Order.size(), 4u);
+    EXPECT_EQ(Graph.preds(Graph.Blocks[3]).size(), 2u);
+    checkDominance(Graph);
+    F.ExceptionEntries.clear();
+
+    Graph.build(F, {});
+    EXPECT_EQ(Graph.Order.size(), 4u);
+    EXPECT_EQ(Graph.preds(Graph.Blocks[3]).size(), 2u);
+    checkDominance(Graph);
+  }
+}
+
 TEST(FastGraph, AChangedJoinInvalidatesAnEarlierJoin) {
   // The five-block graph is visited in order 0, 2, 4, 3, 1. The edge
   // 1 -> 3 removes 2 as the parent of 3. Only then can the edge 3 -> 4

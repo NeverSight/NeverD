@@ -85,7 +85,8 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                version="5.10.0", contexts=False, recovery=False,
                modern_kallsyms=False, indexed_kallsyms=False, bad_sequence=False,
                extra_symbols=(), symbol_prefixes=(), layout="relative", text_only=False,
-               boot_entry=None, extra_records=(), total_symbols=None):
+               boot_entry=None, extra_records=(), total_symbols=None,
+               banner_offset=BANNER_OFFSET):
     """Write a flat Image with embedded kallsyms and linked alt_instr records."""
     table_offset = (RECOVERY_TABLE_OFFSET if recovery else
                     CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
@@ -93,7 +94,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     if magic:
         struct.pack_into("<I", data, 0x38, 0x644D5241)
     banner = f"Linux version {version} (fixture)\n\0".encode()
-    data[BANNER_OFFSET:BANNER_OFFSET + len(banner)] = banner
+    data[banner_offset:banner_offset + len(banner)] = banner
 
     def words(offset, *instructions):
         struct.pack_into("<" + "I" * len(instructions), data, offset, *instructions)
@@ -216,7 +217,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         struct.pack_into("<iiHBB", data, field, site - field, repl - (field + 4),
                          feature, width, width)
 
-    symbols = [(0, "T_text"), (BANNER_OFFSET, "Rlinux_banner"),
+    symbols = [(0, "T_text"), (banner_offset, "Rlinux_banner"),
                (entry, "t__dma_clean_area"),
                (fallback, "T__clean_dcache_area_poc"),
                (fallback, "T__pi___clean_dcache_area_poc"),
@@ -292,7 +293,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                             (adjacent + 4, 1), (warning + 4, 1)):
             if percpu:
                 struct.pack_into("<iiHH", data, bug_end, site - bug_end,
-                                 BANNER_OFFSET - bug_end, 99, flags)
+                                 banner_offset - bug_end, 99, flags)
                 bug_end += 12
             else:
                 struct.pack_into("<iH", data, bug_end, site - bug_end, flags)
@@ -325,7 +326,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                    if name[0] in "TtWw" and name != "T_text"]
         symbols.extend([(start, "T_stext"), (start + 0x1000, "T_etext")])
         if layout == "absolute":
-            symbols.append((BANNER_OFFSET, "Rlinux_banner"))
+            symbols.append((banner_offset, "Rlinux_banner"))
         else:
             target = start + 0x1100 if boot_entry is None else boot_entry
             symbols.append((target, "Tprimary_entry"))
@@ -824,14 +825,21 @@ def check_embedded_address_and_call(neverd, folder, start, base):
     path.write_bytes(make_image(start, percpu=bool(base), recovery=True,
                                 version="5.10.209-android12-9-fixture"))
 
-    def source(offset, *route):
+    def source(offset, *route, action="decompile"):
         output = folder / "recovery.c"
-        subprocess.run([neverd, "decompile", str(path), "--loader=binary",
+        subprocess.run([neverd, action, str(path), "--loader=binary",
                         "--processor=aarch64", f"--load-base={base:#x}",
                         f"--func={base + start + offset:#x}", *route,
                         "-o", str(output)], capture_output=True, text=True, check=True)
         return output.read_text()
 
+    # Same immediate, different __bug_table flags. FAST must follow a
+    # verified WARN through the return without resurrecting a fatal BUG.
+    dead = source(0x5D0, action="fast-decompile")
+    live = source(0x5E0, action="fast-decompile")
+    assert "execution stops here" in dead and "return " not in dead, dead
+    assert 'brk #0x800" ::: "memory"' in live and "__builtin_trap" not in live, live
+    assert re.search(r"\breturn\s+(?:43|0x2B)\b", live, re.I), live
     high = source(0x500)
     assert "0xEF" in high or "0xDEADBEEF" in high, high
     assert "0xAABBCCDD" not in high, high
@@ -2254,6 +2262,3804 @@ def check_kernel_signature_entries(neverd, folder):
     write([(at, "t" + long_name), (at + len(body), "Tafter")], modern_kallsyms=True)
     rows = matches(pattern([long_name]))
     assert len(rows) == 1 and rows[0]["name"] == long_name and not rows[0]["auto_name"], rows
+    # Alternate inline and out-of-line words, including one exactly
+    # eight bytes long. Keep an alias in the same group.
+    for length in (7, 8, 9, 32):
+        prefix = "t" + "p" * (length - 1)
+        name = prefix[1:] + "_token"
+        write([(at, "t" + name), (at, "tother_name"), (at + len(body), "Tafter")],
+              modern_kallsyms=True, symbol_prefixes=("tother_name", prefix, "Tafter"))
+        rows = matches(pattern([name]))
+        assert [r["name"] for r in rows] == [name], rows
+
+    # The uncompressed limit includes the type byte. Use the last
+    # dictionary token followed by one short token at the exact limit.
+    prefix = "t" + "x" * 510
+    prefixes = ("unused",) * 15 + (prefix,)
+    for suffix in ("a", "ab"):
+        name = prefix[1:] + suffix
+        write([(at, "t" + name), (at + len(body), "Tafter")],
+              modern_kallsyms=True, symbol_prefixes=prefixes)
+        rows = matches(pattern([name]))
+        assert [r["name"] for r in rows] == ([name] if suffix == "a" else []), rows
+
+
+def check_embedded_functions(neverd, folder):
+    path, output = folder / "kernel", folder / "embedded.c"
+    base, btf, jt = 0x640000, 0x800, 0x600
+    common = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    # A defined FUNC, an extern, two ambiguous definitions and a unique
+    # definition whose spelling names two different addresses.
+    strings = bytearray(b"\0")
+    records = bytearray(struct.pack("<III", 0, 13 << 24, 0))  # void (void)
+    for name, linkage in (("typed_leaf", 0), ("external", 2), ("ambiguous", 0),
+                          ("ambiguous", 1), ("repeated", 0), ("guarded", 1)):
+        records.extend(struct.pack("<III", len(strings), 12 << 24 | linkage, 1))
+        strings.extend(name.encode() + b"\0")
+    table = (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(records), len(records),
+                         len(strings)) + records + strings)
+    suffix = "0123456789abcdef" * 2
+    symbols = [(0x200, "ttyped_leaf"), (0x210, "Texternal"), (0x220, "tambiguous"),
+               (0x230, "trepeated"), (0x240, "trepeated"), (0x250, "tlabel_only"),
+               (0x260, "Tguarded"), (0x280, "tmarked"), (0x290, "tmarked.cold"),
+               (0x2A0, "tother.cfi"), (0x2B0, "Tafter"),
+               (0x300, f"tlegacy${suffix}"), (0x310, "tshort_first"),
+               (0x310, f"tshort_first.{suffix}"), (0x320, f"tlong_first.{suffix}"),
+               (0x320, "tlong_first"), (0x330, "t$d.2"),
+               (0x340, "tbad$1234"), (0x350, "talias_a"), (0x350, "talias_b"),
+               (jt, "T__cfi_jt_start"), (jt, "ttyped_leaf.cfi_jt"),
+               (jt + 4, "Tother"), (jt + 12, "twrong.cfi_jt"),
+               (jt + 16, "T__cfi_jt_end"), (btf, "D__start_rodata"),
+               (btf, "R__start_BTF"), (btf + len(table), "R__stop_BTF"),
+               (btf + len(table), "R__end_rodata")]
+
+    def build(*extra, labels=symbols):
+        data = make_image(0x1000, extra_symbols=labels + list(extra), modern_kallsyms=True)
+        data[btf:btf + len(table)] = table
+        for at in range(0x200, 0x260, 16):
+            struct.pack_into("<II", data, at, add_w0(7), RET)
+        # The return before the symbol cannot certify an interior PAC.
+        struct.pack_into("<6I", data, 0x25C, RET, cbz_w1(0x260, 0x270), PACIASP,
+                         add_w0(3), AUTIASP, RET)
+        for at in (0x280, 0x290, 0x2A0, *range(0x300, 0x360, 16)):
+            struct.pack_into("<III", data, at, BTI, add_w0(11), RET)
+        struct.pack_into("<IIII", data, jt, branch(jt, 0x200), BTI,
+                         branch(jt + 8, 0x2A0), branch(jt + 12, 0x200))
+        return data
+
+    def listed(data):
+        path.write_bytes(data)
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *common, "--json"]))
+        return {int(row["addr"], 16) - base: row for row in rows}
+
+    # The vector's own BL skips its link, which branches to itself.
+    # A second, ordinary caller must still supply a function entry.
+    def vector(local="ttramp_vectors", anchor="T__entry_tramp_text_start",
+               loop=0x14000000, system=0xD538203E, add=0x91400BDE, *,
+               extra=(), caller=False, patch=None):
+        labels = [(0x800, local), (0x800, anchor), (0x1000, "ttramp_exit"),
+                  *extra]
+        data = make_image(0x2000, extra_symbols=labels, modern_kallsyms=True)
+        struct.pack_into("<6I", data, 0xC1C, 0x94000002, loop, system, add, NOP, RET)
+        if caller:
+            struct.pack_into("<II", data, 0x480,
+                             branch(0x480, 0xC24) | 0x80000000, RET)
+        if patch is not None:
+            slot, dest = 0x2000 + TABLE_OFFSET, 0x2000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", data, slot, patch - slot,
+                             dest - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", data, dest, NOP)
+        return listed(data)
+
+    assert 0xC24 not in vector()
+    assert 0xC24 not in vector("Ttramp_vectors")
+    assert 0xC24 not in vector(patch=0xC2C)
+    for options in (dict(local="tother"), dict(anchor="Tother"), dict(loop=0x14000001),
+                    dict(system=0xD538203D), dict(add=0x91400BDF),
+                    dict(extra=[(0xC20, "tother")]), dict(caller=True),
+                    dict(patch=0xC1C), dict(patch=0xC28)):
+        assert 0xC24 in vector(**options), options
+
+    rows = listed(build())
+    assert rows[0x200]["name"] == "typed_leaf" and rows[0x200]["size"] == 0, rows
+    assert all(at not in rows for at in (0x210, 0x220, 0x230, 0x240, 0x250, 0x264)), rows
+    assert rows[0x260]["name"] == "guarded" and rows[0x280]["name"] == "marked", rows
+    assert rows.get(0x290, {}).get("name") != "marked.cold", rows
+    assert rows[0x300]["name"] == f"legacy${suffix}", rows
+    assert rows[0x310]["name"] == "short_first" and rows[0x320]["name"] == "long_first", rows
+    for at in (0x330, 0x340, 0x350):
+        assert rows.get(at, {}).get("name_origin", "synthesized") == "synthesized", rows
+    assert rows[jt]["name"] == "typed_leaf.cfi_jt" and rows[jt]["size"] == 4, rows
+    assert rows[jt + 4]["name"] == "other" and rows[jt + 4]["size"] == 8, rows
+    assert jt + 12 not in rows, rows
+    # An entry marker and a unique text spelling can share the linker
+    # boundary. Keep strong definitions ahead of a single weak alias.
+    groups = {
+        0x360: ("T__sched_text_start", "Tdispatch"),
+        0x370: ("Tidle", "T__cpuidle_text_end", "T__lock_text_start"),
+        0x380: ("T__lock_text_end", "T__kprobes_text_start", "Tprobe"),
+        0x390: ("Tenter", "T__noinstr_text_start"),
+        0x3A0: ("Tactual", "Wfallback"),
+        0x3B0: ("Wsubstitute", "Tprimary"),
+        0x3C0: ("Tfirst", "Tsecond"),
+        0x3D0: ("Tglobal_name", "tlocal_name"),
+        0x3E0: ("Wone", "Wtwo"),
+        0x3F0: ("Wshared", "Tbody", "talso_here"),
+        0x400: ("T__sched_text_end",),
+        0x410: ("T__custom_text_start", "Tcustom"),
+        0x420: ("T__irqentry_text_start", "Tno_marker"),
+        0x430: ("Tmember", "Walias_one", "Walias_two"),
+        0x440: ("Tnamed", "t__lock_text_end"),
+        jt + 16: ("Tpast_slots",),
+    }
+    shared = build(*((at, name) for at, names in groups.items() for name in names))
+    for at in groups:
+        struct.pack_into("<III", shared, at, NOP if at == 0x420 else BTI, add_w0(8), RET)
+    marked = listed(shared)
+    expected = {0x360: "dispatch", 0x370: "idle", 0x380: "probe", 0x390: "enter",
+                0x3A0: "actual", 0x3B0: "primary", jt + 16: "past_slots"}
+    for at in groups:
+        if at in expected:
+            assert marked[at]["name"] == expected[at], marked
+        else:
+            assert marked.get(at, {}).get("name_origin", "synthesized") == "synthesized", marked
+
+    # A function can start at the end of init text. The jump requires
+    # its own exact alias at that address and an entry instruction.
+    for at, pad, name, match in ((0x380, BTI, "twrong", True),
+                                 (0x380, NOP, "twrong", False),
+                                 (0x37C, BTI, "twrong", False),
+                                 (0x380, BTI, "tunrelated", False)):
+        boundary = build((0x380, "T_einittext"), (at, name))
+        struct.pack_into("<Q", boundary, 16, 0x3000)
+        struct.pack_into("<3I", boundary, 0x380, pad, add_w0(7), RET)
+        struct.pack_into("<I", boundary, jt + 12, branch(jt + 12, 0x380))
+        slot = listed(boundary).get(jt + 12, {})
+        assert (slot.get("name") == "wrong.cfi_jt") == match, slot
+        if match:
+            assert slot["size"] == 4, slot
+    path.write_bytes(build())
+    for action in ("decompile", "fast-decompile"):
+        result = subprocess.run([neverd, action, *common, "--no-debug", "--func=typed_leaf",
+                                 "-o", str(output)], check=True, stderr=subprocess.PIPE)
+        assert b"Loading debug symbols" not in result.stderr, result.stderr
+        text = output.read_text()
+        assert "typed_leaf(" in text and "return " in text, text
+
+    # The local hash alias establishes only the entry it shares with
+    # the plain name. A second alias or a different binding disqualifies it.
+    pair = f"trepeated.{suffix}"
+    for at, other in ((0x230, 0x240), (0x240, 0x230)):
+        copies = listed(build((at, pair)))
+        assert copies[at]["name"] == "repeated" and other not in copies, copies
+    for aliases in ((pair[:-1],), (pair[:-1] + "g",), ("T" + pair[1:],),
+                    ("w" + pair[1:],), (pair, "talias"), (pair, pair)):
+        copies = listed(build(*((0x230, name) for name in aliases)))
+        assert 0x230 not in copies and 0x240 not in copies, copies
+
+    # Without the hash alias a reached call from a closed caller can
+    # identify the unaliased copy it calls.
+    for target, skipped, alias in ((0x230, False, False), (0x230, True, False),
+                                    (0x234, False, False), (0x230, False, True)):
+        extra = [(0x380, "tlocal_caller"), (0x390, "tnext_local")]
+        if alias:
+            extra.append((0x230, "talias"))
+        data = build(*extra)
+        struct.pack_into("<6I", data, 0x380, BTI, RET if skipped else NOP,
+                         branch(0x388, target) | 0x80000000, RET, BTI, RET)
+        calls = listed(data)
+        assert (calls.get(0x230, {}).get("name") == "repeated") == (
+            target == 0x230 and not skipped and not alias), calls
+        assert calls.get(0x240, {}).get("name") != "repeated", calls
+
+    # A local and a global can share a BTF spelling at different
+    # addresses. Test both orders. Calling the global proves its name
+    # only with a complete caller, a closed callee and no other alias.
+    def repeated_global(at, *, alias=False, skipped=False, last=RET, weak=False):
+        binding = "Wrepeated" if weak else "Trepeated"
+        labels = [(addr, binding if addr == at else name) for addr, name in symbols]
+        extra = [(0x380, "tcaller"), (0x390, "tnext_caller")]
+        if alias:
+            extra.append((at, "tother"))
+        image = build(*extra, labels=labels)
+        struct.pack_into("<4I", image, at, add_w0(7), NOP, NOP, last)
+        struct.pack_into("<6I", image, 0x380, BTI, RET if skipped else NOP,
+                         branch(0x388, at) | 0x80000000, RET, BTI, RET)
+        return image
+
+    for at in (0x230, 0x240):
+        calls = listed(repeated_global(at))
+        assert calls[at]["name"] == "repeated" and calls[at]["size"] == 16, calls
+        for options in (dict(alias=True), dict(skipped=True), dict(weak=True),
+                        dict(last=branch(at + 12, at))):
+            calls = listed(repeated_global(at, **options))
+            assert calls.get(at, {}).get("name") != "repeated", calls
+
+    # A closed caller can establish which copy a repeated BTF spelling
+    # names. Only a separate complete walk gives the callee a length.
+    def called(target=0x250, *, alias=False, skipped=False, last=RET):
+        labels = [(0x380, "tlocal_caller"), (0x390, "tnext_local")]
+        if alias:
+            labels.append((0x250, "tother_label"))
+        image = build(*labels)
+        struct.pack_into("<6I", image, 0x380, BTI, RET if skipped else NOP,
+                         branch(0x388, target) | 0x80000000, RET, BTI, RET)
+        struct.pack_into("<4I", image, 0x250, add_w0(7), NOP, NOP, last)
+        return image
+
+    data = called(0x230)
+    assert listed(data)[0x230]["size"] == 0
+    struct.pack_into("<4I", data, 0x230, add_w0(7), NOP, NOP, RET)
+    assert listed(data)[0x230]["size"] == 16
+
+    # A named copy can contain a patch. Check both possible paths.
+    # A replacement placed after RET must be fully outside the body.
+    slot, dest = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+    for alternative, size in ((add_w0(3), 16), (branch(dest, 0x23C), 16),
+                              (branch(dest, 0x240), 0)):
+        patched = bytearray(data)
+        struct.pack_into("<iiHBB", patched, slot, 0x234 - slot, dest - slot - 4, 37, 4, 4)
+        struct.pack_into("<I", patched, dest, alternative)
+        assert listed(patched)[0x230]["size"] == size
+    for word, size in ((NOP, 12), (cbz_w1(0x234, 0x23C), 0),
+                       (branch(0x234, 0x23C) | 0x80000000, 0)):
+        stored = bytearray(data)
+        struct.pack_into("<iiHBB", stored, slot, 0x1004 - slot, 0x23C - slot - 4, 37, 4, 4)
+        struct.pack_into("<3I", stored, 0x234, word, RET, NOP)
+        assert listed(stored)[0x230]["size"] == size
+
+    # A label with no entry can bound the preceding caller. A patch
+    # owner has a size already, so check that exact span independently.
+    # These two proofs can distinguish repeated BTF names only.
+    def bounded_call(target=0x230, *, owner=False, skipped=False, patch=None):
+        data = called(target, skipped=skipped)
+        if not owner:
+            struct.pack_into("<I", data, 0x390, add_w0(1))
+        if owner or patch:
+            record, storage = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            site = 0x388 if patch in ("call", "unknown") else 0x384
+            struct.pack_into("<iiHBB", data, record, site - record, storage - record - 4,
+                             37, 4, 4)
+            struct.pack_into("<I", data, storage,
+                             add_w0(2) if patch in ("data", "unknown") else NOP)
+            if owner and not patch:
+                struct.pack_into("<I", data, site, branch(site, 0x38C))
+        return listed(data)
+
+    for args in ({}, dict(owner=True), dict(patch="data")):
+        calls = bounded_call(**args)
+        assert calls[0x380]["size"] == 16 and calls[0x230]["name"] == "repeated", calls
+        assert 0x240 not in calls, calls
+        if not args.get("owner"):
+            assert 0x390 not in calls, calls
+        # Ordinary call discovery can still see the BL. Neither the
+        # label nor a length may come from these weaker caller bounds.
+        target = bounded_call(0x250, **args).get(0x250)
+        if target:
+            assert target["name_origin"] == "synthesized" and target["size"] == 0, target
+    for args in (dict(skipped=True), dict(target=0x234), dict(owner=True, patch="call"),
+                 dict(patch="unknown"), dict(owner=True, patch="unknown")):
+        target = bounded_call(**args).get(0x230)
+        if target:
+            assert target["name_origin"] == "synthesized" and target["size"] == 0, target
+
+    # Without a unique FUNC, require a sole strong label and a closed
+    # body with a reachable return. A newly named body cannot name another.
+    data = called()
+    struct.pack_into("<I", data, 0x254, branch(0x254, 0x230) | 0x80000000)
+    calls = listed(data)
+    assert calls[0x250]["name"] == "label_only" and calls[0x250]["size"] == 16, calls
+    assert calls.get(0x230, {}).get("name") != "repeated", calls
+    hole = called()
+    struct.pack_into("<I", hole, 0x254, RET)
+    for data in (called(0x254), called(alias=True), called(skipped=True), hole,
+                 called(last=branch(0x25C, 0x250))):
+        calls = listed(data)
+        assert calls.get(0x250, {}).get("name") != "label_only", calls
+
+    # A final block can jump to a return on an earlier, reachable path.
+    # Neither a loop alone nor a return hidden in unreachable bytes counts.
+    def back_edge(target=0x254, *, first=cbz_w1(0x250, 0x25C), middle=RET):
+        image = called(last=branch(0x25C, target))
+        struct.pack_into("<3I", image, 0x250, first, add_w0(7), middle)
+        return image
+
+    recovered = listed(back_edge())[0x250]
+    assert recovered["name"] == "label_only" and recovered["size"] == 16, recovered
+    for image in (back_edge(0x25C), back_edge(0x260), back_edge(middle=NOP),
+                  back_edge(0x250, first=branch(0x250, 0x25C))):
+        assert listed(image).get(0x250, {}).get("name") != "label_only"
+
+    # With inline checks, an observed type word can independently bound
+    # the body. For an unobserved word require a strong next definition.
+    def inline_call(next_label="Tother", *, gap=0x1234ABCD, change=None):
+        labels = [(0x250, "tlabel_only"), (0x260, next_label), (0x270, "tend"),
+                  (0x380, "tlocal_caller"), (0x390, "tnext_local"),
+                  (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+                  (btf + len(table), "R__stop_BTF"), (btf + len(table), "R__end_rodata")]
+        data = make_image(0x1000, version="6.12.0", extra_symbols=labels, modern_kallsyms=True)
+        data[btf:btf + len(table)] = table
+        struct.pack_into("<6I", data, 0x380, BTI, NOP,
+                         branch(0x388, 0x250) | 0x80000000, RET, BTI, RET)
+        struct.pack_into("<6I", data, 0x250, add_w0(7), NOP, RET, gap, BTI, RET)
+        type_id = 0x1234ABCD
+        struct.pack_into("<8I", data, 0x700, 0xB85FC130,
+                         0x72800011 | (type_id & 0xFFFF) << 5,
+                         0x72A00011 | (type_id >> 16) << 5, 0x6B11021F,
+                         0x54000040, 0xD4304520, 0xD63F0120, RET)
+        if change:
+            struct.pack_into("<I", data, *change)
+        return data
+
+    for image in (inline_call(), inline_call("Tguarded", gap=add_w0(3))):
+        entry = listed(image)[0x250]
+        assert entry["name"] == "label_only" and entry["size"] == 12, entry
+    for image in (inline_call(gap=add_w0(3)), inline_call("tguarded", gap=add_w0(3)),
+                  inline_call(change=(0x714, NOP)), inline_call(change=(0x258, NOP)),
+                  inline_call(change=(0x254, cbz_w1(0x254, 0x25C))),
+                  inline_call("Tguarded", gap=branch(0x25C, 0x260)),
+                  inline_call("Tguarded", gap=add_w0(3), change=(0x714, NOP))):
+        assert listed(image).get(0x250, {}).get("name") != "label_only"
+
+    record, replacement = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+    for site, storage in ((0x388, replacement), (0x254, replacement), (0x1004, 0x258)):
+        data = called()
+        struct.pack_into("<iiHBB", data, record, site - record, storage - record - 4,
+                         37, 4, 4)
+        calls = listed(data)
+        assert calls.get(0x250, {}).get("name") != "label_only", calls
+
+    # A bad type at the end invalidates the entire optional table. A
+    # missing type source must leave independently marked entries intact.
+    bad = build()
+    struct.pack_into("<I", bad, btf + 24 + len(records) - 4, 0xFFFFFFFF)
+    for data in (bad, build((btf, "R__start_BTF"))):
+        rows = listed(data)
+        assert 0x200 not in rows and rows[0x280]["name"] == "marked", rows
+    # The physical branch can still be found by ordinary discovery. A
+    # duplicate marker cannot certify a CFI name or the size of its slot.
+    unproven = listed(build((jt, "T__cfi_jt_start"))).get(jt)
+    if unproven:
+        assert unproven["name_origin"] == "synthesized" and unproven["size"] == 0, unproven
+
+
+def check_embedded_parameters(neverd, folder):
+    path, output = folder / "kernel", folder / "typed.c"
+    jt, btf, base = 0x600, 0x800, 0x540000
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}",
+            "--no-debug"]
+    strings = bytearray(b"\0")
+
+    def name(text):
+        at = len(strings)
+        strings.extend(text.encode() + b"\0")
+        return at
+
+    records = bytearray(struct.pack("<4I", name("int"), 1 << 24, 4, 0x01000020))
+    records.extend(struct.pack("<3I", 0, 2 << 24, 0))  # void *
+    records.extend(struct.pack("<7I", 0, 13 << 24 | 2, 1, name("owner"), 2,
+                               name("flags"), 1))
+    records.extend(struct.pack("<6I", 0, 13 << 24, 1, 0, 13 << 24, 0))
+    entries = [(0x200, "Ttake_flags"), (0x210, "tlocal_only"), (0x220, "Wweak_only"),
+               (0x230, "Thas_alias"), (0x240, "Ttwo_addresses"),
+               (0x250, "Ttwo_addresses"), (0x260, "Ttwo_types"),
+               (0x270, "Ttest_third"), (0x280, "Tload_and_test"),
+               (0x290, "Tbranch_on_third"), (0x2A0, "Ttest_loaded"),
+               (0x2B0, "Tfixed_status"), (0x2C0, "Tnotify_done"),
+               (0x2D0, "Ttest_first"), (0x2E0, "tsend_flags.cfi"),
+               (0x2F0, "tcheck_third.cfi"), (0x300, "tweak_slot.cfi")]
+    slots = [(jt + 4, "ttake_flags.cfi_jt"), (jt + 8, "Tsend_flags"),
+             (jt + 16, "Tcheck_third"), (jt + 20, "Wweak_slot"),
+             (jt + 24, "tlocal_only.cfi_jt")]
+    symbols = entries + slots + [(0x230, "Tsome_alias"), (jt, "T__cfi_jt_start"),
+                                 (jt + 28, "T__cfi_jt_end"), (btf, "D__start_rodata"),
+                                 (btf, "R__start_BTF")]
+    for text in ("take_flags", "local_only", "weak_only", "has_alias",
+                 "two_addresses", "two_types", "two_types", "test_third",
+                 "load_and_test", "branch_on_third", "test_loaded",
+                 "send_flags", "check_third", "weak_slot"):
+        # Some producers use FUNC_STATIC even for exported definitions.
+        records.extend(struct.pack("<3I", name(text), 12 << 24, 3))
+    for text, proto in (("fixed_status", 4), ("notify_done", 5), ("test_first", 5)):
+        records.extend(struct.pack("<3I", name(text), 12 << 24 | 1, proto))
+    table = (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(records), len(records),
+                         len(strings)) + records + strings)
+    symbols += [(btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, extra_symbols=symbols, modern_kallsyms=True)
+    for at, _ in entries:
+        # Neither parameter is read. The body cannot invent these inputs.
+        struct.pack_into("<III", data, at, BTI, 0x528000E0, RET)
+    # The same name can belong to a different source definition. Testing
+    # an incoming w2 disagrees with the two-argument declaration. Testing
+    # the value just loaded into w2 does not.
+    for at, first in ((0x270, BTI), (0x280, 0x39C00008), (0x2A0, 0xB9400002)):
+        struct.pack_into("<4I", data, at, first, 0x7100045F, 0x1A9F07E0, RET)
+    struct.pack_into("<4I", data, 0x290, BTI, 0x34000042, 0x528000E0, RET)
+    # A test on live w0 rules out the empty declaration.
+    struct.pack_into("<4I", data, 0x2D0, BTI, 0x34000040, 0x528000E0, RET)
+    # Either side of the branch can carry the public name. A direct-only
+    # implementation may omit BTI. Test its actual argument reads.
+    struct.pack_into("<II", data, 0x2E0, 0x528000E0, RET)
+    struct.pack_into("<4I", data, 0x2F0, BTI, 0x34000042, 0x528000E0, RET)
+    struct.pack_into("<7I", data, jt, NOP, branch(jt + 4, 0x200), BTI,
+                     branch(jt + 12, 0x2E0), branch(jt + 16, 0x2F0),
+                     branch(jt + 20, 0x300), branch(jt + 24, 0x210))
+    data[btf:btf + len(table)] = table
+    path.write_bytes(data)
+    for mode in ("decompile", "fast-decompile"):
+        for at, _ in entries + slots:
+            subprocess.run([neverd, mode, *opts, f"--func={base + at:#x}", "-o", str(output)],
+                           check=True)
+            text = output.read_text()
+            if at == 0x200:
+                assert re.search(r"take_flags\([^)]*owner[^)]*,[^)]*flags", text), text
+                assert "return " in text and "Prototype unknown" not in text, text
+                if mode == "decompile":
+                    assert re.search(r"int32_t take_flags\(void\s*\*\s*owner, int32_t flags\)", text), text
+            elif at in (0x2A0, 0x2E0, jt + 4, jt + 8):
+                assert "owner" in text and "flags" in text, (at, text)
+            elif at == 0x2B0:
+                assert re.search(r"\bint32_t fixed_status\((?:void)?\)", text), text
+                assert "return " in text and "Prototype unknown" not in text, text
+            elif at == 0x2C0:
+                assert re.search(r"\bvoid notify_done\((?:void)?\)", text), text
+                assert not re.search(r"\breturn\s+[^;]", text), text
+            elif at == 0x2D0:
+                assert not re.search(r"\bvoid test_first\((?:void)?\)", text), text
+            else:
+                assert "owner" not in text and "flags" not in text, (at, text)
+
+
+def kcfi_definitions(*, first=None, second=None, local_type=5, public_type=4, extra=(),
+                     conflict=False, duplicate=False, private=False, global_btf=None,
+                     third=None, between=False, rodata=0x800):
+    strings = bytearray(b"\0")
+
+    def name(text):
+        at = len(strings)
+        strings.extend(text.encode() + b"\0")
+        return at
+
+    records = bytearray(struct.pack("<4I", name("int"), 1 << 24, 4, 0x01000020))
+    records.extend(struct.pack("<4I", name("unsigned"), 1 << 24, 4, 32))
+    records.extend(struct.pack("<3I", 0, 2 << 24, 0))  # void *
+    for result, param, text in ((1, 1, "external"), (1, 1, "private_input"),
+                                (1, 2, "private_input"), (1, 3, "private_input"),
+                                (2, 1, "private_input")):
+        records.extend(struct.pack("<5I", 0, 13 << 24 | 1, result, name(text), param))
+    records.extend(struct.pack("<6I", name("node"), 4 << 24, 8, 0, 2 << 24, 9))
+    records.extend(struct.pack("<5I", 0, 13 << 24 | 1, 1, name("external"), 10))
+    first = first or ("tpublic_one" if private else "Tpublic_one")
+    second = second or ("tpublic_two" if private else "Tpublic_two")
+    third = third or ("tafter_private" if private else "Tthird")
+    symbols = [(0x200, "tprevious"), (0x210, first), (0x220, "tlocal_hook"),
+               (0x230, second), (0x240, third), (0x250, "tend_group"), *extra]
+    for text, proto in (("public_one", public_type), ("public_two", public_type),
+                        ("third", 6 if conflict else 4), ("local_hook", local_type)):
+        if between and text == "third":
+            records.extend(struct.pack("<3I", name("middle"), 12 << 24, 4))
+        if proto:
+            linkage = int(text == global_btf)
+            records.extend(struct.pack("<3I", name(text), 12 << 24 | linkage, proto))
+    if duplicate:
+        records.extend(struct.pack("<3I", name("local_hook"), 12 << 24, 5))
+    btf = 0x800
+    table = (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(records), len(records),
+                         len(strings)) + records + strings)
+    symbols += [(rodata, "D__start_rodata"), (btf, "R__start_BTF"),
+                (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, version="6.12.0", modern_kallsyms=True, extra_symbols=symbols)
+    data[btf:btf + len(table)] = table
+    type_id = 0x1234ABCD
+    for at in range(0x200, 0x260, 0x10):
+        # An unread parameter. The local definition precedes the second witness.
+        struct.pack_into("<4I", data, at, BTI, 0x528000E0, RET, type_id)
+    if not conflict and not private:
+        struct.pack_into("<I", data, 0x23C, NOP)
+    struct.pack_into("<8I", data, 0x700, 0xB85FC130,
+                     0x72800011 | (type_id & 0xFFFF) << 5,
+                     0x72A00011 | (type_id >> 16) << 5, 0x6B11021F,
+                     0x54000040, 0xD4304520, 0xD63F0120, RET)
+    return data
+
+
+def kcfi_alternative(site=0x224, **options):
+    data = kcfi_definitions(**options)
+    record, storage = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+    struct.pack_into("<iiHBB", data, record, site - record, storage - record - 4,
+                     37, 4, 4)
+    struct.pack_into("<I", data, storage, branch(storage, 0x228))
+    return data
+
+
+def kcfi_after_storage(*, site=0x1004, storage=0x218, change=None, **options):
+    data = kcfi_definitions(**options)
+    record = 0x1000 + TABLE_OFFSET
+    struct.pack_into("<iiHBB", data, record, site - record, storage - record - 4,
+                     37, 4, 4)
+    struct.pack_into("<2I", data, 0x214, RET, NOP)
+    if change:
+        struct.pack_into("<I", data, *change)
+    return data
+
+
+def check_kcfi_definitions(neverd, folder):
+    path, output = folder / "kernel", folder / "kcfi.c"
+
+    def listing(data, mode="fast-decompile"):
+        path.write_bytes(data)
+        subprocess.run([neverd, mode, str(path), "--loader=binary", "--processor=aarch64",
+                        "--load-base=0x540000", "--no-debug", "--func=0x540220",
+                        "-o", str(output)], check=True)
+        return output.read_text()
+
+    for mode in ("decompile", "fast-decompile"):
+        for private in (False, True):
+            text = listing(kcfi_definitions(private=private), mode)
+            assert re.search(r"\bint32_t local_hook\(int32_t [^)]*private_input", text), text
+            assert "external" not in text, text
+        text = listing(kcfi_alternative(), mode)
+        assert re.search(r"\bint32_t local_hook\(int32_t [^)]*private_input", text), text
+        assert "external" not in text, text
+        text = listing(kcfi_after_storage(), mode)
+        assert re.search(r"\bint32_t local_hook\(int32_t [^)]*private_input", text), text
+        assert "external" not in text, text
+        for build in (kcfi_alternative, kcfi_after_storage):
+            text = listing(build(private=True, third="tthird"), mode)
+            assert re.search(r"\bint32_t local_hook\(int32_t [^)]*private_input", text), text
+            assert "external" not in text, text
+
+    def callback_pair(*, slots=(0x210, 0x220), change=None, patch=None,
+                      origin=0xFFFF800012000000, at=0x780, **options):
+        image = kcfi_definitions(private=True, rodata=0x780, **options)
+        for pos in (0x228, 0x238, 0x248, 0x258):
+            struct.pack_into("<2I", image, pos, NOP, RET)
+        for i, addr in enumerate(slots):
+            struct.pack_into("<Q", image, at + 8 * i, origin + addr if addr else 0)
+        if change:
+            struct.pack_into("<I", image, *change)
+        if patch is not None:
+            record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, patch - record, code - record - 4,
+                             37, 4, 4)
+            struct.pack_into("<I", image, code, NOP)
+        return image
+
+    for mode in ("decompile", "fast-decompile"):
+        for options in (dict(), dict(slots=(0x220, 0x210), at=0x7F0)):
+            text = listing(callback_pair(**options), mode)
+            assert re.search(r"\bint32_t local_hook\(int32_t [^)]*private_input", text), text
+            assert "external" not in text, text
+    # Two static prototypes need independent address evidence for both entries.
+    for options in (dict(slots=()), dict(slots=(0x210,)), dict(slots=(0x220, 0x220)),
+                    dict(slots=(0x210, 0, 0x220)), dict(slots=(0x210, 0x230, 0x220)),
+                    dict(slots=(0x214, 0x220)), dict(slots=(0x210, 0x224)),
+                    dict(at=0x778), dict(at=0x784), dict(origin=0), dict(origin=0x540000),
+                    dict(extra=[(0x210, "talias")]), dict(first="Wpublic_one"),
+                    dict(change=(0x24C, 0x1234ABCD)), dict(change=(0x210, NOP)),
+                    dict(change=(0x218, NOP)), dict(change=(0x22C, NOP)),
+                    dict(change=(0x718, NOP)), dict(duplicate=True), dict(local_type=6),
+                    dict(public_type=11, local_type=7), dict(global_btf="local_hook"),
+                    *(dict(patch=i) for i in (0x20C, 0x214, 0x21C, 0x224, 0x780, 0x78C))):
+        text = listing(callback_pair(**options))
+        assert "private_input" not in text and "external" not in text, (options, text)
+
+    def mixed_kcfi(*, change=None, site=None, **options):
+        options.setdefault("first", "Tpublic_one")
+        image = kcfi_definitions(private=True, **options)
+        # Only the three matching definitions carry this identifier.
+        for at in (0x238, 0x248, 0x258):
+            struct.pack_into("<2I", image, at, NOP, RET)
+        if change:
+            struct.pack_into("<I", image, *change)
+        if site is not None:
+            record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, site - record,
+                             code - (record + 4), 37, 4, 4)
+            struct.pack_into("<I", image, code, NOP)
+        return image
+
+    for mode in ("decompile", "fast-decompile"):
+        for options in (dict(), dict(first="tpublic_one", second="Tpublic_two")):
+            text = listing(mixed_kcfi(**options), mode)
+            assert re.search(r"\bint32_t local_hook\(int32_t [^)]*private_input", text), text
+            assert "external" not in text, text
+    # An extra occurrence matters even if its name cannot bind. Every
+    # participating definition needs its own unpatched, closed body.
+    for options in (dict(change=(0x24C, 0x1234ABCD)), dict(change=(0x238, RET)),
+                    dict(change=(0x218, NOP)), dict(change=(0x224, 0x34000041)),
+                    dict(change=(0x714, NOP)), dict(first="Wpublic_one"),
+                    dict(extra=[(0x210, "Talias")]), dict(extra=[(0x230, "talias")]),
+                    dict(local_type=6), dict(duplicate=True),
+                    *(dict(change=(at, NOP)) for at in (0x210, 0x220, 0x230)),
+                    *(dict(site=at) for at in (0x20C, 0x214, 0x21C, 0x224, 0x234))):
+        text = listing(mixed_kcfi(**options))
+        assert "private_input" not in text and "external" not in text, (options, text)
+
+    # Changing the selected thread pointer preserves the fallthrough,
+    # but the value still cannot support a local declaration.
+    for at in (0x214, 0x224, 0x234):
+        image = mixed_kcfi(site=at, change=(at, 0xD538D088))
+        struct.pack_into("<I", image, 0x1000 + REPLACEMENT_OFFSET, 0xD53CD048)
+        assert "private_input" not in listing(image)
+
+    # All three ordinary members must bind before an additional local
+    # can use the group. It must not raise the count or hide a conflict.
+    for build in (kcfi_alternative, kcfi_after_storage):
+        for options in (dict(conflict=True), dict(local_type=6), dict(second="Wpublic_two"),
+                        dict(extra=[(0x240, "talias")]), dict(global_btf="local_hook")):
+            text = listing(build(private=True, third="tthird", **options))
+            assert "private_input" not in text and "external" not in text, (options, text)
+        data = build(private=True, third="tthird")
+        struct.pack_into("<I", data, 0x248, NOP)
+        text = listing(data)
+        assert "private_input" not in text and "external" not in text, text
+    # The predecessor must close immediately before replacement storage.
+    # Reject fallthrough and any transfer into the storage or type word.
+    for change in ((0x214, NOP), (0x214, branch(0x214, 0x218)),
+                   (0x214, branch(0x214, 0x21C)), (0x210, cbz_w1(0x210, 0x21C)),
+                   (0x210, branch(0x210, 0x218) | 0x80000000),
+                   (0x210, branch(0x210, 0x21C) | 0x80000000),
+                   (0x21C, NOP), (0x220, NOP), (0x718, NOP)):
+        text = listing(kcfi_after_storage(change=change))
+        assert "private_input" not in text and "external" not in text, (change, text)
+    for options in (dict(site=0x220), dict(site=0x21C), dict(storage=0x214),
+                    dict(private=True), dict(duplicate=True), dict(local_type=6),
+                    dict(second="Wpublic_two"), dict(global_btf="local_hook")):
+        text = listing(kcfi_after_storage(**options))
+        assert "private_input" not in text and "external" not in text, (options, text)
+    # An alternative owner can use matching globals. Its provisional
+    # size cannot contribute a private witness. Keep its landing pad fixed.
+    for options in (dict(site=0x220), dict(private=True), dict(conflict=True),
+                    dict(second="Wpublic_two"), dict(second="tpublic_two"),
+                    dict(extra=[(0x220, "talias")]), dict(duplicate=True),
+                    dict(global_btf="local_hook"), dict(local_type=6),
+                    dict(public_type=11, local_type=7)):
+        text = listing(kcfi_alternative(**options))
+        assert "private_input" not in text and "external" not in text, (options, text)
+    for at in (0x21C, 0x22C, 0x718):
+        data = kcfi_alternative()
+        struct.pack_into("<I", data, at, NOP)
+        text = listing(data)
+        assert "private_input" not in text and "external" not in text, (at, text)
+    # With additional occurrences, all three private bodies are needed.
+    # A public declaration cannot replace one or override a conflict.
+    for options in (dict(second="Wpublic_two"), dict(second="Tpublic_two"),
+                    dict(extra=[(0x210, "talias")]), dict(duplicate=True),
+                    dict(global_btf="public_one"), dict(global_btf="local_hook"),
+                    dict(public_type=11, local_type=7),
+                    dict(third="Tthird", conflict=True),
+                    dict(third="tthird", conflict=True),
+                    *(dict(local_type=i) for i in (0, 6, 7, 8))):
+        text = listing(kcfi_definitions(private=True, **options))
+        assert "private_input" not in text and "external" not in text, (options, text)
+    for at, word in ((0x21C, NOP), (0x22C, NOP), (0x218, NOP), (0x718, 0xD63F0140),
+                     (0x234, 0x34000041), (0x238, NOP)):
+        data = kcfi_definitions(private=True)
+        struct.pack_into("<I", data, at, word)
+        text = listing(data)
+        assert "private_input" not in text and "external" not in text, (at, text)
+    for options in (dict(second="Wpublic_two"), dict(second="tpublic_two"),
+                    dict(extra=[(0x230, "Talso_public")]), dict(extra=[(0x220, "talias")]),
+                    dict(extra=[(0x250, "tlocal_hook")]), dict(duplicate=True),
+                    dict(conflict=True), dict(public_type=11, local_type=7),
+                    *(dict(local_type=i) for i in (0, 6, 7, 8))):
+        text = listing(kcfi_definitions(**options))
+        assert "private_input" not in text and "external" not in text, (options, text)
+    for at, word in ((0x21C, NOP), (0x22C, NOP), (0x218, NOP), (0x718, 0xD63F0140),
+                     (0x224, 0x34000041)):  # cbz w1 contradicts the one-argument ABI
+        data = kcfi_definitions()
+        struct.pack_into("<I", data, at, word)
+        text = listing(data)
+        assert "private_input" not in text and "external" not in text, (at, text)
+
+
+def receiver_image(*, before=False, weak=False, alias=False, duplicate=False,
+                   different=False, global_btf=False, setup=None, replacement=False,
+                   call_pad=0, no_call=False, unclosed=False, bad_entry=False,
+                   saved=False, weak_helper=False, late_trap=False, joined=False, edit=None,
+                   position=0, shifted=False, shared_name=False):
+    """The private routine has no type word and does not use its last input."""
+    strings = bytearray(b"\0")
+
+    def name(text):
+        at = len(strings)
+        strings.extend(text.encode() + b"\0")
+        return at
+
+    records = bytearray(struct.pack("<4I", name("int"), 1 << 24, 4, 0x01000020))
+    for spelling in ("receiver", "other"):
+        records.extend(struct.pack("<6I", name(spelling), 4 << 24 | 1, 8,
+                                   name("member"), 1, 0))
+    for kind, ref in ((2, 2), (2, 3), (10, 2), (2, 6)):
+        records.extend(struct.pack("<3I", 0, kind << 24, ref))
+    def prototype(args):
+        records.extend(struct.pack("<3I", 0, 13 << 24 | len(args), 1))
+        for label, ref in args:
+            offset = name(label) if isinstance(label, str) else label
+            records.extend(struct.pack("<2I", offset, ref))
+
+    prefix = [(f"index{i}", 1) for i in range(position)]
+    owner = name("owner") if shared_name else None
+    prototype([*prefix, (owner or "source", 4)])
+    local = [*prefix, (owner or "owner", 5 if different else 7)]
+    if shifted:
+        local[0], local[-1] = local[-1], local[0]
+    if len(local) < 8:
+        local.append(("options", 1))
+    prototype(local)
+    records.extend(struct.pack("<3I", name("public_reader"), 12 << 24 | 1, 8))
+    for _ in range(1 + duplicate):
+        records.extend(struct.pack("<3I", name("read_member"), 12 << 24 | global_btf, 9))
+    if saved:
+        records.extend(struct.pack("<3I", name("test_owner"), 12 << 24 | 1, 8))
+    table = (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(records), len(records),
+                         len(strings)) + records + strings)
+    btf = 0x800
+    caller, callee = (0x260 if before or saved else 0x200), 0x220
+    destination = 0 if shifted else position
+    if saved:
+        # Save the receiver in x19, call a public routine and restore
+        # the same argument after two paths meet.
+        words = [BTI, PUSH_LR, 0xA9BF53F3, 0xAA0003F3 | position << 16,
+                 branch(caller + 16, 0x300) | 0x80000000,
+                 0x34000040, NOP, 0xAA1303E0 | destination,
+                 0x52800020 | (position if shifted else int(not position)),
+                 branch(caller + 36, callee) | 0x80000000, 0xA8C153F3, POP_LR, RET]
+        if late_trap:
+            # The first local call receives the saved pointer. The second
+            # does not. Its prefix crosses a trap on a separate path.
+            words[5:9] = [0xAA1303E0, branch(caller + 24, callee) | 0x80000000,
+                          0x34000040, 0xD42AA240]
+        if joined:
+            # One arm keeps x0. The other changes it and copies back the
+            # original x19 value before the paths join.
+            words[4:8] = [0x34000060, 0xAA0103E0, 0xAA1303E0, NOP]
+        if edit:
+            words[edit[0]] = edit[1]
+    else:
+        if setup is None:
+            setup = 0x52800020 if position else 0x52800021
+        words = [BTI, PUSH_LR, setup]
+        if shifted:
+            words.append(0x52800020 | position)
+        call = branch(caller + len(words) * 4, callee + call_pad) | 0x80000000
+        words += [NOP if no_call else call, POP_LR, RET]
+    symbols = [(caller, ("W" if weak else "T") + "public_reader"),
+               (caller + 4 * len(words), "tend_reader"), (callee, "tread_member"),
+               (callee + 12, "tend_member"), (btf, "D__start_rodata"),
+               (btf, "R__start_BTF"), (btf + len(table), "R__stop_BTF"),
+               (btf + len(table), "D__end_rodata")]
+    if alias:
+        symbols.append((callee, "tsecond_label"))
+    if saved:
+        symbols += [(0x300, ("W" if weak_helper else "T") + "test_owner"),
+                    (0x30C, "tend_test")]
+    data = make_image(0x1000, version="5.15.0", extra_symbols=symbols, modern_kallsyms=True)
+    data[btf:btf + len(table)] = table
+    struct.pack_into(f"<{len(words) + 2}I", data, caller, *words, BTI, RET)
+    load = 0xB9400000 | position << 5
+    if saved:
+        struct.pack_into("<5I", data, 0x300, BTI, load, RET, BTI, RET)
+    member = 0xB9400000 | destination << 5
+    struct.pack_into("<5I", data, callee, BTI, 0x34000042 if bad_entry else member,
+                     NOP if unclosed else RET, BTI, RET)
+    if replacement:
+        rec = 0x1000 + TABLE_OFFSET
+        struct.pack_into("<iiHBB", data, rec, caller + 8 - rec, 0x240 - rec - 4, 17, 4, 4)
+        struct.pack_into("<I", data, 0x240, 0xAA0103E0)
+    return data
+
+
+def check_receiver_call(neverd, folder):
+    path, output = folder / "kernel", folder / "receiver.c"
+
+    def check_signature(text, position=0, shifted=False):
+        signature = re.search(r"\bint32_t read_member\(([^)]*)\)", text)
+        assert signature, text
+        args = [f"int32_t index{i}" for i in range(position)] + ["void *owner"]
+        if shifted:
+            args[0], args[-1] = args[-1], args[0]
+        if len(args) < 8:
+            args.append("int32_t options")
+        # Fast keeps the register spelling and annotates it with the BTF
+        # name. Check that the annotation belongs to this argument.
+        actual = signature[1].split(",")
+        assert len(actual) == len(args), text
+        for i, (param, expected) in enumerate(zip(actual, args)):
+            param = re.sub(rf"\bx{i}\s*/\*\s*(\w+)\s*\*/", r"\1", param)
+            assert re.sub(r"\s*\*\s*", " *", param.strip()) == expected, text
+
+    def listing(mode, **options):
+        path.write_bytes(receiver_image(**options))
+        subprocess.run([neverd, mode, str(path), "--loader=binary", "--processor=aarch64",
+                        "--load-base=0x540000", "--no-debug", "--func=0x540220",
+                        "-o", str(output)], check=True)
+        return output.read_text()
+
+    for mode in ("decompile", "fast-decompile"):
+        for options in ({}, dict(before=True), dict(setup=0xB4000040),
+                        dict(saved=True), dict(saved=True, joined=True),
+                        dict(saved=True, late_trap=True)):
+            text = listing(mode, **options)
+            check_signature(text)
+    for key in ("weak", "alias", "duplicate", "different", "global_btf", "replacement",
+                "no_call", "unclosed", "bad_entry"):
+        text = listing("fast-decompile", **{key: True})
+        assert "options" not in text, (key, text)
+    # Changing x0 or w0, a backward edge, or calling into the body
+    # cannot establish transfer of the public receiver.
+    for options in (dict(setup=0xAA0103E0), dict(setup=0x52800020),
+                    dict(setup=0xB5FFFFE0), dict(call_pad=4)):
+        text = listing("fast-decompile", **options)
+        assert "options" not in text, (options, text)
+    # A W-register write on just one path, an edge bypassing the
+    # restore or a loop back into it prevents a must-reach proof.
+    for options in (dict(weak_helper=True), dict(replacement=True),
+                    dict(late_trap=True, edit=(5, 0x2A1303E0)),
+                    dict(joined=True, edit=(6, NOP)),
+                    dict(joined=True, edit=(6, 0xAA1403E0)),
+                    dict(edit=(3, 0x2A0003F3)), dict(edit=(6, 0x52800033)),
+                    dict(edit=(5, 0x34000060)), dict(edit=(8, 0x52800020)),
+                    dict(edit=(6, 0x35FFFFE0))):
+        text = listing("fast-decompile", saved=True, **options)
+        assert "options" not in text, (options, text)
+
+    # Independent copies can travel in a nonzero argument register. A
+    # matching layout elsewhere in the list is insufficient.
+    for mode in ("decompile", "fast-decompile"):
+        for position in (1, 7):
+            for saved in (False, True):
+                text = listing(mode, position=position, saved=saved)
+                check_signature(text, position)
+    for position in (1, 7):
+        for options in (dict(different=True), dict(shifted=True),
+                        dict(setup=0x52800020 | position), dict(setup=0xAA0003E0 | position),
+                        dict(saved=True, edit=(7, 0x2A1303E0 | position)),
+                        dict(saved=True, edit=(7, 0xAA1303E0)),
+                        dict(saved=True, edit=(3, 0xAA0003F3))):
+            text = listing("fast-decompile", position=position, **options)
+            assert "owner" not in text, (position, options, text)
+
+    # Keep one named pointer live across a change of argument position.
+    # A different name, W copy, clobbered predecessor or unknown call
+    # prevents this proof even if the two structural types agree.
+    for position in (1, 7):
+        move = 0xAA0003E0 | position << 16
+        source = dict(shifted=True, shared_name=True, position=position, setup=move)
+        for mode in ("decompile", "fast-decompile"):
+            for saved in (False, True):
+                text = listing(mode, **source, saved=saved)
+                check_signature(text, position, shifted=True)
+        for change in (dict(shared_name=False), dict(different=True),
+                       dict(setup=move & 0x7FFFFFFF), dict(setup=0xAA0003E0),
+                       dict(saved=True, weak_helper=True), dict(replacement=True),
+                       dict(saved=True, edit=(5, 0x34000060)),
+                       dict(saved=True, edit=(6, 0x52800033)),
+                       dict(saved=True, edit=(7, 0x2A1303E0)),
+                       dict(saved=True, edit=(8, 0x52800020))):
+            text = listing("fast-decompile", **(source | change))
+            assert "owner" not in text, (position, change, text)
+
+
+def check_kernel_entry_prototypes(neverd, folder):
+    path, output = folder / "kernel", folder / "entries.c"
+    symbols = [(0x200, "T__do_softirq"), (0x200, "T__irqentry_text_end"),
+               (0x200, "T__softirqentry_text_start"), (0x210, "T__softirqentry_text_end"),
+               (0x220, "T_printk"), (0x240, "Tlog_caller"), (0x260, "Tnext_entry")]
+    data = make_image(0x1000, version="5.15.100-android13-7",
+                      modern_kallsyms=True, extra_symbols=symbols)
+    # Writing a scratch value to w0 does not turn the softirq dispatcher
+    # into an integer function, even at a shared linker boundary.
+    for at in (0x200, 0x220):
+        struct.pack_into("<3I", data, at, BTI, 0x528000E0, RET)
+    # mov w0, #1; mov w1, #42; bl _printk; ret
+    struct.pack_into("<5I", data, 0x240, BTI, 0x52800020, 0x52800541,
+                     branch(0x24C, 0x220) | 0x80000000, RET)
+    path.write_bytes(data)
+
+    def listing(mode, entry):
+        subprocess.run([neverd, mode, str(path), "--loader=binary", "--processor=aarch64",
+                        "--load-base=0x540000", "--no-debug", f"--func={0x540000 + entry:#x}",
+                        "-o", str(output)], check=True)
+        return output.read_text()
+
+    for mode in ("decompile", "fast-decompile"):
+        text = listing(mode, 0x200)
+        assert re.search(r"\bvoid __do_softirq\((?:void)?\)", text), text
+    text = listing("fast-decompile", 0x220)
+    assert re.search(r"\bint32_t _printk\(void\s*\*[^,]+, \.\.\.\)", text), text
+    text = listing("fast-decompile", 0x240)
+    assert re.search(r"_printk\([^,]+, (?:42|0x2a)\)", text), text
+
+
+def write_cfi_check(data, step, first, public, check, fail):
+    # adrp/add x8,group; sub x8,x1,x8; ror x8,x8,#log2(step);
+    # cmp x8,#3; b.lo success; b failure. The fourth slot is outside.
+    auth = step == 8 and not public
+    e = [AUTIASP] if auth else []
+    failure = check + 32 + 4 * auth
+    words = [0x90000008, 0x91000108 | first << 10, 0xCB080028,
+             0x93C80D08 if step == 8 else 0x93C80908, 0xF1000D1F,
+             0x54000043, branch(check + 24, failure), *e, RET]
+    if public:
+        words += [PACIASP, 0xF81F0FFE, 0xAA0203E0,
+                  0x80000000 | branch(failure + 12, fail),
+                  0xF84107FE, AUTIASP, RET]
+    else:
+        words += [0xAA0203E0, *e, branch(failure + 4 + 4 * auth, fail)]
+    if auth:
+        struct.pack_into("<I", data, check - 4, PACIASP)
+    struct.pack_into(f"<{len(words)}I", data, check, *words)
+    struct.pack_into("<I", data, fail, RET)
+    return data
+
+
+def unlabelled_cfi_group(step, second="Tpm_generic_resume", extra=(),
+                         version="5.10.209-android12-9-fixture", *, first="Tpm_generic_suspend",
+                         banner_offset=BANNER_OFFSET, third="tlocal_callback"):
+    check, fail, jt = 0x400, 0x450, 0x600
+    names = (first, second, third, "Toutside_group")
+    symbols = [(check, "T__cfi_check"), (fail, "t__cfi_check_fail"),
+               (jt, "T__cfi_jt_start"), (jt + 5 * step, "T__cfi_jt_end")]
+    for i, name in enumerate(names):
+        symbols.append((0x200 + 32 * i, name))
+        symbols.append((jt + step * (i + 1), "t" + name[1:] + ".cfi_jt"))
+    data = make_image(0x1000, version=version, modern_kallsyms=True,
+                      extra_symbols=symbols + list(extra), banner_offset=banner_offset)
+    for i in range(len(names)):
+        at, site = 0x200 + 32 * i, jt + step * (i + 1)
+        struct.pack_into("<3I", data, at, BTI, 0x528000E0, RET)
+        if step == 8:
+            struct.pack_into("<I", data, site, BTI)
+            site += 4
+        struct.pack_into("<I", data, site, branch(site, at))
+    return write_cfi_check(data, step, jt + step, True, check, fail)
+
+
+def cfi_alternative_owner(step, *, offset=8, binding="T", alias=False, changed=False):
+    extras = [(0x240, "Tcallback_alias")] if alias else ()
+    data = unlabelled_cfi_group(step, third=binding + "handle_event", extra=extras)
+    # A branch selects one of two constant results. A patch at the second
+    # instruction can instead change the test of an incoming register.
+    struct.pack_into("<5I", data, 0x240, BTI, 0x528000E0, NOP, 0x52800100, RET)
+    record = 0x1000 + TABLE_OFFSET
+    replacement = 0x1000 + REPLACEMENT_OFFSET
+    site = 0x240 + offset
+    struct.pack_into("<iiHBB", data, record, site - record,
+                     replacement - record - 4, 37, 4, 4)
+    word = 0xB4000042 if offset == 4 else branch(site, site + 8)
+    struct.pack_into("<I", data, replacement, word)
+    if changed:
+        struct.pack_into("<I", data, 0x400 + 20, NOP)
+    return data
+
+
+def btf_cfi_group(step, *, conflicting=False, second="Tpublic_two", extra=()):
+    btf = 0x800
+    strings = b"\0int\0context\0public_one\0public_two\0"
+    records = (struct.pack("<4I", 1, 1 << 24, 4, 0x01000020) +
+               struct.pack("<6I", 0, 2 << 24, 0, 0, 2 << 24, 1) +  # void *, int *
+               struct.pack("<5I", 0, 13 << 24 | 1, 1, 5, 2) +
+               struct.pack("<5I", 0, 13 << 24 | 1, 1, 5, 3 if conflicting else 2) +
+               struct.pack("<6I", 13, 12 << 24, 4, 24, 12 << 24, 5))
+    table = (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(records), len(records),
+                         len(strings)) + records + strings)
+    symbols = [(btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = unlabelled_cfi_group(step, second, symbols + list(extra),
+                                "5.10.209-android13-1", first="Tpublic_one")
+    data[btf:btf + len(table)] = table
+    return data
+
+
+def scalar_btf(records):
+    strings = bytearray(b"\0")
+    data = bytearray()
+    for record in records:
+        for field in record:
+            if isinstance(field, str):
+                offset = len(strings)
+                strings.extend(field.encode() + b"\0")
+                field = offset
+            data.extend(struct.pack("<I", field))
+    return (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(data), len(data),
+                        len(strings)) + data + strings)
+
+
+def private_cfi_group(step, *, encoding=None, result=None, conflict=False, extra=(),
+                      duplicate=False, repeated=False, different=False, public=0):
+    records = [("int", 1 << 24, 4, 0x01000020),
+               (0, 2 << 24, 0), (0, 2 << 24, 1),  # void *, int *
+               (result or "result", 6 << 24 | 1, 4, "ok", 1)]
+    for i, arg in enumerate(("first", "second", "owner")):
+        proto = [0, 13 << 24 | (1 + repeated), 4 if result else 1,
+                 arg, 3 if conflict and i == 1 else 2]
+        if repeated:
+            proto.extend(["right", 3 if different else 2])
+        records.append(proto)
+    for i, text in enumerate(("worker_a", "worker_b", "local_callback")):
+        records.append((text, 12 << 24, 5 + i))
+    if duplicate:
+        records.append(("worker_b", 12 << 24, 6))
+    table, btf = scalar_btf(records), 0x800
+    symbols = [(btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    if public < 2:
+        symbols.append((0x220, "tworker_b." + "0123456789abcdef" * 2))
+    if encoding is not None:
+        symbols.append((0x600 + step, f"t__typeid__ZTSF{encoding}E_global_addr"))
+    first = "Tworker_a" if public else "tworker_a"
+    second = "Tworker_b" if public > 1 else "tworker_b"
+    data = unlabelled_cfi_group(step, second, symbols + list(extra),
+                                "5.10.209-android13-1", first=first)
+    data[btf:btf + len(table)] = table
+    for at in (0x200, 0x220, 0x240):
+        struct.pack_into("<8I", data, at, BTI, *([NOP] * 5), 0x528000E0, RET)
+    return data
+
+
+def shared_cfi_test(step, *, backward=False, change=None, conflict=False):
+    # Address materialization and the common range test can be in
+    # different basic blocks. The only connecting instruction is B.
+    image = private_cfi_group(step, conflict=conflict)
+    if backward:
+        image[0x43C:0x444] = image[0x400:0x408]
+        struct.pack_into("<2I", image, 0x400, branch(0x400, 0x43C), NOP)
+        struct.pack_into("<I", image, 0x444, branch(0x444, 0x408))
+    else:
+        image[0x418:0x44C] = image[0x408:0x43C]
+        struct.pack_into("<4I", image, 0x408, branch(0x408, 0x418), NOP, NOP, NOP)
+        struct.pack_into("<I", image, 0x43C, branch(0x43C, 0x450) | 0x80000000)
+    if change:
+        struct.pack_into("<I", image, *change)
+    return image
+
+
+def single_cfi_test(step, *, shared=False, encoding="iPv", change=None, patched=None, extra=()):
+    image = private_cfi_group(step, encoding=encoding, extra=extra)
+    # cmp x1, x8; b.ne failure. Only one address can succeed.
+    check, test, failure = 0x400, 0x418 if shared else 0x408, 0x430
+    image[0x408:0x450] = bytes(0x48)
+    if shared:
+        struct.pack_into("<I", image, check + 8, branch(check + 8, test))
+    cond = 0x54000001 | ((failure - test - 4) // 4 << 5)
+    struct.pack_into("<3I", image, test, 0xEB08003F, cond, RET)
+    struct.pack_into("<2I", image, failure, 0xAA0203E0, branch(failure + 4, 0x450))
+    if change:
+        struct.pack_into("<I", image, *change)
+    if patched is not None:
+        record, storage = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", image, record, patched - record, storage - record - 4,
+                         37, 4, 4)
+        struct.pack_into("<I", image, storage, NOP)
+    return image
+
+
+def context_callback_image(*, param="discard", change=None, patch=None,
+                           storage=0xD53CD049, helper="Treset_value"):
+    table = scalar_btf([("int", 1 << 24, 4, 0x01000020), (0, 2 << 24, 0),
+                        (0, 13 << 24, 1), (0, 13 << 24 | 1, 0, param, 2),
+                        ("run_callback", 12 << 24 | 1, 3),
+                        ("do_update", 12 << 24 | 1, 4)])
+    btf = 0x800
+    symbols = [(0x240, "Trun_callback"), (0x25C, "Tstart_task"),
+               (0x260, "Tdo_update"), (0x27C, "Tnext_job"),
+               (0x300, helper), (0x30C, "Tnext_child"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, modern_kallsyms=True, extra_symbols=symbols)
+    data[btf:btf + len(table)] = table
+    # BL do_update with x0 untouched, then return zero independently.
+    struct.pack_into("<7I", data, 0x240, BTI, PUSH_LR, NOP,
+                     branch(0x24C, 0x260) | 0x80000000, 0x2A1F03E0, POP_LR, RET)
+    # mrs x9, TPIDR_EL1; cbz x9, return; bl reset_value
+    struct.pack_into("<7I", data, 0x260, BTI, PUSH_LR, 0xD538D089, 0xB4000049,
+                     branch(0x270, 0x300) | 0x80000000, POP_LR, RET)
+    struct.pack_into("<3I", data, 0x300, BTI, 0xD2800040, RET)
+    for end in (0x25C, 0x27C, 0x30C):
+        struct.pack_into("<I", data, end, BTI)
+        if end != 0x25C:
+            struct.pack_into("<I", data, end + 4, RET)
+    if change:
+        struct.pack_into("<I", data, *change)
+    if patch is not None:
+        record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", data, record, patch - record, code - record - 4, 37, 4, 4)
+        struct.pack_into("<I", data, code, storage)
+    return data
+
+
+def local_void_image(*, result=0, duplicate=False, extra=(), patched=False, change=None,
+                     distant=False):
+    # mrs x9, tpidr_el1; cbz x9, done; mov x0, #1; done: ret
+    body = [BTI, 0xD538D089, 0xB4000049, 0xD2800020, RET]
+    if distant:
+        # Both tests reach the distant epilogue. Only the first edge
+        # carries the incoming X0. The long path kills every input early.
+        body = [BTI, 0xD538D089, 0xB40006C9, 0xD2800020, 0x36000689]
+        body += [0xD2800020 | reg for reg in range(1, 9)]
+        body += [NOP] * (56 - len(body)) + [NOP, RET]
+    if change:
+        body[change[0]] = change[1]
+    func = ("work_done", 12 << 24, 2)
+    records = [("int", 1 << 24, 4, 0x01000020), (0, 13 << 24, result), func]
+    if duplicate:
+        records.append(func)
+    table = scalar_btf(records)
+    entry, btf = 0x240, 0x800
+    after = entry + 4 * len(body)
+    symbols = [(entry, "twork_done"), (after, "Tnext_task"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, modern_kallsyms=True, extra_symbols=symbols + list(extra))
+    data[btf:btf + len(table)] = table
+    struct.pack_into(f"<{len(body)}I", data, entry, *body)
+    struct.pack_into("<2I", data, after, BTI, RET)
+    if patched:
+        record, storage = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", data, record, entry + 4 - record, storage - record - 4,
+                         37, 4, 4)
+        struct.pack_into("<I", data, storage, add_w0(2))
+    return data
+
+
+def local_exit_image(*, address=0x300, public_result=1, extra=(), change=None, second=False,
+                     record=False, different=False, padding=0, field=False):
+    local = [0, 13 << 24 | (1 + second), 1, "item", 3]
+    if second:
+        local.extend(["spare", 1])
+    records = [("int", 1 << 24, 4, 0x01000020), ("unsigned", 1 << 24, 4, 32),
+               (0, 2 << 24, 8 if record else 1), local,
+               (0, 13 << 24 | 1, public_result, "item", 10 if different else 3),
+               ("read_item", 12 << 24, 4), ("use_item", 12 << 24 | 1, 5)]
+    if record:
+        records.append(("node", 4 << 24 | 1, 12, "value", 1, 64)
+                       if field else ("node", 4 << 24, 4))
+    if different:
+        records.extend([("other", 4 << 24, 4), (0, 2 << 24, 9)])
+    table = scalar_btf(records)
+    btf = 0x800
+    after = 0x260 + padding * 4
+    symbols = [(0x240, "tread_item"), (after, "Tafter_read"), (address, "Tuse_item"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, modern_kallsyms=True, extra_symbols=symbols + list(extra))
+    data[btf:btf + len(table)] = table
+    struct.pack_into("<2I", data, after, BTI, RET)
+    struct.pack_into("<2I", data, address, 0xB9400000, RET)
+    # add x0, x0, #4; bl use_item; restore the frame and return x0.
+    words = ([BTI, PUSH_LR, 0x91001000, NOP] + [NOP] * padding +
+             [branch(after - 16, address) | 0x80000000, POP_LR, 0xD50323BF, RET])
+    if change:
+        words[change[0]] = change[1]
+    struct.pack_into(f"<{len(words)}I", data, 0x240, *words)
+    return data
+
+
+def local_void_exits_image(*, path="shared", change=None, result=0, other=0, extra=(),
+                           target="Tput_item", local="tfinish_item", spare=False, patch=None):
+    proto = [0, 13 << 24 | (1 + spare), result, "item", 2]
+    if spare:
+        proto.extend(["spare", 1])
+    table = scalar_btf([("int", 1 << 24, 4, 0x01000020), (0, 2 << 24, 1), proto,
+                        (0, 13 << 24 | 1, 0, "dest", 2),
+                        (0, 13 << 24 | 1, other, "source", 2),
+                        ("finish_item", 12 << 24, 3), ("use_item", 12 << 24 | 1, 4),
+                        ("put_item", 12 << 24 | 1, 5)])
+    btf = 0x800
+    symbols = [(0x240, local), (0x268, "Tafter_finish"), (0x300, "Tuse_item"),
+               (0x320, target), (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, modern_kallsyms=True, extra_symbols=symbols + list(extra))
+    data[btf:btf + len(table)] = table
+    for site in (0x268, 0x300, 0x320):
+        struct.pack_into("<2I", data, site, BTI, RET)
+
+    def call(pc, to=0x320):
+        return branch(pc, to) | 0x80000000
+
+    # add x0, x0, #4 / cbz x0, second / bl use_item
+    second, tail = {
+        "separate": (0x25C, [POP_LR, RET, call(0x25C), POP_LR, RET]),
+        "backward": (0x260, [branch(0x254, 0x258), POP_LR, RET, call(0x260),
+                             branch(0x264, 0x258)]),
+        "shared": (0x258, [branch(0x254, 0x260), call(0x258), branch(0x25C, 0x260),
+                           POP_LR, RET]),
+        "single": (0x258, [branch(0x254, 0x260), NOP, NOP, POP_LR, RET]),
+    }[path]
+    words = [BTI, PUSH_LR, 0x91001000, 0xB4000000 | (second - 0x24C) << 3,
+             call(0x250, 0x300), *tail]
+    if change:
+        words[change[0]] = change[1]
+    struct.pack_into("<10I", data, 0x240, *words)
+    if patch:
+        rec, alt = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", data, rec, patch - rec, alt - rec - 4, 37, 4, 4)
+        struct.pack_into("<I", data, alt, add_w0(2))
+    return data
+
+
+def named_cfi_local(encoding="iPi", **options):
+    jt, slot = 0x600, 0x608
+    symbols = [(0x400, "T__cfi_check"), (0x450, "t__cfi_check_fail"),
+               (jt, "T__cfi_jt_start"), (slot, "tread_item.cfi_jt"),
+               (slot, f"t__typeid__ZTSF{encoding}E_global_addr"),
+               (slot + 8, "T__cfi_jt_end")]
+    data = local_exit_image(extra=symbols, **options)
+    struct.pack_into("<2I", data, slot, BTI, branch(slot + 4, 0x240))
+    struct.pack_into("<7I", data, 0x400, 0x90000008, 0x91000108 | slot << 10,
+                     0xEB08003F, 0x54000041, RET, 0xAA0203E0, branch(0x418, 0x450))
+    struct.pack_into("<I", data, 0x450, RET)
+    return data
+
+
+def local_record_call_image(*, second=False, change=None, patched=False, **options):
+    """A private caller passes a record and computes its own return value."""
+    data = local_exit_image(record=True, second=second, padding=4, **options)
+    words = [BTI, PUSH_LR, 0xA9BF53F3, NOP, NOP, NOP, NOP,
+             branch(0x25C, 0x300) | 0x80000000,
+             0x11000400, 0xA8C153F3, POP_LR, RET]
+    if second:
+        # mov x19, x0 / cbz w1, join / nop / join: mov x0, x19
+        words[3:7] = [0xAA0003F3, 0x34000041, NOP, 0xAA1303E0]
+    if change:
+        words[change[0]] = change[1]
+    struct.pack_into(f"<{len(words)}I", data, 0x240, *words)
+    if patched:
+        record, replacement = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", data, record, 0x258 - record,
+                         replacement - record - 4, 37, 4, 4)
+        struct.pack_into("<I", data, replacement, 0x2A1F03E0)
+    return data
+
+
+def adjacent_local_image(*, call="left", extra=(), reverse=False,
+                         missing=False, external=False, between=False,
+                         second=False, change=None, patch=None,
+                         right="Tlast_step", local="tadjust_count", skip=False,
+                         left="Tfirst_step", other=None):
+    # The local has no record argument and returns its own arithmetic.
+    # Check three consecutive definitions, two global anchors, a call
+    # from one of those anchors and the local's live input registers.
+    entries = [(0x220, left), (0x234, local), (0x240, right),
+               (0x254, other or "Tafter_step")]
+    if other:
+        entries.append((0x268, "Tafter_caller"))
+    param = [0, 13 << 24 | (1 + second), 1, "amount", 1]
+    if second:
+        param.extend(["spare", 1])
+    records = [("int", 1 << 24, 4, 0x01000020),
+               (0, 13 << 24 | 1, 1, "input", 1),
+               ("first_step", 12 << 24 | 1, 2)]
+    if between:
+        records.append(("unrelated", 12 << 24, 2))
+    records.extend([param, ("adjust_count", 12 << 24 | (2 if external else 0),
+                            len(records) + 1)])
+    if not missing:
+        records.append(("last_step", 12 << 24 | 1, 2))
+    if reverse:
+        records[2], records[-1] = records[-1], records[2]
+    if other:
+        records.append(("after_step", 12 << 24 | 1, 2))
+    table, btf = scalar_btf(records), 0x800
+    symbols = entries + list(extra) + [
+        (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+        (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, modern_kallsyms=True, extra_symbols=symbols)
+    data[btf:btf + len(table)] = table
+    for addr, side in ((0x220, "left"), (0x240, "right")):
+        bl = (branch(addr + 8, 0x234) | 0x80000000) if call == side else NOP
+        struct.pack_into("<5I", data, addr, BTI, PUSH_LR, bl, POP_LR, RET)
+    if skip:
+        struct.pack_into("<I", data, 0x224, branch(0x224, 0x230))
+    struct.pack_into("<3I", data, 0x234, BTI, 0x11001C00 if change is None else change, RET)
+    if other:
+        bl = branch(0x25C, 0x234) | 0x80000000
+        struct.pack_into("<7I", data, 0x254, BTI, PUSH_LR, bl, POP_LR, RET, BTI, RET)
+    else:
+        struct.pack_into("<2I", data, 0x254, BTI, RET)
+    if patch is not None:
+        record, replacement = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", data, record, patch - record,
+                         replacement - record - 4, 37, 4, 4)
+        struct.pack_into("<I", data, replacement, NOP)
+    return data
+
+
+def local_member_image(*, edit=None, field=8, second=False, alias=False,
+                       duplicate=False, aggregate=False, bitfield=False, patch=None,
+                       copied=False, guarded=False, pair=False, store=False, nested=False,
+                       after_system=None):
+    # A static name alone does not associate this prototype with the
+    # address. Check the incoming register and the complete storage unit.
+    proto = [0, 13 << 24 | (1 + second), 1, "item", 3]
+    if second:
+        proto.extend(["amount", 1])
+    records = [("int", 1 << 24, 4, 0x01000020),
+               ("node", 4 << 24 | 2 | (int(bitfield) << 31), 80,
+                "header", 1, 0, 0 if aggregate else "value", 7 if aggregate else 1,
+                field * 8 | (24 << 24 if bitfield else 0)),
+               (0, 2 << 24, 2), proto, ("read_item", 12 << 24, 4)]
+    if guarded or pair or store:
+        name, kind, *layout = records[1]
+        records[1] = (name, kind + 1, *layout, "total", 1, (16 if guarded else 12) * 8)
+    if nested:
+        records[1] = ("node", 4 << 24 | 2, 80, "header", 1, 0, "info", 6, 4 * 8)
+        records.append(("detail", 4 << 24 | 1, 12, "value", 1, (field - 4) * 8))
+    if aggregate:
+        records.extend([("unsigned long", 1 << 24, 8, 64),
+                        (0, 5 << 24 | 2, 8, "old", 6, 0, "new", 6, 0)])
+    if duplicate:
+        records.append(("read_item", 12 << 24, 4))
+    table, btf = scalar_btf(records), 0x800
+    words = [BTI, NOP, 0xF9400408 if aggregate else 0xB9400808, 0x2A0803E0, RET]
+    if after_system is not None:
+        # LDR W8, [X0, #8] / MRS X8, TPIDR_EL1 / BL / B / restore / RET
+        words = [BTI, PUSH_LR, 0xB9400808, 0xD538D088, branch(0x250, 0x260) | 0x80000000,
+                 branch(0x254, 0x258), after_system, RET]
+    elif store:
+        # Write both fields with stp w8, w10, [x0, #8].
+        words = [BTI, 0x52800028, 0x5280004A, 0x29012808, 0x2A0803E0, RET]
+    elif pair:
+        # ldp w8, w10, [x0, #8] / add w0, w8, w10
+        words = [BTI, NOP, 0x29412808, 0x0B0A0100, RET]
+    elif guarded:
+        # mov x9, x0 / cbz x9, ret / two distinct fields / add w0, w8, w10
+        words = [BTI, 0xAA0003E9, 0xB4000089, 0xB9400928, 0xB940112A, 0x0B0A0100, RET]
+    elif copied:
+        # X9 must survive the write to X0. A W9 copy would truncate the pointer.
+        words = [BTI, 0xAA0003E9, 0xAA1F03E0, 0xB9400928, 0x2A0803E0, RET]
+    elif patch is not None:
+        # The load and CBZ must be stable. The last MOV can change
+        # without affecting the field already read through incoming X0.
+        words = [BTI, 0xB9400808, 0x34000048, 0x2A0803E0, RET]
+    if edit:
+        words[edit[0]] = edit[1]
+    end = 0x240 + len(words) * 4
+    symbols = [(0x240, "tread_item"), (end, "Tafter_read"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    if alias:
+        symbols.append((0x240, "tother"))
+    data = make_image(0x1000, modern_kallsyms=True, extra_symbols=symbols)
+    data[btf:btf + len(table)] = table
+    struct.pack_into(f"<{len(words) + 2}I", data, 0x240, *words, BTI, RET)
+    if patch is not None:
+        record, replacement = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", data, record, 0x240 + 4 * patch - record,
+                         replacement - record - 4, 37, 4, 4)
+        struct.pack_into("<I", data, replacement, 0x2A1F03E0)
+    return data
+
+
+def local_link_image(name="__list_del_entry", *, reg=8, edit=None, field=64, tag="list_head",
+                     checker=None, result=0, duplicate=False, linkage=0, patched=False,
+                     reversed_arms=False, skipped=False, pointer=2):
+    remove = name == "__list_del_entry"
+    args = ("node",) if remove else (("node", "prev", "next") if name == "__list_add"
+                                    else ("node", "head"))
+    proto = [0, 13 << 24 | len(args), result]
+    for param in args:
+        proto.extend([param, pointer])
+    records = [(tag, 4 << 24 | 2, 16, "next", 2, 0, "prev", 2, field),
+               (0, 2 << 24, 1), proto, (name, 12 << 24 | linkage, 3), (0, 2 << 24, 0)]
+    if duplicate:
+        records.append(records[0])
+    table, btf = scalar_btf(records), 0x800
+
+    def load(dest, base, back=False):
+        return 0xF9400000 | (int(back) << 10) | base << 5 | dest
+
+    def cmp(left, right):
+        return 0xEB00001F | left << 5 | right << 16
+
+    entry, report, caller = 0x210, 0x500, 0x380
+    if remove:
+        prev, after, tmp = reg, reg + 1, reg + 2
+        checks = [load(prev, 0, True), load(tmp, prev), cmp(tmp, 0), "ne",
+                  load(after, 0), load(tmp, after, True), cmp(tmp, 0), "ne"]
+        stores = [0xF9000400 | after << 5 | prev, 0xF9000000 | prev << 5 | after]
+    else:
+        checks = [load(reg, 2, True), cmp(reg, 1), "ne", cmp(0, 1), "eq",
+                  cmp(0, 2), "eq", load(reg, 1), cmp(reg, 2), "ne"]
+        if name == "list_add":
+            # A chain of two CCMPs propagates failure through Z.
+            checks = [load(2, 1), load(reg, 2, True), cmp(reg, 1),
+                      0xFA410004, 0xFA401044, "eq"]
+        if name == "list_add_tail":
+            checks = [0xAA0103E2, load(1, 1, True), *checks[3:]]
+        stores = [0xF9000440, 0xA9000402, 0xF9000020]
+    success = [*stores, RET]
+    failure = len(checks) + (0 if reversed_arms else len(success))
+    call = entry + 4 * (failure + 3)
+    slow = [PACIASP, PUSH_LR, 0x910003FD, branch(call, report) | 0x80000000,
+            POP_LR, AUTIASP, RET]
+    for i, cond in enumerate(checks):
+        if isinstance(cond, str):
+            invert = reversed_arms and i + 1 == len(checks)
+            dest = failure + (len(slow) if invert else 0)
+            checks[i] = 0x54000000 | (dest - i) << 5 | ((cond == "ne") ^ invert)
+    words = checks + (slow + success if reversed_arms else success + slow)
+    if edit:
+        words[edit[0]] = edit[1]
+    end = entry + len(words) * 4
+    helper = checker or ("__list_del_entry_valid_or_report" if remove
+                         else "__list_add_valid_or_report")
+    symbols = [(entry, "t" + name), (0x2A0, "t" + name), (end, "tend_list"),
+               (caller, "tlocal_caller"), (caller + 12, "tnext_local"),
+               (report, "T" + helper), (report + 8, "Tafter_check"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, modern_kallsyms=True, version="6.12.0", extra_symbols=symbols)
+    data[btf:btf + len(table)] = table
+    struct.pack_into(f"<{len(words) + 2}I", data, entry, *words, BTI, RET)
+    struct.pack_into("<2I", data, 0x2A0, add_w0(2), RET)
+    struct.pack_into("<2I", data, report, BTI, RET)
+    link = branch(caller + 4, entry) | 0x80000000
+    struct.pack_into("<5I", data, caller, BTI, NOP if skipped else link, RET, BTI, RET)
+    if patched:
+        record, storage = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", data, record, entry + 4 - record, storage - record - 4,
+                         37, 4, 4)
+        struct.pack_into("<I", data, storage, add_w0(2))
+    return data
+
+
+def timer_initializer(*, key_size=0, key_type=5, duplicate=False, supply=False):
+    records = [("int", 1 << 24, 4, 0x01000020), ("char", 1 << 24, 1, 8),
+               (0, 2 << 24, 2), ("lock_class_key", 4 << 24, key_size), (0, 2 << 24, 4),
+               ("lockdep_map", 4 << 24, 0), ("timer_list", 4 << 24, 16), (0, 2 << 24, 7),
+               (0, 13 << 24 | 1, 0, 0, 8), (0, 2 << 24, 9), ("unsigned", 1 << 24, 4, 32),
+               (0, 13 << 24 | 5, 0, "timer", 8, "func", 10, "flags", 11,
+                "name", 3, "key", key_type), ("init_timer_key", 12 << 24 | 1, 12),
+               (0, 13 << 24 | 1, 1, "object", 8), ("start_object", 12 << 24 | 1, 14)]
+    if duplicate:
+        records.append(("lock_class_key", 4 << 24, 0))
+    table, btf = scalar_btf(records), 0x800
+    symbols = [(0x200, "Tinit_timer_key"), (0x240, "Tstart_object"), (0x260, "Tafter_object"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    data = make_image(0x1000, modern_kallsyms=True, extra_symbols=symbols)
+    data[btf:btf + len(table)] = table
+    struct.pack_into("<4I", data, 0x200, BTI, 0xF900001F, NOP, RET)
+    # Leave x3/x4 untouched, or explicitly supply NULL for both parameters.
+    struct.pack_into("<8I", data, 0x240, BTI, 0xAA0003E1, 0x2A1F03E2, 0xAA1F03E3 if supply else NOP,
+                     0xAA1F03E4 if supply else NOP, branch(0x254, 0x200) | 0x80000000, 0x528000E0, RET)
+    return data
+
+
+def with_efi_stub(data):
+    """Map a small Image with matching file offsets and RVAs from 0x200."""
+    image = bytearray(data)
+    image.extend(bytes(-len(image) % 0x200))
+    pe = 0xC0
+    opt = pe + 24
+    struct.pack_into("<II8xQ32xII", image, 0, 0x91005A4D, branch(4, 0x1000),
+                     len(image), 0x644D5241, pe)
+    struct.pack_into("<4sHH12xHH", image, pe, b"PE\0\0", 0xAA64, 1, 160, 0x206)
+    struct.pack_into("<H14xI12xII16xII4xH", image, opt, 0x20B, 0x1000, 0x200,
+                     0x200, len(image), 0x200, 10)
+    text = len(image) - 0x200
+    struct.pack_into("<8sIIII12xI", image, opt + 160, b".text", text, 0x200,
+                     text, 0x200, 0x60000020)
+    return image
+
+
+def initcall_image(*, shadow=False, step=8, group=None, name="pool8_init", stub=None, change=None,
+                   local_type=2, public_type=2, duplicate=False, linkage=0, alias=False):
+    # The slot is global in text. The actual initializer has its own
+    # private definition and follows the code at the other end of the slot.
+    stub = stub or "__initstub__kmod_pool__37_75_pool8_init6"
+    func = 12 << 24
+    records = [("int", 1 << 24, 4, 0x01000020),
+               (0, 13 << 24, 1), (0, 13 << 24 | 1, 1, "arg", 1),
+               (0, 13 << 24, 0), (stub, func, public_type),
+               (name, func | linkage, local_type)]
+    if duplicate:
+        records.append(records[-1])
+    nested = change in ("ready", "forward", "late", "early")
+    if nested:
+        records.append(("take_input", func, 3))
+    blob, btf, slot = scalar_btf(records), 0x800, 0x600 + step
+    body = [0xd503233f]
+    if shadow:
+        body.append(0xf800865e)
+    body.extend([0xa9bf7bfd, 0x910003fd])
+    call = len(body)
+    body.extend([0, 0xa8c17bfd])
+    if shadow:
+        body.append(0xf85f8e5e)
+    body.extend([0xd50323bf, RET])
+    if change == "discard":
+        body.insert(call + 1, 0x2a1f03e0)  # mov w0, wzr
+    entry = 0x200 + len(body) * 4
+    body[call] = branch(0x200 + call * 4, entry) | 0x80000000
+    if change == "argument":
+        body[call - 1] = 0x52800020  # mov w0, #1
+    if change == "shadow":
+        body[-3] = NOP
+    next_call = 0x340
+    value = {"read": 0x11000400, "unchanged": NOP,
+             "indirect_result": 0xaa0803f3}.get(change, 0xd28000e0)
+    local = [BTI, value, RET]
+    if change == "budget":
+        local[1:1] = [NOP] * 32
+    if nested:
+        # The nested call takes a single int, prepared here or forwarded.
+        dest = branch(entry + 16, next_call) | 0x80000000
+        local = [BTI, 0xa9bf7bfd, NOP, NOP if change == "forward" else 0x52800040,
+                 dest, NOP, NOP, 0xd28000e0, 0xa8c17bfd, RET]
+    end = entry + 4 * len(local)
+    if change == "redirect":
+        body[call] = branch(0x200 + call * 4, end) | 0x80000000
+    labels = [(0x200, "t" + stub + ".cfi"), (entry, "t" + name), (end, "Tother"),
+              (0x600, "T__cfi_jt_start"), (slot, "T" + stub),
+              (btf, "D__start_rodata"), (btf + len(blob), "D__end_rodata")]
+    if group:
+        labels.extend([(0x400, "T__cfi_check"), (0x450, "t__cfi_check_fail"),
+                       (0x600, f"t__typeid__ZTSF{group}E_global_addr"),
+                       (slot + 3 * step, "T__cfi_jt_end")])
+        for i in (1, 2):
+            labels.extend([(0x280 + i * 32, f"tlocal_{i}"),
+                           (slot + i * step, f"tlocal_{i}.cfi_jt")])
+        if change == "invalid_btf":
+            labels.append((btf, "R__start_BTF"))
+    else:
+        labels.extend([(slot + step, "T__cfi_jt_end"), (btf, "R__start_BTF"),
+                       (btf + len(blob), "R__stop_BTF")])
+    if alias:
+        labels.append((entry, "tother_init"))
+    if nested:
+        labels += [(next_call, "Ttake_input"), (next_call + 12, "Tafter_input")]
+    if change in ("early", "late"):
+        labels += [(0x700, "D__start___jump_table"), (0x710, "D__stop___jump_table")]
+    data = make_image(0x1000, modern_kallsyms=True, extra_symbols=labels)
+    if group:
+        write_cfi_check(data, step, 0x600, True, 0x400, 0x450)
+        if change == "unchecked":
+            struct.pack_into("<I", data, 0x414, NOP)
+        for i in (1, 2):
+            at, site = 0x280 + i * 32, slot + i * step
+            struct.pack_into("<3I", data, at, BTI, 0x528000e0, RET)
+            if step == 8:
+                struct.pack_into("<I", data, site, BTI)
+                site += 4
+            struct.pack_into("<I", data, site, branch(site, at))
+    else:
+        data[btf:btf + len(blob)] = blob
+    struct.pack_into(f"<{len(body)}I", data, 0x200, *body)
+    if nested:
+        struct.pack_into("<5I", data, next_call, BTI, 0x11000400, RET, BTI, RET)
+    if change in ("early", "late"):
+        patch = entry + (8 if change == "early" else 20)
+        struct.pack_into("<iiq", data, 0x700, patch - 0x700, patch + 8 - 0x704, 0x900 - 0x708)
+    # The next entry must establish the local extent before type binding.
+    next_entry = RET if change == "unsized" else BTI
+    struct.pack_into(f"<{len(local) + 2}I", data, entry, *local, next_entry, RET)
+    if step == 8:
+        struct.pack_into("<I", data, slot, BTI)
+        slot += 4
+    struct.pack_into("<I", data, slot, branch(slot, 0x200))
+    return data, entry
+
+
+def check_initcall_links(neverd, folder):
+    path, output = folder / "initcall.bin", folder / "initcall.c"
+    opts = [str(path), "--loader=binary", "--processor=aarch64",
+            "--load-base=0x540000", "--no-debug"]
+
+    def listing(mode, **settings):
+        data, entry = initcall_image(**settings)
+        path.write_bytes(data)
+        subprocess.run([neverd, mode, *opts, f"--func={0x540000 + entry:#x}",
+                        "-o", str(output)], check=True, capture_output=True)
+        return output.read_text()
+
+    # With only the mov x0, #7 the width and signedness are ambiguous.
+    # Try both slot sizes, both frame layouts and both sources of the type.
+    for mode in ("decompile", "fast-decompile"):
+        for case in ({}, dict(step=4, shadow=True), dict(group="iv"),
+                     dict(group="iv", step=4, shadow=True),
+                     dict(change="ready"), dict(change="late"),
+                     dict(stub="__initstub__kmod_dev2__0_9_pool8_init5s"),
+                     dict(stub="__initstub__kmod_pool__21_55_pool8_initearly")):
+            text = listing(mode, **case)
+            assert re.search(r"\bint32_t pool8_init\((?:void)?\)", text), text
+            assert "return 7;" in text, text
+
+    # Fast exposes the original unsigned result in this fixture. Change
+    # each witness separately. A wrapper which synthesizes zero after
+    # its BL cannot corroborate the called function's return type.
+    for case in (dict(change="discard"), dict(change="argument"),
+                 dict(change="forward"), dict(change="early"), dict(change="indirect_result"),
+                 dict(change="read"), dict(change="unchanged"), dict(change="unsized"),
+                 dict(change="budget"), dict(change="redirect"), dict(shadow=True, change="shadow"),
+                 dict(duplicate=True), dict(linkage=1), dict(local_type=3),
+                 dict(local_type=4), dict(public_type=3), dict(alias=True),
+                 dict(stub="__initstub__kmod_pool__37_75_pool_init6"),
+                 dict(stub="__initstub__kmod_pool__3x_75_pool8_init6"),
+                 dict(stub="__initstub__kmod_pool__37_75_pool8_init8"),
+                 dict(group="vv"), dict(group="iv", change="unchecked"),
+                 dict(group="iv", change="discard"), dict(group="iv", change="unchanged"),
+                 dict(group="iv", change="unsized"),
+                 dict(group="iv", change="invalid_btf"), dict(group="iv", alias=True)):
+        text = listing("fast-decompile", **case)
+        # The ambiguous spelling can fall back to an address name.
+        found = re.search(r"(?m)^(\w+) (?:pool8_init|sub_[0-9A-Fa-f]+)\(", text)
+        assert found and found[1] != "int32_t", (case, text)
+
+
+def check_cfi_scalar_groups(neverd, folder):
+    path, output = folder / "kernel", folder / "group.c"
+    opts = [str(path), "--loader=binary", "--processor=aarch64",
+            "--load-base=0x540000", "--no-debug"]
+    check, fail, jt, btf = 0x400, 0x450, 0x600, 0x800
+    # A static BTF name can refer to another translation unit. It states
+    # int finish_queue(int value) but the checked address has type void(void).
+    strings = b"\0int\0value\0finish_queue\0"
+    records = (struct.pack("<4I", 1, 1 << 24, 4, 0x01000020) +
+               struct.pack("<5I", 0, 13 << 24 | 1, 1, 5, 1) +
+               struct.pack("<3I", 11, 12 << 24, 2))
+    table = (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(records), len(records),
+                         len(strings)) + records + strings)
+
+    def build(step, encoding="vv", extra=(), public=False):
+        hashed = "finish_local." + "0123456789abcdef" * 2
+        auth = step == 8 and not public
+        body = "tfinish_queue.cfi" if public else "Tfinish_queue"
+        slot = "Tfinish_queue" if public else "tfinish_queue.cfi_jt"
+        symbols = [(0x200, body), (0x220, "tfinish_local"), (0x220, "t" + hashed),
+                   (0x240, "Toutside_group"), (check - 4 * auth, "T__cfi_check"),
+                   (fail, "t__cfi_check_fail"), (jt, "T__cfi_jt_start"),
+                   (jt, f"t__typeid__ZTSF{encoding}E_global_addr"),
+                   (jt + step, slot), (jt + step * 2, f"t{hashed}.cfi_jt"),
+                   (jt + step * 3, "toutside_group.cfi_jt"), (jt + step * 4, "T__cfi_jt_end"),
+                   (btf, "D__start_rodata"), (btf + len(table), "D__end_rodata")]
+        if not public:
+            symbols.extend([(btf, "R__start_BTF"), (btf + len(table), "R__stop_BTF")])
+        data = make_image(0x1000, extra_symbols=symbols + list(extra), modern_kallsyms=True)
+        if not public:
+            data[btf:btf + len(table)] = table
+        for i, at in enumerate((0x200, 0x220, 0x240), 1):
+            struct.pack_into("<3I", data, at, BTI, 0x528000E0, RET)
+            site = jt + step * i
+            if step == 8:
+                struct.pack_into("<I", data, site, BTI)
+                site += 4
+            struct.pack_into("<I", data, site, branch(site, at))
+        return write_cfi_check(data, step, jt, public, check, fail)
+
+    unlabelled = unlabelled_cfi_group
+
+    def listing(image, mode, at):
+        path.write_bytes(image)
+        subprocess.run([neverd, mode, *opts, f"--func={0x540000 + at:#x}", "-o", str(output)],
+                       check=True)
+        return output.read_text()
+
+    # A local function can share a BTF name with another copy. Check
+    # the reached body and both arms of its link validation independently.
+    for mode in ("decompile", "fast-decompile"):
+        for name, reg, first in (("__list_del_entry", 3, False), ("__list_del_entry", 10, True),
+                                 ("__list_add", 8, False), ("list_add", 14, False),
+                                 ("list_add_tail", 11, True)):
+            image = local_link_image(name, reg=reg, reversed_arms=first)
+            text = listing(image, mode, 0x210)
+            match = re.search(rf"\bvoid {name}(?:_\d+)?\(([^)]*)\)", text)
+            assert match and re.search(r"\bnode\b", match[1]), text
+            # Register-based listings put the BTF name in a block comment.
+            params = re.sub(r"/\*.*?\*/", "", match[1]).split(",")
+            count = 1 if "del" in name else 3 if name == "__list_add" else 2
+            assert len(params) == count and all(p.count("*") == 1 for p in params), text
+        for change in (dict(field=32), dict(duplicate=True), dict(pointer=5),
+                       dict(checker="__list_add_valid_or_report"), dict(patched=True),
+                       dict(edit=(2, 0xEB00001F)),  # compare node with itself
+                       dict(edit=(3, 0x54000100)),  # reversed failure condition
+                       dict(edit=(8, 0xF9000128)),  # wrong link offset
+                       dict(name="list_add", edit=(4, 0xFA401000)),  # wrong fallback flags
+                       dict(name="__list_add", edit=(3, 0xEB02001F))):
+            text = listing(local_link_image(**change), mode, 0x210)
+            assert not re.search(r"\b(?:__)?list_\w+\([^)]*\bnode\b", text), text
+
+    for options in ({}, dict(supply=True)):
+        text = listing(timer_initializer(**options), "fast-decompile", 0x240)
+        assert re.search(r"int32_t start_object\(void\s*\*[^,)]*object[^,)]*\)", text), text
+    for options in (dict(duplicate=True), dict(key_size=8), dict(key_type=3)):
+        text = listing(timer_initializer(**options), "fast-decompile", 0x240)
+        assert re.search(r"start_object\([^)]*, [^)]*x4", text), text
+
+    # The same Image can be opened through its EFI header. Exercise the
+    # default loader and a single function so no callee summary is available.
+    # A separate path has no saved binary-loader settings from listing().
+    efi = folder / "efi-kernel"
+    for options in ({}, dict(key_size=8), dict(duplicate=True)):
+        efi.write_bytes(with_efi_stub(timer_initializer(**options)))
+        if not options:
+            info = json.loads(subprocess.check_output(
+                [neverd, "info", str(efi), "--no-debug", "--json"]))
+            assert info["format"] == "PE", info
+        subprocess.run([neverd, "fast-decompile", str(efi), "--no-debug",
+                        "--func=0x240", "-o", str(output)], check=True)
+        text = output.read_text()
+        if options:
+            assert re.search(r"start_object\([^)]*, [^)]*x4", text), text
+        else:
+            assert re.search(r"int32_t start_object\(void\s*\*[^,)]*object[^,)]*\)", text), text
+            assert text.count("/* unused */") == 2, text
+
+    # A known direct exit can corroborate a private void result when
+    # the other arm calls an unknown function. The name alone cannot
+    # decide the result or supply a parameter name.
+    for options in ({}, dict(other=1), dict(result=1), dict(patch=0x258),
+                    dict(extra=[(0x240, "talias")])):
+        image = local_void_exits_image(**options)
+        # cbz x0, direct / blr x0 / b done / direct: bl put_item
+        struct.pack_into("<10I", image, 0x240, BTI, PUSH_LR, 0xB4000060, 0xD63F0000,
+                         branch(0x250, 0x258), branch(0x254, 0x320) | 0x80000000,
+                         NOP, NOP, POP_LR, RET)
+        path.write_bytes(image)
+        subprocess.run([neverd, "fast-decompile", *opts, "-o", str(output)], check=True)
+        text = output.read_text()
+        header = next(line for line in text.splitlines() if " finish_item(" in line
+                      and not line.startswith(" "))
+        assert header.startswith("void ") == (not options), (options, header)
+        assert "/* item */" not in header, header
+
+    # An ignored callback context cannot introduce an input into a
+    # caller that sets its own return value. The callback keeps its ABI.
+    for options in ({}, dict(patch=0x268),
+                    dict(helper="Tcpu_hyp_init_features", change=(0x304, NOP))):
+        image = context_callback_image(**options)
+        text = listing(image, "fast-decompile", 0x240)
+        assert "int32_t run_callback()" in text and "do_update(/* unused */ x0);" in text, text
+    text = listing(context_callback_image(), "fast-decompile", 0x260)
+    assert "void do_update(void *x0 /* discard */)" in text, text
+    for options in (dict(param="user"), dict(change=(0x26C, 0xB4000040)),  # cbz x0
+                    dict(change=(0x268, 0xAA0003E8)),  # mov x8, x0
+                    dict(patch=0x268, storage=0xD53CD048),
+                    dict(change=(0x304, 0xD2800041)),  # changes x1
+                    dict(change=(0x304, 0xF2800040)),  # movk reads x0
+                    dict(change=(0x300, NOP)), dict(change=(0x270, 0xD63F0100)),
+                    dict(patch=0x304, storage=NOP), dict(change=(0x270, 0xD4000002)),
+                    dict(change=(0x270, branch(0x270, 0x300))),
+                    dict(change=(0x278, NOP)), dict(change=(0x250, 0x11000400))):
+        text = listing(context_callback_image(**options), "fast-decompile", 0x240)
+        assert "/* unused */" not in text and "run_callback(void *x0)" in text, text
+    text = listing(context_callback_image(change=(0x248, 0xD2800040)), "fast-decompile", 0x240)
+    assert "do_update(2);" in text and "/* unused */" not in text, text
+
+    for mode in ("decompile", "fast-decompile"):
+        # A local void(void) signature needs a return with the original
+        # x0 and no read of an incoming parameter on either arm.
+        text = listing(local_void_image(), mode, 0x240)
+        assert re.search(r"\bvoid work_done\((?:void)?\)", text), text
+        text = listing(local_void_image(distant=True), mode, 0x240)
+        assert re.search(r"\bvoid work_done\((?:void)?\)", text), text
+        for options in (dict(result=1), dict(duplicate=True), dict(patched=True),
+                        dict(extra=[(0x240, "tother")]),
+                        dict(distant=True, change=(56, 0x91000406)),  # read x0 at the join
+                        dict(distant=True, change=(12, NOP)),  # x8 survives the budget
+                        dict(change=(2, 0xB4000040)),  # cbz x0, done
+                        dict(change=(2, NOP))):  # the only path overwrites x0
+            text = listing(local_void_image(**options), mode, 0x240)
+            assert not re.search(r"\bvoid work_done\((?:void)?\)", text), text
+        # A forward or backward call can independently corroborate
+        # the result. A different TU can leave a named, unused parameter.
+        for options in ({}, dict(address=0x200), dict(change=(5, 0xF85F8E5E)),
+                        dict(record=True, change=(2, NOP)), dict(padding=27),
+                        dict(extra=[(0x240, "tread_item." + "a" * 32)])):
+            text = listing(local_exit_image(**options), mode, 0x240)
+            assert re.search(r"int32_t read_item\(void\s*\*[^)]*\bitem\b", text), text
+        # ADD x11, x1, #181 reads an undeclared input. Its register cache
+        # slot collides with the preceding ADD x0, x0, #4.
+        for options in (dict(public_result=2), dict(second=True), dict(extra=[(0x240, "tother")]),
+                        dict(extra=[(0x240, "tread_item." + "a" * 32), (0x2C0, "tread_item")]),
+                        dict(record=True, different=True, change=(2, NOP)),
+                        dict(change=(3, 0x9102D42B)), dict(padding=28),
+                        dict(change=(2, NOP)), dict(change=(5, NOP)), dict(change=(6, 0x91000400))):
+            text = listing(local_exit_image(**options), mode, 0x240)
+            assert not re.search(r"read_item\([^)]*\bitem\b", text), text
+        # A direct call may end in a shared epilogue. Distinct direct
+        # exits must agree on void, even if the return block is earlier.
+        for route in ("shared", "backward", "single", "separate"):
+            text = listing(local_void_exits_image(path=route), mode, 0x240)
+            assert re.search(r"\bvoid finish_item\(void\s*\*[^)]*\bitem\b", text), (route, text)
+        for options in (dict(other=1), dict(result=1), dict(path="separate", other=1),
+                        dict(path="backward", other=1), dict(spare=True),
+                        dict(change=(2, 0x91000420)), dict(change=(3, 0xB4000061)),
+                        dict(extra=[(0x240, "talias")]), dict(extra=[(0x320, "Talias")]),
+                        dict(extra=[(0x380, "tfinish_item")]), dict(target="Wput_item"),
+                        dict(target="tput_item"), dict(local="wfinish_item"),
+                        dict(change=(6, branch(0x258, 0x324) | 0x80000000)),
+                        dict(change=(8, NOP)), dict(change=(9, 0xD65F0000)),
+                        dict(path="single", change=(5, branch(0x254, 0x264))),
+                        dict(path="single", change=(5, branch(0x254, 0x300))),
+                        dict(path="single", change=(8, 0x91000400)),
+                        dict(path="single", change=(5, branch(0x254, 0x254))),
+                        *(dict(patch=at) for at in (0x248, 0x250, 0x254, 0x258, 0x260))):
+            text = listing(local_void_exits_image(**options), mode, 0x240)
+            assert not re.search(r"finish_item\([^)]*\bitem\b", text), (options, text)
+        # A later call and branch cannot independently validate a
+        # field whose entry proof stopped at a system register read.
+        for restore in (POP_LR, NOP):
+            text = listing(local_member_image(after_system=restore), mode, 0x240)
+            assert not re.search(r"read_item\([^)]*\bitem\b", text), text
+        # Both selector arms stay inside the function. All exit calls
+        # and the shared restoration must be beyond the selector.
+        for options, site, change, target, accepted in (
+                ({}, 4, None, 0x25C, True),
+                ({}, 4, (4, branch(0x250, 0x25C)), None, True),
+                (dict(other=1), 4, None, 0x25C, False),
+                (dict(result=1), 4, None, 0x25C, False),
+                (dict(spare=True), 4, None, 0x25C, False),
+                (dict(target="Wput_item"), 4, None, 0x25C, False),
+                (dict(extra=[(0x240, "talias")]), 4, None, 0x25C, False),
+                ({}, 4, (2, 0x91001020), 0x25C, False),
+                ({}, 4, (8, NOP), 0x25C, False),
+                ({}, 4, None, 0x268, False),
+                ({}, 4, None, 0x23C, False),
+                ({}, 2, (2, NOP), 0x25C, False),
+                ({}, 5, None, None, False),
+                ({}, 6, None, None, False),
+                ({}, 6, (6, NOP), 0x260, False),
+                ({}, 8, (8, NOP), 0x254, False)):
+            image = local_void_exits_image(patch=0x240 + 4 * site, **options)
+            words = [BTI, PUSH_LR, 0x91001000, 0xB4000080, NOP,
+                     branch(0x254, 0x300) | 0x80000000, branch(0x258, 0x260),
+                     branch(0x25C, 0x320) | 0x80000000, POP_LR, RET]
+            if change:
+                words[change[0]] = change[1]
+            struct.pack_into("<10I", image, 0x240, *words)
+            alt = 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<I", image, alt, branch(alt, target) if target else NOP)
+            text = listing(image, mode, 0x240)
+            found = re.search(r"\bvoid finish_item\(void\s*\*[^)]*\bitem\b", text)
+            assert bool(found) == accepted, (options, site, change, target, text)
+        # The group supplies anonymous parameter types. Keep the local
+        # argument name only after the independent call proof agrees.
+        for at in (0x240, 0x608):
+            text = listing(named_cfi_local(), mode, at)
+            assert re.search(r"\bint32_t [\w.]+\([^)]*\bitem\b", text), text
+        for options in (dict(encoding="jPi"), dict(encoding="ii"), dict(encoding="iPii"),
+                        dict(second=True), dict(public_result=2)):
+            text = listing(named_cfi_local(**options), mode, 0x240)
+            assert not re.search(r"\bread_item\([^)]*\bitem\b", text), (options, text)
+        # An independent public callee takes the same record. A bare
+        # pointer can pass in x0, or be restored from x19 at the join.
+        for options in ({}, dict(second=True)):
+            text = listing(local_record_call_image(**options), mode, 0x240)
+            assert re.search(r"int32_t read_item\(void\s*\*[^)]*\bitem\b", text), text
+            if options:
+                assert re.search(r"read_item\([^)]*\bspare\b", text), text
+        for options in (dict(different=True), dict(patched=True),
+                        dict(change=(3, 0x2A0003E0)),              # truncated pointer
+                        dict(change=(4, 0xB9401009)),              # incompatible field
+                        dict(second=True, change=(5, 0x52800033)),  # one path writes w19
+                        dict(second=True, change=(5, 0xB9400048)),  # undeclared x2
+                        dict(second=True, change=(5, 0x35FFFFE1))):  # back edge
+            text = listing(local_record_call_image(**options), mode, 0x240)
+            assert not re.search(r"read_item\([^)]*\bitem\b", text), text
+        for options in ({}, dict(call="right"), dict(second=True, change=0x0B010000)):
+            text = listing(adjacent_local_image(**options), mode, 0x234)
+            assert re.search(r"int32_t adjust_count\(int32_t [^,)]*\bamount\b", text), text
+            assert ("spare" in text) == bool(options.get("second")), text
+        for options in (dict(reverse=True), dict(between=True), dict(second=True),
+                        dict(missing=True), dict(external=True), dict(right="Wlast_step"),
+                        dict(right="tlast_step"), dict(local="wadjust_count"),
+                        dict(extra=[(0x220, "Talias")]), dict(extra=[(0x240, "talias")]),
+                        dict(extra=[(0x234, "talias")]), dict(extra=[(0x284, "tadjust_count")]),
+                        dict(change=0x528000E0),  # never reads amount
+                        dict(change=0x0B010000),  # also reads undeclared w1
+                        dict(change=0x11001C20),  # w1 instead of w0
+                        dict(call="neither"), dict(patch=0x228), dict(patch=0x238),
+                        dict(skip=True)):
+            text = listing(adjacent_local_image(**options), mode, 0x234)
+            assert not re.search(r"adjust_count\([^)]*\bamount\b", text), (options, text)
+        # A second, independently typed global calls the same local.
+        # Only one caller is adjacent in both tables.
+        for options in (dict(missing=True), dict(call="right", left="Wfirst_step")):
+            image = adjacent_local_image(other="Tafter_step", **options)
+            text = listing(image, mode, 0x234)
+            assert re.search(r"int32_t adjust_count\(int32_t [^,)]*\bamount\b", text), text
+        for options in (dict(call="right"), dict(call="neither"), dict(skip=True),
+                        dict(between=True), dict(second=True), dict(external=True),
+                        dict(other="Wafter_step"), dict(other="tafter_step"),
+                        dict(extra=[(0x254, "Talias")]), dict(extra=[(0x220, "Talias")]),
+                        dict(extra=[(0x234, "talias")]), dict(extra=[(0x278, "tadjust_count")]),
+                        dict(change=0x0B010000), dict(change=0x528000E0),
+                        *(dict(patch=at) for at in (0x228, 0x238, 0x25C))):
+            image = adjacent_local_image(**{"missing": True, "other": "Tafter_step", **options})
+            text = listing(image, mode, 0x234)
+            assert not re.search(r"adjust_count\([^)]*\bamount\b", text), (options, text)
+        for site, word in ((0x220, NOP), (0x234, NOP), (0x254, NOP), (0x25C, NOP),
+                           (0x258, branch(0x258, 0x264)), (0x25C, branch(0x25C, 0x234)),
+                           (0x264, NOP), (0x25C, branch(0x25C, 0x238) | 0x80000000)):
+            image = adjacent_local_image(missing=True, other="Tafter_step")
+            struct.pack_into("<I", image, site, word)
+            text = listing(image, mode, 0x234)
+            assert not re.search(r"adjust_count\([^)]*\bamount\b", text), (site, text)
+        image = adjacent_local_image(missing=True)
+        # Two BL sites in one function are still just one caller.
+        struct.pack_into("<I", image, 0x224, branch(0x224, 0x234) | 0x80000000)
+        assert "amount" not in listing(image, mode, 0x234)
+        for options in ({}, dict(aggregate=True), dict(patch=3),
+                        dict(nested=True), dict(store=True),
+                        dict(pair=True), dict(edit=(2, 0xB9800808)),  # ldrsw x8, [x0, #8]
+                        dict(copied=True), dict(guarded=True),
+                        dict(second=True, edit=(1, 0x2A0103E2))):
+            text = listing(local_member_image(**options), mode, 0x240)
+            assert re.search(r"int32_t read_item\(void\s*\*[^)]*\bitem\b", text), text
+            assert ("amount" in text) == bool(options.get("second")), text
+        for options in (dict(alias=True), dict(duplicate=True), dict(field=12),
+                        dict(bitfield=True), dict(second=True),
+                        dict(patch=0), dict(patch=1), dict(patch=2),
+                        dict(copied=True, edit=(1, 0x2A0003E9)),  # copy W0
+                        dict(copied=True, edit=(2, 0x2A1F03E9)),  # kill X9 via W9
+                        dict(guarded=True, edit=(2, 0xB4000049)),  # join at second load
+                        dict(guarded=True, edit=(3, 0xB9400929)),  # first load kills X9
+                        dict(guarded=True, edit=(4, 0xB940092A)),  # repeat one field
+                        dict(guarded=True, edit=(5, 0x2A0703E0)),  # undeclared input
+                        dict(guarded=True, patch=4),
+                        dict(edit=(1, 0xAA1F03E0)),  # replace x0
+                        dict(edit=(1, 0x2A1F03E0)),  # replace w0
+                        dict(edit=(1, 0xB4000060)),  # field is past a branch
+                        dict(pair=True, field=4),  # missing first field
+                        dict(nested=True, field=12),  # offset is padding
+                        dict(store=True, field=4),  # no first store destination
+                        dict(store=True, edit=(3, 0x29010408)),  # reads undeclared w1
+                        dict(pair=True, bitfield=True),  # incomplete first field
+                        dict(edit=(2, 0x29412808)),  # missing second field
+                        dict(pair=True, edit=(2, 0x29402808)),  # offset zero
+                        dict(pair=True, edit=(2, 0x29C12808)),  # writes x0
+                        dict(edit=(2, 0x39802008)),  # ldrsb reads only one byte
+                        dict(edit=(2, 0x79401008)),  # partial field
+                        dict(edit=(2, 0xB9400008)),  # offset zero
+                        dict(edit=(3, 0x2A0703E0)),  # undeclared input w7
+                        dict(edit=(3, 0xB9401009))):  # conflicting offset
+            text = listing(local_member_image(**options), mode, 0x240)
+            assert not re.search(r"read_item\([^)]*\bitem\b", text), (options, text)
+        # A jump to the first loop test can follow a complete member read.
+        # The skipped return must still be reachable from the test.
+        for options, change, accepted in (
+                ({}, None, True), (dict(nested=True), None, True),
+                (dict(field=12), None, False), (dict(alias=True), None, False),
+                (dict(duplicate=True), None, False), (dict(second=True), None, False),
+                (dict(bitfield=True), None, False), ({}, (1, 0x79401000), False),
+                ({}, (0, NOP), False), ({}, (1, 0xB9400820), False),
+                ({}, (2, branch(0x248, 0x24C)), False),
+                ({}, (2, branch(0x248, 0x240)), False),
+                ({}, (2, branch(0x248, 0x25C)), False), ({}, (4, NOP), False),
+                *((dict(patch=i), None, False) for i in (0, 1, 2, 4, 5))):
+            image = local_member_image(guarded=True, **options)
+            words = [BTI, 0xB9400800, branch(0x248, 0x250), RET, 0x34FFFFE0, add_w0(1), RET]
+            if change:
+                words[change[0]] = change[1]
+            struct.pack_into("<7I", image, 0x240, *words)
+            text = listing(image, mode, 0x240)
+            found = re.search(r"int32_t read_item\(void\s*\*[^)]*\bitem\b", text)
+            assert bool(found) == accepted, (options, change, text)
+        # A local which owns a NOP/B alternative has a preassigned
+        # length. Recheck both arms before using the earlier field read.
+        for options, change, target, accepted in (
+                ({}, None, 0x254, True), ({}, None, 0x258, True),
+                ({}, (3, branch(0x24C, 0x254)), None, True),
+                (dict(nested=True), None, 0x254, True),
+                (dict(alias=True), None, 0x254, False),
+                (dict(duplicate=True), None, 0x254, False),
+                (dict(field=12), None, 0x254, False),
+                (dict(bitfield=True), None, 0x254, False),
+                (dict(second=True), None, 0x254, False),
+                ({}, None, 0x25C, False), ({}, None, 0x23C, False),
+                ({}, (1, 0xB9400C00), 0x254, False),
+                ({}, (2, NOP), 0x254, False),
+                ({}, (3, RET), 0x254, False),
+                ({}, (4, branch(0x250, 0x25C)), 0x254, False),
+                ({}, (5, branch(0x254, 0x25C)), 0x254, False),
+                ({}, (6, NOP), 0x254, False)):
+            image = local_member_image(guarded=True, patch=3, **options)
+            words = [BTI, 0xB9400800, 0x34000080, NOP, add_w0(1), RET, RET]
+            if change:
+                words[change[0]] = change[1]
+            struct.pack_into("<7I", image, 0x240, *words)
+            slot = 0x1000 + REPLACEMENT_OFFSET
+            replacement = branch(slot, target) if target else NOP
+            struct.pack_into("<I", image, slot, replacement)
+            text = listing(image, mode, 0x240)
+            found = re.search(r"int32_t read_item\(void\s*\*[^)]*\bitem\b", text)
+            assert bool(found) == accepted, (options, change, target, text)
+        # An MRS from SP_EL0 into a temporary can precede the member
+        # read. It overwrites a saved copy like any other definition.
+        for word, options, expected in (
+                (0xD5384108, {}, True), (0xD5384111, {}, True),
+                (0xD5384108, dict(pair=True), True),
+                (0xD5384108, dict(nested=True), True),
+                (0xD5384108, dict(copied=True), True),
+                (0xD5384109, dict(copied=True), False),
+                (0xD5384108, dict(field=12), False),
+                (0xD5384108, dict(second=True), False),
+                (0xD5384100, {}, False), (0xD5384107, {}, False),
+                (0xD5384112, {}, False), (0xD538411F, {}, False),
+                (0xD53BD048, {}, False), (0xD5184108, {}, False)):
+            position = 2 if options.get("copied") else 1
+            image = local_member_image(edit=(position, word), **options)
+            text = listing(image, mode, 0x240)
+            found = re.search(r"int32_t read_item\(void\s*\*[^)]*\bitem\b", text)
+            assert bool(found) == expected, (hex(word), options, text)
+        # Equal offsets need not denote the same record. Check the
+        # actual X0 reaching a direct call, including a prior overwrite.
+        for different, replace, accepted in (
+                (False, False, True), (True, False, False), (True, True, True)):
+            image = local_record_call_image(different=different, field=True)
+            struct.pack_into("<3I", image, 0x24C, 0xD5384108, 0xB9400808,
+                             0xAA1F03E0 if replace else NOP)
+            text = listing(image, mode, 0x240)
+            found = re.search(r"int32_t read_item\(void\s*\*[^)]*\bitem\b", text)
+            assert bool(found) == accepted, (different, replace, text)
+        # A TPIDR read before the field can change EL without changing
+        # the temporary it writes. No other replacement qualifies.
+        for word, position, copied, patch, expected in (
+                (0xD538D088, 1, False, None, True),
+                (0xD538D091, 1, False, None, True),
+                (0xD538D087, 1, False, None, False),
+                (0xD538D092, 1, False, None, False),
+                (0xD53BD048, 1, False, None, False),
+                (0xD538D088, 1, False, 0xD53CD048, True),
+                (0xD538D088, 1, False, 0xD53CD049, False),
+                (0xD538D088, 1, False, 0xD51CD048, False),
+                (0xD538D088, 1, False, NOP, False),
+                (0xD538D088, 2, True, 0xD53CD048, True),
+                (0xD538D089, 2, True, 0xD53CD049, False)):
+            image = local_member_image(edit=(position, word), copied=copied)
+            if patch is not None:
+                record = 0x1000 + TABLE_OFFSET
+                replacement = 0x1000 + REPLACEMENT_OFFSET
+                site = 0x240 + 4 * position
+                struct.pack_into("<iiHBB", image, record, site - record,
+                                 replacement - record - 4, 37, 4, 4)
+                struct.pack_into("<I", image, replacement, patch)
+            text = listing(image, mode, 0x240)
+            found = re.search(r"int32_t read_item\(void\s*\*[^)]*\bitem\b", text)
+            assert bool(found) == expected, (hex(word), position, patch, text)
+        for step in (4, 8):
+            image = build(step)
+            text = listing(image, mode, 0x200)
+            assert re.search(r"\bvoid finish_queue\((?:void)?\)", text), text
+            text = listing(image, mode, 0x220)
+            assert re.search(r"\bvoid finish_local\((?:void)?\)", text), text
+            text = listing(image, mode, 0x240)
+            assert not re.search(r"\bvoid outside_group\(", text), text
+            # A label alone cannot override the BTF definition. Break
+            # either the unsigned test or the path to __cfi_check_fail.
+            for at in (check + 20, check + 36 + 8 * (step == 8)):
+                broken = bytearray(image)
+                struct.pack_into("<I", broken, at, NOP)
+                text = listing(broken, mode, 0x200)
+                assert "value" in text and "int32_t finish_queue(" in text, text
+        integer = listing(build(4, encoding="iv"), mode, 0x200)
+        assert re.search(r"\bint32_t finish_queue\((?:void)?\)", integer), integer
+        for other in ("t__typeid__ZTSFivE_global_addr", "t__typeid__unsupported"):
+            ambiguous = build(8, extra=((jt, other),))
+            text = listing(ambiguous, mode, 0x200)
+            assert "value" in text and "int32_t finish_queue(" in text, text
+        # Without a type label two distinct global declarations and all
+        # three checked branches are required. A different pointee does
+        # not corroborate a group, even when its ABI is also int(void *).
+        for step in (4, 8):
+            image = unlabelled(step)
+            text = listing(image, mode, 0x240)
+            assert re.search(r"\bint32_t local_callback\(void\s*\*", text), text
+            text = listing(image, mode, 0x260)
+            assert "outside_group(void *" not in text, text
+            # A patch can publish the body before the CFI check has
+            # supplied its type. Only the unique, stable entry qualifies.
+            for opts in ({}, dict(offset=4), dict(binding="t"), dict(binding="W"),
+                         dict(alias=True), dict(changed=True)):
+                patched = cfi_alternative_owner(step, **opts)
+                item = listing(patched, mode, 0x240)
+                typed = re.search(r"\bint32_t handle_event\(void\s*\*", item)
+                assert bool(typed) == (not opts), (step, opts, item)
+            # The BTF names remain exclusive to their original functions.
+            image = btf_cfi_group(step)
+            text = listing(image, mode, 0x240)
+            assert re.search(r"\bint32_t local_callback\(void\s*\*", text), text
+            assert "context" not in text, text
+            assert "context" in listing(image, mode, 0x200)
+            for options in (dict(conflicting=True), dict(second="Wpublic_two"),
+                            dict(extra=[(0x220, "Talias")]),
+                            dict(extra=[(jt + step, "t__typeid__unsupported")])):
+                text = listing(btf_cfi_group(step, **options), mode, 0x240)
+                assert not re.search(r"local_callback\(void\s*\*", text), text
+            struct.pack_into("<I", image, jt + 2 * step - 4, NOP)
+            text = listing(image, mode, 0x240)
+            assert not re.search(r"local_callback\(void\s*\*", text), text
+            # Three independent static definitions, including a local
+            # hash alias. Each implementation keeps its own argument names.
+            text = listing(private_cfi_group(step), mode, 0x240)
+            assert "int32_t local_callback(" in text and "owner" in text, text
+            assert "first" not in text and "second" not in text, text
+            for options in (dict(conflict=True), dict(duplicate=True), dict(extra=[(0x220, "tother")]),
+                            dict(extra=[(0x310, "tworker_b")])):
+                text = listing(private_cfi_group(step, **options), mode, 0x240)
+                assert "owner" not in text, text
+            # Direct globals can corroborate a local only inside the same
+            # complete range. Each body keeps its own parameter names.
+            for public in (1, 2):
+                image = private_cfi_group(step, public=public)
+                text = listing(image, mode, 0x240)
+                assert "int32_t local_callback(" in text and "owner" in text, text
+                assert "first" not in text and "second" not in text, text
+                assert "first" in listing(image, mode, 0x200)
+            for options in (dict(conflict=True), dict(duplicate=True),
+                            dict(extra=[(0x200, "Talias")]),
+                            dict(extra=[(0x310, "Tworker_a")])):
+                text = listing(private_cfi_group(step, public=1, **options), mode, 0x240)
+                assert "owner" not in text, text
+            for at, word in ((0x204, cbz_w1(0x204, 0x21C)),
+                             (jt + 2 * step - 4, NOP)):
+                image = private_cfi_group(step, public=1)
+                struct.pack_into("<I", image, at, word)
+                text = listing(image, mode, 0x240)
+                assert "owner" not in text, text
+            for backward in (False, True):
+                text = listing(shared_cfi_test(step, backward=backward), mode, 0x240)
+                assert "int32_t local_callback(" in text and "owner" in text, text
+            # Keep both edges relative to the shared block. A call,
+            # conditional edge, second hop or out-of-bounds target does
+            # not establish that the group base reaches this test.
+            for change in ((0x408, branch(0x408, 0x418) | 0x80000000),
+                           (0x408, cbz_w1(0x408, 0x418)),
+                           (0x408, branch(0x408, 0x448)),
+                           (0x408, branch(0x408, 0x400)),
+                           (0x418, branch(0x418, 0x41C)),
+                           (0x424, NOP), (0x428, NOP), (0x43C, NOP)):
+                text = listing(shared_cfi_test(step, change=change), mode, 0x240)
+                assert "owner" not in text, change
+            assert "owner" not in listing(shared_cfi_test(step, conflict=True), mode, 0x240)
+
+            for shared in (False, True):
+                image = single_cfi_test(step, shared=shared)
+                text = listing(image, mode, 0x200)
+                assert re.search(r"\bint32_t worker_a\(void\s*\*", text), text
+                text = listing(image, mode, 0x220)
+                assert not re.search(r"\bint32_t worker_b\(void\s*\*", text), text
+            # The single address requires the exact comparison, two
+            # exits and one label. Reject changes to any of them.
+            for change in ((0x400, 0x90000009), (0x408, 0xEB09003F),
+                           (0x40C, 0x54000120), (0x40C, 0x54000101),
+                           (0x410, NOP), (0x430, NOP), (0x434, NOP),
+                           (0x600 + 2 * step - 4, NOP)):
+                text = listing(single_cfi_test(step, change=change), mode, 0x200)
+                assert not re.search(r"\bint32_t worker_a\(void\s*\*", text), change
+            for options in (dict(encoding=None), dict(encoding="iP"),
+                            dict(patched=0x408), dict(patched=0x40C),
+                            dict(extra=[(0x600 + step, "t__typeid__ZTSFivE_global_addr")])):
+                text = listing(single_cfi_test(step, **options), mode, 0x200)
+                assert not re.search(r"\bint32_t worker_a\(void\s*\*", text), options
+
+        enum = private_cfi_group(8, encoding="6resultPv", result="result")
+        text = listing(enum, mode, 0x240)
+        assert "uint32_t local_callback(" in text and "owner" in text, text
+        wrong = private_cfi_group(8, encoding="6resultPv", result="different")
+        assert "owner" not in listing(wrong, mode, 0x240)
+        for encoding, different in (("iPvS_", False), ("iPvS_", True), ("iPvS0_", False)):
+            image = private_cfi_group(4, encoding=encoding, repeated=True, different=different)
+            text = listing(image, mode, 0x240)
+            assert ("owner" in text and "right" in text) == (not different and encoding == "iPvS_"), text
+        show = unlabelled(8, "Tdevice_show_bool", first="Tdevice_show_int")
+        text = listing(show, mode, 0x240)
+        assert re.search(r"\bint64_t local_callback\(void\s*\*[^,]+, void\s*\*[^,]+, void\s*\*", text), text
+        store = unlabelled(8, "Tdevice_store_bool", first="Tdevice_store_int")
+        text = listing(store, mode, 0x240)
+        assert re.search(r"\bint64_t local_callback\([^)]*, uint64_t ", text), text
+        for step in (4, 8):
+            work = unlabelled(step, "Tphy_state_machine", first="Twb_workfn")
+            text = listing(work, mode, 0x240)
+            assert re.search(r"\bvoid local_callback\(void\s*\*[^,)]*\)", text), text
+            seq = unlabelled(step, "Tudp_seq_start", first="Ttcp_seq_start")
+            text = listing(seq, mode, 0x240)
+            assert re.search(r"\bvoid\s*\*\s*local_callback\(void\s*\*[^,]+, void\s*\*", text), text
+            # Pointer width alone cannot make an urb a work_struct.
+            for mismatch in (unlabelled(step, "Tusb_init_urb", first="Twb_workfn"),
+                             unlabelled(step, "Ttcp_seq_next", first="Ttcp_seq_start")):
+                text = listing(mismatch, mode, 0x240)
+                assert re.search(r"\blocal_callback\((?:void)?\)", text), text
+        broken = unlabelled(8)
+        struct.pack_into("<I", broken, jt + 16, NOP)
+        patched = unlabelled(8)
+        field = 0x1000 + TABLE_OFFSET
+        struct.pack_into("<i", patched, field, jt + 12 - field)
+        for image in (broken, patched, unlabelled(8, "Tgenphy_resume"),
+                      unlabelled(8, "Tdevice_store_int", first="Tdevice_show_int"),
+                      unlabelled(8, "tpm_generic_resume"),
+                      unlabelled(8, "Tpm_generic_suspend"),
+                      unlabelled(8, extra=((0x220, "Tother_alias"),)),
+                      unlabelled(8, extra=((jt + 8, "t__typeid__ZTSFivzE_global_addr"),)),
+                      unlabelled(8, version="5.10.209-android13-1")):
+            text = listing(image, mode, 0x240)
+            assert re.search(r"\blocal_callback\((?:void)?\)", text), text
+        # A checked group can state the complete scalar argument list of
+        # a private body, even when its implementation ignores the inputs.
+        params = listing(build(4, "iPK4itemj"), mode, 0x220)
+        assert re.search(r"\bint32_t finish_local\(void\s*\*[^,]+, uint32_t ", params), params
+        for bad in ("iP12item", "iP04item", "iP4itemz", "i4item", "ijv", "i" + "j" * 9):
+            text = listing(build(4, bad), mode, 0x220)
+            assert re.search(r"\bfinish_local\((?:void)?\)", text), text
+        # A copied W register crosses a join. Only a test outside the stated
+        # byte or halfword needs a wider input, both here and at the CFI slot.
+        mov, lsl12, lsr8 = 0x2A0003E9, 0x53144C09, 0x53087C09
+        for encoding, op, bit, width in (("jhPv", mov, 7, 8), ("jhPv", mov, 13, 32),
+                                         ("jtPv", mov, 15, 16), ("jtPv", mov, 16, 32),
+                                         ("jhPv", lsl12, 13, 8), ("jhPv", lsl12, 20, 32),
+                                         ("jhPv", lsr8, 0, 32)):
+            image = build(8, encoding)
+            # Copy or shift w0 into w9; cbz x1,test; str wzr,[x1]; test: tbz w9,#bit,done;
+            # str wzr,[x1,#4]; done: mov w0,#1; ret
+            struct.pack_into("<8I", image, 0x220, BTI, op, 0xB4000041, 0xB900003F,
+                             0x36000049 | (bit << 19), 0xB900043F, 0x52800020, RET)
+            # mov w0,#0x2001; mov x1,xzr; bl finish_local; ret
+            struct.pack_into("<4I", image, 0x240, 0x52840020, 0xAA1F03E1,
+                             branch(0x248, 0x220) | 0x80000000, RET)
+            path.write_bytes(image)
+            subprocess.run([neverd, mode, *opts, "-o", str(output)], check=True)
+            text = output.read_text()
+            types = re.findall(r"^uint32_t finish_local[\w.]*\(uint(\d+)_t \w+,", text, re.M)
+            assert types == [str(width)] * 2, text
+            assert "no recovered semantics at 0x540230" not in text, text
+            if op == mov and bit == 13:
+                assert "finish_local(0x2001," in text, text
+        # No BTF, a public slot and a checker saving LR only on failure.
+        public = build(8, "vP4item", public=True)
+        for at in (0x200, jt + 8):
+            text = listing(public, mode, at)
+            assert re.search(r"\bvoid finish_queue[\w.]*\(void\s*\*", text), text
+        for offset in (4, 12, 16, 20):
+            bad = bytearray(public)
+            struct.pack_into("<I", bad, check + 32 + offset, NOP)
+            text = listing(bad, mode, 0x200)
+            assert not re.search(r"\bfinish_queue[\w.]*\(void\s*\*", text), text
+
+
+def logged_access_image(*, weak=False, duplicate=False, bad_width=False, replacement=None):
+    """Two local copies per BTF name, with inline and static-key log sites."""
+    strings, records = bytearray(b"\0"), bytearray()
+
+    def name(value):
+        pos = len(strings)
+        strings.extend(value.encode() + b"\0")
+        return pos
+
+    for width in (1, 4, 8):
+        records.extend(struct.pack("<4I", name(f"u{8 * width}"), 1 << 24, width, 8 * width))
+    records.extend(struct.pack("<3I", 0, 2 << 24, 0))  # type 4, void *
+
+    def prototype(result, *parameters):
+        records.extend(struct.pack("<3I", 0, 13 << 24 | len(parameters), result))
+        for field, kind in parameters:
+            records.extend(struct.pack("<2I", name(field), kind))
+
+    addr = ("bus_register", 4)
+    prototype(2, addr)
+    prototype(0, ("payload_byte", 1), addr)
+    hook = [("width", 2 if bad_width else 1), ("addr", 4), ("caller", 3)]
+    prototype(0, *hook)
+    prototype(0, ("value", 3), *hook)
+    hooks = ("log_read_mmio", "log_post_read_mmio", "log_write_mmio", "log_post_write_mmio")
+    for spelling, kind in [("readl_relaxed", 5), ("writeb", 6), *zip(hooks, (7, 8, 8, 8))]:
+        records.extend(struct.pack("<3I", name(spelling), 12 << 24, kind))
+    if duplicate:
+        records.extend(struct.pack("<3I", name("readl_relaxed"), 12 << 24, 5))
+    table = (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(records), len(records),
+                         len(strings)) + records + strings)
+    jumps, btf = 0x700, 0x800
+    symbols = [(jumps, "D__start___jump_table"), (jumps + 32, "D__stop___jump_table"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    code = {}
+
+    def body(at, label, words):
+        symbols.append((at, label))
+        if at == 0x200 and replacement is not None:
+            words.append(replacement)  # stored after the return, installed at the load
+        code[at] = words
+        end = at + 4 * len(words)
+        symbols.append((end, f"tend_{at:x}"))
+        code[end] = [BTI, RET]
+
+    for i, spelling in enumerate(hooks):
+        body(0x500 + i * 0x10, ("W" if weak and not i else "T") + spelling, [BTI, RET])
+
+    def call(site, target):
+        return branch(site, target) | 0x80000000
+
+    # Both hooks take the saved return address from [sp, #24]. Leaving
+    # the caller argument untouched would forward a live-in x2 or x3.
+    caller_x2, caller_x3 = 0xF9400FE2, 0xF9400FE3
+    # Preserve the pointer in x19. Only the post hook takes a 64-bit value.
+    body(0x200, "treadl_relaxed", [
+        BTI, PUSH_LR, 0xA9BF53F3, 0xAA0003F3, 0x52800400, 0xAA1303E1,
+        caller_x2, call(0x21C, 0x500), 0xB9400274, 0xAA1403E0, 0x52800401, 0xAA1303E2,
+        caller_x3, call(0x234, 0x510), 0x2A1403E0, 0xA8C153F3, POP_LR, RET])
+    # strb w20,[x19] uses the original byte, not the widened logger operand.
+    body(0x300, "twriteb", [
+        BTI, PUSH_LR, 0xA9BF53F3, 0xAA0103F3, 0x2A0003F4, 0x92401E80,
+        0x52800101, 0xAA1303E2, caller_x3, call(0x324, 0x520), 0x39000274,
+        0x92401E80, 0x52800101, 0xAA1303E2, caller_x3, call(0x33C, 0x530),
+        0xA8C153F3, POP_LR, RET])
+    body(0x380, "twriteb", [BTI, 0x39000020, RET])  # no hooks
+    body(0x400, "treadl_relaxed", [
+        BTI, PUSH_LR, 0xA9BF53F3, 0xAA0003F3, NOP, 0xB9400274, NOP,
+        0x2A1403E0, 0xA8C153F3, POP_LR, RET,
+        0x52800400, 0xAA1303E1, caller_x2, call(0x438, 0x500), branch(0x43C, 0x414),
+        0xAA1403E0, 0x52800401, 0xAA1303E2, caller_x3, call(0x450, 0x510), branch(0x454, 0x41C)])
+    data = make_image(0x1000, version="6.6.0", extra_symbols=symbols, modern_kallsyms=True)
+    if replacement is not None:
+        rec = 0x1000 + TABLE_OFFSET
+        struct.pack_into("<iiHBB", data, rec, 0x220 - rec, 0x248 - rec - 4, 17, 4, 4)
+    for at, words in code.items():
+        struct.pack_into(f"<{len(words)}I", data, at, *words)
+    for rec, site, target in ((jumps, 0x410, 0x42C), (jumps + 16, 0x418, 0x440)):
+        struct.pack_into("<iiq", data, rec, site - rec, target - rec - 4, btf - rec - 8)
+    data[btf:btf + len(table)] = table
+    return data
+
+
+def check_logged_access(neverd, folder):
+    path, output = folder / "kernel", folder / "access.c"
+    base = 0x570000
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}",
+            "--no-debug"]
+    for mode in ("decompile", "fast-decompile"):
+        def listing(at, image):
+            path.write_bytes(image)
+            subprocess.run([neverd, mode, *opts, f"--func={base + at:#x}", "-o", str(output)],
+                           check=True)
+            # A referenced static key can also expose the BTF strings in
+            # a data initializer. Only the selected signature is evidence.
+            text = output.read_text()
+            name = "readl_relaxed" if at in (0x200, 0x400) else "writeb"
+            signature = re.search(rf"(?m)^\w+ {name}(?:_\d+)?\([^)]*\)(?=\s*\{{)", text)
+            assert signature, text
+            return signature[0]
+
+        good = logged_access_image()
+        for at in (0x200, 0x400):
+            text = listing(at, good)
+            assert re.search(r"uint32_t readl_relaxed(?:_\d+)?\([^)]*bus_register", text), text
+        # LDR W20, [X19] may become LDAR W20, [X19]. Changing either
+        # register, the width or the direction invalidates the proof.
+        for word in (0x88DFFE74, 0x88DFFE75, 0x88DFFE54, 0xC8DFFE74, 0x889FFE74):
+            text = listing(0x200, logged_access_image(replacement=word))
+            assert ("bus_register" in text) == (word == 0x88DFFE74), (hex(word), text)
+        text = listing(0x300, good)
+        assert re.search(r"void writeb\(uint8_t [^)]*payload_byte[^)]*bus_register", text), text
+        assert "payload_byte" not in listing(0x380, good)
+        if mode == "fast-decompile":
+            # A local listing cannot inspect the logger. If it passes a
+            # still-live caller argument, keep that observed input.
+            for entry, pos, reg in ((0x200, 0x218, "x2"), (0x300, 0x320, "x3")):
+                image = bytearray(good)
+                struct.pack_into("<I", image, pos, NOP)
+                text = listing(entry, image)
+                assert "bus_register" not in text and reg in text, text
+        for option in ("weak", "duplicate", "bad_width"):
+            assert "bus_register" not in listing(0x200, logged_access_image(**{option: True}))
+        for entry, pos, word in (
+                (0x200, 0x210, 0x52800200),  # width disagrees with access
+                (0x200, 0x214, 0x2A0803E0),  # clobber w0
+                (0x200, 0x214, 0xAA0803F3),  # clobber saved pointer
+                (0x200, 0x220, 0xF9400274),  # ldr x20, [x19]
+                (0x200, 0x234, NOP), (0x200, 0x244, NOP),
+                (0x300, 0x310, 0x52800034),  # constant store
+                (0x300, 0x328, 0x39400274),  # load instead of store
+                (0x400, 0x710, 0)):           # missing selector
+            image = bytearray(good)
+            struct.pack_into("<I", image, pos, word)
+            assert "bus_register" not in listing(entry, image), (mode, hex(pos))
+
+
+def check_preserved_destination(neverd, folder):
+    path, output = folder / "kernel", folder / "destination.c"
+    base = 0x560000
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}",
+            "--no-debug"]
+    # mov x8,x0; ldrb w9,[x1],#1; strb w9,[x8],#1; cbnz w9,loop
+    copy = [BTI, 0xAA0003E8, 0x38401429, 0x38001509, 0x35FFFFC9]
+    # cbz x2,done; mov x8,x0; strh w1,[x8],#2; subs x2,x2,#1; b.ne loop
+    fill = [BTI, 0xB40000A2, 0xAA0003E8, 0x78002501, 0xF1000442, 0x54FFFFC1, RET]
+    code, symbols = [], []
+    for name, words in (("Tstrcpy", copy + [RET]),
+                        ("Tmemset16", fill),
+                        ("Tstrcat", copy + [0x2A1F03E0, RET]),  # mov w0,wzr
+                        ("tmemset32", fill[:3] + [0xB8004501] + fill[4:]),
+                        ("Tmemset64", fill),  # wrong store width
+                        ("Tafter", [BTI, RET])):
+        symbols.append((0x200 + len(code) * 4, name))
+        code.extend(words)
+    data = make_image(0x1000, extra_symbols=symbols, modern_kallsyms=True)
+    struct.pack_into(f"<{len(code)}I", data, 0x200, *code)
+    path.write_bytes(data)
+    for mode in ("decompile", "fast-decompile"):
+        for at, name in symbols[:-1]:
+            subprocess.run([neverd, mode, *opts, f"--func={base + at:#x}", "-o", str(output)],
+                           check=True)
+            text = output.read_text()
+            if name in ("Tstrcpy", "Tmemset16"):
+                if mode == "decompile":
+                    assert "return dest;" in text, text
+                    if name == "Tmemset16":
+                        assert "uint16_t value" in text and "count" in text, text
+                else:
+                    assert "*x0 /* dest */" in text and "return x0;" in text, text
+                    if name == "Tmemset16":
+                        assert "uint16_t x1 /* value */" in text and "x2 /* count */" in text, text
+            else:
+                assert "dest" not in text, text
+
+
+def check_guarded_trap(sizes):
+    # Neither endpoint has BTF. The early guard must target the final
+    # trap itself, with a closed return path through all intervening words.
+    def extent(*, first=BTI, following=PACIASP, last=0xD42AA240,
+               guard=cbz_w1(0x204, 0x214), mid=NOP, before=RET,
+               patch=None, replacement=NOP, alias=None, conflict=None):
+        labels = [(0x200, "tcheck_bounds"), (0x218, "Tafter_trap"), (0x224, "Tafter")]
+        if alias:
+            labels.append((alias, "Tduplicate"))
+        data = make_image(0x1000, extra_symbols=labels, modern_kallsyms=True)
+        struct.pack_into("<9I", data, 0x200, first, guard, mid, add_w0(1), before,
+                         last, following, add_w0(2), RET)
+        if patch is not None:
+            slot, dest = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", data, slot, patch - slot, dest - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", data, dest, replacement)
+            if conflict is not None:
+                slot += 12
+                struct.pack_into("<iiHBB", data, slot, conflict - slot, dest - slot - 4, 38, 4, 4)
+        return sizes(data).get(0x200, 0)
+
+    for word in (cbz_w1(0x204, 0x214), 0x54000081, 0x37000082, 0xB5000081):
+        assert extent(guard=word) == 24, hex(word)
+    assert extent(first=PACIASP, following=BTI, last=0xD4200020) == 24
+    # BUG, debug, KCFI and HLT do not qualify as terminal guards.
+    for word in (0xD4210000, 0xD43E0000, 0xD4304520, 0xD4400000):
+        assert extent(last=word) == 0, hex(word)
+    for word in (NOP, cbz_w1(0x204, 0x218), cbz_w1(0x204, 0x210),
+                 0x5400008E, 0x5400008F, 0x3400009F, 0xB700009F):
+        assert extent(guard=word) == 0, hex(word)
+    assert extent(guard=NOP, before=cbz_w1(0x210, 0x214)) == 0
+    for word in (RET, 0, branch(0x208, 0x218), branch(0x208, 0x210), 0xD61F0100):
+        assert extent(mid=word) == 0, hex(word)
+    assert extent(first=NOP) == extent(following=NOP) == 0
+    for at in (0x200, 0x210, 0x214, 0x218):
+        assert extent(alias=at) == 0, hex(at)
+    # The unmodelled CBZ -> NOP site invalidates this proof even without
+    # type information. A patch can also remove either entry pad.
+    for at in (0x200, 0x204, 0x218):
+        assert extent(patch=at) == 0, hex(at)
+    assert extent(patch=0x218, replacement=RET) == 0
+    assert extent(mid=0xD538D088, patch=0x208, replacement=0xD53CD048) == 24
+
+    # A modelled selector has an independent owner. Conflicting sites
+    # or shared instruction storage leave no such proof.
+    assert extent(patch=0x210) == 24
+    assert extent(patch=0x210, conflict=0x210) == 0
+    assert extent(patch=0x214, conflict=0x214) == 0
+    assert extent(patch=0x200, replacement=RET, conflict=0x1004) == 0
+
+
+def check_split_extents(sizes):
+    def split(start=0x400, *, full=False, name="tpublic_one.cold", extra=()):
+        image = kcfi_definitions(extra=[(start, name), (start + 8, "tend_cold"), *extra])
+        if full:
+            hot = (BTI, cbz_w1(0x214, 0x21C), branch(0x218, start), RET)
+        else:
+            hot = (BTI, branch(0x214, start), RET, 0x4A12BC0D)
+        struct.pack_into("<4I", image, 0x210, *hot)
+        struct.pack_into("<2I", image, start, add_w0(3),
+                         branch(start + 4, 0x21C if full else 0x218))
+        return image
+
+    # Either file order, with or without a word before the next FUNC.
+    # The only path to the return at 0x218 goes through the cold part.
+    for start in (0x180, 0x400):
+        assert sizes(split(start))[0x210] == 12
+        assert sizes(split(start, full=True))[0x210] == 16
+    for image in (split(name="tdifferent.cold"), split(name="Tpublic_one.cold"),
+                  split(extra=[(0x400, "talias")]), split(extra=[(0x210, "talias")]),
+                  split(extra=[(0x350, "tpublic_one.cold")])):
+        assert sizes(image)[0x210] == 0
+
+    for at, word in ((0x214, branch(0x214, 0x404)), (0x400, PACIASP),
+                     (0x400, branch(0x400, 0x218)), (0x404, NOP),
+                     (0x404, branch(0x404, 0x21C)), (0x404, branch(0x404, 0x220)),
+                     (0x404, branch(0x404, 0x218) | 0x80000000)):
+        image = split()
+        struct.pack_into("<I", image, at, word)
+        assert sizes(image)[0x210] == 0, (at, word)
+    image = split()
+    struct.pack_into("<II", image, 0x400, cbz_w1(0x400, 0x218), 0xD4200020)
+    assert sizes(image)[0x210] == 0
+    for site, storage in ((0x400, 0x1000 + REPLACEMENT_OFFSET), (0x1004, 0x404)):
+        image = split()
+        record = 0x1000 + TABLE_OFFSET
+        struct.pack_into("<iiHBB", image, record, site - record, storage - record - 4,
+                         37, 4, 4)
+        assert sizes(image)[0x210] == 0
+
+
+def check_table_extents(sizes):
+    # cmp w8,#1 / b.hi default, followed by a compact two-case table.
+    # Signed word offsets use the second block as their origin.
+    def dispatch(width=1, *, change=None, end=0x820, offsets=None, patch=0,
+                 second=False, third=None, back=False, alt=None, suffix=None, hole=0):
+        after = 0x288 if second else 0x244
+        if suffix is not None:
+            after += 4 + hole
+        labels = [(0x200, "tdispatch"), (after, "tafter_dispatch"),
+                  (0x800, "D__start_rodata"), (end, "D__end_rodata")]
+        if patch:
+            labels += [(0x700, "D__start___jump_table"), (0x710, "D__stop___jump_table")]
+        image = make_image(0x1000, extra_symbols=labels, modern_kallsyms=True)
+        load = {1: 0x3868692B, 2: 0x7868792B, 4: 0xB8A8792B}[width]
+        words = [BTI, NOP, 0x51000408, 0x7100051F, 0x54000168,
+                 0x90000009, 0x91200129, 0x100000CA if width == 4 else 0x1000008A,
+                 load, 0x8B0B014A if width == 4 else 0x8B0B094A, 0xD61F0140,
+                 0x52800060, RET, 0x528000C0, RET, 0x52800120, RET, BTI, RET]
+        if change:
+            for site, word in change:
+                words[(site - 0x200) // 4] = word
+        struct.pack_into(f"<{len(words)}I", image, 0x200, *words)
+        values = offsets or ((-8, 0) if width == 4 else (0, 2))
+        struct.pack_into({1: "<2B", 2: "<2H", 4: "<2i"}[width], image, 0x800, *values)
+        if patch:
+            struct.pack_into("<iiq", image, 0x700, 0x204 - 0x700, patch - 0x704, 0x800 - 0x708)
+        if second:
+            # The default arm falls through to a second dispatch.
+            struct.pack_into("<I", image, 0x240, NOP)
+            image[0x244:0x290] = image[0x200:0x24C]
+            struct.pack_into("<I", image, 0x25C, 0x91204129)  # second table at 0x810
+            struct.pack_into("<2B", image, 0x810, 0, 2)
+            struct.pack_into("<3I", image, 0x284, RET, BTI, RET)
+            if third:
+                struct.pack_into("<I", image, 0x20C, 0x7100091F)
+                image[0x802] = (third - 0x22C) // 4
+            if back:
+                struct.pack_into("<I", image, 0x248, cbz_w1(0x248, 0x21C))
+        if suffix is not None:
+            slot, dest = 0x1000 + TABLE_OFFSET, after - 4 - hole
+            struct.pack_into("<iiHBB", image, slot, suffix - slot, dest - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", image, dest, add_w0(2))
+            struct.pack_into("<2I", image, after, BTI, RET)
+        if alt:
+            site, new = alt
+            slot, dest = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, slot, site - slot, dest - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", image, dest, new)
+        return sizes(image)[0x200]
+
+    for width in (1, 2, 4):
+        assert dispatch(width) == 0x44, width
+        assert dispatch(width, patch=0x21C) == 0, width
+        assert dispatch(width, end=0x800 + width) == 0, width
+        assert dispatch(width, offsets=(0, 0)) == 0, width
+        # The replacement is stored immediately after the last return.
+        assert dispatch(width, suffix=0x204) == 0x44, width
+    assert dispatch(suffix=0x204, second=True) == 0x88
+    assert dispatch(suffix=0x204, hole=4) == 0
+    assert dispatch(suffix=0x208) == 0  # overwrites the reaching index
+    assert dispatch(suffix=0x800) == 0  # overwrites the table
+    assert dispatch(suffix=0x204, offsets=(0, 6)) == 0  # case enters storage
+    assert dispatch(suffix=0x204, change=[(0x240, NOP)]) == 0
+    for op in (branch(0x22C, 0x244), branch(0x22C, 0x244) | 0x80000000):
+        assert dispatch(suffix=0x204, change=[(0x22C, op)]) == 0
+    # A data alternative can invalidate the bound, dispatch or table.
+    # Elsewhere in this body only a transfer can defeat the proof.
+    for at in (0x208, 0x20C, 0x214, 0x218, 0x21C, 0x220, 0x224, 0x800):
+        assert dispatch(alt=(at, NOP)) == 0, hex(at)
+    for at in (0x204, 0x22C):
+        assert dispatch(change=[(at, 0xD538D088)], alt=(at, 0xD53CD048)) == 0x44
+    early = [(0x204, cbz_w1(0x204, 0x23C))]
+    assert dispatch(change=early) == 0x44
+    assert dispatch(change=early, alt=(0x204, NOP)) == 0
+    assert dispatch(4, offsets=(-8, 1)) == 0  # misaligned
+    assert dispatch(4, offsets=(-8, -16)) == 0  # jumps into the dispatch
+    assert dispatch(1, offsets=(0, 6)) == 0  # next function
+    assert dispatch(1, offsets=(0, 3)) == 0  # leaves an unreachable word
+    # W8 must be defined immediately before a W comparison used with X8.
+    # A 64-bit comparison or zero-extending offset needs no such definition.
+    assert dispatch(change=[(0x208, NOP)]) == 0
+    assert dispatch(change=[(0x208, NOP), (0x20C, 0xF100051F)]) == 0x44
+    assert dispatch(change=[(0x208, NOP), (0x220, 0x3868492B)]) == 0x44
+    assert dispatch(change=[(0x20C, 0x7100091F), (0x210, 0x54000162)]) == 0x44
+    for target in range(0x20C, 0x22C, 4):
+        assert dispatch(change=[(0x204, cbz_w1(0x204, target))]) == 0, hex(target)
+    for site, word in ((0x208, 0xD1000408), (0x20C, 0x7100053F), (0x210, 0x54000160),
+                       (0x214, 0x90000008), (0x218, 0x91200109), (0x21C, 0x10000088),
+                       (0x220, 0x3867692B), (0x224, 0x8B0B014A), (0x228, 0xD61F0120)):
+        assert dispatch(change=[(site, word)]) == 0, hex(site)
+
+    assert dispatch(patch=0x23C) == 0x44
+    assert dispatch(second=True) == 0x88
+    assert dispatch(second=True, third=0x24C) == 0x88
+    assert dispatch(second=True, third=0x250) == 0
+    assert dispatch(second=True, back=True) == 0
+    # An unrelated move can separate the index definition from its
+    # comparison. A branch into that move must not bypass the definition.
+    for word, expected in ((0xAA0103E9, 0x44), (0xAA0103E8, 0),
+                           (0xF81F0FE9, 0x44), (0xA9402009, 0)):
+        assert dispatch(change=[(0x204, 0x51000408), (0x208, word)]) == expected
+    assert dispatch(change=[(0x22C, cbz_w1(0x22C, 0x208)), (0x204, 0x51000408),
+                            (0x208, 0xAA0103E9)]) == 0
+    assert dispatch(change=[(0x208, 0xB85F8008)]) == 0x44
+
+    # The optimizer can schedule an independent argument setup inside
+    # a dispatch and put the prologue in just one case.
+    def scheduled(*, change=(), label=False, call=False):
+        labels = [(0x200, "tdispatch"), (0x250, "tafter_dispatch"),
+                  (0x800, "D__start_rodata"), (0x820, "D__end_rodata")]
+        if label:
+            labels.append((0x234, "Tnamed_case"))
+        image = make_image(0x1000, extra_symbols=labels, modern_kallsyms=True)
+        words = [BTI, 0x51000408, cbz_w1(0x208, 0x248), 0x7100051F, 0x540001C8,
+                 0x90000009, 0x91200129, 0xAA0103E0, 0x100000AA, 0x3868692B,
+                 0x8B0B094A, 0x2A1F03E2, 0xD61F0140, PACIASP, AUTIASP, RET,
+                 0x528000C0, RET, 0x52800120, RET, BTI, RET]
+        if call:
+            words[-1:] = [branch(0x254, 0x234) | 0x80000000, RET]
+        for site, word in change:
+            words[(site - 0x200) // 4] = word
+        struct.pack_into(f"<{len(words)}I", image, 0x200, *words)
+        struct.pack_into("<2B", image, 0x800, 0, 3)
+        return sizes(image)
+
+    result = scheduled()
+    assert result[0x200] == 0x50 and 0x234 not in result, result
+    assert 0x234 in scheduled(label=True)
+    assert 0x234 in scheduled(call=True)
+    # A write to the index, table pointer or sum invalidates the proof.
+    # So does an edge around the compare or into an interleaved move.
+    for site, word in ((0x21C, 0xAA0103E8), (0x21C, 0xAA0103E9), (0x22C, 0x2A1F03EA),
+                       (0x208, cbz_w1(0x208, 0x214)), (0x240, branch(0x240, 0x21C))):
+        assert scheduled(change=[(site, word)])[0x200] == 0, hex(site)
+
+    # A short compare can go back to the defining write, but cannot
+    # bypass it by entering the compare, guard or address calculation.
+    for op in (0x74C20001, 0xF5010001):
+        for target in (0x204, 0x20C, 0x210, 0x214, 0x248):
+            edge = op | ((((target - 0x240) // 4) & 0x1FF) << 5)
+            expected = 0x50 if target in (0x204, 0x248) else 0
+            assert scheduled(change=[(0x240, edge)])[0x200] == expected, hex(edge)
+
+    # The W copy after b.hi both carries the checked input and clears
+    # its upper half. The store and SXTW preserve NZCV and live data.
+    def copied(*changes, before=0xF81F83A9, between=0x93407C25):
+        setup = [(0x204, 0x7100041F), (0x208, before), (0x20C, 0x540001E8),
+                 (0x210, 0x2A0003E8), (0x214, 0x90000009), (0x218, between),
+                 (0x21C, 0x91200129)]
+        return scheduled(change=setup + list(changes))[0x200]
+
+    assert copied() == 0x50
+    for store in (0xF90007EA, 0xB90007EA, 0xA9007BFD, 0xA9BF7BFD):
+        assert copied(before=store) == 0x50, hex(store)
+    for setup in (PACIASP, 0xD10083FF, 0x910003FD, NOP):
+        assert copied(between=setup) == 0x50, hex(setup)
+    for site, word in ((0x204, 0x7100043F), (0x208, 0x7100083F),
+                       (0x208, 0xF8008401), (0x208, 0xAA0103E0),
+                       (0x20C, 0x540001E0), (0x210, 0xAA0003E8),
+                       (0x210, 0x2A0103E8), (0x210, 0x2A1F03E8),
+                       (0x218, 0x93407C28), (0x218, 0xAA0103E9),
+                       (0x218, 0x91000529), (0x240, branch(0x240, 0x208)),
+                       (0x240, branch(0x240, 0x210)), (0x240, branch(0x240, 0x21C))):
+        assert copied((site, word)) == 0, (hex(site), hex(word))
+
+    # The copy may follow either instruction of the address pair.
+    for after in (False, True):
+        middle = [0x90000009, 0x2A0003E8, 0x91200129]
+        if after:
+            middle[1:] = reversed(middle[1:])
+        changes = [(0x210, NOP), *zip((0x214, 0x218, 0x21C), middle)]
+        assert copied(*changes) == 0x50
+        # ADRP clobbers the copied source, or the copy clobbers the base.
+        assert copied(*changes, (0x214, 0x90000000), (0x218 if after else 0x21C, 0x91200009)) == 0
+        assert copied(*changes, (0x21C if after else 0x218, 0x2A0003E9)) == 0
+    for word in (0xA9410660, 0xF940410A, 0xB8404041, 0x0A050083, 0x39000003,
+                 0x12800041, 0x5100DC62, 0x8B040062):
+        assert copied(between=word) == 0x50, hex(word)
+    for word in (0xA9412260, 0x29422261, 0xA9410668, 0x29420669,
+                 0xF9404108, 0x0A050088, 0x8B040069):
+        assert copied(between=word) == 0, hex(word)
+    assert copied(before=0x31000022) == 0  # adds w2, w1, #0
+    for word in (0x13801008, 0x13801028):  # ROR and EXTR define W8
+        assert scheduled(change=[(0x204, word)])[0x200] == 0x50
+
+    # A W compare can guard an X index after a zero-extending write.
+    # Either LDP destination works. A field can start above bit 31.
+    for word in (0x71000808, 0x13037C08, 0x531F7808, 0x29410408, 0x29412001,
+                 0x1A820028, 0x13003C08, 0xD3489C08, 0xD360FC08, 0x92407C08):
+        assert scheduled(change=[(0x204, word)])[0x200] == 0x50, hex(word)
+    for word in (0xD348A008, 0xD35FFC08, 0x92408008, 0xA940A001, 0x28C12001,
+                 0xF1000808, 0x9343FC08, 0x9A820028, 0x29412008):
+        assert scheduled(change=[(0x204, word)])[0x200] == 0, hex(word)
+    for word in (0x92401C02, 0x12000802, 0xD348A802, 0x53034402, 0xAA000022,
+                 0xB2640FE2, 0x32040FE2, 0xD378DC22, 0x53087C22, 0xF28000E2,
+                 0x72800102, 0xB3781C02, 0x9348FC02, 0xB9800822):
+        assert copied(before=word) == 0x50, hex(word)
+        assert copied(between=word) == 0x50, hex(word)
+        assert copied(before=word & ~31) == 0, hex(word)
+        assert copied(between=word & ~31 | 9) == 0, hex(word)
+        assert scheduled(change=[(0x22C, word & ~31 | 10)])[0x200] == 0, hex(word)
+    # Reject flag changes and reserved encodings for shifts and masks.
+    for word in (0xF2401C22, 0x72003C22, 0x53434402, 0x53234402, 0x53038402,
+                 0xD308A802, 0x72C00102, 0x12400802, 0x9240FC02):
+        assert copied(before=word) == 0, hex(word)
+
+    # Compare immediately after an add, subtract or unsigned offset load.
+    # A store, widening load or write to a different register cannot bound X8.
+    for word in (0x110003E8, 0x31400508, 0x517FFFE8, 0x71000108,
+                 0xB97FFFE8, 0x39400108, 0x79403C28):
+        assert scheduled(change=[(0x208, word)])[0x200] == 0x50, hex(word)
+    for word in (0x91000408, 0xF1000108, 0xB9800028, 0xF9400028,
+                 0xB9000028, 0x39000028, 0x79000028, 0x11000409):
+        assert scheduled(change=[(0x204, NOP), (0x208, word)])[0x200] == 0, hex(word)
+
+    # A dense bit field bounds the table even without a default edge.
+    # Place it before, between and after the table address instructions.
+    def masked(word=0x12000408, *, order=1, width=1, trim=False, end=0x810,
+               change=(), offsets=None, patch=None):
+        prefix = [] if trim else [BTI, NOP]
+        setup = [0x90000009, 0x91200129]
+        setup.insert(order, word)
+        load = {1: 0x3868692B, 2: 0x7868792B, 4: 0xB8A8792B}[width]
+        words = prefix + setup + [
+            0x100000CA if width == 4 else 0x1000008A, load,
+            0x8B0B014A if width == 4 else 0x8B0B094A, 0xD61F0140,
+            0x52800060, RET, 0x528000C0, RET, 0x52800120, RET]
+        labels = [(0x200, "tdense_cases"), (0x200 + len(words) * 4, "tafter_cases"),
+                  (0x800, "D__start_rodata"), (end, "D__end_rodata")]
+        if trim:
+            # A markerless entry still needs an independent BTF definition.
+            table = scalar_btf([(0, 13 << 24, 0), ("dense_cases", 12 << 24, 1)])
+            labels[-1] = (0xA00 + len(table), "D__end_rodata")
+            labels += [(0xA00, "R__start_BTF"), (0xA00 + len(table), "R__stop_BTF")]
+        image = make_image(0x1000, extra_symbols=labels, modern_kallsyms=True)
+        if trim:
+            image[0xA00:0xA00 + len(table)] = table
+        for site, instruction in change:
+            words[(site - 0x200) // 4] = instruction
+        struct.pack_into(f"<{len(words) + 2}I", image, 0x200, *words, BTI, RET)
+        values = offsets or ((-8, 0, 8, 0) if width == 4 else (0, 2, 4, 2))
+        struct.pack_into({1: "<4B", 2: "<4H", 4: "<4i"}[width], image, 0x800, *values)
+        if patch:
+            slot, alt = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, slot, patch - slot, alt - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", image, alt, NOP)
+        return sizes(image)[0x200]
+
+    for word in (0x12000408, 0x92400408, 0x92400508, 0x53114808, 0x531E7C08,
+                 0xD3482408, 0xD37EFC08):
+        for order in (0, 1, 2):
+            for width in (1, 2, 4):
+                assert masked(word, width=width, order=order) == 0x3C, hex(word)
+        assert masked(word, trim=True) == 0x34
+    for word in (0x12000008, 0x12000409, 0x120007E8, 0x121F0408, 0x92000408,
+                 0x72000408, 0x93482408, 0x53482408, 0x53202408, 0x53102408,
+                 0xD37F0008, 0xD340FC08, 0x92403008, 0x92400528):
+        assert masked(word) == 0, hex(word)
+    for width in (1, 2, 4):
+        assert masked(width=width, end=0x800 + 4 * width - 1) == 0
+    for target in (0x20C, 0x210, 0x214, 0x218, 0x21C, 0x220):
+        assert masked(change=[(0x204, cbz_w1(0x204, target))]) == 0
+    for at in (0x208, 0x20C, 0x210, 0x214, 0x218, 0x21C, 0x220, 0x800):
+        assert masked(patch=at) == 0
+    assert masked(change=[(0x204, cbz_w1(0x204, 0x208))]) == 0x3C
+    assert masked(width=4, offsets=(-8, 0, 8, -32)) == 0
+    assert masked(offsets=(0, 2, 4, 6)) == 0
+    assert masked(offsets=(0, 2, 2, 0)) == 0
+    assert masked(change=[(0x210, 0x91200109)]) == 0
+
+    # Repeat a low-word field at full width with exactly the same input,
+    # shift and mask. The input, index and flags all have to survive.
+    def extracted(narrow, wide, *changes):
+        setup = [(0x204, narrow), (0x208, NOP), (0x218, wide), (0x21C, 0x91200129)]
+        return scheduled(change=setup + list(changes))[0x200]
+
+    for narrow, wide in ((0x12001C08, 0x92401C08), (0x53105C08, 0xD3505C08)):
+        assert extracted(narrow, wide) == 0x50
+        for site, word in ((0x204, narrow ^ 32), (0x204, narrow ^ 1024),
+                           (0x204, narrow ^ 0x10000), (0x208, 0x52800000),
+                           (0x208, 0xA9410061), (0x208, cbz_w1(0x208, 0x218)),
+                           (0x218, 0x92407C08), (0x218, 0xD35E9408),
+                           (0x240, branch(0x240, 0x20C))):
+            assert extracted(narrow, wide, (site, word)) == 0, (hex(site), hex(word))
+        assert extracted(narrow | (8 << 5), wide | (8 << 5)) == 0
+        assert extracted(narrow | (9 << 5), wide | (9 << 5)) == 0
+
+
+def check_boot_extents(sizes):
+    # The kallsyms ranges include the literal pool and an EFI body.
+    # Keep the early return in the continuation's conditional path.
+    link = 0xFFFF800012000000
+
+    def handoff(*, layout="relative", change=None, literal=link + 0x220,
+                extra=(), site=None, start="Tstart_kernel"):
+        labels = [(0x200, "t__primary_switch"), (0x220, "t__primary_switched"),
+                  (0x280, start), (0x290, "tafter_start"), *extra]
+        image = make_image(0x1000, layout=layout, extra_symbols=labels)
+        struct.pack_into("<5I", image, 0x200, BTI, NOP, 0x58000088, 0x90000000, 0xD61F0100)
+        struct.pack_into("<Q", image, 0x218, literal)
+        struct.pack_into("<8I", image, 0x220, BTI, 0xB4000040, RET, 0xD280001D,
+                         0xD280001E, branch(0x234, 0x280), BTI, RET)
+        struct.pack_into("<2I", image, 0x280, BTI, branch(0x284, 0x284))
+        if change:
+            struct.pack_into("<I", image, *change)
+        if site is not None:
+            record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, site - record, code - (record + 4),
+                             37, 4, 4)
+            struct.pack_into("<I", image, code, NOP)
+        rows = sizes(image)
+        return rows.get(0x200), rows.get(0x220)
+
+    for layout in ("relative", "wide-relative", "absolute"):
+        assert handoff(layout=layout) == (20, 24)
+    # PC-relative offsets alone do not establish a linked base for the literal.
+    assert handoff(layout="pc-relative") == (32, 96)
+    for options in (dict(literal=0x220), dict(literal=link + 0x224),
+                    dict(change=(0x204, RET)), dict(change=(0x204, 0xB4000060)),
+                    dict(change=(0x204, branch(0x204, 0x218) | 1 << 31)),
+                    dict(change=(0x208, 0x58000048)), dict(change=(0x208, 0x580000A8)),
+                    dict(change=(0x208, 0x18000088)), dict(change=(0x208, 0x58000089)),
+                    dict(change=(0x20C, 0xB0000000)), dict(change=(0x20C, 0x90000008)),
+                    dict(change=(0x210, 0xD63F0100)), dict(change=(0x210, 0xD61F0120)),
+                    dict(extra=[(0x200, "tother")]), dict(extra=[(0x220, "tother")]),
+                    dict(site=0x208), dict(site=0x218)):
+        assert handoff(**options) == (32, 96), options
+    for options in (dict(change=(0x224, NOP)), dict(change=(0x224, 0xB4000080)),
+                    dict(change=(0x224, 0xB4000060)), dict(change=(0x224, 0xB40000A0)),
+                    dict(change=(0x22C, NOP)), dict(change=(0x230, 0xD280003E)),
+                    dict(change=(0x234, branch(0x234, 0x284))),
+                    dict(change=(0x234, branch(0x234, 0x280) | 1 << 31)),
+                    dict(extra=[(0x280, "talias")]), dict(start="Wstart_kernel"),
+                    dict(start="Tother"), dict(site=0x22C), dict(site=0x234)):
+        assert handoff(**options)[1] != 24, options
+
+
+def check_selected_trap(sizes):
+    # A static key inside the return path can bypass the adjustment.
+    # A separate alternative can store its bytes after the final BRK.
+    def extent(*, selector=0x208, target=0x210, stored=NOP, guard=None,
+               stop=RET, last=0xD42AA240, following=PACIASP, first=BTI,
+               suffix=False, hole=0, patch=0x20C, replacement=None,
+               mid=add_w0(1), duplicate=False, extra=()):
+        table = 0x680
+        entry = 0x218 + (4 if suffix else 0) + hole
+        labels = [(0x200, "tcheck_bounds"), (entry, "Tafter_trap"),
+                  (entry + 12, "Tafter"), *extra]
+        if selector is not None:
+            stop_table = table + (32 if duplicate else 16)
+            labels += [(table, "D__start___jump_table"), (stop_table, "D__stop___jump_table")]
+        data = make_image(0x1000, extra_symbols=labels, modern_kallsyms=True)
+        if guard is None:
+            guard = cbz_w1(0x204, 0x214)
+        struct.pack_into("<6I", data, 0x200, first, guard, stored, mid, stop, last)
+        struct.pack_into("<3I", data, entry, following, add_w0(2), RET)
+        if selector is not None:
+            struct.pack_into("<iiq", data, table, selector - table,
+                             target - table - 4, 0x800 - table - 8)
+            if duplicate:
+                second = table + 16
+                struct.pack_into("<iiq", data, second, selector - second,
+                                 0x220 - second - 4, 0x804 - second - 8)
+        if suffix:
+            slot = 0x1000 + TABLE_OFFSET
+            struct.pack_into("<iiHBB", data, slot, patch - slot, 0x218 - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", data, 0x218, add_w0(2) if replacement is None else replacement)
+        return sizes(data).get(0x200, 0)
+
+    for suffix in (False, True):
+        assert extent(suffix=suffix) == 24
+        assert extent(stored=branch(0x208, 0x210), suffix=suffix) == 24
+        for options in (dict(guard=NOP), dict(target=0x218), dict(first=NOP),
+                        dict(duplicate=True), dict(following=NOP), dict(stop=0), dict(last=0xD4210000),
+                        dict(extra=[(0x200, "Talias")]), dict(guard=0x5400008F)):
+            assert extent(suffix=suffix, **options) == 0, options
+    assert extent(suffix=True, selector=None) == 24
+    assert extent(suffix=True, hole=4) == 0
+    assert extent(suffix=True, patch=0x204, replacement=NOP) == 0
+    assert extent(suffix=True, patch=0x21C, replacement=NOP) == 0
+    assert extent(suffix=True, patch=0x200, replacement=NOP) == 0
+    assert extent(suffix=True, patch=0x1004, mid=branch(0x20C, 0x218) | 0x80000000) == 0
+
+
+def check_authenticated_tail(sizes):
+    # A matching PAC/AUT pair can end in a direct tail call instead
+    # of RET. The word between that branch and the next pad is untyped.
+    def tail(*, start=PACIASP, auth=0xD50323BF, target=0x230, gap=0x52345678,
+             after=BTI, callee=BTI, extra=(), change=None, patch=None):
+        image = kcfi_definitions(public_type=0, extra=extra)
+        struct.pack_into("<5I", image, 0x200, start, auth, branch(0x208, target), gap, after)
+        struct.pack_into("<I", image, 0x230, callee)
+        if change:
+            struct.pack_into("<I", image, *change)
+        if patch is not None:
+            record, dest = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, patch - record, dest - record - 4, 37, 4, 4)
+            struct.pack_into("<I", image, dest, NOP)
+        return sizes(image).get(0x200, 0)
+
+    assert tail() == 12
+    assert tail(start=0xD503237F, auth=0xD50323FF, callee=PACIASP) == 12
+    for options in (dict(start=BTI), dict(auth=NOP), dict(auth=0xD50323FF),
+                    dict(callee=NOP), dict(after=NOP), dict(target=0x210),
+                    dict(target=0x20C), dict(target=0x234), dict(target=0x600),
+                    dict(change=(0x600, branch(0x600, 0x208))),
+                    dict(change=(0x600, cbz_w1(0x600, 0x20C))),
+                    dict(change=(0x600, branch(0x600, 0x208) | 0x80000000)),
+                    dict(gap=branch(0x20C, 0x230)), dict(gap=0),
+                    dict(extra=[(0x200, "talias")]), dict(extra=[(0x210, "Talias")])):
+        assert tail(**options) != 12, options
+    for at in (0x200, 0x204, 0x208, 0x20C, 0x210, 0x230):
+        assert tail(patch=at) != 12, hex(at)
+
+
+def check_embedded_extents(neverd, folder):
+    path, output = folder / "kernel", folder / "bounds.c"
+    base = 0x640000
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    jumps, bugs, btf = 0x700, 0x720, 0x800
+    strings = b"\0declared\0"
+    records = struct.pack("<6I", 0, 13 << 24, 0, 1, 12 << 24, 1)
+    types = (struct.pack("<HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(records), len(records),
+                         len(strings)) + records + strings)
+    symbols = [(0x200, "Tschedule"), (0x210, "tcallee"), (0x21C, "tgap"),
+               (0x22C, "toutside"), (0x23C, "tcaller"), (0x260, "ttwo_exits"),
+               (0x278, "tbackedge"), (0x288, "tdead_after_call"),
+               (0x29C, "tclosed"), (0x2AC, "tguard"), (0x2B8, "tunguarded"),
+               (0x2C0, "T__stack_chk_fail"), (0x2D0, "tafter"),
+               (0x300, "Tselector"), (0x31C, "tdeclared"), (0x324, "tneighbor"),
+               (0x330, "tchecked"), (0x33C, "Tfortify_panic"), (0x344, "tend"),
+               (0x350, "tcount_loop"), (0x360, "tloop_done"), (0x370, "ttest_late"),
+               (0x388, "twith_replacements"), (0x3A4, "tafter_replacements"),
+               (jumps, "D__start___jump_table"), (jumps + 16, "D__stop___jump_table"),
+               (bugs, "D__start___bug_table"), (bugs + 8, "D__stop___bug_table"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(types), "R__stop_BTF"), (btf + len(types), "D__end_rodata")]
+    data = make_image(0x1000, version="6.12.0", extra_symbols=symbols,
+                      modern_kallsyms=True)
+    type_id = 0x1234ABCD
+    struct.pack_into("<4I", data, 0x200, BTI, 0x52800020, RET, type_id)
+    struct.pack_into("<3I", data, 0x210, BTI, add_w0(1), RET)
+    # An early exit leaves unowned bytes. A branch outside the span
+    # could also lead to a separately placed continuation.
+    struct.pack_into("<4I", data, 0x21C, BTI, RET, NOP, RET)
+    struct.pack_into("<4I", data, 0x22C, BTI, cbz_w1(0x230, 0x248), NOP, RET)
+    # ldur w16, [x9, #-4]; movk w17, #lo; movk w17, #hi, lsl #16
+    # cmp w16, w17; b.eq .+8; brk #0x8229; blr x9
+    struct.pack_into("<9I", data, 0x23C, BTI, 0xB85FC130,
+                     0x72800011 | (type_id & 0xFFFF) << 5,
+                     0x72A00011 | (type_id >> 16) << 5, 0x6B11021F,
+                     0x54000040, 0xD4304520, 0xD63F0120, RET)
+    struct.pack_into("<6I", data, 0x260, BTI, cbz_w1(0x264, 0x270),
+                     add_w0(1), RET, add_w0(2), RET)
+    struct.pack_into("<4I", data, 0x278, BTI, cbz_w1(0x27C, 0x284), RET,
+                     branch(0x284, 0x27C))
+    struct.pack_into("<5I", data, 0x288, BTI, NOP, branch(0x290, 0x2C0) | 0x80000000,
+                     NOP, RET)
+    struct.pack_into("<4I", data, 0x29C, BTI, add_w0(5), RET, 0x02000000)
+    struct.pack_into("<5I", data, 0x2AC, BTI, branch(0x2B0, 0x2C0) | 0x80000000,
+                     type_id, add_w0(2), RET)
+    struct.pack_into("<2I", data, 0x2C0, BTI, 0xD4210000)
+    # A one-word alternative can turn the B into a NOP. Both paths
+    # close before an unobserved word preceding a typed entry.
+    data[btf:btf + len(types)] = types
+    struct.pack_into("<10I", data, 0x300, BTI, branch(0x304, 0x310), add_w0(1),
+                     RET, add_w0(2), RET, 0x4A12BC0D, add_w0(3), RET, BTI)
+    record = 0x1000 + TABLE_OFFSET
+    struct.pack_into("<i", data, record, 0x304 - record)
+    # A returning call may target the next entry. A kernel panic cannot
+    # lend reachability to instructions after the call.
+    struct.pack_into("<9I", data, 0x324, BTI, branch(0x328, 0x330) | 0x80000000,
+                     RET, BTI, branch(0x334, 0x33C) | 0x80000000, RET, BTI,
+                     0xD4210000, BTI)
+    # A two-word loop may be replaced by straight-line instructions.
+    # The original branch and the replacement continuation must both fit.
+    struct.pack_into("<7I", data, 0x348, RET, type_id, add_w0(1),
+                     cbz_w1(0x354, 0x350), add_w0(2), RET, BTI)
+    repl = 0x1000 + REPLACEMENT_OFFSET + 80
+    struct.pack_into("<II", data, repl, add_w0(4), NOP)
+    struct.pack_into("<iiHBB", data, record + 12, 0x350 - (record + 12),
+                     repl - (record + 16), 9, 8, 8)
+    struct.pack_into("<4I", data, 0x364, 0xD4210000, add_w0(1), RET, BTI)
+    struct.pack_into("<iH", data, bugs, 0x364 - bugs, 1)
+    # A later conditional is the only edge into the early return path.
+    struct.pack_into("<6I", data, 0x374, branch(0x374, 0x380), add_w0(1),
+                     RET, cbz_w1(0x380, 0x378), RET, BTI)
+    # Two records describe adjacent replacement words between functions.
+    struct.pack_into("<7I", data, 0x38C, NOP, add_w0(1), add_w0(2), RET,
+                     add_w0(3), add_w0(4), BTI)
+    for field, site, storage in ((record + 24, 0x390, 0x39C), (record + 36, 0x394, 0x3A0)):
+        struct.pack_into("<iiHBB", data, field, site - field, storage - (field + 4), 8, 4, 4)
+
+    def sizes(image):
+        path.write_bytes(image)
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
+        return {int(r["addr"], 16) - base: r["size"] for r in rows}
+
+    check_boot_extents(sizes)
+    check_table_extents(sizes)
+    check_split_extents(sizes)
+    check_selected_trap(sizes)
+    check_authenticated_tail(sizes)
+    check_guarded_trap(sizes)
+    result = sizes(data)
+    assert result[0x200] == result[0x210] == 12, result
+    # BRAA x8,x9 and BRAAZ x8 differ from BLRAA x8,x9 and BLRABZ x8.
+    for word, size in ((0xD71F0909, 0), (0xD61F091F, 0), (0xD73F0909, 12),
+                       (0xD63F0D1F, 12), (0x1234, 0), (0x00010000, 0),
+                       (0x02000000, 0), (0x06000000, 0), (0x04BF5020, 12),
+                       (0x36000020, 12), (0x36000040, 0), (0x54FFFFE0, 12)):
+        transfer = bytearray(data)
+        struct.pack_into("<I", transfer, 0x214, word)
+        assert sizes(transfer)[0x210] == size, hex(word)
+    assert result[0x21C] == result[0x22C] == 0, result
+    assert result[0x23C] == 36 and result[0x360] == 16, result
+    assert result[0x370] == 24, result
+    assert result[0x388] == 20, result
+    for at, word in ((record + 44, 0), (0x398, NOP), (0x38C, cbz_w1(0x38C, 0x39C)),
+                     (0x38C, branch(0x38C, 0x3A0) | 0x80000000)):
+        unproved = bytearray(data)
+        struct.pack_into("<I", unproved, at, word)
+        assert sizes(unproved)[0x388] == 0, hex(at)
+    orphan = bytearray(data)
+    struct.pack_into("<II", orphan, 0x37C, branch(0x37C, 0x378), cbz_w1(0x380, 0x374))
+    assert sizes(orphan)[0x370] == 0
+    for target, expected in ((0x384, 24), (0x388, 0)):
+        keyed = bytearray(data)
+        struct.pack_into("<I", keyed, 0x378, NOP)
+        struct.pack_into("<iiq", keyed, jumps, 0x378 - jumps,
+                         target - (jumps + 4), btf - (jumps + 8))
+        assert sizes(keyed)[0x370] == expected
+    # A fatal or unrecorded BRK cannot establish reachability past it.
+    for at in (bugs, bugs + 4):
+        stopped = bytearray(data)
+        struct.pack_into("<I", stopped, at, 0)
+        assert sizes(stopped)[0x360] == 0
+    # The KCFI failure path supplies no fallthrough of its own.
+    for at in (0x240, 0x24C, 0x250, 0x254, 0x258):
+        broken = bytearray(data)
+        broken[at] ^= 0x20
+        assert sizes(broken)[0x23C] == 0, hex(at)
+    assert result[0x260] == 24 and result[0x278] == 16, result
+    # An interior BRK owns no fallthrough. The conditional before it
+    # reaches the remaining words by a different path.
+    trapped = bytearray(data)
+    struct.pack_into("<I", trapped, 0x26C, 0xD42AA240)
+    assert sizes(trapped)[0x260] == 24
+    for at, word in ((0x264, NOP), (0x274, 0xD42AA240), (0x26C, 0xD4400000),
+                     (0x26C, 0xD4210000), (0x26C, 0xD43E0000), (0x26C, 0xD4304520)):
+        incomplete = bytearray(trapped)
+        struct.pack_into("<I", incomplete, at, word)
+        assert sizes(incomplete)[0x260] == 0, hex(word)
+    assert result[0x288] == 0 and result[0x29C] == 12, result
+    assert result[0x2AC] == result[0x2B8] == 8, result
+    assert result[0x300] == 24 and result[0x31C] == 8, result
+    # A checked type word or a BTF definition independently establishes
+    # the next entry. Never take a resumable BRK, an incomplete inline
+    # check or an unrelated trap as proof of the previous function end.
+    for word, terminal in ((0xD42AA240, True), (0xD4200020, True), (0xD4210000, False),
+                           (0xD43E0000, False), (0xD4304520, False), (0xD4400000, False)):
+        ending = bytearray(data)
+        struct.pack_into("<I", ending, 0x208, word)
+        struct.pack_into("<I", ending, 0x314, word)
+        measured = sizes(ending)
+        assert measured[0x200] == (12 if terminal else 16), (hex(word), measured)
+        assert measured[0x300] == (24 if terminal else 28), (hex(word), measured)
+    assert result[0x324] == 12 and result[0x330] == 0, result
+    assert result[0x350] == 16, result
+    for edge in (0x354, repl + 4):
+        escaping = bytearray(data)
+        struct.pack_into("<I", escaping, edge, cbz_w1(edge, 0x360))
+        assert sizes(escaping)[0x350] == 0
+    called = bytearray(data)
+    struct.pack_into("<I", called, 0x308, branch(0x308, 0x318) | 0x80000000)
+    assert sizes(called)[0x300] == 28
+    for last in (NOP, RET, branch(0x318, 0x300), cbz_w1(0x318, 0x310),
+                 branch(0x318, 0x324) | 0x80000000):
+        unproved = bytearray(data)
+        struct.pack_into("<I", unproved, 0x318, last)
+        assert sizes(unproved)[0x300] == 28
+    # A type word can look like B or BL to an unmapped address. It can
+    # only be excluded if no execution edge of the owner reaches it.
+    for last in (branch(0x318, 0x4000000), branch(0x318, -0x100000) | 0x80000000):
+        unmapped = bytearray(data)
+        struct.pack_into("<I", unmapped, 0x318, last)
+        assert sizes(unmapped)[0x300] == 24
+        struct.pack_into("<I", unmapped, 0x310, cbz_w1(0x310, 0x318))
+        assert sizes(unmapped)[0x300] == 28
+    # The physical NOP has no outgoing branch. Its static key can put
+    # one there, so neither a possible gap nor a known ID may hide it.
+    for target, owner, size in ((0x318, 0x300, 28), (0x20C, 0x200, 16)):
+        patched = bytearray(data)
+        struct.pack_into("<I", patched, 0x308, NOP)
+        struct.pack_into("<iiq", patched, jumps, 0x308 - jumps,
+                         target - (jumps + 4), btf - (jumps + 8))
+        assert sizes(patched)[owner] == size
+    # Without BTI or an embedded type definition, the checked preamble
+    # independently corroborates this text label. The word must be
+    # unreachable by fallthrough from the previous function.
+    unmarked = bytearray(data)
+    struct.pack_into("<I", unmarked, 0x210, add_w0(2))
+    assert sizes(unmarked)[0x210] == 12
+    for preceding in (NOP, branch(0x208, 0x20C)):
+        fallthrough = bytearray(unmarked)
+        struct.pack_into("<I", fallthrough, 0x208, preceding)
+        assert sizes(fallthrough).get(0x210, 0) == 0
+    # A return immediately before a word does not rule out a forward
+    # edge into it, even when that word matches a checked identifier.
+    for target in (cbz_w1(0x204, 0x20C), branch(0x204, 0x20C), 0x94000002,
+                   0x54000041, 0x54000051, 0x37000041, 0xB6000042, 0xB5000044):
+        referenced = bytearray(unmarked)
+        struct.pack_into("<I", referenced, 0x204, target)
+        assert sizes(referenced)[0x200] == 16
+    # The high displacement bits of a TBZ are register and size fields
+    # for a short compare. Include both directions and both operand forms.
+    for word in (0x74C20001, 0x75010001, 0xF4020001, 0xF5010001,
+                 0x74428001, 0x7462C001, 0x74E20001, 0xF5C10001):
+        for words, size in ((2, 16), (1, 12), (-2, 12)):
+            referenced = bytearray(unmarked)
+            edge = word | ((words & 0x1FF) << 5)
+            struct.pack_into("<I", referenced, 0x204, edge)
+            assert sizes(referenced)[0x200] == size, hex(edge)
+        # A short compare can also escape from the middle of a body.
+        referenced = bytearray(data)
+        struct.pack_into("<I", referenced, 0x2A0, word | (3 << 5))
+        assert sizes(referenced)[0x29C] == 0, hex(word)
+    # Some other opcodes and distant branches have the same low bits.
+    # Check the actual destination, including negative displacements.
+    for target in (0xD2800042, 0x14004002, 0x94004002, 0x54080041, 0xB5080044,
+                   0x17FFC002, 0x34F80041, 0xB6FC0042, 0x54F80051, NOP):
+        referenced = bytearray(unmarked)
+        struct.pack_into("<I", referenced, 0x204, target)
+        assert sizes(referenced)[0x200] == 12, hex(target)
+    referenced = bytearray(data)
+    struct.pack_into("<I", referenced, 0x2A0, cbz_w1(0x2A0, 0x2A8))
+    assert sizes(referenced)[0x29C] == 0
+    for action in ("decompile", "fast-decompile"):
+        subprocess.run([neverd, action, *opts, "--func=schedule", "-o", str(output)],
+                       check=True)
+        text = output.read_text()
+        assert re.search(r"\bvoid schedule\((?:void)?\)", text), text
+        assert not re.search(r"\breturn\s+[^;]", text), text
+
+    # Changing the ID or a MOVK immediate leaves a valid check for
+    # another ID. Two landing pads still prove a gap in that case,
+    # but cannot prove a type or establish an unmarked entry.
+    for at in (0x20C, *range(0x240, 0x25C, 4)):
+        invalid = bytearray(data)
+        invalid[at] ^= 0x20
+        gap = at in (0x20C, 0x244, 0x248)
+        assert sizes(invalid)[0x200] == (12 if gap else 16), hex(at)
+        invalid = bytearray(unmarked)
+        invalid[at] ^= 0x20
+        measured = sizes(invalid)
+        assert measured[0x200] == 16 and measured.get(0x210, 0) == 0, hex(at)
+
+    # These BTF definitions have equal prototypes but no observer of
+    # the preceding word. Its encoding resembles a conditional branch.
+    # Two adjacent call landing pads can delimit a complete body even
+    # when the next text name has no matching FUNC record. Keep every
+    # possible transfer and any word targeted from another interval.
+    def single_gap(word=0x52345678, *, public_type=0, change=None, patch=None,
+                   **options):
+        image = kcfi_definitions(public_type=public_type, **options)
+        struct.pack_into("<I", image, 0x20C, word)
+        if change:
+            struct.pack_into("<I", image, *change)
+        if patch is not None:
+            record, replacement = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, patch - record,
+                             replacement - (record + 4), 37, 4, 4)
+            struct.pack_into("<I", image, replacement, NOP)
+        return sizes(image).get(0x200, 0)
+
+    assert single_gap() == 12
+    assert single_gap(private=True) == 12
+    for site in (0x200, 0x210):
+        assert single_gap(change=(site, 0xD503233F)) == 12
+    for site in (0x200, 0x204, 0x20C, 0x210):
+        assert single_gap(patch=site) != 12, hex(site)
+    for options in (dict(first="Wpublic_one"), dict(first="wpublic_one"),
+                    dict(extra=[(0x200, "talias")]), dict(extra=[(0x210, "Talias")]),
+                    dict(change=(0x200, NOP)), dict(change=(0x210, NOP)),
+                    dict(change=(0x208, NOP)), dict(change=(0x718, 0xD63F0140)),
+                    dict(change=(0x204, cbz_w1(0x204, 0x20C))),
+                    dict(change=(0x304, branch(0x304, 0x20C))),
+                    dict(change=(0x610, branch(0x610, 0x20C) | 0x80000000))):
+        assert single_gap(**options) != 12, options
+    for word in (0, RET, NOP, 0xD4200000, 0xD4000004, 0xD65F0BFF, 0x36A04917,
+                 branch(0x20C, 0x228), branch(0x20C, 0x230) | 0x80000000):
+        assert single_gap(word) != 12, hex(word)
+
+    # A reserved branch or exception word needs an independently
+    # accepted declaration at the second pad. Keep possible transfers,
+    # including short compare branches and authenticated register branches.
+    def typed_gap(word=0xD6FEFFFF, **options):
+        return single_gap(word, public_type=4, **options)
+
+    for word in (0xD4000004, 0xD6FEFFFF, 0xD7000120):
+        assert typed_gap(word) == 12
+    for word in (0xD4000001, 0xD4400000, 0xD503233F, 0xD53CD040,
+                 0xD61F0120, 0xD63F0120, 0xD65F0BFF, 0xD71F0800,
+                 0x74C20081, 0xF5018060, 0x54DAD741, 0x36A04917):
+        assert typed_gap(word) != 12, hex(word)
+    assert single_gap(0xD6FEFFFF) != 12
+    for options in (dict(first="Wpublic_one"), dict(private=True),
+                    dict(change=(0x200, NOP)),
+                    dict(change=(0x210, NOP)), dict(change=(0x208, NOP)),
+                    dict(change=(0x714, NOP)),
+                    dict(change=(0x304, branch(0x304, 0x20C))),
+                    dict(change=(0x610, branch(0x610, 0x20C) | 0x80000000)),
+                    dict(patch=0x200), dict(patch=0x204), dict(patch=0x210)):
+        assert typed_gap(**options) != 12, options
+
+    # Authenticated returns with a PC-relative modifier also occupy
+    # the immediate branch space.
+    for word in (0x5500001F, 0x551FFFFF, 0x5520001F, 0x553FFFFF):
+        assert typed_gap(word) != 12, hex(word)
+    # Check both length proofs and incoming edges for FEAT_CMPBR.
+    # It uses a signed nine-bit displacement in words, so the wider bucket
+    # index of an ordinary test-and-branch cannot filter it.
+    for word in (0x55034567, 0x56DAD741, 0x57FFFFFF, 0x76004567,
+                 0x77FFFFFE, 0xF6123456, 0xF7778899, 0x74C24081,
+                 0xF4028001, 0xF402C001, 0x75014001, 0xF501C060,
+                 0x74820001, 0x75A10001):
+        assert typed_gap(word) == 12, hex(word)
+        assert single_gap(word) != 12, hex(word)
+    for word in (0x74C20001, 0x75010001, 0xF4020001, 0xF5010001,
+                 0x74428001, 0x7462C001, 0x74E20001, 0xF5C10001):
+        assert typed_gap(word) != 12, hex(word)
+        for site in (0x100, 0x300):
+            edge = word | (((0x20C - site) // 4 & 0x1FF) << 5)
+            assert typed_gap(0x55034567, change=(site, edge)) != 12, hex(edge)
+            assert typed_gap(0x55034567, change=(site, edge + 32)) == 12, hex(edge)
+
+    # One missing call pad can be backed by a BL from an independently
+    # closed function. Both entries must be typed, unaliased globals.
+    def direct_gap(entry, *, site=0x204, target=None, link=True, word=0x57034567,
+                   change=None, patch=None, **options):
+        image = kcfi_definitions(**options)
+        struct.pack_into("<I", image, 0x23C, word)
+        struct.pack_into("<I", image, entry, 0x52800008)  # mov w8, #0
+        if site is not None:
+            code = branch(site, entry if target is None else target)
+            struct.pack_into("<I", image, site, code | (0x80000000 if link else 0))
+        if change:
+            struct.pack_into("<I", image, *change)
+        if patch is not None:
+            record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, patch - record,
+                             code - (record + 4), 37, 4, 4)
+            struct.pack_into("<I", image, code, NOP)
+        return sizes(image).get(0x230, 0)
+
+    for entry, other in ((0x230, 0x240), (0x240, 0x230)):
+        assert direct_gap(entry) == 12
+        assert direct_gap(entry, site=0x214) == 12
+        for options in (dict(site=None), dict(site=entry + 4), dict(site=0x610),
+                        dict(target=other), dict(link=False), dict(word=0x74C20001),
+                        dict(change=(other, NOP)), dict(change=(0x200, RET)),
+                        dict(change=(0x208, NOP)), dict(change=(0x238, NOP)),
+                        dict(change=(0x610, branch(0x610, 0x23C))),
+                        dict(second="Wpublic_two"), dict(third="tthird"),
+                        dict(public_type=0), dict(extra=[(entry, "Talias")]),
+                        dict(patch=0x204), dict(patch=0x234), dict(patch=0x240)):
+            assert direct_gap(entry, **options) != 12, (entry, options)
+
+    # A conditional-looking word can separate two independent globals.
+    # The second always needs a caller. So does the first when the BTF
+    # definitions do not follow each other in text order.
+    def ordered_gap(word=0x36A04917, *, first_call=None, last_call=0x204,
+                    change=None, patch=None, **options):
+        image = kcfi_definitions(**options)
+        struct.pack_into("<I", image, 0x23C, word)
+        for site, target in ((first_call, 0x230), (last_call, 0x240)):
+            if site is not None:
+                struct.pack_into("<I", image, site, branch(site, target) | 0x80000000)
+        if change:
+            struct.pack_into("<I", image, *change)
+        if patch is not None:
+            record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, patch - record,
+                             code - (record + 4), 37, 4, 4)
+            struct.pack_into("<I", image, code, NOP)
+        return sizes(image).get(0x230, 0)
+
+    for op in (0x36A04917, 0x54000481, 0x34000481, 0xF5010481, 0x74C20481):
+        assert ordered_gap(op) == 12, hex(op)
+        assert ordered_gap(op, between=True) != 12, hex(op)
+        assert ordered_gap(op, between=True, first_call=0x214) == 12, hex(op)
+        for options in (dict(last_call=None), dict(last_call=0x244), dict(last_call=0x610),
+                        dict(last_call=None, first_call=0x214), dict(second="Wpublic_two"),
+                        dict(extra=[(0x240, "Talias")]), dict(third="tthird"),
+                        dict(change=(0x200, RET)), dict(change=(0x214, NOP), between=True),
+                        dict(change=(0x230, NOP)), dict(change=(0x240, NOP)),
+                        dict(change=(0x238, NOP)), dict(change=(0x714, NOP)),
+                        dict(change=(0x610, branch(0x610, 0x23C))),
+                        dict(patch=0x204), dict(patch=0x234), dict(patch=0x240)):
+            assert ordered_gap(op, **options) != 12, (hex(op), options)
+    # Two independent calls can delimit a local without a FUNC
+    # record. Both landing pads and both calls are required.
+    def called_gap(word=0x36A04917, **options):
+        return ordered_gap(word, third="tlocal_after", **options)
+
+    for word in (0x36A04917, 0x54000481, 0x34000481, 0xD6FEFFFF, 0x15CAFE22):
+        assert called_gap(word, first_call=0x214) == 12, hex(word)
+        assert called_gap(word) != 12, hex(word)
+        for options in (dict(last_call=None), dict(last_call=0x610),
+                        dict(change=(0x200, RET)), dict(change=(0x210, RET)),
+                        dict(change=(0x230, NOP)), dict(change=(0x240, NOP)),
+                        dict(change=(0x238, NOP)), dict(change=(0x714, NOP)),
+                        dict(change=(0x610, branch(0x610, 0x23C))),
+                        dict(extra=[(0x240, "Talias")]), dict(second="Wpublic_two"),
+                        dict(patch=0x204), dict(patch=0x214),
+                        dict(patch=0x234), dict(patch=0x240)):
+            assert called_gap(word, first_call=0x214, **options) != 12, (word, options)
+    for word in (NOP, RET, 0xD4200000, 0xD4000001, 0x5500001F, 0x5400048F,
+                 0x3400049F, 0xD538D088, 0xD61F0120, 0xD4000002,
+                 cbz_w1(0x23C, 0x238), cbz_w1(0x23C, 0x240),
+                 cbz_w1(0x23C, 0x210), branch(0x23C, 0x300),
+                 branch(0x23C, 0x400) | 0x80000000):
+        assert called_gap(word, first_call=0x214) != 12, hex(word)
+
+    # A unique spelling can have a static FUNC, no representable
+    # arguments or no FUNC at all. Cover both ends independently.
+    for options in (dict(third="tthird"), dict(second="tpublic_two"),
+                    dict(public_type=0), dict(private=True)):
+        for word in (0x36A04917, 0x54000481):
+            assert ordered_gap(word, first_call=0x214, **options) == 12
+            assert ordered_gap(word, **options) != 12
+            assert ordered_gap(word, first_call=0x214, last_call=None, **options) != 12
+            assert ordered_gap(word, first_call=0x214, change=(0x214, NOP), **options) != 12
+
+    # An unknown patch callback can rewrite a caller, the alleged gap
+    # or a landing pad. Its destination does not hold replacement bytes.
+    def rewritten(at, length):
+        image = kcfi_definitions()
+        struct.pack_into("<I", image, 0x204, branch(0x204, 0x240) | 0x80000000)
+        struct.pack_into("<I", image, 0x23C, 0x36A04917)
+        record = 0x1000 + TABLE_OFFSET
+        struct.pack_into("<iiHBB", image, record, at - record, 0x610 - (record + 4),
+                         0x8025, length, 0)
+        return sizes(image).get(0x230, 0)
+
+    assert rewritten(0x640, 4) == 12
+    for at, length in ((0x200, 4), (0x204, 4), (0x200, 8), (0x230, 12),
+                       (0x234, 4), (0x23C, 4), (0x240, 4)):
+        assert rewritten(at, length) != 12, (at, length)
+
+
+    def optional_barrier(word=0xD5033F9F, callback=0x600, length=4, replacement=0):
+        image = kcfi_definitions(extra=[(0x600, "Talt_cb_patch_nops"), (0x610, "Tafter_patch")])
+        struct.pack_into("<4I", image, 0x200, BTI, word,
+                         branch(0x208, 0x240) | 0x80000000, RET)
+        struct.pack_into("<I", image, 0x23C, 0x36A04917)
+        struct.pack_into("<4I", image, 0x600, 0x528403E8, 0x72BAA068, 0xB9000048, RET)
+        record = 0x1000 + TABLE_OFFSET
+        struct.pack_into("<iiHBB", image, record, 0x204 - record, callback - (record + 4),
+                         0x8025, length, replacement)
+        return sizes(image).get(0x230, 0)
+
+    assert optional_barrier() == 12
+    for options in (dict(word=0xAA0003E8), dict(callback=0x604),
+                    dict(word=branch(0x204, 0x640) | 0x80000000),
+                    dict(length=8), dict(replacement=4)):
+        assert optional_barrier(**options) != 12, options
+
+    # KVM rewrites immediates in the middle of this caller, leaving
+    # the call at the same address. A different callback can branch.
+    def kvm_gap(name, words, *, omitted=False, duplicate=False, patch=None,
+                length=None, replacement=0, dest=0x600):
+        call = 0x304 + 4 * len(words)
+        extra = [(0x300, "Tcaller"), (call + 8, "Tafter"),
+                 (0x600, name), (0x610, "Tafter_patch")]
+        if duplicate:
+            extra.append((0x620, name))
+        image = kcfi_definitions(extra=extra)
+        struct.pack_into("<I", image, 0x23C, 0x36A04917)
+        struct.pack_into("<I", image, 0x300, BTI)
+        for index, word in enumerate(words):
+            struct.pack_into("<I", image, 0x304 + 4 * index, word)
+        struct.pack_into("<2I", image, call, branch(call, 0x240) | 0x80000000, RET)
+        struct.pack_into("<2I", image, call + 8, BTI, RET)
+        struct.pack_into("<4I", image, 0x600, BTI, 0xB9000048, NOP, RET)
+        if not omitted:
+            record = 0x1000 + TABLE_OFFSET
+            site = 0x304 if patch is None else patch
+            size = 4 * len(words) if length is None else length
+            struct.pack_into("<iiHBB", image, record, site - record, dest - (record + 4),
+                             0x8001, size, replacement)
+        return sizes(image).get(0x230, 0)
+
+    for name, words in (
+            ("Tkvm_update_va_mask", [0x92400108, 0x93C80508, 0x91000108,
+                                    0x91400108, 0x93C8FD08]),
+            ("Tkvm_compute_final_ctr_el0", [0xD2800009, 0xF2A00009, 0xF2C00009, 0xF2E00009])):
+        assert kvm_gap(name, words, omitted=True) == 12
+        assert kvm_gap(name, words) == 12
+        for i in range(len(words)):
+            changed = words.copy()
+            changed[i] ^= 1
+            assert not kvm_gap(name, changed)
+        assert not kvm_gap("Tunknown_patch", words)
+        assert not kvm_gap("t" + name[1:], words)
+        for options in (dict(duplicate=True), dict(patch=0x300), dict(dest=0x604),
+                        dict(replacement=4), dict(length=4 * len(words) - 4)):
+            assert not kvm_gap(name, words, **options)
+
+    # With one pad, a local followed by a declared global needs a
+    # separate, intact call to each address and a plain first instruction.
+    def local_first(word=0x36A04917, **options):
+        return ordered_gap(word, second="tpublic_two", **options)
+
+    for op in (0x36A04917, 0x54000481, 0xD6FEFFFF):
+        for start in (0x230, 0x240):
+            head = (start, 0x528000E0)
+            assert local_first(op, first_call=0x214, change=head) == 12
+            assert local_first(op, change=head) != 12
+            for options in (dict(last_call=None), dict(last_call=0x244), dict(patch=0x214),
+                            dict(patch=0x204), dict(patch=0x234), dict(patch=0x240),
+                            dict(extra=[(start, "Talias")]), dict(third="Wthird"),
+                            dict(third="Tuntyped"), dict(third="tthird")):
+                assert local_first(op, first_call=0x214, change=head, **options) != 12
+            for word in (NOP, RET, branch(start, 0x260)):
+                assert local_first(op, first_call=0x214, change=(start, word)) != 12
+
+    # With only one landing pad require two separate, verified calls,
+    # even for adjacent declarations. A transfer or NOP cannot supply
+    # the ordinary first instruction at the other entry.
+    for op in (0x36A04917, 0x54000481, 0x34000481, 0xF5010481, 0x74C20481):
+        for addr in (0x230, 0x240):
+            head = (addr, 0x528000E0)
+            assert ordered_gap(op, first_call=0x214, change=head) == 12
+            assert ordered_gap(op, first_call=0x214, change=head, between=True) == 12
+            assert ordered_gap(op, change=head) != 12
+            for options in (dict(last_call=None), dict(last_call=0x244),
+                            dict(patch=0x214), dict(patch=0x204),
+                            dict(patch=0x234), dict(patch=0x240),
+                            dict(extra=[(addr, "Talias")]), dict(second="Wpublic_two")):
+                assert ordered_gap(op, first_call=0x214, change=head, **options) != 12
+            for word in (NOP, RET, branch(addr, 0x260)):
+                assert ordered_gap(op, first_call=0x214, change=(addr, word)) != 12
+    # A direct caller can contain a branch selector away from its
+    # entry and call site. Both possible paths must stay in the caller.
+    def caller_gap(*, selector=0x214, target=0x21C, alt=False, stored=NOP,
+                   stop=RET, entry=0x528000E0, call=0x218, dest=0x240, invoke=True,
+                   extra_call=False, op=0x36A04917, head=None, first=None, extra=()):
+        table = 0x680
+        symbols = [] if alt else [(table, "D__start___jump_table"),
+                                  (table + 16, "D__stop___jump_table")]
+        image = kcfi_definitions(first=first, extra=[*symbols, *extra])
+        # The first caller can be a recovered entry or a patch owner
+        # published earlier because its entry has a landing pad.
+        struct.pack_into("<4I", image, 0x210, entry, stored, NOP, stop)
+        struct.pack_into("<I", image, 0x23C, op)
+        if invoke:
+            struct.pack_into("<I", image, call, branch(call, dest) | 0x80000000)
+        if head:
+            struct.pack_into("<I", image, head, 0x528000E0)
+        if extra_call:
+            struct.pack_into("<I", image, 0x204, branch(0x204, 0x230) | 0x80000000)
+        if alt:
+            record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, selector - record,
+                             code - (record + 4), 37, 4, 4)
+            struct.pack_into("<I", image, code, branch(code, target))
+        else:
+            struct.pack_into("<iiq", image, table, selector - table,
+                             target - (table + 4), 0x800 - (table + 8))
+        return sizes(image).get(0x230, 0)
+
+    assert caller_gap(alt=True, selector=0x218, target=0x210) != 12
+    assert caller_gap(alt=True, entry=BTI) == 12
+    for options in (dict(first="Wpublic_one"), dict(first="tpublic_one"),
+                    dict(first="Tother"), dict(extra=[(0x210, "Talias")]),
+                    dict(stop=NOP), dict(target=0x220), dict(invoke=False),
+                    dict(selector=0x218, target=0x210)):
+        assert caller_gap(alt=True, entry=BTI, **options) != 12, options
+
+    # A target of an earlier alternative can end at a checked preamble.
+    # Damage the preamble, the return or the strong declaration.
+    def branch_target(*, first=None, change=None):
+        image = kcfi_definitions(first=first)
+        record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", image, record, 0x204 - record,
+                         code - (record + 4), 37, 4, 4)
+        struct.pack_into("<I", image, 0x204, NOP)
+        struct.pack_into("<I", image, code, branch(code, 0x210))
+        struct.pack_into("<I", image, 0x214, branch(0x214, 0x240) | 0x80000000)
+        struct.pack_into("<I", image, 0x23C, 0x36A04917)
+        if change:
+            struct.pack_into("<I", image, *change)
+        return sizes(image).get(0x230, 0)
+
+    assert branch_target() == 12
+    assert branch_target(first="Wpublic_one") != 12
+    assert branch_target(change=(0x218, NOP)) != 12
+    assert branch_target(change=(0x21C, 0x54000040)) != 12
+    for alt in (False, True):
+        assert caller_gap(alt=alt) == 12
+        assert caller_gap(alt=alt, target=0x210) == 12
+        assert caller_gap(alt=alt, selector=0x218, call=0x214, target=0x210) == 12
+        assert caller_gap(alt=alt, extra_call=True, head=0x240) == 12
+        assert caller_gap(alt=alt, head=0x240, op=0x57034567) == 12
+        for options in (dict(target=0x220), dict(target=0x20C), dict(target=0x23C),
+                        dict(selector=0x210, entry=NOP), dict(stop=NOP), dict(invoke=False),
+                        dict(dest=0x230), dict(head=0x240), dict(head=0x230),
+                        dict(selector=0x21C, stop=NOP, target=0x210)):
+            assert caller_gap(alt=alt, **options) != 12, (alt, options)
+
+    # The alternatives can select either thread pointer. Only the
+    # branch evidence is shared. The MRS cannot stand in for a pad.
+    def read_gap(at, *, original=0xD538D088, replacement=0xD53CD048,
+                 stop=RET, dest=0x240):
+        image = kcfi_definitions()
+        call = 0x208 if at == 0x204 else 0x204
+        struct.pack_into("<4I", image, 0x200, BTI, NOP, NOP, stop)
+        struct.pack_into("<I", image, call, branch(call, dest) | 0x80000000)
+        struct.pack_into("<I", image, 0x23C, 0x36A04917)
+        struct.pack_into("<I", image, at, original)
+        record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+        struct.pack_into("<iiHBB", image, record, at - record, code - (record + 4),
+                         37, 4, 4)
+        struct.pack_into("<I", image, code, replacement)
+        return sizes(image).get(0x230, 0)
+
+    for at in (0x204, 0x208, 0x234):
+        for reg in (0, 8, 19, 30):
+            assert read_gap(at, original=0xD538D080 | reg,
+                            replacement=0xD53CD040 | reg) == 12
+        for options in (dict(replacement=0xD53CD049), dict(replacement=NOP),
+                        dict(original=0xD538D088, replacement=0xD51CD048),
+                        dict(original=0xD538D09F, replacement=0xD53CD05F),
+                        dict(original=0xD538D089), dict(dest=0x230), dict(stop=NOP)):
+            assert read_gap(at, **options) != 12, (hex(at), options)
+    for at in (0x200, 0x230, 0x238, 0x23C, 0x240):
+        assert read_gap(at) != 12, hex(at)
+
+    # Exclude branches into the body, its limits and other labels,
+    # unconditional branches, system instructions and zero-register tests.
+    for op in (0x54FFFFC1, 0x54000021, 0x540000A1, 0x74C23FE1, 0xF5010021,
+               0xF50100A1, 0x5400048E, 0x5400048F, 0x3400049F, 0x3600049F,
+               0xD503201F, 0xD4000001, branch(0x23C, 0x264),
+               branch(0x23C, 0x264) | 0x80000000):
+        assert ordered_gap(op) != 12, hex(op)
+
+    # Each arm of an interior selector must stay in the proved extent.
+    # Try both a checked second declaration and two pads without BTF.
+    def selector_gap(typed, target, *, alternative=False, applied=False,
+                     change=None, call=False):
+        table = 0x680
+        labels = [] if alternative else [
+            (table, "D__start___jump_table"), (table + 16, "D__stop___jump_table")]
+        image = kcfi_definitions(public_type=4 if typed else 0, extra=labels)
+        site = 0x204
+        struct.pack_into("<I", image, 0x20C, 0x57034567 if typed else 0x52345678)
+        struct.pack_into("<I", image, site, branch(site, target) if applied else NOP)
+        if alternative:
+            record, code = 0x1000 + TABLE_OFFSET, 0x1000 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", image, record, site - record,
+                             code - (record + 4), 37, 4, 4)
+            instruction = NOP if applied else branch(code, target)
+            struct.pack_into("<I", image, code, instruction | (0x80000000 if call else 0))
+        else:
+            struct.pack_into("<iiq", image, table, site - table, target - (table + 4),
+                             0x800 - (table + 8))
+        if change:
+            struct.pack_into("<I", image, *change)
+        return sizes(image).get(0x200, 0)
+
+    for typed in (False, True):
+        for alternative in (False, True):
+            for applied in (False, True):
+                options = dict(alternative=alternative, applied=applied)
+                assert selector_gap(typed, 0x200, **options) == 12, options
+                for target in (0x20C, 0x210, 0x224):
+                    assert selector_gap(typed, target, **options) != 12, (target, options)
+                for change in ((0x200, NOP), (0x208, NOP), (0x210, NOP),
+                               (0x610, branch(0x610, 0x20C))):
+                    assert selector_gap(typed, 0x200, change=change, **options) != 12, change
+        assert selector_gap(typed, 0x230, alternative=True, call=True) != 12
+
+    def repeated(word=0x36A04917, *, change=None, fourth=False, **options):
+        image = kcfi_definitions(**options)
+        for at in (0x20C, 0x21C, 0x22C):
+            struct.pack_into("<I", image, at, word)
+        if fourth:
+            struct.pack_into("<I", image, 0x23C, word)
+        if change:
+            struct.pack_into("<I", image, *change)
+        return image
+
+    for image in (repeated(), repeated(private=True), repeated(0x54DAD741)):
+        measured = sizes(image)
+        assert [measured[k] for k in (0x200, 0x210, 0x220)] == [12] * 3, measured
+    # A third site waiting for two direct callers is not a declaration.
+    # Missing and ambiguous types both defeat the two-global proof.
+    # Also reject an alias, a conflicting fourth definition, an open
+    # predecessor or a broken inline check.
+    for options in (dict(change=(0x22C, RET)), dict(extra=[(0x230, "talias")]),
+                    dict(duplicate=True), dict(local_type=None), dict(local_type=6),
+                    dict(fourth=True, conflict=True), dict(change=(0x218, NOP)),
+                    dict(change=(0x714, NOP))):
+        assert sizes(repeated(**options))[0x200] == 0, options
+    # Keep direct calls, returns, hints, traps and a jump into a body or
+    # to a text label, however often the same instruction appears.
+    for word in (RET, NOP, 0xD4200000, 0x94000020, 0x14000020, 0x36FFFFE0, 0x340000A1):
+        assert sizes(repeated(word))[0x200] == 0, hex(word)
+    # A single incoming edge at the third site removes its evidence
+    # for the first two. Include jumps from outside the published text.
+    for at, word in ((0x224, cbz_w1(0x224, 0x22C)), (0x304, branch(0x304, 0x22C)),
+                     (0x610, branch(0x610, 0x22C) | 0x80000000),
+                     (0x380, cbz_w1(0x380, 0x22C))):
+        assert sizes(repeated(change=(at, word)))[0x200] == 0, hex(at)
+
+    # Two independently declared globals suffice if there is no other
+    # copy at a text boundary, even before filtering ambiguous names.
+    def public_pair(*, change=None, at=0x22C, **options):
+        image = kcfi_definitions(**options)
+        for pos in (0x20C, at):
+            struct.pack_into("<I", image, pos, 0x36A04917)
+        if change:
+            struct.pack_into("<I", image, *change)
+        return sizes(image)
+
+    for at in (0x22C, 0x23C):
+        pair = public_pair(at=at)
+        assert pair[0x200] == pair[at - 12] == 12, pair
+    for options in (dict(at=0x23C, conflict=True), dict(second="tpublic_two"),
+                    dict(second="Wpublic_two"), dict(extra=[(0x230, "Talias")]),
+                    dict(private=True), dict(extra=[(0x450, "Tpublic_two")])):
+        assert public_pair(**options)[0x200] == 0, options
+    for change in ((0x22C, NOP), (0x234, cbz_w1(0x234, 0x238)),
+                   (0x24C, 0x36A04917), (0x224, cbz_w1(0x224, 0x22C)),
+                   (0x300, branch(0x300, 0x22C)),
+                   (0x304, branch(0x304, 0x22C) | 0x80000000),
+                   (0x610, cbz_w1(0x610, 0x20C)), (0x718, 0xD63F0140)):
+        assert public_pair(change=change)[0x200] == 0, change
+
+    for target, expected in ((0x22C, 0), (0x224, 12)):
+        table = 0x680
+        image = repeated(change=(0x244, NOP),
+                         extra=[(table, "D__start___jump_table"),
+                                (table + 16, "D__stop___jump_table")])
+        struct.pack_into("<iiq", image, table, 0x244 - table, target - (table + 4),
+                         btf - (table + 8))
+        assert sizes(image)[0x200] == expected, hex(target)
+
+    # A selector inside the preceding body is allowed only if both
+    # possible paths close before the omitted word.
+    for target, expected in ((0x200, 12), (0x20C, 0), (0x210, 0), (0x224, 0)):
+        table = 0x680
+        image = repeated(change=(0x204, NOP),
+                         extra=[(table, "D__start___jump_table"),
+                                (table + 16, "D__stop___jump_table")])
+        struct.pack_into("<iiq", image, table, 0x204 - table, target - (table + 4),
+                         btf - (table + 8))
+        assert sizes(image)[0x200] == expected, hex(target)
+
+    # At a one-word alternative, only a direct call to a known entry
+    # can share the fallthrough of the stored NOP. Reserve its target.
+    for target, expected in ((0x230, 12), (0x234, 16), (0x20C, 16), (0x22C, 16),
+                             (0x204, 16), (0x208, 16)):
+        image = repeated(change=(0x204, NOP))
+        record, replacement = 0x1000 + TABLE_OFFSET, 0x300
+        struct.pack_into("<iiHBB", image, record, 0x204 - record,
+                         replacement - (record + 4), 17, 4, 4)
+        struct.pack_into("<I", image, replacement, branch(replacement, target) | 0x80000000)
+        assert sizes(image)[0x200] == expected, hex(target)
+
+    # Only reserved parts of the exception and register-branch groups
+    # can provide repeated-gap witnesses. Keep every system operation.
+    for word in (0xD4000004, 0xD6FEFFFF, 0xD7000120):
+        result = sizes(repeated(word))
+        assert all(result[at] == 12 for at in (0x200, 0x210, 0x220)), hex(word)
+    for word in (0xD4000001, 0xD4400000, 0xD503233F, 0xD53CD040,
+                 0xD61F0120, 0xD63F0120, 0xD65F0BFF, 0xD71F0800):
+        assert sizes(repeated(word))[0x200] == 0, hex(word)
+
+
+def check_syscall_wrapper_tables(neverd, folder):
+    path, output = folder / "kernel", folder / "syscalls.c"
+    link, base = 0xFFFF800012000000, 0x540000
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    native, compat = "__arm64_sys_example", "__arm64_compat_sys_example"
+    jt, table = 0x600, 0x800
+    symbols = [(0x200, "T" + native), (0x210, "T" + compat),
+               (0x220, "T__arm64_sys_unlisted"), (0x230, "T__arm64_sys_clone.isra.0"),
+               (jt, "T__cfi_jt_start"), (jt, "t" + compat + ".cfi_jt"),
+               (jt + 8, "T__cfi_jt_end"), (table, "D__start_rodata"),
+               (table + 16, "Dcompat_sys_call_table"), (table + 32, "D__end_rodata")]
+
+    def build(*tables):
+        data = make_image(0x1000, extra_symbols=symbols + list(tables), modern_kallsyms=True)
+        for at in range(0x200, 0x240, 16):
+            struct.pack_into("<III", data, at, BTI, 0xD28000E0, RET)
+        struct.pack_into("<II", data, jt, BTI, branch(jt + 4, 0x210))
+        struct.pack_into("<4Q", data, table, link + 0x200, link + 0x230, link + jt, 0)
+        return data
+
+    def parameters(action, name):
+        subprocess.run([neverd, action, *opts, "--no-debug", f"--func={name}", "-o", str(output)],
+                       check=True)
+        text = output.read_text()
+        shown = name if action == "fast-decompile" else name.replace(".", "_")
+        match = re.search(rf"\b{re.escape(shown)}\(([^)]*)\)", text)
+        assert match and "return " in text, text
+        return match[1]
+
+    marker = (table, "Dsys_call_table")
+    path.write_bytes(build(marker))
+    for action in ("decompile", "fast-decompile"):
+        for name in (native, compat):
+            args = parameters(action, name)
+            assert "regs" in args and "," not in args, (action, name, args)
+        assert "regs" not in parameters(action, "__arm64_sys_unlisted")
+        assert "regs" not in parameters(action, "__arm64_sys_clone.isra.0")
+
+    # An interior pointer, missing table or duplicate bound loses the
+    # contract even though the same named function is still present.
+    wrong = build(marker)
+    struct.pack_into("<Q", wrong, table, link + 0x204)
+    for data in (wrong, build(), build(marker, marker)):
+        path.write_bytes(data)
+        assert "regs" not in parameters("fast-decompile", native)
+
+    # An entry outside the table can have its own BTF prototype. Keep its
+    # parameter name instead of assigning the table-specific routine ABI.
+    unused = "__arm64_compat_sys_extra"
+
+    def unlisted(*, pointer=4, result=1, anchor=4, table_entry=0x200,
+                 duplicate=False, test_input=False, extra=()):
+        records = [
+            ("long", 1 << 24, 8, 0x01000040),
+            ("unsigned long", 1 << 24, 8, 0x40),
+            ("pt_regs", 4 << 24 | 1, 8, "pc", 2, 0),
+            (0, 2 << 24, 3),
+            ("other", 4 << 24 | 1, 8, "pc", 2, 0),
+            (0, 2 << 24, 5),
+            (0, 10 << 24, 3), (0, 2 << 24, 7),
+            (0, 13 << 24 | 1, 1, "regs", anchor),
+            (0, 13 << 24 | 1, result, "saved_frame", pointer),
+            (native, 12 << 24 | 1, 9), (unused, 12 << 24 | 1, 10)]
+        if duplicate:
+            records.append((unused, 12 << 24, 10))
+        btf = scalar_btf(records)
+        labels = [(0x200, "T" + native), (0x220, "T" + unused), (0x240, "tlast"),
+                  (table, "D__start_rodata"), marker, (table + 16, "Dtable_end"),
+                  (0x820, "R__start_BTF"), (0x820 + len(btf), "R__stop_BTF"),
+                  (0xB80, "D__end_rodata"), *extra]
+        data = make_image(0x1000, version="6.1.3-android14-1", modern_kallsyms=True,
+                          extra_symbols=labels)
+        for at in (0x200, 0x220, 0x240):
+            struct.pack_into("<III", data, at, BTI, 0xD28000E0, RET)
+        if test_input:
+            struct.pack_into("<I", data, 0x224, 0xB4000021)  # cbz x1, next
+        struct.pack_into("<QQ", data, table, link + table_entry, 0)
+        data[0x820:0x820 + len(btf)] = btf
+        return data
+
+    for pointer in (4, 8):  # pt_regs * and const pt_regs *
+        path.write_bytes(unlisted(pointer=pointer))
+        for action in ("decompile", "fast-decompile"):
+            args = parameters(action, unused)
+            assert "saved_frame" in args and "," not in args, (action, args)
+    for data in (unlisted(pointer=6), unlisted(result=2), unlisted(anchor=6),
+                 unlisted(table_entry=0x204), unlisted(duplicate=True),
+                 unlisted(test_input=True), unlisted(extra=[(0x220, "Talias")])):
+        path.write_bytes(data)
+        args = parameters("fast-decompile", unused)
+        assert "saved_frame" not in args and "regs" not in args, args
 
 
 def check_kernel_frame_extents(neverd, folder):
@@ -6442,6 +10248,16 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
         path.write_bytes(data)
         options = ["--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
     output = folder / "schedule.c"
+    if not elf:
+        # Only the caller is selected. The final call takes the earlier
+        # integer result as a predicate and returns no value of its own.
+        subprocess.run([neverd, "fast-decompile", str(path), *options, "--no-debug",
+                        f"--func={base + caller:#x}", "-o", str(output)], check=True)
+        fast = output.read_text()
+        assert re.search(r"(?m)^ +[^;\n]*\bhrtimer_cancel\([^,;\n]+\);", fast), fast
+        assert re.search(r"(?m)^ +rcu_note_context_switch\([^,;\n]+\);", fast), fast
+        assert re.search(r"\bvoid scheduler_calls\(", fast), fast
+
     for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
         def decompile(entry):
             proc = subprocess.run([neverd, "decompile", str(path), *options, *route,
@@ -6779,9 +10595,11 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                 assert f"void {name}(void);" in source, source
                 assert re.search(rf"(?m)^ +{name}\(\);", source), source
             if not public:
-                # Without release evidence the raw loader cannot select a prototype.
-                queue = (f"sub_{base + helpers[-1][0]:X}" if not elf and version == "unknown"
-                         else "flush_smp_call_function_queue")
+                queue = "flush_smp_call_function_queue"
+                if not elf and version == "unknown":
+                    # The landing and text label identify the function even
+                    # when no release evidence selects either void prototype.
+                    assert not re.search(rf"\bvoid {queue}\(", source), source
                 if promoted:
                     queue += "_llvm_739561"
                     assert re.search(rf"\bvoid {queue}\(uint8_t\)", source), source
@@ -8209,18 +12027,30 @@ def check_private_termination(neverd, folder):
 def check_kernel_termination(neverd, folder, *, elf):
     """A terminal call must not decode the next entry's type word."""
     start, base = 0x240, 0x780000
-    entry, target = start + 0xE0, start + 0x120
+    entry = start + 0xE0
     names = (("panic", True), ("do_exit", True), ("do_exit_helper", False),
+             ("rest_init", True), ("rest_init_helper", False),
              ("_RNvNtCs123_4core9panicking9panic_fmt", True),
              ("_RNvNtCs123_4core9panicking10panic_info", False))
-    for name, terminal in names:
-        symbols = [(entry, "Ttest_terminal_call"), (target, "T" + name)]
+    stops = ("cpu_die", "panic_smp_self_stop", "__kvm_nvhe_hyp_panic",
+             "__kvm_nvhe_hyp_panic_bad_stack")
+    cases = [(name, terminal, "T") for name, terminal in names]
+    cases.extend((name, True, "T") for name in stops)
+    cases.append(("cpu_die_early_helper", False, "T"))
+    if not elf:
+        # A private homonym is a returning callee. Give it a distinct
+        # address so its embedded label can be published independently.
+        cases.extend([("rest_init", False, "t"), ("do_exit", False, "t")])
+        cases.extend((name, False, "t") for name in stops)
+    for name, terminal, binding in cases:
+        target = start + (0x120 if binding == "T" else 0x300)
+        symbols = [(entry, "Ttest_terminal_call"), (target, binding + name)]
         data = make_image(start, contexts=True, version="6.12.0", extra_symbols=symbols)
         body = [BTI, PUSH_LR, branch(entry + 8, target) | 1 << 31]
         tail = [0xFFFFFFFF] if terminal else [0xD28005E0, POP_LR, RET]  # mov x0, #47
         struct.pack_into(f"<{len(body + tail)}I", data, entry, *body, *tail)
         struct.pack_into("<II", data, target, BTI, 0xD61F0200 if terminal else RET)
-        path = folder / (name + (".vmlinux" if elf else ".Image"))
+        path = folder / (binding + name + (".vmlinux" if elf else ".Image"))
         if elf:
             entries = [("test_terminal_call", 0x12, 1, entry,
                         4 * (len(body) if terminal else len(body + tail))),
@@ -8235,6 +12065,13 @@ def check_kernel_termination(neverd, folder, *, elf):
             assert "__builtin_trap" not in text, text
             assert bool(re.search(r"\b(?:47|0x2F)\b", text, re.I)) == (not terminal), text
             assert bool(re.search(r"\breturn\b", text)) == (not terminal), text
+        if name in stops:
+            output = folder / "terminal-fast.c"
+            subprocess.run([neverd, "fast-decompile", *opts, "--no-debug",
+                            f"--func={base + entry:#x}", "-o", str(output)], check=True)
+            text = output.read_text()
+            assert "is left out" not in text and "test_terminal_call(" in text, text
+            assert bool(re.search(r"\b(?:47|0x2f)\b", text, re.I)) == (not terminal), text
 
 
 def check_hyp_va_callback(neverd, folder, *, elf):
@@ -8391,6 +12228,114 @@ def check_nop_callback(neverd, folder, *, elf):
                 assert re.search(r'"i"\(\s*(?:27|0x0*1b)[uUlL]*\s*\)', text, re.I), text
                 assert re.search(r"\b(?:17|0x11)\b", text, re.I), text
                 assert re.search(r"\b(?:29|0x1d)\b", text, re.I), text
+
+
+def check_kernel_sve_context(neverd, folder):
+    """A physical bank has an independent, versioned scalar interface."""
+    path, output = folder / "kernel", folder / "sve.c"
+    base, start = 0x540000, 0x240
+
+    def listing(name, words, *, version="6.12.0-android16-test", binding="T",
+                alias=False, llvm=False, unverified_return=False):
+        labels = [(start, binding + name), (start + len(words) * 4, "Tafter_bank")]
+        if alias:
+            labels.append((start, "tother"))
+        image = make_image(0x1000, modern_kallsyms=True, extra_symbols=labels,
+                           version=version)
+        struct.pack_into(f"<{len(words) + 2}I", image, start, *words, BTI, RET)
+        path.write_bytes(image)
+        opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+        for mode in ("decompile", "fast-decompile"):
+            cmd = [neverd, mode, *opts, "--no-debug", f"--func={base + start:#x}",
+                   "-o", str(output)]
+            output.unlink(missing_ok=True)
+            if unverified_return and mode == "decompile":
+                result = subprocess.run(cmd, capture_output=True, text=True)
+                assert result.returncode == 1, result
+                assert "physical write to Z8-Z15 requires a verified return ABI" in result.stderr, result
+                assert not output.exists(), output
+                continue
+            subprocess.run(cmd, check=True)
+            yield output.read_text()
+        if llvm:
+            yield from kernel_sources(neverd, opts, base + start, output)
+
+    # CBZ X1 skips just the upper clears. TBZ W0,#0 skips WRFFR.
+    banks = [0x4EA01C00 | (n << 16) | (n << 5) | n for n in range(32)]
+    banks += [0x2518E400 | n for n in range(16)]
+    flush = [BTI, 0xB4000421, *banks, 0x36000040, 0x25289000, RET]
+    for text in listing("sve_flush_live", flush, llvm=True):
+        assert "naked" in text and "wrffr" in text and "pfalse p15" in text, text
+        assert re.search(r"\bvoid sve_flush_live\(uint8_t \w+, uint64_t \w+\)", text), text
+    for text in listing("sve_flush_live", [BTI, *banks, 0x25289000, RET]):
+        assert "void sve_flush_live(void)" in text, text
+    for options in ({"binding": "t"}, {"binding": "W"}, {"alias": True}):
+        for text in listing("sve_flush_live", flush, **options):
+            assert "flush_ffr" not in text and "vq_minus_1" not in text, text
+    bad = flush.copy()
+    bad[1] = 0xB4000423  # CBZ X3, same target
+    for text in listing("sve_flush_live", bad):
+        assert "flush_ffr" not in text, text
+
+    def transfer(reg, offset, vector, *, load=False):
+        return ((0x85800000 if load else 0xE5800000)
+                | (int(vector) << 14) | (((offset >> 3) & 63) << 16)
+                | ((offset & 7) << 10) | reg)
+
+    # Save Z0-Z31, P0-P15 and FFR through X0, FPSR and FPCR through X1.
+    save = [BTI] + [transfer(n, n - 34, True) for n in range(32)]
+    save += [transfer(n, n - 16, False) for n in range(16)]
+    save += [0xB4000062, 0x2519F000, 0x14000002, 0x2518E400, 0xE5800000,
+             0x85BE0000, 0xD53B4423, 0xB9000023, 0xD53B4403, 0xB9000423, RET]
+    for route, text in enumerate(listing("sve_save_state", save, llvm=True)):
+        assert "naked" in text and "rdffr" in text, text
+        flag = "save_ffr" if route < 2 else r"(?:save_ffr|arg2)"
+        assert re.search(rf"\bint32_t {flag}\)", text), text
+    for index, change in ((1, 0x400), (-11, 1), (-2, 0x20)):
+        bad = save.copy()
+        bad[index] ^= change  # wrong vector slot, flag register or status pointer
+        for text in listing("sve_save_state", bad):
+            assert "save_ffr" not in text and "pfpsr" not in text, text
+
+    # Identical code sets X2 internally. Only a supported Android release
+    # can establish whether its guest wrapper takes the unused argument.
+    guest = [BTI, 0xD2800022, *save[1:]]
+    for version, count in (("6.12.0-android16-test", 3), ("6.6.0-android15-test", 2),
+                           ("6.6.0-android16-test", 0), ("6.12.0", 0)):
+        for text in listing("__sve_save_state", guest, version=version):
+            assert ("sve_pffr" in text) == bool(count), text
+            assert ("save_ffr" in text) == (count == 3), text
+
+    # Restore FFR through P0 before loading the predicates. Guest code
+    # on the newer releases sets X2 even in a two-argument wrapper.
+    vectors = [transfer(n, n - 34, True, load=True) for n in range(32)]
+    predicates = [transfer(n, n - 16, False, load=True) for n in range(16)]
+    restore = [BTI, 0xD2800022, *vectors, 0xB4000062, 0x85800000, 0x25289000,
+               *predicates, 0xB9400023, 0xD51B4423, 0xB9400423, 0xD51B4403, RET]
+    for route, text in enumerate(listing("__sve_restore_state", restore, llvm=True)):
+        assert "naked" in text and "wrffr" in text, text
+        flag = "restore_ffr" if route < 2 else r"(?:restore_ffr|arg2)"
+        assert re.search(rf"\bint32_t {flag}\)", text), text
+    fixed = [BTI, *vectors, 0x85800000, 0x25289000, *predicates,
+             0xB9400022, 0xD51B4422, 0xB9400422, 0xD51B4402, RET]
+    for version, words in (("5.10.0-android13-test", fixed),
+                           ("5.15.0-android14-test", restore[1:])):
+        for text in listing("__kvm_nvhe___sve_restore_state", words, version=version):
+            assert "sve_pffr" in text and "fpsr" in text and "restore_ffr" not in text, text
+    for options in ({"alias": True}, {"binding": "W"}, {"version": "6.12.0"}):
+        for text in listing("__sve_restore_state", restore, **options):
+            assert "sve_pffr" not in text and "restore_ffr" not in text, text
+    for index, mask in ((1, 32), (34, 1), (-5, 32)):
+        bad = restore.copy()
+        bad[index] ^= mask  # X2 setup, branch or status pointer
+        for text in listing("__sve_restore_state", bad):
+            assert "sve_pffr" not in text and "restore_ffr" not in text, text
+    # Loading P0 cannot establish a WRFFR from P1. Ordinary C would
+    # need a verified physical return. Fast can still show a listing.
+    bad = restore.copy()
+    bad[36] ^= 32
+    for text in listing("__sve_restore_state", bad, unverified_return=True):
+        assert "naked" not in text and "sve_pffr" not in text and "restore_ffr" not in text, text
 
 
 def check_register_alternatives(neverd, folder):
@@ -10292,6 +14237,8 @@ def check_patch_targets(neverd):
 
 
 def check_alternatives(neverd):
+    with tempfile.TemporaryDirectory() as directory:
+        check_kernel_sve_context(neverd, Path(directory))
     for start, base in [(0x140, 0), (0x220, 0x510000)]:
         with tempfile.TemporaryDirectory() as directory:
             check(neverd, Path(directory), start, base)
@@ -10460,6 +14407,17 @@ def main():
             check_kernel_signature_entries(args.neverd, Path(directory))
             check_kernel_frame_extents(args.neverd, Path(directory))
             check_linker_frames(args.neverd, Path(directory))
+            check_embedded_functions(args.neverd, Path(directory))
+            check_embedded_parameters(args.neverd, Path(directory))
+            check_kcfi_definitions(args.neverd, Path(directory))
+            check_receiver_call(args.neverd, Path(directory))
+            check_kernel_entry_prototypes(args.neverd, Path(directory))
+            check_initcall_links(args.neverd, Path(directory))
+            check_cfi_scalar_groups(args.neverd, Path(directory))
+            check_logged_access(args.neverd, Path(directory))
+            check_preserved_destination(args.neverd, Path(directory))
+            check_embedded_extents(args.neverd, Path(directory))
+            check_syscall_wrapper_tables(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
             check_legacy_bss(args.neverd, Path(directory))
             check_register_bank_leaf(args.neverd, Path(directory))

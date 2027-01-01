@@ -853,6 +853,15 @@ def rewrite_linux(binary: Path) -> None:
                    check=private, capture_output=True)
 
 
+def runnable_on_host(binary: Path) -> bool:
+    """Cross-built ELF programs cannot run on a host with another machine type."""
+    identity = elf_identity(binary)
+    host = elf_host_machine()
+    if identity is None or host is None:
+        return True
+    return identity[1] == host
+
+
 def verify_standalone(payload: Path, platform_id: str) -> None:
     binary = payload / "bin" / ("neverd.exe" if platform_id.startswith("windows-") else "neverd")
     programs = [binary]
@@ -893,7 +902,8 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
             # neverd itself may use @loader_path in LC_LOAD_DYLIB without LC_RPATH.
             if not any("@loader_path" in dep or dep.startswith("@rpath/") for dep in deps):
                 pass
-    if platform_id.startswith(("macos-", "linux-")) and os.access(binary, os.X_OK):
+    if (platform_id.startswith(("macos-", "linux-")) and os.access(binary, os.X_OK)
+            and runnable_on_host(binary)):
         env = os.environ.copy()
         env.pop("DYLD_LIBRARY_PATH", None)
         env.pop("LD_LIBRARY_PATH", None)
@@ -963,6 +973,20 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
                     extensions = list(dest_bin.glob("python/lib/python3.*/lib-dynload/*.so"))
                     break
 
+    if windows_machine is not None:
+        # The embedded CPython DLL and its extension modules are copied from
+        # the build directory, which can hold the host x64 pythonXY.dll after
+        # an ARM64 cross build. Refuse a runtime the target cannot load.
+        for path in sorted(dest_bin.iterdir()):
+            if not path.is_file() or path.is_symlink():
+                continue
+            if not (is_python_runtime_library(path.name) or path.suffix.lower() == ".pyd"):
+                continue
+            python_machine = pe_machine(path)
+            if python_machine is not None and python_machine != windows_machine:
+                raise SystemExit(
+                    f"{path.name} has PE machine 0x{python_machine:04x}, "
+                    f"expected 0x{windows_machine:04x} for {platform_id}")
     staged = [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()]
     staged.extend(extensions)
     if windows_machine is not None:

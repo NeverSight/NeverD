@@ -598,6 +598,11 @@ private:
   // An independent question belongs to one message version. The workspace
   // runtime owns its draft and history, separately from the main composer.
   QVariantMap FollowUp;
+  struct FollowUpSection {
+    LineKind Kind;
+    QString Text;
+  };
+  std::vector<FollowUpSection> FollowUpSections;
   QTimer SaveFollowUp;
   bool canAskSeparately(const QVariantMap &message) const;
   void askSeparately(const QVariantMap &message, qsizetype start,

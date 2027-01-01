@@ -364,7 +364,12 @@ TEST(LLVMCFrameAccess, DeclaredMembersKeepLoadCarriersAcrossMutation) {
       Options.EmitIncludes = false;
       Options.TheArch = Arch::X64;
       Options.Format = Format;
-      Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      Options.RecordDefinitions = [](const std::vector<TypeRef> &Records) {
+        // A member can share its spelling with an unrelated enumerator.
+        for (const auto &Record : Records) {
+          EXPECT_NE(Record->SourceName, "bits");
+          EXPECT_NE(Record->SourceName, "pointer");
+        }
         CRecordDefinitions Definitions;
         Definitions.Text =
             "struct Readback { void *pointer; uint64_t bits; };\n";
@@ -381,6 +386,16 @@ TEST(LLVMCFrameAccess, DeclaredMembersKeepLoadCarriersAcrossMutation) {
       EXPECT_NE(Source.find(PointerLoad ? "record.bits" : "record.pointer"),
                 std::string::npos)
           << Source;
+      Options.EmitIncludes = true;
+      std::string WithTypes;
+      llvm::raw_string_ostream Out(WithTypes);
+      ASSERT_TRUE(
+          LLVMCEmitter().emit(Module, Out, Options, &Debug, nullptr, Function));
+      EXPECT_NE(WithTypes.find("struct Readback {"), std::string::npos)
+          << WithTypes;
+      EXPECT_NE(WithTypes.find(PointerLoad ? "record.bits" : "record.pointer"),
+                std::string::npos)
+          << WithTypes;
       const std::string Program = R"c(
 #include <stdint.h>
 typedef struct Readback { void *pointer; uint64_t bits; } Readback;

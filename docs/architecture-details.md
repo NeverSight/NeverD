@@ -1645,6 +1645,21 @@ represented fixed-frame objects.
 The omitted-callee reader also visits scalar direct calls carrying a proven
 private-frame address. Existing operation and extra-lift budgets still bound
 those bodies; an arity-only summary cannot stand in for their pointer effects.
+On ARM M-profile, a join can carry the last iteration's return register
+into the next call. Follow that register only up to the first write or
+call on each path. For a direct BL from original Thumb code into executable
+Thumb code, the bounded reader may check an unnamed callee for zero inputs
+or a single R0 input. This extra query does not establish a wider signature,
+add a root, replace an explicit prototype or cross a byte patch.
+When a secondary argument register joins at a block that immediately sets
+R0 to a literal and calls, check whether the callee reads only R0. The
+explicit setup is a lower bound for this query, including when different
+join sites call the same entry. A missing callee input cannot erase it.
+If a join takes R1 from an actual call clobber on one incoming edge,
+the same R0 setup may follow a loop test. Follow the R1 path only to
+its first write or call. The clobber selects the query; only the
+verified callee can remove the apparent arguments.
+
 HighIR consumes a direct call's recovered argument list as a whole, including
 empty lists and unavailable interior slots. Its local setup scan cannot append
 adjacent frame variables or replace those unknown operands with stale stores.
@@ -3621,6 +3636,17 @@ transfers matrix state around calls keeps its physical frame, labels and
 alternatives together. Require complete contiguous instruction boundaries
 inside the symbol and a terminal exit. A byte patch, static key or unknown
 entry contract prevents this projection. Other ZA tile forms remain unsupported.
+
+Some AArch64 Linux leaves transfer all 32 vector registers and all 16
+predicates. Both decompilers check the physical register sequence, the
+direction of each transfer and its base register. A conditional upper
+reset must rejoin at the first predicate clear. A temporary P0 used to
+restore FFR must be replaced by the predicate bank. Relative branches
+stay within the leaf. Reject gaps, literal loads, writes to SP or LR,
+data, patches and unresolved relocations. Preserve the instructions in
+a naked function with no compiler-generated prologue. The fast listing
+identifies assembly-only entries separately and maps each instruction
+to its source line. This proof gives no C types for a scalable interface.
 
 Serial and sharded LLVM pipelines both return semantic refusals through the
 pipeline result without publishing a partial module or source map.
@@ -7370,6 +7396,15 @@ unpatched entry with no known callers and no stronger declaration. A
 different handler or a Thumb entry alone does not establish the contract.
 The return instruction and any calls on the path still execute.
 
+On x86-64 ELF, clearing all call-used registers can include RAX. Only a
+complete register scrub ending at every return, in its returning block,
+distinguishes this zero from a result. A declaration, a caller or a byte
+patch takes precedence. In a single-exit void function HighC can express
+the matching x87 effects with `zero_call_used_regs("all")`, which also
+preserves the integer and vector clears. A zero calculated before the
+scrub, a partial sequence or an ordinary floating-point computation does
+not establish this contract.
+
 The return contracts settle that from each function's return paths, its
 callees and its callers together (`PipelineReturnContracts.cpp`). A path that
 never wrote the result register, where no parameter arrives in it, shows the
@@ -8131,7 +8166,11 @@ Its single retained job owns a value snapshot of the image, including bytes
 and metadata, and never borrows or mutates the live session on its thread.
 Completion publishes both the discovered identities and the detector's
 verified-entry/code-reference facts on the session executor, only if the
-function-list revision still matches. The computation releases its image
+function-list revision still matches. For a kernel with an up-to-date
+list and no function edits or recovered sizes, check each provisional
+entry against the ordered discovery result. If all survive, merge the
+new entries into the list and refresh names. A missing guess still
+requires full reconciliation. The computation releases its image
 before the result waits for publication. A stale job is drained before another
 starts; edits/reload do not accumulate retired snapshots. Errors remain SDK
 diagnostics, and destruction joins the job before SDK code can unload.
@@ -8260,6 +8299,14 @@ During a solve the previous records stay immutable. A reader can borrow
 its previous record until the invalidation walk finishes. Count the
 addresses found in both runs before skipping the search for removed
 entries. An insertion and a deletion can leave the total unchanged.
+
+For a selected AArch64 Linux kernel function, the shared analysis cache
+retains the preceding solve's entry reads. Its omitted-callee memo
+can reuse the code owners and function names from the image analysis.
+It keeps the name inventory and the owner index alive independently of
+the selected graph. A new export inventory invalidates the names. A
+change of image or symbol inventory drops both indexes. A run without
+shared indexes builds them on demand.
 
 On x86-64, `neverd_prepare_call_summaries_json` (`Pipeline::prepareCallSummaries`)
 solves the call-register summaries of every symbol start and the callees they
@@ -10190,6 +10237,14 @@ This preserves entry-boundary semantics without rescanning every sized function
 or decoding removed unsized bodies against different boundaries. Synchronous and
 background discovery publish through the same retained inventory path, retiring
 emitted source before the new catalog's names are read.
+For the width-only visitor, AArch64 uses the lift decoder and its ordinary
+fallback. Go preserves its physical decode boundary at UNDEF. Once an
+instruction has operand detail, a register-relative memory access on its
+own supplies no fixed address. The visitor still examines literal loads,
+control transfers, system instructions and the reserved and scalable
+vector groups. AArch64 and x86 reuse the independent references from the
+unsized walk because their contributions are independent of visit order.
+A request for disassembly still decodes all requested fields in address order.
 Publishing only a recovered extent preserves current function-name derivation
 and lookup indexes, since the names and their list positions stay unchanged.
 Names, exports and list changes retain their ordinary invalidation guards.
@@ -13190,6 +13245,13 @@ The LowIR no-return path proof lives in the low validation component, so call
 ABI checks do not depend on aggregate IR or MedIR. LowIR and MedIR consume the
 same architectural intrinsic-termination definition; both follow exceptional
 destinations after an ordinary no-return call.
+On AArch64 the internal no-return index also owns the machine-outlined
+routine entries for its image. It builds them once, on first use. Callee
+CFG builders for register effects, extra functions and nested termination
+proofs share those entries together with relocation and code ownership
+information. Proof depth, decoder state and each CFG remain local to the
+current walk.
+
 The internal no-return index requests a termination-only x86 CFG projection.
 It omits floating-return recovery when the body has no local ST use, TOP change,
 reset or FXAM. Such return values cannot affect this projection's control flow.
@@ -15082,7 +15144,12 @@ compare does not bound the high half of a live X index. An unsigned bitfield ext
 after the compare is that same value when both extracts use the same shift
 and mask, the field lies inside the compared width, and both read the same
 source bits (`ubfx w8, wS, #lsb, #width` before
-`ubfx x8, xS, #lsb, #width`). The extract is not the whole source register.
+`ubfx x8, xS, #lsb, #width`). The comparison can use a W register
+defined before a join. The X register holding the index can also differ
+from the comparison register, for either a mask or an extract. Keep the
+guard for the control-flow proof in these cases. Matching bit positions
+alone cannot establish that the values agree on every incoming path.
+The extract is not the whole source register.
 A different field, a signed extract, or a write of the source between the
 extracts is a different value. A logical right shift of a proved mask is that
 index when the shifted coordinates are exactly the dense range `0 .. N`. The
@@ -17706,6 +17773,23 @@ edges; it supplies no missing register value or original-prototype proof.
 Both local and forwarded pointer carriers use the target register model's
 pointer width, including four-byte x86 and ARM32 pointers.
 
+For a byte cursor, MedIR checks the full-width entry seed and a one-byte
+advance on each incoming latch, including a shared latch merging several
+advances. A byte load or store through that cursor can refine the input to
+a byte pointer. A wider access, conflicting field, exceptional entry or
+ambiguous seed does not supply this proof. Neither a byte pointer nor a
+unit stride proves NUL termination, array bounds or the original typedef.
+
+When a stack argument advances in its own incoming slot, use the ABI's
+mutable home and entry-SP offsets. Require the very same reload to supply
+the byte address and the unit increment written back there. A partial
+overwrite, another value, an unknown store or a wider access blocks that
+inference. Keep the slot and all its memory operations. Separately, a
+bitwise update through an entry pointer can identify an unsigned integer
+element when the updated bits include a load through that pointer, all
+direct accesses agree on its width and no other field is addressed.
+Neither role establishes alignment or permits alias-based forwarding.
+
 In the entry block a complete, aligned argument spill below the incoming
 stack pointer can carry that same identity to a full-width SSA reload.
 The proof uses entry-stack offsets, not matching temporary names. Unknown calls,
@@ -19139,6 +19223,10 @@ visible statement. This includes image-loaded call arguments as well as stack
 addresses used after the call; hiding a PUSH cannot erase its live producer.
 
 Additional callee CFGs are admitted in deterministic breadth-first order.
+Each caller visits its ordered set of destinations directly unless a
+nonreturning call or a function pointer contributes another edge. In
+that case the merged addresses are sorted and counted once per caller.
+Only the membership check for already queued entries uses a hash set.
 Parallel batches retain at most 32 bodies and use at most four independent
 decoders when symbol extents predict enough work; serial runs retain eight
 bodies. The wider window overlaps expensive callees across former batch
@@ -19146,6 +19234,10 @@ barriers without changing admission or publication order. Read-only
 image indexes and the existing synchronized no-return cache may be shared.
 Summary publication and format-call collection retain the original order,
 depth and count limits. `NEVERD_THREADS=1` restricts this phase to one worker.
+If every callee in the batch has cached facts, the pipeline skips the
+worker launch and checks those facts in publication order. A change to
+the fixed argument reads consulted by one callee still requires its
+body. A missing callee with an unknown byte count still enters the queue.
 The run's own functions are summarized in parallel before that frontier. Their
 formatted calls are read in parallel and joined in function order, which also
 decides the call each address keeps, and each summary then reads the joined
@@ -20005,6 +20097,11 @@ selects it. Its text is not recompilable and no patch can be made from it.
 function at is read as one the user made for that run, as
 `function-edits --create` makes one, and nothing is saved; an address
 inside a listed function says so first, as `decompile --func` does.
+A Fast reader builds its index from the complete list of functions.
+It classifies floating environment routines once using the final
+spellings, including any disambiguation. Each request combines their
+addresses with its import targets. Reading one function still accounts
+for calls to routines outside that selection.
 
 A native `FastViewReader` places catalog declarations for import slots once
 per image index. Each reading checks which stubs are bodies in its own set
@@ -20475,7 +20572,10 @@ AArch64 convention packs stack arguments at their own sizes, Go's keeps a
 caller's saved link register where the first word would be, N32's words are
 wider than its addresses, and on a 64-bit machine that keeps the high byte
 first a narrower argument lies at the high end of its word: those images
-list none.
+list none. For AArch64 and ARM, the register model checks for a Go
+module once and shares the result with the stack argument rules. A
+restricted read can omit the module, so this check can require a scan
+of the mapped segments for the Go function table.
 
 For Win64 kernel images, FAST supplements the fixed kernel catalog with
 the configured kernel headers. A native service absent from those headers
@@ -21105,7 +21205,11 @@ addresses for the `fast` representation of `neverd_ir_view_json`
 (`lib/sdk/capi/NeverDCAPIFast.cpp`, `FastView.h`). A native page can read the
 requested function with its bounded dependencies when that gives the same
 output as the whole listing. Successive pages share the function inventory
-and immutable fixup indexes. Import names are matched against the listed
+and immutable fixup indexes. The session view owns an immutable list of
+entries and names for the lifetime of its reader. The reader borrows
+those names and owns spellings it disambiguates. A standalone reader
+copies names by default so the original list can go out of scope.
+Import names are matched against the listed
 definitions through an index shared by these pages. Walking the dependency
 closure also supplies the initial function summaries. Inferred non-returning
 calls can still change the reachable paths and cause those callers to be
@@ -21408,9 +21512,20 @@ immediate can be listed separately when a conditional branch already
 targets code past the store before the next entry. The containing path
 continues from the end of the complete instruction.
 
-For a closed jump table the guards on every way into its block must bound
-the index. Entries are read only from memory that is read-only after
-relocation. A comparison of an unsigned difference can bound an interval
+Fast combines a conditional subtraction's sign and overflow into a
+signed comparison when the operands, width and condition match. It
+evaluates the two fallback flags separately on the other path. Adding
+a nonzero immediate carries at its modular negation, so the condition
+can be written as an unsigned comparison at the original width. Image
+addresses cannot supply a fixed threshold.
+
+For a closed jump table the index must be bounded on every way into its
+block. Entries are read only from memory that is read-only after relocation.
+Fast tracks possible set bits when several comparisons form a single
+index. A conditional increment can supply bit zero only if that bit was
+clear on both paths before the increment. The resulting low field must be
+contiguous and fit the table budget. A tighter incoming guard still wins.
+A comparison of an unsigned difference can bound an interval
 starting above zero. On x64 an unsigned test may be wider than the
 index source when the low bytes agree and the entire interval fits.
 A narrower test on x64 PE requires every reaching definition to clear
@@ -21464,9 +21579,27 @@ widened either way where the index's form bounds it below their weight, as a
 guard of a register's low word does of a masked byte, or a guard of a count of
 bits does of the count, which is no larger than the bits counted; a mask too
 wide to bound a table, as one that keeps a register's low word, leaves the
-bound to a guard. The index's form, as a mask or a clamp, bounds a table only
-where the guards do not bound it tighter: a compiler may test a masked value
-and size the table by the test. Where neither bounds it, the table is read as
+bound to a guard.
+
+An index can also pack comparison results into a contiguous field of low
+bits. The value graph follows the bits each comparison can set through
+zero extension, low-byte extraction, constant shifts, masks and OR.
+An AArch64 conditional increment supplies the low bit only if that bit
+was clear, so no carry can change the upper bits. The proof uses the
+guard expression depth and step limits. A missing input or a path that
+bypasses the definition cannot supply this bound.
+
+An AArch64 guard may test a field of a W register and recompute the
+same field of the X register for the table address. A logical shift and
+low mask must select identical bits entirely within the low word.
+If the compared field was saved across a join, follow it and the source
+together on every incoming edge, within the guard depth and case proof
+budgets. A different reaching value on either side prevents this
+comparison from tightening the table bound.
+
+The index's form bounds a table only where the guards do not bound it
+tighter. A compiler may test a masked value and size the table by the
+test. Where neither bounds it, the table is read as
 far as the values the index is carried from allow, through the registers the
 blocks before leave, where each is a constant or the integer result of a call
 to a function that returns only constants and what such functions return, as
@@ -22269,7 +22402,17 @@ holds the result, in the call's block or in a block a path from the call
 enters: on machines whose result register is also an argument register, the
 compiler passes a result on by leaving it where it is. Whether the callee
 takes that argument, and not only counts past it, as a convention that skips
-the first register does, is known once the first pass is done. A function
+the first register does, is known once the first pass is done. On an
+unpatched arm64 kernel a call can leave x1 clobbered before a second call
+that needs x2. Fast checks the second callee for reads and transfers of
+x1 before taking that gap as evidence for a result from the first call.
+This needs a direct call and a complete scalar body with no unknown calls
+or analyst overrides. An explicit argument still appears in the call.
+At a join, keep a second argument set along any incoming path. A setup
+before a direct call can survive that call. Discard it only if the
+callee sets x1 in every exit block. A conditional write in one block
+alone cannot establish this.
+A function
 that returns a value hands back what its callees there leave, so they return
 it too. Only a function the image calls, that its dynamic symbol table does
 not name, whose address no word of data, relocation or constant of code
@@ -26823,8 +26966,24 @@ inside guards. Verify the entire path to the return first. The operations
 before each test stay before it; each report runs only on its original
 edge. A reporting function that can return does not end a failure path.
 
-HighC can return the value on each edge of a final if/else when both
-edges assign the same full-width integer result carrier. Keep each RHS
+HighC can show nested rejections of distinct scalar constants as one
+`switch` on the same integer local. Each accepted value reaches the same
+continuation, the default returns, and each case keeps the address of
+its own comparison. A repeated load or an intervening write is not such
+a test. For a loop exit, keep a short-circuited indirect read in its
+own guard: a cursor check must still precede its sentinel read.
+Likewise, show a timeout separately from a masked status test on an
+already captured sample. Keep the read in place, even on the timeout path.
+Never split an eager bitwise operator this way.
+
+At the end of a void function a single predicated word store can show
+both arms of a flag update. Require a single bit and its complement on
+the same integer, an ordinary store and a simple destination. Each arm
+writes once with its original width and maps to the same instruction.
+
+HighC can return the value on each edge of a final if/else tree when
+every leaf assigns the same full-width integer result carrier. Check the
+whole tree first: an inherited value still needs the join. Keep each RHS
 at its assignment and map it to both the assignment and the shared
 return. Keep conversions, named objects and addressable storage explicit.
 For a void function, an empty final return after structured control can
@@ -26846,6 +27005,9 @@ A copy on the retry edge or a saved condition local to the body keeps
 the test inside the braces. If the loop is just a positive test with
 work and a retry on success and a break on failure, the predicate is
 already the header. Keep the work, including copies, on successful trips.
+When a trailing choice retries on just one arm, keep the final break
+on the other arm and the step after it. Do not move the test across a
+prefix that runs on the last trip.
 A final conditional continue followed by a break can instead test the
 retry directly. When the retry does work, test for the exit first and
 keep that work on the back edge.
@@ -26973,6 +27135,18 @@ entry, operation or transfer between them keeps separate statements. A
 comparison of two names is short even when an integer cast is needed.
 Keep the casts in the output.
 
+In a retry loop a sentinel test can also guard a predicate call. When
+both failures reach the same break, HighC keeps the argument read, the
+call and the second comparison in order on the right of `&&`. A visible
+integer capture stays an assignment there, with its own source span.
+An intervening store, a nonlocal entry or a protected call keeps the
+nested branches. HighIR never evaluates the guarded operand eagerly.
+When both arms of a logical AND or OR merely assign the complementary
+constants zero and one to the same integer temporary, HighC assigns the
+truth value directly. The load on the right stays conditional and both
+definitions remain navigable. A different constant or destination keeps
+the decision explicit.
+
 HighC can put a short exit before nested work instead of enclosing the
 work in an `else`. A write on the exit path stays before the transfer.
 Compare the exit with the work and its immediate children, not just
@@ -27003,6 +27177,23 @@ unreachable-code pass can drop statements up to the next live entry.
 Count a jump to the original loop test even if its address differs from
 that of the loop statement. This applies inside a branch as well. The
 region builder does not discard disconnected work on its own.
+
+After local exit recovery, a positive signed bound and an equality latch
+can form one pre-tested count. The private zero-initialized index must
+feed just one unit increment. Follow same-width copies back from the
+latch, preserve the last update and keep the bound invariant. A narrowed
+view, another entry or an index live on the zero-trip path rules this out.
+The new comparison belongs to the guard's instruction; the body keeps its
+original loop header and operation order.
+
+A pointer loop that fills a terminated span can also use one signed
+element index when both exits store the same zero and return the same
+constant. Require a private cursor, the exact end address and a store at
+the old cursor after each advance. For byte and two-byte elements the
+positive signed count times the stride is below the word modulus, so
+the first hit on the end address is precisely the last iteration. Use
+unsigned address arithmetic, and write the terminator at index zero if
+the body never runs. Keep observed stores and other cursor uses intact.
 
 With a complete Itanium call-site table, HighIR can instead isolate an
 ordinary prefix before all dispatch entries. Check the full graph first:
@@ -30834,6 +31025,17 @@ LowOps; decoded instruction records remain authoritative. After final
 instruction reachability and relocation-root suppression settle, published
 blocks materialize every retained operation and instruction boundary. Root,
 exception-edge and jump-table publication retain their existing ordering.
+Reachability checks for code references and unresolved branches reuse the
+final instruction set inside the published block intervals. This includes
+instructions with no LowOps. Each successor list keeps the first occurrence
+of a destination. Moving the entry block to index zero preserves the order
+of the other blocks and remaps both ends of every edge.
+
+For an arm64 Linux kernel the first branch resolution checks every
+decoded instruction for a saved scalar operand or an indirect branch
+other than a call. If neither exists, no scalar or table pass has a
+candidate. Later passes after exploring an address-taken entry still
+run in full. Test injections also keep the full sequence.
 
 The pinned Capstone x86 decoder owns LOCK/MOV-to-CS encoding validity and UD1
 instruction extent and operand details. NeverD's detailed, lightweight and
@@ -31823,6 +32025,12 @@ the condition once per access. Small literal assignments to plain 32-bit
 or 64-bit integer members prefer decimal. Narrow fields, contiguous bit
 masks and named enumerators retain their spelling.
 
+For repeated emissions, HighC can reuse its address index when the
+symbol list contains only named functions. A separate index records
+later names that outrank the first. A tied name leaves the winner
+unchanged. When the image has no imports and uses no linker prefix, the
+C link names are already present in the function name set.
+
 HighC virtual-call display uses the prepared image name index for Itanium
 vtables. It checks the primary address point, readonly relocated pointer slots,
 RTTI identity when present, and the declared receiver before naming a slot.
@@ -32593,6 +32801,981 @@ name still decides the match. While reading the file, the same fixed
 copy width is safe because the validated token index follows the
 dictionary.
 
+An embedded text label can also be an assembler continuation. For a raw or
+EFI arm64 Image, the loader binds a unique, defined BTF `FUNC` spelling to
+one executable kallsyms address. The BTF bounds must fall inside the linked
+read-only range. A malformed optional stream contributes no definitions.
+The BTF index builds the type table before indexing function names.
+Each name bucket points at a stable type entry. Hash and compare the
+spelling by content, even across different offsets in the string table.
+Keep one key for an ambiguous spelling and clear its unique function bit
+so neither a name lookup nor enumeration can bind any of its definitions.
+The index returns the same borrowed spelling for each lookup of a unique
+definition. Repeated compressed labels can therefore share one key until
+the loaded image takes ownership of the recovered names. For address
+lookups the sorted text starts are partitioned into at most one bucket
+per label. A search within a bucket still requires an exact address.
+If one spelling occurs at several addresses, a reachable direct call from
+a fully checked body can identify a local copy. Require one unaliased
+local label at the target and a unique BTF definition of that name.
+Publish the spelling and entry after the walk. A second walk from the
+callee's own entry can independently establish its length. It must
+account for every instruction and close all paths. A repeated BTF
+spelling permits the same checks for internal selectors, trailing
+replacement storage and a verified type word as an ordinary definition.
+These checks establish only a length. A patchable body cannot establish
+a fixed list update. An unbound label can limit a caller
+only when every byte up to the label belongs to the closed body. A
+previously published patch owner must pass the same check for its stated
+span. Both proofs require a BTF spelling at the called address. Reject
+unresolved control transfers, relocations and marked data. Apply a length
+established by an unbound label after checking the declarations.
+For a caller with a published length, skip the second walk when the
+stored instructions contain no direct call to a candidate local. An
+address filter can rule out a candidate or a nonreturning call. A hit
+still needs an exact destination and the same control flow checks. Select
+the layout once per entry. A single range with patch sites needs the
+selector checks but can skip cold-fragment tests. All layouts enforce
+the same limits on replacement storage.
+
+An outlined list update needs a separate check for each called copy.
+Require a single static BTF definition, a void result and pointers to
+one complete `list_head` with the two self-referential fields `next`
+and `prev` in that order. Track the origin of each pointer through
+the comparisons, including conditional comparison flags. On success
+the stores must link both directions. On failure the original arguments
+must reach the matching list checker. A head taken from global storage
+cannot establish an incoming head argument. Merge the declarations
+after checking other local bodies.
+
+With a valid BTF index but no unique definition, require a sole strong
+text label, a direct call from a checked body and a callee containing
+at least two instructions. Every instruction must be reachable. The
+last instruction must be `RET x30` or a direct branch back into the
+same body with a reachable `RET x30` on another path. In an Image with
+inline KCFI checks, a single word before the next label can be excluded
+when it is a checked type identifier or the next entry has an independent
+strong global declaration and the existing gap checks pass. Exclude
+patchable calls, data, replacement storage and unresolved code relocations.
+Calls in the second walk never justify more entries.
+A global label can share its spelling with a local at another address.
+When this prevents binding the BTF definition, subject the sole global
+label at its address to the same call and extent checks. Neither address
+acquires a declaration from the shared spelling alone.
+For a repeated spelling with a unique BTF definition, an address with
+exactly two local labels can independently establish the entry. Require
+the plain name and that same name followed by a dot and 32 hexadecimal
+digits. Use the plain spelling. The pair does not select a BTF type.
+The body walk and CFI checks still need their own evidence.
+Independently, a landing pad, return-address signing instruction or frame
+push at an eligible labelled start can corroborate that entry. A preceding
+text label bounds the backward search for a terminator before a possible
+shrink-wrapped prologue. The original spelling of a hashed local is retained
+unless the same address also states its shorter alias. For a marked entry,
+ignore global linker assignments delimiting Linux executable subsections,
+including the CFI jump table. A strong definition paired with a single
+weak alias supplies the strong spelling in either order. These labels
+establish no declaration or extent. Specialized routine
+declarations keep their precedence. Both decompilers use these entries from
+the loaded image without a companion ELF. Entry evidence leaves the selected
+body subject to ordinary instruction decoding.
+
+In an unlabelled gap a direct call can reach a register test immediately
+after a terminator. If its forward branch skips the frame save or return
+address signing instruction and reaches executable code, keep that save
+with the test. A separate direct call to the save or a text label at
+either instruction keeps the normal entry checks in charge.
+
+The final kernel function list also merges the ordered symbol runs.
+Keep the original symbol index as the tie breaker for aliases.
+
+A single strong global text name at a unique address can supply a
+source declaration through embedded BTF. Local names require independent
+evidence about the code at the address. Exclude aliases, split names,
+variadic functions, unnamed parameters and incomplete types. Require
+at most eight register-sized integer, enum or pointer parameters and a
+scalar or void result. A fixed definition may have no parameters. An
+ellipsis occupies a separate record with type ID zero. A test of an
+incoming register outside those arguments rules out the declaration.
+This includes a test just after a landing pad or an access that preserves
+all argument registers.
+An unused parameter alone gives no such evidence. The complete byte type
+`signed char` keeps its explicit sign in older tables without encoding
+flags. Pointers carry no inferred record layout. MedIR expands these
+declarations for requested entries and their direct calls. Fast keeps
+the register widths, signed results, pointer results and incoming names.
+It preserves an integer parameter's sign when the same register keeps
+that value at its declared width. Logical shifts and callers reading the
+bits of a narrower signed result use unsigned casts where needed. Pointer
+rendering checks whether the register is overwritten or used as an index.
+An explicit declaration takes precedence, and an image byte edit disables
+the embedded scalar defaults.
+
+Fast computes a word-sized sum, difference or product in an unsigned
+type when incoming signed parameters would otherwise let C discard an
+overflow path. In a complete single-block kernel leaf without a declared
+prototype, Fast also recognizes a sum of both 64-bit inputs clamped to
+the signed maximum. The selection must test the same sum against zero
+and each input using signed comparisons. This affects the displayed
+signature of the leaf alone. An image edit disables this inference.
+
+An unaliased public caller with a declaration can corroborate a local
+definition when parameters point to the same complete named BTF record.
+If the positions differ, also require the same nonempty parameter name
+at the same BTF string offset. Check both scalar ABIs, both body extents
+and the exact local entry. A straight-line prefix can pass an argument
+from x0 through x7 directly to the first call if it has no patch sites
+or writes to the corresponding X or W register.
+
+In a caller without patch sites, track each candidate argument separately
+on all paths reaching the call. Follow full-width copies among x0 through
+x7 and the saved registers x19 through x28. Each arrival must have the
+pointer in the required register. The two arms of a branch can keep or restore the
+same value independently. Intersect
+the surviving copies at forward joins and discard them at
+targets of backward edges. A direct call to a uniquely declared public
+function with the ordinary ABI preserves only the saved registers.
+Other calls discard all copies. First rule out impossible transfers
+using the control flow alone. Then check explicit and implicit register
+writes on the surviving prefixes, including writes to W registers.
+The local definition supplies its own result and remaining parameters.
+
+A local caller can also pass a record pointer to a public callee with
+an independent declaration. Require a closed, stable body and check the
+same pointer flow in this direction. Every declared argument must be
+read in the entry block. A first direct call may supply this read for
+an unchanged pointer in the same argument position. A register outside
+the proposed signature, a conflicting field access or a different record
+at the call cannot establish the declaration. The fallthrough of an
+initial guard can expose a conflict but its reads alone cannot supply a
+missing argument. This check uses only declarations available before
+the local binding pass.
+
+A static definition can also sit between the same two uniquely
+declared globals in the text and in BTF. The only intervening type
+allowed before each FUNC is its own FUNC_PROTO. Require a direct
+call to the local entry from one of these globals. Every instruction
+of the calling body must be reachable and stable. The local body
+must also be stable and read exactly its declared argument registers
+in the entry block. The two orders alone cannot bind a declaration.
+
+With a global neighbor on just one side, require direct calls from
+that neighbor and a second independently declared global. The neighbor
+and local must be contiguous in text and adjacent in BTF. Require call
+landing pads at all three entries. Recheck each caller's entire body,
+including the path to its call, before any pending size or local
+declaration can supply evidence. Two calls from one function count once.
+
+The traced MMIO accessors in `asm-generic/io.h` can have multiple
+local copies of one BTF definition. A closed copy must read from or
+write to the original address at the declared width. A store must use
+the incoming value. Check both direct tracing calls, their declarations
+and their width arguments in bits. The calls may surround the access
+inline or occupy separate blocks selected by two jump labels. The arm64
+load alternative can replace LDR with LDAR at the same width, using the
+same source and destination registers. This establishes only the ABI.
+Widening a value for the trace alone does not widen the signature.
+
+Fast tracks an incoming value separately from later writes to its
+register. A full word copy of a byte flag can cross a block boundary.
+Follow the copy through joins and low slices up to a fixed work limit.
+Track the bits that could change after truncation. A carry or borrow
+can affect every more significant bit. A shift can move a high bit
+into the low byte. Both arms of a selection must fit, and its condition
+must be independent of the discarded bits. A fixed argument at a
+resolved direct call observes its settled width, as does a declared
+return. If the callee actually reads a wider input, use that width
+at the call and check whether the extra bits came from the caller's
+parameter.
+
+An untyped arm64 input used directly as the base of a multi-byte
+access can be a pointer even if the function later stores an integer
+in the same register. Print the pointer parameter separately and
+initialize the local integer from its bits. An index, a value only
+passed on, or a parameter explicitly declared as an integer supplies
+no such evidence.
+
+An exit through a declared void call leaves no defined integer result.
+When a conditional write makes the incoming x0 live only at the return,
+check the same body with the void result before counting x0 as an input.
+The whole-image pass revisits the decision if a caller consumes the value.
+If another path writes a result and some callers are unknown, require
+a direct exit through a void function declared by the image at that
+address. Preserve a value handed on by another function with unknown
+callers.
+
+The whole-image Fast pass also checks an untyped function when its only
+possible input is x0 and a path can leave it unchanged. Drop that input
+only when every caller is known, no caller reads, returns or passes on
+the result, and rechecking the body as void leaves no input. Keep the
+original evidence for a later read. A terminal direct call can carry a
+declared void exit through several wrappers. Follow the return edges
+back from an image declaration, stopping at a conflicting write, read,
+unknown exit or external override. A cycle alone supplies no evidence.
+
+A direct call that returns nothing can still leave bits in x0. If the
+machine code carries those bits into another expression, Fast prints
+`(callee(...), __left_by_call(x0))`. The call runs once. The second
+expression denotes the physical register after the call. Keep track of
+the listings that used this spelling while the return type was provisional.
+When a caller proves that the callee returns a value, render those listings
+again with the final return type.
+
+The reverse case is possible when a path stops at a trap. The complete
+listing can have no value to return even though analysis kept a use of
+x0 after the call. After the last argument and result refinements, check
+direct expressions against the rendered headings. Reprint only callers
+that used a result now shown as `void`. This step changes how the call
+reads in the listing and supplies no new facts to callers.
+
+For an untyped function with a settled four-byte result, Fast can also
+recognize an integer status. One return must supply a Linux error value
+between -4095 and -2 in w0. A separate return must supply zero or a
+different error in that range. The all-ones sentinel alone says nothing
+about signedness. A conflicting constant, an unresolved exit, a wider
+result or an explicit declaration rules out the inference. Print the
+errors as signed literals. Callers using the register bits still read
+the low 32 bits before a wider operation.
+
+After checking the inputs to a complete arm64 kernel body with direct
+branches, fold conditional jumps whose evaluated condition is constant.
+The graph keeps the block and statement indices and recomputes reachable
+predecessors and dominators. This keeps impossible exits out of both the
+listing and the backwards walk from a return. An unknown condition still
+allows either exit to pass on a result.
+
+For an unresolved exit, the whole-image Fast pass can also check a
+unique static BTF function that returns void. Require an unmodified,
+closed body with a call landing pad and a separate direct exit through
+a kernel function declared void. Treat the number of scalar parameters
+as a bound on observed register inputs. Neither the name nor this bound
+supplies a declaration. Reject a consumed result, a conflicting direct
+exit, float or stack evidence, or a result forwarded by another caller.
+Without the static BTF candidate, require every caller to be known,
+an independent path leaving the result unset and no path writing a
+return value. The direct void callee must have a complete scalar body
+without an unresolved return. An analyst override disables this inference.
+
+The compiler can omit the result of a local function when all callers
+discard it. Keep the declared scalar return type and annotate the Fast
+listing when at least one exit leaves that result undefined. Require an
+unmodified kernel, a private entry with known callers and only direct
+calls with independent kernel declarations as sources of the final
+register. At least one must be a void call whose result no caller uses.
+Another arm may end in a declared scalar call. Preserve both calls.
+An explicit write, an unknown exit, an analyst override, or a caller
+that consumes the value prevents this inference. This keeps a discarded
+result from creating a return value for a void callee.
+
+Fast can fold a call into a branch test. If neither arm has an effect
+after dead assignments are removed, print the condition as a discarded
+expression whenever it contains a folded call. Keep the original test
+order and short-circuit operators so each call runs on the same paths.
+
+A declared argument can be unused in a kernel configuration. When a
+whole-image analysis or a bounded callee view proves that a fully decoded
+callee never reads such a register, a conflicting caller can omit that input
+from its own declaration. Require the original kernel declarations for
+both entries. The register must reach the call unchanged on every path,
+and an actual read in the caller still counts. Keep the argument position
+at the call and mark the unused register. If the callee makes calls of
+its own, check every forwarded position against the next declaration
+and the body's observed reads. A later use, unknown destination or
+indirect slot prevents this inference. The result register can also
+pass through unchanged. For x0 require a new assignment before the first
+direct call in the entry block.
+
+Run the unused argument check once no caller needs its summary read
+again. Discovering a non-returning function with no callers can end
+the last round without queuing any work. It must still leave unrelated
+callers with the same argument checks.
+
+For a void callback with a single pointer named `discard`, the loader
+can check x0 independently. Require an intact body with no reads of
+that register. Each outgoing call must reach a known no-argument helper
+or an entry that replaces x0 with a constant immediately after its
+landing pad. Fast may then ignore the incoming x0 at that call if the
+caller computes a fresh result and never consumes the callback result.
+The callback keeps its formal argument. User overrides disable this
+inference.
+
+A single-body Fast request does not walk the callee. Embedded BTF can
+establish that an unpatched Image was built with lock dependency tracking
+disabled. This applies both to a flat Image and to a Linux Image loaded
+through the PE reader because it carries an EFI stub.
+Require unique, complete, empty structures for both `lock_class_key` and
+`lockdep_map`. Check the object, name and key pointer types on the strong
+timer, mutex, semaphore or wait queue initializer. For a timer also check
+the callback and flags parameters. Only the trailing name and key can be
+unused under this rule. An available callee summary takes precedence.
+For the kernel log routine, Fast retains the format pointer,
+the signed integer result and the variable argument list.
+
+On older Images without a BTF range, the public `linux/string.h`
+interfaces `strcpy`, `strcat`, their bounded forms and the three
+element-sized `memset` variants can return the original destination
+without ever defining x0. Require a single strong global spelling and
+a closed leaf extent with no alternatives or jump labels. Check the
+argument reads, store width and preservation of both x0 and its w0 alias
+using full instruction detail. These contracts apply to both listing
+modes and do not classify the leaf as an assembly memory primitive.
+
+For the arm64 system-call wrapper convention, require a matching wrapper
+spelling and a linked address in the bounded read-only native or compat
+system-call table. A verified CFI slot also identifies its implementation.
+The argument is the saved register frame. The system call's user arguments
+are fields reached through that frame.
+
+A linked kernel may retain additional handlers outside the dispatch
+tables. On an unpatched Image a unique, strong definition can supply its
+own BTF prototype when an actual table implementation has the same
+signed 64-bit result and single pointer to the unique `pt_regs` record.
+Check both entries for uses that contradict the argument count. Keep
+the handler's declared parameter name and leave the table membership
+unchanged.
+
+For a Clang CFI jump table, require linked bounds, a complete `B` or
+`BTI c` and `B` slot and a matching implementation label outside the table.
+The executable slot occupies four or eight bytes. A single public definition
+of `foo` can name the body reached by a local `foo.cfi_jt`, or the slot
+branching to a local `foo.cfi`. With a complete BTF declaration, a single
+local spelling and no competing declaration, both entries use the same
+signature. Check incoming registers on the implementation. A direct branch
+to that implementation can establish its entry even without a landing pad.
+The slot and body keep their own addresses and names. A branch to a
+text-section boundary can still identify a local slot when the exact
+implementation label and a landing instruction share the boundary.
+The linker assignment itself remains outside the function index.
+
+Clang also emits CFI groups with a type label and a range test in
+`__cfi_check`. The label alone cannot establish a group's size. Require
+the same base in the check, subtraction from the target, a rotation
+matching the slot stride, the unsigned bound, a return on success and a
+transfer to `__cfi_check_fail` on failure. A checker that saves the link
+register only on the failure edge must restore it there and authenticate
+the return. The address calculation can lead straight into the range
+test or reach a shared test by one unconditional branch inside the same
+checker. Measure both exits from their actual branch instructions in
+that block. A direct comparison of the target with the base followed
+by a branch on inequality proves only the single slot at that address.
+Require its unique type label, return, failure path and matching slot
+branch. Reject duplicate group types and overlapping ranges. A change
+to either the checker or the table also blocks recovery when the patch
+only changes data flow or its control flow is unknown.
+
+The alternatives pass may have named a body that owns a later patch.
+On a raw or EFI Image, the same checked slot can still supply its
+declaration. Require the published entry to match its sole strong
+global label and both entry words used for the register check to be
+stable. Keep earlier symbols and known routine ABIs in place.
+
+Some Android 12 arm64 images have neither BTF nor a type label for a
+checked range. Require every slot in that range to reach a name-matched
+body, with two distinct unaliased strong globals whose public declarations
+agree. Keep pointer targets distinct when checking that agreement.
+A malformed label, a missing slot or boot-time changes to the table
+or checker preclude this proof.
+
+On Images with BTF, two different globals in a checked unlabelled
+range can supply the same evidence. Each needs a unique, direct BTF
+binding. Compare the complete types including pointer targets. Only
+the signature is common to the group. Keep parameter names at the
+functions that declare them.
+
+The text index keeps the unique FUNC ID found during the name lookup.
+Compare the original types by ID, checking both IDs against the same
+BTF table. Duplicate names, external declarations and non-function
+records cannot supply IDs. A linear walk over the sorted entry addresses
+marks known functions before matching slots to bodies.
+
+A local definition in a checked range needs two other matching bodies.
+Each can be a local definition or a strong global accepted directly
+before the range was applied. Every slot must have one matching branch
+and a separate implementation. Require a closed extent and a matching
+text name for every witness. Each local also needs a unique static BTF
+definition. Accept a second local spelling only when it
+adds a 32-digit hexadecimal suffix to that name. All usable witnesses
+including globals must agree on the complete scalar types. Keep each
+local's own parameter names. They can fill an unnamed group declaration
+only if its register types agree. A named enum result requires the exact
+BTF tag. A substitution for a complete earlier pointer requires equal
+pointee types at the two positions in BTF. Neither extension supplies
+a group signature on its own.
+
+A checked slot can supply a signature before the body walk verifies
+that local definition. If all the parameter names are missing, let the
+independent body proof supply them. Check the return and every parameter
+for equal width, sign and pointer category first. A conflicting type or
+even one existing name preserves the original declaration.
+
+An optional build can supply the public Android 12 GKI module interface.
+The loader reads the named export and version tables in link order
+from the Image's read-only data. Each symbol uses three signed relative
+offsets, each based on its own field. The linker bounds and record
+widths must agree. Verify sorted names and string termination before
+using any entry. An export without a CRC cannot use a local declaration.
+Each declaration requires an existing function entry with a unique strong
+name, an exact PREL32 destination and the corresponding module version
+CRC. The declaration can fill a missing scalar type. Two such exports
+can also corroborate an unlabelled group when their complete source
+types agree. This supplies no entry addresses or symbol names to the
+function detector. The build option is disabled by default.
+
+An independent option reads public headers from the matching Android 12
+build at compile time. An Image without BTF must match the full release
+including the source revision. For an unresolved CFI range, check at least
+two distinct global definitions against unambiguous public declarations.
+Compare their full scalar types including named pointees. For an individual
+export, require the linked PREL32 entry, unique global and matching nonzero
+CRC from the build's optional `Module.symvers`. Decode the namespace
+relative to its own field. A literal zero in an assembly record denotes
+the empty namespace. A matching build provides namespace checks for
+both header and XML prototypes. Store only the qualified names, including
+exports that lack a usable header declaration. With XML alone, keep the
+name and CRC checks. The XML does not state the export namespace.
+For a non-exported function outside the CFI table, require one unambiguous
+text label at one verified function start and the matching embedded
+kernel configuration. The build checks the original compressed configuration
+against `.config` and retains its size and digest. Look for a single
+IKCONFIG record in the read-only region and compare its compressed bytes
+without decompressing any input. Reject an alias, a second occurrence of
+the name or an entry test of an undeclared register. This path cannot
+supply evidence for another function or repair a failed export check.
+If the image names an export or version table, the loader needs a valid
+export inventory to exclude exported names from this check. An image
+without any of these labels can still use its configuration and text
+labels to identify functions.
+Alternative instructions can establish a symbol before the ordinary
+function walk. After the CFI pass, allow a matching build declaration
+at such an entry only if that symbol has the sole global spelling and
+the first two instructions are stable. Preserve any previous symbol,
+specialized routine ABI or image declaration.
+Use the fixed arm64 widths of the Linux 5.10 integer aliases. Require
+the corresponding 64-bit configuration option for DMA addresses and
+for physical addresses, including resource sizes. A pointer annotated
+for user space, I/O, per-CPU storage or RCU still needs a complete
+pointee type for CFI agreement.
+
+When the original compressed configuration is available, consider the arm64
+headers and local headers of components with a Kbuild archive or object rule.
+For a configured libfdt object, recognize its C wrapper and read the two
+interfaces alongside the included library source. Recognize paired C++
+linkage guards around C prototypes. A group of adjacent macro invocations
+can supply declarations when the sole argument only supplies a literal
+suffix of each function name, as in BFQ's queue flags. Do not substitute
+types or execute directives. Require consistent declarations across the
+selected headers. An array parameter, a callback or an opaque pointer can
+establish a pointer register even when its full type is unknown. Keep such
+declarations out of CFI group inference. They can supply a signature only
+at the matching export CRC or the verified, non-exported definition.
+An unambiguous scalar or pointer typedef can supply such a register too.
+Resolve simple typedef chains after visiting all headers. A cycle, conflict
+or unresolved name leaves the whole dependent chain unknown. Array
+parameters with a literal or named bound still pass a pointer.
+Accept an unpacked enum only when its enumerators are implicit or literal
+and all fit the same 32-bit carrier. Unknown expressions, conditional
+enumerators and mixed negative and large unsigned values block inference.
+
+For an object with a corresponding C file, consider explicit top-level
+definitions as well. Ignore ambiguous definitions. A global function
+needs a strong text label. A weak text label instead requires both a
+complete public declaration and a matching `__weak` definition. An
+object rule selects a file by name. Its saved commands are never read.
+With `CONFIG_BPF_SYSCALL`, a complete `BPF_CALL_0` through `BPF_CALL_5`
+definition of an external `bpf_` helper describes a five-register wrapper.
+Linux pads the inputs with unused registers. The wrapper returns a
+64-bit unsigned value and takes five such values. Its inline helper
+retains the types spelled in the macro arguments.
+
+For file-local definitions, record a translation unit number. A function
+used as a value needs a verified CFI jump slot targeting the sole local
+label. Match the slot's
+instruction length to the stride of its checked group. An independently
+typed entry in the same unit must agree with its source signature and
+share the local name suffix. Reject a suffix shared between different units
+or a unit mapped to several suffixes. Apply the result only at an untyped
+entry. It cannot type other members of a group. The pack stores neither
+source paths nor image addresses.
+
+The pack distinguishes other static definitions from CFI targets. For
+a local spelling with a suffix, require an exact suffix match to an
+independently typed CFI target in the same translation unit. A plain
+spelling needs a chain of direct calls to or from a confirmed definition
+in that unit. An unaliased global text symbol can confirm the unit when
+its independent header or export signature agrees with the C definition.
+Use only calls reached in complete, unpatched bodies. Each function
+takes its own source prototype.
+
+The compiler can eliminate unused inputs and unobserved results from
+internal calls. Require reads of every declared input register before
+its first write in the straight-line entry block. For a scalar or pointer
+result require a reachable direct call in that unit followed immediately
+by an instruction reading x0 or w0 without redefining it.
+
+The generator builds a shared index of header and source spellings with
+one-based indices into both tables. Linear probing ends at an empty slot.
+The loader compares the entire spelling before using either entry.
+
+Trace events need an explicit prototype, matching argument names and a
+single unambiguous declaration. Event tokens are suffixes of the iterator
+name and can begin with digits. A unique trace iterator must reference its
+own named descriptor. For additional event declarations from built
+components or parameter typedefs, require the same embedded configuration
+check as for non-exported functions.
+For a single-argument `DEFINE_EVENT` wrapper, require one definition before
+the invocation, a literal event token and the same prototype and arguments
+as a class in that header. Accept the RCU event alias only for its exact
+trace or no-op conditional with RCU tracing enabled.
+The descriptor's CFI slot must lead back to that iterator. Check the
+saved argument widths, callback loop and zero return against the prototype
+before filling an absent type. A boolean argument needs the matching
+single-bit mask. Restricted vendor hooks load the first callback while
+saving arguments and advance by a full record before fetching its context.
+Only the iterator checks accept the arm64 LDAR to LDAPR alternative
+with the matching release, capability, width, base and destination. Another
+replacement at the same site still invalidates the check. An iterator
+declaration supplies no CFI group evidence.
+
+With BTF, an iterator can already have its own declaration. For a narrow
+parameter passed to an indirect callback, prove the callback site from
+the descriptor's name and iterator address, the context and target loads,
+the record stride and the back edge. Verify any inline KCFI check and
+each argument copy in both directions. Fast mode then considers only the
+declared low bytes at that call site when checking high-bit dependencies.
+The call target, all other instructions and unverified indirect calls
+retain their normal requirements.
+
+The Fast reader of a single kernel function looks up scalar declarations
+by entry in the immutable image. It projects argument registers on first
+use and stores each complete projection at a stable address for concurrent
+reads. A local CFI forwarder can borrow the public declaration without
+becoming a second independent source of the type. Inferred call facts
+remain local to a read. Whole-image listings and sessions with analyst
+declarations still merge the complete set before starting the workers.
+
+When reading just one untyped arm64 kernel function, Fast can also
+check the exit against a declaration in the image. Every return must
+forward the same direct call to a void function. An instruction that
+reads its result register or passes that result on prevents the
+inference. Keep the usual rules for edited images, analyst overrides
+and the image entry point.
+
+Read complete function encodings with up to eight integer or pointer
+arguments and a scalar or void result. A length-prefixed name is accepted
+only behind a pointer in a standalone signature. Other substitutions,
+variadic arguments and aggregates by value stay unresolved.
+A slot still needs a matching implementation.
+Reject unrelated body aliases and tests of undeclared input registers.
+A checked empty parameter list takes precedence over a BTF name shared
+with a function from another translation unit. For parameterized groups,
+keep an existing BTF declaration and its parameter names.
+
+When a branch tests a bit above a declared byte or halfword, the caller
+and the implementation must agree on the wider register input. Ordinary
+source recovery follows the tested bits back through masks, shifts and
+copies. The incoming paths must agree on the register and the bits.
+Fast recovery tracks which discarded bits can still reach each use,
+including shifted copies carried across a join. A call can read a narrow
+argument and leave a pointer in the same register. Check the inputs to
+the call before dropping the old register value. Keep tracking saved
+copies and values that bypass the call. A checked CFI forwarder shares
+the corrected width when both entries use the same declaration.
+When an index selects a table entry, all address bits matter even if a
+later instruction tests just one bit of the value loaded. The index can
+keep its declared width when masking before the load removes all
+dependence on its incoming high bits.
+
+In kernels with inline KCFI checks, the word before a function can hold
+a type identifier. Match
+the target-relative load, materialized identifier, comparison, skip, failure
+trap and register transfer together. A matching word after a terminal
+instruction can then be excluded from the preceding extent when no direct
+edge in the interval, alternative or static key reaches it.
+
+For a local function with one name, one address and one BTF definition,
+require this preamble here and at two independent definitions with the
+same identifier. Prefer two strong globals. With fewer than two, normally
+require three distinct, unaliased local labels including the candidate.
+Each local in this proof needs its own closed extent, static BTF definition
+and consistent entry-register use. A single global must agree as well.
+Compare the result and every parameter's width, sign and pointer category.
+For pointer chains compare target types after removing qualifiers and
+typedefs. Pointers to two distinct named structures can use identical
+registers. Reject conflicting witnesses even if a majority agrees.
+Use only the local definition's own parameter names.
+
+On a flat image, one strong global and two locals can also prove the
+two local declarations if they account for every occurrence of that
+identifier before an embedded text entry. Count the words independently
+of name and type lookup, including entries rejected earlier. Require a
+call landing pad, a stable preamble and a fresh walk of each unpatched
+body that closes at its known end. A provisional or previously published
+symbol cannot supply evidence for this three-member group.
+
+If exactly two static definitions account for the entire group,
+require the same type agreement, stable preambles, landing pads and
+closed bodies. In addition, each entry must have a linked address in
+the read-only area before BTF, next to a distinct confirmed function
+with a checked type word. Require a known link base and an aligned,
+unpatched pair of pointers. Exclude replacement storage, unresolved
+relocations and edited images. Only the two entries with these references
+can use this proof. The adjacent pointer never supplies their prototype.
+
+An alternative owner or target can already have a symbol before this
+walk. Preserve that symbol and its spelling. Its unique static definition
+can use an already established group of two strong globals or three
+independently verified locals. Require the same complete type and a
+stable identifier and entry. Resolve these definitions only after
+checking the entire group, so their provisional extents never count
+as evidence. Merge both sets in entry order before any lookup.
+
+The linker can put replacement storage directly before the identifier.
+Accept this layout for the same local proof only after an independent
+walk closes the preceding function exactly at the start of one contiguous
+storage range. Check its edges, patch sites, runtime targets and
+relocations. This proof leaves the published extent and code/data
+classification unchanged.
+
+Without a KCFI preamble, a closed local body can provide a second kind
+of evidence. Look for a direct call to a strong global with a previously
+verified declaration followed by frame restores and a return. The link
+register must be restored and the result must survive unchanged. For a
+forwarded value all such exits must agree on the target. Compare the
+result with the local BTF definition and require an unambiguous local
+label, allowing a matching
+compiler hash alias. Exclude patch sites, unresolved relocations and
+special calling conventions. These local results cannot corroborate
+each other.
+
+For a local void declaration with parameters, different callees can
+share a return block. Follow at most one direct jump from a call to
+the restores within this body. Every matching exit must call a directly
+declared public void function. Recheck reachability throughout the body
+and require all declared inputs to have been read in the entry block.
+Reject a first call that passes an undeclared live input. A later exit
+cannot validate a member access rejected at an earlier transfer.
+An internal NOP/branch selector can precede the exit calls if both
+paths close. No selector can immediately follow a call. Every matching
+call, any jump to the epilogue and the restoration sequence must
+follow the last selector.
+
+Check the entry block separately. Require a read of each declared
+argument before its first write and reject reads of undeclared inputs.
+When the first transfer calls the same global, a live argument can pass
+directly in its incoming register if both declarations refer to the
+same unique, complete, named BTF structure in that position. Reject
+extra live arguments passed to the call. Only this straight-line case
+can corroborate an empty argument list by forwarding. Stop if the entry
+block exceeds the inspection budget. A per-image cache reuses general register read
+and write masks for identical instruction words. Compute branch targets
+at their actual addresses.
+
+An arm64 Linux initcall can have a public CFI slot, a private wrapper
+and a separate local initializer. Keep all three entry points. The slot
+must already link to the wrapper and have a checked `int(void)`
+signature. Match the entire generated `__initstub__` name, including
+the module, counter, line, local name and level. Require one direct
+call to the adjacent local entry inside a balanced signed frame. A
+wrapper that replaces the result after the call does not establish the
+local return type.
+
+With BTF, require a matching unique static declaration for the local.
+On an image without BTF, require a checked CFI group for the slot.
+Reject an input read in the first block, an argument passed unchanged
+to a known callee, a return with the original x0 or a first transfer
+beyond the entry inspection budget. Require stable code throughout
+the wrapper. Only a BTF-backed local can have a runtime selector
+after the first transfer. Check all links against the original set of
+declarations before publishing any new ones.
+
+For a static function specified as void with no parameters, a return
+that still holds the incoming x0 can corroborate the declaration.
+Require an unambiguous binding, a closed extent and stable code.
+Track incoming x0 through x8 on every forward path within the same
+instruction budget. Visit pending addresses in ascending order, merging
+surviving inputs at each join. Only instructions reached with a live
+input consume the budget, so a forward branch can skip to a distant
+epilogue. Reject a read of any surviving input, an unresolved
+transfer or a backward branch. A path can stop at a verified direct call
+only if none of its arguments still holds an incoming value.
+
+A local definition may also be corroborated by an integer load or
+store through a live argument. Require a nonzero offset in a named BTF
+structure with one unambiguous layout. The access must cover a whole
+field. Reject partial, overlapping or bit-field accesses and conflicting
+offsets. Require every input in the declaration to be read before it
+is overwritten. The instructions through the first transfer must be
+stable. An unrelated patch later in the body cannot change an earlier
+field read. A function that owns an alternative can already have a size
+from kallsyms. Check that it starts with a call landing pad and walk
+its full extent again. Allow only internal NOP/branch selectors after
+the stable prefix. Check both paths and require every instruction to be
+reachable. A published length by itself cannot prove a declaration.
+
+An entry can read SP_EL0 into a temporary x8 through x17. Before the
+first possible field access it can also read TPIDR_EL1. Account for
+each write when tracking saved copies. For field evidence alone, a
+one-word alternative can select TPIDR_EL2 in the same register. The
+access still needs a live argument as its base and a fixed displacement.
+
+A single matching displacement can occur in unrelated
+structures. When its argument still reaches the first direct call in
+the same register, reject a conflicting pair of unique named records.
+A leading embedded record can have its container's address, including
+through an anonymous union. This exception never supplies positive
+type evidence.
+
+For a sign-extending load, compare the size in memory with the field.
+For a pair at a positive offset without writeback, check both lanes.
+A bulk copy that does not match two whole fields supplies no evidence.
+Follow a displacement into a structure stored by value only if one
+complete member contains the access at each level. Stop at pointers,
+ambiguous outer layouts and union boundaries.
+
+An X-register move preserves a pointer. A W-register move does not,
+and a write to either width kills the old value. An access through a
+copy can supply missing evidence only when all the copied accesses
+agree with the layout. After a forward guard, inspect at most the first
+fallthrough block before the join. Require two distinct fields across
+this path and stay within the same instruction budget.
+An unconditional forward jump can skip a loop body on entry. Count only
+complete fields accessed before that jump. Require a call landing pad,
+an unpatched function and an independent walk that reaches every skipped
+instruction and closes all paths within the function.
+
+Collect direct calls during the initial walk of each named BTF body.
+Reuse their offsets and targets for forwarded results, record arguments
+and local caller checks only after the walk closes. These sites arrive
+in traversal order. Check the first transfer in instruction order and
+sort the surviving receiver sites before use. Independent walks cannot
+contribute call sites to the next function.
+
+Adjacent labels alone give an upper bound. To size a new contiguous body,
+walk from the entry along fallthrough and direct jumps. Visit each word
+at most once. A later branch can reach a block skipped on entry. A cycle
+with no incoming edge leaves the extent unknown. The loader merges
+alternatives and static keys in patch-site order and assigns their sites
+to intervals as it walks the labels. Each contiguous walk tracks the
+next patch address and queues conditional branch targets before continuing
+on the fallthrough path. Once every word has been visited, queued targets
+can only lead back to visited code. Both sides of
+a one-word patchable branch count. For a straight-line replacement with
+a fallthrough first instruction in the original, the replacement reaches
+the continuation. Every remaining original instruction still needs its
+own proof. The linker sometimes places replacement storage immediately
+after a body. Exclude that suffix only if the records cover it completely,
+no call or jump from the body reaches it and no path falls into it.
+Require all direct jumps to stay inside and all paths to close.
+A return, a fatal BUG or a call to a known non-returning routine can
+end a path. A verified WARN resumes at the next word. An inline KCFI
+check reaches its transfer on the success edge, independently of how
+the failure trap is handled. After a terminal BRK the walk needs an
+independent path to every later word. Such a BRK can end the extent
+before a checked type word or an independent BTF definition.
+The decoder's resume rules apply here as well. An unverified BUG site,
+debug break or malformed KCFI check still stops the proof.
+For an otherwise untyped boundary, a conditional branch can establish
+that the last BRK belongs to the function. It must skip at least one
+instruction and land on the trap. Require a unique local or strong text
+name and a stable BTI C, PACIASP or PACIBSP at each entry. All paths
+must close and cover every executed word. A static key, a NOP/branch
+selector or a linear replacement can lie inside the body if both paths
+close. No patch may change the guard, trap or entry pads. Reject
+duplicate static keys at a site and keys that jump into replacement
+storage. Exclude a trailing replacement range only when the records
+cover it up to the next label. Apply this length after declaration and
+caller checks have finished.
+In an image with checked identifiers, this
+proof may leave a single unallocated word or a non-control word before
+a separately typed entry. In a linked Image an unreachable word before
+such an entry can also resemble a direct branch whose target lies outside
+all mapped segments. Any outstanding fixup, possible incoming edge or
+mapped destination rules out that exclusion.
+
+The early boot functions can have very long kallsyms ranges. Shorten
+`__primary_switch` only after verifying its literal load of the linked
+`__primary_switched` address, page calculation for the image base and
+indirect jump. Check that the literal lies in the excluded suffix.
+The continuation can end by clearing FP and LR and jumping to the
+strong, non-returning `start_kernel` entry. Verify both prefixes with
+the same reachability walk. Every word must be reachable, no path may
+skip part of a handoff and no call may target the excluded suffix.
+Apply these lengths after binding declarations and checking callers.
+
+A function can branch into a separately labelled `.cold` part and
+rejoin its main body. In images with checked KCFI identifiers, pair a
+unique BTF definition with one matching local fragment. Follow branches
+using each range's own PC and require every word in both ranges to be
+reachable. A branch must enter the start of the cold part and another
+must rejoin the interior of the main body. Fallthrough across the gap,
+an unresolved edge, a patched fragment or a call into either range
+prevents this proof. Publish just the contiguous main length after the
+calling conventions have been checked.
+
+With verified inline KCFI checks, a text entry can lack a BTF definition.
+Consider a single intervening word only when both adjacent entries have
+one strong text name each. Normally both begin with BTI c, PACIASP or PACIBSP.
+Prove that the preceding body closes before that word. Both landing
+pads must be stable. Inside the preceding body, accept only static keys
+or a single instruction that alternates between NOP and B. Check both
+paths. Reject unresolved relocations and data patches. Apply the same
+incoming edge checks as for repeated words
+below. Only shorten the extent. Infer no type or new function from the gap.
+
+When the word falls in a branch or system instruction group, both
+landing pads also need direct calls from independently closed bodies.
+This applies even if just one endpoint lacks an accepted declaration.
+Retain possible system instructions, traps and indirect transfers.
+An unconditional branch or call must point outside the image. A
+conditional branch must satisfy the same destination and register
+checks as the single-word global case below. The two calls can
+establish an extent without contributing to a repeated-type group.
+For a local function immediately before a global with an accepted BTF
+declaration, one pad can be absent. Require both independent calls,
+an unpatched preceding body and a first instruction outside the branch
+and system groups at the unpadded entry.
+
+With a BTF definition, one proof uses the same word immediately before
+three or more unaliased definitions with matching scalar types. Two
+suffice only when both are strong globals with independently accepted
+declarations and the word precedes no other text entry, even one with
+an ambiguous name. The preceding bodies must each close without the word.
+
+A single possible conditional branch between unaliased globals with
+accepted declarations admits another proof. With two stable
+call landing pads the call to the second entry suffices if the unique
+BTF FUNC records follow text order with at most the second function's
+own prototype between them. With just one pad require both calls, no
+selector in the preceding body and a first instruction outside the
+branch and system groups at the unpadded entry. Exclude unconditional condition
+codes and tests of the zero register. Reject a target in the body, at
+the intervening word or at any text label. For a short compare branch,
+a nearby target can still qualify under the repeated-word proof.
+
+Reserved encodings in the branch and exception groups can qualify with
+two stable call landing pads, a fully closed preceding body and a
+separately accepted declaration at the second pad. If just one entry
+lacks a pad, require two unaliased global definitions with accepted
+declarations, no selector in the preceding body and a direct BL to the
+unpadded entry. Verify each required call in a separate function whose
+size is already known. A caller published earlier for an alternative
+must have a unique strong global label and a directly bound BTF
+definition. Its body must reach the next text label or end one verified
+type word before it. Reject changes to the entry or call site and
+unresolved transfers. An interior static key or one-word NOP/branch
+alternative may select a path. Recheck reachability throughout the
+caller with both paths confined to the same body.
+
+An interior MRS that selects TPIDR_EL1 or TPIDR_EL2 can preserve the
+same fallthrough in the caller or preceding body. Require a single word
+and the same general register destination. Keep both entries, the call
+and the gap free of these patches. Retain the full set of data changes
+for value proofs. Only the register overwrite check for a subsequent
+field access can use the matching TPIDR alternatives described above.
+
+Exclude calls, unconditional jumps, register branches, traps, system
+instructions, authenticated returns with a PC-relative modifier,
+unresolved code relocations and data patches from the gap itself.
+A runtime selector must precede the gap. Both paths have to close within
+the shorter body. A stored NOP with a one-word replacement call to a known
+text entry reaches the next instruction even if the call never returns.
+Reserve the replacement target and keep this optional call out of
+argument evidence.
+Remove every candidate reached by a direct branch in any executable
+mapping, including code outside the published functions. A runtime
+replacement or static key target also rules out a gap. Check agreement
+and the remaining count before assigning any shorter extent. Such a gap
+stays untyped. An uncertain entry keeps an unknown extent.
+
+For a non-control gap before a landing pad without a BTF definition,
+the preceding body can end in a direct tail call. Require a matching
+PACIASP/AUTIASP or PACIBSP/AUTIBSP pair at entry and immediately
+before the branch. Its destination must be a separately confirmed
+function with a stable call landing pad outside both entries. Check
+the entire body with just this final branch allowed to leave. Reject
+patches or incoming edges that could bypass authentication.
+
+The search for direct edges uses the low 14 bits of a word address
+for B, BL, B.cond, BC.cond, CBZ, CBNZ, TBZ and TBNZ. A bucket mismatch
+can reject these sites before sign extension. Short compare branches
+bypass the filter because they encode only nine displacement bits.
+Decode each hit and check the full destination. Use the same signed
+short displacement when testing a known preamble for incoming branches,
+walking a body and excluding jumps past a switch guard.
+Both this search and the inline KCFI comparison search use bounded
+Highway loads when enabled, including for unaligned input, and a scalar
+loop for short inputs and tails. Neither search retains image state.
+
+During function discovery in a raw AArch64 kernel, the detector classifies
+groups of 64 words into masks for direct calls, conditional branches with
+nonnegative displacements, and possible prologues. It visits each mask
+in address order. The same checks for code ownership, embedded data,
+positive displacement and address overflow apply to the grouped scan
+and the scalar tail. A cancellable scan polls once per word before adding
+a group's hits to the worker's private results. Cancellation discards those
+results. Hosts without vector support use the scalar scan throughout.
+
+The kernel's read-only data can share an executable mapping with
+instructions. Exclude it from the scan when the embedded bounds agree
+with the text starts and the image entry. Skip known data words such as
+KCFI type identifiers in both loops. A link inside an exception vector
+can point past a self-loop into the same vector. Check the trampoline
+labels, continuation and patch ranges before ignoring that link. Another
+direct call to the destination still counts. A directly called body can
+also test a byte through an argument and skip the frame save. Keep the
+load, test and save together unless a separate label or call names the
+save.
+
+For a bounded kernel dispatch through boot-writable storage, Fast can
+show the load and computed jump in a partial listing. Require a complete
+file-backed table of instruction counts in writable data, or signed byte
+offsets in the loader's delimited hypervisor data in EFI text. The
+listing follows no destination and supplies no cases or call evidence
+from the initial bytes.
+
+A bounded switch can close an otherwise unknown function extent. Match
+the page and offset of the read-only table, case origin, indexed load,
+target addition and register jump. An unsigned comparison with a default
+branch bounds the index. A low mask or an unsigned bit extraction can
+also bound it without a default branch. In that case require the entire
+power-of-two table, even for repeated targets. The index can be computed
+before, between or after the two table address instructions. Reject a
+branch past any required setup or a conflicting register write.
+Byte and halfword entries count instructions forward. Signed word
+entries count bytes in either direction. A comparison on Wn bounds Xn
+only if the reaching definition cleared the high half or the load uses
+UXTW. An immediate W add or subtract directly before the comparison
+has one destination. So does an unsigned-offset byte, halfword or word
+load into W. Check these forms directly and use decoded register masks
+for other reaching writes. Either destination of a non-updating W pair
+load can supply that definition. An X mask retaining a low prefix or an unsigned extraction
+from either half also works if the result fits in 32 bits. An earlier
+conditional exit can preserve Wn on fallthrough. A W copy
+after the guard may supply a different index register and clear its high
+half. Follow the source back to the compare even when the copy falls
+between or after the two table address instructions. If the code
+extracts the index twice, require the same low-word mask or bit range,
+the same destination and a distinct source that stays unchanged
+between the W and X forms. Permit interleaved argument setup, loads,
+stores and prologue instructions only if they preserve NZCV and each
+live register. Check both destinations of a pair load. Reject any path
+that can bypass the definition or guard, including a case from a different
+switch. Require every table to fit in constant file data, every case to
+land on a local instruction and every path through the original body to
+close. Even without BTF, exclude unresolved alternative transfers
+anywhere in the body, including conflicts over sites or replacement
+storage. A data-only alternative must leave the table, dispatch and
+reaching index definition unchanged. The table cannot overlap replacement
+storage. When a contiguous replacement suffix follows the last instruction,
+use the same shortened body for the switch cases, direct branches, calls
+and selector paths. None may enter the suffix. Apply the resulting length
+after the direct-edge declaration checks. For an unmodified image, a
+prologue inside that closed switch cannot establish another entry by
+itself. An explicit BL to such a prologue still undergoes ordinary
+entry verification even when the switch has a known size. A plain
+branch to the prologue does not have that effect. The CFG builder
+still owns the indirect edges.
+
 For an unlabelled kernel frame, the return of a preceding routine can
 establish separation, including in the EFI stub where compressed symbols
 may be absent. Padding or a call to a non-returning routine does not prove
@@ -32738,6 +33921,20 @@ code, not replacement storage. Keep both successors even when the unchanged
 branch exits the function. Where the paths rejoin before a switch guard,
 earlier edge filters can leave a merge in the index and a single live-in
 in the comparison. Match only when every arm carries that same live-in.
+
+Other callback records can rewrite a complete sequence. Exclude their
+sites from evidence that requires fixed control flow. For a single
+`DSB SY` that the same NOP callback can remove, both forms preserve
+the integer registers and fall through. Keep the original barrier in
+the listing.
+
+The arm64 KVM callbacks `kvm_update_va_mask` and
+`kvm_compute_final_ctr_el0` specialize a fixed sequence in place. Match
+the unique global callback, its executable bounds, the complete
+instruction template and its register fields. The replacement can
+change a value but preserves fallthrough. This allows an interior
+sequence in a function length check. Any evidence about argument
+registers, a landing pad or a direct call still requires unchanged bytes.
 
 A large linked image can have more data pointers than one module ownership
 scan can visit. If the table bounds are complete, index the image's pointer
@@ -32898,7 +34095,13 @@ every aligned BUG break exactly once. Validate the filenames, line numbers
 and displacements as a unit. Incomplete or ambiguous evidence leaves the
 possible continuation intact. LowIR
 carries the resulting no-return effect through MedIR, and both C projections
-retain the original immediate. Register argument recovery keeps incoming
+retain the original immediate. Fast resumes at the following instruction
+only for a validated WARN site with live instruction and table bytes inside
+the current code boundary. It preserves the inline break and memory effect.
+Fast also uses the fixed AAPCS64 declarations shared with the ordinary
+pipeline. Explicit declarations take priority. Physical entry conventions,
+patched bodies and routines requiring a body-specific probe stay outside
+these defaults. Register argument recovery keeps incoming
 AAPCS64 arguments live across shadow stack accesses, which update x18 and can
 define the link register. Kernel ABI hints use verified symbol names for
 source declarations whose arity cannot be determined from the instruction
@@ -32955,6 +34158,26 @@ or the verified window invalidate the proof. The RAS replacement is not
 contiguous function text.
 The separate FPSIMD save and restore helpers have a void result, including
 when x0 is written back while moving the last vector pair.
+
+An arm64 kernel leaf can save or load the full Z and P banks, restore Q
+registers and clear the predicates, or clear the upper Z bits and FFR.
+For complete, immutable bodies the C backends and fast listing emit the
+physical instructions as naked assembly. A partial lift, a live patch
+or an unresolved relocation prevents this proof. The fast source map
+retains one address per instruction.
+
+The scalar declaration requires separate evidence. A unique global text
+name selects a candidate. Without a landing pad, require the initial
+pair of Z transfers through X0, optionally after the guest's flag setup,
+or the branch over the upper clears followed by the first vector move.
+The body must match the bank layout, state and
+status pointers, and any length update or conditional FFR transfer. Some
+guest save and restore wrappers set X2 internally even when the caller supplies a third
+argument. For those entries the Android common release in the image must
+also establish the declaration in `asm/kvm_hyp.h`. An unknown
+release leaves the guest interface unconfirmed. Restore must load FFR
+through P0 before restoring the full predicate bank, then restore FPSR
+and FPCR from consecutive words through X1.
 
 Linux vector-state declarations describe scalar inputs and results, not
 a scalable C calling convention. The loader checks the transfer sequence
@@ -33395,6 +34618,23 @@ try with only `__except` clauses, and lands where falling off it goes, is
 that fall-through: tail copying (`duplicateSmallReturnTails`) leaves it to
 the later jump removal and copies no tail there: a copy only repeated the
 tail that follows, and the code after an `__except` handler printed twice.
+Likewise, when ordinary control falls through to a shared calculation
+(pure assignments, one output store and an empty return), keep one copy.
+A branch can skip setup without duplicating the calculation or the store.
+A bare write, multiple effects and detached tails can still replace jumps.
+If an edge stores the result then jumps to a shared reload and return,
+leave the reload at the join. This applies to the same address and width
+with a real fallthrough, including a read through a single capture.
+
+When an early exit skips straight-line work, keep two bare returns at
+distinct instruction sites. A copied return at the same site can still
+be shared. For a lazy load, both paths can return the same direct call:
+one passes the loaded word, the other creates, stores and passes a fresh
+word. `foldDuplicateTerminalContinuations` can give those two values one
+private name without rereading the slot. It checks the full call and
+storage expressions, type conversions, confined uses and external entries.
+The producer keeps its call site; the shared consumer has no unique site.
+
 Late jump reduction merges `if (a) goto L; if (b) { L: S }` into
 `if (a || b) { S }` (`reduceSingleUseGotos`). The merged test evaluates `a`
 first, so a jump that entered the first test enters it, and it takes the first
@@ -34724,12 +35964,92 @@ A filter returns just one scalar.
 
 The parent may compare the word with the address of a possible target.
 A separate load and a memory operand of CMP both read the full pointer
-word, even when the parent never follows it. Only the zero flag from
+word, even when the parent never follows it. A handler may write
+through the pointer and join the normal path at one comparison. Trace
+every incoming path to a complete reload of the same slot into the
+same register. A second exit, a call, another read or a partial write
+along the way invalidates the proof. Only the zero flag from
 the subtraction may be observed. SETE or SETNE can replace the low
 byte of an address or a difference. Identify the masked byte write
 and check all normal successors for a read of the preserved high bytes.
 A handler can start before that write, so check the complete address
 registers there. Include possible return bytes in both checks.
+
+A leaf can read the pointer once before replacing it. Charge a write
+through that copy to the original object even when the store follows
+the replacement. Every incoming path must advance from installation
+without a retry or a handler entry. A private spill needs a complete
+write and reload of the same word and a matching stack restore. Check
+for surviving address bytes in EDX and for live cleanup flags when the
+caller has reserved the argument area.
+
+A protected call can also pass a relocated code address. In that case
+`RegistrationBorrowedCall` checks the wrapper and the callback for
+this invocation only. Both bodies must be straight-line code with an
+immutable instruction stream, balanced stack and restored nonvolatile
+registers. The wrapper must forward every other word in order. Track
+each activation's stack separately. The callback reads the slot, writes
+its replacement and returns either the old pointer or the one it
+installed. Carry that exact result back to the wrapper. An interior
+address and the address of the slot itself are ineligible. A read
+through an image input may fault on either side of the update. No
+parent or activation address may escape to that input.
+
+Record byte accesses through the old, returned and reloaded pointers at
+the outer call. Check both argument lists if the caller can keep the
+first object or select another. Only equality of object addresses may
+contribute to the scalar return. A fault can precede the restoring pop
+of any saved register. Recheck the carriers in the handler, accounting
+for the verified EBP setup by the runtime. These observations grant no
+independent calling convention to the wrapper.
+
+After a reset to the outer level, a Win32 parent can pass integer
+results to an eager CRT `printf` import. Check the immutable call and
+thunk bytes, the import slot and the complete, read-only format.
+Count whole stack words with the Windows scalar grammar. The format
+has its own word and each `ll` or `j` integer needs two. A push sequence
+must restore ESP. A reserved area must be private even on handler
+paths. Record the instruction and operation sequence of each store in
+argument order.
+
+Before omitting the writes in source, match the direct call and every
+stack argument to a distinct live store in the same block. Trace each
+store destination relative to ESP at the call. That offset can be exact
+even at a join with no known distance from the entry stack pointer.
+LLVM keeps the stores through exception reconstruction. Only
+an intact group followed by the same ordinary call in the same block
+can lose its physical writes.
+
+Both C writers use the complete Windows CRT format to map the source
+arguments to the original operands. On Win32, `I`, `z`, `t` and pointers
+use one word. A 64-bit integer can arrive whole or as two consecutive
+32-bit integers, low word first. Convert both words to unsigned before
+combining them and apply signedness to the result. A missing or
+incompatible word invalidates the whole mapping. Never fold the
+following string into the pair or discard additional Win32 arguments
+on the strength of the format alone.
+
+Windows uses four bytes for both `int` and `long`. Keep a single `l`
+on an integer conversion separate from its carrier width. Recover the
+low 32 bits with the required signedness, then pass `long` or
+`unsigned long` through the ellipsis. A typed load of `int32_t` alone
+does not satisfy `%ld`.
+
+A narrow format that passes the full argument check and the image
+literal checks can print as a string at that operand. Its terminator
+bounds what the CRT reads. A separate use of the address, even as a
+`%p` argument in the same call, still refers to the original object
+and keeps the bytes after the terminator.
+
+The call pass uses the same complete format from `libc::windowsFormatText`
+for an eager Win32 CRT import. A realigned frame can lose its distance
+from the entry stack pointer while slots relative to the call remain
+exact. In a reserved area, require a whole store for every recovered word
+at a fixed ESP. Above the last required word each candidate must be an
+earlier store that feeds an argument through a full reload. Verify that
+exact load result at the later store. An extra value, a different import
+or an intervening overwrite preserves the entire suffix. Keep each local
+access in the graph independently of the argument count.
 
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
@@ -37423,6 +38743,11 @@ redundant writebacks and complete-overwrite proofs within independent regions
 and bounded acyclic branches. Calls, uncertain aliases, partial writes, cycles
 and exceptional/ordered observations retain their memory effects. Forwarding
 retains an unchanged call expression's instruction-navigation identity.
+A captured load and an immediate add or subtract stored by the same
+instruction to the same private cell are one in-place update. Keep that
+cell across successive steps rather than folding the entire counter into
+the final read. Separate instructions and dynamic addends still use the
+ordinary forwarding proofs.
 The integer comparisons with equally wide operands are among the operations
 it replays, so a comparison spilled inside its register's stale bytes
 (`seta al; mov [rbp-0x40], rax`) reaches the mask that reads it.

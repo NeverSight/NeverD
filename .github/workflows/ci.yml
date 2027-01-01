@@ -3,6 +3,11 @@ name: CI
 on:
   workflow_dispatch:
     inputs:
+      macos_unicorn_only:
+        description: 'Run only the pinned Unicorn return and nested callback regressions on macOS arm64'
+        required: false
+        type: boolean
+        default: false
       native_source_eh_only:
         description: 'Run native C++, Rust and Go exception-source fixtures on Windows x64 and macOS arm64'
         required: true
@@ -56,7 +61,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.windows_eh_cxx_frame_only && '-cxx-frame' || '' }}${{ inputs.windows_eh_protocol_only && '-seh-protocol' || '' }}${{ inputs.native_source_eh_only && '-source-eh' || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.windows_eh_cxx_frame_only && '-cxx-frame' || '' }}${{ inputs.windows_eh_protocol_only && '-seh-protocol' || '' }}${{ inputs.native_source_eh_only && '-source-eh' || '' }}${{ inputs.macos_unicorn_only && '-macos-unicorn' || '' }}
   # A dev push waits for the running one, so each finished run reports a result
   # and only the newest waiting push stays queued. Pull requests and other
   # branches still replace their older runs.
@@ -69,7 +74,7 @@ jobs:
   # llvm-style and evm-upstream-audit workflows.
   repository-checks:
     name: Repository and script checks
-    if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only }}
+    if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only && !inputs.macos_unicorn_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -166,7 +171,7 @@ jobs:
   # reports on its own and the native matrix does not wait for it.
   source-provenance:
     name: Source provenance
-    if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only }}
+    if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only && !inputs.macos_unicorn_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -188,7 +193,7 @@ jobs:
   build-and-test:
     name: Prebuild and test core (${{ matrix.name }})
     needs: repository-checks
-    if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only }}
+    if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only && !inputs.macos_unicorn_only }}
     runs-on: ${{ matrix.runner }}
     env: &ci-build-env
       SCCACHE_GHA_ENABLED: 'true'
@@ -587,7 +592,7 @@ jobs:
   test-profiles:
     name: Build and test (${{ matrix.name }})
     needs: [repository-checks, build-and-test]
-    if: ${{ !cancelled() && needs.repository-checks.result == 'success' && github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only }}
+    if: ${{ !cancelled() && needs.repository-checks.result == 'success' && github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only && !inputs.macos_unicorn_only }}
     runs-on: ${{ matrix.runner }}
     env: *ci-build-env
     strategy:
@@ -1090,7 +1095,7 @@ jobs:
 
   windows-context-oracle:
     name: Windows caller context (${{ matrix.arch }})
-    if: ${{ github.event.action != 'closed' && !inputs.windows_eh_only && !inputs.native_source_eh_only }}
+    if: ${{ github.event.action != 'closed' && !inputs.windows_eh_only && !inputs.native_source_eh_only && !inputs.macos_unicorn_only }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     strategy:
@@ -2113,3 +2118,50 @@ jobs:
           name: native-source-eh-${{ matrix.runner }}
           path: build-source-eh/evidence/
           if-no-files-found: error
+
+  # Exercise the pinned engine directly: a NeverD instruction budget would
+  # bypass the uncounted return path. Keep this in full and focused CI.
+  macos-unicorn:
+    name: Unicorn macOS arm64 regressions
+    needs: repository-checks
+    if: ${{ !cancelled() && (inputs.macos_unicorn_only || needs.repository-checks.result == 'success') }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Unicorn pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: third_party
+          persist-credentials: false
+
+      - name: Build x86 guest tests with the Apple Silicon JIT
+        shell: bash
+        env:
+          ARCHFLAGS: -arch arm64
+        run: |
+          if [[ "$RUNNER_ARCH" != ARM64 || "$(uname -m)" != arm64 ]]; then
+            echo "::error::Unicorn regressions require a native Apple Silicon runner"
+            exit 1
+          fi
+          git submodule update --init --depth 1 -- third_party/unicorn
+          cmake -S third_party/unicorn -B build-unicorn-macos \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang \
+            -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=ON -DUNICORN_INSTALL=OFF \
+            -DUNICORN_LEGACY_STATIC_ARCHIVE=OFF -DBUILD_SHARED_LIBS=OFF
+          grep -Fx '#define HAVE_PTHREAD_JIT_PROTECT 1' build-unicorn-macos/config-host.h
+          cmake --build build-unicorn-macos --parallel 3 --target \
+            test_x86_page_links test_x86_exit_reuse test_x86_live_code_write test_nested_run
+
+      - name: Check uncounted x86 returns and reused exits
+        shell: bash
+        run: |
+          build-unicorn-macos/test_x86_page_links test_return_to_until
+          build-unicorn-macos/test_x86_exit_reuse ExitsMoveWithBlockHook \
+            ExitsMoveWithInsnHook CacheRequestAtExit NestedRunWithOtherExit
+          build-unicorn-macos/test_x86_live_code_write test_edit_next_instruction
+
+      - name: Check JIT state across nested callbacks
+        shell: bash
+        run: |
+          build-unicorn-macos/test_nested_run test_nested_error test_nested_code_buffer \
+            test_request_in_callback test_run_in_fetch_hook

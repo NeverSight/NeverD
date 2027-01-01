@@ -14,7 +14,6 @@
 #include "neverd/Common.h"
 #include "neverd/libc/LibCFortify.h"
 #include "neverd/libc/LibCNames.h"
-#include "neverd/libc/LinuxKernelNoReturn.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/libc/WindowsCRT.h"
@@ -690,8 +689,8 @@ bool waitsForKernelPanic(const BinaryImage &Img, const Symbol &Sym) {
 bool isNoReturnKernelDefinition(const BinaryImage &Img, const Symbol &Sym) {
   if (!Sym.IsFunc || Sym.Origin != NameOrigin::Stated)
     return false;
-  if (Img.AArch64LinuxKernel)
-    return isLinuxKernelNoReturnName(Sym.Name);
+  if (const auto &Kernel = Img.AArch64LinuxKernel)
+    return Kernel->isNoReturnTextLabel(Sym.Addr, Sym.Name);
   // Match the linked Linux declarations, not an import or a user-space
   // homonym. The call remains observable. Only its impossible normal return
   // must not contribute clobbered flags and registers at the caller's join.

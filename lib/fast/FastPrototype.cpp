@@ -9,9 +9,12 @@
 #include "FastKeys.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/AArch64/LinuxRoutineSignature.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/libc/LibCArityPrototype.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/MIPSInstructionRelocation.h"
 
@@ -157,6 +160,8 @@ StatedFunction fast::statedOfBoth(StatedFunction A, StatedFunction B) {
     });
     if (Same == B.Arguments.end())
       return !B.Variadic || A.Variadic;
+    Argument.Pointer &= Same->Pointer && Argument.Bytes == Same->Bytes;
+    Argument.Signed &= Same->Signed && Argument.Bytes == Same->Bytes;
     Argument.Bytes = std::max(Argument.Bytes, Same->Bytes);
     if (Argument.Name != Same->Name)
       Argument.Name = {};
@@ -165,13 +170,151 @@ StatedFunction fast::statedOfBoth(StatedFunction A, StatedFunction B) {
   if (A.Returns == Returned::Nothing) {
     A.Returns = B.Returns;
     A.ResultBytes = B.ResultBytes;
+    A.ResultPointer = B.ResultPointer;
+    A.ResultSigned = B.ResultSigned;
   } else if (B.Returns == A.Returns) {
+    A.ResultPointer &= B.ResultPointer && A.ResultBytes == B.ResultBytes;
+    A.ResultSigned &= B.ResultSigned && A.ResultBytes == B.ResultBytes;
     A.ResultBytes = std::max(A.ResultBytes, B.ResultBytes);
   } else if (B.Returns != Returned::Nothing) {
     A.Returns = Returned::Unknown;
     A.ResultBytes = 0;
+    A.ResultPointer = false;
+    A.ResultSigned = false;
   }
   return A;
+}
+
+// Both batch and bounded reads use the same register projection.
+static bool projectScalar(const types::BTFScalarDefinition &D,
+                          const IntegerArgumentLayout &Layout,
+                          StatedFunction &Function) {
+  if (D.Parameters.size() > Layout.Registers.size())
+    return false;
+  Function.Returns = D.Result.Bytes ? StatedFunction::Result::Integer
+                                    : StatedFunction::Result::Nothing;
+  Function.ResultBytes = D.Result.Bytes;
+  Function.ResultPointer = D.Result.Pointer;
+  Function.ResultSigned = D.Result.Signed;
+  Function.Arguments.reserve(D.Parameters.size());
+  for (const auto &[I, P] : llvm::enumerate(D.Parameters))
+    Function.Arguments.push_back({StatedArgument::Place::IntegerRegister,
+                                  P.Type.Bytes,
+                                  static_cast<uint32_t>(Layout.Registers[I]),
+                                  P.Name, P.Type.Pointer, P.Type.Signed});
+  return true;
+}
+
+const CalleeFacts *KernelViewPrototypes::lookup(const BinaryImage &Image,
+                                                const RegisterModel &Registers,
+                                                va_t Entry) const {
+  const auto &Kernel = *Image.AArch64LinuxKernel;
+  const auto &Defs = Kernel.ScalarDefinitions;
+  const auto Before = [](const auto &P, va_t At) { return P.first < At; };
+  auto It = llvm::lower_bound(Defs, Entry, Before);
+  if (It == Defs.end() || It->first != Entry) {
+    const auto &Aliases = Kernel.ScalarForwarders;
+    const auto Alias = llvm::lower_bound(Aliases, Entry, Before);
+    if (Alias == Aliases.end() || Alias->first != Entry)
+      return nullptr;
+    Entry = Alias->second;
+    It = llvm::lower_bound(Defs, Entry, Before);
+    if (It == Defs.end() || It->first != Entry)
+      return nullptr;
+  }
+
+  std::lock_guard Guard(Lock);
+  const auto [Pos, Inserted] = Entries.try_emplace(Entry);
+  auto &P = Pos->second;
+  if (Inserted) {
+    const auto Layout =
+        getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+    // The reader borrows the image, including the parameter names.
+    if (projectScalar(It->second, Layout, P.Function))
+      P.Facts = statedFacts(Registers, P.Function);
+  }
+  return P.Facts ? &*P.Facts : nullptr;
+}
+
+bool KernelViewPrototypes::declares(va_t Entry,
+                                    const StatedFunction *Function) const {
+  std::lock_guard Guard(Lock);
+  const auto It = Entries.find(Entry);
+  return It != Entries.end() && Function == &It->second.Function;
+}
+
+void fast::addLinuxKernelPrototypes(const BinaryImage &Image,
+                                    StatedFunctions &Out, bool IncludeScalars) {
+  const auto Layout =
+      getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+  for (const auto &[Entry, ABI] : Image.AArch64LinuxKernel->RoutineABIs) {
+    if (aarch64LinuxHasPhysicalEntry(ABI) || aarch64LinuxNeedsBody(ABI) ||
+        !linuxKernelSignatureIsCurrent(Image, Entry, ABI))
+      continue;
+    // linux/printk.h states the return type and the format pointer. The
+    // saved argument bank is not a list of fixed parameters. Leave the
+    // remaining operands to the ordinary variadic call analysis.
+    if ((ABI == AArch64LinuxRoutineABI::Printk ||
+         ABI == AArch64LinuxRoutineABI::WarnPrintk) &&
+        !Layout.Registers.empty()) {
+      StatedFunction Logger;
+      if (ABI == AArch64LinuxRoutineABI::Printk) {
+        Logger.Returns = StatedFunction::Result::Integer;
+        Logger.ResultBytes = 4;
+        Logger.ResultSigned = true;
+      } else {
+        Logger.Returns = StatedFunction::Result::Nothing;
+      }
+      Logger.Variadic = true;
+      Logger.Arguments.push_back({StatedArgument::Place::IntegerRegister, 8,
+                                  static_cast<uint32_t>(Layout.Registers[0]),
+                                  "fmt", /*Pointer=*/true});
+      Out.add(Entry, std::move(Logger));
+      continue;
+    }
+    const auto Hint = aarch64LinuxSVEContext(ABI)
+                          ? linuxSVEBankSignature(Image, Entry, ABI)
+                          : linuxKernelRoutineSignature(ABI);
+    if (!Hint || !Hint->ReturnComponents.empty())
+      continue;
+    StatedFunction Function;
+    if (Hint->ReturnType->Kind == NdTypeKind::Void)
+      Function.Returns = StatedFunction::Result::Nothing;
+    else if (Hint->ReturnLocation.Kind ==
+             SourceABICarrierKind::IntegerRegister) {
+      Function.Returns = StatedFunction::Result::Integer;
+      Function.ResultBytes = Hint->ReturnLocation.ValueBytes;
+      Function.ResultPointer = Hint->ReturnType->Kind == NdTypeKind::Ptr;
+      Function.ResultSigned = Hint->ReturnType->Kind == NdTypeKind::Int &&
+                              Hint->ReturnType->IsSigned;
+    } else
+      continue;
+    for (const auto &Param : Hint->Parameters) {
+      const auto &Loc = Param.Location;
+      if (Loc.Kind != SourceABICarrierKind::IntegerRegister ||
+          !Param.Components.empty())
+        break;
+      Function.Arguments.push_back(
+          {StatedArgument::Place::IntegerRegister,
+           static_cast<uint8_t>(Loc.ValueBytes),
+           static_cast<uint32_t>(Loc.RegisterOffset), Param.Name,
+           Param.Type && Param.Type->Kind == NdTypeKind::Ptr,
+           Param.Type && Param.Type->Kind == NdTypeKind::Int &&
+               Param.Type->IsSigned});
+    }
+    if (Function.Arguments.size() == Hint->Parameters.size())
+      Out.add(Entry, std::move(Function));
+  }
+  if (!IncludeScalars || !Image.BytePatchRanges.empty())
+    return;
+  Out.reserve(Out.size() + Image.AArch64LinuxKernel->ScalarDefinitions.size());
+  // These are complete scalar declarations. No hidden result pointer,
+  // split aggregate, FP argument or stack slot can displace an x register.
+  for (const auto &[Entry, D] : Image.AArch64LinuxKernel->ScalarDefinitions) {
+    StatedFunction Function;
+    if (projectScalar(D, Layout, Function))
+      Out.add(Entry, std::move(Function));
+  }
 }
 
 void StatedFunctions::add(va_t Entry, StatedFunction Function) {
@@ -225,7 +368,7 @@ unsigned fast::statedStackInset(const RegisterModel &Registers,
 
 std::optional<ArgumentShape>
 fast::statedArguments(const RegisterModel &Registers,
-                      const StatedFunction &Function) {
+                      const StatedFunction &Function, ParameterFacts &Facts) {
   // Where a callee may take its arguments off the stack, how many words they
   // are is what its returns take: the route reads that from the code.
   if (Registers.ArgumentsOnStack)
@@ -275,6 +418,12 @@ fast::statedArguments(const RegisterModel &Registers,
       if (P < Shape.RegisterBytes.size() && Argument.Bytes &&
           Argument.Bytes < Registers.cellBytes(Cell))
         Shape.RegisterBytes[P] = Argument.Bytes;
+      if (P < Facts.size())
+        Facts[P] = ParameterFact(Shape.RegisterBytes[P],
+                                 Argument.Pointer && Argument.Bytes ==
+                                                         Registers.AddressBytes
+                                     ? ParameterFact::IsPointer
+                                     : 0);
       continue;
     }
     const auto *At = llvm::find(Registers.FloatArguments, Cell);
@@ -375,7 +524,8 @@ fast::typedImportArguments(const BinaryImage &Image,
       Function.Arguments.push_back(*Argument);
     }
   }
-  auto Shape = statedArguments(Registers, Function);
+  ParameterFacts Parameters{};
+  auto Shape = statedArguments(Registers, Function, Parameters);
   if (Shape)
     Shape->IntegerPairs = Pairs;
   return Shape;
@@ -383,18 +533,16 @@ fast::typedImportArguments(const BinaryImage &Image,
 
 std::optional<CalleeFacts> fast::statedFacts(const RegisterModel &Registers,
                                              const StatedFunction &Function) {
+  CalleeFacts Known;
   const std::optional<ArgumentShape> Shape =
-      statedArguments(Registers, Function);
+      statedArguments(Registers, Function, Known.Parameters);
   if (!Shape)
     return std::nullopt;
-  CalleeFacts Known;
   Known.Arguments = *Shape;
   Known.ResultAddressKnown = true;
   Known.Variadic = Function.Variadic;
   Known.Declared = true;
   Known.Stated = &Function;
-  for (unsigned P = 0; P < kParameterFacts; ++P)
-    Known.Parameters[P] = ParameterFact(Shape->RegisterBytes[P], 0);
   return Known;
 }
 

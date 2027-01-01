@@ -2371,8 +2371,8 @@ TEST(HighCPointerAddresses, PreparedImageDataObjectsPreserveEmission) {
     std::string Source;
     llvm::raw_string_ostream OS(Source);
     CEmitterOptions Options;
-    Options.TheArch = Arch::X64;
-    Options.Format = BinaryFormat::COFF;
+    Options.TheArch = Current.Arch;
+    Options.Format = Current.Format;
     Options.Image = &Current;
     EXPECT_TRUE(Emitter.emit(Funcs, OS, Options));
     OS.flush();
@@ -2390,6 +2390,28 @@ TEST(HighCPointerAddresses, PreparedImageDataObjectsPreserveEmission) {
       makeImageObjectFixture(0x140003700, std::vector<uint8_t>(32, 9), false);
   Other.Sections.push_back(Sec);
   EXPECT_EQ(Emit(Prepared, Other), Emit(Plain, Other));
+
+  // An unlisted function owns its linker spelling even when data has
+  // the same name. Imported names and decorated names need a separate
+  // lookup. Reprepare one emitter as the set of spellings changes.
+  for (bool Imported : {false, true})
+    for (bool Decorated : {true, false}) {
+      BinaryImage Alias = Img;
+      Alias.Arch = Arch::AArch64;
+      Alias.Format = Decorated ? BinaryFormat::MachO : BinaryFormat::COFF;
+      constexpr va_t Function = 0x140001100;
+      Alias.Symbols.push_back(
+          {Decorated ? "_sized" : "sized", Function, 4, true});
+      if (Imported)
+        Alias.Imports.emplace_back().IATAddr = Function;
+      const auto Fresh = Emit(Plain, Alias);
+      Prepared.prepareImageFunctionNames(Alias);
+      EXPECT_EQ(Emit(Prepared, Alias), Fresh);
+      Prepared.prepareImageFunctionNames(Img);
+      EXPECT_EQ(Emit(Prepared, Img), Source);
+      Alias.Symbols.pop_back();
+      EXPECT_NE(Emit(Plain, Alias), Fresh) << Fresh;
+    }
 }
 
 // A read-only section of these bytes and read_byte(i), which reads the byte
@@ -5239,6 +5261,56 @@ int main(void) {
   B.CreateLoad(I64, B.CreateConstGEP1_64(I64, Slot, 1), true);
   ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
   EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+
+  // Proving both words as one object makes the same read valid. Replacing
+  // the first callback leaves the second field in that object untouched.
+  Img.Sections.front().Size = Img.Sections.front().FileSz = 16;
+  Img.ExactDataObjects.front().Size = Img.Symbols.back().Size = 16;
+  Put(Seg.Data, 8, 0x1000);
+  auto *Other = Function("other_call", 0x1060);
+  auto *Base = B.CreateIntToPtr(Load(4), B.getPtrTy());
+  auto *Next = B.CreateLoad(I64, B.CreateConstGEP1_64(I64, Base, 1), true);
+  B.CreateRet(B.CreateCall(Type, B.CreateIntToPtr(Next, B.getPtrTy()),
+                           {Other->getArg(0)}));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.CodePtrRelocSlots.insert(0x3008);
+  Source = Print();
+  ASSERT_EQ(Source.find("extern uint64_t off_3020;"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  return swap_call(7) != 12 || swap_call(7) != 24 || other_call(7) != 12;
+}
+)c");
+  Img.RelDataPtrRelocSlots.insert(0x3009);
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+
+  // An unrelocated zero can stay in the table until the program installs
+  // the second callback. A fixup inside the empty field still needs a loader.
+  Img.CodePtrRelocSlots.erase(0x3008);
+  Put(Seg.Data, 8, 0);
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.RelDataPtrRelocSlots.erase(0x3009);
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      0x3008, RuntimeCallablePointerSlotKind::ELFTLSDescriptor));
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.RuntimeCallablePointerSlots.pop_back();
+  auto *Install = Function("install_call", 0x1080);
+  auto *Table = B.CreateIntToPtr(Load(4), B.getPtrTy());
+  auto *Field = B.CreateConstGEP1_64(I64, Table, 1);
+  auto *Old = B.CreateLoad(I64, Field, true);
+  B.CreateStore(Load(5), Field, true);
+  B.CreateRet(Old);
+  ASSERT_FALSE(llvm::verifyFunction(*Install, &llvm::errs()));
+  Source = Print();
+  ASSERT_EQ(Source.find("extern uint64_t off_3020;"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  return install_call(0) != 0 || other_call(7) != 24 || swap_call(7) != 12;
+}
+)c");
 }
 
 TEST(LLVMCPointerAddresses, ObjectsBesideAnELFResolverKeepTheirOwnStorage) {
@@ -30728,6 +30800,53 @@ TEST(HighCPointerAddresses, Win64CookiePhiPrefersIncomingParam) {
   const std::string Source = emitFunctions({High}, Arch::X64, &Img);
   EXPECT_NE(Source.find("report_gsfailure(StackCookie)"), std::string::npos)
       << Source;
+}
+
+TEST(HighCPointerAddresses, PreparedFunctionNamesKeepTheFirstOfEqualRank) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.addSymbol("sub_2000", 0x2000, 4, true).Origin = NameOrigin::Synthesized;
+  Image.addSymbol("preferred", 0x2000, 4, true);
+  Image.addSymbol("alias", 0x2000, 4, true);
+  Image.addSymbol("unaliased", 0x3000, 4, true);
+  HighFunc F;
+  F.Name = "caller";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeVoid();
+  for (va_t Address : {0x2000, 0x3000}) {
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(
+        Address == 0x2000 ? "sub_2000" : "sub_3000", Address, {});
+    F.Body.push_back(std::move(Call));
+  }
+  HighCEmitter Prepared;
+  const auto Check = [&] {
+    HighCEmitter Plain;
+    const auto Emit = [&](HighCEmitter &Emitter) {
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
+      EXPECT_TRUE(Emitter.emit({F}, OS, Options));
+      OS.flush();
+      return Text;
+    };
+    Prepared.prepareImageFunctionNames(Image);
+    const auto Source = Emit(Prepared);
+    EXPECT_EQ(Source, Emit(Plain));
+    EXPECT_NE(Source.find("preferred("), std::string::npos) << Source;
+    EXPECT_NE(Source.find("unaliased("), std::string::npos) << Source;
+  };
+  Check();
+  Image.addSymbol("storage", 0x4000, 8, false);
+  Check();
+  Image.Symbols.pop_back();
+  Check();
 }
 
 TEST(HighCPointerAddresses, CallNameUsesImageFunctionSymbol) {

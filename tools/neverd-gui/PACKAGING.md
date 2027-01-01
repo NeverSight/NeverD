@@ -195,6 +195,47 @@ naming, run:
 python3 tools/neverd-gui/package_linux.py deb /path/to/neverd-<release-id>-linux-aarch64.tar.xz --version <release-id> --arch aarch64
 ```
 
+### Cross-compiling Linux arm64 on an x86_64 host
+
+Configure with a toolchain file that sets `CMAKE_SYSTEM_NAME Linux` and
+`CMAKE_SYSTEM_PROCESSOR aarch64`, the aarch64 Qt kit in `CMAKE_PREFIX_PATH`,
+`QT_HOST_PATH` pointing at the host Qt kit, and the arm64 Python development
+library, for example `-DPython3_LIBRARY=/usr/lib/aarch64-linux-gnu/libpython3.13.so`
+and `-DPython3_INCLUDE_DIR=/usr/include/python3.13`. Enable the arm64 multiarch
+packages first:
+
+```sh
+sudo dpkg --add-architecture arm64
+sudo apt-get update
+sudo apt-get install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu clang lld patchelf \
+  libpython3-dev:arm64 zlib1g-dev:arm64 libssl-dev:arm64 \
+  libgtk-3-0t64:arm64 libwayland-cursor0:arm64 libwayland-egl1:arm64 \
+  libice6:arm64 libsm6:arm64
+```
+
+The GTK, Wayland, `libICE` and `libSM` runtime libraries are loaded by the Qt
+platform and GTK theme plugins. Qt's dependency deployment resolves them from
+the target multiarch directories, so the desktop package is incomplete without
+them. `patchelf` relocates the bundled libraries.
+
+Qt 6 does not generate Linux runtime deployment when `CMAKE_CROSSCOMPILING` is
+set. For cross-built Linux packages the project generates the equivalent
+deployment with Qt's generic deploy path, so the Qt libraries, plugins and QML
+imports are installed as in a native build. The install also stages the target
+`libpython` in the build tree's `bin/` with a RUNPATH into the package `lib/`
+directory, so its `libz` and `libexpat` dependencies resolve to the bundled
+copies instead of conflicting with the system copies.
+
+The `neverd-desktop-deb` and `neverd-desktop-arch` targets are only defined for
+native builds. Package a cross-built archive with `package_linux.py` as shown
+above, using the archive's original CPack file name so the top-level directory
+matches. For Arch packages the packager sets `CARCH` to the target architecture
+(`aarch64` for arm64), so `makepkg` accepts the package on an x86_64 host:
+
+```sh
+python3 tools/neverd-gui/package_linux.py arch /path/to/neverd-<release-id>-linux-aarch64.tar.xz --version <release-id> --arch aarch64
+```
+
 Use the platform's engine/CLI filenames on Windows. Multi-config generators
 also require `--config Release` for both build and installation. Build the
 engine with `NEVERD_ENABLE_PYTHON_PLUGINS=OFF` for a package without Python.
@@ -207,6 +248,13 @@ the separately configured interpreter for process plugins. An unresolved Python
 runtime dependency stops packaging. MSVC builds install the selected compiler's
 redistributable libraries; the Python archive's bundled older VC runtime does
 not overwrite them.
+
+On a cross-compiled Windows ARM64 build, the interpreter found by CMake may be
+the host x64 Python. The engine build stages that interpreter's runtime DLL only
+when its PE machine matches the target. Otherwise it takes the DLL from
+`NEVERD_DESKTOP_PYTHON_RUNTIME`, or from directories listed in
+`NEVERD_WINDOWS_PYTHON_RUNTIME_DIRS`, such as an extracted ARM64 embeddable
+distribution. The build and the CLI packager reject mismatched Python runtimes.
 
 With the integrated Linux build, select the same Python major/minor interpreter
 and development library. The installer stages its standard-library modules and

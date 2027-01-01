@@ -152,5 +152,57 @@
       "c334f1f8ac91c79861e4ac3227099570fc0ad3f6f5fbb830e95207b8101fb1f7"
     ],
     "also_current": true
+  },
+  {
+    "path": "plugins/architectures/zenella/decoder/prezen_core.py",
+    "rule": "provenance-phrase",
+    "commits": [
+      "509ffe43cfd791371e07bbe7b8c7bbfb0fe0d64e"
+    ],
+    "line": "",
+    "reason": "The decoder retains a multi-line credit. The next two lines identify the amd-ucode-patch source file, repository and GPL-2.0-or-later license. The plugin NOTICE records this contribution and the decoder revision.",
+    "line_sha256": [
+      "4e7796a2519f641edb23d9a861a9aeb9772d9fd2a59aee60e60e413734c72574"
+    ],
+    "also_current": true
+  },
+  {
+    "path": "plugins/architectures/zenella/zenella.py",
+    "rule": "provenance-phrase",
+    "commits": [
+      "509ffe43cfd791371e07bbe7b8c7bbfb0fe0d64e"
+    ],
+    "line": "",
+    "reason": "The adapter credits Kaya Ercihan by name. Its docstring and NOTICE pin Zenella v2.2.0 at 687d821f7670761a7512ee3bbe2d5e51b849a8d5 and distinguish the bundled decoder from the NeverD adapter.",
+    "line_sha256": [
+      "c532e330abc8be8f4ffdb2e45de1c9440d450fe521cd74f27223beccdd6e8435"
+    ],
+    "also_current": true
+  },
+  {
+    "path": "tools/neverd-collab/tests/Agents.py",
+    "rule": "private-path",
+    "commits": [
+      "8ee249b718d49b0173c1aceeeec79f47c4d44908"
+    ],
+    "line": "",
+    "reason": "The direct assignment test requires agentStart to reject an objective containing a fictitious Linux home path. This is a negative input, not a path read from the machine.",
+    "line_sha256": [
+      "6873fcb48c4926f23222b1f4a7611ef3711cc674ed5402cc5632c616b9ecc497"
+    ],
+    "also_current": true
+  },
+  {
+    "path": "tools/neverd-gui/tests/AppearanceTests.cpp",
+    "rule": "private-path",
+    "commits": [
+      "7bc918904671406616b515158998b85f21ae64c9"
+    ],
+    "line": "",
+    "reason": "pdbPromptAlignsBothLocations pairs a fictional macOS copy of the Canvas PDB with a recorded Windows location to check both accessible names and native separators. The dialog receives synthetic metadata.",
+    "line_sha256": [
+      "029d79dfa8c729b52e5090cc5079b77190e19c7a66b28569c16ef632a7899e6f"
+    ],
+    "also_current": true
   }
 ]

@@ -233,10 +233,7 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   Name.consume_front("__pi_");
   // Local linkage can append a 32-digit hash. Only recognize the exact
   // suffix so derived symbols such as CFI jump entries keep their own ABI.
-  if (const auto [Base, Hash] = Name.rsplit('$');
-      !Base.empty() && Hash.size() == 32 &&
-      llvm::all_of(Hash, llvm::isHexDigit))
-    Name = Base;
+  Name = unhashedName(Name, '$');
   if (auto Callback = cfiCallbackABI(Name))
     return Callback;
   // The separately linked hypervisor prefixes even the position-independent
@@ -259,10 +256,7 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   if (auto Fault = Name; Fault.consume_front("__kvm_nvhe_") ||
                          Fault.starts_with("kvm_hyp_handle_") ||
                          Fault.starts_with("fixup_guest_exit")) {
-    if (const auto [Base, Hash] = Fault.rsplit('.');
-        !Base.empty() && Hash.size() == 32 &&
-        llvm::all_of(Hash, llvm::isHexDigit))
-      Fault = Base;
+    Fault = unhashedName(Fault, '.');
     if (Fault == "fixup_guest_exit" || Fault == "kvm_hyp_handle_memory_fault" ||
         Fault == "kvm_hyp_handle_dabt_low")
       return ABI::KVMGuestFault;
@@ -821,6 +815,9 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       {"flush_smp_call_function_queue", ABI::FlushSMPCallQueue},
       {"__schedule", ABI::Schedule},
       {"ftrace_dump", ABI::FtraceDump},
+      // asm-generic/bug.h declares a returning void logger, even where
+      // printk returns int and panic never returns.
+      {"__warn_printk", ABI::WarnPrintk},
       {"warn_slowpath_fmt", ABI::WarnSlowpathFormat},
       {"binder_debug", ABI::BinderDebug},
       {"_dev_emerg", ABI::DeviceLog},
@@ -949,6 +946,9 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       {"__dma_flush_area", ABI::AddressAndSize},
       {"__dma_map_area", ABI::DMAWithDirection},
       {"__dma_unmap_area", ABI::DMAWithDirection},
+      // linux/interrupt.h. The routine can share its address with the
+      // boundary of the softirq entry section even on a BTF-enabled link.
+      {"__do_softirq", ABI::VoidFunction},
       {"__flush_icache_range", ABI::StartAndEnd},
       {"__flush_cache_user_range", ABI::RangeReturnsLong},
       {"caches_clean_inval_user_pou", ABI::RangeReturnsLong},
@@ -1370,6 +1370,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
       "compat_blkdev_ioctl",
       "compat_ptr_ioctl",
       "compat_sock_ioctl",
+      "compat_sys_call_table",
       "copy_",
       "cpu_",
       "cpuhp_report_idle_dead",
@@ -1474,6 +1475,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
       "kvm_arm_init_sve",
       "kvm_arm_target_impl_cpu_init",
       "kvm_arm_timer_",
+      "kvm_compute_final_ctr_el0",
       "kvm_hyp_handle_",
       "kvm_hyp_init_protection",
       "kvm_init_",
@@ -1548,6 +1550,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
       "recalc_sigpending",
       "report_cfi_failure",
       "reserved_pg_dir",
+      "rest_init",
       "ret_",
       "run_local_timers",
       "run_posix_cpu_timers",
@@ -1585,6 +1588,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
       "swsusp_arch_suspend_exit",
       "sync_icache_aliases",
       "synchronize_rcu",
+      "sys_call_table",
       "syscore_resume",
       "task_clock_event_",
       "task_work_run",
@@ -1665,10 +1669,23 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   };
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
   std::optional<size_t> StartText, CreateTables, EnableMMU, NopCallback;
-  std::optional<size_t> PhysvirtCallback, HypVAUpdateCallback;
   std::optional<size_t> JumpStart, JumpEnd, KVMExStart, KVMExEnd;
+  struct Marker {
+    std::optional<size_t> Index;
+    bool Ambiguous = false;
+
+    void mark(size_t I) {
+      Ambiguous |= Index.has_value();
+      Index = I;
+    }
+    explicit operator bool() const { return Index && !Ambiguous; }
+  };
+  std::array<Marker, 2> SyscallTables;
+  Marker CFICheck, PhysvirtCallback, MaskCallback, CtrCallback;
+  struct RangeMarkers {
+    Marker Begin, End;
+  } BTF, CFI;
   std::optional<size_t> BSSStart, BSSStop, EData, ReadOnlyStart, ReadOnlyEnd;
-  std::optional<size_t> CFIStart, CFIEnd;
   std::optional<size_t> SplitStart, SplitEnd, EntryTextEnd;
   std::optional<size_t> FrameStart, FrameEnd, ExStart, ExEnd, TrampEnd;
   bool FramePI = false, FrameEndPI = false;
@@ -1737,11 +1754,6 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       else if (Symbol == "__stop___kvm_ex_table")
         KVMExEnd = KVMExEnd ? Count : I;
     }
-    if (Type == 'T' &&
-        (Symbol == "__cfi_jt_start" || Symbol == "__cfi_jt_end")) {
-      auto &Bound = Symbol == "__cfi_jt_start" ? CFIStart : CFIEnd;
-      Bound = Bound ? Count : I;
-    }
     if (Type == 'T' && Symbol == "__split_text_start")
       SplitStart = SplitStart ? Count : I;
     if (Type == 'T' && Symbol == "__split_text_end")
@@ -1779,6 +1791,12 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         StartText = I;
       else if (Symbol == "__entry_tramp_text_end")
         TrampEnd = TrampEnd ? Count : I;
+      else if (Type == 'T' && Symbol == "__cfi_jt_start")
+        CFI.Begin.mark(I);
+      else if (Type == 'T' && Symbol == "__cfi_jt_end")
+        CFI.End.mark(I);
+      else if (Type == 'T' && Symbol == "__cfi_check")
+        CFICheck.mark(I);
       else if (Symbol == "primary_entry" || Symbol == "stext")
         Image.set(Image.BootEntry, I);
       else if (Symbol == "__create_page_tables")
@@ -1790,11 +1808,13 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       else if (Type == 'T' && Symbol == "alt_cb_patch_nops")
         NopCallback = I;
       else if (Type == 'T' && Symbol == "kvm_patch_physvirt_offset")
-        PhysvirtCallback = PhysvirtCallback ? Count : I;
-      else if (Type == 'T' && Symbol == "kvm_update_va_mask")
-        HypVAUpdateCallback = HypVAUpdateCallback ? Count : I;
+        PhysvirtCallback.mark(I);
       else if (Symbol == "report_cfi_failure")
         Symbols.HasCFIFailureHandler = true;
+      else if (Type == 'T' && Symbol == "kvm_update_va_mask")
+        MaskCallback.mark(I);
+      else if (Type == 'T' && Symbol == "kvm_compute_final_ctr_el0")
+        CtrCallback.mark(I);
       if (Symbol.starts_with("__kvm_nvhe_handle___") ||
           Symbol == "__kvm_nvhe___kvm_hyp_init")
         HostHandlers.emplace_back(I, Symbol.str());
@@ -1857,6 +1877,15 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         JumpStart = I;
       else if (Symbol == "__stop___jump_table")
         JumpEnd = I;
+      else if (Type == 'R' && Symbol == "__start_BTF")
+        BTF.Begin.mark(I);
+      else if (Type == 'R' && Symbol == "__stop_BTF")
+        BTF.End.mark(I);
+      else if ((Type == 'R' || Type == 'D') && Symbol == "sys_call_table")
+        SyscallTables[0].mark(I);
+      else if ((Type == 'R' || Type == 'D') &&
+               Symbol == "compat_sys_call_table")
+        SyscallTables[1].mark(I);
       else if (Symbol == "__start_ro_after_init")
         ReadOnlyStart = I;
       else if (Symbol == "__end_ro_after_init")
@@ -2053,7 +2082,6 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.LinkerAddresses.emplace_back(End, RelrPI ? "__pi_relr_end"
                                                      : "__relr_end");
   }
-  Symbols.CFIJumpTable = interval(CFIStart, CFIEnd);
   Symbols.SplitText = interval(SplitStart, SplitEnd);
   // Unlike an inferred RW mapping, two coincident pairs of linker
   // assignments identify exact, externally addressable boundaries.
@@ -2092,6 +2120,17 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       Symbols.RodataEnd = Init;
     }
   }
+  const auto range = [&](const RangeMarkers &M) -> std::pair<va_t, va_t> {
+    if (!M.Begin || !M.End)
+      return {};
+    const auto Begin = address(*M.Begin.Index), End = address(*M.End.Index);
+    if (!Begin || !End || *Begin >= *End)
+      return {};
+    return {*Begin, *End};
+  };
+  Symbols.BTF = range(BTF);
+  Symbols.HasBTFLabel = BTF.Begin.Index || BTF.End.Index;
+  Symbols.CFIJumpTable = range(CFI);
   const auto bounds = [&](size_t I) -> std::pair<va_t, uint64_t> {
     const auto Begin = address(I);
     if (!Begin)
@@ -2134,12 +2173,19 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       }
     }
   }
+  for (size_t I = 0; I != SyscallTables.size(); ++I)
+    if (SyscallTables[I])
+      Symbols.SyscallTables[I] = bounds(*SyscallTables[I].Index);
+  if (CFICheck)
+    Symbols.CFICheck = bounds(*CFICheck.Index);
   if (NopCallback)
     Symbols.NopCallback = bounds(*NopCallback);
-  if (PhysvirtCallback && *PhysvirtCallback < Count)
-    Symbols.PhysvirtCallback = bounds(*PhysvirtCallback);
-  if (HypVAUpdateCallback && *HypVAUpdateCallback < Count)
-    Symbols.HypVAUpdateCallback = bounds(*HypVAUpdateCallback);
+  if (PhysvirtCallback)
+    Symbols.PhysvirtCallback = bounds(*PhysvirtCallback.Index);
+  if (MaskCallback)
+    Symbols.MaskCallback = bounds(*MaskCallback.Index);
+  if (CtrCallback)
+    Symbols.CtrCallback = bounds(*CtrCallback.Index);
   if (EnableMMU) {
     va_t Create = InvalidVA;
     if (CreateTables)
@@ -2352,17 +2398,22 @@ void visitTextLabels(const AArch64LinuxKernelMetadata &Kernel,
     Kernel.EmbeddedTextNames->visit(Kernel.EmbeddedTextStarts, Visit);
 }
 
-bool KernelTextNames::anyTextName(
-    size_t Index, llvm::function_ref<bool(llvm::StringRef)> Accept) const {
+bool KernelTextNames::fits(size_t Index, va_t Address, uint64_t Length) const {
+  return !boundedGroup(Index, Address, Length, /*Discovered=*/false).empty();
+}
+
+template <typename Predicate>
+bool KernelTextNames::visitNames(size_t Index, Predicate Match) const {
   const size_t End = Ends[Index].End;
-  size_t Pos = Index ? Ends[Index - 1].End : 0;
+  const size_t Start = Index ? Ends[Index - 1].End : 0;
+  size_t Pos = Start;
   const auto Bytes = llvm::ArrayRef(Encoded).take_front(End);
   NameBuffer Buffer;
   while (Pos < End) {
-    const auto Spelling = expandPaddedName(
-        nextEncodedName(Bytes, Pos, Extended), Buffer, tokenReader());
-    if (!Spelling.empty() &&
-        llvm::StringRef("TtWw").contains(Spelling.front()) && Accept(Spelling))
+    const bool First = Pos == Start;
+    const auto Name = expandPaddedName(nextEncodedName(Bytes, Pos, Extended),
+                                       Buffer, tokenReader());
+    if (Match(Name, First && Pos == End))
       return true;
   }
   return false;
@@ -2484,6 +2535,63 @@ std::string KernelSymbols::entryName(llvm::ArrayRef<uint8_t> Group,
   return {};
 }
 
+static bool isTextName(llvm::StringRef Name) {
+  return !Name.empty() && llvm::StringRef("TtWw").contains(Name.front());
+}
+
+bool KernelTextNames::anyTextName(
+    size_t Index, llvm::function_ref<bool(llvm::StringRef)> Accept) const {
+  return visitNames(Index, [&](llvm::StringRef Name, bool) {
+    return isTextName(Name) && Accept(Name);
+  });
+}
+
+bool KernelTextNames::anyName(
+    size_t Index, llvm::function_ref<bool(llvm::StringRef, bool)> Match,
+    bool RequireUniqueGlobal) const {
+  return visitNames(Index, [&](llvm::StringRef Name, bool Sole) {
+    return isTextName(Name) &&
+           Match(Name.drop_front(),
+                 Name.front() == 'T' && (!RequireUniqueGlobal || Sole));
+  });
+}
+
+bool KernelTextNames::weakDefinition(size_t Index,
+                                     llvm::StringRef Expected) const {
+  return visitNames(Index, [&](llvm::StringRef Name, bool Sole) {
+    return Sole && Name.consume_front("W") && Name == Expected;
+  });
+}
+
+bool KernelTextNames::localDefinition(size_t Index,
+                                      llvm::StringRef Expected) const {
+  bool Plain = false, Hashed = false;
+  const bool Bad = visitNames(Index, [&](llvm::StringRef Name, bool) {
+    if (!Name.consume_front("t") || unhashedName(Name, '.') != Expected)
+      return true;
+    return std::exchange(Name == Expected ? Plain : Hashed, true);
+  });
+  return Plain && !Bad;
+}
+
+bool KernelTextNames::soleLocal(size_t Index, llvm::StringRef Expected) const {
+  return visitNames(Index, [&](llvm::StringRef Name, bool Sole) {
+    return Sole && Name.consume_front("t") && Name == Expected;
+  });
+}
+
+bool KernelTextNames::labelledSlot(size_t Index, llvm::StringRef Slot) const {
+  bool Found = false, Label = false;
+  const bool Bad = visitNames(Index, [&](llvm::StringRef Name, bool) {
+    if (!Name.consume_front("t"))
+      return true;
+    if (Name == Slot)
+      return std::exchange(Found, true);
+    return !Name.starts_with("__typeid__ZTSF") || std::exchange(Label, true);
+  });
+  return Found && Label && !Bad;
+}
+
 void KernelSymbols::forEachAddress(
     llvm::function_ref<void(va_t, va_t, KernelAddressKind,
                             llvm::ArrayRef<uint8_t>)>
@@ -2525,7 +2633,8 @@ void KernelSymbols::forEachAddress(
 }
 
 std::optional<Symbol>
-KernelSymbols::textSymbolAtOrBefore(va_t Address, bool LocalLabel) const {
+KernelSymbols::textSymbolAtOrBefore(va_t Address, bool LocalLabel,
+                                    llvm::StringRef Exact) const {
   if (Address < ImageBase || Address - ImageBase > InvalidVA - LinkText)
     return std::nullopt;
   const size_t Count = count();
@@ -2544,7 +2653,7 @@ KernelSymbols::textSymbolAtOrBefore(va_t Address, bool LocalLabel) const {
     return std::nullopt;
   size_t First = Next - 1;
   const va_t Begin = linkedAddress(First);
-  if (Begin < LinkText)
+  if (Begin < LinkText || (!Exact.empty() && Begin != LinkAddress))
     return std::nullopt;
   while (First && linkedAddress(First - 1) == Begin)
     --First;
@@ -2559,7 +2668,8 @@ KernelSymbols::textSymbolAtOrBefore(va_t Address, bool LocalLabel) const {
     KernelName Name;
     if (expandName(Encoded, Tokens, Name) &&
         (LocalLabel ? Name.front() == 't'
-                    : llvm::StringRef("TtWw").contains(Name.front()))) {
+                    : llvm::StringRef("TtWw").contains(Name.front())) &&
+        (Exact.empty() || llvm::StringRef(Name).drop_front() == Exact)) {
       Symbol S;
       S.Name = llvm::StringRef(Name).drop_front().str();
       S.Addr = ImageBase + (Begin - LinkText);

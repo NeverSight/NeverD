@@ -10,9 +10,12 @@
 #include "TerminalScreen.h"
 
 #include <QRegularExpression>
+#include <QStringMatcher>
 #include <QTextBoundaryFinder>
 #include <algorithm>
 #include <ftxui/screen/string.hpp>
+#include <numeric>
+#include <optional>
 #include <utility>
 
 namespace neverd::harness::terminal {
@@ -168,6 +171,7 @@ void WorkspaceScreen::switchChat(bool useSide) {
 void WorkspaceScreen::resetActions() {
   SaveFollowUp.stop();
   FollowUp.clear();
+  FollowUpSections.clear();
   EmptyChoices.clear();
   RefreshSharing = {};
   SharedSnapshot.clear();
@@ -358,6 +362,35 @@ bool matchesToken(const Choice &choice, const QString &token) {
          (choice.Command.compare(token, Qt::CaseInsensitive) == 0 ||
           commandAlias(choice, token));
 }
+
+// Build each word's skip table once for the whole conversation. Keep the
+// surviving rows in transcript order until we rank the matching titles.
+std::vector<size_t> mapMatches(const std::vector<Choice> &choices,
+                               const QStringList &words) {
+  std::vector<size_t> rows(choices.size());
+  std::iota(rows.begin(), rows.end(), size_t{0});
+  for (const auto &word : words) {
+    if (rows.empty())
+      break;
+    // QString has a fast single-character path. Its case-insensitive
+    // search also handles supplementary letters across surrogate pairs.
+    std::optional<QStringMatcher> matcher;
+    if (word.size() > 1 &&
+        std::none_of(word.cbegin(), word.cend(),
+                     [](QChar c) { return c.isSurrogate(); }))
+      matcher.emplace(word, Qt::CaseInsensitive);
+    const auto contains = [&](const QString &value) {
+      return matcher ? matcher->indexIn(value) >= 0
+                     : value.contains(word, Qt::CaseInsensitive);
+    };
+    std::erase_if(rows, [&](size_t i) {
+      const auto &entry = choices[i];
+      return !contains(entry.Label) &&
+             (entry.Aliases.isEmpty() || !contains(entry.Aliases));
+    });
+  }
+  return rows;
+}
 } // namespace
 
 std::vector<size_t> WorkspaceScreen::matches() {
@@ -384,7 +417,9 @@ std::vector<size_t> WorkspaceScreen::matches() {
                    Choices[i].Aliases.contains(word, Qt::CaseInsensitive);
           });
     };
-    if (Current == Page::Sessions && Section < Sections.size()) {
+    if (map) {
+      matching = mapMatches(Choices, words);
+    } else if (Current == Page::Sessions && Section < Sections.size()) {
       for (auto index : Sections[Section].Items)
         if (match(index))
           matching.push_back(index);
