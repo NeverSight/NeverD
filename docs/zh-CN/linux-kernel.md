@@ -292,7 +292,7 @@ python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
 
 根节点有 `model` 和 `compatible` 时列出字符串。不能表示为相应字符串的原始值使用 `_hex` 后缀，超过 4096 字节的值改用 `_size` 后缀报告大小。列出清单时会检查每个条目，不需要合并工具，也不解析符号或选择板型。
 
-使用[设备树覆盖层](https://source.android.com/docs/core/architecture/dto/multiple)时，将设备树编译器提供的 `fdtoverlay` 放在 `PATH` 中。只有 `--dtbo` 需要这个工具。先选基础设备树，再按应用顺序列出覆盖层文件和从零开始的条目索引。下面把 `dtbo.img` 中的第 2 号、第 0 号条目依次应用到 `vendor_boot.img` 中的第 1 号树。
+使用[设备树覆盖层](https://source.android.com/docs/core/architecture/dto/multiple)时，将设备树编译器提供的 `fdtoverlay` 放在 `PATH` 中。只有合并覆盖层时需要这个工具。先选基础设备树，再按应用顺序列出覆盖层文件和从零开始的条目索引。下面把 `dtbo.img` 中的第 2 号、第 0 号条目依次应用到 `vendor_boot.img` 中的第 1 号树。
 
 ```sh
 python3 scripts/linux_device_tree.py /images/vendor_boot.img --dtb-index 1 \
@@ -300,7 +300,21 @@ python3 scripts/linux_device_tree.py /images/vendor_boot.img --dtb-index 1 \
   --node /soc/sensor@48 --device 0x5a00
 ```
 
-每个 `--dtbo-index` 属于前一个 `--dtbo`，重复 `--dtbo` 可切换文件。只有单条目文件可以省略索引。`match_linux_drivers.py`、`prepare_linux_modules.py`、`prepare_linux_kernel.py` 和 `prepare_linux_process.py` 都支持相同的覆盖层参数。三个准备脚本通过 `--dtb` 指定基础镜像。驱动匹配、节点绑定和属性提取都使用合并后的树。工具不会根据硬件编号推断板型或自动选择覆盖层。
+每个 `--dtbo-index` 属于前一个 `--dtbo` 或 `--dtbo-image`，重复相应选项可切换文件。只有单条目文件可以省略索引。`match_linux_drivers.py`、`prepare_linux_modules.py`、`prepare_linux_kernel.py` 和 `prepare_linux_process.py` 都支持相同的覆盖层参数。三个准备脚本通过 `--dtb` 指定基础镜像。驱动匹配、节点绑定和属性提取都使用合并后的树。工具不会根据硬件编号推断板型或自动选择覆盖层。
+
+从本地 Android ZIP 或全量 OTA 读取时，用 `--dtb-image` 指定镜像的完整名称。`--dtbo-image` 从同一个包中选择覆盖层，可以和本地 `--dtbo` 文件按命令行顺序混用。名称以 `--list-images` 的输出为准。`--list-dtbs` 中的偏移量相对于所选镜像。
+
+```sh
+python3 scripts/linux_device_tree.py /images/ota.zip \
+  --dtb-image payload.bin/dtbo.img --list-dtbs
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/ota.zip --image payload.bin/vendor_boot.img --ramdisk-index 0 \
+  --kernel-image payload.bin/boot.img --dtb-image payload.bin/vendor_boot.img \
+  --dtb-index 1 --dtbo-image payload.bin/dtbo.img --dtbo-index 2 \
+  --node /soc/sensor@48 --modules-alias modules.alias --stage-dir selected
+```
+
+选择模块时，通过 `--package` 指定归档，配合 `--image` 和 `--dtb-image` 使用，省略 `--dtb`。同时作为模块和设备树来源的 `vendor_boot.img` 只提取一次，大小也只计一次。另行提供匹配的本地 `modules.alias`。其他命令在基础设备树文件的位置传入归档路径。
 
 每份输入都要通过 FDT 检查。覆盖层至少包含一个指定目标的片段。最多选择 256 个覆盖层，解压后合计不超过 64 MiB。合并结果必须是 16 MiB 以内的完整设备树。目标缺失、输出格式有误或合并工具失败时停止准备。传给 [`fdtoverlay`](https://github.com/dgibson/dtc/blob/v1.7.2/fdtoverlay.c) 的文件均为临时副本。
 

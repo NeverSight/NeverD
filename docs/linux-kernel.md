@@ -654,8 +654,8 @@ Listing checks every entry. It needs no overlay tool and does not resolve
 symbols or choose a board.
 
 For a board with [device tree overlays](https://source.android.com/docs/core/architecture/dto/multiple),
-put `fdtoverlay` from the device tree compiler on `PATH`. Only `--dtbo`
-needs this tool. Select the base first, then list the overlay files and
+put `fdtoverlay` from the device tree compiler on `PATH`. Only applying overlays
+requires this tool. Select the base first, then list the overlay files and
 their zero-based entry indexes in application order. This example applies
 entries 2 and 0 of a single `dtbo.img` to tree 1 in `vendor_boot.img`.
 
@@ -665,13 +665,33 @@ python3 scripts/linux_device_tree.py /images/vendor_boot.img --dtb-index 1 \
   --node /soc/sensor@48 --device 0x5a00
 ```
 
-An index belongs to the preceding `--dtbo`. Repeat `--dtbo` to switch
-files. Omit the index only for a single entry. The same options work
+An index belongs to the preceding `--dtbo` or `--dtbo-image`. Repeat
+the option to switch files. Omit the index only for a single entry. The same options work
 with `match_linux_drivers.py`, `prepare_linux_modules.py`,
 `prepare_linux_kernel.py` and `prepare_linux_process.py`. For those
 preparation scripts, supply the base image with `--dtb`. Matching,
 binding and property selection use the merged tree. NeverD does not
 infer the board or choose overlays based on hardware IDs.
+
+Use `--dtb-image` for an exact image in a local Android ZIP or full OTA.
+Select overlays from that same package with `--dtbo-image`. Local `--dtbo`
+files can be mixed in, using the order on the command line. Use the names
+from `--list-images`. Offsets in `--list-dtbs` refer to the selected image.
+
+```sh
+python3 scripts/linux_device_tree.py /images/ota.zip \
+  --dtb-image payload.bin/dtbo.img --list-dtbs
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/ota.zip --image payload.bin/vendor_boot.img --ramdisk-index 0 \
+  --kernel-image payload.bin/boot.img --dtb-image payload.bin/vendor_boot.img \
+  --dtb-index 1 --dtbo-image payload.bin/dtbo.img --dtbo-index 2 \
+  --node /soc/sensor@48 --modules-alias modules.alias --stage-dir selected
+```
+
+For module selection, `--package` supplies the archive. Use `--dtb-image`
+with `--image` and omit `--dtb`. A shared image such as `vendor_boot.img`
+is extracted and counted once. Supply the matching `modules.alias` as a
+local file. The other commands take the archive in place of the base DTB.
 
 Each input must pass the FDT checks. An overlay must include a fragment
 with a target. There can be up to 256 selected overlays and 64 MiB of

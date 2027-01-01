@@ -15,11 +15,11 @@ import subprocess
 import sys
 
 if __package__:
-    from .linux_device_tree import add_overlay_arguments, read_tree
+    from .linux_device_tree import add_overlay_arguments, selected_tree
     from .linux_image import module_records
     from .linux_module_catalogue import DriverAliases, device_bus, of_node
 else:
-    from linux_device_tree import add_overlay_arguments, read_tree
+    from linux_device_tree import add_overlay_arguments, selected_tree
     from linux_image import module_records
     from linux_module_catalogue import DriverAliases, device_bus, of_node
 
@@ -45,15 +45,14 @@ def main():
         parser.error(f"choose at most {MAX_NODES} distinct paths or aliases")
     if args.node and not args.dtb:
         parser.error("--node requires a device tree")
-    if args.modalias and (args.dtb or args.dtb_index is not None or args.overlays):
+    if args.modalias and (args.dtb or args.dtb_index is not None or args.dtb_image is not None or args.overlays):
         parser.error("--modalias cannot be combined with a device tree")
     try:
         if args.modalias:
             index = DriverAliases(device_bus(value) for value in args.modalias)
             rows = [{"modalias": value} for value in args.modalias]
         else:
-            with args.dtb.open("rb") as stream:
-                tree = read_tree(stream, args.dtb_index, overlays=args.overlays)
+            tree = selected_tree(args)
             rows = [of_node(tree, path) for path in args.node]
             index = DriverAliases()
         if args.modules_alias:

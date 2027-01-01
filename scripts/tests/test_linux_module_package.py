@@ -1,4 +1,5 @@
 """Test offline DLKM selection without requiring a host module tree."""
+import argparse
 import bz2
 from contextlib import redirect_stderr, redirect_stdout
 import gzip
@@ -8,6 +9,7 @@ import json
 import lzma
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -195,6 +197,60 @@ class LinuxModulePackageTests(unittest.TestCase):
                         self.assertEqual(others, [])
                         self.assertEqual(path.read_bytes(), original)
                 self.assertFalse(path.exists())
+
+    def test_vendor_boot_tree_and_module_share_one_package_image(self):
+        names = b"compatible\0"
+        body = struct.pack(">3I", 1, 0, 1) + b"key@4\0\0\0"
+        body += struct.pack(">3I", 3, 9, 0) + b"demo,key\0\0\0\0" + struct.pack(">3I", 2, 2, 9)
+        dtb = (struct.pack(">10I", 0xd00dfeed, 56 + len(body + names), 56, 56 + len(body),
+                           40, 17, 16, 0, len(names), len(body)) + bytes(16) + body + names)
+        target = module("key")
+        ramdisk = newc("lib/modules/key.ko", target) + newc("TRAILER!!!")
+        vendor = vendor_boot(4, [(b"dlkm", 3, ramdisk)], dtb=dtb * 2)
+        index = self.root / "modules.alias"
+        pattern = "of:N*T*Cdemo,key"
+        index.write_text(f"alias {pattern} key\n")
+        records = [{"key": "name", "value": "key"}, {"key": "alias", "value": pattern}]
+        program = [sys.executable, str(Path(cli.__file__).with_name("linux_device_tree.py"))]
+        for suffix, name in (("payload", "vendor_boot.img"), ("zip", "IMAGES/vendor_boot.img")):
+            if suffix == "payload":
+                op = ota_operation(0, 0, vendor, [(0, len(vendor) // 4096)])
+                self.source.write_bytes(ota_file(ota_partition(b"vendor_boot", vendor, op), vendor))
+            else:
+                with zipfile.ZipFile(self.source, "w", zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr(name, vendor)
+            args = ["--image", name, "--stage-dir", self.stage, "--modules-alias", index,
+                    "--node", "/key@4", "--dtb-image", name]
+            self.load_command(*args, failure="--dtb-index")
+            args.extend(["--dtb-index", 1])
+            self.load_command(*args, "--dtbo-image", "other.img", failure="missing Android")
+            self.load_command(*args, "--dtbo-image", name, "--dtbo-index", 0, failure="expected a DTBO")
+            with (patch.object(image_zip, "MAX_IMAGE_BYTES", len(vendor)),
+                  patch.object(cli, "module_records", return_value=records)):
+                modules = self.load_command(*args)["modules"]
+            self.assertEqual(len(modules), 1)
+            self.assertEqual(Path(modules[0]["image"]).read_bytes(), target)
+            listing = subprocess.run([*program, self.source, "--dtb-image", name, "--list-dtbs"],
+                                     text=True, capture_output=True, timeout=60, check=True)
+            rows = json.loads(listing.stdout)["entries"]
+            self.assertEqual([row["offset"] for row in rows], [8192, 8192 + len(dtb)])
+            self.stage = self.root / ("next-" + suffix)
+
+    def test_package_tree_names_require_explicit_archive_selection(self):
+        base = ["--node", "/key", "--modules-alias", "index"]
+        for program, args in ((cli, ["--dtb-image", "vendor_boot.img", *base]),
+                              (cli, ["--package", "a.zip", "--image", "a.img", "--dtb", "raw",
+                                     "--dtb-image", "vendor_boot.img", *base]),
+                              (match, ["--modalias", "pci:v0000", "--dtb-image", "a.img",
+                                       "--modules-alias", "index"])):
+            with (patch.object(sys, "argv", ["program", *args]), redirect_stderr(io.StringIO()),
+                  self.assertRaises(SystemExit) as raised):
+                program.main()
+            self.assertEqual(raised.exception.code, 2)
+        parser = argparse.ArgumentParser()
+        cli.add_overlay_arguments(parser)
+        with self.assertRaisesRegex(ValueError, "--dtbo-image requires --dtb-image"):
+            cli.tree_image_names(parser.parse_args(["--dtbo-image", "board.img"]))
 
     def test_ota_checks_selected_images_before_staging(self):
         target = module("leaf")

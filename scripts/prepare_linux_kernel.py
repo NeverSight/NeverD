@@ -3621,7 +3621,8 @@ def main():
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
     binding = any(v is not None for v in (args.device, args.of_node, args.fwnode))
-    if args.dtb or args.dtb_index is not None or args.overlays or args.node is not None or binding:
+    if (args.dtb or args.dtb_index is not None or args.dtb_image is not None or
+            args.overlays or args.node is not None or binding):
         if not (args.dtb and args.node and binding) or args.image_only or args.kernel_id:
             parser.error("use --dtb, --node and a guest handle with a standalone module")
     if args.import_provider and (args.image_only or not args.import_addresses):

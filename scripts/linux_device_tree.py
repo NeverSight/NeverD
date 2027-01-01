@@ -230,16 +230,20 @@ def _read_image(source, image):
     return data
 
 
+class _OverlayImage(NamedTuple):
+    name: str
+
+
 class _Overlay(argparse.Action):
     """Each index belongs to the most recent --dtbo container."""
 
     def __call__(self, parser, namespace, value, option_string=None):
         items = list(getattr(namespace, self.dest))
-        if option_string == "--dtbo":
+        if option_string in ("--dtbo", "--dtbo-image"):
             items.append((value, None))
         else:
             if not items or value < 0:
-                raise argparse.ArgumentError(self, "use a nonnegative index after --dtbo")
+                raise argparse.ArgumentError(self, "use a nonnegative index after --dtbo or --dtbo-image")
             path, index = items[-1]
             if index is None:
                 items.pop()
@@ -250,12 +254,17 @@ class _Overlay(argparse.Action):
 
 
 def add_overlay_arguments(parser):
+    parser.add_argument("--dtb-image", metavar="NAME",
+                        help="exact base .img in the Android ZIP or OTA payload")
+    parser.add_argument("--dtbo-image", type=_OverlayImage, dest="overlays", metavar="NAME",
+                        default=(), action=_Overlay,
+                        help="exact overlay .img in the same package as --dtb-image (repeatable)")
     parser.add_argument("--dtbo", type=Path, dest="overlays", metavar="FILE",
                         default=(), action=_Overlay,
                         help="apply this overlay file or table using fdtoverlay, in order (repeatable)")
     parser.add_argument("--dtbo-index", type=int, dest="overlays", metavar="N",
                         default=(), action=_Overlay,
-                        help="zero-based entry from the preceding --dtbo, repeat for more entries")
+                        help="zero-based entry from the preceding --dtbo or --dtbo-image, repeatable")
 
 
 def _fragment_count(nodes):
@@ -439,10 +448,39 @@ def add_node_arguments(parser):
         parser.add_argument("--" + key, type=lambda s: int(s, 0), help="opaque guest address")
 
 
+def tree_image_names(args):
+    """Return only explicitly requested names, not paths in the host filesystem."""
+    names = [path.name for path, _ in args.overlays if isinstance(path, _OverlayImage)]
+    if args.dtb_image is None:
+        if names:
+            raise ValueError("--dtbo-image requires --dtb-image in the same package")
+        return []
+    return [args.dtb_image, *names]
+
+
+def selected_tree(args, *, files=None, listing=False):
+    """Read from ordinary files or a shared, bounded package selection."""
+    names = tree_image_names(args)
+    if names and files is None:
+        # Import the package reader only for ZIP and OTA input.
+        if __package__:
+            from .linux_image_zip import selected_images
+        else:
+            from linux_image_zip import selected_images
+        with selected_images(args.dtb, names) as images:
+            return selected_tree(args, files=images, listing=listing)
+    base = files[args.dtb_image] if names else args.dtb
+    overlays = [(files[path.name] if isinstance(path, _OverlayImage) else path, index)
+                for path, index in args.overlays]
+    with base.open("rb") as source:
+        if listing:
+            return tree_manifest(source)
+        return read_tree(source, args.dtb_index, overlays=overlays)
+
+
 def selected_node(args):
     """Bind a node after applying any chosen overlays."""
-    with args.dtb.open("rb") as source:
-        tree = read_tree(source, args.dtb_index, overlays=args.overlays)
+    tree = selected_tree(args)
     return device_tree_node(tree, args.node, device=args.device, of_node=args.of_node,
                             fwnode=args.fwnode)
 
@@ -461,8 +499,7 @@ def main():
         parser.error("--node is required to bind a device tree")
     try:
         if args.list_dtbs:
-            with args.dtb.open("rb") as source:
-                print(json.dumps(tree_manifest(source), indent=2))
+            print(json.dumps(selected_tree(args, listing=True), indent=2))
             return 0
         node = selected_node(args)
         print(json.dumps({"device_tree": [node]}, indent=2))

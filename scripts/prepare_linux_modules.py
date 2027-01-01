@@ -24,9 +24,9 @@ import tarfile
 import zlib
 
 if __package__:
-    from .linux_device_tree import add_overlay_arguments, read_tree
+    from .linux_device_tree import add_overlay_arguments, selected_tree, tree_image_names
     from .linux_image import image_headers, kernel_exports, module_imports, module_records
-    from .linux_image_zip import image_manifest, package_images
+    from .linux_image_zip import image_manifest, package_images, package_sources
     from .linux_initramfs import vendor_manifest
     from .linux_module_catalogue import catalogue, select_driver, select_modalias
     from .linux_module_load import load_lists, load_target
@@ -34,9 +34,9 @@ if __package__:
     from .linux_module_symbols import check_module_symbols
     from .linux_super import SuperImage
 else:
-    from linux_device_tree import add_overlay_arguments, read_tree
+    from linux_device_tree import add_overlay_arguments, selected_tree, tree_image_names
     from linux_image import image_headers, kernel_exports, module_imports, module_records
-    from linux_image_zip import image_manifest, package_images
+    from linux_image_zip import image_manifest, package_images, package_sources
     from linux_initramfs import vendor_manifest
     from linux_module_catalogue import catalogue, select_driver, select_modalias
     from linux_module_load import load_lists, load_target
@@ -100,6 +100,8 @@ def main():
     args = parser.parse_args()
     by_load = args.list_loads or args.load_index is not None
     inspecting = args.list_ramdisks or args.list_partitions or args.list_bootconfig or args.list_images
+    if args.dtb_image is not None and (args.dtb or not args.image or inspecting or by_load):
+        parser.error("--dtb-image requires --image and driver selection without --dtb")
     if args.image and (not args.package or args.list_images):
         parser.error("--image requires --package without --list-images")
     if args.kernel_image is not None and (not args.image or inspecting or args.list_loads):
@@ -151,7 +153,8 @@ def main():
             print(error, file=sys.stderr)
             return 1
         return 0
-    tree_selection = any(arg is not None for arg in (args.dtb, args.dtb_index, args.node)) or bool(args.overlays)
+    has_tree = args.dtb is not None or args.dtb_image is not None
+    tree_selection = has_tree or args.dtb_index is not None or args.node is not None or bool(args.overlays)
     if by_load:
         if (not args.package or args.primary or tree_selection or args.modules_alias or
                 args.modalias is not None):
@@ -162,8 +165,8 @@ def main():
     elif args.primary is None:
         if args.modalias is not None and tree_selection:
             parser.error("--modalias cannot be combined with a device tree")
-        if not args.modules_alias or not (args.modalias or (args.dtb and args.node)):
-            parser.error("provide a primary .ko or --modules-alias with --modalias or --dtb and --node")
+        if not args.modules_alias or not (args.modalias or (has_tree and args.node)):
+            parser.error("provide a primary .ko or --modules-alias with --modalias or a tree and --node")
         if not args.package and not args.module_dir:
             parser.error("select a driver from --module-dir or --package")
     elif tree_selection or args.modules_alias or args.modalias is not None:
@@ -196,20 +199,21 @@ def main():
               f"unresolved_weak={counts['weak']}", file=sys.stderr)
 
     try:
-        driver = None
-        if args.modalias:
-            with args.modules_alias.open("rb") as aliases:
-                driver = select_modalias(args.modalias, aliases)
-        elif args.dtb:
-            with args.dtb.open("rb") as source, args.modules_alias.open("rb") as aliases:
-                driver = select_driver(read_tree(source, args.dtb_index, overlays=args.overlays),
-                                       args.node, aliases)
         with ExitStack() as stack:
             package = None
             kernel = args.kernel
+            sources, images = stack.enter_context(
+                package_sources(args.package, args.image, args.kernel_image,
+                                extra=tree_image_names(args)))
+            driver = None
+            if args.modalias:
+                with args.modules_alias.open("rb") as aliases:
+                    driver = select_modalias(args.modalias, aliases)
+            elif has_tree:
+                with args.modules_alias.open("rb") as aliases:
+                    driver = select_driver(selected_tree(args, files=images), args.node, aliases)
             if packaged:
-                path, providers, core = stack.enter_context(
-                    package_images(args.package, args.image, args.kernel_image))
+                path, providers, core = sources
                 package = stack.enter_context(module_package(
                     path, args.package_root or "lib/modules", args.stage_dir, args.timeout,
                     args.ramdisk_index, headers if cli else None,

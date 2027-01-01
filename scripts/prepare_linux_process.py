@@ -17,11 +17,11 @@ import sys
 
 if __package__:
     from .linux_cpu_topology import cpu_topology
-    from .linux_device_tree import add_overlay_arguments, property_files, read_tree
+    from .linux_device_tree import add_overlay_arguments, property_files, selected_tree
     from .linux_image import image_headers, kernel_parameters, unique_object
 else:
     from linux_cpu_topology import cpu_topology
-    from linux_device_tree import add_overlay_arguments, property_files, read_tree
+    from linux_device_tree import add_overlay_arguments, property_files, selected_tree
     from linux_image import image_headers, kernel_parameters, unique_object
 
 
@@ -186,13 +186,11 @@ def main():
     cli = shutil.which(args.neverd)
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
-    if bool(args.dtb) != bool(args.dt_property) or ((args.dtb_index is not None or args.overlays) and not args.dtb):
+    selection = args.dtb_index is not None or args.dtb_image is not None or args.overlays
+    if bool(args.dtb) != bool(args.dt_property) or (selection and not args.dtb):
         parser.error("use --dtb with at least one --dt-property and optionally --dtb-index")
     try:
-        tree = None
-        if args.dtb:
-            with args.dtb.open("rb") as source:
-                tree = read_tree(source, args.dtb_index, overlays=args.overlays)
+        tree = selected_tree(args) if args.dtb else None
         base = (json.loads(args.options.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
                 if args.options else {})
         topology = None
