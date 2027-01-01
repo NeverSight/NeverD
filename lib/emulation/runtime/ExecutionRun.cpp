@@ -649,7 +649,8 @@ llvm::Expected<ExecutionRunSnapshot> ExecutionRun::inspect() const {
       Budget->remainingMicroseconds(),
       Modules->revision(),
       Continuation,
-      Invocation ? std::optional(Invocation->progress(*Budget)) : std::nullopt};
+      Invocation ? std::optional(Invocation->progress(*Budget)) : std::nullopt,
+      Invocation ? Invocation->Addresses : std::vector<uint64_t>{}};
 }
 llvm::Expected<std::vector<uint8_t>>
 ExecutionRun::readMemory(uint64_t A, uint64_t N) const {

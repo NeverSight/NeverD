@@ -15,6 +15,7 @@
 #include "neverd/emulation/ModuleResolver.h"
 
 #include <atomic>
+#include <vector>
 
 namespace neverd::emulation {
 enum class ExecutionRunState {
@@ -49,6 +50,8 @@ struct ExecutionRunSnapshot {
   uint64_t Instructions, Events, RemainingMicroseconds, ModuleRevision;
   std::optional<ResourcePause> Continuation;
   std::optional<GuestInvocationProgress> Invocation;
+  /// In request order, including uncaptured buffers. Only valid for this call.
+  std::vector<uint64_t> InvocationBufferAddresses;
 };
 /// Retains one CPU/session, environment, module table and budget across user
 /// yields. state()/requestPause() are thread-safe while the owner lives. All

@@ -954,9 +954,15 @@ with the entry and ABI.
 On i386 use a size of 8 and field positions 0 and 4. For a list embedded
 at byte 24 of an LP64 structure, give the buffer at least 40 bytes.
 Use `at` values 24 and 32 and set both target `offset` values to 24.
-The argument can still point to the start of the structure. Guest addresses
-are valid during this invocation only. Recreate the
-[pointer fields](runtime-modules.md) for each call.
+The argument can still point to the start of the structure.
+
+After `invoke` and before `run`, issue `inspect` to get
+`invocation.buffer_addresses`. This array contains the guest addresses
+in request order, including buffers with `capture` set to `false`. For
+example, `read` at the first address above returns the two initialized
+links before the guest runs. The addresses are valid only for this
+invocation. Recreate the [pointer fields](runtime-modules.md) for each
+call. C++ clients using `ExecutionRunSnapshot` must rebuild.
 
 ### Prepare a distribution module set
 
