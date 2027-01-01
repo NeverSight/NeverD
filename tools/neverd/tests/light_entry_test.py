@@ -179,6 +179,29 @@ class LightEntry(unittest.TestCase):
         self.check_thumb_function(image, entry)
         self.assertTrue(self.alone("fast-decompile", image, f"--func={entry:#x}"))
 
+    def test_plain_cartridge(self):
+        # The reset instruction and complete header fit in the probe,
+        # but the branch destination need not. The file name is immaterial.
+        image = self.root / "program blob"
+        body = bytes.fromhex("0700a0e3 1eff2fe1")
+        for start in (0xd0, 0x1800):
+            data = cartridge(bytes(start - 0xd0) + body)
+            data[:4] = (0xea000000 | ((start - 8) // 4)).to_bytes(4, "little")
+            image.write_bytes(data)
+            for flags in ((), ("--func=0x08000000",), ("-o", "out.c")):
+                args = ("fast-decompile", *flags, image)
+                with self.subTest(start=start, flags=flags):
+                    self.assertEqual(self.both(*args)[0], 0)
+                    self.assertTrue(self.alone(*args))
+
+        # Neither a branch outside the real file nor a failed header
+        # checksum is enough evidence to bypass the usual format choice.
+        image.write_bytes(data[:start + 3])
+        self.assertFalse(self.alone("fast-decompile", image))
+        data[0xbd] ^= 1
+        image.write_bytes(data)
+        self.assertFalse(self.alone("fast-decompile", image))
+
     def test_cartridge_rotates_aligned_words(self):
         # ldr r0,[pc,#-23] names 0x080000c1. Its bus access stops before
         # the GPIO port at 0x080000c4, then r0 rotates right by eight.

@@ -11,6 +11,7 @@
 
 #include "GameBoyAdvance.h"
 
+#include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 
@@ -43,12 +44,18 @@ std::optional<int64_t> armBranch(llvm::ArrayRef<uint8_t> Bytes, uint32_t At) {
 } // namespace
 
 std::optional<uint32_t> resetTarget(llvm::ArrayRef<uint8_t> Bytes) {
-  if (Bytes.size() < kHeaderBytes || Bytes.size() > kROMBytes ||
-      Bytes[kFixed] != kFixedValue || Bytes[kUnitCode] != 0)
+  return resetTarget(Bytes, Bytes.size());
+}
+
+std::optional<uint32_t> resetTarget(llvm::ArrayRef<uint8_t> Bytes,
+                                    uint64_t FileBytes) {
+  if (Bytes.size() < kHeaderBytes || Bytes.size() > FileBytes ||
+      FileBytes > kROMBytes || Bytes[kFixed] != kFixedValue ||
+      Bytes[kUnitCode] != 0)
     return std::nullopt;
   const auto Target = armBranch(Bytes, 0);
   if (!Target || *Target < kHeaderBytes ||
-      !rangeInBounds(*Target, branch::ArmInstructionBytes, Bytes.size()))
+      !rangeInBounds(*Target, branch::ArmInstructionBytes, FileBytes))
     return std::nullopt;
 
   // The complement covers the title through the version, including any
