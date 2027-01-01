@@ -2044,9 +2044,11 @@ TEST(HighCIntegerWidths, ArmBarriersDoNotRequireNeon) {
         std::string::npos)
         << Source;
   EXPECT_NE(Source.find("__neverd_arm_load_x(\"ldrex\", ptr)"),
-            std::string::npos) << Source;
+            std::string::npos)
+      << Source;
   EXPECT_NE(Source.find("__neverd_arm_store_x(\"strex\", value, ptr)"),
-            std::string::npos) << Source;
+            std::string::npos)
+      << Source;
   const auto Errors = compileForTarget(Source, "thumbv7m-none-eabi");
   EXPECT_FALSE(Errors) << *Errors << Source;
 }
