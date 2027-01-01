@@ -304,7 +304,6 @@ constexpr char BinaryProcessorKey[] = "load/binaryProcessor";
 constexpr char DocumentationUrl[] =
     "https://github.com/NeverSight/NeverD/blob/dev/docs/gui.md";
 // Default proportions of the side and bottom windows, clamped in pixels.
-constexpr double FunctionsShare = 0.21;
 constexpr int
     MinimumFunctionsWidth =
         ::neverd::limits::gui_config::kMainWindowMinimumFunctionsWidth,
@@ -319,7 +318,10 @@ constexpr int StatusRefreshMs = 30000;
 
 void sizeFunctionPane(KDDockWidgets::QtWidgets::DockWidget *functions,
                       int width) {
-  const int target = std::clamp(int(width * FunctionsShare),
+  // Ordinary windows give the function list room for Name, Start and Size.
+  // Small screens give the listing and the pseudocode most of the width.
+  const double share = width <= 1100 ? 0.18 : 0.28;
+  const int target = std::clamp(int(width * share),
                                 MinimumFunctionsWidth, MaximumFunctionsWidth);
   const int current = functions->dockWidget()->sizeInLayout().width();
   functions->dockWidget()->resizeInLayout(0, 0, target - current, 0);
@@ -2331,6 +2333,12 @@ void MainWindow::connectSession() {
   // What waited for a file that did not open is not for the next one. A link
   // waiting with a program open waits for that program's addresses.
   connect(&session_, &Session::openFailed, this, [this] {
+    if (!session_.lastError().isEmpty())
+      if (auto *output = docks_.value(OutputDock)) {
+        if (!output->isOpen())
+          openDock(output, KDDockWidgets::Location_OnBottom);
+        output->setAsCurrentTab();
+      }
     updateObjectInspector();
     pendingCommands_.clear();
     if (!session_.loaded())
@@ -3229,6 +3237,12 @@ void MainWindow::connectActions() {
   });
   on(ActionId::FileLoadBundledSignatures, [this] {
     const auto tree = Session::bundledSignatureTree();
+    // The summary, or why nothing was applied, is written to Output.
+    if (auto *output = docks_.value(OutputDock)) {
+      if (!output->isOpen())
+        openDock(output, KDDockWidgets::Location_OnBottom);
+      output->setAsCurrentTab();
+    }
     if (!QFileInfo(tree).isDir()) {
       output_->append(
           tr("No bundled signature folder at %1")
@@ -5463,10 +5477,17 @@ void MainWindow::openCodeDock(Dock *dock) {
       addDockWidget(dock, KDDockWidgets::Location_OnRight, assembly);
     else
       openDock(dock, KDDockWidgets::Location_OnRight);
-    if (functionsWidth)
+    if (functionsWidth) {
+      // On a small screen the listing and the pseudocode share what is left.
+      const int wanted = width() <= 1100
+                             ? std::min(functionsWidth,
+                                        std::max(MinimumFunctionsWidth,
+                                                 int(width() * 0.18)))
+                             : functionsWidth;
       functions->dockWidget()->resizeInLayout(
           0, 0,
-          functionsWidth - functions->dockWidget()->sizeInLayout().width(), 0);
+          wanted - functions->dockWidget()->sizeInLayout().width(), 0);
+    }
     if (assembly && assembly->QWidget::window() == this) {
       const int difference = assembly->dockWidget()->sizeInLayout().width() -
                              dock->dockWidget()->sizeInLayout().width();
