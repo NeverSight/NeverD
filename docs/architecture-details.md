@@ -34466,10 +34466,13 @@ of a cleanup call. Two different direct calls are a reason to consult the
 image's BTF, not proof of a void result. Require a unique void definition
 and a pointer receiver with matching, fully observed scalar inputs before
 the first call. Do not override an independent W0/X0 write, a user prototype
-or an indirect call result. For a flat Image without an unwind name, only a
-separately lifted body with matching LR/SP signing and authentication may
-use a single bounded global text label as a BTF key. This neither creates
-a function nor renames one. Reject aliases, homonyms and label crossings.
+or an indirect call result. In a flat Image, a BTI or PAC entry can have
+a stated name but no known extent. That name alone cannot prove a void
+join. As for an unnamed entry, require a separately lifted body with
+matching LR/SP signing and authentication on every normal return and a
+single text label covering the body. The label must be global except
+for the separately checked record cleanup. This check neither creates nor
+renames a function. Reject aliases, homonyms and label crossings.
 Share the type index and stream compressed labels once per selection.
 
 A status guard may return before the controller pointer is saved. Trace

@@ -6866,11 +6866,11 @@ def check_btf_call_joins(neverd, folder):
     # X0 in the epilogue. Only the caller's own declaration says it is void.
     entry, query, release, unwind = 0x800, 0xa00, 0xb00, 0x1000
     name = "finish_request"
-    anonymous = ("signed", "unsigned", "wrong-key", "alias", "homonym", "crossing")
+    unframed = ("signed", "unsigned", "landing", "wrong-key", "alias", "homonym", "crossing")
     for case in ("void", "integer", "rewrite", "indirect", "wide", "duplicate", "absent",
-                 *anonymous):
-        signed = case in anonymous and case != "unsigned"
-        pc = entry + (4 if signed else 0)
+                 *unframed):
+        marked = case in unframed and case != "unsigned"
+        pc = entry + (4 if marked else 0)
         words = [0xA9BF7BF3, 0xAA0003F3, 0xB9000401,  # save X19/LR; X19=X0; [X0+4]=W1
                  branch(pc + 12, query) | 1 << 31, 0x34000060,  # BL; CBZ W0,done
                  0xAA1303E0, branch(pc + 24, release) | 1 << 31]
@@ -6880,7 +6880,9 @@ def check_btf_call_joins(neverd, folder):
             words[4] = 0x34000080  # CBZ W0,done
             words[6:] = [0xF9400669, 0xD63F0120]  # LDR X9,[X19,#8]; BLR X9
         words.append(0xA8C17BF3)
-        if signed:
+        if case == "landing":
+            words.insert(0, BTI)
+        elif marked:
             words = [PACIASP, *words, 0xD50323FF if case == "wrong-key" else AUTIASP]
         words.append(RET)
         bodies = [(entry, name, words), (query, "read_request", [0xB9400000, RET]),
@@ -6897,9 +6899,9 @@ def check_btf_call_joins(neverd, folder):
                            len(payload), len(strings)) + payload + strings)
         if case == "absent":
             btf = b""
-        # No FDE in the second group. A retained definition can name a
-        # single explicit query, but cannot supply a range or a prototype.
-        labels = [] if case in anonymous else [
+        # Without an FDE, an entry marker may establish the display name,
+        # but it does not establish a range or a caller prototype.
+        labels = [] if case in unframed else [
             (unwind, "R__eh_frame_start"), (unwind + len(frames), "R__eh_frame_end")]
         if case == "alias":
             labels.append((entry, "Tother_request"))
@@ -6910,13 +6912,17 @@ def check_btf_call_joins(neverd, folder):
         for opts, base in kernel_body_pairs(folder, "join-" + case, bodies,
                                             btf=btf, data_symbols=labels):
             raw = "--loader=binary" in opts
-            if case in anonymous and not raw:
+            if case in unframed and not raw:
                 continue
-            if case in anonymous:
+            if case in unframed:
                 rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
-                auto = [(r["name"], r["size"]) for r in rows if int(r["addr"], 16) == base + entry]
-                assert auto == [(f"sub_{base + entry:X}", 0)], (case, auto)
-            if raw and case not in anonymous:
+                auto = [(r["name"], r["size"], r["name_origin"]) for r in rows
+                        if int(r["addr"], 16) == base + entry]
+                if marked and case != "alias":
+                    assert auto == [(name, 0, "stated")], (case, auto)
+                else:
+                    assert auto == [(f"sub_{base + entry:X}", 0, "synthesized")], (case, auto)
+            if raw and case not in unframed:
                 path = Path(opts[0])
                 data = bytearray(path.read_bytes())
                 data[unwind:unwind + len(frames)] = frames
@@ -6925,13 +6931,12 @@ def check_btf_call_joins(neverd, folder):
                 # Only the homonym has two locations for the BTF name.
                 # A different spelling with no BTF record is not a second
                 # definition, but must still veto signature recovery.
-                owner = rf"sub_{base + entry:X}" if case == "homonym" else name
-                decl = re.search(rf"^(\w+) {owner}\((.*)\) \{{", src, re.M)
+                decl = re.search(rf"^(\w+) {name}\((.*)\) \{{", src, re.M)
                 expect_void = case in ("void", "signed")
                 assert decl and (decl[1] == "void") == expect_void, (case, src)
                 assert "__builtin_trap" not in src and "no recovered machine state" not in src, src
-                read = rf"sub_{base + query:X}" if case in anonymous else "read_request"
-                drop = rf"sub_{base + release:X}" if case in anonymous else "drop_request"
+                read = rf"sub_{base + query:X}" if case in unframed else "read_request"
+                drop = rf"sub_{base + release:X}" if case in unframed else "drop_request"
                 assert re.search(rf"^ +.*\b{read}\(", src, re.M), src
                 if case != "indirect":
                     assert re.search(rf"^ +.*\b{drop}\(", src, re.M), src
@@ -6939,6 +6944,8 @@ def check_btf_call_joins(neverd, folder):
                     assert re.fullmatch(r"void\* \w+, int32_t \w+", decl[2]), src
                     assert not re.search(r"\breturn [^;]+;", src), src
                     assert re.search(r"\+ 4\).* = arg1;", src), src
+                elif case in unframed:
+                    assert re.search(r"\breturn [^;]+;", src), (case, src)
                 if case == "rewrite":
                     assert re.search(r"\breturn (?:0x27|39);", src), src
 
