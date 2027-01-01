@@ -1202,6 +1202,20 @@ Repeated separators and interior `.` components preserve the same namespace.
 File creation needs the separate policy below. Exec is unmodeled, so
 close-on-exec flags have no observable transition in this subset.
 
+**Ordinary opens**
+
+For a final symbolic link, `O_NOFOLLOW` returns `ELOOP`.
+`O_DIRECTORY | O_NOFOLLOW` returns `ENOTDIR` and
+`O_CREAT | O_EXCL | O_NOFOLLOW` returns `EEXIST`. An intermediate link
+or a slash after the link still requires traversal and stops explicitly.
+
+Memory files and directories accept `O_NONBLOCK` and `O_NOCTTY`. The
+[open file description](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)
+keeps `O_NOFOLLOW` and `O_NONBLOCK` in `F_GETFL` and drops `O_NOCTTY`.
+[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77)
+can toggle `O_NONBLOCK` for all duplicates. `FD_CLOEXEC` remains local to
+each descriptor. Nonblocking device opens still require a Binder device.
+
 **Path-only descriptors**
 
 On x86-64 and arm64, use `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)`

@@ -630,6 +630,8 @@ The supported Bionic subset is:
   `syscall` also accept [path-only descriptors](process-emulation.md#explicit-memory-files).
   Use `O_PATH | O_NOFOLLOW` to inspect the target of a declared link
   through `readlinkat` with an empty name. Other path forms and flags stop explicitly.
+  Ordinary opens report `ELOOP` for a final link with `O_NOFOLLOW`.
+  On files and directories `F_GETFL` reflects `O_NONBLOCK` and omits `O_NOCTTY`.
   Bionic `fcntl` forwards `F_CREATED_QUERY` (1028) to the selected
   [GKI release](android-gki-kernels.md). Only the open that created the file
   and its duplicates report 1.

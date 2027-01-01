@@ -30,7 +30,8 @@ enum : uint32_t {
 uint32_t LinuxFiles::inodeStatusFlags(uint32_t Flags) const {
   if (Flags & OpenPathOnly)
     return Flags & ~OpenCloseOnExec;
-  Flags &= ~(OpenCreate | OpenExclusive | OpenTruncate | OpenCloseOnExec);
+  Flags &= ~(OpenCreate | OpenExclusive | OpenNoCTTY | OpenTruncate |
+             OpenCloseOnExec);
   return Flags |
          (CPU.architecture() == GuestArchitecture::X64 ? OpenLargeFileX64
                                                        : OpenLargeFileARM64);

@@ -265,6 +265,10 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 ## 显式内存文件
 
+普通打开时，末级符号链接遇到 `O_NOFOLLOW` 返回 `ELOOP`。同时指定 `O_DIRECTORY` 返回 `ENOTDIR`，同时指定 `O_CREAT | O_EXCL` 返回 `EEXIST`。链接后还有路径分量或斜杠时仍需要跟随链接，执行会明确停止。
+
+内存文件和目录接受 `O_NONBLOCK` 和 `O_NOCTTY`。[打开文件描述](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)在 `F_GETFL` 中保留 `O_NOFOLLOW` 和 `O_NONBLOCK`，去掉 `O_NOCTTY`。[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77) 改动的非阻塞位由所有副本共享。`FD_CLOEXEC` 仍按描述符分别保存。设备非阻塞打开仍限于 Binder。
+
 在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 获取目录描述符，再用 `openat(dir, "data", O_RDONLY)` 打开目录下的 `data`。路径查找仍检查各级目录的搜索权限。
 
 [传统的 open 和 openat](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1127-L1142) 遇到 `O_PATH`（`0x200000`）时只保留该标志以及 `O_DIRECTORY`、`O_NOFOLLOW` 和 `O_CLOEXEC`。即使传入 `O_CREAT` 或 `O_TRUNC` 也不会创建或截断文件。引用设备路径不会触发设备打开操作。

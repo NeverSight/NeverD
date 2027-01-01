@@ -12,6 +12,7 @@ enum {
   Getdents = 217,
   Directory = 00200000,
   NoFollow = 00400000,
+  LargeFile = 00100000,
   Close = 3,
   Dup = 32,
   Seek = 8,
@@ -35,6 +36,7 @@ enum {
   Getdents = 61,
   Directory = 040000,
   NoFollow = 0100000,
+  LargeFile = 0400000,
   Close = 57,
   Dup = 23,
   Seek = 62,
@@ -214,6 +216,43 @@ U creation_query(U Route, U Available) {
       created(Route, Copy) != (Available ? 1 : -22))
     return 5;
   return 0;
+}
+
+U ordinary_open(U Route) {
+  enum {
+    Nonblock = 04000,
+    NoCTTY = 0400,
+    Cloexec = 02000000,
+    Create = 0100,
+    Exclusive = 0200
+  };
+  long Dir = open_path(Route, -100, "/fixture",
+                       Directory | Nonblock | NoFollow | NoCTTY | Cloexec);
+  if (Dir < 0 ||
+      call6(Fcntl, Dir, 3, 0, 0, 0, 0) !=
+          (Directory | Nonblock | NoFollow | LargeFile) ||
+      call6(Fcntl, Dir, 1, 0, 0, 0, 0) != 1)
+    return 1;
+  if (open_path(Route, Dir, "link", NoFollow | Nonblock) != -40 ||
+      open_path(Route, Dir, "link", NoFollow | Directory) != -20 ||
+      open_path(Route, Dir, "link", NoFollow | Create | Exclusive) != -17 ||
+      open_path(Route, Dir, "link", NoFollow | Create) != -40)
+    return 2;
+  if (open_path(Route, Dir, "./data", Directory | Nonblock) != -20 ||
+      open_path(Route, Dir, "missing", NoFollow | NoCTTY | Nonblock) != -2)
+    return 3;
+  long File =
+      open_path(Route, Dir, "data", NoFollow | NoCTTY | Nonblock | Cloexec);
+  if (File < 0 ||
+      call6(Fcntl, File, 3, 0, 0, 0, 0) != (Nonblock | NoFollow | LargeFile))
+    return 4;
+  long Alias = call6(Dup, File, 0, 0, 0, 0, 0);
+  if (Alias < 0 || call6(Fcntl, Alias, 1, 0, 0, 0, 0) ||
+      call6(Fcntl, Alias, 4, 0, 0, 0, 0) ||
+      call6(Fcntl, File, 3, 0, 0, 0, 0) != (NoFollow | LargeFile))
+    return 5;
+  unsigned char Buf = 0;
+  return call6(ReadAt, Alias, (U)&Buf, 1, 5, 0, 0) == 1 && Buf == 0x5a ? 0 : 6;
 }
 
 U path_only(U Route) {
@@ -529,6 +568,7 @@ void process_main(U *Stack) {
                  ? creation_query(0, Stack[0] > 2 && *(char *)Stack[3] == '1')
              : Mode == 's' ? seek_extents(0)
              : Mode == 'p' ? path_only(0)
+             : Mode == 'o' ? ordinary_open(0)
              : Mode == 'a' ? allocate_extents(0)
              : Mode == 'u' ? unlink_open(0)
              : Mode == 'r' ? rename_replace(0)
