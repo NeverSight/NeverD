@@ -284,6 +284,51 @@ emptyFastPage(va_t Entry, llvm::StringRef Status,
   return dupStr(Buf);
 }
 
+struct FastTextRange {
+  size_t Total, Begin, End;
+  size_t TextBegin, TextEnd;
+  bool Repeated;
+};
+
+FastTextRange fastTextRange(FastFunctionsView &View, size_t Index, bool Local,
+                            llvm::StringRef Text, size_t Offset, size_t Limit) {
+  // A prepared view can expose every function in the image. When the
+  // whole text fits, count its lines without retaining an offset for each
+  // one. A final newline ends a line but never starts another.
+  if (View.Complete && !Local && !Offset &&
+      Text.size() <= ::neverd::limits::kMaxViewPageBytes &&
+      !View.LineStarts.count(Index)) {
+    const size_t Lines = Text.empty() ? 0 : 1 + Text.drop_back().count('\n');
+    if (Lines <= Limit)
+      return {Lines, 0, Lines, 0, Text.size(), false};
+  }
+
+  auto &Starts = Local ? View.LocalLineStarts : View.LineStarts[Index];
+  const auto &Windows = View.Windows;
+  const bool Repeated =
+      !Starts.empty() && Windows.Page == Index && Windows.Local == Local;
+  if (Starts.empty() && !Text.empty()) {
+    Starts.push_back(0);
+    for (size_t I = 0; I + 1 < Text.size(); ++I)
+      if (Text[I] == '\n')
+        Starts.push_back(I + 1);
+  }
+  const size_t Total = Starts.size();
+  const size_t Begin = std::min(Offset, Total);
+  const size_t RequestedEnd = Begin + std::min(Limit, Total - Begin);
+  // Bound the text before collecting instruction anchors. A page that
+  // cannot hold even its first line must not send the same offset back.
+  const auto Position = [&](size_t I) {
+    return I < Total ? Starts[I] : Text.size();
+  };
+  const size_t TextBegin = Position(Begin);
+  size_t End = Begin;
+  while (End < RequestedEnd &&
+         Position(End + 1) - TextBegin <= ::neverd::limits::kMaxViewPageBytes)
+    ++End;
+  return {Total, Begin, End, TextBegin, Position(End), Repeated};
+}
+
 /// Instruction positions are in address order. Lines can run backwards
 /// and recur, so keep an enclosing interval and still check each line.
 template <typename Fn>
@@ -536,36 +581,15 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   llvm::StringRef Text = Function.Text;
   while (Text.ends_with("\n\n"))
     Text = Text.drop_back();
-  auto &Starts = Local ? View.LocalLineStarts : View.LineStarts[Index];
+  const auto [Total, Begin, End, TextBegin, TextEnd, Repeated] =
+      fastTextRange(View, Index, Local, Text, Offset, Limit);
   auto &Windows = View.Windows;
-  const bool Repeated =
-      !Starts.empty() && Windows.Page == Index && Windows.Local == Local;
   if (!Repeated)
     Windows = {Index, Local, {}};
-  if (Starts.empty() && !Text.empty()) {
-    Starts.push_back(0);
-    for (size_t I = 0; I + 1 < Text.size(); ++I)
-      if (Text[I] == '\n')
-        Starts.push_back(I + 1);
-  }
-  const size_t Total = Starts.size();
-  const size_t Begin = std::min(Offset, Total);
-  const size_t RequestedEnd = Begin + std::min(Limit, Total - Begin);
-  // Bound the text before collecting instruction anchors. A page that
-  // cannot hold even its first line must not send the same offset back.
-  const auto Position = [&](size_t I) {
-    return I < Total ? Starts[I] : Text.size();
-  };
-  const size_t TextBegin = Position(Begin);
-  size_t End = Begin;
-  while (End < RequestedEnd &&
-         Position(End + 1) - TextBegin <= ::neverd::limits::kMaxViewPageBytes)
-    ++End;
   if (End == Begin && Begin < Total) {
     S.setError("a fast view line exceeds the page byte limit");
     return nullptr;
   }
-  const size_t TextEnd = Position(End);
   // The statement's own instruction first, then the others placed there.
   llvm::SmallVector<llvm::SmallVector<va_t, 1>> Into(End - Begin);
   Pages.forEachLine(Index, Begin, End, [&](uint32_t Line, va_t Address) {

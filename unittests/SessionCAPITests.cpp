@@ -4546,7 +4546,27 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   EXPECT_NE(Page.find("return 7;"), std::string::npos) << Page;
   EXPECT_EQ(Page,
             takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
+  ASSERT_EQ(Parsed->getAsObject()->getBoolean("complete"), true);
+  EXPECT_TRUE(View->LineStarts.empty());
+
+  // A narrow request needs offsets. Rejoining those slices gives the
+  // original text, and the index can also answer the original request.
+  auto Head = llvm::json::parse(
+      takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 1)));
+  ASSERT_TRUE(bool(Head));
+  ASSERT_EQ(Head->getAsObject()->getInteger("next_offset"), 1);
   EXPECT_EQ(View->LineStarts.size(), 1u);
+  auto Tail = llvm::json::parse(
+      takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 1, 8)));
+  ASSERT_TRUE(bool(Tail));
+  ASSERT_EQ(Tail->getAsObject()->getBoolean("complete"), true);
+  const auto First = Head->getAsObject()->getString("text");
+  const auto Rest = Tail->getAsObject()->getString("text");
+  ASSERT_TRUE(First && Rest);
+  EXPECT_EQ(Parsed->getAsObject()->getString("text"),
+            First->str() + Rest->str());
+  EXPECT_EQ(Page,
+            takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
   // Asked again, the view answers as it is, not read a second time.
   ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
   ASSERT_EQ(neverd::sdk::toSession(Session)->FastView.get(), View);
