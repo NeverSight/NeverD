@@ -215,6 +215,11 @@ Error inspectRaw(llvm::StringRef File, const json::Object &Request,
   Out.Summary["entry_va"] = hex(Mapping->Entry);
   if (Mapping->CodeOffset)
     Out.Summary["code_start_va"] = hex(Config.Base + Mapping->CodeOffset);
+  if (Mapping->Header == RawHeader::GameBoyAdvance ||
+      Mapping->Header == RawHeader::GameBoyAdvanceMultiboot) {
+    reportGameBoyAdvanceMapping(Out, Config.Offset, *Mapping);
+    return Error::success();
+  }
   Out.tables({{"segments", "Declared Mapping"}});
   if (Out.wants("segments")) {
     Field Row{"raw.mapping", "Raw Image Mapping", hex(Mapping->Size),

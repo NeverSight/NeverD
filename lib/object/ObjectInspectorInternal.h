@@ -32,6 +32,10 @@ class MachOObjectFile;
 class MachOUniversalBinary;
 } // namespace llvm::object
 
+namespace neverd {
+struct RawMapping;
+} // namespace neverd
+
 namespace neverd::coff_loader {
 struct VersionInfo;
 } // namespace neverd::coff_loader
@@ -223,6 +227,10 @@ decodeXAChannel(llvm::StringRef File, const llvm::json::Value &Member);
 llvm::Error inspectRPX(llvm::StringRef File, Report &);
 llvm::Expected<std::vector<uint8_t>>
 extractRPXSection(llvm::StringRef File, const llvm::json::Value &Member);
+/// Report a validated ARM mapping within the user's selected file window.
+void reportGameBoyAdvanceMapping(Report &, uint64_t FileOffset,
+                                 const RawMapping &);
+
 /// The bytes and the save library evidence belong to one open input.
 class GameBoyAdvanceInspector {
 public:

@@ -41,6 +41,7 @@ work RAM. Automatic detection still loads the same bytes as a cartridge.
 
 ```sh
 neverd segments --loader=binary --load-base=0x02000000 --json demo.gba
+neverd objdump --raw-arch=arm --raw-map=0x02000000:0:0 --segments --json demo.gba
 neverd decompile --loader=binary --load-base=0x02000000 --language=c demo.gba -o demo.c
 neverd decompile --loader=binary --load-base=0x02000000 --load-entry=0x020000e0 --language=c joy.gba -o joy.c
 ```
@@ -65,6 +66,13 @@ Loads through writable literal pools can observe changes at run time.
 destination. The `headers` table links the title, game and maker codes,
 device information, software version and complement byte to file ranges.
 The `segments` table uses the same regions as the loader.
+
+When `--raw-map=BASE:OFFSET:SIZE` selects a recognized cartridge or
+multiboot program, the report keeps the `raw` format and gives the
+`mapping_kind` as `gba-rom` or `gba-multiboot`. Each segment records its
+writable and executable flags. File ranges include the selected offset.
+Virtual addresses start at the requested base. A size of zero selects
+all remaining bytes.
 
 Storage hardware is inferred from the backup library IDs documented by
 [GBATEK](https://rust-console.github.io/gbatek-gbaonly/). The
