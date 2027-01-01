@@ -4373,12 +4373,12 @@ def check_cfi_scalar_groups(neverd, folder):
             assert "outside_group(void *" not in text, text
             # A patch can publish the body before the CFI check has
             # supplied its type. Only the unique, stable entry qualifies.
-            for opts in ({}, dict(offset=4), dict(binding="t"), dict(binding="W"),
-                         dict(alias=True), dict(changed=True)):
-                patched = cfi_alternative_owner(step, **opts)
+            for variant in ({}, dict(offset=4), dict(binding="t"), dict(binding="W"),
+                            dict(alias=True), dict(changed=True)):
+                patched = cfi_alternative_owner(step, **variant)
                 item = listing(patched, mode, 0x240)
                 typed = re.search(r"\bint32_t handle_event\(void\s*\*", item)
-                assert bool(typed) == (not opts), (step, opts, item)
+                assert bool(typed) == (not variant), (step, variant, item)
             # The BTF names remain exclusive to their original functions.
             image = btf_cfi_group(step)
             text = listing(image, mode, 0x240)
@@ -6015,7 +6015,7 @@ def check_syscall_wrapper_tables(neverd, folder):
         text = output.read_text()
         shown = name if action == "fast-decompile" else name.replace(".", "_")
         match = re.search(rf"\b{re.escape(shown)}\(([^)]*)\)", text)
-        assert match and "return " in text, text
+        assert match and re.search(r"\breturn\b", text), text
         return match[1]
 
     marker = (table, "Dsys_call_table")
