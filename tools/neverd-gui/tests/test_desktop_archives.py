@@ -315,6 +315,23 @@ class DebianVersions(unittest.TestCase):
                                      expected_arch)
 
 
+class ArchTargetArchitecture(unittest.TestCase):
+    def test_makepkg_receives_target_carch(self):
+        spec = importlib.util.spec_from_file_location(
+            "package_linux", REPO / "tools/neverd-gui/package_linux.py")
+        package_linux = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package_linux)
+        for arch, expected in (("aarch64", "aarch64"), ("arm64", "aarch64"),
+                               ("x86_64", "x86_64"), ("amd64", "x86_64")):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                with unittest.mock.patch.object(package_linux.subprocess, "run") as run:
+                    output = package_linux.build_arch(work, "1.2.3", arch, "2.39")
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["CARCH"], expected)
+                self.assertEqual(output.name, f"neverd-1.2.3-1-{arch}.pkg.tar.zst")
+                self.assertIn(f"arch=({arch})", (work / "PKGBUILD").read_text())
+
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS application bundles")
 class MacBundleDistribution(unittest.TestCase):
     def test_installed_bundle_uses_product_name_and_private_qt_paths(self):

@@ -20,7 +20,7 @@ void WorkspaceScreen::conversationMap(QString query) {
   const auto plan = Client.researchPlan(isSide());
   const auto language = interfaceLanguage();
   if (!MapIndex || MapIndex->Language != language || MapIndex->Plan != plan) {
-    MapIndex.emplace();
+    MapIndex = ConversationIndex{};
     MapIndex->Language = language;
     MapIndex->Plan = plan;
     buildConversationMap();
