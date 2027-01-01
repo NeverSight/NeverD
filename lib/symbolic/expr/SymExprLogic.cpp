@@ -34,16 +34,18 @@ namespace neverd::symbolic {
 namespace {
 
 SymRef joinPackedByteSlices(SymContext &C, llvm::ArrayRef<SymRef> Terms,
-                            const llvm::APInt &Constant) {
+                            const std::optional<llvm::APInt> &Constant) {
   if (Terms.size() < 2)
     return {};
   struct Part {
     SymRef Value;
     unsigned Low, Width;
   };
-  const unsigned Width = Constant.getBitWidth();
+  const unsigned Width = C.width(Terms.front());
   llvm::SmallVector<Part, 8> Parts;
-  llvm::APInt Occupied(Width, 0);
+  // Most ORs are not packed byte fields. Validate the shape before
+  // allocating a width-sized bitmap and reuse the first field's mask.
+  llvm::APInt Occupied;
   for (auto Term : Terms) {
     unsigned Low = 0;
     if (C.op(Term) == SymOp::Shl && C.isConst(C.operand(Term, 1))) {
@@ -53,9 +55,13 @@ SymRef joinPackedByteSlices(SymContext &C, llvm::ArrayRef<SymRef> Terms,
       Low = Shift.getZExtValue();
       Term = C.operand(Term, 0);
     } else if (C.op(Term) == SymOp::Mul && C.numOperands(Term) == 2 &&
-               C.isConst(C.operand(Term, 0)) &&
-               C.constValue(C.operand(Term, 0)).isPowerOf2()) {
-      Low = C.constValue(C.operand(Term, 0)).logBase2();
+               C.isConst(C.operand(Term, 0))) {
+      if (C.op(C.operand(Term, 1)) != SymOp::ZExt)
+        return {};
+      const auto Scale = C.constValue(C.operand(Term, 0));
+      if (!Scale.isPowerOf2())
+        return {};
+      Low = Scale.logBase2();
       Term = C.operand(Term, 1);
     }
     if (C.op(Term) != SymOp::ZExt || Low % 8)
@@ -64,27 +70,34 @@ SymRef joinPackedByteSlices(SymContext &C, llvm::ArrayRef<SymRef> Terms,
     const unsigned Bits = C.width(Value);
     if (Bits % 8 || Bits > Width - Low)
       return {};
-    const auto Mask = llvm::APInt::getBitsSet(Width, Low, Low + Bits);
-    if (!(Occupied & Mask).isZero())
-      return {};
-    Occupied |= Mask;
+    auto Mask = llvm::APInt::getBitsSet(Width, Low, Low + Bits);
+    if (Parts.empty())
+      Occupied = std::move(Mask);
+    else {
+      if (!(Occupied & Mask).isZero())
+        return {};
+      Occupied |= Mask;
+    }
     Parts.push_back({Value, Low, Bits});
   }
-  if (!(Constant & Occupied).isZero())
+  if (Constant && !(*Constant & Occupied).isZero())
     return {};
   std::sort(Parts.begin(), Parts.end(),
             [](const Part &A, const Part &B) { return A.Low > B.Low; });
   llvm::SmallVector<SymRef, 8> Slices;
+  auto Gap = [&](unsigned Bits, unsigned Low) {
+    return Constant ? C.mkConst(Constant->extractBits(Bits, Low))
+                    : C.mkZero(Bits);
+  };
   unsigned End = Width;
   for (auto P : Parts) {
     if (End > P.Low + P.Width)
-      Slices.push_back(C.mkConst(
-          Constant.extractBits(End - P.Low - P.Width, P.Low + P.Width)));
+      Slices.push_back(Gap(End - P.Low - P.Width, P.Low + P.Width));
     Slices.push_back(P.Value);
     End = P.Low;
   }
   if (End)
-    Slices.push_back(C.mkConst(Constant.extractBits(End, 0)));
+    Slices.push_back(Gap(End, 0));
   const auto Joined = C.mkConcat(Slices);
   auto Body = C.op(Joined) == SymOp::ZExt ? C.operand(Joined, 0) : Joined;
   const auto Remaining = C.op(Body) == SymOp::Concat ? C.numOperands(Body) : 1;
@@ -191,13 +204,47 @@ SymRef removeDiscardedShiftTerms(SymContext &C, SymRef A, unsigned Amount) {
   return C.mkXor(Kept);
 }
 
-// Two distinct variables have no constants, nested bitwise operators or
-// complementary operands to fold. Keep their existing canonical order.
-std::optional<std::array<SymRef, 2>>
-wideVariablePair(const SymContext &Ctx, llvm::ArrayRef<SymRef> Ops,
-                 unsigned Width) {
+// Avoid constructing an identity mask for already-canonical binary
+// gates. Exclude everything that could flatten, absorb a peer, contract
+// an extension or pack a byte slice. A scale on a variable cannot pack.
+bool plainPair(const SymContext &C, SymOp Gate, SymRef A, SymRef B) {
+  if (C.isVar(A) && C.isVar(B))
+    return true;
+  if (Gate == SymOp::Xor)
+    return false;
+  auto Leaf = [&](SymRef V) {
+    if (C.op(V) == SymOp::Not)
+      return C.isVar(C.operand(V, 0));
+    if (C.op(V) == SymOp::Mul && C.numOperands(V) == 2 &&
+        C.isConst(C.operand(V, 0)))
+      return C.isVar(C.operand(V, 1));
+    return C.isVar(V);
+  };
+  if (Leaf(A) && Leaf(B))
+    return !(C.op(A) == SymOp::Not && C.operand(A, 0) == B) &&
+           !(C.op(B) == SymOp::Not && C.operand(B, 0) == A);
+  // An XOR of two unmasked terms cannot be covered by one other
+  // operand. The opposite gate must not contain that XOR either.
+  if (C.op(B) == SymOp::Xor)
+    std::swap(A, B);
+  if (C.op(A) != SymOp::Xor || C.numOperands(A) != 2 ||
+      llvm::any_of(C.operands(A), [&](SymRef V) {
+        return C.op(V) == SymOp::Or || C.op(V) == SymOp::And || C.isConst(V);
+      }))
+    return false;
+  if (Leaf(B))
+    return true;
+  auto Dual = Gate == SymOp::And ? SymOp::Or : SymOp::And;
+  return C.op(B) == Dual && C.numOperands(B) == 2 &&
+         llvm::all_of(C.operands(B), Leaf);
+}
+
+std::optional<std::array<SymRef, 2>> wideLogicPair(const SymContext &Ctx,
+                                                   SymOp Gate,
+                                                   llvm::ArrayRef<SymRef> Ops,
+                                                   unsigned Width) {
   if (Width <= 64 || Ops.size() != 2 || Ops[0] == Ops[1] ||
-      !Ctx.isVar(Ops[0]) || !Ctx.isVar(Ops[1]))
+      !plainPair(Ctx, Gate, Ops[0], Ops[1]))
     return std::nullopt;
   assert(Ctx.width(Ops[1]) == Width);
   const auto [A, B] = std::minmax(Ops[0], Ops[1]);
@@ -212,7 +259,7 @@ wideVariablePair(const SymContext &Ctx, llvm::ArrayRef<SymRef> Ops,
 SymRef SymContext::mkAnd(llvm::ArrayRef<SymRef> Ops) {
   assert(!Ops.empty());
   uint32_t W = width(Ops[0]);
-  if (const auto Pair = wideVariablePair(*this, Ops, W))
+  if (const auto Pair = wideLogicPair(*this, SymOp::And, Ops, W))
     return intern(SymOp::And, W, *Pair, 0);
 
   if (W > 64 && Ops.size() == 2) {
@@ -232,7 +279,8 @@ SymRef SymContext::mkAnd(llvm::ArrayRef<SymRef> Ops) {
     }
   }
 
-  llvm::APInt Acc = llvm::APInt::getAllOnes(W);
+  // Until the first literal, the mask is implicitly all ones.
+  std::optional<llvm::APInt> Constant;
   llvm::SmallVector<SymRef, 8> Rest;
   llvm::SmallVector<SymRef, 8> Work(Ops.begin(), Ops.end());
   while (!Work.empty()) {
@@ -244,13 +292,18 @@ SymRef SymContext::mkAnd(llvm::ArrayRef<SymRef> Ops) {
       continue;
     }
     if (isConst(R)) {
-      Acc &= constValue(R);
+      if (Constant)
+        *Constant &= constValue(R);
+      else
+        Constant = constValue(R);
       continue;
     }
     Rest.push_back(R);
   }
 
-  if (Rest.size() == 1 && Acc.isMask() && !Acc.isAllOnes()) {
+  if (Rest.size() == 1 && Constant && Constant->isMask() &&
+      !Constant->isAllOnes()) {
+    auto &Acc = *Constant;
     SymRef Reduced = simplifyLowMaskedAdd(Rest[0], Acc);
     if (Reduced != Rest[0]) {
       Rest.clear();
@@ -269,7 +322,7 @@ SymRef SymContext::mkAnd(llvm::ArrayRef<SymRef> Ops) {
     }
   }
 
-  if (Acc.isZero())
+  if (Constant && Constant->isZero())
     return mkZero(W);
 
   std::sort(Rest.begin(), Rest.end());
@@ -285,8 +338,11 @@ SymRef SymContext::mkAnd(llvm::ArrayRef<SymRef> Ops) {
         });
     // The constant is folded separately from Rest. An OR that sets every
     // bit retained by this AND cannot constrain the remaining result.
-    Absorbed |= op(R) == SymOp::Or && isConst(operand(R, 0)) &&
-                (constValue(operand(R, 0)) & Acc) == Acc;
+    if (op(R) == SymOp::Or && isConst(operand(R, 0))) {
+      const auto K = operand(R, 0);
+      Absorbed |=
+          Constant ? (constValue(K) & *Constant) == *Constant : isConstOnes(K);
+    }
     if (!Absorbed)
       Unabsorbed.push_back(R);
   }
@@ -302,8 +358,19 @@ SymRef SymContext::mkAnd(llvm::ArrayRef<SymRef> Ops) {
   }
 
   if (Rest.empty())
-    return mkConst(Acc);
+    return Constant ? mkConst(*Constant) : mkOnes(W);
 
+  auto Unmasked = [&] {
+    return Rest.size() == 1 ? Rest.front() : intern(SymOp::And, W, Rest, 0);
+  };
+  if (!Constant) {
+    // Only predicate recovery and zero-extension contraction can still
+    // inspect an identity mask. Keep their original operand width.
+    if (W != 1 && op(Rest.front()) != SymOp::ZExt)
+      return Unmasked();
+    Constant = llvm::APInt::getAllOnes(W);
+  }
+  const auto &Acc = *Constant;
   if (auto Narrow = contractZeroExtensions(*this, SymOp::And, Rest, Acc))
     return Narrow;
 
@@ -378,11 +445,8 @@ SymRef SymContext::mkAnd(llvm::ArrayRef<SymRef> Ops) {
     }
   }
 
-  if (Acc.isAllOnes()) {
-    if (Rest.size() == 1)
-      return Rest[0];
-    return intern(SymOp::And, W, Rest, 0);
-  }
+  if (Acc.isAllOnes())
+    return Unmasked();
 
   if (Rest.size() == 1)
     if (auto Folded = foldSelectedLiterals(
@@ -402,10 +466,17 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
       return Rotated;
   assert(!Ops.empty());
   uint32_t W = width(Ops[0]);
-  if (const auto Pair = wideVariablePair(*this, Ops, W))
+  if (const auto Pair = wideLogicPair(*this, SymOp::Or, Ops, W))
     return intern(SymOp::Or, W, *Pair, 0);
 
-  llvm::APInt Acc(W, 0);
+  // Both flattening passes share the same implicit zero.
+  std::optional<llvm::APInt> Constant;
+  auto AddConstant = [&](SymRef R) {
+    if (Constant)
+      *Constant |= constValue(R);
+    else
+      Constant = constValue(R);
+  };
   llvm::SmallVector<SymRef, 8> Rest;
   llvm::SmallVector<SymRef, 8> Work(Ops.begin(), Ops.end());
   while (!Work.empty()) {
@@ -417,7 +488,7 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
       continue;
     }
     if (isConst(R)) {
-      Acc |= constValue(R);
+      AddConstant(R);
       continue;
     }
     Rest.push_back(R);
@@ -434,15 +505,19 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
         auto Sub = operands(R);
         Work.append(Sub.begin(), Sub.end());
       } else if (isConst(R)) {
-        Acc |= constValue(R);
+        AddConstant(R);
       } else {
         Rest.push_back(R);
       }
     }
   }
 
-  if (Acc.isAllOnes())
-    return mkConst(Acc);
+  if (Constant && Constant->isAllOnes())
+    return mkConst(*Constant);
+  const auto CoveredMask = [&](SymRef Mask) {
+    return Constant ? (constValue(Mask) & ~*Constant).isZero()
+                    : isConstZero(Mask);
+  };
 
   std::sort(Rest.begin(), Rest.end());
   Rest.erase(std::unique(Rest.begin(), Rest.end()), Rest.end());
@@ -480,17 +555,19 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
     auto Possible = constValue(Mask);
     if (Complement)
       Possible.flipAllBits();
-    return (Possible & ~Acc).isZero();
+    return (Possible & ~*Constant).isZero();
   };
   const auto CoveredXor = [&](SymRef Value) {
     if (op(Value) != SymOp::Xor)
       return false;
     // Constants have already moved out of Rest. Their set bits can cover
     // every XOR arm too, including ~(K | X), whose possible bits lie in ~K.
-    if (!Acc.isZero() && llvm::all_of(operands(Value), CoveredByConstant))
+    if (Constant && !Constant->isZero() &&
+        llvm::all_of(operands(Value), CoveredByConstant))
       return true;
     // X ^ (X | Y) can set bits only from Y. The outer OR already covers
-    // those bits when every extra union term is present or masked by Acc.
+    // those bits when every extra union term is present or masked by the
+    // constant.
     const auto DifferenceWithinUnion = [&](SymRef Base, SymRef Union) {
       if (op(Union) != SymOp::Or)
         return false;
@@ -504,7 +581,7 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
           continue;
         }
         if (isConst(Term)) {
-          if ((constValue(Term) & ~Acc).isZero())
+          if (CoveredMask(Term))
             continue;
           return false;
         }
@@ -571,7 +648,7 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
               return false;
             --SubsetWork;
             if (isConst(Term))
-              return (constValue(Term) & ~Acc).isZero();
+              return CoveredMask(Term);
             return std::binary_search(Rest.begin(), Rest.end(), Term);
           });
         });
@@ -591,7 +668,7 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
       }
     // A masked value cannot add any bit already set by the folded constant.
     Absorbed |= op(R) == SymOp::And && isConst(operand(R, 0)) &&
-                (constValue(operand(R, 0)) & ~Acc).isZero();
+                CoveredMask(operand(R, 0));
     if (!Absorbed)
       Unabsorbed.push_back(R);
   }
@@ -606,10 +683,21 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
   }
 
   if (Rest.empty())
-    return mkConst(Acc);
+    return Constant ? mkConst(*Constant) : mkZero(W);
 
-  if (auto Joined = joinPackedByteSlices(*this, Rest, Acc))
+  if (auto Joined = joinPackedByteSlices(*this, Rest, Constant))
     return Joined;
+
+  auto Unmasked = [&] {
+    return Rest.size() == 1 ? Rest.front() : intern(SymOp::Or, W, Rest, 0);
+  };
+  if (!Constant) {
+    // Only a zero extension or a one-bit predicate can still need the mask.
+    if (W != 1 && op(Rest.front()) != SymOp::ZExt)
+      return Unmasked();
+    Constant.emplace(W, 0);
+  }
+  const auto &Acc = *Constant;
 
   if (auto Narrow = contractZeroExtensions(*this, SymOp::Or, Rest, Acc))
     return Narrow;
@@ -619,11 +707,8 @@ SymRef SymContext::mkOr(llvm::ArrayRef<SymRef> Ops) {
             detail::recoverObservedComparison(*this, SymOp::Or, Rest, Acc))
       return Predicate;
 
-  if (Acc.isZero()) {
-    if (Rest.size() == 1)
-      return Rest[0];
-    return intern(SymOp::Or, W, Rest, 0);
-  }
+  if (Acc.isZero())
+    return Unmasked();
 
   if (Rest.size() == 1)
     if (auto Folded = foldSelectedLiterals(
@@ -657,10 +742,12 @@ SymRef SymContext::mkXor(llvm::ArrayRef<SymRef> Ops) {
       return Rotated;
   assert(!Ops.empty());
   uint32_t W = width(Ops[0]);
-  if (const auto Pair = wideVariablePair(*this, Ops, W))
+  if (const auto Pair = wideLogicPair(*this, SymOp::Xor, Ops, W))
     return intern(SymOp::Xor, W, *Pair, 0);
 
-  llvm::APInt Acc(W, 0);
+  // Absence denotes XOR's zero identity at width W. Pure gates need no
+  // width-sized temporary to flatten, cancel or reorder their inputs.
+  std::optional<llvm::APInt> Constant;
   llvm::SmallVector<SymRef, 8> Flat;
   llvm::SmallVector<SymRef, 8> Work(Ops.begin(), Ops.end());
   while (!Work.empty()) {
@@ -672,7 +759,10 @@ SymRef SymContext::mkXor(llvm::ArrayRef<SymRef> Ops) {
       continue;
     }
     if (isConst(R)) {
-      Acc ^= constValue(R);
+      if (Constant)
+        *Constant ^= constValue(R);
+      else
+        Constant.emplace(constValue(R));
       continue;
     }
     Flat.push_back(R);
@@ -702,7 +792,10 @@ SymRef SymContext::mkXor(llvm::ArrayRef<SymRef> Ops) {
       auto It = std::find(Rest.begin(), Rest.end(), Inner);
       if (It == Rest.end())
         continue;
-      Acc ^= llvm::APInt::getAllOnes(W);
+      if (Constant)
+        Constant->flipAllBits();
+      else
+        Constant.emplace(llvm::APInt::getAllOnes(W));
       Rest.erase(Rest.begin() + I);
       Rest.erase(std::find(Rest.begin(), Rest.end(), Inner));
       Changed = true;
@@ -711,10 +804,20 @@ SymRef SymContext::mkXor(llvm::ArrayRef<SymRef> Ops) {
   }
 
   if (Rest.empty())
-    return mkConst(Acc);
+    return Constant ? mkConst(*Constant) : mkZero(W);
 
-  if (auto Narrow = contractZeroExtensions(*this, SymOp::Xor, Rest, Acc))
-    return Narrow;
+  // Above one bit only a zero extension or logical right shift can
+  // lead an observed comparison. Pass the real width to both helpers.
+  const auto First = op(Rest.front());
+  const bool Observe = W == 1 || First == SymOp::ZExt || First == SymOp::LShr;
+  if (Observe && !Constant)
+    Constant.emplace(W, 0);
+  if (First == SymOp::ZExt)
+    if (auto Narrow =
+            contractZeroExtensions(*this, SymOp::Xor, Rest, *Constant))
+      return Narrow;
+
+  const bool Zero = !Constant || Constant->isZero();
 
   // x ^ (x & mask) == x & ~mask. The captured x can be a complete word;
   // its unobserved fields need not be expanded to prove this identity.
@@ -734,7 +837,7 @@ SymRef SymContext::mkXor(llvm::ArrayRef<SymRef> Ops) {
       if (ContainsValue) {
         SymRef Bits = Mask.size() == 1 ? Mask.front() : mkAnd(Mask);
         SymRef Difference = mkAnd(Value, mkNot(Bits));
-        return Acc.isZero() ? Difference : mkXor(Difference, mkConst(Acc));
+        return Zero ? Difference : mkXor(Difference, mkConst(*Constant));
       }
     }
   }
@@ -750,44 +853,54 @@ SymRef SymContext::mkXor(llvm::ArrayRef<SymRef> Ops) {
   if (Rest.size() == 2 && op(LeftWord) == SymOp::Or &&
       op(RightWord) == SymOp::Or) {
     auto Left = operands(LeftWord), Right = operands(RightWord);
-    llvm::APInt ChangedMask(W, 0);
-    llvm::APInt LeftMask(W, 0), RightMask(W, 0);
+    // Interned masks compare by identity. Read their limbs only for a match.
+    SymRef LeftMask, RightMask;
     if (isConst(Left.front())) {
-      LeftMask = constValue(Left.front());
-      ChangedMask ^= LeftMask;
+      LeftMask = Left.front();
       Left = Left.drop_front();
     }
     if (isConst(Right.front())) {
-      RightMask = constValue(Right.front());
-      ChangedMask ^= RightMask;
+      RightMask = Right.front();
       Right = Right.drop_front();
     }
     if (Left == Right) {
+      if (!LeftMask && !RightMask)
+        return Constant ? mkConst(*Constant) : mkZero(W);
+      auto ChangedMask = constValue(LeftMask ? LeftMask : RightMask);
+      if (LeftMask && RightMask)
+        ChangedMask ^= constValue(RightMask);
       SymRef Shared = Left.size() == 1 ? Left.front() : mkOr(Left);
       SymRef Difference = mkAnd(mkNot(Shared), mkConst(ChangedMask));
-      return Acc.isZero() ? Difference : mkXor(Difference, mkConst(Acc));
+      return Zero ? Difference : mkXor(Difference, mkConst(*Constant));
     }
     // (k | x) ^ (k | y) == ~k & (x ^ y). Copy both remaining factor
     // lists before rebuilding either word, since builders may move the pool.
-    if (!LeftMask.isZero() && LeftMask == RightMask) {
+    if (LeftMask && LeftMask == RightMask && !isConstZero(LeftMask)) {
       llvm::SmallVector<SymRef, 8> LeftFactors(Left.begin(), Left.end());
       llvm::SmallVector<SymRef, 8> RightFactors(Right.begin(), Right.end());
       SymRef A =
           LeftFactors.size() == 1 ? LeftFactors.front() : mkOr(LeftFactors);
       SymRef B =
           RightFactors.size() == 1 ? RightFactors.front() : mkOr(RightFactors);
-      SymRef Difference = mkAnd(mkConst(~LeftMask), mkXor(A, B));
-      return Acc.isZero() ? Difference : mkXor(Difference, mkConst(Acc));
+      SymRef Difference = mkAnd(mkConst(~constValue(LeftMask)), mkXor(A, B));
+      return Zero ? Difference : mkXor(Difference, mkConst(*Constant));
     }
   }
 
-  if (W == 1 || !isVar(Rest[0]))
-    if (SymRef Predicate =
-            detail::recoverObservedComparison(*this, SymOp::Xor, Rest, Acc))
+  if (Observe)
+    if (SymRef Predicate = detail::recoverObservedComparison(*this, SymOp::Xor,
+                                                             Rest, *Constant))
       return Predicate;
 
+  if (Zero) {
+    if (Rest.size() == 1)
+      return Rest[0];
+    return intern(SymOp::Xor, W, Rest, 0);
+  }
+
   // Bits forced by OR disappear when XOR uses the same constant mask.
-  if (!Acc.isZero() && Rest.size() == 1 && op(Rest[0]) == SymOp::Or) {
+  const auto &Acc = *Constant;
+  if (Rest.size() == 1 && First == SymOp::Or) {
     auto Factors = operands(Rest[0]);
     if (isConst(Factors[0]) && constValue(Factors[0]) == Acc) {
       llvm::SmallVector<SymRef, 8> Source(Factors.begin() + 1, Factors.end());
@@ -801,12 +914,6 @@ SymRef SymContext::mkXor(llvm::ArrayRef<SymRef> Ops) {
   if (Acc.isAllOnes()) {
     SymRef Inner = Rest.size() == 1 ? Rest[0] : intern(SymOp::Xor, W, Rest, 0);
     return mkNot(Inner);
-  }
-
-  if (Acc.isZero()) {
-    if (Rest.size() == 1)
-      return Rest[0];
-    return intern(SymOp::Xor, W, Rest, 0);
   }
 
   if (Rest.size() == 1)

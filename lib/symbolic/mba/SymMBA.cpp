@@ -489,6 +489,13 @@ SymRef foldObservedWindow(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   }
   const SymOp Outer = Ctx.op(Root);
   if (Outer == SymOp::LShr || Outer == SymOp::AShr) {
+    if (isLogicalSelfShift(Ctx, Root)) {
+      const auto Words = llvm::APInt::getNumWords(Ctx.width(Root));
+      if (Words > Storage / sizeof(uint64_t) || !Budget.consume(1 + Words))
+        return Root;
+      Storage -= Words * sizeof(uint64_t);
+      return Ctx.mkZero(Ctx.width(Root));
+    }
     const SymRef Inner = Ctx.operand(Root, 0);
     const SymOp Op = Ctx.op(Inner);
     if (Op != SymOp::LShr && (Op != SymOp::AShr || Outer != SymOp::AShr))
@@ -578,10 +585,10 @@ SymRef foldKnownBits(SymContext &Ctx, SymRef Root, SymKnownBits &Known,
   if (!HasMask && !isPredicate(Op) && Op != SymOp::Extract)
     return Root;
   constexpr size_t FactBytes = 128;
-  unsigned Available = unsigned(
-      std::min<size_t>(SymKnownBits::MaxQueryWork, Storage / FactBytes));
-  while (Available && !Budget.canConsume(Available))
-    Available /= 2;
+  // Offer exactly the remaining work. Rounding down to a power of
+  // two can reject a guard proof on replay at its actual measured cost.
+  const unsigned Available = unsigned(std::min<size_t>(
+      {SymKnownBits::MaxQueryWork, Storage / FactBytes, Budget.available()}));
   if (!Available)
     return Root;
   // The terms beside the constant, as one value: 2 * p and 256 * p share no bit
@@ -903,10 +910,14 @@ SymRef finishLocalReadings(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
 SymRef finishFiniteSelections(SymContext &Ctx, SymRef Root, SymRef Original,
                               const MBAOptions &Opts, SymKnownBits &Known,
                               WorkBudget &Budget, size_t &Storage) {
+  // A rewritten descendant can introduce a selection, even when the
+  // original contained none. The original root is also a table candidate.
+  bool AnySelection = Ctx.op(Original) == SymOp::Ite;
+  if (!AnySelection && !Ctx.mayContainIte(Root))
+    return Root;
   llvm::SmallVector<SymRef, 16> Pending{Root};
   llvm::DenseSet<uint32_t> Seen;
   llvm::SmallVector<uint32_t, 16> Order;
-  bool AnySelection = Ctx.op(Original) == SymOp::Ite;
   while (!Pending.empty()) {
     auto R = Pending.pop_back_val();
     if (Seen.contains(R.index()))
@@ -1268,6 +1279,43 @@ bool hasBitwiseProductSum(const SymContext &Ctx, SymRef R) {
   return false;
 }
 
+// The window pass has already proved the rewrite. An extraction of a
+// literal right shift still names one opaque input, even as the count
+// of an otherwise unchanged shift. Do not look through arithmetic,
+// variable counts or a changed Boolean gate to establish that fact.
+bool projectedWord(const SymContext &Ctx, SymRef Before, SymRef After,
+                   bool SameChildren, WorkBudget &Budget) {
+  const auto Op = Ctx.op(Before);
+  if (Op != Ctx.op(After))
+    return false;
+  const bool Count = Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr;
+  if (Count) {
+    if (Ctx.operand(Before, 0) != Ctx.operand(After, 0))
+      return false;
+    Before = Ctx.operand(Before, 1);
+    After = Ctx.operand(After, 1);
+    if (Ctx.op(Before) != SymOp::And || Ctx.numOperands(Before) != 2 ||
+        !Ctx.isConst(Ctx.operand(Before, 0)) || Ctx.op(After) != SymOp::ZExt)
+      return false;
+    Before = Ctx.operand(Before, 1);
+    After = Ctx.operand(After, 0);
+  } else if (Op == SymOp::Extract || Op == SymOp::SExt || Op == SymOp::ZExt) {
+    Before = Ctx.operand(Before, 0);
+    if (SameChildren && !canMeasureAtRoot(Ctx, Before))
+      return Budget.canConsume(1) && Budget.consume();
+    if (Op != SymOp::Extract)
+      return false;
+  } else
+    return false;
+  // Count the outer operation, old shift and new slice. A count
+  // projection also inspects the original mask and new extension.
+  const size_t Price = Count ? 5 : 3;
+  return Ctx.op(Before) == SymOp::LShr && Ctx.isConst(Ctx.operand(Before, 1)) &&
+         Ctx.isVar(Ctx.operand(Before, 0)) && Ctx.op(After) == SymOp::Extract &&
+         Ctx.operand(Before, 0) == Ctx.operand(After, 0) &&
+         Budget.canConsume(Price) && Budget.consume(Price);
+}
+
 // Boolean rewrites over the very same opaque words preserve the surrounding
 // MBA abstraction. A second reading of the old spelling is useful when an
 // arithmetic/opaque boundary changes, but not for these already proved local
@@ -1550,6 +1598,46 @@ SymRef tryFastComplementarySum(SymContext &Ctx, SymRef E,
 }
 
 } // namespace
+
+SymRef detail::refineWordInput(SymContext &Ctx, SymRef Word, WorkBudget &Budget,
+                               size_t &Storage) {
+  // Restrict the boundary itself, not just the number of columns: a
+  // builder can contract two extensions and flatten their narrow inputs.
+  size_t Left = limits::kMaxBooleanBoundaryNodes;
+  auto Visit = [&](auto &Self, SymRef X) -> SymRef {
+    if (!Left || !Budget.canConsume(1))
+      return {};
+    --Left;
+    Budget.consume();
+    if (Ctx.isConst(X) || Ctx.isVar(X))
+      return X;
+    auto Op = Ctx.op(X);
+    if (Op == SymOp::Extract || Op == SymOp::ZExt || Op == SymOp::SExt)
+      return Ctx.isVar(Ctx.operand(X, 0)) ? X : SymRef{};
+    const bool Mask = Op == SymOp::And && Ctx.numOperands(X) == 2 &&
+                      Ctx.isConst(Ctx.operand(X, 0));
+    if (!Mask && Op != SymOp::Shl && Op != SymOp::LShr && Op != SymOp::AShr)
+      return {};
+    auto A = Ctx.operand(X, 0), B = Ctx.operand(X, 1);
+    auto P = Self(Self, A);
+    if (!P)
+      return {};
+    auto Q = Self(Self, B);
+    if (!Q)
+      return {};
+    if (P != A || Q != B)
+      X = Ctx.rebuild(X, {P, Q});
+    // The ordinary boundary rules also combine consecutive literal
+    // right shifts and prove logical self shifts constant. Do not
+    // reintroduce such a constant as a free word.
+    if (isLogicalSelfShift(Ctx, X))
+      return {};
+    if (!Mask && Op != SymOp::LShr && Op != SymOp::AShr)
+      return X;
+    return foldObservedWindow(Ctx, X, Budget, Storage);
+  };
+  return Visit(Visit, Word);
+}
 
 SymRef detail::completeComplementarySums(SymContext &Ctx, SymRef Root,
                                          const MBAOptions &Opts,
@@ -1960,6 +2048,11 @@ MBAResult simplifyMBA(SymContext &Ctx, SymRef E, const MBAOptions &Opts) {
 namespace detail {
 
 class MBADeepSimplifier {
+  // A changed completion is valid under the options that paid for it.
+  // Its parents must not become permanent rewrites. Share this restriction
+  // with recursive calls, but not with the next top-level request.
+  bool OptionsOnly = false;
+
   static void makeRoom(MBARewriteCache &Cache) {
     while (Cache.size() >= Cache.Capacity) {
       assert(Cache.OrderFront < Cache.Order.size());
@@ -2015,8 +2108,8 @@ public:
       Cache.CompletedOptions = Opts;
     }
   }
-  static MBAResult run(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
-                       MBARewriteCache &Cache, WorkBudget &Budget);
+  MBAResult run(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
+                MBARewriteCache &Cache, WorkBudget &Budget);
 };
 
 } // namespace detail
@@ -2034,7 +2127,7 @@ MBAResult simplifyMBADeep(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   Budget.MemoCapacity = Opts.MaxTableBytes /
                         detail::limits::kCompletedMemoStorageDivisor /
                         detail::limits::kCompletedMemoEntryBytes;
-  return detail::MBADeepSimplifier::run(Ctx, E, Opts, Cache, Budget);
+  return detail::MBADeepSimplifier{}.run(Ctx, E, Opts, Cache, Budget);
 }
 
 MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
@@ -2052,10 +2145,17 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   const size_t WorkStart = Budget.used();
   const bool ReuseCompleted = Cache.Capacity && Cache.CompletedOptions &&
                               *Cache.CompletedOptions == Opts;
+  auto RememberRoot = [&] {
+    if (!OptionsOnly)
+      remember(Cache, E.index(), Result.Expr);
+    else if (ReuseCompleted)
+      rememberCompletion(Cache, E.index(), Result);
+  };
   if (auto Hit = Cache.Rewrites.find(E.index());
       Hit != Cache.Rewrites.end() && Budget.consume()) {
     if ((Opts.AllowGrowth || doesNotGrow(Ctx, Hit->second, E)) &&
-        agreeOnSamples(Ctx, E, Hit->second, Opts.VerifySamples)) {
+        (proveGateProductIdentity(Ctx, E, Hit->second, Opts) ||
+         agreeOnSamples(Ctx, E, Hit->second, Opts.VerifySamples))) {
       Result.Expr = Hit->second;
       Result.SizeAfter = readingCost(Ctx, Result.Expr);
       Result.Changed = true;
@@ -2070,6 +2170,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     if (const auto Hit = Cache.Completed.find(E.index());
         Hit != Cache.Completed.end() && Budget.consume()) {
       Result = Hit->second;
+      OptionsOnly |= Result.Changed;
       Result.Work = Budget.used() - WorkStart;
       ++Cache.ReusedCompletions;
       return Result;
@@ -2101,23 +2202,33 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     }
     return agreeOnSamples(Ctx, E, Answer, Opts.VerifySamples);
   };
-  if (!Budget.unlimited() && Ctx.op(E) == SymOp::Add &&
-      (Ctx.width(E) > 64 ||
-       (Ctx.numOperands(E) > 3 && Carrier && Ctx.isVar(Carrier)))) {
-    const auto Factored = Carrier && Ctx.isVar(Carrier)
+  const auto Body = Ctx.op(E) == SymOp::Not ? Ctx.operand(E, 0) : E;
+  unsigned Inputs = 1;
+  const bool Word = !WorkStart && !Budget.unlimited() && Ctx.numVars() >= 4 &&
+                    Ctx.op(Body) == SymOp::Xor && Ctx.numOperands(Body) > 2 &&
+                    Ctx.numOperands(Body) <= limits::kMaxBooleanBoundaryNodes &&
+                    llvm::count_if(Ctx.operands(Body), [&](SymRef T) {
+                      return Ctx.op(T) == SymOp::And;
+                    }) >= 2;
+  if (!Budget.unlimited() &&
+      (Word || (Ctx.op(E) == SymOp::Add &&
+                (Ctx.width(E) > 64 ||
+                 (Ctx.numOperands(E) > 3 && Carrier && Ctx.isVar(Carrier)))))) {
+    const auto Factored = Word ? foldBooleanWord(Ctx, E, Opts, Budget, &Inputs)
+                          : Carrier && Ctx.isVar(Carrier)
                               ? Balanced
                               : factorShiftedMaskDifference(
                                     Ctx, E, Budget, Opts.MaxTableBytes, true);
     if (Factored != E && agreesWithRoot(Factored)) {
       Result.Expr = Factored;
       Result.SizeAfter = readingCost(Ctx, Factored);
-      Result.NumAtoms = 1;
+      Result.NumAtoms = Inputs;
       Result.Changed = true;
       Result.Outcome = MBAOutcome::Rewritten;
       Result.Evidence = MBAEvidence::Derivation;
       Result.Work = Budget.used() - WorkStart;
-      if (ReuseCompleted)
-        rememberCompletion(Cache, E.index(), Result);
+      OptionsOnly = true;
+      RememberRoot();
       return Result;
     }
   }
@@ -2126,15 +2237,38 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   size_t ControlStorage = Opts.MaxTableBytes;
   SymRef Folded = Balanced;
   auto Product = ProductFold::Partial;
+  bool Power = false;
   if (Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor)
     Folded = foldConditionalControls(Ctx, E, Budget, ControlStorage);
-  else if (Balanced == E &&
-           (Ctx.op(E) == SymOp::Add ||
-            (Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) >= 3 &&
-             Ctx.isConst(Ctx.operand(E, 0)))))
-    Folded = foldProductSlices(Ctx, E, Opts, Budget, Product);
+  else if (Balanced == E && Ctx.op(E) == SymOp::Mul &&
+           (Ctx.op(Ctx.operand(E, 0)) == SymOp::Add || Ctx.width(E) == 1)) {
+    Folded = foldPartitionPowers(Ctx, E, Opts, Budget, Product);
+    Power = Folded != E;
+  } else if (Balanced == E &&
+             (Ctx.op(E) == SymOp::Add ||
+              (Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) >= 3 &&
+               Ctx.isConst(Ctx.operand(E, 0))))) {
+    if (Ctx.op(E) == SymOp::Add) {
+      const auto First = Ctx.operand(E, 0);
+      const auto Term = Ctx.isConst(First) && Ctx.numOperands(E) > 2
+                            ? Ctx.operand(E, 1)
+                            : First;
+      if ((Ctx.op(Term) == SymOp::Mul &&
+           (Ctx.numOperands(Term) >= 3 ||
+            (Ctx.op(Ctx.operand(Term, 0)) == SymOp::And &&
+             Ctx.op(Ctx.operand(Term, 1)) == SymOp::And))) ||
+          (Ctx.width(E) == 1 &&
+           Ctx.numOperands(E) <= detail::limits::kMaxBooleanBoundaryNodes &&
+           llvm::any_of(Ctx.operands(E),
+                        [&](SymRef V) { return Ctx.op(V) == SymOp::Mul; })))
+        Folded = foldPartitionPowers(Ctx, E, Opts, Budget, Product);
+      Power = Folded != E;
+    }
+    if (Folded == E)
+      Folded = foldProductSlices(Ctx, E, Opts, Budget, Product);
+  }
   if (Folded != E) {
-    const bool CompleteProduct = Product != ProductFold::Partial;
+    const bool StopAtProduct = Product != ProductFold::Partial;
     auto Inner = Opts;
     Inner.MaxWork = Budget.unlimited()
                         ? Opts.MaxWork
@@ -2156,7 +2290,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     const bool WalkCarrier =
         WalkAnd || (!Budget.unlimited() && !View.Fields.empty());
     const auto Finished =
-        CompleteProduct
+        StopAtProduct
             ? MBAResult{.Expr = Folded}
             : run(Ctx, WalkCarrier ? Carrier : Folded, Inner, Cache, Budget);
     Result.Expr = Finished.Expr;
@@ -2177,7 +2311,10 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                           : MBAEvidence::Derivation;
     Result.Work = Budget.used() - WorkStart;
     const bool Verified = [&] {
-      if (!CompleteProduct || Ctx.width(E) <= 64 || !Opts.VerifySamples)
+      if (Power ? provePartitionIdentity(Ctx, E, Result.Expr, Opts)
+                : proveGateProductIdentity(Ctx, E, Result.Expr, Opts))
+        return true;
+      if (!StopAtProduct || Ctx.width(E) <= 64 || !Opts.VerifySamples)
         return agreesWithRoot(Result.Expr);
       if (Product == ProductFold::Bands)
         return proveBandProduct(Ctx, E, Result.Expr, Opts) ||
@@ -2203,11 +2340,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                        .SizeBefore = Result.SizeBefore,
                        .SizeAfter = Result.SizeBefore,
                        .Work = Result.Work};
+    OptionsOnly |= Product == ProductFold::Local;
     if (Result.Evidence == MBAEvidence::Derivation &&
         Finished.Outcome != MBAOutcome::BudgetExhausted &&
         !Budget.exhausted() && Cache.Capacity &&
         readingScore(Ctx, Result.Expr) < readingScore(Ctx, E))
-      remember(Cache, E.index(), Result.Expr);
+      RememberRoot();
     return Result;
   }
   SolveReport FastRep;
@@ -2238,7 +2376,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     if (Result.Evidence == MBAEvidence::Derivation &&
         Words.Outcome != MBAOutcome::BudgetExhausted && !Budget.exhausted() &&
         Cache.Capacity && readingScore(Ctx, Words.Expr) < readingScore(Ctx, E))
-      remember(Cache, E.index(), Words.Expr);
+      RememberRoot();
     return Result;
   }
 
@@ -2323,7 +2461,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
           Result.Evidence =
               Sampled ? MBAEvidence::Samples : MBAEvidence::Derivation;
           if (!Sampled && !Incomplete && Cache.Capacity)
-            remember(Cache, E.index(), Combined);
+            RememberRoot();
           return Result;
         }
       }
@@ -2533,10 +2671,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       if (ReuseCompleted)
         if (const auto Hit = Cache.Completed.find(R.index());
             Hit != Cache.Completed.end() && Budget.consume()) {
-          Solved.try_emplace(R.index(), R);
+          Solved.try_emplace(R.index(), Hit->second.Expr);
+          OptionsOnly |= Hit->second.Changed;
           CompletedFrontier.insert(R.index());
           Result.NumAtoms = std::max(Result.NumAtoms, Hit->second.NumAtoms);
-          if (Result.Outcome == MBAOutcome::NotApplicable)
+          if (!Hit->second.Changed &&
+              Result.Outcome == MBAOutcome::NotApplicable)
             Result.Outcome = Hit->second.Outcome;
           FinishedReports[R.index()].NumAtoms = Hit->second.NumAtoms;
           FinishedReports[R.index()].Outcome = Hit->second.Outcome;
@@ -2555,7 +2695,9 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   SymKnownBits Known(Ctx);
   std::vector<std::pair<uint32_t, SymRef>> PendingRewrites;
   std::vector<std::pair<uint32_t, SolveReport>> PendingCompletions;
-  llvm::DenseMap<uint32_t, bool> PreservedReadings;
+  enum class Reading : uint8_t { Changed, Same, Projected };
+  llvm::DenseMap<uint32_t, Reading> PreservedReadings;
+  bool Projected = false;
   SymRef RebuiltInput;
   bool PreservedChildren = false;
   SolveReport CurrentReport;
@@ -2575,21 +2717,33 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       FinishedReports[Index] = CurrentReport;
     if (PreserveBoundary && RefinementStorage >= 64) {
       RefinementStorage -= 64;
-      PreservedReadings[Index] =
-          Value == SymRef(Index) ||
-          (PreservedChildren && Value == RebuiltInput) ||
-          (Complete && sameBooleanBoundary(Ctx, SymRef(Index), Value, Budget,
-                                           RefinementStorage));
+      // A literal view may have a new identity. With the same gate and
+      // preserved children, compare the two spellings after projection
+      // so the boundary walk sees the same opaque inputs on both sides.
+      const auto R = SymRef(Index);
+      const bool ThroughWindow =
+          Projected && PreservedChildren && Ctx.op(R) == Ctx.op(RebuiltInput);
+      if (Value == R)
+        PreservedReadings[Index] = Reading::Same;
+      else if ((PreservedChildren && Value == RebuiltInput) ||
+               (Complete &&
+                sameBooleanBoundary(Ctx, ThroughWindow ? RebuiltInput : R,
+                                    Value, Budget, RefinementStorage)))
+        PreservedReadings[Index] =
+            ThroughWindow ? Reading::Projected : Reading::Same;
     }
     constexpr size_t CacheEntryBytes = 128;
-    if (Complete && Value != SymRef(Index) &&
+    // The root still competes with the final factor and table readings.
+    // Publish it once, after verifying the winning expression.
+    const bool Child = Complete && Index != E.index();
+    if (!OptionsOnly && Child && Value != SymRef(Index) &&
         PendingRewrites.size() < Cache.Capacity &&
         RefinementStorage >= CacheEntryBytes && Budget.consume() &&
         readingScore(Ctx, Value) < readingScore(Ctx, SymRef(Index))) {
       RefinementStorage -= CacheEntryBytes;
       PendingRewrites.emplace_back(Index, Value);
     }
-    if (ReuseCompleted && Complete && !Skipped && !Budget.exhausted() &&
+    if (ReuseCompleted && Child && !Skipped && !Budget.exhausted() &&
         Value == SymRef(Index) && Ctx.numOperands(Value) &&
         Budget.used() - NodeWorkStart >=
             detail::limits::kMinCompletedRegionCacheWork &&
@@ -2628,6 +2782,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
 
     SymRef Rebuilt = R;
     PreservedChildren = true;
+    Projected = false;
     if (!Ops.empty()) {
       llvm::SmallVector<SymRef, 8> NewOps;
       NewOps.reserve(Ops.size());
@@ -2635,7 +2790,20 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       for (SymRef C : Ops) {
         SymRef S = Solved.lookup(C.index());
         Changed |= S != C;
-        PreservedChildren &= S == C || PreservedReadings.lookup(C.index());
+        if (C != S && PreservedChildren) {
+          const auto Tag = PreservedReadings.lookup(C.index());
+          PreservedChildren = Tag != Reading::Changed;
+          if (Tag == Reading::Projected) {
+            Projected = true;
+            // A changed AND/OR below another join can hide a cheaper
+            // De Morgan form. Retain the original reading in that case.
+            auto Join = [&](SymRef V) {
+              return Ctx.op(V) == SymOp::And || Ctx.op(V) == SymOp::Or;
+            };
+            if (Join(R) && Join(C) && Ctx.op(S) != Ctx.op(C))
+              PreservedChildren = false;
+          }
+        }
         NewOps.push_back(S);
       }
       if (Changed)
@@ -2656,8 +2824,10 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       if (Original != R) {
         if (auto Finished = Solved.lookup(Original.index()))
           Original = Finished;
-        if (readingScore(Ctx, Original) < readingScore(Ctx, Rebuilt))
+        if (readingScore(Ctx, Original) < readingScore(Ctx, Rebuilt)) {
+          Projected = false;
           Rebuilt = Original;
+        }
       }
     }
     RebuiltInput = Rebuilt;
@@ -2676,10 +2846,17 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     Rebuilt = foldConditionalControls(Ctx, Rebuilt, Budget, RefinementStorage);
     PreservedChildren &= Rebuilt == RebuiltInput;
     if (!canMeasureAtRoot(Ctx, Rebuilt)) {
-      // Rewriting an opaque word changes its abstraction identity even when
-      // only children changed. Parents still need their original reading.
+      // Opaque rewrites normally need the original reading. Only forward
+      // an exact window through unchanged views; a different Boolean
+      // spelling must still compete with the original at its parent.
       Remember(Index, Rebuilt, !Skipped && !Budget.exhausted(),
                /*PreserveBoundary=*/false);
+      if (R != WalkRoot && R != Rebuilt && !Skipped &&
+          RefinementStorage >= 64 &&
+          projectedWord(Ctx, R, Rebuilt, PreservedChildren, Budget)) {
+        RefinementStorage -= 64;
+        PreservedReadings[Index] = Reading::Projected;
+      }
       continue;
     }
     if (Rebuilt == R && hasCompletedResidueReading(Ctx, R, Budget)) {
@@ -2828,7 +3005,6 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     Result.NumAtoms = std::max(Result.NumAtoms, Parity.NumAtoms);
     Skipped |= Parity.BudgetExhausted;
   }
-  Result.Work = Budget.used() - WorkStart;
 
   // A locally shorter child can make the composed spelling longer. Retain
   // the independently proved whole-root candidate as an alternative even
@@ -2845,21 +3021,26 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   if (!Budget.exhausted()) {
     const auto Finite = finishFiniteSelections(Ctx, Out, WalkRoot, Opts, Known,
                                                Budget, RefinementStorage);
-    if (readingScore(Ctx, Finite) < readingScore(Ctx, Out))
+    if (readingScore(Ctx, Finite) < readingScore(Ctx, Out)) {
+      // The final pass rebuilt parents over new table readings. Their
+      // earlier spellings are no longer finished results.
+      PendingRewrites.clear();
+      PendingCompletions.clear();
       Out = Finite;
+    }
   }
+  Result.Work = Budget.used() - WorkStart;
 
-  // Every layer refused to grow and every layer was checked on its own, but
-  // what the caller receives is the composition of all of them, and that is
-  // what its options were about.  Applying both gates once more over the whole
-  // rewrite costs a cached cost lookup and the sample count that was asked
-  // for, and it is the only place either gate sees the expression the caller
-  // actually handed over rather than a layer of it.
+  // The caller receives the composition, not an individual layer.
+  // Recheck the whole rewrite against the original root. An exact
+  // word identity covers every sample; otherwise use the requested
+  // assignments, as for individual product rewrites.
   bool Kept = Out != E;
   if (Kept && !Opts.AllowGrowth && !doesNotGrow(Ctx, Out, E))
     Kept = false;
   if (Kept) {
-    const bool Verified = agreeOnSamples(Ctx, E, Out, Opts.VerifySamples);
+    const bool Verified = provePartitionIdentity(Ctx, E, Out, Opts) ||
+                          agreeOnSamples(Ctx, E, Out, Opts.VerifySamples);
     assert(Verified && "a layered MBA rewrite disagreed with what it replaces");
     Kept = Verified;
   }
@@ -2893,6 +3074,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     return Result;
   }
 
+  Result.Expr = Out;
+  Result.SizeAfter = readingCost(Ctx, Out);
+  Result.Changed = true;
+  Result.Outcome = MBAOutcome::Rewritten;
+  Result.Evidence =
+      AnySampled && !KeptWhole ? MBAEvidence::Samples : MBAEvidence::Derivation;
   if (!AnySampled) {
     for (auto [Index, Value] : PendingRewrites)
       remember(Cache, Index, Value);
@@ -2900,17 +3087,11 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     // children. Retain that final composition, not only whole-root rewrites.
     if (!Skipped && !Budget.exhausted() && Cache.Capacity &&
         readingScore(Ctx, Out) < readingScore(Ctx, E))
-      remember(Cache, E.index(), Out);
+      RememberRoot();
     RememberCompletions();
     if (Reused)
       ++Cache.ReusedRoots;
   }
-  Result.Expr = Out;
-  Result.SizeAfter = readingCost(Ctx, Out);
-  Result.Changed = true;
-  Result.Outcome = MBAOutcome::Rewritten;
-  Result.Evidence =
-      AnySampled && !KeptWhole ? MBAEvidence::Samples : MBAEvidence::Derivation;
   return Result;
 }
 

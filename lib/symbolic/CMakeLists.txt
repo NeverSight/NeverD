@@ -17,6 +17,7 @@ add_neverd_component_library(NeverDSymbolic
   mba/SymMBA.cpp
   mba/SymMBAFiniteSelection.cpp
   mba/SymMBAMaskPartition.cpp
+  mba/SymMBAPartitionPowers.cpp
   mba/SymMBAMaskedSum.cpp
   mba/SymMBAAbstract.cpp
   mba/SymMBAAffineResidue.cpp
@@ -25,6 +26,7 @@ add_neverd_component_library(NeverDSymbolic
   mba/SymMBAMeasure.cpp
   mba/SymMBAPoly.cpp
   mba/SymMBAProduct.cpp
+  mba/SymMBAProductFields.cpp
   mba/SymMBAProductSlices.cpp
   mba/SymMBARegion.cpp
   mba/SymMBAProductColumn.cpp

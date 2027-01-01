@@ -71,8 +71,8 @@ unsigned factorScaleZeros(const SymContext &Ctx, SymRef S) {
   return Zeros;
 }
 
-// All prefix consumers share this demand propagation. An operation outside
-// the modular prefix algebra retains every bit of its original operands.
+// Outside the modular prefix algebra, retain the complete input unless
+// a static extraction in the low limb establishes a smaller prefix.
 template <bool Wide = false, typename Step, typename Visitor>
 llvm::SmallVector<unsigned, 64>
 visitRequiredPrefixes(const SymContext &Ctx, SymRef Root, uint32_t RootSlot,
@@ -110,6 +110,12 @@ visitRequiredPrefixes(const SymContext &Ctx, SymRef Root, uint32_t RootSlot,
         if (Zeros && I != Coefficient)
           Bits -= std::min(Bits - 1, Zeros);
       }
+      // An inline extraction reads at most this many low source bits.
+      // Keep the offset: a carry into the first selected bit is observable.
+      // The maximum below also covers consumers of the full source word.
+      if (Wide && St.Op == SymOp::Extract && St.Width <= 64 &&
+          St.Aux <= 64 - St.Width)
+        Bits = unsigned(St.Aux) + St.Width;
       auto &Required = Needed[Args[St.FirstArg + I]];
       Required = std::max(Required, Bits);
     }
@@ -1223,11 +1229,93 @@ void evalNodeAPImpl(const SymContext &Ctx, SymRef R, size_t NumArgs,
   llvm_unreachable("unhandled SymOp in evalNodeAP");
 }
 
+// The plan gives X and Out distinct slots. The one-word wrap stays
+// inline. For a short run reuse the plan's
+// destination. Per-limb insertions get expensive near a half turn.
+LLVM_ATTRIBUTE_NOINLINE
+void rotateWide(llvm::APInt &Out, const llvm::APInt &X, unsigned Right) {
+  const unsigned Width = X.getBitWidth(), Left = Width - Right;
+  if (std::min(Left, Right) <=
+      ::neverd::limits::symbolic::kSymEvalShortRotationBits) {
+    Out = X;
+    if (Right <= Left) {
+      Out.lshrInPlace(Right);
+      for (unsigned J = 0; J < Right; J += 64)
+        Out.insertBits(X.getRawData()[J / 64], Left + J,
+                       std::min(64u, Right - J));
+    } else {
+      Out <<= Left;
+      for (unsigned J = 0; J < Left; J += 64) {
+        const auto Bits = std::min(64u, Left - J);
+        Out.insertBits(X.extractBitsAsZExtValue(Bits, Right + J), J, Bits);
+      }
+    }
+    return;
+  }
+  // Both parts exceed a word. Copy each run using its constant bit
+  // displacement, joining just the single word that straddles the wrap.
+  const uint64_t *In = X.getRawData();
+  llvm::SmallVector<uint64_t, 0> Storage;
+  Storage.resize_for_overwrite(X.getNumWords());
+  auto Copy = [&](unsigned Offset, unsigned Start, unsigned Count) {
+    const unsigned Shift = Start % 64;
+    const auto *Src = In + Start / 64;
+    auto *Dst = Storage.data() + Offset;
+    if (!Shift) {
+      std::copy_n(Src, Count, Dst);
+      return;
+    }
+    for (unsigned J = 0; J < Count; ++J)
+      Dst[J] = (Src[J] >> Shift) | (Src[J + 1] << (64 - Shift));
+  };
+  unsigned I = Left / 64;
+  Copy(0, Right, I);
+  const unsigned Tail = Left % 64;
+  if (Tail) {
+    Storage[I++] =
+        X.extractBitsAsZExtValue(Tail, Width - Tail) | (In[0] << Tail);
+  }
+  // The last partial word may read up to 63 bits beyond Right.
+  // Left>64 keeps the entire read in the source. APInt masks the top.
+  Copy(I, (64 - Tail) % 64, X.getNumWords() - I);
+  Out = llvm::APInt(Width, Storage);
+}
+
+// Small signed digits and high windows often leave the middle of a
+// multiplier filled with zeroes or ones. In base B = 2^64, a run of
+// ones in limbs [1, End) contributes B^End - B. No higher limb of
+// either product can affect the requested prefix.
+bool multiplyFilledPrefix(uint64_t *Out, const uint64_t *A, const uint64_t *B,
+                          unsigned Words) {
+  const auto Fill = B[1];
+  if (Fill && Fill != UINT64_MAX)
+    return false;
+  unsigned End = 2;
+  while (End < Words && B[End] == Fill)
+    ++End;
+  // The high window may straddle a limb boundary.
+  if (Words - End > 2)
+    return false;
+  llvm::APInt::tcMultiplyPart(Out, A, B[0], 0, Words, Words, false);
+  if (Fill)
+    llvm::APInt::tcSubtract(Out + 1, A, 0, Words - 1);
+  for (unsigned I = End; I < Words; ++I) {
+    // B[End] differs from Fill, so adding the carry cannot overflow.
+    const auto K = B[I] + (Fill && I == End);
+    llvm::APInt::tcMultiplyPart(Out + I, A, K, 0, Words - I, Words - I, true);
+  }
+  return true;
+}
+
 // Compute only columns that survive truncation. Out is disjoint from both
 // inputs; the inputs may coincide for a square. Non-word-aligned top bits
 // are masked by the APInt constructor or insertBits at the caller.
 void multiplyPrefix(uint64_t *Out, const uint64_t *A, const uint64_t *B,
                     unsigned Words) {
+  if (Words >= ::neverd::limits::symbolic::kSymExprMinMultiLimbProductWords &&
+      (multiplyFilledPrefix(Out, A, B, Words) ||
+       multiplyFilledPrefix(Out, B, A, Words)))
+    return;
 #if defined(__SIZEOF_INT128__)
   using Wide = __uint128_t;
   unsigned Left = Words, Right = Words;
@@ -1478,7 +1566,7 @@ llvm::APInt SymEvalPlan::evalWith(
         Out <<= Left;
         Out.insertBits(X.extractBitsAsZExtValue(Left, Right), 0, Left);
       } else {
-        Out = X.rotr(Right);
+        rotateWide(Out, X, Right);
       }
       continue;
     }

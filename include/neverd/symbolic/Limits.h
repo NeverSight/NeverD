@@ -70,6 +70,10 @@ inline constexpr unsigned kSymEvalPlanInlineSteps = 16;
 inline constexpr unsigned kSymEvalPlanInlineOperands =
     2 * kSymEvalPlanInlineSteps;
 
+// lib/symbolic/expr/SymExprEval.cpp
+/// Up to eight wrapped limbs reuse the destination instead of a bulk copy.
+inline constexpr unsigned kSymEvalShortRotationBits = 512;
+
 // lib/symbolic/expr/SymExprCompare.cpp
 inline constexpr unsigned kSymExprCompareMaxNodes = 32;
 inline constexpr unsigned kSymExprCompareMaxEdges = 64;
