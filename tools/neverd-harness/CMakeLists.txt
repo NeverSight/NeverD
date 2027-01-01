@@ -472,8 +472,10 @@ if(BUILD_TESTING)
     # The hosted macOS runner reached row 334 of 439 at 180 s. This is
     # the whole QtTest process, not a deadline for an individual request.
     set_property(TEST NeverDHarness.Models PROPERTY TIMEOUT 360)
-    # The same runner completed 85 of 89 interactions in 60 s. Allow
-    # the whole suite to finish without relaxing any operation deadline.
+  endif()
+  if(APPLE OR WIN32)
+    # The hosted Windows and macOS runners outgrew the 60 s budget for
+    # the full interaction suite. Keep each operation's deadline unchanged.
     set_property(TEST NeverDHarness.Interactions PROPERTY TIMEOUT 120)
   endif()
 endif()
