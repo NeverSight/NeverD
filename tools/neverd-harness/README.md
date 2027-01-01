@@ -9842,6 +9842,94 @@ end-to-end P90 and total tokens than **both** `indexed` and
 `combined`. Fail closed on missing coverage. A faster subset or a
 better aggregate does not cancel a paired regression.
 
+#### Live result: keep indexed answer effort off
+
+On `morph-dsv41flash-1214`, the 256 scheduled turns produced 918 requests
+and 847,681 native tokens across all five arms. The new panel comprised
+14 questions repeated in four rounds. No turn was replaced. **This is
+an all-attempt diagnostic, not a passing run.** The two primary arms
+each have 56 turns; file and shared-ID rows are nested subsets.
+
+| Group and arm | Exact | Strict | P90 (ms) | Metered pairs | Input + output |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Overall, `serial` | 46/56 | 43/56 | 12,749 | 52 | 175,690 |
+| Overall, `draft` | 49/56 | 48/56 | 13,776 | 52 | 162,896 |
+| Files, `serial` | 42/48 | 39/48 | 9,631 | 48 | 162,939 |
+| Files, `draft` | 45/48 | 44/48 | 9,050 | 48 | 148,762 |
+| Shared IDs, `serial` | 17/20 | 17/20 | 9,631 | 20 | 67,734 |
+| Shared IDs, `draft` | 18/20 | 18/20 | 8,806 | 20 | 63,180 |
+| Text, `serial` | 4/8 | 4/8 | 35,047 | 4 | 12,751 |
+| Text, `draft` | 4/8 | 4/8 | 34,292 | 4 | 14,134 |
+
+The `draft` arm gained seven strict passes and lost two against
+`serial`: one failed follow-up and one wrong answer with a wrong
+record. File P90 fell 6.03% and shared-ID P90 fell 8.57%, but overall
+P90 **rose 8.06%**. The six slowest turns on each side were untreated
+text controls. Swapping only the two arms’ file times leaves both
+overall P90s unchanged. This does not identify a provider bottleneck.
+
+**What changed on files.** Read P90 covers the model calls before the
+draft on the 44 explicit reads per arm. Last-draft reasoning covers
+all 48 file turns, including the failed attempt. A parsed citation
+does not by itself prove a correct answer.
+
+| File arm | Exact | Strict | P90 (ms) | Tokens | Read P90 (ms) | Last draft reasoning | Cited / offered | Exact but wrong record |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `serial` | 42/48 | 39/48 | 9,631 | 162,939 | 7,622 | 6,336 | — | — |
+| `onePass` | 46/48 | 42/48 | 8,902 | 144,798 | 7,651 | 8,406 | 21/28 | 4 |
+| `indexed` | 47/48 | 47/48 | 9,293 | 147,127 | 7,394 | 9,732 | 27/28 | 0 |
+| `combined` | 46/48 | 45/48 | 9,218 | 147,370 | 7,333 | 9,658 | 25/28 | 1 |
+| `draft` | 45/48 | 44/48 | 9,050 | 148,762 | 7,586 | 8,510 | 25/28 | 0 |
+
+**Isolating answer effort.** The `combined` and `draft` policies
+differ only in the effort on eligible indexed requests. These costs
+are already included in the file table, not additional requests.
+
+| Indexed requests | Count | Reasoning tokens | Request P90 (ms) | Full-turn P90 (ms) | Exact | Strict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All, `indexed` | 28 | 6,833 | 2,243 | 9,566 | 28/28 | 28/28 |
+| All, `combined` | 28 | 6,623 | 1,862 | 9,300 | 26/28 | 25/28 |
+| All, `draft` | 28 | 5,566 | 1,638 | 8,889 | 26/28 | 26/28 |
+| Shared IDs, `indexed` | 20 | 5,657 | 2,243 | 9,566 | 20/20 | 20/20 |
+| Shared IDs, `combined` | 20 | 5,343 | 1,862 | 9,300 | 20/20 | 19/20 |
+| Shared IDs, `draft` | 20 | 4,622 | 1,638 | 8,806 | 18/20 | 18/20 |
+
+- All 28 eligible requests switched from `high` to `low`. Reasoning
+  fell 15.96% and request P90 fell 12.03%, but only 13 of 28 requests
+  finished sooner. Total file tokens rose 0.94% against `combined`:
+  2,157 more input tokens outweighed 765 fewer output tokens.
+  The 28 lookups saved 1,129 tokens, but the 20 other file turns
+  used 2,521 more. The latter had two more requests, one independent
+  recheck and one extra tool step. Neither turn used the new effort
+  rule. Across all files the candidate still spent **more** last-draft
+  reasoning tokens than sequential reads (8,510 versus 6,336).
+- All 20 shared-ID turns retained the direction cue. Only 17 candidate
+  references could be bound: one malformed citation, one wrong record
+  and one omission. The malformed citation and the wrong record both
+  accompanied wrong answers. The only successful independent recheck
+  was on a non-indexed calculation, not a cited lookup repair.
+  Removing one file session at a time moved the shared-ID P90 difference
+  against `serial` from −1,667 to +1,061 ms.
+- Turn 10 returned no answer text on a single-read follow-up. No index
+  was sent; the last request was `medium`. The original driver stopped.
+  After a second offline preflight, a local schedule filter continued
+  only turns 11–256 at a new session with the same binary, tasks,
+  policies and scorer. The 255 recorded rows fail the full-report
+  guard. Turn 10 counts as neither exact nor strict; its 2,090 ms
+  and 1,793 tokens are included from the original receipts. Even
+  excluding its entire five-arm block as a sensitivity check, both
+  file and shared-ID phase checks still failed.
+- On one text question, all eight attempts reached the 8,192-token
+  output limit and made a recovery request. The request-shape check
+  withheld strict credit. Keep their answers and times in the table
+  but exclude the four affected pairs from matched token totals.
+  Including those requests, the native totals across all 56 turns
+  per primary arm were 210,590 and 197,796 tokens, respectively.
+
+The low-effort variant did not preserve quality versus the preceding
+combination. The local index alone had the most strict file passes
+on this panel, but this does not qualify it as a new default.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

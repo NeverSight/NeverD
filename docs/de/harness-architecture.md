@@ -153,6 +153,12 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Offline-Prüfung mit früheren Aufgaben.** Alle 184 Kontrollanfragen stimmten Feld für Feld mit der ursprünglichen Version überein. Gegenüber der bisherigen Kombination änderte sich nur die Stufe für 7 Antwortanfragen mit Index. In 432 separaten Tests bestanden alle 48 gültigen Verweise; alle 384 falschen oder unbelegten Verweise fielen durch.
 
+**4 Runden, 256 Dialogzüge mit dem echten Modell auf neuen Aufgaben (sequenzielles Lesen → Testvariante).** Richtige Antworten: 46/56 → 49/56, streng geprüfte Erfolge: 43/56 → 48/56, P90 der Gesamtdauer: 12749 → 13776 ms. Für die 52 vergleichbaren Paare wurden insgesamt 175690 → 162896 Token verbraucht. Bei Dateiaufgaben bestanden 39/48 → 44/48 die strenge Prüfung, das P90 lag bei 9631 → 9050 ms. Bei überlappenden IDs waren es 17/20 → 18/20 und 9631 → 8806 ms.
+
+**Nur zur Diagnose.** Bei gleicher Lesestrategie und gleichem lokalen Index verbrauchten die Antwortanfragen mit Index insgesamt 6623 → 5566 Reasoning-Token, das P90 lag bei 1862 → 1638 ms (bisherige Kombination → Testvariante). Bei überlappenden IDs sank die Zahl der bestandenen strengen Prüfungen in diesem Vergleich: 19/20 → 18/20. Bei der Testvariante ließen sich nur 17/20 Belege den betreffenden Datensätzen und Feldern zuordnen. Bei allen Dateiaufgaben zusammen brauchten die letzten Entwürfe allerdings mehr Reasoning-Token als beim sequenziellen Lesen (6336 → 8510).
+
+In 2 Vergleichen bestand die sequenzielle Variante die strenge Prüfung, die Testvariante dagegen nicht. Bei der Rückfrage ohne Index in Zug 10 blieb der Antworttext aus. Der Zug zählt samt Zeit und Verbrauch als Fehlschlag und wurde nicht wiederholt. Im anderen Fall waren sowohl die Antwort als auch die angegebene Datensatznummer falsch. Die Auswertung erfasste 255/256 Züge. Bei 8 reinen Textaufgaben scheiterte die Prüfung wegen zusätzlicher Anfragen. Sie zählen für die Erfolgsquoten und das P90, nicht für den paarweisen Verbrauchsvergleich. Die Funktion bleibt standardmäßig deaktiviert.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Optionale rechnerübergreifende Zusammenarbeit
