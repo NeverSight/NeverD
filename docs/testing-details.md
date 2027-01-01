@@ -8346,6 +8346,21 @@ scrub and a leave, including a segment too long for the available room.
 `statusBarKeepsTheFileWithTemporaryMessages` checks the temporary message
 and the file summary separately. Repeat at fractional scale.
 
+Run `tabCloseFollowsThePointer` with `tabCloseIconKeepsItsSizeAndInset`
+in the appearance suite. Compare hover, held and released states, then
+repeat with `-reverse` and fractional scale. Check the *painted* cross
+against its hit area in both a dock and a plain tab bar. In the same suite,
+`pdbPromptAlignsBothLocations` and `pdbPromptFitsThePolishedPathLines`
+check a local match with long paths and a larger reading font.
+
+In `neverd-gui-tests`, `localTypeFilterKeepsFocusWhileBrowsing` covers
+the transition between a match, a miss and the full list, including
+an origin-only search. Pair it with
+`typePickerWaitsForTheCurrentSearchAndRestoresThePreview` and
+`typeLibraryPickerKeepsTheVisibleChoice` to check a palette switch with
+the dialogs already open. In `queryCommandsFitThePane`, zoom with text
+selected and check that only the empty pane announces the hint.
+
 In the Qt appearance suite, `splitterHighlightSpansTheTrack` checks the
 square ends. `splitterHandlesKeepAHairlineInTheirRoom` checks an ordinary
 splitter and a wide gutter in both directions at integer and fractional

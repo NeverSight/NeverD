@@ -424,6 +424,12 @@ judge each change in the real window.
   hovered, unselected tab. Keyboard focus is an independent inset frame.
   As you move from title menus to tools to tabs, check for the same cool
   gray hover, not three unrelated accents or a second selected page.
+- Measure the close mark against the whole tab button, not the text.
+  `WorkbenchStyle` has already inset the button. Use equal padding; a
+  second trailing margin moves the paint but not the target. Compare
+  rest, hover and press in both directions. The face can change, not
+  the center of the cross or the width of the title. Check at least
+  3:1 against the inactive tab's hover wash as well as the button face.
 - Look at the strip, column headings and page together. In standard themes
   keep `HeaderBackground` between `TabBar` and `TabActive`. A heading is
   closer to the content it describes than the tabs above it. Use the
@@ -814,6 +820,10 @@ page, one match, no matches and clearing the filter. An empty source
 preview has no current-line highlight. In a narrow split the edit
 commands wrap together rather than cutting off the origin. Keep the
 counts in Local Types and Type Libraries readable in the status color.
+Try an origin with no matches as well as a name that misses. Neither
+means the file has no types. Keep the caret in the filter while arrows
+preview rows. Respect manual column widths; automatic ones can grow for
+a wider value on the next page.
 
 In a dense command strip, size the ink separately from the target.
 `makeRowTool` takes the icon: pass `icon()` for actions such as Add,
@@ -2093,7 +2103,9 @@ replacement and deletion with Cancel as the default.
 - Use `makeFilterEdit` for a dedicated list filter. It shares the command
   center's 12 px lens and 6 px gap. The lens is painted, not a leading
   action: no click interception, tab stop or new shortcut. Mirror the text
-  margin on direction changes. Keep Qt's trailing clear button; use the
+  margin on direction changes. Keep the hint beside the lens even when its
+  script runs the other way. Clear a Latin query in RTL and watch the
+  trailing button fade without crossing the hint. Keep Qt's own button; use the
   clear-list glyph for filters only. Use `PlaceholderText` in every theme.
   Check an empty query, mixed scripts and a long query in a narrow pane.
   A path or expression editor is not a list filter, even if it has a
@@ -2151,6 +2163,8 @@ replacement and deletion with Cancel as the default.
   the space for results by default. After a manual drag, switch tabs
   and resize the window: the chosen split should win. Start focus in
   the list, not on Import. Keep the command buttons keyboard reachable.
+  Zoom with result text selected. The output uses the current code font;
+  the empty hint uses the interface font and is announced only while empty.
   Check an imported group, the built-in rows, a long title, Return and RTL.
   Jump addresses keep their space. A shortcut hint yields to the name. Use `SecondaryText`
   for descriptions, not a fixed opacity on the foreground: 60% text on
@@ -2268,6 +2282,10 @@ replacement and deletion with Cancel as the default.
   full gutter, reopen and check the saved split. Also test a query with
   no candidates and one without a source. Do not repeat a single failure
   as both the summary and the empty state.
+  Put the candidate list, the access table and **Add a Type Library**
+  on the same `readPanel` surface as **Set type**. Change to high contrast
+  with a row selected and one column manually widened. Make room for
+  Access and Member without refitting columns or repeating the search.
 
 ### Opening a file and answering load questions
 
@@ -2334,6 +2352,10 @@ replacement and deletion with Cancel as the default.
   On either answer, check the accessible description for the complete
   detail and any mismatch. Never leave an empty path line in a PDB
   question when only the file name is available.
+  Line up the recorded path and the matching copy in the same code face.
+  Preserve the full paths in tooltips and accessible descriptions without
+  the direction markers used for display.
+  Fit the height after polish. Check RTL, large text and narrow screens.
 - Switch the theme while the question is visible. Its `IconLabel` should
   match a fresh window. Check the focused button and what Return activates,
   not just the fill. Restyling a button box must not change the answer,

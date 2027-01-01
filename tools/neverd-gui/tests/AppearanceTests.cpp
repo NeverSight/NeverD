@@ -41,6 +41,7 @@
 #include "ModelScanDialog.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
+#include "PdbPromptDialog.h"
 #include "QuickStartDialog.h"
 #include "ReportTable.h"
 #include "RewriteFunctionDialog.h"
@@ -1249,6 +1250,11 @@ private slots:
       QCOMPARE(edit->text(), QStringLiteral("example"));
       QTest::mouseClick(clear, Qt::LeftButton);
       QVERIFY(edit->text().isEmpty());
+      // A Latin hint in an RTL window (and the reverse) belongs next to
+      // the lens, not under the trailing button while it fades out.
+      for (const auto script : {Qt::LeftToRight, Qt::RightToLeft})
+        QVERIFY(QStyle::visualAlignment(script, edit->alignment())
+                    .testFlag(rtl ? Qt::AlignRight : Qt::AlignLeft));
     }
   }
 
@@ -2480,6 +2486,69 @@ private slots:
     QCOMPARE(note->text(), hint);
     QCOMPARE(note->palette().color(QPalette::WindowText),
              theme.chrome("SecondaryText"));
+  }
+
+  void pdbPromptAlignsBothLocations_data() { addThemeChoices(); }
+  void pdbPromptAlignsBothLocations() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    Session session(QStringLiteral("unused-worker"));
+    const auto original = QStringLiteral("C:/Projects/Canvas/") +
+                          QStringLiteral("build/").repeated(16) +
+                          QStringLiteral("Gallery & Notes.pdb");
+    const auto copy =
+        QStringLiteral("/Users/studio/Canvas/Gallery & Notes.pdb");
+    const QJsonObject reference{
+        {"recorded", original},
+        {"file", "Gallery & Notes.pdb"},
+        {"found", QJsonObject{{"location", "beside"}, {"path", copy}}}};
+    PdbPromptDialog dialog(session, {}, reference);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *recorded = dialog.findChild<QLabel *>("recorded");
+    auto *path = dialog.findChild<QLabel *>("path");
+    auto *yes = dialog.findChild<QPushButton *>("yes");
+    auto *no = dialog.findChild<QPushButton *>("no");
+    QVERIFY(recorded && path && yes && no);
+    QVERIFY(recorded->isVisible() && path->isVisible() && yes->isDefault());
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!folder.isEmpty()) {
+      QVERIFY(QDir().mkpath(folder));
+      QVERIFY(dialog.grab().save(folder + "/pdb-" + QTest::currentDataTag() +
+                                 ".png"));
+    }
+    QCOMPARE(path->font().family(), recorded->font().family());
+    QCOMPARE(path->alignment(), recorded->alignment());
+    QCOMPARE(recorded->accessibleName(), original);
+    QCOMPARE(path->accessibleName(), QDir::toNativeSeparators(copy));
+    for (auto *answer : {yes, no}) {
+      QVERIFY(
+          answer->accessibleDescription().contains(recorded->accessibleName()));
+      QVERIFY(answer->accessibleDescription().contains(path->accessibleName()));
+    }
+  }
+  void pdbPromptFitsThePolishedPathLines() {
+    Session session(QStringLiteral("unused-worker"));
+    const QJsonObject reference{
+        {"recorded", "C:/Projects/Canvas/Source/Gallery.pdb"},
+        {"file", "Gallery.pdb"},
+        {"found",
+         QJsonObject{{"location", "beside"}, {"path", "/Canvas/Gallery.pdb"}}}};
+    PdbPromptDialog dialog(session, {}, reference);
+    dialog.setStyleSheet(
+        QStringLiteral("QLabel[statusLine=\"true\"] { font-size: 24px; }"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!folder.isEmpty()) {
+      QVERIFY(QDir().mkpath(folder));
+      QVERIFY(dialog.grab().save(folder + "/pdb-large.png"));
+    }
+    QVERIFY(dialog.height() >=
+            dialog.layout()->totalHeightForWidth(dialog.width()));
   }
 
   void loadQuestionKeepsItsAnswerAndIconAcrossThemes() {
@@ -7031,6 +7100,64 @@ private slots:
     }
   }
 
+  void tabCloseFollowsThePointer_data() { addThemeChoices(); }
+  void tabCloseFollowsThePointer() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    QTabBar tabs;
+    tabs.setTabsClosable(true);
+    tabs.setExpanding(false);
+    tabs.addTab(icon(QStringLiteral("functions")), QStringLiteral("Functions"));
+    tabs.addTab(icon(QStringLiteral("file")), QStringLiteral("NeverD View-A"));
+    tabs.addTab(icon(QStringLiteral("strings")), QStringLiteral("Strings"));
+    tabs.setCurrentIndex(1);
+    tabs.resize(tabs.sizeHint());
+    tabs.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tabs));
+    auto side = static_cast<QTabBar::ButtonPosition>(tabs.style()->styleHint(
+        QStyle::SH_TabBar_CloseButtonPosition, nullptr, &tabs));
+    auto *button = qobject_cast<QAbstractButton *>(tabs.tabButton(1, side));
+    QVERIFY(button && button->isVisible());
+    const auto room = button->geometry();
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    auto capture = [&](const QString &state) {
+      if (!folder.isEmpty()) {
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(tabs.grab().save(folder + "/tabs-" + state + "-" +
+                                 QTest::currentDataTag() + ".png"));
+      }
+    };
+    button->setAttribute(Qt::WA_UnderMouse, false);
+    capture("idle");
+    const QImage idle = button->grab().toImage();
+    button->setAttribute(Qt::WA_UnderMouse);
+    capture("hover");
+    const QImage hover = button->grab().toImage();
+    button->setDown(true);
+    capture("down");
+    const QImage down = button->grab().toImage();
+    button->setDown(false);
+    QCOMPARE(button->geometry(), room);
+    QCOMPARE(tabs.currentIndex(), 1);
+    QVERIFY(idle != hover);
+    QVERIFY(hover != down);
+    button->setAttribute(Qt::WA_UnderMouse, false);
+    QCOMPARE(button->grab().toImage(), idle);
+
+    // Crossing an inactive tab reveals its close mark before the pointer
+    // reaches the button. Both that wash and the button need enough contrast.
+    const QColor mark = idle.pixelColor(idle.width() / 2, idle.height() / 2);
+    QVERIFY(contrast(mark, theme.chrome("TabHover")) >= 3.0);
+    for (const auto *face : {&idle, &hover, &down}) {
+      const auto paper =
+          face->pixelColor(face->width() / 2, face->height() / 5);
+      QVERIFY(contrast(mark, over(paper, theme.chrome("TabActive"))) >= 3.0);
+    }
+  }
+
   void tabCloseIconKeepsItsSizeAndInset_data() {
     QTest::addColumn<bool>("docked");
     QTest::addColumn<bool>("dark");
@@ -7080,11 +7207,14 @@ private slots:
           ink |= QRect(x, y, 1, 1);
       }
     const qreal dpr = capture.devicePixelRatio();
-    const qreal rightInset =
-        tabs->tabRect(0).right() + 1 - button->x() - (ink.right() + 1) / dpr;
+    const bool rtl = tabs->isRightToLeft();
+    const QRect tab = tabs->tabRect(0);
+    const qreal endInset =
+        rtl ? button->x() - tab.left() + ink.left() / dpr
+            : tab.right() + 1 - button->x() - (ink.right() + 1) / dpr;
     qInfo() << "Tab close button" << button->size() << "DPR" << dpr
-            << "glyph physical bounds" << ink << "logical right inset"
-            << rightInset;
+            << "glyph physical bounds" << ink << "logical end inset"
+            << endInset;
     const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     if (!captures.isEmpty()) {
       QDir().mkpath(captures);
@@ -7095,13 +7225,17 @@ private slots:
     // threshold. Allow one physical pixel, not a fraction of the logical size.
     QVERIFY((ink.width() + 1) / dpr >= 8);
     QVERIFY((ink.height() + 1) / dpr >= 8);
+    // The visual center and the click target must agree on both axes.
+    QVERIFY(std::abs(ink.left() + ink.right() + 1 - capture.width()) <= 2);
+    QVERIFY(std::abs(ink.top() + ink.bottom() + 1 - capture.height()) <= 2);
     // A correctly sized glyph must also have room before the tab's outer edge.
     // Tab text padding alone does not inset Qt's separate close-button widget.
-    QVERIFY(rightInset >= 8);
+    QVERIFY(endInset >= 8);
     // The button stands the style's inset in from the separator that ends the
     // tab.  Qt's common style kept that room until Qt 6.11; the workbench
     // style keeps it since.
-    QCOMPARE(tabs->tabRect(0).right() - 1 - button->geometry().right(),
+    QCOMPARE(rtl ? button->x() - tab.left() - 1
+                 : tab.right() - 1 - button->geometry().right(),
              ::neverd::limits::gui_config::kWorkbenchStyleTabButtonInset);
     if (docked) {
       // Preserve the docking library's workaround for closing a moving tab.

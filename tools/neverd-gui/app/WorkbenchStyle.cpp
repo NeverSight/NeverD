@@ -941,6 +941,10 @@ protected:
 
 private:
   void reserveLens() {
+    // Keep the hint and the query next to the lens even when their
+    // script runs the other way. Clear fades out on the opposite edge.
+    setAlignment(QStyle::visualAlignment(layoutDirection(),
+                                         Qt::AlignLeading | Qt::AlignVCenter));
     // A leading QAction would intercept clicks meant for the editor.
     constexpr int room = ::neverd::limits::gui_config::kTitleBarLensSize +
                          ::neverd::limits::gui_config::kTitleBarLensGap;
