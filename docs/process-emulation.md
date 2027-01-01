@@ -1304,6 +1304,28 @@ descriptor returns `EINVAL`, a closed descriptor returns `EBADF`, and a
 directory path returns `EISDIR`. Exceeding the reserved extent stops with
 `unsupported_service` before changing bytes or metadata.
 
+LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324)
+works on writable memory files with `track_write_metadata` or on files
+created during the workload. It uses the same `write_limit`, virtual clock
+and 4 KiB allocation units as tracked writes. It leaves every cursor in
+place, even when the file grows. API 28 Bionic guests can also import
+`fallocate` or `fallocate64`.
+
+- Mode `0` reserves pages and extends the file as needed.
+  `FALLOC_FL_KEEP_SIZE` (`1`) reserves pages without changing the length.
+  A fresh reservation contributes to `st_blocks` and remains a hole for
+  `SEEK_DATA`. Writing to it or [reserving it again](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L2214-L2231)
+  initializes the page. A truncate to the same or a shorter length drops
+  complete pages beyond EOF.
+- `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE` (`3`) zeroes the covered
+  bytes and releases only fully covered pages, including reservations
+  beyond EOF. The length stays unchanged.
+- A closed descriptor returns `EBADF`. A negative offset or nonpositive
+  length returns `EINVAL`. Signed range overflow returns `EFBIG`. Other
+  modes return `EOPNOTSUPP` on tracked writable files. A reservation
+  exceeding the explicit limit or a writable file without tracked allocation
+  stops with `unsupported_service` before mutation.
+
 The LP64 [file transfer calls](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1240-L1636)
 copy between open regular guest files. Declare a `write_limit` on the output.
 Both calls stop before a write beyond that reservation. Successful copies
@@ -1436,7 +1458,7 @@ also support `SEEK_DATA` and `SEEK_HOLE` through raw `lseek` or Bionic
 `lseek` and `lseek64`. They use the same 4 KiB allocation units as
 [tracked block counts](linux-live-proc.md#metadata-after-regular-file-writes).
 A page containing only zeroes still counts as data if it was written.
-A gap created by extending a file leaves whole unwritten pages as holes.
+Growing a file leaves unallocated pages as holes.
 The search includes the requested byte. A data run ending at EOF has an
 implicit hole there. A negative start, a start at or past EOF, or no data
 remaining for `SEEK_DATA` returns `ENXIO` without moving the shared cursor.

@@ -106,6 +106,8 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 ## 复制普通文件
 
+LP64 客户程序在 x86-64 和 arm64 上调用 `fallocate` 的系统调用号分别为 285 和 47。API 28 支持按名称导入 `fallocate` 和 `fallocate64`，可在[跟踪分配的内存文件](process-emulation.md#显式内存文件)中预留或释放指定区间。
+
 LP64 客户程序在 x86-64 和 arm64 上调用 `sendfile` 的系统调用号分别为 40 和 71，`copy_file_range` 分别为 326 和 285。两者共用 [Linux 的文件游标和写入额度](process-emulation.md#显式内存文件)。API 28 的 Bionic 可以按名称导入 `sendfile` 和 `sendfile64`。调用 `copy_file_range` 时使用 `syscall` 或原始系统调用。
 
 ## 按偏移读写文件
