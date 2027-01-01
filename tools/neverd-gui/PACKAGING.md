@@ -351,6 +351,72 @@ checks do not qualify Windows or macOS runtime behavior. Before public release,
 retain the matching Qt/dependency notices and corresponding sources, and apply
 the platform's signing and release qualification process.
 
+## Windows installer package
+
+On Windows, `neverd-desktop-archive` builds both the portable ZIP and
+`dist/neverd-<release-id>-windows-<arch>-setup.exe`, for `x64` and `arm64`.
+The installer uses NSIS 3 because the same script builds on Windows and Linux.
+It reuses the audited CPack staging tree, so its contents match the desktop ZIP
+and include `bin/signature/`. The ZIP remains available for portable installations
+and their automatic updates. Set `-DNEVERD_RELEASE_ID=<release-id>` when configuring a
+nightly or stable release; the installer filename uses this full release ID.
+
+NSIS is found on PATH and in its standard Windows installation directories.
+Use `-DNEVERD_MAKENSIS=<path>` to select a compiler. If NSIS is not installed on
+Windows, packaging downloads the portable NSIS 3.11 ZIP, verifies its pinned
+SHA-256 and caches it in the build directory. Configure with
+`-DNEVERD_WINDOWS_INSTALLER=OFF` to build only the ZIP.
+`neverd-desktop-setup` builds the same combined output as `neverd-desktop-archive`.
+
+To package an existing desktop ZIP or an extracted desktop installation prefix:
+
+```sh
+python3 tools/neverd-gui/package_windows_installer.py dist/neverd-<release-id>-windows-x64.zip
+python3 tools/neverd-gui/package_windows_installer.py /path/to/stage --version <release-id> --arch arm64 --output dist
+```
+
+The installer defaults to a per-machine installation in
+`%ProgramFiles%\NeverD`, which requires administrator approval (UAC). Users
+can select a per-user installation in `%LOCALAPPDATA%\Programs\NeverD`.
+It creates Start menu shortcuts and offers desktop shortcuts and a PATH entry,
+both selected by default. A newer installer upgrades the existing installation
+in the same scope. To change scopes, uninstall the existing installation first.
+The uninstaller removes the installed files, shortcuts, its PATH entry and its
+registry entry, while preserving user data in AppData.
+
+Silent installation uses `/S`. Add `/AllUsers` or `/CurrentUser` to select the
+scope, `/NoDesktopShortcuts` to skip desktop shortcuts, and `/NoModifyPath` to
+leave PATH unchanged.
+
+The packager adds or replaces the installer's entry in `SHA256SUMS` beside the
+installer. Publish both architectures' setup executables alongside the ZIPs,
+include the final setup executables in the published `SHA256SUMS`, and pass them
+to `scripts/generate_update_manifest.py`. The generator assigns setup executables
+`install_modes: ["WindowsInstaller"]` for the matching architecture's updater.
+
+The installer writes `neverd-installer.ini` in the installation root. The built-in
+updater recognizes this marker, or the uninstaller and file manifest of an
+earlier installer, and downloads the setup executable for that architecture.
+It verifies SHA-256 before closing and again after NeverD exits, then runs the
+installer with `/S /AutoUpdate`, the registered scope (`/AllUsers` or
+`/CurrentUser`), and `/D=<installation directory>` as the last argument.
+Only per-machine upgrades request administrator permission; per-user upgrades
+run without elevation. The installer retains the registered directory and the
+saved desktop shortcut and PATH choices. When initiated by NeverD or NeverD
+Harness, `/RelaunchGUI` or `/RelaunchHarness` starts that application again after
+a successful upgrade; CLI updates do not relaunch a GUI. If verification fails
+or UAC is declined, the updater reports the error and leaves the current
+installation unchanged. Installer update failures are also recorded in
+`windows-installer-update.log` in the update cache.
+Portable ZIP copies continue to update with the portable ZIP.
+
+On Linux, install the `nsis` package to build the same installer. These tests use
+a small payload and do not build the project:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 tools/neverd-gui/tests/test_package_windows_installer.py -v
+```
+
 ## macOS installer package
 
 Create the installer root directly from the unsigned desktop distribution: either

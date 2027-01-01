@@ -51,7 +51,7 @@ llvm::Expected<std::optional<uint64_t>> LinuxFiles::extendedAttribute(
       return *Error;
   }
   if (Kind == ServiceKind::FGetXAttr || Kind == ServiceKind::FListXAttr) {
-    auto FD = Descriptors.find(uint32_t(Target));
+    auto FD = findIO(uint32_t(Target));
     if (FD == Descriptors.end())
       return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
     if (const auto *File = std::get_if<OpenFile>(FD->second.get()))

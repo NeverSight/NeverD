@@ -43,7 +43,7 @@ struct RawLoadOptions {
   uint64_t Offset = 0;
   uint64_t Size = 0;
   /// Where execution starts. Defaults to the reset PC for a mapped vector
-  /// table and Base for a flat binary.
+  /// table, the RAM entry for a multiboot image and Base for a flat binary.
   std::optional<va_t> Entry;
   /// The platform whose conventions the code follows: ELF for System V and
   /// AAPCS, COFF for Windows, MachO for Apple.  None until the user names
@@ -87,7 +87,13 @@ llvm::StringRef getRawPlatformName(BinaryFormat Format);
 /// "Apple"), empty for none.
 llvm::StringRef getRawPlatformText(BinaryFormat Format);
 
-enum class RawHeader : uint8_t { None, M68KVectors, MegaDrive, GameBoyAdvance };
+enum class RawHeader : uint8_t {
+  None,
+  M68KVectors,
+  MegaDrive,
+  GameBoyAdvance,
+  GameBoyAdvanceMultiboot
+};
 
 struct RawMapping {
   uint64_t Size;

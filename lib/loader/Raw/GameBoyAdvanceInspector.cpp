@@ -13,6 +13,7 @@
 #include "../../object/ObjectInspectorInternal.h"
 #include "GameBoyAdvance.h"
 
+#include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/support/BranchEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -87,7 +88,44 @@ bool mightContainID(const char *Data) {
   return Found != 0;
 }
 
+Field segment(Report &Out, const gba::Region &Region, uint64_t FileOffset,
+              bool Writable) {
+  const auto VA = (Writable ? gba::kEWRAMBase : gba::kBase) + Region.Offset;
+  const char *Access =
+      Writable
+          ? (Region.Executable ? "Read, write and execute" : "Read and write")
+          : (Region.Executable ? "Read and execute" : "Read only");
+  Field Row{"gba.segment." + Region.Name.str(), Region.Name.str(), hex(VA),
+            Access};
+  Out.storage(Row, FileOffset + Region.Offset, Region.Size);
+  Out.target(Row, Coordinate::VA, VA, Region.Size);
+  return Row;
+}
+
 } // namespace
+
+void reportGameBoyAdvanceMapping(Report &Out, uint64_t FileOffset,
+                                 const RawMapping &Mapping) {
+  const bool RAM = Mapping.Header == RawHeader::GameBoyAdvanceMultiboot;
+  Out.Summary["mapping_kind"] = RAM ? "gba-multiboot" : "gba-rom";
+  Out.tables({{"segments", RAM ? "Multiboot Mapping" : "ROM Mapping"}});
+  if (!Out.wants("segments"))
+    return;
+  const auto Add = [&](const gba::Region &Region) {
+    auto Row = segment(Out, Region, FileOffset, RAM);
+    Row.Evidence["writable"] = RAM;
+    Row.Evidence["executable"] = Region.Executable;
+    Out.add(std::move(Row));
+  };
+  if (RAM) {
+    for (const auto &Region :
+         gba::multibootRegions(Mapping.Size, Mapping.CodeOffset))
+      Add(Region);
+  } else {
+    for (const auto &Region : gba::regions(Mapping.Size))
+      Add(Region);
+  }
+}
 
 /// Retain only the first complete ID for each prefix. A second copy of
 /// an SDK string contributes no more evidence for the backing device.
@@ -204,16 +242,9 @@ std::optional<json::Object> GameBoyAdvanceInspector::inspect(Report &Out) {
     Byte("version", "Software version", gba::kVersion);
     Byte("complement", "Complement check", gba::kComplement);
   }
-  if (Out.wants("segments")) {
-    for (const auto &Region : gba::regions(File.size())) {
-      const auto VA = gba::kBase + Region.Offset;
-      Field Row{"gba.segment." + Region.Name.str(), Region.Name.str(), hex(VA),
-                Region.Executable ? "Read and execute" : "Read only"};
-      Out.storage(Row, Region.Offset, Region.Size);
-      Out.target(Row, Coordinate::VA, VA, Region.Size);
-      Out.add(std::move(Row));
-    }
-  }
+  if (Out.wants("segments"))
+    for (const auto &Region : gba::regions(File.size()))
+      Out.add(segment(Out, Region, 0, false));
   return Out.finish();
 }
 

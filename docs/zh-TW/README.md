@@ -1,6 +1,6 @@
 **語言**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 92a6eae814662ca7fd9228d76b70c9244d1d27659ccd858f86c85461b949d97a -->
+<!-- i18n-source: cbdc66ef1a09cd8e8565d7759ca60d16820599b261e2f9ee49966a6f74af175b -->
 
 [← NeverD 專案](project.md)
 
@@ -16,6 +16,14 @@
 - **未簽署：** `neverd-<version>-macos-arm64.tar.xz` 未簽署，但內建簽章資料庫，可離線使用。首次啟動前，請執行 `xattr -dr com.apple.quarantine <path>`。
 
 Linux 和 Windows 的完整桌面版套件仍然內建簽章資料庫。
+
+**Windows 安裝。** 請依電腦選擇 `<arch>` 為 `x64` 或 `arm64`。兩種桌面版套件都內建簽章資料庫。
+
+- **安裝程式（建議）：** 執行 `neverd-<version>-windows-<arch>-setup.exe`。預設會要求系統管理員權限，並為所有使用者安裝到 `%ProgramFiles%\NeverD`；也可以選擇只為目前使用者安裝到 `%LOCALAPPDATA%\Programs\NeverD`。安裝程式會為 NeverD 和 NeverD Harness 建立「開始」功能表捷徑，並預設建立桌面捷徑及將命令列工具加入 PATH。執行新版安裝程式即可直接升級。若要解除安裝，請開啟 Windows 設定 → 應用程式；AppData 中的使用者資料會保留。
+- **可攜式 ZIP：** 將整個 `neverd-<version>-windows-<arch>.zip` 解壓縮到空資料夾，然後執行 `bin\neverd-gui.exe` 或 `bin\neverd-harness-gui.exe`。ZIP 版不會建立捷徑。
+- **PowerShell CLI：** 使用 `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` 只安裝獨立的命令列工具，其中包括終端機工作區。
+
+Windows 套件目前尚未簽署。第一次執行從瀏覽器下載的安裝程式時，Windows SmartScreen 可能會顯示未知的發行者警告。選擇一次 **其他資訊 → 仍要執行** 即可。之後開啟已安裝的應用程式不會再次出現此警告。使用 PowerShell 命令安裝 CLI 不會觸發 SmartScreen。
 
 **行動平台支援（實驗性 CLI）：** `neverd mobile` 支援從 [Android](android.md) APK、DEX、smali 恢復 Java，以及從 [iOS](ios.md) IPA、`.app`、Mach-O 恢復原生 C 與受支援的 Objective-C/Swift 原始碼。JSON 報告記錄恢復結果及涵蓋範圍。先閱讀[行動平台總覽](mobile.md)，再參考平台指南的命令與限制。
 

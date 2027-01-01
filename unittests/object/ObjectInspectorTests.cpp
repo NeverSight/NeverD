@@ -1177,6 +1177,74 @@ TEST_F(ObjectInspector, CartridgeDetectionHonorsValidationAndExplicitMapping) {
   EXPECT_EQ(Raw.getObject("summary")->getString("entry_va"), "0x2000000");
 }
 
+TEST_F(ObjectInspector, RawGameBoyAdvanceMappingUsesTheSelectedWindow) {
+  auto Program = cartridgeBytes();
+  Program.resize(0x100);
+  const auto Branch = [&](size_t At, uint32_t Word) {
+    llvm::support::endian::write32le(Program.data() + At, Word);
+  };
+  Branch(0, 0xea00003a);    // b 0xf0
+  Branch(0xc0, 0xea00000a); // b 0xf0
+  Branch(0xe0, 0xea000002); // b 0xf0
+  write("download", "prefix" + Program + "suffix");
+  const auto Inspect = [&](StringRef Base, StringRef Entry = {}) {
+    json::Object Mapping{{"architecture", "arm"},
+                         {"base", Base},
+                         {"file_offset", 6},
+                         {"size", 0x100}};
+    if (!Entry.empty())
+      Mapping["entry"] = Entry;
+    return query("download", json::Object{{"input_kind", "raw"},
+                                          {"table", "segments"},
+                                          {"mapping", std::move(Mapping)}});
+  };
+  const auto RAM = Inspect("0x2000000");
+  ASSERT_EQ(RAM.getString("status"), "ok");
+  const auto *Summary = RAM.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  EXPECT_EQ(Summary->getString("format"), "raw");
+  EXPECT_EQ(Summary->getString("mapping_kind"), "gba-multiboot");
+  EXPECT_EQ(Summary->getString("entry_va"), "0x20000c0");
+  ASSERT_NE(RAM.getArray("rows"), nullptr);
+  ASSERT_EQ(RAM.getArray("rows")->size(), 4u);
+  EXPECT_EQ(row(RAM).getString("id"), "gba.segment.cartridge_header");
+  EXPECT_EQ(row(RAM, 1).getString("id"), "gba.segment.multiboot_entry");
+  EXPECT_EQ(row(RAM, 2).getString("id"), "gba.segment.boot_info");
+  EXPECT_EQ(row(RAM, 3).getString("id"), "gba.segment.ewram");
+  const auto *Spans = row(RAM, 3).getArray("target");
+  ASSERT_NE(Spans, nullptr);
+  ASSERT_EQ(Spans->size(), 2u);
+  EXPECT_EQ((*Spans)[0].getAsObject()->getString("start"), "0xe6");
+  EXPECT_EQ((*Spans)[1].getAsObject()->getString("start"), "0x20000e0");
+  EXPECT_EQ((*Spans)[1].getAsObject()->getString("size"), "0x20");
+  for (unsigned I = 0; I < 4; ++I) {
+    const auto *Access = row(RAM, I).getObject("evidence");
+    ASSERT_NE(Access, nullptr);
+    EXPECT_EQ(Access->getBoolean("writable"), true);
+    EXPECT_EQ(Access->getBoolean("executable"), I == 1 || I == 3);
+  }
+  const auto Joybus = Inspect("0x2000000", "0x20000e0");
+  ASSERT_EQ(Joybus.getString("status"), "ok");
+  EXPECT_EQ(Joybus.getObject("summary")->getString("entry_va"), "0x20000e0");
+  const auto *Boot = row(Joybus, 1).getObject("evidence");
+  ASSERT_NE(Boot, nullptr);
+  EXPECT_EQ(Boot->getBoolean("executable"), false);
+  EXPECT_EQ(code(Inspect("0x2000000", "0x20000c4")), "invalid_mapping");
+
+  const auto ROM = Inspect("0x8000000");
+  ASSERT_EQ(ROM.getString("status"), "ok");
+  ASSERT_NE(ROM.getArray("rows"), nullptr);
+  ASSERT_EQ(ROM.getArray("rows")->size(), 3u);
+  EXPECT_EQ(ROM.getObject("summary")->getString("mapping_kind"), "gba-rom");
+  const auto *Reset = row(ROM).getObject("evidence");
+  ASSERT_NE(Reset, nullptr);
+  EXPECT_EQ(Reset->getBoolean("writable"), false);
+  EXPECT_EQ(Reset->getBoolean("executable"), true);
+  const auto Other = Inspect("0x3000000");
+  ASSERT_EQ(Other.getString("status"), "ok");
+  EXPECT_EQ(row(Other).getString("id"), "raw.mapping");
+}
+
 TEST_F(ObjectInspector, RawM68KMappingUsesTheSelectedVectorTable) {
   std::string Bytes(3 + 0x104, '\0');
   llvm::support::endian::write32be(Bytes.data() + 3, 0xfffe00);

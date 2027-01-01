@@ -570,6 +570,7 @@ private:
   void applyAvailableUpdate(const QString &packagePath);
   void finishAvailableUpdate();
   QString pendingUpdatePackage_;
+  QString pendingUpdateInstallerDigest_;
   void maybeCheckUpdatesAtStartup();
   QMenu *recentMenu_ = nullptr;
   QMenu *windowsMenu_ = nullptr;

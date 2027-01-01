@@ -120,13 +120,8 @@ set(NEVERD_ISA_HELP_INCLUDES)
 foreach(_document IN LISTS NEVERD_ISA_HELP_DOCUMENTS)
     set(_input "${PROJECT_SOURCE_DIR}/resources/isa/${_document}.json")
     set(_output "${NEVERD_ISA_HELP_DIR}/${_document}.json.inc")
-    add_custom_command(
-        OUTPUT "${_output}"
-        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_input}" "-DOUTPUT=${_output}"
-                -P "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-        DEPENDS "${_input}" "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-        COMMENT "Embedding the ${_document} instruction reference"
-        VERBATIM)
+    neverd_embed_bytes("${_input}" "${_output}"
+                       "Embedding the ${_document} instruction reference")
     list(APPEND NEVERD_ISA_HELP_INCLUDES "${_output}")
 endforeach()
 list(APPEND NEVERD_SDK_SOURCES ${NEVERD_ISA_HELP_INCLUDES})
@@ -145,13 +140,8 @@ set(NEVERD_IR_HELP_INCLUDES)
 foreach(_document IN LISTS NEVERD_IR_HELP_DOCUMENTS)
     set(_input "${PROJECT_SOURCE_DIR}/resources/ir/${_document}.json")
     set(_output "${NEVERD_IR_HELP_DIR}/ir_${_document}.json.inc")
-    add_custom_command(
-        OUTPUT "${_output}"
-        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_input}" "-DOUTPUT=${_output}"
-                -P "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-        DEPENDS "${_input}" "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-        COMMENT "Embedding the ${_document} IR reference"
-        VERBATIM)
+    neverd_embed_bytes("${_input}" "${_output}"
+                       "Embedding the ${_document} IR reference")
     list(APPEND NEVERD_IR_HELP_INCLUDES "${_output}")
 endforeach()
 list(APPEND NEVERD_SDK_SOURCES ${NEVERD_IR_HELP_INCLUDES})
@@ -173,13 +163,8 @@ set(NEVERD_C_SUPPORT_INCLUDES)
 foreach(_file IN LISTS NEVERD_C_SUPPORT_FILES)
     set(_input "${PROJECT_SOURCE_DIR}/resources/c-support/${_file}")
     set(_output "${NEVERD_C_SUPPORT_EMBED_DIR}/${_file}.inc")
-    add_custom_command(
-        OUTPUT "${_output}"
-        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_input}" "-DOUTPUT=${_output}"
-                -P "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-        DEPENDS "${_input}" "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-        COMMENT "Embedding ${_file} of the C support library"
-        VERBATIM)
+    neverd_embed_bytes("${_input}" "${_output}"
+                       "Embedding ${_file} of the C support library")
     list(APPEND NEVERD_C_SUPPORT_INCLUDES "${_output}")
 endforeach()
 list(APPEND NEVERD_SDK_SOURCES ${NEVERD_C_SUPPORT_INCLUDES})

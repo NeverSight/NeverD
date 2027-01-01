@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 566911614cb957b02e7a37226a2b67048a1918b5ff9980d6d7d550ca5ccfe211 -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center">
 
@@ -225,6 +225,14 @@ El [banco de trabajo de escritorio](gui.md) opcional sigue la disposición y los
 - **Sin firmar:** `neverd-<version>-macos-arm64.tar.xz` no está firmado, pero incluye la base de datos de firmas, por lo que funciona sin conexión. Antes de iniciarlo por primera vez, ejecute `xattr -dr com.apple.quarantine <path>`.
 
 En Linux y Windows, los paquetes completos de escritorio siguen incluyendo la base de datos de firmas.
+
+**Instalación en Windows.** Elija `<arch>` = `x64` o `arm64` según su equipo. Ambos paquetes de escritorio incluyen la base de datos de firmas.
+
+- **Instalador (recomendado):** Ejecute `neverd-<version>-windows-<arch>-setup.exe`. De forma predeterminada, solicita permisos de administrador e instala NeverD para todos los usuarios en `%ProgramFiles%\NeverD`. También puede instalarlo solo para el usuario actual en `%LOCALAPPDATA%\Programs\NeverD`. Crea accesos directos en el menú Inicio para NeverD y NeverD Harness y, de forma predeterminada, accesos directos en el escritorio y una entrada en PATH para las herramientas de línea de comandos. Ejecute un instalador más reciente para actualizar la instalación existente. Para desinstalar, use Configuración de Windows → Aplicaciones; se conservan los datos del usuario en AppData.
+- **ZIP portátil:** Extraiga todo el contenido de `neverd-<version>-windows-<arch>.zip` en una carpeta vacía y ejecute `bin\neverd-gui.exe` o `bin\neverd-harness-gui.exe`. El ZIP no crea accesos directos.
+- **CLI con PowerShell:** Instale únicamente las herramientas de línea de comandos independientes, incluido el espacio de trabajo del terminal, con `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+Los paquetes de Windows actualmente no están firmados. Al ejecutar por primera vez un instalador descargado desde un navegador, Windows SmartScreen puede mostrar una advertencia de editor desconocido. Seleccione una sola vez **Más información → Ejecutar de todas formas**. Las aplicaciones instaladas no vuelven a mostrar esta advertencia. La instalación de la CLI con el comando de PowerShell no activa SmartScreen.
 
 <!-- i18n-section: cli -->
 

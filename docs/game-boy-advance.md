@@ -34,12 +34,45 @@ address computed from the PC. The CFG builder also checks the producer in
 the current block before emitting a direct tail call. A word-aligned Thumb
 `bx pc` resumes in ARM state after the intervening halfword.
 
+## Multiboot programs in work RAM
+
+Use the binary loader to place a downloaded image at the start of external
+work RAM. Automatic detection still loads the same bytes as a cartridge.
+
+```sh
+neverd segments --loader=binary --load-base=0x02000000 --json demo.gba
+neverd objdump --raw-arch=arm --raw-map=0x02000000:0:0 --segments --json demo.gba
+neverd decompile --loader=binary --load-base=0x02000000 --language=c demo.gba -o demo.c
+neverd decompile --loader=binary --load-base=0x02000000 --load-entry=0x020000e0 --language=c joy.gba -o joy.c
+```
+
+The selected bytes must pass the cartridge header checks and contain an
+unconditional ARM branch at offset `0xc0`, the normal and multiplayer
+entry. Selecting the Joybus entry at `0x020000e0` also accepts a boot
+branch there. The branch must reach a complete ARM word at or beyond
+offset `0xe0` in the selected bytes. A recognized program must fit in
+256 KiB. An explicit entry must name a complete, aligned ARM instruction
+at offset `0xc0` or at or beyond `0xe0`.
+
+The [GBATEK multiboot layout](https://rust-console.github.io/gbatek-gbaonly/#gba-cartridge-header)
+places the program in writable memory. The loader keeps the header and
+the boot data at offsets `0xc4` through `0xdf` separate from code. It
+also keeps the word at `0xc0` as data when using the Joybus branch.
+Loads through writable literal pools can observe changes at run time.
+
 ## Inspection
 
 `objdump` reports both the address of the reset instruction and its branch
 destination. The `headers` table links the title, game and maker codes,
 device information, software version and complement byte to file ranges.
 The `segments` table uses the same regions as the loader.
+
+When `--raw-map=BASE:OFFSET:SIZE` selects a recognized cartridge or
+multiboot program, the report keeps the `raw` format and gives the
+`mapping_kind` as `gba-rom` or `gba-multiboot`. Each segment records its
+writable and executable flags. File ranges include the selected offset.
+Virtual addresses start at the requested base. A size of zero selects
+all remaining bytes.
 
 Storage hardware is inferred from the backup library IDs documented by
 [GBATEK](https://rust-console.github.io/gbatek-gbaonly/). The
@@ -61,7 +94,8 @@ strings. The inspector creates no save memory from this evidence.
 
 ## Scope
 
-This is static analysis of the linear ROM. Header recognition alone does
-not verify that a file boots. Code copied into RAM, hardware registers,
-external save storage and BIOS services require additional information.
-An explicit flat ARM mapping at another base keeps the supplied placement.
+This is static analysis of linear cartridges and explicitly placed
+multiboot images. Header recognition alone does not verify that a file
+boots. Code copied from ROM into RAM, hardware registers, external save
+storage and BIOS services require additional information. A flat ARM
+mapping outside these layouts keeps the supplied placement.

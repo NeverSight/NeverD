@@ -664,7 +664,7 @@ static bool hasUniqueCallOccurrence(const ExprPtr &Expression) {
 // A call declaration can be copied along exclusive paths. Evidence naming
 // one native occurrence cannot: its publication owner still requires one
 // source evaluation, including after both return-tail and jump-tail copying.
-static bool isDuplicableTailCall(const HighExpr &Call) {
+bool isDuplicableTailCall(const HighExpr &Call) {
   return Call.Kind == ExprKind::Call && Call.IntrinsicOutputs.empty() &&
          !requiresSingleOccurrence(Call) &&
          std::all_of(Call.Operands.begin(), Call.Operands.end(),
@@ -2885,6 +2885,15 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
   if (Path.empty() || (!Deep && Checked < 2 &&
                        Path.size() < limits::ir::kSourceRegionGuardDepth))
     return false;
+
+  // Deep nesting elsewhere is not a reason to split a common exit
+  // around a single optional action. It would save no nesting here.
+  if (Path.size() == 1 && Part.size() == 1) {
+    const auto Kind = Part.front().Kind;
+    if (Kind == StmtKind::Assign || Kind == StmtKind::Call ||
+        Kind == StmtKind::ExprStmt || Kind == StmtKind::Store)
+      return false;
+  }
 
   // Move each prefix once. The only native entry to the return stays
   // at the end, after the original empty label anchors in their old order.

@@ -87,6 +87,8 @@ include("@MODULE@")
                 self.skipTest("Windows cross-configuration needs Ninja")
         if shutil.which("ninja"):
             toolchain.extend(["-G", "Ninja"])
+        if system == "Windows" and not getattr(self, "default_windows_installer", False):
+            options = ("-DNEVERD_WINDOWS_INSTALLER=OFF", *options)
         subprocess.run(["cmake", "-S", self.root, "-B", self.build, *toolchain, *options],
                        check=True, stdout=subprocess.PIPE)
 

@@ -713,6 +713,68 @@ TEST(CSourcePresentation, KnownNarrowStringCallsDoNotRequireAWideLiteral) {
   }
 }
 
+// Only the two pointer slots reach the writable bytes. An identical word
+// without a relocation remains an integer, even after the array is named.
+TEST(CSourcePresentation, RelocatedSlotsShareAnUnnamedWritableArray) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Segment Table;
+  Table.VA = 0x2000;
+  Table.Flags = SegmentFlags::Readable;
+  Table.Data.resize(24);
+  writePtr(Table.Data.data(), 0x3004, true);
+  writePtr(Table.Data.data() + 8, 0x3005, true);
+  writePtr(Table.Data.data() + 16, 0x3005, true);
+  Table.Size = Table.FileSz = Table.Data.size();
+  Image.Segments.push_back(Table);
+  Image.DataPtrRelocSlots = {0x2000, 0x2008};
+  Segment Bytes;
+  Bytes.VA = 0x3000;
+  Bytes.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Bytes.Data = {'o', 'n', 'e', 0, 't', 'w', 'o', 0};
+  Bytes.Size = Bytes.FileSz = Bytes.Data.size();
+  Image.Segments.push_back(Bytes);
+
+  const auto Read = [](const char *Name, va_t Slot) {
+    HighFunc F;
+    F.Entry = Slot - 0x1000;
+    F.Name = Name;
+    F.ReturnType = NdType::makeInt(8, false);
+    HighStmt Exit;
+    Exit.Kind = StmtKind::Return;
+    Exit.RetVal = HighExpr::makeLoad(
+        HighExpr::makeConst(Slot, 8, ConstantAddressProvenance::DataAddress,
+                            Slot),
+        F.ReturnType);
+    F.Body.push_back(Exit);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.WholeProgram = true;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Read("first", 0x2000), Read("second", 0x2008), Read("number", 0x2010)},
+      Out, Options));
+  source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  if (number() != 0x3005 || first() == 0x3004 || second() != first() + 1)
+    return 1;
+  unsigned char *a = (unsigned char *)(uintptr_t)first();
+  unsigned char *b = (unsigned char *)(uintptr_t)second();
+  if (a[-4] != 'o' || a[0] != 't' || b[0] != 'w')
+    return 2;
+  *b = 'X';
+  return a[1] != 'X';
+}
+)");
+}
+
 TEST(CSourcePresentation, OnlyTheEntireExtentCanBackAnUnnamedLiteral) {
   for (const std::vector<uint8_t> &Text : std::vector<std::vector<uint8_t>>{
            {'o', 'k', 0}, {'S', 0, 'A', 0, 0, 0}, {0, 0}}) {

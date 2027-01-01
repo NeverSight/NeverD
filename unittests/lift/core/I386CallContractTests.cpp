@@ -250,6 +250,8 @@ int main(void) {
 TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
   enum Change {
     Unchanged,
+    SavedFormat,
+    ReloadedTwice,
     ReadBeforeFormat,
     PatchByte,
     PatchHalf,
@@ -269,6 +271,12 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
     WideInteger,
     DynamicWidth,
     Repeated,
+    EditedCopy,
+    ChangedSource,
+    ComputedCopy,
+    NarrowFormat,
+    PatchedFormat,
+    StaleFormat,
     EmbeddedFixup,
     UnknownFormat,
     Writable,
@@ -280,8 +288,21 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
     SCOPED_TRACE(static_cast<int>(Edit));
     SCOPED_TRACE(ViaThunk);
     // Align ESP and spill the input just above the two argument words.
+    const bool Copied = Edit == ReloadedTwice || Edit == EditedCopy ||
+                        Edit == ChangedSource || Edit == ComputedCopy;
+    const uint8_t Home = Copied ? 12 : 8;
     std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x83, 0xe4, 0xf8, 0x83, 0xec,
-                              16,   0x8b, 0x45, 8,    0x89, 0x44, 0x24, 8};
+                              16,   0x8b, 0x45, 8,    0x89, 0x44, 0x24, Home};
+    if (Copied) {
+      Code.insert(Code.end(), {0x8b, 0x44, 0x24, Home});
+      if (Edit == ComputedCopy)
+        Code.insert(Code.end(), {0x83, 0xc0, 1});
+      Code.insert(Code.end(), {0x89, 0x44, 0x24, 8});
+      if (Edit == EditedCopy)
+        Code.insert(Code.end(), {0xc6, 0x44, 0x24, 9, 1});
+      if (Edit == ChangedSource)
+        Code.insert(Code.end(), {0xc7, 0x44, 0x24, Home, 1, 0, 0, 0});
+    }
     const auto Reload = [&] {
       if (Edit == ShortRead)
         Code.insert(Code.end(), {0x0f, 0xb7, 0x44, 0x24, 8});
@@ -315,10 +336,29 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
       Reload();
     if (Edit == PatchAfterReload)
       Patch();
-    Code.insert(Code.end(), {0xc7, 0x04, 0x24});
+    // The format can itself be a spill. In the last case its slot is
+    // reused: only the second argument sees the known address.
+    const bool Spilled =
+        Edit == SavedFormat || Edit == NarrowFormat || Edit == PatchedFormat;
+    if (Edit == StaleFormat)
+      Code.insert(Code.end(), {0x8b, 0x4c, 0x24, 8}); // ecx = old format
+    if (Spilled)
+      Code.insert(Code.end(), {0xc7, 0x44, 0x24, 12});
+    else if (Edit == StaleFormat)
+      Code.insert(Code.end(), {0xc7, 0x44, 0x24, 8});
+    else
+      Code.insert(Code.end(), {0xc7, 0x04, 0x24});
     const auto Field = Text + Code.size();
     constexpr va_t Format = 0x402000;
-    Code.insert(Code.end(), {0, 0x20, 0x40, 0}); // mov [esp], format
+    Code.insert(Code.end(), {0, 0x20, 0x40, 0});
+    if (Edit == PatchedFormat)
+      Code.insert(Code.end(), {0xc6, 0x44, 0x24, 12, 1});
+    if (Edit == NarrowFormat)
+      Code.insert(Code.end(), {0x0f, 0xb7, 0x4c, 0x24, 12});
+    else if (Spilled)
+      Code.insert(Code.end(), {0x8b, 0x4c, 0x24, 12});
+    if (Spilled || Edit == StaleFormat)
+      Code.insert(Code.end(), {0x89, 0x0c, 0x24}); // [esp] = ecx
     if (Edit != ReadBeforeFormat && !Edited)
       Reload();
     if (Edit == Overwrite)
@@ -387,9 +427,9 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
       ASSERT_EQ(Calls.size(), 1u);
       const auto &CI = Calls.front();
       SCOPED_TRACE(CI.TargetName);
-      const unsigned Expected = Edit <= PatchThreeBytes ? 2
-                                : Edit == Repeated      ? 4
-                                                        : 3;
+      const unsigned Expected = Edit <= PatchThreeBytes                 ? 2
+                                : Copied || Spilled || Edit == Repeated ? 4
+                                                                        : 3;
       EXPECT_EQ(CI.Args.size(), Expected);
       ASSERT_EQ(CI.StackArgumentOffsets.size(), Expected);
       for (unsigned Slot = 0; Slot < Expected; ++Slot)

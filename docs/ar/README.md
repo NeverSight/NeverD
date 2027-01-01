@@ -1,6 +1,6 @@
 **اللغات**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](README.md)
 
-<!-- i18n-source: 92a6eae814662ca7fd9228d76b70c9244d1d27659ccd858f86c85461b949d97a -->
+<!-- i18n-source: cbdc66ef1a09cd8e8565d7759ca60d16820599b261e2f9ee49966a6f74af175b -->
 
 [← مشروع NeverD](project.md)
 
@@ -16,6 +16,14 @@
 - **غير موقّعة:** الحزمة `neverd-<version>-macos-arm64.tar.xz` غير موقّعة، لكنها تتضمن قاعدة بيانات التوقيعات، لذا تعمل دون اتصال بالإنترنت. قبل تشغيلها لأول مرة، شغّل `xattr -dr com.apple.quarantine <path>`.
 
 على Linux وWindows، لا تزال حزم سطح المكتب الكاملة تتضمن قاعدة بيانات التوقيعات.
+
+**التثبيت على Windows.** اختر `<arch>` بقيمة `x64` أو `arm64` وفقًا لجهاز الكمبيوتر لديك. تتضمن كلتا حزمتي سطح المكتب قاعدة بيانات التوقيعات.
+
+- **برنامج التثبيت (موصى به):** شغّل `neverd-<version>-windows-<arch>-setup.exe`. يطلب افتراضيًا أذونات المسؤول ويثبّت NeverD لجميع المستخدمين في `%ProgramFiles%\NeverD`. يمكنك بدلًا من ذلك تثبيته للمستخدم الحالي فقط في `%LOCALAPPDATA%\Programs\NeverD`. ينشئ اختصارات في قائمة ابدأ لكل من NeverD وNeverD Harness، وينشئ افتراضيًا اختصارات على سطح المكتب ويضيف أدوات سطر الأوامر إلى PATH. شغّل برنامج تثبيت أحدث لترقية التثبيت الحالي في مكانه. لإلغاء التثبيت، استخدم إعدادات Windows ← التطبيقات؛ ويُحتفظ ببيانات المستخدم في AppData.
+- **حزمة ZIP المحمولة:** فك ضغط `neverd-<version>-windows-<arch>.zip` بالكامل في مجلد فارغ وشغّل `bin\neverd-gui.exe` أو `bin\neverd-harness-gui.exe`. لا تنشئ حزمة ZIP اختصارات.
+- **واجهة CLI عبر PowerShell:** ثبّت أدوات سطر الأوامر المستقلة فقط، بما فيها مساحة عمل الطرفية، باستخدام `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+حزم Windows غير موقّعة حاليًا. عند تشغيل برنامج تثبيت نُزّل من متصفح لأول مرة، قد يعرض Windows SmartScreen تحذيرًا بشأن ناشر غير معروف. اختر **مزيد من المعلومات ← تشغيل على أي حال** مرة واحدة. لن تعرض التطبيقات المثبّتة هذا التحذير مرة أخرى. لا يؤدي تثبيت CLI باستخدام أمر PowerShell إلى ظهور تحذير SmartScreen.
 
 **دعم المحمول (CLI تجريبية):** يستعيد `neverd mobile` لغة Java من APK وDEX وsmali الخاصة بـ[Android](android.md)، وC الأصلية ومصادر Objective-C/Swift المدعومة من IPA و`.app` وMach-O الخاصة بـ[iOS](ios.md). تصف تقارير JSON النتائج والتغطية. ابدأ [بنظرة المحمول العامة](mobile.md)، ثم راجع أوامر المنصات وحدودها في الأدلة.
 

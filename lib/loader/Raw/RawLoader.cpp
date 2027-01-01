@@ -243,6 +243,17 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
           "Game Boy Advance entry does not name a complete ARM instruction");
     Mapping->Header = RawHeader::GameBoyAdvance;
   }
+  if (Options.TheArch == Arch::ARM && Options.Mode == InstructionMode::ARM &&
+      Options.Base == gba::kEWRAMBase) {
+    const auto Entry = Options.Entry.value_or(Options.Base + gba::kHeaderBytes);
+    if (const auto Boot = gba::readMultiboot(Bytes, Entry - Options.Base)) {
+      if (!Boot->Diagnostic.empty())
+        return rawError(Boot->Diagnostic);
+      Mapping->Header = RawHeader::GameBoyAdvanceMultiboot;
+      Mapping->CodeOffset = Boot->CodeOffset;
+      Mapping->Entry = Entry;
+    }
+  }
   if (Options.TheArch != Arch::M68K)
     return Mapping;
   const auto ROM = Options.Base || Options.Mode != InstructionMode::Default
@@ -369,6 +380,12 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
     for (const auto &Region : gba::regions(Size))
       map(Region.Name, Region.Offset, Region.Size, Region.Size,
           Region.Executable ? RX : SegmentFlags::Readable);
+  } else if (Mapping->Header == RawHeader::GameBoyAdvanceMultiboot) {
+    // The BIOS writes boot parameters here. Program bytes also reside
+    // in writable memory, so a literal is not an immutable ROM value.
+    for (const auto &Region : gba::multibootRegions(Size, Mapping->CodeOffset))
+      map(Region.Name, Region.Offset, Region.Size, Region.Size,
+          Region.Executable ? RW | SegmentFlags::Executable : RW);
   } else if (Mapping->Header != RawHeader::None) {
     const bool ROM = Mapping->Header == RawHeader::MegaDrive;
     const auto Program = Mapping->CodeOffset;
@@ -464,10 +481,11 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
         Candidate.IsBoundaryGuess = true;
         Img.Symbols.push_back(std::move(Candidate));
       }
-  if (Mapping->Header == RawHeader::GameBoyAdvance) {
-    // Only the reset instruction and the caller's entry establish ARM
-    // state. A cartridge can enter Thumb code through a branch exchange.
-    Img.ARMCodeModeEntries.emplace(Img.Base, InstructionMode::ARM);
+  if (Mapping->Header == RawHeader::GameBoyAdvance ||
+      Mapping->Header == RawHeader::GameBoyAdvanceMultiboot) {
+    // Only a cartridge executes the first word in the file.
+    Img.ARMCodeModeEntries.emplace(Img.Base + Mapping->CodeOffset,
+                                   InstructionMode::ARM);
     Img.ARMCodeModeEntries.emplace(Img.Entry, InstructionMode::ARM);
     if (llvm::Error E = discoverARMReachableModes(Img))
       return std::move(E);

@@ -265,6 +265,15 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 ## 显式内存文件
 
+在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 获取目录描述符，再用 `openat(dir, "data", O_RDONLY)` 打开目录下的 `data`。路径查找仍检查各级目录的搜索权限。
+
+[传统的 open 和 openat](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1127-L1142) 遇到 `O_PATH`（`0x200000`）时只保留该标志以及 `O_DIRECTORY`、`O_NOFOLLOW` 和 `O_CLOEXEC`。即使传入 `O_CREAT` 或 `O_TRUNC` 也不会创建或截断文件。引用设备路径不会触发设备打开操作。
+
+- 对 `symbolic_links` 中的末级链接可使用 `O_PATH | O_NOFOLLOW`，再通过 `readlinkat(fd, "", buf, size)` 读取目标。仍不跟随链接，也不推断链接元数据。
+- 复制描述符保留原对象。`F_GETFL` 返回保留的标志，去掉 `O_CLOEXEC`，不额外添加 `O_LARGEFILE`。用 `F_GETFD` 和 `F_SETFD` 查询和修改每个描述符自己的关闭标志。`F_SETFL` 返回 `EBADF`。
+- 普通文件在改名或删除后仍可通过描述符查询原对象。`fstat`、`newfstatat` 和 `statx` 仍要求提供对应元数据。读写、`mmap`、`ioctl` 和 `getdents64` 返回 `EBADF`。
+- `poll` 和 `ppoll` 返回 `POLLNVAL`。[固定的 GKI 版本](android-gki-kernels.md#路径描述符)与 [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/fs/select.c#L430-L435) 的 `pselect6` 都会将这个已打开的描述符放入调用者指定的每个集合。未模拟缺少这项行为的旧版内核。
+
 普通文件可配置 `extended_attributes`，分别声明[按名称读取的结果与有序名称列表](android-gki-kernels.md)。
 
 属性值每个字节对应的两位十六进制字符，以及查询和列表中名称的 UTF-8 字节，计入 Linux 文件数据预算。引号、转义开销和空白仍计入 64 KiB 的元数据限额。
@@ -288,6 +297,8 @@ LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L
 启用 `track_write_metadata` 的普通文件，以及工作负载中新建的文件，支持通过原始 `lseek` 或 Bionic 的 `lseek`、`lseek64` 查询 `SEEK_DATA` 和 `SEEK_HOLE`。查询从指定字节开始，使用与块计数相同的 4 KiB 分配页。写入全零的页仍算数据，扩展时未分配的整页是空洞。连续数据一直延伸到文件末尾时，`SEEK_HOLE` 返回文件长度。
 
 起始偏移为负、达到或越过文件末尾，或 `SEEK_DATA` 找不到后续数据时，调用返回 `ENXIO`，已共享的游标保持原样。没有分配记录的文件仍会以 `unsupported_service` 停止。规则参考 Linux 的 [shmem 定位](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)和[页缓存查找](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898)。
+
+选择 `android16-6.12` 或 `android17-6.18` 后，可以通过 [`fcntl(fd, F_CREATED_QUERY)`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c) 查询这次打开是否使用 `file_creations` 配额创建了文件。两种 LP64 架构的命令号都是 1028。创建文件的描述符和副本返回 1，删除目录项后仍保持该结果。重新打开已有文件或使用 `O_PATH` 时返回 0。继承的标准流缺少创建记录，查询会明确停止。旧版内核行为见 [GKI 版本说明](android-gki-kernels.md)。
 
 `file_renames` 可授权在同一父目录内移动已跟踪元数据、链接数为一的普通文件。默认只允许移动到空闲名称。例如，配置 `{"parents":["/work"],"limit":2,"replace_existing":true}` 后，`rename`、`renameat` 和零标志的 `renameat2` 还可以覆盖另一个符合条件的文件。被[覆盖的文件](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3516-L3545)失去链接，已打开的描述符仍保留其数据、偏移、inode 和写入额度。覆盖消耗一次重命名额度，独立的 `file_unlinks` 授权不受影响。
 

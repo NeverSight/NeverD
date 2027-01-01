@@ -841,7 +841,7 @@ The following services require `linux_files`, which may contain an empty
 
 | Service | Guest behavior |
 |---|---|
-| `fcntl` | Descriptor-local close-on-exec, `F_DUPFD`, `F_DUPFD_CLOEXEC`, shared status flags and GKI-specific `F_DUPFD_QUERY` |
+| `fcntl` | Descriptor-local close-on-exec, `F_DUPFD`, `F_DUPFD_CLOEXEC`, shared status flags and GKI-specific `F_DUPFD_QUERY` and `F_CREATED_QUERY` |
 | `eventfd2` and x64 `eventfd` | Shared 64-bit counters, semaphore reads, saturation waits, nonblocking errors and versioned write sizes |
 | `timerfd_create/gettime/settime` | Relative or absolute realtime, monotonic and boottime timers, disarm, periodic expiry counts and virtual wakeups |
 | `close_range` | Inclusive range over existing descriptors. Supports `CLOSE_RANGE_CLOEXEC` and single-threaded `CLOSE_RANGE_UNSHARE`. |
@@ -1202,6 +1202,35 @@ Repeated separators and interior `.` components preserve the same namespace.
 File creation needs the separate policy below. Exec is unmodeled, so
 close-on-exec flags have no observable transition in this subset.
 
+**Path-only descriptors**
+
+On x86-64 and arm64, use `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)`
+to obtain a directory descriptor. For example, `openat(dir, "data", O_RDONLY)`
+then opens the catalogue file `/files/data`. Lookup still checks each
+directory component. The path descriptor itself cannot read directory entries.
+
+For [legacy open and openat](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1127-L1142),
+`O_PATH` (`0x200000`) retains only `O_DIRECTORY`, `O_NOFOLLOW` and
+`O_CLOEXEC` alongside itself. This happens before checking other flags.
+A request with `O_CREAT` cannot create a missing path, and `O_TRUNC`
+cannot change an existing file. Device paths skip device open actions.
+
+- `O_PATH | O_NOFOLLOW` can hold a final link in `symbolic_links`.
+  `readlinkat(fd, "", buf, size)` copies its target prefix. Following links
+  and synthesizing link metadata remain unsupported.
+- Duplicates retain the same object. `F_GETFL` exposes the retained flags
+  without `O_CLOEXEC` or an implicit `O_LARGEFILE`. Use `F_GETFD` and
+  `F_SETFD` for the descriptor's close-on-exec bit. `F_SETFL` returns `EBADF`.
+- `fstat`, `newfstatat` and `statx` still require the corresponding metadata.
+  An open regular-file reference follows its original identity through
+  renames and unlink. A path-only reference cannot perform data I/O,
+  `mmap`, `ioctl` or `getdents64`. These operations return `EBADF`.
+- `poll` and `ppoll` return `POLLNVAL`. As in
+  [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/fs/select.c#L430-L435)
+  and the [pinned GKI sources](android-gki-kernels.md#architecture-specific-open-flags-and-known-path-errors),
+  `pselect6` marks each requested set for this open descriptor.
+  This does not model older kernels without that behavior.
+
 Guest queries accept canonical absolute names followed by one or more `/`
 characters. Trailing separators require the final object to be a directory:
 queries of a regular file with a trailing slash return `ENOTDIR`, and missing
@@ -1288,8 +1317,8 @@ Reads and newly opened descriptors observe the resulting bytes. Missing write
 grants and exhausted reservations stop explicitly; they are not fabricated
 EACCES/ENOSPC results. `O_CREAT` can open an existing entry; `O_EXCL` returns
 EEXIST before truncation. Creating absent objects requires the separate grant
-below. `O_CREAT | O_DIRECTORY` also stops
-explicitly because its behavior depends on the Linux release.
+below. Without `O_PATH`, `O_CREAT | O_DIRECTORY` stops explicitly because
+its behavior depends on the Linux release.
 
 Use [`truncate` and `ftruncate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L66-L196)
 to set the byte length of a regular guest file by path or writable descriptor.
@@ -1355,6 +1384,15 @@ maintain complete size, sparse allocation and virtual timestamps after writes.
 Captured stdout/stderr keep their existing bounded output semantics.
 
 **Explicit file lifecycle**
+
+With `linux_kernel.gki` set to `android16-6.12` or `android17-6.18`,
+[`fcntl(fd, F_CREATED_QUERY)`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c)
+returns 1 when that open created a regular file under `file_creations`.
+Duplicates keep the result, including after an unlink. Opening the same
+name again returns 0 even with `O_CREAT`. A path-only handle returns 0.
+The command number is 1028 on both LP64 guests. An inherited standard
+stream lacks an observed creation history and stops explicitly. See the
+[GKI version table](android-gki-kernels.md) for older releases.
 
 Three independent `linux_files` grants enable bounded namespace changes:
 

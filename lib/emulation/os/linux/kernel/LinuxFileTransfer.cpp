@@ -39,8 +39,8 @@ llvm::Expected<Reply> LinuxFiles::transferFile(ServiceKind Kind,
                                                ProcessResult &Result) {
   const bool Send = Kind == ServiceKind::Sendfile;
   const auto &[A0, A1, A2, A3, A4, A5] = Event.Arguments;
-  const auto Source = Descriptors.find(uint32_t(Send ? A1 : A0));
-  const auto Destination = Descriptors.find(uint32_t(Send ? A0 : A2));
+  const auto Source = findIO(uint32_t(Send ? A1 : A0));
+  const auto Destination = findIO(uint32_t(Send ? A0 : A2));
   const uint64_t InPtr = Send ? A2 : A1, OutPtr = Send ? 0 : A3;
   const uint64_t Count = Send ? A3 : A4;
 

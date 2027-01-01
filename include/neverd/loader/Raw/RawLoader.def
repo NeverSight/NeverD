@@ -39,6 +39,9 @@ NEVERD_RAW_PLATFORM("darwin", MachO, "Apple")
 NEVERD_GBA_TEXT(ResetName, "reset")
 NEVERD_GBA_TEXT(HeaderName, "cartridge_header")
 NEVERD_GBA_TEXT(ROMName, "rom")
+NEVERD_GBA_TEXT(RAMEntryName, "multiboot_entry")
+NEVERD_GBA_TEXT(BootInfoName, "boot_info")
+NEVERD_GBA_TEXT(EWRAMName, "ewram")
 #undef NEVERD_GBA_TEXT
 #endif
 

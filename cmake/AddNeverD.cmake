@@ -43,6 +43,28 @@ function(set_neverd_plugin_output_directories target)
     RUNTIME_OUTPUT_DIRECTORY "${_runtime_dir}")
 endfunction()
 
+# Parsing an initializer for each byte of a large embedded resource takes
+# several GiB on some compilers. Probe #embed in the project's C++ mode.
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles([[
+  constexpr unsigned char bytes[] = {
+  #embed __FILE__
+  };
+  static_assert(sizeof(bytes) > 0);
+  int main() { return 0; }
+]] NEVERD_CXX_HAS_EMBED)
+
+function(neverd_embed_bytes input output description)
+  set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NeverDEmbedBytes.cmake")
+  add_custom_command(
+    OUTPUT "${output}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${input}" "-DOUTPUT=${output}"
+            "-DUSE_EMBED=${NEVERD_CXX_HAS_EMBED}" -P "${script}"
+    DEPENDS "${input}" "${script}"
+    COMMENT "${description}"
+    VERBATIM)
+endfunction()
+
 function(add_neverd_component_library name)
   cmake_parse_arguments(ARG
     ""

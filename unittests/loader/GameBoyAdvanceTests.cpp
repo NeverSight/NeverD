@@ -168,6 +168,170 @@ TEST(GameBoyAdvance, RejectsBadExchangeDestinations) {
   }
 }
 
+constexpr va_t RAM = 0x02000000;
+
+std::vector<uint8_t> multiboot() {
+  auto Bytes = cartridge();
+  Bytes.resize(0x108);
+  auto Put = [&](unsigned At, uint32_t Value) {
+    llvm::support::endian::write32le(Bytes.data() + At, Value);
+  };
+  Put(0, 0xea00003a);    // b 0xf0
+  Put(0xc0, 0xea00000a); // b 0xf0
+  Put(0xe0, 0xea000004); // b 0xf8
+  Put(0xf0, 0xe2800007); // add r0, r0, #7
+  Put(0xf4, 0xe12fff1e); // bx lr
+  Put(0xf8, 0xe2800009); // add r0, r0, #9
+  Put(0xfc, 0xe12fff1e); // bx lr
+  return Bytes;
+}
+
+RawLoadOptions ramOptions() {
+  RawLoadOptions Options;
+  Options.TheArch = Arch::ARM;
+  Options.Mode = InstructionMode::ARM;
+  Options.Base = RAM;
+  return Options;
+}
+
+TEST(GameBoyAdvance, MultibootRequiresTheRamPlacement) {
+  const auto Bytes = multiboot();
+  auto Cart = RawLoader::detect(Bytes);
+  ASSERT_TRUE(Cart);
+  auto ROM = Cart->loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(ROM)) << llvm::toString(ROM.takeError());
+  EXPECT_EQ(ROM->Entry, Base);
+  EXPECT_TRUE(ROM->readOnlyAfterRelocations(Base + 0xf0, 4));
+
+  const auto Options = ramOptions();
+  auto Image = RawLoader(Options).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->Entry, RAM + 0xc0);
+  EXPECT_EQ(Image->instructionModeAt(RAM + 0xf0), InstructionMode::ARM);
+  EXPECT_FALSE(Image->instructionModeAt(RAM));
+  EXPECT_FALSE(Image->instructionModeAt(RAM + 0xc4));
+  EXPECT_FALSE(Image->readOnlyAfterRelocations(RAM + 0xf0, 4));
+  for (unsigned At : {0u, 0xc0u, 0xc4u, 0xe0u, 0x104u}) {
+    const auto *Section = Image->getSectionFor(RAM + At);
+    ASSERT_NE(Section, nullptr);
+    EXPECT_TRUE(Section->isWritable());
+    EXPECT_EQ(Section->isExecutable(), At == 0xc0 || At >= 0xe0);
+  }
+}
+
+TEST(GameBoyAdvance, MultibootUsesTheSelectedWindowAndEntry) {
+  auto Bytes = multiboot();
+  Bytes.insert(Bytes.begin(), 17, 0xff);
+  Bytes.resize(0x40020, 0xff);
+  auto Options = ramOptions();
+  Options.Offset = 17;
+  Options.Size = 0x108;
+  Options.Entry = RAM + 0xe0;
+  auto Image = RawLoader(Options).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->Entry, *Options.Entry);
+  EXPECT_EQ(Image->instructionModeAt(RAM + 0xf8), InstructionMode::ARM);
+  const auto *Section = Image->getSectionFor(RAM + 0xe0);
+  ASSERT_NE(Section, nullptr);
+  EXPECT_EQ(Section->FileOff, Options.Offset + 0xe0);
+  EXPECT_TRUE(Section->isWritable());
+  EXPECT_FALSE(Image->getSectionFor(RAM + 0x108));
+}
+
+TEST(GameBoyAdvance, MultibootRejectsNonCodeAndIncompleteEntries) {
+  const auto Bytes = multiboot();
+  auto Options = ramOptions();
+  for (unsigned At : {0u, 4u, 0xbcu, 0xc2u, 0xc4u, 0xdcu, 0xe2u, 0x106u}) {
+    Options.Entry = RAM + At;
+    auto Image = RawLoader(Options).loadBuffer(buffer(Bytes));
+    EXPECT_FALSE(static_cast<bool>(Image)) << At;
+    if (!Image)
+      llvm::consumeError(Image.takeError());
+  }
+}
+
+TEST(GameBoyAdvance, MultibootDoesNotFreezeAWritableLiteral) {
+  auto Bytes = multiboot();
+  llvm::support::endian::write32le(Bytes.data() + 0xf0,
+                                   0xe59f3008); // ldr r3, [pc, #8]
+  llvm::support::endian::write32le(Bytes.data() + 0xf4, 0xe12fff13); // bx r3
+  llvm::support::endian::write32le(Bytes.data() + 0x100, RAM + 0x105);
+  llvm::support::endian::write32le(Bytes.data() + 0x104, 0x47703007);
+  auto Image = RawLoader(ramOptions()).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_FALSE(Image->readOnlyAfterRelocations(RAM + 0x100, 4));
+  EXPECT_FALSE(Image->ARMVeneerTargets.count(RAM + 0x104));
+  EXPECT_FALSE(Image->instructionModeAt(RAM + 0x104));
+}
+
+TEST(GameBoyAdvance, MultibootLimitsTheSelectedProgramToWorkRam) {
+  auto Bytes = multiboot();
+  Bytes.resize(0x40000);
+  auto Reader = RawLoader(ramOptions());
+  auto Image = Reader.loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_NE(Image->getSectionFor(RAM + 0x3ffff), nullptr);
+  EXPECT_EQ(Image->getSectionFor(RAM + 0x40000), nullptr);
+  Bytes.push_back(0);
+  auto TooLarge = Reader.loadBuffer(buffer(Bytes));
+  ASSERT_FALSE(static_cast<bool>(TooLarge));
+  EXPECT_TRUE(llvm::StringRef(llvm::toString(TooLarge.takeError()))
+                  .contains("exceeds work RAM"));
+}
+
+TEST(GameBoyAdvance, MultibootRequiresACompleteBranchTargetInCode) {
+  for (uint32_t Word : {0xeaffffcdu, 0xeaffffffu, 0xea00000fu, 0xea000010u}) {
+    auto Bytes = multiboot();
+    Bytes.pop_back();
+    // Before the image, boot parameters, a partial word or past the end.
+    llvm::support::endian::write32le(Bytes.data() + 0xc0, Word);
+    auto Image = RawLoader(ramOptions()).loadBuffer(buffer(Bytes));
+    ASSERT_FALSE(static_cast<bool>(Image)) << Word;
+    EXPECT_TRUE(llvm::StringRef(llvm::toString(Image.takeError()))
+                    .contains("branch leaves the program"));
+  }
+}
+
+TEST(GameBoyAdvance, JoybusMaySupplyTheOnlyBootBranch) {
+  auto Bytes = multiboot();
+  llvm::support::endian::write32le(Bytes.data() + 0xc0, 0);
+  auto Options = ramOptions();
+  Options.Entry = RAM + 0xe0;
+  auto Image = RawLoader(Options).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->Entry, RAM + 0xe0);
+  EXPECT_FALSE(Image->instructionModeAt(RAM + 0xc0));
+  EXPECT_EQ(Image->instructionModeAt(RAM + 0xf8), InstructionMode::ARM);
+  const auto *Section = Image->getSectionFor(RAM + 0xc0);
+  ASSERT_NE(Section, nullptr);
+  EXPECT_TRUE(Section->isWritable());
+  EXPECT_FALSE(Section->isExecutable());
+}
+
+TEST(GameBoyAdvance, MultibootFollowsPCRelativeThumbExchange) {
+  auto Bytes = multiboot();
+  llvm::support::endian::write32le(Bytes.data() + 0xf0,
+                                   0xe28f3009); // adr r3, 0x101
+  llvm::support::endian::write32le(Bytes.data() + 0xf4, 0xe12fff13); // bx r3
+  llvm::support::endian::write32le(Bytes.data() + 0x100, 0x4770300c);
+  auto Image = RawLoader(ramOptions()).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->instructionModeAt(RAM + 0x100), InstructionMode::Thumb);
+}
+
+TEST(GameBoyAdvance, FlatRamNeedsBothHeaderAndBootBranchForMultiboot) {
+  for (uint32_t Word : {0u, 0xeb00000au, 0x1a00000au, 0xea00000au}) {
+    auto Bytes = multiboot();
+    llvm::support::endian::write32le(Bytes.data() + 0xc0, Word);
+    if (Word == 0xea00000a)
+      Bytes[0xbd] ^= 1;
+    auto Image = RawLoader(ramOptions()).loadBuffer(buffer(Bytes));
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    EXPECT_EQ(Image->Entry, RAM);
+    EXPECT_EQ(Image->Segments.size(), 1u);
+  }
+}
+
 TEST(GameBoyAdvance, ExplicitFlatArmPlacementIsPreserved) {
   const auto Bytes = cartridge();
   RawLoadOptions Options;

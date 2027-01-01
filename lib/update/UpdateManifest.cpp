@@ -277,6 +277,9 @@ bool assetNameMatchesMode(std::string_view Name, InstallMode Mode) {
   case InstallMode::WindowsPortableZip:
   case InstallMode::WindowsCliZip:
     return endsWithInsensitive(Name, ".zip");
+  case InstallMode::WindowsInstaller:
+    return endsWithInsensitive(Name, "-setup.exe") &&
+           containsInsensitive(Name, "-windows-") && !isCliArchive(Name);
   case InstallMode::LinuxPortableTar:
   case InstallMode::LinuxCliTar:
     return endsWithInsensitive(Name, ".tar.xz") &&
@@ -295,6 +298,9 @@ bool assetNameMatchesMode(std::string_view Name, InstallMode Mode) {
 bool assetMatchesMode(const UpdateAsset &Asset, InstallMode Mode,
                       std::string_view Wanted) {
   if (isSignatureArchive(Asset.Name))
+    return false;
+  if (Mode == InstallMode::WindowsInstaller &&
+      !assetNameMatchesMode(Asset.Name, Mode))
     return false;
   if (installModeIsCli(Mode) && !isCliArchive(Asset.Name))
     return false;

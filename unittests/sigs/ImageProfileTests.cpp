@@ -109,6 +109,28 @@ TEST(SignatureSelection, UserModeKeepsMixedWDKAndUnknownLibraries) {
             (Files{"supplemental-ms64wdk.pat", "winsdk.pat", "custom.pat"}));
 }
 
+TEST(SignatureSelection, UserLibraryPacksStayOutOfKernelAndIOSImages) {
+  auto Image = pe(llvm::COFF::IMAGE_SUBSYSTEM_WINDOWS_CUI);
+  const Files Input = {"mingw-openssl.pat", "openssl-msvc.pat", "custom.pat"};
+  EXPECT_EQ(sigs::SignatureDB::selectForImage(Image, Input), Input);
+  Image.DynInfo.PESubsystem = llvm::COFF::IMAGE_SUBSYSTEM_NATIVE;
+  Image.DynInfo.PECharacteristics = llvm::COFF::IMAGE_FILE_SYSTEM;
+  EXPECT_EQ(identifyImageProfile(Image).Domain, ImageDomain::Kernel);
+  EXPECT_EQ(sigs::SignatureDB::selectForImage(Image, Input),
+            (Files{"custom.pat"}));
+
+  BinaryImage MachO;
+  MachO.Format = BinaryFormat::MachO;
+  MachO.DynInfo.MachOPlatforms = {llvm::MachO::PLATFORM_MACOS};
+  MachO.DynInfo.MachOFileType = llvm::MachO::MH_DYLIB;
+  const Files MachOInput = {"homebrew-openssl.pat", "macos-lua.pat",
+                            "custom.pat"};
+  EXPECT_EQ(sigs::SignatureDB::selectForImage(MachO, MachOInput), MachOInput);
+  MachO.DynInfo.MachOPlatforms = {llvm::MachO::PLATFORM_IOSSIMULATOR};
+  EXPECT_EQ(sigs::SignatureDB::selectForImage(MachO, MachOInput),
+            (Files{"custom.pat"}));
+}
+
 TEST(SignatureSelection, MissingMSVCReleaseDoesNotUndoPlatformSelection) {
   auto Image = pe(llvm::COFF::IMAGE_SUBSYSTEM_WINDOWS_CUI);
   Image.COFFRichHeader = RichHeader{};

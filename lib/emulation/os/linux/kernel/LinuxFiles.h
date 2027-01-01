@@ -76,7 +76,7 @@ public:
                                                uint64_t Address,
                                                uint64_t Size) const;
   bool handlesWrite(uint32_t FD) const;
-  bool hasDescriptor(uint32_t FD) const { return Descriptors.contains(FD); }
+  bool hasIODescriptor(uint32_t FD) const;
   llvm::Expected<std::optional<uint64_t>>
   network(ServiceKind Kind, const ProcessServiceEvent &Event,
           const std::optional<LinuxNetworkOptions> &Network,
@@ -141,12 +141,21 @@ private:
     std::string Name;
     bool RequiresDirectory;
   };
+  // O_PATH retains a name or a regular file's stable identity. It does not
+  // open the corresponding file operations, even for a modeled device.
+  struct OpenPath {
+    PathKind Kind;
+    std::string Path;
+    uint32_t Flags;
+  };
   struct OpenFile {
     llvm::ArrayRef<uint8_t> Bytes;
     const LinuxFileMetadata *Metadata = nullptr;
     uint64_t Offset = 0;
     std::string Path;
     uint32_t Flags = 0;
+    // FMODE_CREATED belongs to this open description, not the inode.
+    bool Created = false;
   };
   struct MutableFile {
     std::vector<uint8_t> Bytes;
@@ -260,7 +269,7 @@ private:
   using Descriptor =
       std::variant<Stream, OpenFile, ProcessDescriptor, OpenDevice,
                    OpenDirectory, OpenProcFile, OpenSocket, OpenEpoll,
-                   EventCounter, TimerCounter, OpenPipe>;
+                   EventCounter, TimerCounter, OpenPipe, OpenPath>;
   uint32_t directFlag() const {
     return CPU.architecture() == GuestArchitecture::X64 ? OpenDirectX64
                                                         : OpenDirectARM64;
@@ -324,6 +333,15 @@ private:
       {0, std::make_shared<Descriptor>(Stream::Input)},
       {1, std::make_shared<Descriptor>(Stream::Output)},
       {2, std::make_shared<Descriptor>(Stream::Error)}};
+  // Like fdget(), exclude FMODE_PATH from data operations. Lookups for
+  // close, dup, stat, dirfd, proc and descriptor flags use the table directly.
+  auto findIO(uint32_t FD) const {
+    auto I = Descriptors.find(FD);
+    return I != Descriptors.end() &&
+                   std::holds_alternative<OpenPath>(*I->second)
+               ? Descriptors.end()
+               : I;
+  }
   std::set<uint32_t> CloseOnExec;
   std::function<std::vector<ProcTask>()> TaskProvider;
   LocalTaskLookup LookupTask;

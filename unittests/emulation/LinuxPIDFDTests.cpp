@@ -667,6 +667,37 @@ TEST_P(LinuxPIDFDProcess, TruncatePreservesCursorsAndDiscardsBytes) {
   }
 }
 
+TEST_P(LinuxPIDFDProcess, CreationQueryTracksWhichOpenCreatedTheFile) {
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  for (const auto &K : Kernels) {
+    SCOPED_TRACE(K.Label);
+    Options.LinuxKernel.emplace().GKI = K.Kernel;
+    const bool Available = K.Kernel == AndroidGKIKernel::Android16_6_12 ||
+                           K.Kernel == AndroidGKIKernel::Android17_6_18;
+    for (const char *Opt : {"O0", "O2"}) {
+      auto R = run('q', Opt, Available, "truncate");
+      ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+      EXPECT_EQ(R.ExitStatus, 0u) << Opt;
+    }
+  }
+  Options.LinuxKernel.reset();
+  auto Unknown = run('q', "O2", 0, "truncate");
+  EXPECT_EQ(Unknown.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_NE(Unknown.Diagnostic.find("F_CREATED_QUERY"), std::string::npos);
+}
+
+TEST_P(LinuxPIDFDProcess, PathDescriptorsRetainNamesAndSkipDataOperations) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('p', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, FallocateTracksReservationsAndHolePunches) {
   Options.LinuxFiles = fileWriteTestInput();
   Options.LinuxFiles->WriteLimits["/fixture/data"] = 16384;

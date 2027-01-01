@@ -263,7 +263,7 @@ int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
 #endif
   }
 
-  if (update::installModeIsPortable(Mode)) {
+  if (update::installModeUsesUpdateHelper(Mode)) {
     update::PortableApplyRequest Request;
     Request.Mode = Mode;
     Request.ArchivePath = PackagePath;
@@ -300,8 +300,12 @@ int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
       llvm::WithColor::error() << Error << "\n";
       return 1;
     }
-    llvm::outs() << "Verified archive: " << PackagePath << "\n"
-                 << "Applying the portable update after this process exits.\n";
+    llvm::outs()
+        << "Verified archive: " << PackagePath << "\n"
+        << (Mode == update::InstallMode::WindowsInstaller
+                ? "Applying the Windows installer update after this process "
+                  "exits.\n"
+                : "Applying the portable update after this process exits.\n");
 #ifdef _WIN32
     // Keep the terminal for an interactive handoff. A new console would
     // disappear with the helper, taking its final diagnostic with it.

@@ -224,6 +224,14 @@ The optional [desktop workbench](docs/gui.md) follows the classic interactive-di
 
 On Linux and Windows, the full desktop packages continue to include the signature database.
 
+**Windows installation.** Choose `<arch>` = `x64` or `arm64` to match your computer. Both desktop packages include the signature database.
+
+- **Installer (recommended):** Run `neverd-<version>-windows-<arch>-setup.exe`. By default, it asks for administrator permission and installs for all users in `%ProgramFiles%\NeverD`. You can instead install only for the current user in `%LOCALAPPDATA%\Programs\NeverD`. It creates Start menu shortcuts for NeverD and NeverD Harness and, by default, desktop shortcuts and a PATH entry for the command-line tools. The built-in updater upgrades installed copies automatically using the newer setup package; running a newer installer also upgrades in place. To uninstall, use Windows Settings → Apps; user data in AppData is preserved.
+- **Portable ZIP:** Extract the entire `neverd-<version>-windows-<arch>.zip` into an empty folder and run `bin\neverd-gui.exe` or `bin\neverd-harness-gui.exe`. The ZIP does not create shortcuts.
+- **PowerShell CLI:** Install only the standalone command-line tools, including the terminal workspace, with `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+The Windows packages are currently unsigned. When you first run an installer downloaded in a browser, Windows SmartScreen may show an unknown-publisher warning. Select **More info → Run anyway** once. The installed applications do not show this warning again. Installing the CLI with the PowerShell command does not trigger SmartScreen.
+
 <!-- i18n-section: cli -->
 
 ## CLI

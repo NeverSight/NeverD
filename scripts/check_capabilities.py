@@ -295,6 +295,39 @@ def _cxx_without_comments(text: str) -> str:
     )
 
 
+def _object_table_options(root: Path, path: Path, code: str) -> str:
+    """Read the objdump switches shared by the CLI and the Linux entry."""
+    if "NEVERD_OBJECT_TABLE" not in code:
+        return ""
+    # A second inclusion builds the output list. Only the cl::opt expansion
+    # declares switches. Keep its actual subcommand for local name resolution.
+    joined = re.sub(r"\\\r?\n", " ", code)
+    masked = CXX_NON_CODE.sub(lambda m: re.sub(r"[^\r\n]", " ", m.group()), joined)
+    macro = re.search(
+        r"(?m)^[ \t]*#\s*define\s+NEVERD_OBJECT_TABLE\(\s*Option\s*,\s*ID\s*,\s*Help\s*\)"
+        r"[ \t]+(?:llvm::)?cl::opt\s*<\s*bool\s*>\s+Option\(\s*ID\s*,"
+        r"[^;\n]*?\bcl::sub\(\s*(\w+)\s*\)\s*\)\s*;\s*#\s*include\b",
+        masked,
+    )
+    if not macro:
+        return ""
+    include = re.match(r'[ \t]+"([^"\n]+)"', joined[macro.end():])
+    tool = (root / "tools" / "neverd").resolve()
+    table = tool / "NeverDObjectTables.def"
+    if not include or (path.parent / include.group(1)).resolve() != table:
+        return ""
+    data = _cxx_without_comments(_read_text(table) or "")
+    switches = re.findall(
+        r'(?m)^[ \t]*NEVERD_OBJECT_TABLE\(\s*(\w+)\s*,\s*"([a-zA-Z0-9_-]+)"\s*,'
+        r'\s*"(?:[^"\\]|\\.)*"\s*\)',
+        data,
+    )
+    return "\n".join(
+        f'cl::opt<bool> {variable}("{option}", cl::sub({macro[1]}));'
+        for variable, option in switches
+    )
+
+
 def _top_level_boolean_parts(
     expression: str, *, word: str | None = None, symbol: str | None = None
 ) -> tuple[str, ...] | None:
@@ -1288,6 +1321,7 @@ def collect_public_surfaces(root: Path) -> dict[str, frozenset[str]]:
                 global_commands.setdefault(variable, set()).add(command)
 
         for path, code in cli_units:
+            code += "\n" + _object_table_options(root, path, code)
             local_aliases = aliases_by_path[path]
             inherited_aliases = global_option_aliases - set(local_aliases)
             option_aliases = resolve_option_aliases(local_aliases, inherited_aliases)

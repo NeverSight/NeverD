@@ -1656,9 +1656,12 @@ R0 to a literal and calls, check whether the callee reads only R0. The
 explicit setup is a lower bound for this query, including when different
 join sites call the same entry. A missing callee input cannot erase it.
 If a join takes R1 from an actual call clobber on one incoming edge,
-the same R0 setup may follow a loop test. Follow the R1 path only to
-its first write or call. The clobber selects the query; only the
-verified callee can remove the apparent arguments.
+the R0 setup may follow a loop test. In that case the first instruction
+before the call may instead copy a register to R0 or load a full word
+from the literal pool. The load and its copy must be part of the same
+instruction. Follow the R1 path only to its first write or call. The
+clobber selects the query; only the verified callee can remove the
+apparent arguments.
 
 HighIR consumes a direct call's recovered argument list as a whole, including
 empty lists and unavailable interior slots. Its local setup scan cannot append
@@ -27064,6 +27067,17 @@ assignments, types, call sites, phi copies and return, without renaming
 registers. Retain the original instruction locations on the surviving
 copy. Separate entries, differing sites and exception flow prevent the
 fold.
+
+An unlocated return can already contain the literal that the other
+edge copies to the return register. Keep the located exit when the
+copy and its zero extension prove exactly that result. Guard only the
+optional action: neither unrelated nesting nor a new region plan should
+split that exit again. Conversely a short failure path can keep its
+own cleanup when success starts with the same release and two phi
+copies carry the object and status to the final release and return.
+Retain both copies on the failure path, duplicate only a repeatable
+call on mutually exclusive edges, and leave the sole native entry
+at the original cleanup.
 
 The planner contracts single-entry regions without copying effects. Retry
 transfers stay on their backedges. A leading exit without transfers

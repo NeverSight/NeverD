@@ -1495,6 +1495,26 @@ callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
            B.Ops[0].Output.RegOff == ResultReg &&
            B.Ops[0].Inputs[0].isConst() && B.Ops[1].Opcode == NdOp::CALL;
   };
+  // With a proved r1 clobber, also recognize a single register
+  // transfer or literal-pool load into r0. The latter lifts to a
+  // load and a copy at the same instruction. Do not skip other work.
+  auto PreparesFirst = [&](const MedBlock &B, const MedOp &Call) {
+    const size_t I = &Call - B.Ops.data();
+    if (I != 1 && I != 2)
+      return false;
+    const auto &Set = B.Ops[I - 1];
+    if (Set.Opcode != NdOp::COPY || Set.Output.Kind != MedVar::Reg ||
+        Set.Output.RegOff != ResultReg || Set.Output.Size != Layout.SlotBytes)
+      return false;
+    const auto &Word = Set.Inputs[0];
+    if (I == 1)
+      return Word.isConst() ||
+             (Word.Kind == MedVar::Reg && Word.RegOff != ResultReg);
+    const auto &Load = B.Ops.front();
+    return Load.Opcode == NdOp::LOAD && Load.Addr == Set.Addr &&
+           Load.Inputs[0].isConst() && Load.Output == Word &&
+           Load.Output.Size == Layout.SlotBytes;
+  };
   llvm::SmallVector<int, 8> Pending, Clobbered;
   for (const auto &B : F.Blocks) {
     if (B.Phis.empty())
@@ -1537,7 +1557,8 @@ callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
       });
       if (First == B.Ops.end())
         llvm::append_range(Work, B.Succs);
-      else if (First->Opcode == NdOp::CALL && (!Slot || SetsFirst(B)))
+      else if (First->Opcode == NdOp::CALL &&
+               (!Slot || PreparesFirst(B, *First)))
         Calls.try_emplace(&*First, Slot);
     }
   };

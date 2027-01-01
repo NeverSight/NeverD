@@ -683,6 +683,38 @@ class CapabilitySchemaTests(unittest.TestCase):
             self.assertIn("neverd patch --sanitize=strict", surfaces["cli"])
             self.assertNotIn("neverd patch --sanitize=unsafe", surfaces["cli"])
 
+    def test_object_table_switches_require_the_option_expansion(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tool = root / "tools" / "neverd"
+            (tool / "cmd").mkdir(parents=True)
+            (tool / "NeverDObjectTables.def").write_text(
+                'NEVERD_OBJECT_TABLE(H, "headers", "File headers")\n'
+                '// NEVERD_OBJECT_TABLE(Bad, "hidden", "Ignored")\n'
+                'NEVERD_OBJECT_TABLE(R, "relocations", "Show records")\n'
+                '#undef NEVERD_OBJECT_TABLE\n',
+                encoding="utf-8",
+            )
+            include = '#include "../NeverDObjectTables.def"\n'
+            (tool / "cmd" / "Inspector.cpp").write_text(
+                'cl::SubCommand View("objdump", "Inspect a file");\n'
+                '#define NEVERD_OBJECT_TABLE(Option, ID, Help) \\\n'
+                '  cl::opt<bool> Option(ID, cl::desc(Help), cl::sub(View));\n'
+                + include,
+                encoding="utf-8",
+            )
+            (tool / "cmd" / "Output.cpp").write_text(
+                'cl::SubCommand View("other", "Collect names");\n'
+                '#define NEVERD_OBJECT_TABLE(Option, ID, Help) names.push_back(ID);\n'
+                + include,
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                capabilities.collect_public_surfaces(root)["cli"],
+                {"neverd objdump", "neverd objdump --headers",
+                 "neverd objdump --relocations", "neverd other"},
+            )
+
     def test_cli_inventory_resolves_option_names_from_def_tables(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
