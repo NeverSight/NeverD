@@ -1120,6 +1120,7 @@ inline constexpr int kMedTypePassViewRootDLimit = 16;
 
 // lib/ir/high/pass/HighDCE.cpp
 inline constexpr int kMaxHighDCEReadDepth = 64;
+inline constexpr size_t kHighDCEStoreBackAddressVisits = 4096;
 
 // lib/ir/high/HighSourceFlow.cpp
 inline constexpr int kMaxSourceFlowIntegerViewDepth = 16;

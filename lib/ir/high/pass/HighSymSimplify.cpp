@@ -31,13 +31,16 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/solver/SymSynthVerifier.h"
 #include "neverd/support/Parallel.h"
+#include "neverd/symbolic/SymBitwise.h"
 #include "neverd/symbolic/SymIntegerIntrinsics.h"
 #include "neverd/symbolic/SymMBA.h"
 #include "neverd/symbolic/SymWideArithmetic.h"
 #include "neverd/symbolic/SymWordProof.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -538,6 +541,8 @@ public:
       : Ctx(Ctx), Definitions(Definitions) {}
 
   sym::SymRef in(const ExprPtr &E);
+  void reuseProductViews(sym::SymRef Root);
+
   /// Rebuild a HighIR expression, or nothing when the result holds an operator
   /// with no HighIR spelling.  Unreachable as things stand — every candidate
   /// the solver builds is made of operators that came from here — but the
@@ -1292,6 +1297,105 @@ ExprPtr packedExtractWord(sym::SymContext &Ctx, sym::SymRef Root,
   return Words.lookup(Root.index());
 }
 
+// A reduced power can still print larger if each occurrence of its base
+// expands a new Boolean spelling of a live word. Restore exact local views
+// before pricing the result, never by discounting repeated DAG edges.
+void Translator::reuseProductViews(sym::SymRef Root) {
+  using sym::SymOp;
+  auto Arithmetic = [&](auto V) {
+    return Ctx.op(V) == SymOp::Add || Ctx.op(V) == SymOp::Mul;
+  };
+  if (DefinitionViews.empty() || !Arithmetic(Root))
+    return;
+
+  llvm::SmallVector<sym::SymRef> Pending{Root}, Factors;
+  llvm::SmallDenseSet<uint32_t> Seen;
+  size_t Left = limits::ir::kHighSymSimplifyDefinitionInputsCostLimit;
+  bool Repeated = false;
+  while (!Pending.empty()) {
+    const auto V = Pending.pop_back_val();
+    if (!Seen.insert(V.index()).second)
+      continue;
+    const auto Args = Ctx.operands(V);
+    if (Args.size() >= Left)
+      return;
+    Left -= 1 + Args.size();
+    for (auto Arg : Args) {
+      if (Arithmetic(Arg))
+        Pending.push_back(Arg);
+      else if (Ctx.op(V) == SymOp::Mul && sym::isBitwise(Ctx.op(Arg)) &&
+               !DefinitionViews.contains(Arg.index())) {
+        if (Seen.insert(Arg.index()).second)
+          Factors.push_back(Arg);
+        else
+          Repeated = true;
+      }
+    }
+  }
+  if (!Repeated || DefinitionViews.size() >= Left)
+    return;
+
+  // These are the exact views recorded by in(), including the low part of
+  // an extension. Do not search outside the already-checked live definitions.
+  Left -= DefinitionViews.size();
+  for (const auto &[Index, View] : DefinitionViews) {
+    const sym::SymRef V(Index);
+    if (Ctx.width(V) == Ctx.width(Root) && sym::isBitwise(Ctx.op(V)))
+      Pending.push_back(V);
+  }
+  if (Pending.empty())
+    return;
+
+  // SymRef indices put operands before users. Only order these words and
+  // their gates, not the context's discarded synthesis candidates.
+  Pending.append(Factors.begin(), Factors.end());
+  std::map<uint32_t, uint64_t> Columns;
+  while (!Pending.empty()) {
+    const auto V = Pending.pop_back_val();
+    if (!Columns.try_emplace(V.index()).second)
+      continue;
+    const auto Args = sym::isBitwise(Ctx.op(V)) ? Ctx.operands(V)
+                                                : llvm::ArrayRef<sym::SymRef>{};
+    if (Args.size() >= Left / 2)
+      return;
+    Left -= 2 * (1 + Args.size()); // Discovery and evaluation.
+    for (auto Arg : Args)
+      Pending.push_back(Arg);
+  }
+  // Each column covers every assignment at each bit position. Casts,
+  // shifts and other non-Boolean words are independent inputs.
+  const unsigned Axes = llvm::Log2_32(std::numeric_limits<uint64_t>::digits);
+  unsigned Inputs = 0;
+  std::unordered_map<uint64_t, uint32_t> Names;
+  for (auto &[Index, Bits] : Columns) {
+    const sym::SymRef V(Index);
+    const auto Op = Ctx.op(V);
+    if (!sym::isBitwise(Op)) {
+      if (Inputs == Axes)
+        return;
+      Bits = sym::atomTruthTable(Inputs++, Axes).packed();
+      continue;
+    }
+    Bits = Op == SymOp::And ? ~uint64_t(0) : 0;
+    for (auto Arg : Ctx.operands(V)) {
+      const auto Child = Columns.at(Arg.index());
+      if (Op == SymOp::And)
+        Bits &= Child;
+      else if (Op == SymOp::Or)
+        Bits |= Child;
+      else if (Op == SymOp::Xor)
+        Bits ^= Child;
+      else
+        Bits = ~Child;
+    }
+    if (DefinitionViews.contains(Index))
+      Names.try_emplace(Bits, Index);
+  }
+  for (auto V : Factors)
+    if (auto It = Names.find(Columns.at(V.index())); It != Names.end())
+      DefinitionViews.emplace(V.index(), DefinitionViews.at(It->second));
+}
+
 ExprPtr Translator::out(sym::SymRef R, uint32_t /*Width*/,
                         bool ScalarLiterals) {
   struct WorkItem {
@@ -1969,6 +2073,8 @@ void simplifyOne(ExprPtr &E, const AvailableDefinitions &Definitions,
     if (Key && !Synth.Changed)
       Attempts.remember(std::move(*Key));
   }
+  if (Result.Changed)
+    Xlat.reuseProductViews(Result.Expr);
   // A deeper sub-byte form may have no source spelling. Builder
   // normalization remains an independent exact candidate.
   if (Publish(Result.Expr))

@@ -1664,12 +1664,11 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       if (Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (auto VA = constAddress(*Stmt.Dst->Operands[0]))
           ExactImageBytes = imageBackingAddress(*VA).has_value();
-      writeMemoryStore(Stmt.Dst->Type,
-                       addrStr(*Stmt.Dst->Operands[0], 0,
-                               Stmt.Dst->MemoryAddressSpace ==
-                                   NdMemoryAddressSpace::Default),
-                       Value, Stmt.Dst->MemoryOrdering,
-                       Stmt.Dst->MemoryAddressSpace, ExactImageBytes, Indent);
+      writeMemoryStore(
+          Stmt.Dst->Type,
+          memoryAddress(*Stmt.Dst->Operands[0], Stmt.Dst->MemoryAddressSpace),
+          Value, Stmt.Dst->MemoryOrdering, Stmt.Dst->MemoryAddressSpace,
+          ExactImageBytes, Indent);
       break;
     }
     if (Stmt.Dst->Kind == ExprKind::Var &&
@@ -2256,13 +2255,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     if (Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
       if (auto VA = constAddress(*Stmt.StoreAddr))
         ExactImageBytes = imageBackingAddress(*VA).has_value();
-    writeMemoryStore(
-        Stmt.StoreVal->Type,
-        addrStr(*Stmt.StoreAddr, 0,
-                Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default),
-        storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
-                        Stmt.MemoryOrdering),
-        Stmt.MemoryOrdering, Stmt.MemoryAddressSpace, ExactImageBytes, Indent);
+    writeMemoryStore(Stmt.StoreVal->Type,
+                     memoryAddress(*Stmt.StoreAddr, Stmt.MemoryAddressSpace),
+                     storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
+                                     Stmt.MemoryOrdering),
+                     Stmt.MemoryOrdering, Stmt.MemoryAddressSpace,
+                     ExactImageBytes, Indent);
     break;
   }
 
@@ -4885,7 +4883,8 @@ std::string HighCWriter::formatInplaceAdd(const TypeRef &Ty,
     return *Member + Op + Imm;
   if (!Ty)
     return {};
-  return "*(" + accessTypeName(Ty) + " *)(" + addrStr(Addr) + ")" + Op + Imm;
+  return "*(" + accessTypeName(Ty) + " *)(" + memoryAddress(Addr) + ")" + Op +
+         Imm;
 }
 
 void HighCWriter::hideIncrementOnlyLoads(const HighFunc &Func) {

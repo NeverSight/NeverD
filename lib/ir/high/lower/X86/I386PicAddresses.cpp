@@ -97,6 +97,13 @@ void MedToHighConverter::collectI386PcRootedValues(const MedFunc &Med) {
   // the bound value as that PC leaves the call's pushed slot without a
   // reader, so the slot does not survive as a local.
   I386PcRootedValues.clear();
+  I386PcRootedStores.clear();
+  // Only i386 can retain a call-next push after its pop has disappeared.
+  // Otherwise every spill proof starts from a bound PC, so an empty model
+  // needs no PHI index or stack coordinates.
+  if (TargetArch != Arch::X86 && Med.I386GetPcModels.empty())
+    return;
+
   std::set<VarKey> Conflicting;
   for (const MedI386GetPcModel &Model : Med.I386GetPcModels)
     for (const MedVar *Value : {&Model.Output, &Model.Value}) {
@@ -299,7 +306,6 @@ void MedToHighConverter::collectI386PcRootedValues(const MedFunc &Med) {
   // A proven spill whose every load is a reload of the value is observed
   // only through that value, which each reload reads instead.  A load the
   // coordinates do not place may read the slot, so it keeps the spill.
-  I386PcRootedStores.clear();
   std::vector<MedVar> ProvenSlots;
   bool UnplacedFrameLoad = false;
   for (const MedBlock &Block : Med.Blocks)

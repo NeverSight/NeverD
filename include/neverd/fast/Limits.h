@@ -54,6 +54,8 @@ inline constexpr size_t kRetainedWalkChunks = 1;
 inline constexpr unsigned kX86TemplateIndexBits = 9;
 inline constexpr unsigned kMinX64TemplateIndexBits = 6;
 inline constexpr unsigned kX64TemplateIndexBits = 13;
+/// A viewer may keep one small x64 table until its inventory is released.
+inline constexpr unsigned kX64ViewTemplateIndexBits = 11;
 inline constexpr size_t kX64TemplateWays = 4;
 
 /// Bytes of an image's code for each slot of its table of 64-bit lifts,

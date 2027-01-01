@@ -51,4 +51,6 @@ NEVERD_SPU_EFFECT(SPUStackPointer, 18201, "neverd_spu_sp", 4, false, 0)
 NEVERD_SPU_EFFECT(SPUEntryRegister, 18202, "neverd_spu_entry_register", 16, true, 0)
 NEVERD_SPU_EFFECT(SPUEnterFrame, 18203, "neverd_spu_enter_frame", 0, true, 1)
 NEVERD_SPU_EFFECT(SPULeaveFrame, 18204, "neverd_spu_leave_frame", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUCallWord, 18205, "neverd_spu_call_word", 0, true, 0)
+NEVERD_SPU_EFFECT(SPUCallIndirect, 18206, "neverd_spu_call_indirect", 4, false, 0)
 #undef NEVERD_SPU_EFFECT

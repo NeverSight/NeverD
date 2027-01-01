@@ -1,6 +1,6 @@
 **Sprachen**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← Dokumentationsindex](README.md)
 
@@ -216,6 +216,21 @@ SBF-Fälle, die das offizielle Orakel oder den Korpus benötigen, überspringen 
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## Fokussierte Suiten
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### Ungewöhnliche ELF-Eingaben
+
+Die Tests im Speicher kombinieren 50.000 direkte Sprünge, eine beschädigte Abschnittskopftabelle und ein dünn belegtes Segment von 4 GiB. Sie prüfen neben dem Abschluss der Analyse auch die Befehlsabdeckung und den Rückgabewert.
+
+Bei `ET_EXEC` und `ET_DYN` kann die Analyse auf unabhängig geprüfte `PT_LOAD`-Abbildungen zurückgreifen. Sie meldet `elf.section_table_invalid`, ohne die Eingabe zu verändern. Eine fehlende Tabelle ist für sich genommen kein Fehler. `ELFLoader::validateBuffer` lehnt eine beschädigte Tabelle weiterhin ab. Der Loader prüft weiterhin den Befehlssatz und die ABI des Ziels.
+
+Zur Wiederherstellung muss mindestens ein `PT_LOAD`-Segment Dateidaten enthalten. Sie ersetzt weder die Sektionstabelle eines `ET_REL`-Objekts noch die in Sektionskopf null gespeicherte Anzahl der Programmheader (`PN_XNUM`). Im 4-GiB-Test bleibt der virtuelle Adressbereich erhalten, aber nur der in der Datei vorhandene Anfang ist lesbar.
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->

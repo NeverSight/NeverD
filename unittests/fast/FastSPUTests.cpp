@@ -739,6 +739,110 @@ TEST(FastSPU, DeviceOffsetsStayNumericWhenTheirValuesNameImageObjects) {
       << Out;
 }
 
+TEST(FastSPU, IndirectCallbacksUseADevicePCAndPreparedArgumentWords) {
+  // il $3,59; bisl $0,$4. All four words of r3 are written.
+  const auto Image =
+      spuWords({0x24004080, 0x24ff8081, 0x1cf80081, 0x40801d83, 0x35200200,
+                0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "apply_const"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Enter = Out.find("__neverd_spu_enter_frame(0x14,");
+  const auto Dispatch = Out.find("__neverd_spu_call_indirect(r4 & 0x3fffc)");
+  ASSERT_NE(Dispatch, std::string::npos) << Out;
+  for (const auto *Word : {"(0xc, 0x3b)", "(0xd, 0x3b)", "(0xe, 0x3b)",
+                           "(0xf, 0x3b)", "(0x10, r4)"}) {
+    const auto At = Out.find(std::string("__neverd_spu_call_word") + Word);
+    EXPECT_LT(Enter, At) << Out;
+    EXPECT_LT(At, Dispatch) << Out;
+  }
+  EXPECT_LT(Dispatch, Out.find("__neverd_spu_leave_frame()")) << Out;
+  EXPECT_EQ(Out.find("(*("), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("argument count unknown"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, EventCallbacksForwardTheUnchangedPreferredInput) {
+  // bisled $0,$4 forwards r3 unchanged when the event is pending.
+  const auto Image = spuWords({0x24004080, 0x24ff8081, 0x1cf80081, 0x35600200,
+                               0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "apply_event"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Event = Out.find("__neverd_spu_external_event()");
+  const auto Enter = Out.find("__neverd_spu_enter_frame(0x10,");
+  const auto Dispatch = Out.find("__neverd_spu_call_indirect(r4 & 0x3fffc)");
+  ASSERT_NE(Dispatch, std::string::npos) << Out;
+  EXPECT_LT(Event, Enter) << Out;
+  const auto Input = Out.find("__neverd_spu_call_word(0xc, r3)");
+  EXPECT_LT(Enter, Input) << Out;
+  EXPECT_LT(Input, Dispatch) << Out;
+  EXPECT_EQ(Out.find("__neverd_spu_call_word(0xd,"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, LoopCallbackReadsItsFirstArgumentFromTheEntryFileOnce) {
+  // The back edge writes all four words of r3 only after the first call.
+  const auto Image =
+      spuWords({0x24004080, 0x24ffc0d0, 0x24ff4081, 0x1cf40081, 0x40800150,
+                0x30805005, 0x35200280, 0x40801283, 0x1cffe850, 0x217ffe50,
+                0x40800003, 0x34010080, 0x340080d0, 0x1c0c0081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "loop_device"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("loop_device()"), std::string::npos) << Out;
+  const auto Input = Out.find("__neverd_spu_entry_register(3)");
+  const auto Slot = Out.find("__neverd_spu_call_word(0xc, r3)");
+  EXPECT_LT(Input, Slot) << Out;
+  EXPECT_EQ(Input, Out.rfind("__neverd_spu_entry_register(3)")) << Out;
+  const auto Dispatch = Out.find("__neverd_spu_call_indirect(");
+  ASSERT_NE(Dispatch, std::string::npos) << Out;
+  EXPECT_LT(Slot, Dispatch) << Out;
+  EXPECT_LT(Dispatch, Out.find("r3 = 0x25;")) << Out;
+}
+
+TEST(FastSPU, ConsecutiveCallbacksForwardOnlyTheScalarReturn) {
+  // Two loaded targets. No instruction writes r3 between the calls.
+  const auto Image = spuWords({0x24004080, 0x24ff8081, 0x1cf80081, 0x30805005,
+                               0x35200280, 0x30805205, 0x35200280, 0x1c01c183,
+                               0x3400c080, 0x1c080081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "chain"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto First = Out.find("__neverd_spu_call_indirect(");
+  const auto Second = Out.rfind("__neverd_spu_call_indirect(");
+  const auto Result = Out.find("__neverd_spu_call_word(0xc, ");
+  EXPECT_LT(First, Result) << Out;
+  EXPECT_LT(Result, Second) << Out;
+  EXPECT_EQ(Out.find("__neverd_spu_call_word(0xd, "), std::string::npos) << Out;
+}
+
+TEST(FastSPU, CallbackCopyReadsOnlyObservableEntryLanes) {
+  // or $0,$4,$4; bisl $0,$0 consumes just the preferred input.
+  const auto Target =
+      spuWords({0x24004080, 0x24ff8081, 0x1cf80081, 0x08210200, 0x35200000,
+                0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Link = fasttest::decompile(Target, {{0, "apply_link"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Link;
+  EXPECT_NE(Link.find("__neverd_spu_call_indirect(r4 & 0x3fffc)"),
+            std::string::npos)
+      << Link;
+  EXPECT_EQ(Link.find("__neverd_spu_entry_register(4)"), std::string::npos)
+      << Link;
+
+  // ori $3,$4,0; lqa $5,0x380; bisl $0,$5 forwards the other lanes too.
+  const auto Copy =
+      spuWords({0x24004080, 0x24ff8081, 0x1cf80081, 0x04000203, 0x30807005,
+                0x35200280, 0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000});
+  const auto Args = fasttest::decompile(Copy, {{0, "apply_copy"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Args;
+  const auto Input = Args.find("__neverd_spu_entry_register(4)");
+  const auto Slot = Args.find("__neverd_spu_call_word(0xc, r4)");
+  EXPECT_LT(Input, Slot) << Args;
+  EXPECT_LT(Slot, Args.find("__neverd_spu_call_indirect(")) << Args;
+  EXPECT_NE(Args.find("__neverd_spu_call_word(0xf, "), std::string::npos)
+      << Args;
+}
+
 TEST(FastSPU, AGuardedCallUsesTheLinkOfTheWholeInstruction) {
   // Save link and stack, adjust all four words, then bisled $0,$4
   // or bisled $0,$0. The event check and the call share one PC.

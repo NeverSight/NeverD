@@ -20,6 +20,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -106,6 +107,21 @@ struct Observation {
     return Exec.step(Op) != StepResult::Unmodelled;
   }
 
+  // Only a complete, admitted constant branch can change the next address
+  // without changing the register or memory state used by this observer.
+  static bool isJumpOnly(const LowBlock &Block) {
+    if (Block.InstructionBoundaries.size() != 1 || Block.Ops.size() != 1)
+      return false;
+    const auto &Edge = Block.InstructionBoundaries.front();
+    const auto &Op = Block.Ops.front();
+    return Edge.Control == LowInstructionControl::Branch && !Edge.DelaySlot &&
+           Edge.OpCount == 1 && Edge.Address == Block.StartAddr &&
+           Op.Addr == Edge.Address && Op.Opcode == NdOp::BRANCH &&
+           admitted(Op) && !Op.Output.Size && Op.NumInputs == 1 &&
+           Op.Inputs[0].isConst() && Op.Inputs[0].Size == 8 &&
+           Edge.Immediate == Op.Inputs[0].Offset;
+  }
+
   void indexContinuations(const LowFunc &Function) {
     llvm::DenseMap<int, const LowBlock *> Blocks;
     Blocks.reserve(Function.Blocks.size());
@@ -137,6 +153,26 @@ struct Observation {
                                Block.EndAddr == Target;
       if (Direct || Fallthrough)
         Continuations[Block.Id] = Found->second;
+    }
+
+    // Compress the observer's links, not the CFG. Every origin still gets
+    // its own state, but does not replay the same chain before a store.
+    // Only follow edges admitted above. A null link on the current path
+    // ends an all-jump cycle; a cycle with effects still visits those blocks.
+    llvm::SmallVector<int, 16> Path;
+    for (auto &Link : Continuations) {
+      const auto *Next = Link.second;
+      while (Next && isJumpOnly(*Next)) {
+        auto Hop = Continuations.find(Next->Id);
+        if (Hop == Continuations.end())
+          break;
+        Path.push_back(Next->Id);
+        Next = std::exchange(Hop->second, nullptr);
+      }
+      for (int Id : Path)
+        Continuations.find(Id)->second = Next;
+      Link.second = Next;
+      Path.clear();
     }
   }
 
@@ -204,12 +240,15 @@ struct Observation {
   /// initializer, an observation or an entry candidate.
   llvm::DenseSet<int> Stores, StoresAlongContinuations;
 
-  void indexStores(const LowFunc &Function) {
+  bool indexStorePaths(const LowFunc &Function) {
     for (const auto &Block : Function.Blocks)
       if (llvm::any_of(Block.Ops, [](const LowOp &Op) {
             return Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
           }))
         Stores.insert(Block.Id);
+    if (Stores.empty())
+      return false;
+    indexContinuations(Function);
     // Each block is decided once.  A walk stops at a store, at the end of
     // its continuations, at a block already decided, whose answer every
     // block it passed shares, or back at a block it passed, a cycle with no
@@ -242,6 +281,7 @@ struct Observation {
           StoresAlongContinuations.insert(Id);
       }
     }
+    return true;
   }
 
   void indexTemporaries(const LowFunc &Function) {
@@ -565,8 +605,8 @@ observeSourceImageBytes(const LowFunc &Function, const BinaryImage &Image,
   if (Image.Arch != Arch::X64 && Image.Arch != Arch::AArch64)
     return {};
   Observation Analysis{Image};
-  Analysis.indexContinuations(Function);
-  Analysis.indexStores(Function);
+  if (!Analysis.indexStorePaths(Function))
+    return {};
   Analysis.indexTemporaries(Function);
   Analysis.collect(Function, true, false);
   if (!Analysis.Initializers.empty())

@@ -7,6 +7,7 @@
 #include "../../../lib/backend/c/CSourceRecorder.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -25,6 +26,7 @@
 
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 using namespace neverd;
 
@@ -612,6 +614,87 @@ TEST(CSourceDefinitions, LLVMCCombinesNavigationOnlyWithoutLibraryEvidence) {
   CheckNavigation(Combined);
 }
 
+TEST(CSourceDefinitions, LLVMSourceNamesKeepCollidingSymbolsAndSkipHelpers) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i64 @z.next()
+    declare i64 @z_next()
+    declare i64 @llvm.fshl.i64(i64, i64, i64)
+    define i64 @accumulate() {
+      %first = call i64 @z.next()
+      %second = call i64 @z_next()
+      %sum = add i64 %first, %second
+      ret i64 %sum
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("accumulate");
+  rewrite_source::setOriginalVA(*Function, 0x1000);
+  rewrite_source::setOriginalVA(*Module->getFunction("z.next"), 0x2000);
+  rewrite_source::setOriginalVA(*Module->getFunction("z_next"), 0x3000);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  const auto Render = [&] {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+    return Text;
+  };
+  const auto Ordinary = Render();
+  std::vector<CSourceName> Names;
+  Options.SourceNames = &Names;
+  EXPECT_EQ(Render(), Ordinary);
+  const std::vector<CSourceName> Expected = {
+      {CSourceName::Kind::Function, "accumulate", "accumulate", 0x1000},
+      {CSourceName::Kind::Function, "z_next", "z.next", 0x2000},
+      {CSourceName::Kind::Function, "z_next_2", "z_next", 0x3000}};
+  EXPECT_EQ(Names, Expected);
+  CSourceMap Map;
+  Options.SourceNames = nullptr;
+  Options.SourceMap = &Map;
+  EXPECT_EQ(Render(), Ordinary);
+  EXPECT_EQ(Map.Names, Expected);
+  EXPECT_NE(Ordinary.find("z_next_2("), std::string::npos);
+}
+
+TEST(CSourceDefinitions,
+     LLVMCalleeDeclarationsFollowOnlyAddressPreservingUses) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    @read_record = external global i8
+    @active_slot = external global ptr
+    @record_buffer = external global i8
+    declare void @observe(ptr)
+    define i64 @inspect_records() {
+      %forward = getelementptr i8, ptr @read_record, i64 0
+      %direct = call i64 %forward()
+      %through = load ptr, ptr @active_slot
+      %indirect = call i64 %through()
+      call void @observe(ptr @record_buffer)
+      %sum = add i64 %direct, %indirect
+      ret i64 %sum
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  for (auto &Global : Module->globals())
+    data_symbol::mark(Global);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  std::string Text;
+  llvm::raw_string_ostream Stream(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
+  EXPECT_NE(Text.find("extern uint64_t read_record("), std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("neverd_data_read_record"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("neverd_data_active_slot[]"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("observe(neverd_data_record_buffer)"), std::string::npos)
+      << Text;
+}
+
 TEST(CSourceDefinitions, NavigationReusesTheSettledCallStatement) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;
@@ -664,6 +747,108 @@ TEST(CSourceDefinitions, NavigationReusesTheSettledCallStatement) {
   EXPECT_TRUE(llvm::StringRef(Ordinary)
                   .slice(Anchor.Span.Begin, Anchor.Span.End)
                   .contains("read_next("));
+}
+
+TEST(CSourceDefinitions, LongerNamesAreNotDuplicateInlineCalls) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare void @before_read_item()
+    declare i64 @read_item()
+    define i64 @take_item() {
+      call void @before_read_item()
+      %item = call i64 @read_item()
+      ret i64 %item
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("take_item");
+  rewrite_source::setOriginalVA(*Function, 0x4000);
+  LLVMSourceMap Sources;
+  Sources.Functions[0x4000] = Function;
+  Sources.Observations.push_back(
+      {0x4000, {0x4010, 0}, Function->getEntryBlock().getTerminator()});
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.LLVMSources = &Sources;
+  const auto Render = [&](CSourceMap *Map) {
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, nullptr, nullptr, Function));
+    return Text;
+  };
+  const std::string Ordinary = Render(nullptr);
+  CSourceMap Map;
+  EXPECT_EQ(Render(&Map), Ordinary);
+  ASSERT_EQ(Map.Definitions.size(), 1u);
+  const auto Body =
+      llvm::StringRef(Ordinary).drop_front(Map.Definitions.front().Begin);
+  EXPECT_EQ(Body.count("before_read_item("), 1u) << Body.str();
+  EXPECT_EQ(Body.count("read_item("), 2u) << Body.str();
+  EXPECT_TRUE(Body.contains("return read_item(")) << Body.str();
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  EXPECT_EQ(Map.Anchors.front().Function, 0x4000u);
+}
+
+TEST(CSourceDefinitions, ManyCallsKeepDistinctArgumentsAndSingleEvaluation) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  constexpr unsigned Count = 24;
+  std::string IR = R"(
+    declare void @before_read_slot(i64, i64)
+    declare i64 @read_slot(i64, i64)
+    declare void @consume(i64)
+    define void @read_slots() {
+  )";
+  for (unsigned I = 0; I != Count; ++I) {
+    const std::string N = std::to_string(I);
+    const auto Args =
+        "i64 " + std::to_string(I / 8) + ", i64 " + std::to_string(I % 8);
+    IR += "  call void @before_read_slot(" + Args + ")\n";
+    IR += "  %x" + N + " = call i64 @read_slot(" + Args + ")\n";
+    IR += "  %y" + N + " = add i64 %x" + N + ", " + (I % 2 ? "7" : "%x" + N) +
+          "\n";
+    IR += "  call void @consume(i64 %y" + N + ")\n";
+  }
+  IR += "  ret void\n}\n";
+  auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("read_slots");
+  rewrite_source::setOriginalVA(*Function, 0x4000);
+  LLVMSourceMap Sources;
+  Sources.Functions[0x4000] = Function;
+  Sources.Observations.push_back(
+      {0x4000, {0x4010, 0}, &Function->getEntryBlock().front()});
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.LLVMSources = &Sources;
+  const auto Render = [&](CSourceMap *Map) {
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, nullptr, nullptr, Function));
+    return Text;
+  };
+  const auto Text = Render(nullptr);
+  CSourceMap Map;
+  ASSERT_EQ(Render(&Map), Text);
+  ASSERT_EQ(Map.Definitions.size(), 1u);
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto Body =
+      llvm::StringRef(Text).drop_front(Map.Definitions.front().Begin);
+  for (unsigned I = 0; I != Count; ++I) {
+    SCOPED_TRACE(I);
+    const auto Call = "read_slot(" + std::to_string(I / 8) + ", " +
+                      std::to_string(I % 8) + ")";
+    EXPECT_EQ(Body.count(Call), 2u);
+    EXPECT_EQ(Body.count("before_" + Call), 1u);
+    // Only the repeated operand needs a statement and a temporary.
+    EXPECT_EQ(Body.count(" = " + Call + ";"), I % 2 ? 0u : 1u);
+  }
 }
 
 TEST(CSourceDefinitions, LLVMCRecordsDefinitionsWithoutKnownEntries) {

@@ -409,22 +409,28 @@ static void visitExprUses(const ExprPtr &Root, HighExprUseVisits &Visits,
                           CountUse Count) {
   if (!Root)
     return;
-  llvm::SmallVector<const HighExpr *, 8> Work{Root.get()};
+  llvm::SmallVector<const ExprPtr *, 8> Work{&Root};
   while (!Work.empty()) {
-    const HighExpr *Current = Work.pop_back_val();
+    const ExprPtr &Owner = *Work.pop_back_val();
+    const HighExpr *Current = Owner.get();
     if (!Current->Operands.empty() || Current->IndirectTarget) {
-      auto &Seen = Visits[Current];
-      if (Seen == 2)
-        continue;
-      ++Seen;
+      // Callers may submit a root more than once. Below a root, a node
+      // reached through its only owning edge is already bounded by the
+      // parent's two visits. A cycle must pass a shared node or the root.
+      if (&Owner == &Root || Owner.use_count() != 1) {
+        auto &Seen = Visits[Current];
+        if (Seen == 2)
+          continue;
+        ++Seen;
+      }
       Current->forEachChildExpr(
-          [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+          [&](const ExprPtr &Child) { Work.push_back(&Child); });
     }
     Count(*Current);
   }
 }
 
-void countExprVarUsesUpToTwo(const ExprPtr &E, VarKeyMap<int> &Uses,
+void countExprVarUsesUpToTwo(const ExprPtr &E, HighVarCounts &Uses,
                              HighExprUseVisits &Visits) {
   visitExprUses(E, Visits, [&](const HighExpr &Current) {
     if (Current.Kind == ExprKind::Var) {
@@ -502,9 +508,19 @@ void resolveRegAliases(std::vector<HighStmt> &Stmts) {
 // Phase 2: Fold single-def copy chains
 //===----------------------------------------------------------------------===//
 
+static bool isVariableCopy(const HighStmt &S) {
+  return S.Kind == StmtKind::Assign && S.Dst && S.Val &&
+         S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Var &&
+         VK(S.Dst->Var) != VK(S.Val->Var);
+}
+
 void foldCopyChains(HighFunc &Func) {
-  VarKeyMap<int> VarDefCount;
-  VarKeyMap<int> VarUseCount;
+  // This pass only replaces copies in the outer list. A nested copy alone
+  // does not need a whole-function definition and use count.
+  if (std::none_of(Func.Body.begin(), Func.Body.end(), isVariableCopy))
+    return;
+  HighVarCounts VarDefCount;
+  HighVarCounts VarUseCount;
   VarKeyMap<ExprPtr> VarDefValue;
   HighExprUseVisits Visits;
   walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -520,15 +536,11 @@ void foldCopyChains(HighFunc &Func) {
 
   VarKeyMap<ExprPtr> FoldMap;
   for (auto &S : Func.Body) {
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-      continue;
-    if (S.Dst->Kind != ExprKind::Var || S.Val->Kind != ExprKind::Var)
+    if (!isVariableCopy(S))
       continue;
     auto SrcKey = VK(S.Val->Var);
     auto DstKey = VK(S.Dst->Var);
-    if (SrcKey == DstKey)
-      continue;
-    if (VarDefCount[SrcKey] != 1 || VarUseCount[SrcKey] != 1)
+    if (VarDefCount.lookup(SrcKey) != 1 || VarUseCount.lookup(SrcKey) != 1)
       continue;
     auto It = VarDefValue.find(SrcKey);
     if (It == VarDefValue.end() || !It->second)
@@ -560,7 +572,7 @@ void foldCopyChains(HighFunc &Func) {
 //===----------------------------------------------------------------------===//
 
 void propagatePhiCopies(std::vector<HighStmt> &Stmts) {
-  VarKeyMap<int> DefCount;
+  HighVarCounts DefCount;
   VarKeyMap<ExprPtr> CopyMap;
   walkStmts(Stmts, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var) {
@@ -571,7 +583,7 @@ void propagatePhiCopies(std::vector<HighStmt> &Stmts) {
     }
   });
   for (auto It = CopyMap.begin(); It != CopyMap.end();) {
-    if (DefCount[It->first] > 1)
+    if (DefCount.lookup(It->first) > 1)
       It = CopyMap.erase(It);
     else
       ++It;
@@ -588,60 +600,76 @@ void propagatePhiCopies(std::vector<HighStmt> &Stmts) {
 
 void foldMultiUseCopies(std::vector<HighStmt> &Stmts) {
   struct Local {
-    ExprPtr Definition;
-    bool Copied = false;
+    const ExprPtr *Definition = nullptr;
     bool Excluded = false;
   };
-  VarKeyMap<Local> Locals;
+  llvm::SmallDenseMap<DenseVarKey, Local, 8> Sources;
   llvm::SmallVector<ExprPtr *, 16> Copies;
-  HighExprSet Seen;
-  llvm::SmallVector<const HighExpr *, 16> Pending;
-  auto Read = [&](const ExprPtr &E) { Pending.push_back(E.get()); };
+  const auto AssignsLocal = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var;
+  };
+  const auto IsCopy = [&](const HighStmt &S) {
+    return AssignsLocal(S) && S.Val && S.Val->Kind == ExprKind::Var &&
+           S.Val->Operands.empty() && !S.Val->IndirectTarget &&
+           S.Val->IntrinsicOutputs.empty();
+  };
+  // Identify the actual copy slots before walking any expression graph.
+  // Only locals read by such a slot can provide a replacement.
   walkStmts(Stmts, [&](HighStmt &S) {
-    const bool AssignsLocal =
-        S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var;
-    if (AssignsLocal) {
-      auto &Info = Locals[VK(S.Dst->Var)];
-      if (Info.Definition || !S.Val)
-        Info.Excluded = true;
-      else
-        Info.Definition = S.Val;
-    } else if (S.Dst) {
-      if (S.Dst->Kind == ExprKind::Phi)
-        Locals[VK(S.Dst->Var)].Excluded = true;
-      else if (S.Dst->Kind != ExprKind::Var)
-        Read(S.Dst);
-    }
-
-    // A shared variable node can be a copy here and a read elsewhere.
-    // Classify the assignment slot before deduplicating the other reads.
-    forEachRhsExpr(S, [&](ExprPtr &E) {
-      if (AssignsLocal && &E == &S.Val && E->Kind == ExprKind::Var &&
-          E->Operands.empty() && !E->IndirectTarget &&
-          E->IntrinsicOutputs.empty()) {
-        Locals[VK(E->Var)].Copied = true;
-        Copies.push_back(&E);
-      } else
-        Read(E);
-    });
-    while (!Pending.empty()) {
-      const HighExpr *E = Pending.pop_back_val();
-      if (!Seen.insert(E).second)
-        continue;
-      if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi)
-        Locals[VK(E->Var)].Excluded = true;
-      for (const MedVar &Output : E->IntrinsicOutputs)
-        Locals[VK(Output)].Excluded = true;
-      E->forEachChildExpr(Read);
+    if (IsCopy(S)) {
+      Sources.try_emplace(VK(S.Val->Var));
+      Copies.push_back(&S.Val);
     }
   });
   if (Copies.empty())
     return;
+
+  const auto Exclude = [&](const MedVar &V) {
+    if (auto It = Sources.find(VK(V)); It != Sources.end())
+      It->second.Excluded = true;
+  };
+  HighExprSet Seen;
+  llvm::SmallVector<const HighExpr *, 16> Pending;
+  const auto Read = [&](const ExprPtr &E) {
+    if (firstVisitThroughOwner(E, Seen))
+      Pending.push_back(E.get());
+  };
+  walkStmts(Stmts, [&](const HighStmt &S) {
+    if (AssignsLocal(S)) {
+      if (auto It = Sources.find(VK(S.Dst->Var)); It != Sources.end()) {
+        auto &Info = It->second;
+        if (Info.Definition || !S.Val)
+          Info.Excluded = true;
+        else
+          Info.Definition = &S.Val;
+      }
+    } else if (S.Dst) {
+      if (S.Dst->Kind == ExprKind::Phi)
+        Exclude(S.Dst->Var);
+      else if (S.Dst->Kind != ExprKind::Var)
+        Read(S.Dst);
+    }
+
+    // A shared variable can also occur outside the copy. Exempt just the
+    // assignment slot, not all references to that expression.
+    forEachRhsExpr(S, [&](const ExprPtr &E) {
+      if (&E != &S.Val || !IsCopy(S))
+        Read(E);
+    });
+    while (!Pending.empty()) {
+      const HighExpr *E = Pending.pop_back_val();
+      if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi)
+        Exclude(E->Var);
+      for (const MedVar &Output : E->IntrinsicOutputs)
+        Exclude(Output);
+      E->forEachChildExpr(Read);
+    }
+  });
   VarKeyMap<ExprPtr> PropMap;
-  for (const auto &[Key, Info] : Locals)
-    if (Info.Copied && !Info.Excluded && Info.Definition &&
-        !containsNonMovableEffect(Info.Definition))
-      PropMap.emplace(Key, Info.Definition);
+  for (const auto &[Key, Info] : Sources)
+    if (!Info.Excluded && Info.Definition &&
+        !containsNonMovableEffect(*Info.Definition))
+      PropMap.emplace(Key, *Info.Definition);
   filterStableCopyCandidates(Stmts, PropMap);
   // No statement moves during the proof. Rewrite only the slots it checked.
   for (ExprPtr *Copy : Copies)
@@ -655,8 +683,8 @@ void foldMultiUseCopies(std::vector<HighStmt> &Stmts) {
 
 void inlineSingleDefSingleUse(std::vector<HighStmt> &Stmts) {
   VarKeyMap<ExprPtr> SingleUseDefs;
-  VarKeyMap<int> SingleDefCount;
-  VarKeyMap<int> SingleUseCount;
+  HighVarCounts SingleDefCount;
+  HighVarCounts SingleUseCount;
   HighExprUseVisits Visits;
   walkStmts(Stmts, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
@@ -676,7 +704,8 @@ void inlineSingleDefSingleUse(std::vector<HighStmt> &Stmts) {
   for (auto It = SingleUseDefs.begin(); It != SingleUseDefs.end();) {
     // Count first: rejected definitions need no expression-graph proof.
     // The effect predicate includes ordered and segmented memory accesses.
-    if (SingleDefCount[It->first] != 1 || SingleUseCount[It->first] > 1 ||
+    if (SingleDefCount.lookup(It->first) != 1 ||
+        SingleUseCount.lookup(It->first) > 1 ||
         containsNonMovableEffect(It->second))
       It = SingleUseDefs.erase(It);
     else
@@ -1054,15 +1083,21 @@ void scopedCopyPropagation(std::vector<HighStmt> &Stmts) {
     for (auto &S : Body) {
       bool ChildIsLoop =
           (S.Kind == StmtKind::While || S.Kind == StmtKind::DoWhile);
-      ScopeCopyProp(S.Body, ChildIsLoop);
-      ScopeCopyProp(S.ElseBody, false);
+      if (!S.Body.empty())
+        ScopeCopyProp(S.Body, ChildIsLoop);
+      if (!S.ElseBody.empty())
+        ScopeCopyProp(S.ElseBody, false);
       for (auto &C : S.Cases)
         ScopeCopyProp(C.Body, false);
-      ScopeCopyProp(S.DefaultBody, false);
+      if (!S.DefaultBody.empty())
+        ScopeCopyProp(S.DefaultBody, false);
     }
-    if (IsLoopBody)
+    // Child scopes have their own candidates. Only the current list's
+    // copies after the first statement can require the counts below.
+    if (IsLoopBody || Body.size() < 2 ||
+        std::none_of(Body.begin() + 1, Body.end(), isVariableCopy))
       return;
-    VarKeyMap<int> LocalDefs;
+    HighVarCounts LocalDefs;
     walkStmts(Body, [&](const HighStmt &S) {
       if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
         LocalDefs[VK(S.Dst->Var)]++;
@@ -1070,17 +1105,13 @@ void scopedCopyPropagation(std::vector<HighStmt> &Stmts) {
     VarKeyMap<ExprPtr> LocalCopyMap;
     for (size_t I = 1; I < Body.size(); ++I) {
       auto &S = Body[I];
-      if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-        continue;
-      if (S.Dst->Kind != ExprKind::Var || S.Val->Kind != ExprKind::Var)
+      if (!isVariableCopy(S))
         continue;
       auto DstKey = VK(S.Dst->Var);
       auto SrcKey = VK(S.Val->Var);
-      if (DstKey == SrcKey)
+      if (LocalDefs.lookup(DstKey) != 1)
         continue;
-      if (LocalDefs[DstKey] != 1)
-        continue;
-      if (LocalDefs.count(SrcKey) && LocalDefs[SrcKey] > 1)
+      if (LocalDefs.lookup(SrcKey) > 1)
         continue;
       LocalCopyMap[DstKey] = S.Val;
     }
@@ -1117,7 +1148,9 @@ void eliminateRegAliasCopies(HighFunc &Func) {
       return false;
     return false;
   };
-  VarKeyMap<int> AllDefs;
+  if (std::none_of(Func.Body.begin(), Func.Body.end(), IsRegAliasCopy))
+    return;
+  HighVarCounts AllDefs;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
       AllDefs[VK(S.Dst->Var)]++;
@@ -1127,14 +1160,14 @@ void eliminateRegAliasCopies(HighFunc &Func) {
     if (!IsRegAliasCopy(S))
       continue;
     auto DstKey = VK(S.Dst->Var);
-    if (AllDefs[DstKey] > 1)
+    if (AllDefs.lookup(DstKey) > 1)
       continue;
     ExprPtr Src;
     if (S.Val->Kind == ExprKind::Var)
       Src = S.Val;
     else if (S.Val->Kind == ExprKind::UnaryOp && !S.Val->Operands.empty())
       Src = S.Val;
-    if (Src && Src->Kind == ExprKind::Var && AllDefs[VK(Src->Var)] > 1)
+    if (Src && Src->Kind == ExprKind::Var && AllDefs.lookup(VK(Src->Var)) > 1)
       continue;
     if (Src)
       RegAliasMap[DstKey] = Src;

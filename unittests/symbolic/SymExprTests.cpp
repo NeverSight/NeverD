@@ -362,6 +362,46 @@ TEST(SymExpr, SumsCollectLikeTerms) {
   EXPECT_EQ(Ctx.mkAdd(XY, XY), Ctx.mkMul(Ctx.mkConst(W32, 2), XY));
 }
 
+TEST(SymExpr, RemovingAScaleKeepsTheCanonicalProductSuffix) {
+  for (unsigned W : {8u, 65u, 257u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Sum = C.mkAdd(X, Y);
+    llvm::APInt K(W, 5);
+    if (W > 64)
+      K.setBit(64);
+    auto Scale = C.mkConst(K);
+    for (unsigned N : {2u, 3u, 17u}) {
+      llvm::SmallVector<SymRef, 8> Tail(N, X);
+      Tail[0] = Y;
+      // The unscaled suffix does not exist when the add collects it.
+      Tail.push_back(Scale);
+      auto Scaled = C.mkMul(Tail);
+      auto Appended = C.mkAdd(Sum, Scaled);
+      Tail.pop_back();
+      auto Base = C.mkMul(Tail);
+      EXPECT_EQ(C.mkSub(Appended, C.mkMul(C.mkConst(K - 1), Base)),
+                C.mkAdd(Sum, Base));
+      EXPECT_EQ(C.mkAdd(Appended, C.mkNeg(Scaled)), Sum);
+      Sum = Appended;
+    }
+  }
+}
+
+TEST(SymExpr, RecollectingShiftedPairsCountsTheLiteralOnce) {
+  for (unsigned W : {65u, 257u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W);
+    auto S = C.mkLShr(X, C.mkOne(W));
+    auto Mask = C.mkConst(llvm::APInt::getAllOnes(W) - 1);
+    auto K = C.mkConst(llvm::APInt::getOneBitSet(W, 64) + 1);
+    // Two copies of S restore the masked X. Recollecting that
+    // new operand must keep the original wide literal exactly once.
+    EXPECT_EQ(C.mkAdd({K, S, S, C.mkNeg(C.mkAnd(X, Mask))}), K);
+  }
+}
+
 TEST(SymExpr, AppendedProductsAreOrderedByTheirUnscaledBases) {
   for (unsigned W : {8u, 65u, 257u}) {
     SCOPED_TRACE(W);
@@ -534,6 +574,24 @@ TEST(SymExpr, WidenedRotationsProjectInteriorAndWrappingFields) {
         EXPECT_EQ(C.evalU64(CrossExtension, Args), (Extended >> 6) & 31);
       }
     }
+}
+
+TEST(SymExpr, MaskedSliceDropsHighBitsFromTheCrossingLimb) {
+  constexpr unsigned W = 128;
+  SymContext C;
+  const auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  // The five-bit view spans bits 62..66. Neither bit 67 nor the rest
+  // of the second limb belongs in the field's scalar literal.
+  const auto A = llvm::APInt(W, 0x35).shl(62);
+  const auto B = llvm::APInt(W, 0x2b).shl(62);
+  const auto Left = C.mkAnd(X, C.mkConst(A));
+  const auto Right = C.mkAnd(Y, C.mkConst(B));
+  const auto Joined = C.mkExtract(C.mkXor(Left, Right), 62, 5);
+  for (unsigned I = 0; I < 32; ++I)
+    for (unsigned J = 0; J < 32; ++J)
+      EXPECT_EQ(C.eval(Joined,
+                       {llvm::APInt(W, I).shl(62), llvm::APInt(W, J).shl(62)}),
+                llvm::APInt(5, (I & 0x15) ^ (J & 0x0b)));
 }
 
 TEST(SymExpr, MaskedFieldSlicesMatchAllFourBitMasksAndInputs) {
@@ -1224,6 +1282,34 @@ TEST(SymExpr, ReadabilityCostCountsEveryPrintedUse) {
   // The all-ones factor is how the graph spells a sign, so it is not a printed
   // quantity in the cost model.
   EXPECT_EQ(Ctx.readabilityCost(Ctx.mkNeg(Shared)), 4u);
+}
+
+TEST(SymExpr, ReadabilityAndPrintingAgreeAtSignedWordBoundaries) {
+  for (unsigned W : {1u, 2u, 63u, 64u, 65u, 127u, 128u, 129u, 257u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Check = [&](const llvm::APInt &K) {
+      auto Term = C.mkMul(C.mkConst(K), Y);
+      auto Sum = C.mkAdd(C.mkNeg(X), Term);
+      const bool Negative = K.isNegative() && !K.isMinSignedValue();
+      EXPECT_EQ(C.toString(Term).starts_with("-"), Negative);
+      // The most negative coefficient stays unsigned and can lead
+      // the sum, absorbing the unary minus on x into a subtraction.
+      EXPECT_EQ(C.toString(Sum).starts_with("-x "), Negative);
+      EXPECT_EQ(C.readabilityCost(Sum),
+                C.readabilityCost(Term) + 2 + (Negative && !K.isAllOnes()));
+    };
+    const auto Min = llvm::APInt::getSignMask(W);
+    Check(Min);
+    Check(llvm::APInt::getAllOnes(W));
+    if (W > 1) {
+      Check(Min - 1);
+      Check(Min + 1);
+    }
+    if (W > 65)
+      Check(Min | llvm::APInt::getOneBitSet(W, 64));
+  }
 }
 
 TEST(SymExpr, CollectVarsReportsEveryReachableVariableOnce) {
@@ -2107,6 +2193,152 @@ TEST(SymExpr, ReusedWidePlansOverwriteShiftedAndWrappedLimbs) {
           EXPECT_EQ(Dynamic.eval({V, Count}), Expected);
         }
       }
+    }
+  }
+}
+
+TEST(SymExpr, InlineExtractPlansKeepOffsetCarriesPaddingAndSharedHighBits) {
+  constexpr unsigned Low = 13;
+  for (unsigned W : {128u, 193u}) {
+    SymContext C;
+    const auto X = C.mkVar("x", W), N = C.mkVar("count", W);
+    const auto Sum = C.mkAdd(X, C.mkOne(W));
+    // End the selected range just before, on and after the inline boundary.
+    for (unsigned Bits : {50u, 51u, 52u}) {
+      auto Fields = [&](SymRef Count) {
+        return C.mkConcat({C.mkExtract(Sum, Low, Bits),
+                           C.mkExtract(C.mkAShr(X, Count), Low, Bits),
+                           C.mkExtract(C.mkLShr(X, Count), Low, Bits)});
+      };
+      SymEvalPlan Dynamic(C, Fields(N));
+      for (unsigned Shift : {W - 65, W - 64, W - 63}) {
+        SCOPED_TRACE(::testing::Message() << W << '/' << Bits << '/' << Shift);
+        const llvm::APInt Count(W, Shift);
+        const auto Literal = C.mkConst(Count);
+        const auto Part = Fields(Literal);
+        // Force the very same sum and shift to retain their high bits.
+        const auto Full = C.mkConcat({Part, Sum, C.mkAShr(X, Literal)});
+        SymEvalPlan Fixed(C, Part), Shared(C, Full);
+        auto Read = [&](const llvm::APInt &V) {
+          return V.extractBits(Bits, Low);
+        };
+        for (const auto &V : {llvm::APInt::getAllOnes(W), llvm::APInt(W, 0),
+                              llvm::APInt::getLowBitsSet(W, Low),
+                              llvm::APInt::getLowBitsSet(W, 63),
+                              llvm::APInt::getLowBitsSet(W, 64),
+                              llvm::APInt::getSignMask(W) | 7}) {
+          const auto A = V + 1, S = V.ashr(Shift);
+          const auto Expected =
+              Read(A).concat(Read(S)).concat(Read(V.lshr(Shift)));
+          EXPECT_EQ(Fixed.eval({V}), Expected);
+          EXPECT_EQ(Dynamic.eval({V, Count}), Expected);
+          EXPECT_EQ(Shared.eval({V}), Expected.concat(A).concat(S));
+        }
+      }
+    }
+  }
+}
+
+TEST(SymExpr, MixedMotionKeepsSignCopiesAndTheFullCount) {
+  constexpr unsigned W = 193, CW = 257;
+  SymContext C;
+  const auto X = C.mkVar("x", W), N = C.mkVar("count", CW);
+  const auto F = C.mkExtract(X, 35, 17);
+  for (unsigned Bits : {50u, 51u, 52u}) {
+    auto Combine = [&](SymRef Count, bool Shared) {
+      auto A = C.mkAdd(C.mkSExt(F, W), C.mkRor(X, Count));
+      auto B = C.mkAdd(C.mkZExt(F, W), C.mkAShr(X, Count));
+      auto Range = C.mkExtract(C.mkXor(A, B), 13, Bits);
+      return Shared ? C.mkConcat({Range, A, B}) : Range;
+    };
+    SymEvalPlan Dynamic(C, Combine(N, false)), Both(C, Combine(N, true));
+    for (unsigned R : {128u, 129u, 130u}) {
+      // The count is greater than W, but reduces to R for rotation.
+      const auto Count = llvm::APInt(CW, W).shl(202) - (W - R);
+      auto K = C.mkConst(Count);
+      SymEvalPlan Fixed(C, Combine(K, false)), Shared(C, Combine(K, true));
+      const auto Hi = llvm::APInt::getSignMask(W);
+      const auto Mid = llvm::APInt::getOneBitSet(W, 51);
+      for (const auto &V :
+           {Mid, Hi, Hi | Mid, llvm::APInt::getAllOnes(W), llvm::APInt(W, 0)}) {
+        const auto Field = V.extractBits(17, 35);
+        const auto A = Field.sext(W) + V.rotr(R);
+        const auto B =
+            Field.zext(W) +
+            (V.isNegative() ? llvm::APInt::getAllOnes(W) : llvm::APInt(W, 0));
+        const auto Range = (A ^ B).extractBits(Bits, 13);
+        const auto All = Range.concat(A).concat(B);
+        EXPECT_EQ(Fixed.eval({V}), Range);
+        EXPECT_EQ(Dynamic.eval({V, Count}), Range);
+        EXPECT_EQ(Shared.eval({V}), All);
+        EXPECT_EQ(Both.eval({V, Count}), All);
+      }
+    }
+  }
+}
+
+TEST(SymExpr, RotationPlansOverwriteEveryWrappedWordAndKeepTheirSource) {
+  std::mt19937_64 Random(0x726f7461);
+  for (unsigned W : {192u, 193u, 256u, 257u, 513u, 1025u, 1026u, 1027u, 1152u,
+                     1153u, 4097u}) {
+    SymContext C;
+    const auto X = C.mkVar("x", W);
+    auto Both = [&](SymRef Count) {
+      return C.mkConcat({C.mkRol(X, Count), C.mkRor(X, Count), X});
+    };
+    SymEvalPlan Dynamic(C, Both(C.mkVar("count", W)));
+    for (unsigned N : {65u, W / 2 - 1, W / 2, W > 1025 ? 513u : 66u}) {
+      SCOPED_TRACE(::testing::Message() << W << '/' << N);
+      // W * (2^64 - 1) + N rotates by N even on a partial top limb.
+      const auto Count = llvm::APInt(W, W).shl(64) - (W - N);
+      const auto Root = Both(C.mkConst(Count));
+      SymEvalPlan Fixed(C, Root);
+      const auto Steps = C.dagSize(Root);
+      llvm::SmallVector<uint64_t, 16> Words(llvm::APInt::getNumWords(W));
+      for (auto &Word : Words)
+        Word = Random();
+      const llvm::APInt Pattern(W, Words);
+      for (const auto &V : {llvm::APInt::getAllOnes(W), llvm::APInt(W, 0),
+                            Pattern, ~Pattern, llvm::APInt::getSignMask(W)}) {
+        // Build the two rotations by concatenation, independently of shifts.
+        const auto L = V.extractBits(W - N, 0).concat(V.extractBits(N, W - N));
+        const auto R = V.extractBits(N, 0).concat(V.extractBits(W - N, N));
+        const auto Expected = L.concat(R).concat(V);
+        unsigned Reads = 0;
+        EXPECT_EQ(Fixed.evalWith([&](uint32_t Id) {
+          ++Reads;
+          EXPECT_EQ(Id, C.varId(X));
+          return &V;
+        }),
+                  Expected);
+        EXPECT_EQ(Reads, 1u);
+        EXPECT_EQ(Fixed.numSteps(), Steps);
+        EXPECT_EQ(Dynamic.eval({V, Count}), Expected);
+      }
+    }
+  }
+}
+
+TEST(SymExpr, InlineFieldPreservesRotationWrapAndSharedFullWidth) {
+  constexpr unsigned W = 193, Low = 13, Bits = 64 - Low;
+  SymContext C;
+  const auto X = C.mkVar("x", W);
+  // The low 64 bits end before, at or one bit past the rotation seam.
+  for (unsigned Right : {W - 65, W - 64, W - 63}) {
+    SCOPED_TRACE(Right);
+    const auto Turn = C.mkRor(X, C.mkConst(W, Right));
+    // Keep the carry below the field observable. A direct slice of the
+    // rotation could be projected away by the expression builder.
+    const auto Part = C.mkExtract(C.mkAdd(Turn, C.mkOne(W)), Low, Bits);
+    SymEvalPlan Field(C, Part), Shared(C, C.mkConcat(Part, Turn));
+    for (const auto &V : {llvm::APInt::getAllOnes(W), llvm::APInt(W, 0),
+                          llvm::APInt(W, 1), llvm::APInt::getSignMask(W),
+                          llvm::APInt::getBitsSet(W, Right, Right + Low)}) {
+      const auto R =
+          V.extractBits(Right, 0).concat(V.extractBits(W - Right, Right));
+      const auto Expected = (R + 1).extractBits(Bits, Low);
+      EXPECT_EQ(Field.eval({V}), Expected);
+      EXPECT_EQ(Shared.eval({V}), Expected.concat(R));
     }
   }
 }
@@ -3187,6 +3419,87 @@ TEST(SymExpr, WideBitwiseVariablePairsShareTheVariadicIdentity) {
   }
 }
 
+TEST(SymExpr, DeferredMasksMatchExplicitIdentitiesAndComplements) {
+  for (unsigned W : {1u, 32u, 65u, 513u, 65535u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto Zero = C.mkZero(W), Ones = C.mkOnes(W);
+    auto A = C.mkXor(C.mkNot(Y), Z), B = C.mkAnd(X, C.mkNot(Z));
+    auto G = C.mkOr(Y, X);
+    EXPECT_EQ(C.mkAnd(A, G), C.mkAnd({A, Ones, G}));
+    EXPECT_EQ(C.mkOr(A, B), C.mkOr({B, A, Zero}));
+    EXPECT_EQ(C.mkXor(B, G), C.mkXor({Zero, G, B}));
+    EXPECT_EQ(C.mkXor({X, Y, C.mkNot(X), Z}), C.mkNot(C.mkXor(Y, Z)));
+    EXPECT_EQ(C.mkXor({X, Y, C.mkNot(X), C.mkNot(Y)}), Zero);
+    EXPECT_EQ(C.mkXor({X, Y, X, Y}), Zero);
+    EXPECT_EQ(C.mkAnd(A, C.mkNot(A)), Zero);
+    EXPECT_EQ(C.mkOr(B, C.mkNot(B)), Ones);
+    if (W > 1) {
+      auto H = C.mkConst(llvm::APInt::getSignMask(W));
+      auto L = C.mkConst(W, 1);
+      EXPECT_EQ(C.mkXor(C.mkOr(X, H), C.mkOr(X, L)),
+                C.mkAnd(C.mkNot(X), C.mkXor(H, L)));
+      EXPECT_EQ(C.mkXor(C.mkOr(X, H), C.mkOr(Y, H)),
+                C.mkAnd(C.mkNot(H), C.mkXor(X, Y)));
+      EXPECT_EQ(C.mkAnd(C.mkOr(X, H), H), H);
+      EXPECT_EQ(C.mkOr(C.mkAnd(X, H), H), H);
+    }
+  }
+}
+
+TEST(SymExpr, ImplicitMasksKeepExtensionAndBytePackingSemantics) {
+  for (unsigned W : {65u, 1025u, 65536u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", 16), Y = C.mkVar("y", 16);
+    auto A = C.mkZExt(X, W), B = C.mkZExt(Y, W);
+    EXPECT_EQ(C.mkAnd(A, B), C.mkZExt(C.mkAnd(X, Y), W));
+    EXPECT_EQ(C.mkOr(A, B), C.mkZExt(C.mkOr(X, Y), W));
+    EXPECT_EQ(C.mkXor(A, B), C.mkZExt(C.mkXor(X, Y), W));
+    const auto Low = C.mkZExt(C.mkExtract(X, 0, 8), W);
+    const auto High =
+        C.mkShl(C.mkZExt(C.mkExtract(X, 8, 8), W), C.mkConst(W, 8));
+    EXPECT_EQ(C.mkOr(Low, High), A);
+    EXPECT_EQ(C.mkOr({High, C.mkZero(W), Low}), A);
+  }
+}
+
+TEST(SymExpr, WideMasklessGatesKeepVariadicOrderAndAbsorption) {
+  for (unsigned W : {65u, 257u, 32769u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto Zero = C.mkZero(W), Ones = C.mkOnes(W);
+    auto P = C.mkMul(C.mkConst(llvm::APInt::getSignMask(W)), Z);
+    auto G = C.mkXor(X, Y);
+    auto Check = [&](SymRef A, SymRef B) {
+      auto And = C.mkAnd({A, B, Ones});
+      auto Or = C.mkOr({A, B, Zero});
+      EXPECT_EQ(C.mkAnd(A, B), And);
+      EXPECT_EQ(C.mkAnd(B, A), And);
+      EXPECT_EQ(C.mkOr(A, B), Or);
+      EXPECT_EQ(C.mkOr(B, A), Or);
+    };
+    for (auto V : {Z, C.mkNot(Z), P}) {
+      Check(X, V);
+      Check(C.mkNot(X), V);
+      Check(G, V);
+      Check(G, C.mkAnd(V, C.mkNot(Y)));
+      Check(G, C.mkOr(V, Y));
+    }
+    Check(C.mkNot(X), X);
+    Check(G, C.mkOr(G, P));
+    Check(G, C.mkAnd(G, P));
+    // A hidden AND or OR can make the entire XOR redundant.
+    Check(C.mkXor(X, C.mkAnd(X, Y)), X);
+    Check(C.mkXor(X, C.mkOr(X, Y)), Y);
+    EXPECT_EQ(C.mkOr(X, C.mkXor(X, C.mkAnd(X, Y))), X);
+    EXPECT_EQ(C.mkAnd(G, C.mkOr(G, P)), G);
+    EXPECT_EQ(C.mkOr(G, C.mkAnd(G, P)), G);
+  }
+}
+
 TEST(SymExpr, ConcatenatedProductScalePreservesPartialAndSharedDemands) {
   constexpr unsigned Width = 385, High = 7;
   std::mt19937_64 Random(0x434f4e434154);
@@ -3332,6 +3645,37 @@ TEST(SymExpr, BinaryProductsPreserveOpaqueOperandsAndModularOverflow) {
       EXPECT_EQ(C.eval(Product, Inputs), (A & ~llvm::APInt(Width, 1)) * ~B);
       EXPECT_EQ(C.eval(Square, Inputs), ~B * ~B);
       EXPECT_EQ(C.eval(Scaled, Inputs), Coefficient * ~B);
+    }
+  }
+}
+
+TEST(SymExpr, WideProductsKeepInteriorFillAndHighLimbChanges) {
+  for (unsigned W : {1984u, 1985u, 2048u, 2049u, 4097u, 4101u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    const auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    SymEvalPlan Product(C, C.mkMul(X, Y));
+    const unsigned N = llvm::APInt::getNumWords(W);
+    const std::vector<uint64_t> Words(N, 0xfedcba9876543211ULL);
+    const llvm::APInt Dense(W, Words);
+    // Four copies square the same prefix twice before restoring the scale.
+    const auto Scale = Dense.shl(65);
+    SymEvalPlan Power(C, C.mkMul({C.mkConst(Scale), X, X, X, X}));
+    for (auto V : {llvm::APInt(W, UINT64_MAX), -llvm::APInt(W, 3),
+                   -llvm::APInt::getOneBitSet(W, 64)}) {
+      SCOPED_TRACE(V.getRawData()[0]);
+      // Break the fill one limb at a time, then disturb the interior.
+      // Flipping bit zero of an all-ones limb leaves UINT64_MAX - 1.
+      for (unsigned High : {0u, 1u, 2u, 3u, N / 2}) {
+        SCOPED_TRACE(High);
+        if (High)
+          V.flipBit(64 * (N - High));
+        const auto Expected = Dense * V;
+        EXPECT_EQ(Product.eval({Dense, V}), Expected);
+        EXPECT_EQ(Product.eval({V, Dense}), Expected);
+        const auto Square = V * V;
+        EXPECT_EQ(Power.eval({V}), Scale * Square * Square);
+      }
     }
   }
 }

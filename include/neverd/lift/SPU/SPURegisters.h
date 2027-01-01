@@ -15,6 +15,7 @@
 
 #include "neverd/decode/SPU/Instruction.h"
 
+#include <bitset>
 #include <cstdint>
 
 namespace neverd::spu {
@@ -26,6 +27,26 @@ inline constexpr unsigned kFirstArgument = 3;
 inline constexpr unsigned kLastArgument = 74;
 inline constexpr unsigned kFirstSaved = 80;
 inline constexpr unsigned kArgumentCount = kLastArgument - kFirstArgument + 1;
+/// Device call slots are numbered from the first word of r0, not the
+/// biased offsets used for IR registers.
+inline constexpr unsigned kFirstArgumentWord =
+    kFirstArgument * kWordsPerRegister;
+inline constexpr unsigned kArgumentWords = kArgumentCount * kWordsPerRegister;
+// The scalar interface includes the earlier positions through the
+// last observed preferred word. Their other lanes stay on the device.
+using ArgumentWords = std::bitset<kArgumentWords>;
+inline ArgumentWords scalarParameterWords(const ArgumentWords &Reads) {
+  ArgumentWords Parameters;
+  bool Present = false;
+  for (unsigned A = kArgumentCount; A; --A) {
+    const auto W = (A - 1) * kWordsPerRegister;
+    Present |= Reads.test(W);
+    if (Present)
+      Parameters.set(W);
+  }
+  return Parameters;
+}
+
 /// The back chain and the caller's link save precede the parameter area.
 inline constexpr unsigned kFrameHeaderBytes = 2 * kQuadwordBytes;
 

@@ -20,6 +20,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/LoadCandidate.h"
@@ -533,6 +534,410 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, TestingAnEventPreservesTheSampledCallTarget) {
+  ImageFile File;
+  File.instructions(
+      {// AI at address zero is a complete callee.
+       0x1c008183, 0x35000000,
+       // Save the caller's frame, then ila $4,0; bisled $0,$4.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x42000004, 0x35600200, 0x1c01c183,
+       0x3400c080, 0x1c080081, 0x35000000,
+       // Reuse the link as the target. Its old value selects the callee.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x42000000, 0x35600000, 0x1c01c183,
+       0x3400c080, 0x1c080081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 8, "increment");
+  addFunction(*Image, 8, 36, "event_add");
+  addFunction(*Image, 44, 36, "event_echo");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned pending, trace;
+static quad lr = (quad)0x3450 << 96;
+static quad stack = (quad)0x3fff0 << 96;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r > 1) __builtin_trap();
+    return r ? stack : lr;
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if ((trace == 0 && (a || v != lr)) ||
+        (trace == 1 && (a != 0x3ffd0 || v != stack))) __builtin_trap();
+    ++trace;
+}
+quad neverd_spu_lq(unsigned a) {
+    if (a || trace != 3) __builtin_trap();
+    ++trace;
+    return lr;
+}
+unsigned neverd_spu_external_event(void) {
+    if (trace != 2) __builtin_trap();
+    ++trace;
+    return pending;
+}
+int main(void) {
+    unsigned samples[] = {0,1,0x7fffffff,0x80000000u,0xfffffffeu};
+    for (unsigned i=0; i<sizeof(samples)/sizeof(*samples); ++i)
+        for (pending=0; pending<=1; ++pending) {
+            unsigned x=samples[i], want=x+7+pending*2;
+            trace=0;
+            if ((unsigned)event_add(x)!=want || trace!=4) return 1;
+            trace=0;
+            if ((unsigned)event_echo(x)!=want || trace!=4) return 2;
+        }
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, ALocalLinkUsedAsDataIsAnOffset) {
+  ImageFile File;
+  // BRSL to the following instruction materializes its local-store PC.
+  // Copying it through OR must not turn it into a native code pointer.
+  File.instructions(
+      {0x33000083, 0x0820c183, 0x1c01c183, 0x35000000, 0x33000083, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "device_link");
+  addFunction(*Image, 16, 8, "echo_link");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    checkSource(*Image, R, LLVM, R"c(
+int main(void) {
+    if (device_link() != 4 + 7) return 1;
+    if (echo_link() != 20) return 2;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, PreservedWordsAreDeviceInputsAndNotCallParameters) {
+  ImageFile File;
+  File.instructions(
+      {// Save the first and last nonvolatile registers. Read r80 twice.
+       0x20804650, 0x2080487f, 0x20804a50, 0x3e003f83, 0x35000000,
+       // A definition before the first read needs no incoming r80.
+       0x408026d0, 0x20804c50, 0x3e002803, 0x35000000,
+       // a $3,$3,$81 still has a single word parameter.
+       0x18144183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 20, "save_pair");
+  addFunction(*Image, 20, 16, "assigned");
+  addFunction(*Image, 36, 8, "add_saved");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    for (const auto &F : R.MedFuncs)
+      EXPECT_EQ(F.Params.size(), F.Entry == 36 ? 1u : 0u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned reads, writes;
+static quad saved[128];
+quad neverd_spu_entry_register(unsigned r) {
+    if (r != 80 && r != 81 && r != 127) __builtin_trap();
+    ++reads;
+    return saved[r];
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if (a != 0x230 + 16 * writes) __builtin_trap();
+    if (writes < 3 && v != saved[writes == 1 ? 127 : 80]) __builtin_trap();
+    if (writes == 3)
+        for (unsigned k = 0; k < 128; k += 32)
+            if ((unsigned)(v >> k) != 77) __builtin_trap();
+    ++writes;
+}
+int main(void) {
+    saved[80] = ((quad)0x80000000u << 96) | 0xff;
+    saved[81] = (quad)13 << 96;
+    saved[127] = ((quad)1 << 96) | ((quad)2 << 64) | ((quad)4 << 32) | 8;
+    if (save_pair() != 15 || writes != 3 || reads != 2) return 1;
+    if (assigned() != 77 || writes != 4 || reads != 2) return 2;
+    if (add_saved(9) != 22 || reads != 3) return 3;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, IndirectCallsPassLocalPCAndRegisterWordsToTheDevice) {
+  ImageFile File;
+  File.instructions(
+      {// bisled $0,$4. Both the frame and the call are conditional.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x35600200, 0x1c01c183, 0x3400c080,
+       0x1c080081, 0x35000000,
+       // il $3,59 sets all four words before bisl $0,$4.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x40801d83, 0x35200200, 0x1c01c183,
+       0x3400c080, 0x1c080081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 32, "maybe_apply");
+  addFunction(*Image, 32, 36, "apply_const");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    for (const auto &F : R.MedFuncs)
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          ASSERT_NE(Op.Opcode, NdOp::INDIR_CALL);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned pending, pc, depth, mask, called, link, input;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r > 1) __builtin_trap();
+    return r ? (quad)0x410 << 96 : 0;
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if (a == 0x420 ? v != 0 : a != 0x3f0 || v != (quad)0x410 << 96)
+        __builtin_trap();
+}
+quad neverd_spu_lq(unsigned a) {
+    if (depth || a != 0x420) __builtin_trap();
+    return 0;
+}
+unsigned neverd_spu_external_event(void) { return pending; }
+void neverd_spu_enter_frame(unsigned lr, quad sp) {
+    if (depth || link != lr || (sp >> 96) != 0x3f0) __builtin_trap();
+    depth = 1;
+    mask = 0;
+}
+void neverd_spu_call_word(unsigned slot, unsigned value) {
+    if (depth != 1 || slot < 12 || slot > 16 ||
+        value != (slot == 16 ? pc : input)) __builtin_trap();
+    mask |= 1u << (slot - 12);
+}
+unsigned neverd_spu_call_indirect(unsigned target) {
+    if (depth != 1 || target != (pc & 0x3fffc) ||
+        mask != (link == 16 ? 17 : 31)) __builtin_trap();
+    ++called;
+    depth = 2;
+    return target + input;
+}
+void neverd_spu_leave_frame(void) {
+    if (depth != 2) __builtin_trap();
+    depth = 0;
+}
+int main(void) {
+    unsigned addresses[] = {0, 3, 0x40013, 0xffffffffu};
+    for (unsigned i = 0; i < sizeof(addresses)/sizeof(*addresses); ++i) {
+        pc = addresses[i];
+        input = ~pc;
+        called = 0;
+        pending = 0;
+        link = 16;
+        if ((unsigned)maybe_apply(input,pc) != input+7 || called) return 1;
+        pending = 1;
+        if ((unsigned)maybe_apply(input,pc) != input+(pc&0x3fffc)+7 ||
+            called != 1) return 2;
+        link = 52;
+        input = 59;
+        if ((unsigned)apply_const(3,pc) != 59+(pc&0x3fffc)+7 ||
+            called != 2 || depth) return 3;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, LoopBackEdgeDoesNotInventAnIncomingCallbackArgument) {
+  ImageFile File;
+  File.instructions(
+      {// Save the link, r80 and stack, then count down from two.
+       0x24004080, 0x24ffc0d0, 0x24ff4081, 0x1cf40081, 0x40800150,
+       // lqa $5,0x280; bisl $0,$5; il $3,37; ai $80,$80,-1; brnz $80,0x14
+       0x30805005, 0x35200280, 0x40801283, 0x1cffe850, 0x217ffe50, 0x40800003,
+       0x34010080, 0x340080d0, 0x1c0c0081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 60, "loop_device");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    EXPECT_TRUE(R.MedFuncs.front().Params.empty());
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned calls,mask;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r == 1) return (quad)0x410 << 96;
+    if (r == 3) return ((quad)11<<96)|((quad)12<<64)|((quad)13<<32)|14;
+    if (r == 0 || r == 80) return 0;
+    __builtin_trap();
+}
+void neverd_spu_stq(unsigned a, quad v) {}
+quad neverd_spu_lq(unsigned a) {
+    if (a == 0x280) return (quad)(0x40013+4*calls)<<96;
+    if (a != 0x420 && a != 0x400) __builtin_trap();
+    return 0;
+}
+void neverd_spu_enter_frame(unsigned lr, quad sp) {
+    if (lr != 28 || (sp>>96) != 0x3e0) __builtin_trap();
+    mask = 0;
+}
+void neverd_spu_call_word(unsigned slot, unsigned value) {
+    if (slot >= 20 && slot < 24) {
+        if (value != (slot == 20 ? 0x40013+4*calls : 0)) __builtin_trap();
+    } else if (slot < 12 || slot >= 16 ||
+               value != (calls ? 37 : slot-1)) __builtin_trap();
+    if (mask & (1u<<slot)) __builtin_trap();
+    mask |= 1u<<slot;
+}
+unsigned neverd_spu_call_indirect(unsigned pc) {
+    if (pc != 16+4*calls || mask != 0xf0f000 || calls >= 2) __builtin_trap();
+    ++calls;
+    return 99;
+}
+void neverd_spu_leave_frame(void) {}
+int main(void) { return loop_device() != 0 || calls != 2; }
+)c");
+  }
+}
+
+TEST(SPUImage, ConditionalCallbackKeepsTheEarlierScalarArgument) {
+  ImageFile File;
+  File.instructions(
+      {// brz $4,join; il $3,23; join: lqa $5,0x380; bisl $0,$5
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x20000104, 0x40800b83, 0x30807005,
+       0x35200280, 0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000,
+       // ori $3,$4,0 copies the preferred argument and three device words.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x04000203, 0x30807005, 0x35200280,
+       0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 44, "apply_select");
+  addFunction(*Image, 44, 40, "apply_copy");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    for (const auto &F : R.MedFuncs)
+      ASSERT_EQ(F.Params.size(), 2u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned a,b,copy,mask;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r == 1) return (quad)0x410 << 96;
+    if (r == 0) return 0;
+    if (r != (copy ? 4 : 3)) __builtin_trap();
+    return ((quad)99<<96) | ((quad)1<<64) | ((quad)2<<32) | 3;
+}
+void neverd_spu_stq(unsigned addr, quad value) {}
+quad neverd_spu_lq(unsigned addr) { return addr==0x380 ? (quad)0x43<<96 : 0; }
+void neverd_spu_enter_frame(unsigned lr,quad sp) { mask=0; }
+void neverd_spu_call_word(unsigned slot,unsigned value) {
+    unsigned lane=slot%4, wanted;
+    if (slot>=12 && slot<16)
+        wanted=copy ? (lane ? lane : b) : b ? 23 : lane ? lane : a;
+    else if (slot==16) wanted=b;
+    else if (slot>=20 && slot<24) wanted=lane ? 0 : 0x43;
+    else __builtin_trap();
+    if (value!=wanted || (mask & (1u<<slot))) __builtin_trap();
+    mask |= 1u<<slot;
+}
+unsigned neverd_spu_call_indirect(unsigned pc) {
+    if (pc!=0x40 || mask!=0xf1f000) __builtin_trap();
+    return 17;
+}
+void neverd_spu_leave_frame(void) {}
+int main(void) {
+    a=41;
+    for (b=0;b<2;++b) {
+        copy=0;
+        if (apply_select(a,b)!=24) return 1;
+        copy=1;
+        if (apply_copy(a,b)!=24) return 2;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, SkippingAnEventCallKeepsTheIncomingResultWord) {
+  ImageFile File;
+  // Save link and stack. bisled $0,$4 can leave $3 unchanged.
+  // ai $3,$3,7 must see either that input or the call result.
+  File.instructions({0x24004080, 0x24ff8081, 0x1cf80081, 0x35600200, 0x1c01c183,
+                     0x3400c080, 0x1c080081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 32, "on_event");
+  PipelineOptions Options;
+  Options.SourceProjection = true;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  auto R = Pipeline().run(*Image, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  ASSERT_EQ(R.MedFuncs.size(), 1u);
+  bool Event = false, Frame = false, Joined = false;
+  for (const auto &B : R.MedFuncs.front().Blocks) {
+    Joined |= B.Preds.size() == 2 && !B.Phis.empty();
+    for (const auto &Op : B.Ops) {
+      if (Op.Dead || Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
+          !Op.Inputs[0].isConst())
+        continue;
+      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+      if (Id == Intrinsic::SPUExternalEvent) {
+        EXPECT_EQ(B.Succs.size(), 2u);
+        Event = true;
+      }
+      if (Id == Intrinsic::SPUEnterFrame) {
+        EXPECT_EQ(B.Role, MedBlockRole::PredicatedEffect);
+        Frame = true;
+      }
+    }
+  }
+  EXPECT_TRUE(Event);
+  EXPECT_TRUE(Frame);
+  EXPECT_TRUE(Joined);
+}
+
 TEST(SPUImage, AForwardedLinkSaveCanStillBeUsedAsData) {
   ImageFile File;
   File.instructions({// stqd $0,16($1); lqd $3,16($1); orx $3,$3; bi $0.
@@ -565,6 +970,109 @@ int main(void) {
     restored_link();
     if (reads) return 1;
     return saved_link() != 0x10204186 || reads != 1;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, OnlyWellFormedRegisterEffectsCanPreserveArgumentSetup) {
+  auto Id = [](Intrinsic I) {
+    return MedVar::makeConst(static_cast<uint64_t>(I), sizeof(Intrinsic));
+  };
+  MedOp Mode;
+  Mode.Opcode = NdOp::INTRINSIC;
+  Mode.addInput(Id(Intrinsic::SPUSetInterrupts));
+  Mode.addInput(MedVar::makeConst(1, 4));
+  EXPECT_FALSE(endsCallArgumentSetup(Mode, /*RegistersOnly=*/true));
+  Mode.Inputs[1].ConstVal = 3;
+  EXPECT_TRUE(endsCallArgumentSetup(Mode, /*RegistersOnly=*/true));
+  Mode.Inputs[0] = Id(Intrinsic::SPUInterruptReturn);
+  Mode.Inputs[1].ConstVal = 1;
+  EXPECT_TRUE(endsCallArgumentSetup(Mode, /*RegistersOnly=*/true));
+
+  MedOp Store;
+  Store.Opcode = NdOp::INTRINSIC;
+  Store.addInput(Id(Intrinsic::SPUStoreQuadword));
+  Store.addInput(MedVar::makeConst(0, 4));
+  MedVar Value;
+  Value.Size = 16;
+  Value.Kind = MedVar::Temp;
+  Value.TheArch = Arch::SPU;
+  Store.addInput(Value);
+  EXPECT_FALSE(endsCallArgumentSetup(Store, /*RegistersOnly=*/true));
+  EXPECT_TRUE(endsCallStackSetup(Store));
+  Store.DoesNotReturn = true;
+  EXPECT_TRUE(endsCallArgumentSetup(Store, /*RegistersOnly=*/true));
+  Store.DoesNotReturn = false;
+  Store.Inputs[1].ConstVal = 1;
+  EXPECT_TRUE(endsCallArgumentSetup(Store, /*RegistersOnly=*/true));
+}
+
+TEST(SPUImage, IncomingAndPreparedWordsReachAFrameReadingCallee) {
+  ImageFile File;
+  File.instructions({// use_link adds the preferred word of the incoming link.
+                     0x18000183, 0x35000000,
+                     // Forward the parameter through bisle $0,$4.
+                     0x24004080, 0x24ff8081, 0x1cf80081, 0x42000004, 0x35240200,
+                     0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000,
+                     // il $3,37 before bisld $0,$4.
+                     0x24004080, 0x24ff8081, 0x1cf80081, 0x40801283, 0x42000004,
+                     0x35280200, 0x1c01c183, 0x3400c080, 0x1c080081,
+                     0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 8, "use_link");
+  addFunction(*Image, 8, 36, "framed");
+  addFunction(*Image, 44, 40, "framed_imm");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned trace, link;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r > 1) __builtin_trap();
+    return (quad)(r ? 0x400 : link) << 96;
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if ((trace == 0 && (a != 0x410 || v != 0)) ||
+        (trace == 1 && (a != 0x3e0 || v != (quad)0x400 << 96)))
+        __builtin_trap();
+    ++trace;
+}
+void neverd_spu_set_interrupts(unsigned mode) {
+    if (trace != 2 || (mode != 1 && mode != 2)) __builtin_trap();
+    trace += mode;
+}
+void neverd_spu_enter_frame(unsigned pc, quad sp) {
+    if ((trace == 3 && pc != 28) || (trace == 4 && pc != 68) ||
+        (trace != 3 && trace != 4) || (sp >> 96) != 0x3e0) __builtin_trap();
+    link = pc;
+    trace = 5;
+}
+void neverd_spu_leave_frame(void) {
+    if (trace != 5) __builtin_trap();
+    link = 0;
+    ++trace;
+}
+quad neverd_spu_lq(unsigned a) {
+    if (trace != 6 || a != 0x410) __builtin_trap();
+    ++trace;
+    return 0;
+}
+int main(void) {
+    if ((unsigned)framed(0xfffffff0u) != 0xfffffff0u + 28 + 7 || trace != 7)
+        return 1;
+    trace = 0;
+    if (framed_imm() != 37 + 68 + 7 || trace != 7) return 2;
+    return 0;
 }
 )c");
   }
@@ -1464,6 +1972,10 @@ TEST(SPUImage, InspectionAndLoadingRejectUnsupportedLayouts) {
          [](ImageFile &F) { F.Programs[1].p_type = PT_DYNAMIC; });
   Reject("missing execute permission",
          [](ImageFile &F) { F.Programs[0].p_flags = PF_R; });
+  // A program header alone cannot separate instructions from .SpuGUID.
+  Reject("missing directory", [](ImageFile &F) { F.Header.e_shoff = 0; });
+  Reject("unreadable section names",
+         [](ImageFile &F) { F.Header.e_shstrndx = F.Sections.size(); });
   Reject("section offset", [](ImageFile &F) {
     F.Sections[1].sh_offset = F.Programs[1].p_offset;
   });

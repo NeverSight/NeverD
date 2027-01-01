@@ -27,6 +27,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <cstdint>
 #include <limits>
@@ -84,7 +85,8 @@ bool leafBody(const MedFunc &Func, size_t &Definitions, bool &Returns) {
         if (!hasValidMedIntrinsicId(Op))
           return false;
         const auto E = effect(static_cast<Intrinsic>(Op.Inputs[0].ConstVal));
-        if (!E || !spuEffectMedShapeIsValid(Op, Arch::SPU, *E))
+        if (!E || E->Id == Intrinsic::SPUCallIndirect ||
+            !spuEffectMedShapeIsValid(Op, Arch::SPU, *E))
           return false;
         if (E->terminates()) {
           if (&Op != &B.Ops.back() || !B.Succs.empty())
@@ -200,13 +202,64 @@ void recoverLeaf(MedFunc &Func) {
   }
 }
 
-} // namespace
+// A word written only on a loop back edge can also carry the original
+// device state into the first call. That path is not evidence of a C
+// argument. Follow PHIs, but keep a preferred word that the code itself
+// uses (for instance the callback target or an arithmetic operand).
+unsigned argumentWord(uint64_t At) {
+  return (At - word(kFirstArgument)) / kWordBytes;
+}
 
-bool bindLocalRegisters(MedFunc &Func) {
+ArgumentWords callbackInputs(const MedFunc &Func) {
+  const auto &TRI = getTargetRegInfo(Arch::SPU);
+  MedByteDemand Staged(TRI, false), Physical(TRI, false);
+  for (const auto &B : Func.Blocks) {
+    for (const auto &P : B.Phis) {
+      Staged.define(P);
+      Physical.define(P);
+    }
+    for (const auto &Op : B.Ops) {
+      if (Op.Dead || entryWord(Op))
+        continue;
+      bool Stage = hasValidMedIntrinsicId(Op) &&
+                   Op.Inputs[0].ConstVal ==
+                       static_cast<uint64_t>(Intrinsic::SPUCallWord);
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const auto &V = Op.Inputs[I];
+        if (V.Kind == MedVar::Reg && position(V.RegOff) < kArgumentCount)
+          (Stage ? Staged : Physical).need(V, medBytesOf(V));
+      }
+    }
+  }
+  Staged.settle();
+  Physical.settle();
+  ArgumentWords FromDevice, Reads;
+  for (const auto &Op : Func.Blocks.front().Ops) {
+    if (!entryWord(Op))
+      break;
+    const auto &V = Op.Output;
+    if (position(V.RegOff) >= kArgumentCount)
+      continue;
+    const auto W = argumentWord(V.RegOff);
+    if (Physical.reads(V))
+      Reads.set(W);
+    if (V.RegOff % kQuadwordBytes || Staged.reads(V))
+      FromDevice.set(W);
+  }
+  return FromDevice & ~scalarParameterWords(Reads);
+}
+
+bool bindRegisters(MedFunc &Func, const ArgumentWords *Arguments) {
   auto &Ops = Func.Blocks.front().Ops;
   const auto End = llvm::find_if_not(Ops, entryWord);
-  const auto FrameRegister = [](uint64_t At) {
-    return At >= word(kLinkRegister) && At < word(kStackRegister + 1);
+  const auto FrameRegister = [&](uint64_t At) {
+    if (Arguments)
+      return position(At) < kArgumentCount && Arguments->test(argumentWord(At));
+    return (At >= word(kLinkRegister) && At < word(kStackRegister + 1)) ||
+           (At >= word(kFirstSaved) && At < word(kRegisterCount));
+  };
+  const auto Register = [](uint64_t At) {
+    return static_cast<unsigned>((At - word(0)) / kQuadwordBytes);
   };
   const auto Entries = llvm::make_range(Ops.begin(), End);
   if (llvm::none_of(Entries, [&](const MedOp &Op) {
@@ -232,23 +285,22 @@ bool bindLocalRegisters(MedFunc &Func) {
         Demand.define(Op);
   }
   Demand.settle();
-  bool Link = false, Stack = false, Offset = false;
+  std::bitset<kRegisterCount> Incoming;
+  bool Offset = false;
   for (const auto &Op : Entries) {
     const auto At = Op.Output.RegOff;
     if (!FrameRegister(At) || !Demand.reads(Op.Output))
       continue;
-    Link |= At < word(kStackRegister);
-    Offset |= At == word(kStackRegister);
-    Stack |= At > word(kStackRegister);
+    if (At == word(kStackRegister))
+      Offset = true;
+    else
+      Incoming.set(Register(At));
   }
-  if (!Link && !Stack && !Offset)
+  if (Incoming.none() && !Offset)
     return false;
   auto Bind = [&](uint64_t At) {
-    if (!FrameRegister(At))
-      return false;
-    if (At < word(kStackRegister))
-      return Link;
-    return Stack || (Offset && At == word(kStackRegister));
+    return (Offset && At == word(kStackRegister)) ||
+           (FrameRegister(At) && Incoming.test(Register(At)));
   };
   // Keep the copies of incoming arguments contiguous for ABI recovery.
   const auto Start =
@@ -259,11 +311,15 @@ bool bindLocalRegisters(MedFunc &Func) {
   auto Scalar = [](uint64_t Bits, uint16_t Size) {
     return MedVar::makeConst(Bits, Size, ConstantAddressProvenance::Scalar);
   };
-  // Preserve all entry words before arithmetic, including a uniform
-  // adjustment of r1 before the first observable save.
+  // A save of r80-r127 can be observed by a callee even when its
+  // restore has no data users. Read each required device register once.
   llvm::SmallVector<MedOp, 2> Reads;
-  auto Next = Link || Stack ? freshMedIdentities(Func).first : 0;
-  auto Read = [&](unsigned R) {
+  std::array<unsigned, kRegisterCount> ReadFor{};
+  auto Next = Incoming.any() ? freshMedIdentities(Func).first : 0;
+  for (unsigned R = 0; R < kRegisterCount; ++R) {
+    if (!Incoming.test(R))
+      continue;
+    ReadFor[R] = Reads.size();
     if (Next == std::numeric_limits<int>::max())
       throw LowToMedConversionError("SPU register identity overflow");
     auto &Op = Reads.emplace_back();
@@ -275,30 +331,28 @@ bool bindLocalRegisters(MedFunc &Func) {
     Op.addInput(Scalar(static_cast<uint64_t>(Intrinsic::SPUEntryRegister),
                        sizeof(Intrinsic)));
     Op.addInput(Scalar(R, kWordBytes));
-    return Op.Output;
-  };
-  const auto LR = Link ? Read(kLinkRegister) : MedVar{};
-  const auto SP = Stack ? Read(kStackRegister) : MedVar{};
+  }
   for (auto &Op : llvm::make_range(Start, End)) {
     const auto At = Op.Output.RegOff;
-    if (At == word(kStackRegister) && !Stack) {
+    if (At == word(kStackRegister) && !Incoming.test(kStackRegister)) {
       Op.Opcode = NdOp::INTRINSIC;
       Op.Inputs[0] = Scalar(static_cast<uint64_t>(Intrinsic::SPUStackPointer),
                             sizeof(Intrinsic));
       continue;
     }
-    const bool IsLink = At < word(kStackRegister);
-    const auto Offset = At - word(IsLink ? kLinkRegister : kStackRegister);
+    const auto R = Register(At);
+    const auto Offset = At - word(R);
     Op.Opcode = NdOp::SUBBYTES;
-    Op.Inputs[0] = IsLink ? LR : SP;
+    Op.Inputs[0] = Reads[ReadFor[R]].Output;
     Op.addInput(Scalar(kQuadwordBytes - kWordBytes - Offset, kWordBytes));
   }
   Ops.insert(Start, Reads.begin(), Reads.end());
 
-  // The device's local offset and link must not be rebound to the host
-  // stack or host return address. Keep every SSA edge unchanged.
+  // Keep device values distinct from the host calling convention
+  // without changing any SSA edge.
   auto Local = [&](MedVar &V) {
-    if (V.Kind == MedVar::Reg && Bind(V.RegOff)) {
+    if (V.Kind == MedVar::Reg && (!Arguments || V.SSAVer == 0) &&
+        Bind(V.RegOff)) {
       V.Kind = MedVar::Temp;
       V.StackOff = 0;
     }
@@ -316,6 +370,18 @@ bool bindLocalRegisters(MedFunc &Func) {
     }
   }
   return true;
+}
+
+} // namespace
+
+bool bindLocalRegisters(MedFunc &Func) { return bindRegisters(Func, nullptr); }
+
+void bindCallbackInputs(MedFunc &Func) {
+  if (Func.Blocks.empty())
+    return;
+  const auto Words = callbackInputs(Func);
+  if (Words.any())
+    bindRegisters(Func, &Words);
 }
 
 void recoverPackedArguments(llvm::MutableArrayRef<MedFunc> Functions) {

@@ -119,6 +119,66 @@ class PackageCliTests(unittest.TestCase):
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
+    def test_macos_cli_python_runtime_drops_tcl_tk_and_keeps_arm64(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            framework = root / "Python.framework" / "Versions" / "3.13"
+            tcl = framework / "Frameworks" / "Tcl.framework"
+            tk = framework / "Frameworks" / "Tk.framework"
+            tcl.mkdir(parents=True)
+            tk.mkdir(parents=True)
+            (tcl / "tclConfig.sh").write_text("unused\n", encoding="utf-8")
+            (tk / "tkConfig.sh").write_text("unused\n", encoding="utf-8")
+            dynload = framework / "lib" / "python3.13" / "lib-dynload"
+            dynload.mkdir(parents=True)
+            (dynload / "_tkinter.cpython-313-darwin.so").write_bytes(b"tkinter")
+            (framework / "Python").write_bytes(b"python")
+            universal = framework / "lib" / "libssl.3.dylib"
+            intel = framework / "bin"
+            intel.mkdir()
+            helper = intel / "python3.13-intel64"
+            compiler = shutil.which("cc") or shutil.which("clang")
+            self.assertTrue(compiler, "a C compiler is required to build the Mach-O fixture")
+            source = root / "empty.c"
+            source.write_text("int neverd_cli_python_fixture(void) { return 0; }\n", encoding="utf-8")
+            built = subprocess.run(
+                [compiler, "-arch", "arm64", "-arch", "x86_64", "-dynamiclib",
+                 str(source), "-o", str(universal)],
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            intel_only = subprocess.run(
+                [compiler, "-arch", "x86_64", "-dynamiclib", str(source), "-o", str(helper)],
+                capture_output=True, text=True)
+            self.assertEqual(intel_only.returncode, 0, intel_only.stdout + intel_only.stderr)
+            (intel / "python3-intel64").symlink_to(helper.name)
+
+            destination = root / "payload" / "bin"
+            destination.mkdir(parents=True)
+            pack.copy_python_runtime(destination, [framework / "Python"])
+            pack.thin_macos_python_runtime(destination / "Python.framework", "arm64")
+
+            copied = destination / "Python.framework"
+            self.assertFalse((copied / "Versions/3.13/Frameworks/Tcl.framework").exists())
+            self.assertFalse((copied / "Versions/3.13/Frameworks/Tk.framework").exists())
+            self.assertFalse((copied / "Versions/3.13/lib/python3.13/lib-dynload/_tkinter.cpython-313-darwin.so").exists())
+            self.assertEqual(
+                subprocess.check_output(["lipo", "-archs", str(copied / "Versions/3.13/lib/libssl.3.dylib")],
+                                        text=True).split(),
+                ["arm64"])
+            self.assertFalse((copied / "Versions/3.13/bin/python3.13-intel64").exists())
+            self.assertFalse((copied / "Versions/3.13/bin/python3-intel64").exists())
+            self.assertTrue((copied / "Versions/3.13/Python").is_file())
+
+    def test_verify_rejects_unused_macos_python_gui_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload"
+            write_exe(payload / "bin" / "neverd")
+            tcl = payload / "bin" / "Python.framework" / "Tcl.framework"
+            tcl.mkdir(parents=True)
+            with mock.patch.object(pack.os, "access", return_value=False):
+                with self.assertRaisesRegex(SystemExit, "unused Python GUI runtime"):
+                    pack.verify_standalone(payload, "macos-arm64")
+
     def test_cli_keeps_desktop_python_runtime_with_the_processor(self):
         for platform, folder, files in (
                 ("windows-x64", "bin", ("python312.dll", "python312.zip",

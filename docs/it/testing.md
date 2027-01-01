@@ -1,6 +1,6 @@
 **Lingue**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← Indice della documentazione](README.md)
 
@@ -216,6 +216,21 @@ I casi SBF che richiedono l’oracolo o il corpus ufficiale vengono saltati in l
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## Suite mirate
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### Input ELF anomali
+
+I test in memoria combinano 50.000 salti diretti, una tabella delle intestazioni di sezione danneggiata e un segmento sparso di 4 GiB. Oltre al completamento dell’analisi verificano la copertura delle istruzioni e il valore restituito.
+
+Per `ET_EXEC` ed `ET_DYN`, l’analisi può ricorrere alle mappature `PT_LOAD` convalidate indipendentemente. Segnala `elf.section_table_invalid` senza modificare l’input. L’assenza della tabella non è di per sé un errore. `ELFLoader::validateBuffer` continua a rifiutare una tabella danneggiata. Il caricatore continua a verificare il set di istruzioni e l’ABI della piattaforma di destinazione.
+
+Il recupero richiede almeno un segmento `PT_LOAD` con dati del file. Non sostituisce la tabella delle sezioni di un oggetto `ET_REL` e non deduce il numero di intestazioni di programma registrato nell’intestazione della sezione zero (`PN_XNUM`). Nel test da 4 GiB si conserva l’intervallo virtuale, ma è leggibile solo la parte iniziale presente nel file.
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->

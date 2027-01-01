@@ -8009,9 +8009,12 @@ contract. Nested work receives a fresh stack. It preserves per-batch
 thread limits and synchronous exception delivery, and supplies no allocator.
 For synchronous SDK discovery without a cancellation callback and for native
 single-function fast reads, a small caller can borrow one guarded stack on
-its own thread for successive batches. The scheduler still checks headroom
-at each batch. A caller with enough room keeps its stack. When a switch is
-unavailable, the ordinary worker and coordinator rules apply.
+its own thread for successive batches. On supported glibc hosts the initial
+thread also borrows a stack because discovering its changing native bounds
+can require reading the process mappings at each batch. Other callers with
+enough room keep their stacks. The scheduler checks headroom at each batch,
+including on a borrowed stack. When a switch is unavailable, the ordinary
+worker and coordinator rules apply.
 On supported glibc hosts the scheduler can keep one idle request stack for
 the next caller. The caller takes it exclusively or maps its own without
 waiting. Each request creates a fresh context. Before reuse the scheduler
@@ -10147,6 +10150,13 @@ decompilation takes symbolic simplification as an explicit session choice
 then simplify every function with whole-program evidence such as the wide
 returns its callers observe, which one function's view lacks. Source options
 never change the lifting, patching or general module optimizer defaults.
+Before pricing a rewritten HighC product, the translator can reuse an
+already live name for a repeated Boolean factor. Both spellings must
+have the same width and agree on every assignment of their joint inputs
+(up to six). Casts, shifts and non-Boolean expressions are opaque inputs;
+an unrelated definition or a different view cannot supply a name.
+This uses the existing CLI and workbench source options.
+
 Without the switch, both C routes still fold the exact word identities of
 one pair: (x ^ y) + 2 * (x & y) and (x | y) + (x & y) are x + y,
 (x | y) - (x & y) is x ^ y, (x | y) - (x ^ y) is x & y and
@@ -10337,12 +10347,16 @@ Prepared arbitrary-width evaluation reuses each output slot's allocation for
 associative arithmetic, bitwise operations and shifts, starting from the
 first operand. A fixed rotation records the source position of bit zero.
 When the wrapped part fits in one limb, the evaluator shifts the other
-part in place and inserts that limb from the unmodified input. Variable
-counts still use the full count at each assignment.
+part in place and inserts that limb from the unmodified input. Longer
+wraps use the same storage for short runs, or copy the two runs at their
+respective bit offsets and join them in the limb containing the wrap.
+Variable counts still use the full count at each assignment.
 A product stops multiplying after its complete word becomes zero; all input
 steps have already been evaluated. Standalone and prepared evaluation use the
 same general operator implementation. Wide plans propagate the largest observed
 low-bit prefix from every use through modular arithmetic and bitwise operations.
+An extract ending within the first limb needs the prefix through its last
+bit, not just the extracted width. Another use can still require more bits.
 A constant product coefficient reduces the required factor prefix by its
 trailing-zero count. Prefixes fitting a native word use modular word arithmetic
 and inline APInt storage. Their wide product consumers first multiply the
@@ -10927,9 +10941,15 @@ first padding or wrapped bit.
 Repeated long factor calls share a parse result after their complete spelling
 and the applicable nesting depth have been checked. Calls with the same short
 prefix keep separate complete spellings. A lookup stops at the longest spelling
-already parsed for that prefix. Inside a grouped operand, the same
+already parsed for that prefix. A complete parenthesized operand is
+eligible from the first multiplication, including after a coefficient.
+A Boolean factor can also start a run of repeated selectors. Neither
+case caches a partial product or changes the parser's depth checks.
+Inside a grouped operand, the same
 depth check applies to short, flat groups beginning with an identifier.
-The spelling scan stops at a nested opening parenthesis.
+The spelling scan stops at a nested opening parenthesis. Parenthesized
+decimal factors use the complete signed spelling through the closing
+parenthesis. A suffix, operator or missing delimiter falls back to the parser.
 A scaled product can also contain several weighted fields per factor. If
 the outer scale leaves `p` bits and every weight is divisible by
 `2^ceil(p/2)`, products of two perturbations vanish. Recovery groups the
@@ -29158,6 +29178,13 @@ Wide verification assignments reuse a bounded prefix of the seeded random
 stream. The first request for a longer prefix fills the additional words.
 Concurrent readers keep a stable view of the published words. Requests beyond
 the shared capacity draw the same sequence from a local generator.
+
+The evaluator multiplies only the limbs needed for a low prefix. If a
+multiplier has a long run of ones between its low limb and a high field,
+the run in positions `[1,j)` represents `B^j - B` for `B = 2^64`. Two
+shifted contributions replace the repeated products. Zero limbs contribute
+nothing. This changes neither the sample sequence nor the final bit width.
+
 For opposed masks of the same logically shifted word, disjoint fields merge
 and doubling an identical live field removes one shift bit. If the union covers
 every live bit, the unmasked shifted word supplies one copy and the intersection
@@ -29174,9 +29201,13 @@ The shared symbolic simplifier can reassemble a sum of partial products
 before walking its operands. Write `H(x,i)` for x with its low i bits
 cleared. In the original bit positions, an unsigned digit [i,j) equals
 `H(x,i) - H(x,j)`; a signed digit equals `H(x,i) + H(x,j) - 2*H(x,j-1)`.
-A product's scale must compensate all right shifts. A wrapped product or
-grouped sum can be lifted only if its retained bits cover the precision
-left by the outer shift. Each term T missing d shift bits contributes
+A product's scale must compensate all right shifts. Lifting a wrapped
+product or grouped sum unchanged requires all bits visible after the
+outer shift. When a cross sum lacks just the highest visible bit, the
+pass can expand the whole sum and retain that bit as a correction. It
+is its own additive inverse after scaling and must be read **after**
+adding the cross products, including any carry from the lower bits.
+Each term T missing d shift bits contributes
 `2^d * T` to the aligned sum and retains the exact correction
 `(1 - 2^d) * T` at its original precision. No modular division by an
 even number is needed. When several weights have already combined on
@@ -29185,6 +29216,17 @@ that product. It subtracts the entire corresponding suffix expansion,
 including sign contributions, processing lower columns first. A shift
 and truncation become a direct extract only when the requested bits
 contain neither padding nor sign fill.
+
+For two native-width rows split at bit `d`, let `L` keep the low bits
+and `H` clear them. In a `w`-bit result, `H(a)*H(b)` vanishes when
+`2d >= w`. The pass can then merge `L(a)*L(b) + H(a)*b` into
+`a*L(b)` even if the other row is unrelated. If `2d = w-1`, the
+two full cross products count one extra bit: bit `d` of `a & b`
+shifted into the sign position. The same correction applies to a
+square with a doubled cross coefficient. A displaced shift, a hole in
+a product mask or a different coefficient must be accounted for at
+its actual precision. Independently truncated rows keep their own
+wraps. A signed cut on a *sum* copies the sign only after addition.
 
 A compiler may sum several cells at the same shift before multiplying
 by the common factors. For one such sum of unscaled products, the
@@ -29205,7 +29247,349 @@ When building a sum of products, the canonical order is the order of
 the unscaled bases. Each such base predates the sum that contains it.
 A new product whose base was interned later can be appended without
 collecting the earlier coefficients again. A new coefficient on an old
-base still requires collection.
+base still requires collection. Removing the leading literal from an
+interned product leaves its other factors in canonical order. The sum
+builder allocates a full-width constant term only when it sees a literal.
+
+For a homogeneous sum in two masked words `A` and `B`, the shared MBA
+pass indexes monomials by the exponent of `B`. Missing entries are zero;
+a present monomial without a literal has coefficient one. With `S = A + B`,
+the outer coefficients determine a term in `S^d` and any endpoint
+correction. Subtract its binomial row and repeat on the interior, keeping
+the common factor `A*B`. Unequal coefficients remain explicit unless
+another exact decomposition accounts for both. Overlapping masks keep
+the full sum. Only complementary selectors on a shared word allow
+substituting that word for `S` and using the trailing zeros of `A*B`.
+A product of expanded rows can be reduced one row at a time, including
+a quadratic row. The pass reserves the join and the full limb product
+of two wide scales. A row that does not fit stays in the product.
+
+One lower-degree product of the same two words may accompany the
+binomial row. Keep it separate. A mismatching interior coefficient
+contributes its difference from the expected weight, times the original
+monomial. On complementary masks, each pair `A*B` is even. Thus
+`A^(d-i)*B^i` can ignore the top `min(i, d-i)` bits of that difference,
+but a lower bit still needs a correction. This argument does not
+apply to overlapping or merely similar masks.
+
+An asymmetric row may contain a quadratic layer times `S^(d-2)` and a
+correction at one endpoint. Starting from the other endpoint, the first
+two interior columns determine the two unknown scales without dividing
+by a coefficient. Every other interior column must agree across the
+full width, including missing entries. Small quadratic layers can also
+factor into two linear forms. The middle coefficient and both endpoints
+must be reproduced, even when narrow coefficients wrap. Overlapping
+arms retain their actual sum. For a narrow factor off by the sign bit,
+the pass can try a single coefficient bit change. It rechecks the
+endpoint at the original width and recomputes the other factor to
+preserve the cross term. Shallow parity gates can be cheaper to reduce
+in both arms than to factor first.
+
+The degree is bounded by the product factor limit. If wide coefficients
+repeat pairs of bits, the solver can keep just transition windows and
+carry-settling bits for these bounded linear combinations. It restores
+all omitted pairs before interning a new coefficient. If the windows do
+not fit one limb, the solver uses full precision when affordable or
+factors intervals of the original columns without changing coefficient
+precision. Optional changes of basis are priced for the entire split.
+
+A masked factor can have different spellings in different monomials.
+For a complementary pair the pass compares factors in one truth table.
+It reads at most 128 distinct nodes and six same-width inputs through
+`&`, `|`, `^` and `~`. Variables, shifts, extracts and extensions are
+whole inputs. The gates act independently at each bit, so agreement on
+every assignment proves equality at full width even when the inputs
+are related.
+
+Repeated factors nominate two axes. A third spelling of one axis may
+have the form `(S ^ (U & ~M)) & M`. The extra term vanishes under
+`M`, but all other operands of the sorted XOR must agree. A shared
+prefix of two XORs can be read as a block only after exact comparison.
+Otherwise the pass uses the joint truth columns or declines the match.
+A dense axis or its shared source can reuse a column only
+for that exact input node and binding order. The pass snapshots the
+original axes before reading any alternate spelling, so extra inputs
+from a correction never change the source's table. Every rebuilt word
+is checked independently.
+
+The pass can read two overlapping rows of degree `d` (up to `2*(d+1)`
+products). It still solves at most `d+1` exponents. A leading constant
+is kept outside the row. Even if every product cancels, the result must
+still include that constant. A partial grouping can emit the constant
+with the untouched terms in a single sum.
+
+For a wide coefficient, a boundary search in the sorted factors can
+count two runs without visiting each copy. A third distinct factor
+requires the ordinary scan. When products land on the same exponent,
+only their coefficients are added at the original width. A zero sum
+clears that exponent without discarding any signed correction. A later
+product may fill it again. Two literal
+coefficients known to cancel can be reused by their exact node identities;
+matching only a few limbs is not enough.
+
+If the proof does not fit, a short scan can factor pairs of products
+with `d-1` identical factors. A product can have only one such run.
+The pass reserves work for one pair per eligible axis before reusing
+an axis. A fully populated double row can use this scan before the
+column search when even the average product exceeds the work left
+for that search. The estimate selects a strategy, not a rewrite. Each term enters at most one pair. The pass rebuilds the sum
+once, preserving unpaired products and the leading constant. This
+partial improvement does not rely on mask equivalence. A tighter budget
+can nominate a prefix of the terms while still checking the shape of
+every addend. A failed guard cannot spend the work reserved for pairs
+on the same axis. The same scan records terms with at least
+`floor(d/2)` copies of an axis. For degree four and above, taking
+that many copies out of three or more terms can save more than the
+longest pair. Every tail must fit. If a second pair was already
+reserved, the two groups must be disjoint.
+
+An unmatched factor `Z` can take the place of `P` only with an exact
+correction. For a common multiplier `K`, the remainder is `K*(Z-P)` or,
+for two copies, `K*(Z-P)*(Z+P)`. If one truth column is a subset of the
+other, the difference is their XOR with the appropriate sign. A single
+differing assignment can be written as an AND of signed inputs. Otherwise
+the pass can retain an explicit subtraction. A shared correction keeps
+both multipliers, including their signs. The pass can also open one
+independent power row inside a residual product, not a chain of them.
+
+A coefficient equal to just the highest bit observes only parity.
+At that scale even a squared discrepancy contributes `Z XOR P` at bit
+zero. The remaining factors still gate the discrepancy: both disjoint
+axes together make it vanish, and a single surviving axis can leave
+a live correction. For overlapping arms, a sign-bit discrepancy inside
+a power row contributes the parity of `A*B`; two such discrepancies
+cancel. The arithmetic verifier checks this independently: only
+sign-bit differences over the same set of opaque factors can cancel.
+The multiplicities must still be positive. A different factor or a
+different lower bit invalidates this proof. When the constant offset and
+remaining coefficient are both the sign bit `K`, the result can be
+`K * ~X` instead of `K + K * X`. The parity proof can distribute that
+offset only across disjoint regions covering every assignment.
+
+Before reducing the masks of two products separately, the pass can
+recover a common word split under complementary selectors. Disjoint
+AND arms can be joined by OR or XOR. The dual OR arms overlap on the
+word and require AND. If one selector is toggled by another variable,
+the difference stays in that product; the pass does not factor it out
+of both terms. An exact match on the other axis takes priority.
+Projections of repeated squares and shifts must also fit their
+work and scratch limits before opening a shared operand. An extract
+of a variable already has an absolute bit offset. Reading its low
+bit directly does not require opening a second projection.
+
+When two products share a factor, the pass can compare their remaining
+gates on all four assignments of two whole-word inputs. Matching
+columns cancel under opposite coefficients. Parity and carry columns
+with weights one and two give the sum of the inputs. The common factor
+may be nonlinear. When one input has merged into a like gate, removing
+one operand must recover its complete list.
+
+For a multiword coefficient `k`, the low limb only selects the identity.
+The pass reserves work for the remaining limbs. If the gates agree but
+`k` differs from minus one, their product keeps the full `k + 1` scale.
+If the carry weight differs from two, the sum keeps `(k - 2) * (X & Y)`
+inside the common factor. A high bit cannot disappear just because the
+low word matches. Building the correction and materializing a wide zero
+each need their own work and storage.
+
+For two explicit weights the pass computes the coefficient sum or
+difference at its original width. A pair of opposite columns can also
+transfer a factor to the surviving product: when every set bit of
+`R` is in `L`, `P*L - P*R + (L^R)*(A-P)` equals `(L^R)*A`. The
+verifier reads the actual proposed product, including all surviving
+terms. A cancellation may leave two products with one common factor.
+The verifier checks both residual factors, even when they appear as one
+sum in the output. It also checks the bias of a complemented sum and
+every limb of an outer minus sign before distributing it. A rewritten
+field can stand in for the original only after checking its complete
+scale, slice and extension. Factoring `C*X + X*Y = X*(C+Y)` also requires
+the entire constant `C`, even when it is an implicit one.
+A successful full-width identity check can replace the sampled
+guard; an unrecognized result still takes the usual verification path.
+
+An extracted low word and a masked factor are interchangeable only
+after comparing the actual projection. Adding a bias before extraction
+must keep the carry inside the field. Complementing a zero-extended
+field subtracts it from the field mask, not from an all-ones word.
+A one-bit sign extension is the negative of the unsigned bit. For wider
+signed fields the sign fill stays attached to the narrow result.
+
+A surviving term normally remains open to nested search. A bounded
+local pass can instead read a shifted product, indexing shared words
+by both the expression and the number of observed low bits. A right
+shift or a shift count needs the full input; an extraction also needs
+the offset. An inverted logical shift source complements only the bits
+below the first zero-fill bit. Partial readings are never returned as
+standalone full-width results.
+
+`X & S` and `X & (~S | M)` cover every set bit of `X`. In their
+arithmetic sum the overlap `X & S & M` contributes a second time.
+A common multiplier can factor out even when it depends on the selector.
+A missing leading literal on a product means a scale of one, not a
+missing operand. Equal columns can also leave a sign-bit scale: then
+only the parity of the gate survives. A third term keeps its own scale
+and all its factors.
+
+An interior field starts at its actual shift offset. The pass can
+replace a masked shift by the whole unsigned field only when the
+remaining bits are known to be zero. With an arithmetic shift, a
+complementary pair can cancel in the payload while the sign fill
+remains visible. The count keeps its full width, including values at
+or above the data width.
+
+At width one, multiplication is AND and addition is XOR. A packed
+column over at most six free inputs covers every assignment. An input
+can be removed only when both cofactors agree. If four inputs remain,
+the pass can group two whose four cofactors form exactly two classes.
+The class bit and the other two inputs then fit one ternary lookup.
+The result must improve the actual printed cost, not a cost that
+counts the class bit as a free variable. An existing one-bit shift
+can be reused, but the pass does not synthesize a variable shift to
+encode a directed difference. That shift could be out of range in
+LLVM. Failed pair probes leave the unused lookup budget available
+for matching existing subexpressions.
+
+The identity is exact, but a local choice of reading depends on the options.
+When a parent reuses that result, it uses the shortened child rather
+than the original one. The same restriction applies to the parent:
+a later request with more work can still simplify the retained words.
+The cache records the winning root after the final table pass. When that
+pass shortens a table and rebuilds its parents, the intermediate readings
+from the preceding walk are not published.
+
+For four to six inputs the pass can shorten a surviving word by splitting
+its truth table down to three-input recipes. It skips unused branches,
+prices the gates at the actual word width and checks the rebuilt word
+with fresh truth columns and the original input bindings. Both width
+and column must match. If emission and verification together are
+too expensive, the planner can exclude limb scans for gates that
+directly intern signed literals or their pairs. It still charges
+for the nodes, edges, independent read and score. Projected inputs
+retain the full price.
+
+For a word already inside a power partition, a plan over distinct
+variables with no constant leaves can also avoid width-sized identity
+masks. Bitwise construction delays each accumulator until it sees a
+literal or needs the mask for a comparison or a width change. The
+proof still checks the emitted gates, including the chosen polarity.
+An independent selector on a residual can stay attached while its
+source is reduced once.
+
+On a smaller budget, the pass can group literal products
+using `P ^ (P & q) = P & ~q`, check the changed group, and copy the
+remaining terms unchanged. It can refine the surviving groups under
+the remaining budget, keeping the first proved reduction if the next
+one does not fit. The final comparison uses the original bindings.
+If only part of a dense XOR fits, a top-level request can check one
+gate over a prefix and retain every untouched operand. Only adjacent
+product degrees need an axis search. Signed products can share a
+complement. The suffix contributes to rebuilding and scoring; a
+small residual XOR cannot use the shortcut if cancellation could
+expose an unexamined mask.
+A second split can skip an axis only after all of its compatible pairs
+have been removed. When a tight direct plan has several terminal
+recipes over the same three inputs, the builder can reuse already
+constructed subtrees. Only the skipped work is saved; the output still
+gets a fresh column check.
+
+For deep simplification, an exact slice of a literal right shift can
+also become the count of an otherwise unchanged shift. After the
+window rewrite, the pass can compare the projected Boolean inputs
+instead of resynthesizing their former spellings. A changed AND or OR
+under another join retains its original reading in case a different
+grouping of the complement is cheaper. This affects search only, not
+the final proof.
+
+When both the shared source and its selector are large, the pass can
+shorten them separately instead of solving both masked products and
+the source from scratch. A short budget reserves work for the sibling
+and the parent operations. An already checked shift or extension can
+serve another word in the same context, but a different mask still
+requires its own proof. Reusing a shorter source under an existing
+mask does not require the two masks to be complementary.
+
+With a variable selector the pass can compare the two masked columns
+with just the selector bit of the assignment index flipped. This also
+works for a sparse five- or six-input pair. When the selector is the
+last binding, a direct split of a masked word already has a zero half.
+Otherwise, for a source with fewer top-level operands than remaining
+inputs, the pass tries the source first. Gates spanning multiple blocks
+can benefit in either order. This does not cache a sparse column or
+skip the independence check. If the arms agree after the flip, the
+pass can reuse the shorter source and reattach the selector instead
+of synthesizing both arms again. On the
+negative arm, `~(M | ~S)` may save an inversion. The pass compares that
+alternative with `~M & S` when the larger table is affordable.
+
+For a wide result the verifier can reread both expression trees without
+using the candidate's axes, coefficients or cached columns. It enumerates
+the truth columns of bitwise factors over up to six opaque words.
+A variable shift can share an input with another spelling only if the
+operation, data and count agree; a masked count and a zero-extended
+slice must select exactly the same bits. The joint assignment patterns
+define up to four disjoint nonzero regions. Each factor is a sum of
+the words selecting its regions. The verifier expands one homogeneous
+degree at a time and compares coefficients modulo the original word
+width. It checks the entire composition against the original root. At the sign scale
+only parity matters: mixed products of disjoint words are even, and a
+positive power has its base's parity. Constant terms must match exactly.
+Unsupported trees, insufficient verification space or work, and any
+inconclusive comparison fall back to the ordinary verification path.
+
+When an AND `T` and an XOR `P` use the same odd-sized set of literals,
+`T` implies `P`, so `P & ~T = P ^ T`. The pass checks every operand
+and its polarity before combining gated parities. If only one arm fits,
+it reserves the work to rebuild its parents and leaves unopened siblings
+intact. A partial rewrite does not certify the remaining expression.
+The searches respect the work and table limits and keep a result only
+if its reading score improves.
+
+The CLI's `--symbolic-simplify` and the workbench's **Optimization →
+Symbolic simplification** enable this shared pass in HighC and LLVM-to-C.
+
+A projected product digit that crosses a right shift retains the visible
+zero or sign padding. A rotation or scale can expose bit zero of another
+expression; projection accounts for that source before rebuilding the
+digit. In total bit-vector semantics a logical self-shift is zero, since
+every nonnegative integer `x` is less than `2^x`. This does not apply to
+arithmetic shifts or to a count held in a different expression.
+
+For native products, a row can discard high bits of one factor only
+when the coefficient or **other** factors supply enough low zeros. This
+also applies after two masked rows have been factored. To combine
+overlapping digits, separate their disjoint pieces, including sign bits.
+A piece whose first bit is at position `p` needs the low `live - p` bits of
+its coefficient. The earliest surviving piece fixes the common weight.
+An offset outside a mask stays outside it: only an addition that cannot
+carry into another live bit is a bit toggle. An affine product loses
+its mixed term only when its scaled coefficient vanishes at word width.
+
+Before building minterm tables for two quadratic terms, the polynomial
+solver can sometimes rule out a single scaled product of Boolean words.
+With abstract inputs set to zero or all ones, such a product has at most
+one nonzero value. Two different nonzero corner readings therefore
+exclude this candidate. They do not rule out arithmetic factoring or
+any other independent rewrite.
+
+For two distinct variable shifts multiplied by distinct simple gates,
+the pass can sometimes rule out all the region candidates before
+allocating their tables. This requires separate checks for the linear
+sum, common arithmetic factors and the product corners. It says nothing
+about whether the underlying shift sources are independent. The
+structural and product-slice passes can still use relations between
+them.
+
+The coefficient check uses a bit mask as a filter. When two scales
+share a bucket, a second check can distinguish their identities for a
+flat sum of opaque atoms. This avoids normalizing an unchanged sum.
+A true repeated scale, a shared product or an unresolved collision
+still admits the full normalization attempt.
+
+The final finite-selection pass counts toward the reported work. Operands
+precede their users in a symbolic context, so a rewritten root earlier
+than the first conditional cannot contain one. The original conditional
+root, if any, remains a candidate even when the rewritten tree is free of
+selections. All CLI and workbench callers use these same solver rules.
 
 Different words may be split at unrelated cuts, even when later cuts
 depend on the earlier fields in a product. Each aligned product then

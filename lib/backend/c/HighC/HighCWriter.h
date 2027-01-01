@@ -901,6 +901,13 @@ public:
   /// wrap. Segmented offsets disable image backing projection to stay numeric.
   std::string addrStr(const HighExpr &Expr, int ParentPrec = 0,
                       bool ProjectImageBacking = true);
+  /// The address of an actual memory access, as distinct from a value
+  /// passed to another function or used in pointer arithmetic.
+  std::string
+  memoryAddress(const HighExpr &Expr,
+                NdMemoryAddressSpace Space = NdMemoryAddressSpace::Default);
+  std::string addressText(const HighExpr &Expr, int ParentPrec,
+                          bool ProjectImageBacking, bool Dereferenced);
   /// Whether the object the unit defines at \p Addr holds more than the
   /// string \p Literal its first bytes spell, which is then no string: a
   /// vector constant whose first lane is 9 is no L"\t".  A sized object

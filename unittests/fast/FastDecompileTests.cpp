@@ -27,6 +27,7 @@
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/OperationLimits.h"
+#include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/libc/LibCNames.h"
@@ -243,6 +244,147 @@ TEST(FastDecompile, WritesStraightCodeAsAnExpression) {
   EXPECT_NE(Function.find("return rdi + 1;"), std::string::npos) << Function;
 }
 
+TEST(FastDecompile, UsesOwnedX87ContextForMMX) {
+  constexpr va_t Text = 0x401000;
+  constexpr uint8_t Code[] = {0x0f, 0x6e, 0xc1, // MOVD MM0, ECX.
+                              0x0f, 0xfd, 0xc2, // PADDW MM0, MM2.
+                              0x0f, 0x7e, 0xc0, // MOVD EAX, MM0.
+                              0x0f, 0x77,       // EMMS.
+                              0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x400000;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::vector<std::pair<va_t, std::string>> Entries{{Text, "mix_words"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Body = View.Functions.front();
+  ASSERT_TRUE(Body.LeftOut.empty()) << Body.LeftOut;
+  EXPECT_EQ(Body.Text.find("Partial listing."), std::string::npos) << Body.Text;
+  EXPECT_NE(Body.Text.find("__neverd_x87_read_mmx("), std::string::npos)
+      << Body.Text;
+  EXPECT_NE(Body.Text.find("__neverd_x87_write_mmx("), std::string::npos)
+      << Body.Text;
+  EXPECT_NE(Body.Text.find("__neverd_x87_enter_mmx("), std::string::npos)
+      << Body.Text;
+  EXPECT_NE(Body.Text.find("__neverd_x87_step_context("), std::string::npos)
+      << Body.Text;
+  EXPECT_NE(Body.Text.find("return "), std::string::npos) << Body.Text;
+  EXPECT_FALSE(Body.Partial);
+  const fast::FastViewReader Reader(Image, Entries);
+  fast::FastDecompileOutput Local;
+  if (auto Error = Reader.readLocal(Text, Local))
+    FAIL() << llvm::toString(std::move(Error));
+  ASSERT_EQ(Local.Functions.size(), 1u);
+  ASSERT_TRUE(Local.Functions.front().LeftOut.empty());
+  EXPECT_FALSE(Local.Functions.front().Partial);
+  auto Page = Reader.preview(Text);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  ASSERT_TRUE(Page->has_value());
+  EXPECT_FALSE((**Page).Partial);
+  EXPECT_EQ((**Page).Text, Local.Functions.front().Text);
+}
+
+TEST(FastDecompile, OrdersPhysicalMMXStateAroundMemoryAndKeepsEachPC) {
+  constexpr va_t Text = 0x401000;
+  constexpr uint8_t Code[] = {
+      0x0f, 0x6f, 0x09,       // MOVQ MM1, [RCX].
+      0x0f, 0xf6, 0xca,       // PSADBW MM1, MM2.
+      0x0f, 0x7f, 0x0a,       // MOVQ [RDX], MM1.
+      0xc3, 0x0f, 0xf6, 0xca, // The same operation at a different address.
+      0xc3, 0x0f, 0xef, 0xc1, // PXOR MM0, MM1 needs no lifter temporaries.
+      0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x400000;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  constexpr va_t Entries[] = {Text, Text + 10, Text + 14};
+  fast::X64Templates::Table Table;
+  for (va_t Entry : {Text, Text + 10, Text + 14, Text}) {
+    SCOPED_TRACE(Entry);
+    fast::FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+    const auto Registers = fast::registerModel(Image);
+    Explorer.setRegisters(Registers);
+    Explorer.setUnfollowedRegisters(Registers.UnfollowedBegin,
+                                    Registers.UnfollowedEnd);
+    Explorer.shareTemplates(Table);
+    fast::ExploredFunction Function;
+    Explorer.explore(Entry, Function);
+    ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    ASSERT_EQ(Function.Instructions.size(), Entry == Text ? 4u : 2u);
+    EXPECT_FALSE(Function.UsesUnfollowed);
+    EXPECT_TRUE(Function.Intrinsics);
+    for (const auto &Insn : Function.Instructions) {
+      if (Insn.Size == 1)
+        continue;
+      SCOPED_TRACE(Insn.Address);
+      std::vector<std::string> Effects;
+      for (const auto &Kept : Function.Ops[Insn]) {
+        const LowOp Op = Function.Ops.expand(Insn, Kept);
+        if (Op.Opcode == NdOp::LOAD)
+          Effects.push_back("load");
+        if (Op.Opcode == NdOp::STORE)
+          Effects.push_back("store");
+        if (Op.Opcode != NdOp::INTRINSIC)
+          continue;
+        const NdVar *Handle = x87ContextHandleOperand(Op);
+        ASSERT_NE(Handle, nullptr);
+        EXPECT_EQ(*Handle, NdVar::reg(x86reg::X87ContextHandle, 8));
+        switch (static_cast<Intrinsic>(Op.Inputs[0].Offset)) {
+        case Intrinsic::X87ContextStep:
+          EXPECT_EQ(Op.Inputs[2].Offset, 0x9bu);
+          EXPECT_EQ(Op.Inputs[5].Offset, Insn.Address);
+          Effects.push_back("wait");
+          break;
+        case Intrinsic::X87ContextMMXRead:
+          EXPECT_TRUE(Op.Output.isTemp());
+          EXPECT_GE(Op.Output.Offset, TmpBase);
+          EXPECT_EQ((Op.Output.Offset - TmpBase) % TmpStride, 0u);
+          Effects.push_back("read" + std::to_string(Op.Inputs[2].Offset));
+          break;
+        case Intrinsic::X87ContextMMXEnter:
+          Effects.push_back("enter");
+          break;
+        case Intrinsic::X87ContextMMXWrite:
+          EXPECT_TRUE(Op.Inputs[3].isTemp());
+          EXPECT_GE(Op.Inputs[3].Offset, TmpBase);
+          EXPECT_EQ((Op.Inputs[3].Offset - TmpBase) % TmpStride, 0u);
+          Effects.push_back("write" + std::to_string(Op.Inputs[2].Offset));
+          break;
+        default:
+          ADD_FAILURE() << "Unexpected MMX operation";
+        }
+      }
+      if (Insn.Address == Text)
+        EXPECT_EQ(Effects, (std::vector<std::string>{"wait", "load", "enter",
+                                                     "write1"}));
+      else if (Insn.Address == Text + 6)
+        EXPECT_EQ(Effects, (std::vector<std::string>{"wait", "read1", "store",
+                                                     "enter"}));
+      else if (Insn.Address == Text + 14)
+        EXPECT_EQ(Effects, (std::vector<std::string>{"wait", "read0", "read1",
+                                                     "enter", "write0"}));
+      else
+        EXPECT_EQ(Effects, (std::vector<std::string>{"wait", "read1", "read2",
+                                                     "enter", "write1"}));
+    }
+  }
+}
+
 TEST(FastDecompile, KeepsIntegerWorkAroundOpaqueWin64MMX) {
   constexpr va_t Text = 0x401000;
   constexpr uint8_t Code[] = {
@@ -268,25 +410,42 @@ TEST(FastDecompile, KeepsIntegerWorkAroundOpaqueWin64MMX) {
   ASSERT_FALSE(
       static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
   ASSERT_EQ(View.Functions.size(), 3u);
-  const auto &Reg = View.Functions[0];
+  for (const auto &Body : View.Functions) {
+    ASSERT_TRUE(Body.LeftOut.empty()) << Body.LeftOut;
+    EXPECT_FALSE(Body.Partial) << Body.Text;
+  }
+  EXPECT_NE(View.Functions[0].Text.find("__neverd_x87_write_mmx("),
+            std::string::npos);
+  EXPECT_NE(View.Functions[1].Text.find("return 0x2a;"), std::string::npos);
+  const auto &Context = View.Functions[2];
+  ASSERT_TRUE(Context.LeftOut.empty()) << Context.LeftOut;
+  EXPECT_NE(Context.Text.find("__neverd_x87_step_context("), std::string::npos);
+  EXPECT_EQ(Context.Text.find("Partial listing."), std::string::npos);
+
+  // With no owned context the stack walk cannot assign physical slots.
+  // Keep the original fallback, including its refusal to replay a PC-relative
+  // load.
+  Image.X87ContextOverride = false;
+  fast::FastDecompileOutput Opaque;
+  const auto Pair = llvm::ArrayRef(Entries).take_front(2);
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Pair, Opaque)));
+  ASSERT_EQ(Opaque.Functions.size(), 2u);
+  const auto &Reg = Opaque.Functions[0];
   ASSERT_TRUE(Reg.LeftOut.empty()) << Reg.LeftOut;
   EXPECT_NE(Reg.Text.find("Partial listing."), std::string::npos);
   EXPECT_NE(Reg.Text.find("__asm__(\".byte 0xF, 0xEF, 0xC1\")"),
             std::string::npos)
       << Reg.Text;
-  const auto &Mem = View.Functions[1];
+  const auto &Mem = Opaque.Functions[1];
   ASSERT_TRUE(Mem.LeftOut.empty()) << Mem.LeftOut;
   EXPECT_NE(Mem.Text.find("Skipped x87/MMX instruction"), std::string::npos)
       << Mem.Text;
   EXPECT_EQ(Mem.Text.find(".byte"), std::string::npos);
   EXPECT_NE(Mem.Text.find("return 0x2a;"), std::string::npos) << Mem.Text;
-  const auto &Context = View.Functions[2];
-  ASSERT_TRUE(Context.LeftOut.empty()) << Context.LeftOut;
-  EXPECT_NE(Context.Text.find("__neverd_x87_step_context("), std::string::npos);
-  EXPECT_EQ(Context.Text.find("Partial listing."), std::string::npos);
   std::string Walk;
   llvm::raw_string_ostream OS(Walk);
-  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Pair, OS)));
   EXPECT_NE(Walk.find("MMX registers"), std::string::npos);
 }
 
@@ -687,6 +846,114 @@ TEST(FastDecompile, ALocalSizeHintDoesNotLimitTheWalk) {
     for (size_t J = 0; J < Actual.size(); ++J)
       EXPECT_EQ(A.Ops.expand(A.Instructions[I], Actual[J]),
                 B.Ops.expand(B.Instructions[I], Expected[J]));
+  }
+}
+
+TEST(FastDecompile, IndependentWalkStopsAtCachedTransfers) {
+  constexpr va_t Entry = 0x401000;
+  constexpr uint8_t Code[] = {0xe8, 7,    0,    0, 0, 0xc3, // call target; ret
+                              0xff, 0xd0, 0xc3,             // call rax; ret
+                              0x75, 1,    0xc3,             // jne target; ret
+                              0xc3};                        // target
+  const va_t Entries[] = {Entry, Entry + 6, Entry + 9, Entry + 12};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  fast::X64Templates::Table Table;
+  const auto Registers = fast::registerModel(Image);
+  fast::X64Templates Maker;
+  Maker.enable(Image, nullptr, &Table, std::nullopt, &Registers);
+  ASSERT_TRUE(Table);
+  EXPECT_EQ(Table->MarkedFor, &Registers);
+  for (const va_t At : {Entry, Entry + 6, Entry + 9}) {
+    SCOPED_TRACE(At);
+    fast::ExploredFunction Function;
+    {
+      fast::FunctionExplorer Seed(Image, Entries, Owners, NoReturn);
+      Seed.shareTemplates(Table);
+      Seed.explore(At, Function);
+      ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    }
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    size_t Budget = 3;
+    Reader.setReadBudget(&Budget, nullptr, fast::ViewRead::Independent);
+    Reader.shareTemplates(Table);
+    Reader.explore(At, Function);
+    EXPECT_TRUE(Function.Instructions.empty());
+    EXPECT_NE(Function.Refusal.find("whole-program"), std::string::npos);
+    EXPECT_EQ(Budget, 2u);
+
+    Budget = 3;
+    Reader.setReadBudget(&Budget, nullptr, fast::ViewRead::Preview);
+    Reader.explore(At, Function);
+    ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    fast::ExploredFunction Expected;
+    size_t Left = 3;
+    Plain.setReadBudget(&Left, nullptr, fast::ViewRead::Preview);
+    Plain.explore(At, Expected);
+    ASSERT_TRUE(Expected.Refusal.empty()) << Expected.Refusal;
+    ASSERT_EQ(Function.Instructions.size(), Expected.Instructions.size());
+    // A conditional exit can also synthesize a separate transfer.
+    ASSERT_FALSE(Function.Instructions.empty());
+    for (size_t I = 0; I < Function.Instructions.size(); ++I) {
+      EXPECT_EQ(Function.Instructions[I].Address,
+                Expected.Instructions[I].Address);
+      EXPECT_EQ(Function.Instructions[I].Leaves,
+                Expected.Instructions[I].Leaves);
+      EXPECT_EQ(Function.Instructions[I].Target,
+                Expected.Instructions[I].Target);
+    }
+    EXPECT_EQ(Budget, Left);
+    EXPECT_EQ(Budget, 1u);
+  }
+  EXPECT_EQ(Table->Arenas.size(), 1u);
+}
+
+TEST(FastDecompile, PreparedPagesKeepTargetsAndArgumentsLocalToTheWalk) {
+  const auto Image = fixtureImage();
+  const auto Listed = fixtureFunctions();
+  const fast::FastViewReader Reader(Image, Listed);
+  const auto Check = [](const fast::FastFunctionText &Got,
+                        const fast::FastFunctionText &Want) {
+    EXPECT_EQ(Got.Entry, Want.Entry);
+    EXPECT_EQ(Got.Text, Want.Text);
+    EXPECT_EQ(Got.LeftOut, Want.LeftOut);
+    EXPECT_EQ(Got.Partial, Want.Partial);
+    EXPECT_EQ(Got.Instructions, Want.Instructions);
+    EXPECT_EQ(Got.Lines, Want.Lines);
+  };
+  for (const va_t At :
+       {AddOne, Caller, Tail, Either, SumList, Caller, AddOne}) {
+    SCOPED_TRACE(At);
+    const fast::FastViewReader Fresh(Image, Listed);
+    for (const bool Preview : {false, true}) {
+      auto Want =
+          Preview ? Fresh.preview(At)
+                  : fast::fastDecompileIndependentFunction(Image, Listed, At);
+      auto Got = Preview ? Reader.preview(At) : Reader.read(At);
+      ASSERT_TRUE(bool(Want)) << llvm::toString(Want.takeError());
+      ASSERT_TRUE(bool(Got)) << llvm::toString(Got.takeError());
+      ASSERT_EQ(Got->has_value(), Want->has_value());
+      if (*Want)
+        Check(**Got, **Want);
+    }
+    fast::FastDecompileOutput Local, Standalone;
+    auto Error = llvm::joinErrors(
+        Reader.readLocal(At, Local),
+        fast::fastDecompileFunction(Image, Listed, At, Standalone));
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Local.Functions.size(), 1u);
+    ASSERT_EQ(Standalone.Functions.size(), 1u);
+    EXPECT_EQ(Local.Heading, Standalone.Heading);
+    Check(Local.Functions.front(), Standalone.Functions.front());
   }
 }
 
@@ -3642,6 +3909,46 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
   Error = fast::fastDecompileFunction(Image, Listed, AddOne + 1, Output);
   EXPECT_NE(llvm::toString(std::move(Error)).find("no listed function"),
             std::string::npos);
+}
+
+TEST(FastDecompile, PageLookupUsesSortedUniqueEntriesAndRejectsMissingKeys) {
+  const auto Image = fixtureImage();
+  auto Unsorted = fixtureFunctions();
+  std::reverse(Unsorted.begin(), Unsorted.end());
+  Unsorted.emplace_back(AddOne, "alternate_name");
+  const fast::FastViewReader Reader(Image, Unsorted);
+
+  for (va_t At : {AddOne, SumList, Outer}) {
+    fast::FastDecompileOutput Expected, Actual;
+    auto Error =
+        fast::fastDecompileFunction(Image, fixtureFunctions(), At, Expected);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    Error = Reader.readLocal(At, Actual);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Expected.Functions.size(), 1u);
+    ASSERT_EQ(Actual.Functions.size(), 1u);
+    EXPECT_EQ(Actual.Functions.front().Text, Expected.Functions.front().Text);
+    EXPECT_EQ(Actual.Functions.front().Instructions,
+              Expected.Functions.front().Instructions);
+  }
+
+  using Keys = llvm::DenseMapInfo<va_t>;
+  for (va_t Missing :
+       {AddOne + 1, Keys::getEmptyKey(), Keys::getTombstoneKey()}) {
+    auto Page = Reader.read(Missing);
+    ASSERT_FALSE(bool(Page));
+    const std::string Message = llvm::toString(Page.takeError());
+    EXPECT_EQ(Message, "no listed function starts at this address");
+    auto Preview = Reader.preview(Missing);
+    ASSERT_FALSE(bool(Preview));
+    EXPECT_EQ(llvm::toString(Preview.takeError()), Message);
+    fast::FastDecompileOutput Output;
+    Output.Functions.emplace_back();
+    auto Error = Reader.readLocal(Missing, Output);
+    ASSERT_TRUE(bool(Error));
+    EXPECT_EQ(llvm::toString(std::move(Error)), Message);
+    EXPECT_TRUE(Output.Functions.empty());
+  }
 }
 
 TEST(FastDecompile, LocalListingsMatchFreshReadsWhenBodiesCannotBeKept) {
@@ -9847,12 +10154,14 @@ TEST(FastDecompile, TellsCallersWhatIsLeftForAnUnknownImport) {
 }
 
 TEST(FastDecompile, LocalViewsMatchEachBodyWithItsOwnImportAliases) {
-  // Each wrapper moves esi into edi and calls the same stub. Where the
-  // name binds back to the wrapper, the call alone proves no argument.
-  constexpr uint8_t Code[] = {0x89, 0xf7, 0xe8, 17,   0, 0, 0, 0xc3,
-                              0x89, 0xf7, 0xe8, 9,    0, 0, 0, 0xc3,
-                              0x89, 0xf7, 0xe8, 1,    0, 0, 0, 0xc3,
-                              0xff, 0x25, 0xe2, 0x1f, 0, 0};
+  // Each wrapper moves esi into edi and calls a different stub of the
+  // same import. Where the name binds back to the wrapper, the call
+  // alone proves no argument.
+  constexpr uint8_t Code[] = {
+      0x89, 0xf7, 0xe8, 17,   0,    0,    0,    0xc3, 0x89, 0xf7, 0xe8,
+      15,   0,    0,    0,    0xc3, 0x89, 0xf7, 0xe8, 13,   0,    0,
+      0,    0xc3, 0xff, 0x25, 0xe2, 0x1f, 0,    0,    0xff, 0x25, 0xdc,
+      0x1f, 0,    0,    0xff, 0x25, 0xd6, 0x1f, 0,    0};
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Bits = Bitness::Bits64;
@@ -9866,10 +10175,13 @@ TEST(FastDecompile, LocalViewsMatchEachBodyWithItsOwnImportAliases) {
   fasttest::mapBytes(Image, ".got", 0x403000, SegmentFlags::Readable,
                      std::begin(Slot), std::end(Slot));
   fasttest::bindImport(Image, "relay", 0x403000);
+  ASSERT_TRUE(Image.recordImportStub(0x401024, 0));
   ASSERT_TRUE(Image.recordImportStub(0x401018, 0));
+  ASSERT_TRUE(Image.recordImportStub(0x40101e, 0));
   Image.Exports.push_back({"relay", 0, 0x401010, true});
   Image.Exports.push_back({"other", 0, 0x401008, false});
   Image.Exports.push_back({"relay", 0, 0x401000, false});
+  Image.Exports.push_back({"relay", 0, 0x401000, true});
   const std::vector<std::pair<va_t, std::string>> Listed = {
       {0x401000, "first"}, {0x401008, "middle"}, {0x401010, "last"}};
   const fast::FastViewReader Reader(Image, Listed);
@@ -10821,9 +11133,20 @@ TEST(FastDecompile, AnObjectsUndefinedFunctionsAreImportsWithoutABody) {
   EXPECT_EQ(llvm::toString(std::move(Declared)),
             "the object file declares the function at 0x100 and does not "
             "define it: it has no body to read");
+  const auto CheckView = [&] {
+    const fast::FastViewReader Reader(Image, Functions);
+    auto Page = Reader.read(Strlen);
+    ASSERT_FALSE(bool(Page));
+    auto Error = fast::fastDecompileFunction(Image, Functions, Strlen, Output);
+    ASSERT_TRUE(bool(Error));
+    EXPECT_EQ(llvm::toString(Page.takeError()),
+              llvm::toString(std::move(Error)));
+  };
+  CheckView();
   // A module whose system relocates it as it loads it has such a slot for
   // each function it imports.
   Image.IsRelocatable = false;
+  CheckView();
   EXPECT_EQ(fasttest::decompile(Image, Functions), Text);
   llvm::Error Imported =
       fast::fastDecompileFunction(Image, Functions, Strlen, Output);

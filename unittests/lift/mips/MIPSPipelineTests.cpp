@@ -4198,6 +4198,20 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
     DelayRead,
     Store,
     Forwards,
+    NestedUnread,
+    NestedLeafOmitted,
+    NestedOmitted,
+    NestedAfter,
+    NestedDelay,
+    NestedIndirect,
+    NestedPatched,
+    NestedAfterBypass,
+    NestedAfterWrite,
+    NestedRepeated,
+    NestedOther,
+    NestedOmittedPatched,
+    NestedMutual,
+    NestedCycle,
     LaterRead,
     Indirect,
     Patched,
@@ -4208,14 +4222,36 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
   };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (Case C :
-         {Case::Overwrite, Case::Omitted, Case::Bypass, Case::DelayRead,
-          Case::Store, Case::Forwards, Case::LaterRead, Case::Indirect,
-          Case::Patched, Case::PatchedCaller, Case::LastUnread, Case::LastRead,
-          Case::Floating}) {
+    for (Case C : {Case::Overwrite,
+                   Case::Omitted,
+                   Case::Bypass,
+                   Case::DelayRead,
+                   Case::Store,
+                   Case::Forwards,
+                   Case::NestedUnread,
+                   Case::NestedLeafOmitted,
+                   Case::NestedOmitted,
+                   Case::NestedAfter,
+                   Case::NestedDelay,
+                   Case::NestedIndirect,
+                   Case::NestedPatched,
+                   Case::NestedAfterBypass,
+                   Case::NestedAfterWrite,
+                   Case::NestedRepeated,
+                   Case::NestedOther,
+                   Case::NestedOmittedPatched,
+                   Case::NestedMutual,
+                   Case::NestedCycle,
+                   Case::LaterRead,
+                   Case::Indirect,
+                   Case::Patched,
+                   Case::PatchedCaller,
+                   Case::LastUnread,
+                   Case::LastRead,
+                   Case::Floating}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
       // The delay slot copies the current frame address into an argument
-      // register. Only a full overwrite on every callee path hides it.
+      // register. No callee may observe the incoming frame address.
       std::array<uint32_t, 9> Caller{0x67bdffc0, 0xffbf0038, 0x0c004060,
                                      0x03a02025, // jal target; move a0,sp
                                      0,          0,          0xdfbf0038,
@@ -4230,9 +4266,28 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
         Target = {0x03e00008, 0x00801025};
       if (C == Case::Store)
         Target = {0x67bdfff0, 0xffa40000, 0x03e00008, 0x67bd0010};
-      if (C == Case::Forwards)
+      const bool Nested = C >= Case::NestedUnread && C <= Case::NestedCycle;
+      if (C == Case::Forwards || Nested)
         Target = {0x67bdfff0, 0xffbf0008, 0x0c004070, 0,
                   0xdfbf0008, 0x03e00008, 0x67bd0010};
+      if (C == Case::NestedAfter)
+        Target.insert(Target.begin() + 4, 0x00801025); // move v0,a0
+      if (C == Case::NestedAfterBypass)
+        Target.insert(
+            Target.begin() + 4,
+            {0x10a00002, 0, 0x00801025}); // beqz a1,done; nop; move v0,a0
+      if (C == Case::NestedAfterWrite)
+        Target.insert(Target.begin() + 4, {0x24040009, 0x00801025});
+      if (C == Case::NestedRepeated || C == Case::NestedOther)
+        Target.insert(
+            Target.begin() + 4,
+            {C == Case::NestedRepeated ? 0x0c004070u : 0x0c004080u, 0});
+      if (C == Case::NestedDelay)
+        Target[3] = 0x00802825; // move a1,a0
+      if (C == Case::NestedIndirect)
+        Target[2] = 0x0320f809; // jalr t9
+      if (C == Case::NestedCycle)
+        Target[2] = 0x0c004060; // jal target
       if (C == Case::LaterRead)
         Caller[4] = 0x0c004070; // jal consumer
       if (C == Case::Indirect)
@@ -4254,7 +4309,14 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
       }
       File.Bytes[0xe5] = 2;
       File.Bytes[0xe7] = 1;
-      File.Bytes.resize(0x1c8);
+      std::vector<uint32_t> Consumer{
+          0x03e00008,
+          Nested ? 0x24020007u : 0x00801025u}; // li v0,7 or move v0,a0
+      if (C == Case::NestedMutual) {
+        Consumer = Target;
+        Consumer[2] = 0x0c004060; // jal target
+      }
+      File.Bytes.resize(0x208);
       const size_t P = File.Is64 ? 64 : 52;
       File.put(P + (File.Is64 ? 32 : 16), File.Bytes.size(), File.Is64 ? 8 : 4);
       File.put(P + (File.Is64 ? 40 : 20), File.Bytes.size(), File.Is64 ? 8 : 4);
@@ -4262,14 +4324,20 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
         File.put(0x100 + 4 * I, Caller[I], 4);
       for (unsigned I = 0; I < Target.size(); ++I)
         File.put(0x180 + 4 * I, Target[I], 4);
-      File.put(0x1c0, 0x03e00008, 4);
-      File.put(0x1c4, 0x00801025, 4); // move v0,a0
+      for (unsigned I = 0; I < Consumer.size(); ++I)
+        File.put(0x1c0 + 4 * I, Consumer[I], 4);
+      File.put(0x200, 0x03e00008, 4);
+      File.put(0x204, 0x00801025, 4); // move v0,a0
       auto Image = ELFLoader().loadBuffer(File.buffer());
       ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
       Image->Symbols.push_back(
           {"caller", Image->Entry, 4 * Caller.size(), true});
       Image->Symbols.push_back({"target", 0x10180, 4 * Target.size(), true});
-      Image->Symbols.push_back({"consumer", 0x101c0, 8, true});
+      Image->Symbols.push_back(
+          {"consumer", 0x101c0, 4 * Consumer.size(), true});
+      Image->Symbols.push_back({"reader", 0x10200, 8, true});
+      if (C == Case::NestedPatched || C == Case::NestedOmittedPatched)
+        Image->BytePatchRanges.emplace_back(0x101c4, 1);
       if (C == Case::Patched || C == Case::PatchedCaller)
         Image->BytePatchRanges.emplace_back(
             C == Case::Patched ? 0x10184 : 0x1010c, 1);
@@ -4278,13 +4346,24 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
         llvm::LLVMContext Context;
         PipelineOptions Options;
         Options.OnlyFunctionEntries = {Image->Entry};
-        if (C != Case::Omitted)
+        const bool CallerOnly = C == Case::Omitted ||
+                                C == Case::NestedOmitted ||
+                                C == Case::NestedOmittedPatched;
+        if (!CallerOnly)
           Options.OnlyFunctionEntries.insert(0x10180);
+        if (Nested && !CallerOnly && C != Case::NestedLeafOmitted)
+          Options.OnlyFunctionEntries.insert(0x101c0);
+        if (C == Case::NestedOther)
+          Options.OnlyFunctionEntries.insert(0x10200);
         Options.LiftMode = LLVM;
         Options.EmitDumpOutput = false;
         auto Result = Pipeline().run(*Image, Context, Options);
-        EXPECT_EQ(Result.Success, C == Case::Overwrite || C == Case::Omitted ||
-                                      C == Case::LastUnread)
+        EXPECT_EQ(Result.Success,
+                  C == Case::Overwrite || C == Case::Omitted ||
+                      C == Case::LastUnread || C == Case::NestedUnread ||
+                      C == Case::NestedLeafOmitted ||
+                      C == Case::NestedOmitted || C == Case::NestedAfterWrite ||
+                      C == Case::NestedRepeated)
             << Result.Error;
         if (!Result.Success) {
           const auto *Reason = C == Case::Floating
@@ -4611,6 +4690,14 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
     SplitOmitted,
     SplitPatched,
     SplitLoad,
+    SplitData,
+    SplitDataOmitted,
+    SplitDataPatched,
+    SplitPriorStore,
+    SplitDataStore,
+    SplitDataFrame,
+    SplitDataSaved,
+    JoinedData,
     SplitReplaced,
     SplitOverwritten,
     SplitFrameArgument,
@@ -4654,7 +4741,11 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                    Case::SplitScratch,     Case::SplitStack,
                    Case::SplitCondition,   Case::SplitScratchCondition,
                    Case::SplitOmitted,     Case::SplitPatched,
-                   Case::SplitLoad,        Case::SplitReplaced,
+                   Case::SplitLoad,        Case::SplitData,
+                   Case::SplitDataOmitted, Case::SplitDataPatched,
+                   Case::SplitPriorStore,  Case::SplitDataStore,
+                   Case::SplitDataFrame,   Case::SplitDataSaved,
+                   Case::JoinedData,       Case::SplitReplaced,
                    Case::SplitOverwritten, Case::SplitFrameArgument,
                    Case::JoinedResult,     Case::JoinedStack,
                    Case::Argument,         Case::Literal,
@@ -4677,6 +4768,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       const bool Wide = isMIPS64(A);
       const bool Omitted =
           C == Case::SplitOmitted || C == Case::SplitPatched ||
+          C == Case::SplitDataOmitted || C == Case::SplitDataPatched ||
           C == Case::Omitted || C == Case::OmittedLiteral ||
           C == Case::OmittedDataRead || C == Case::OmittedPatchedRead ||
           C == Case::OmittedScratch || C == Case::OmittedPatched ||
@@ -4730,6 +4822,32 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
           Callee.front() = 0x13a00003; // beq sp,zero,second
         if (C == Case::SplitScratchCondition)
           Callee.front() = 0x12200003; // beq s1,zero,second
+      }
+      if (C == Case::SplitData || C == Case::SplitDataOmitted ||
+          C == Case::SplitDataPatched || C == Case::SplitPriorStore ||
+          C == Case::SplitDataStore || C == Case::SplitDataFrame ||
+          C == Case::SplitDataSaved || C == Case::JoinedData) {
+        // Both the branch predicate and the values returned in the delay
+        // slots read data through a literal base. No incoming pointer is used.
+        Callee = {0x3c080001, 0x8d020178, // lui t0,1; lw v0,0x178(t0)
+                  0x10400003, 0,          // beqz v0,second; nop
+                  0x03e00008, 0x8d020170, // jr ra; lw v0,0x170(t0)
+                  0x03e00008, 0x8d020174};
+        if (C == Case::JoinedData) {
+          // The two loads reach a single return via a PHI.
+          Callee[4] = 0x10000002;
+          Callee[6] = 0x8d020174;
+          Callee[7] = 0x03e00008;
+          Callee.push_back(0);
+        }
+        if (C == Case::SplitPriorStore)
+          Caller[3] = 0xae110000; // sw s1,0(s0) in the first call's delay slot
+        if (C == Case::SplitDataStore)
+          Callee[3] = 0xace20000; // sw v0,0(a3)
+        if (C == Case::SplitDataFrame)
+          Callee[1] = 0x8fa20000; // lw v0,0(sp)
+        if (C == Case::SplitDataSaved)
+          Callee.back() = 0x8e220000; // lw v0,0(s1)
       }
       if (C == Case::JoinedResult || C == Case::JoinedStack)
         Callee = {0x10800003,
@@ -4824,7 +4942,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       Image->Symbols.back().Name = "publish";
       Image->Symbols.push_back(Symbol::makeFunc(0x10180, Callee.size() * 4));
       Image->Symbols.back().Name = "scale";
-      if (C == Case::SplitPatched)
+      if (C == Case::SplitPatched || C == Case::SplitDataPatched)
         Image->BytePatchRanges.emplace_back(0x10194, 4);
       if (C == Case::OmittedPatched || C == Case::OmittedPatchedRead)
         Image->BytePatchRanges.emplace_back(0x10188, 4);
@@ -4841,13 +4959,14 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         EXPECT_EQ(Result.Success,
                   C == Case::SplitResult || C == Case::SplitOmitted ||
                       C == Case::JoinedResult || C == Case::SplitOverwritten ||
-                      C == Case::Argument || C == Case::Literal ||
-                      C == Case::LogicalShift || C == Case::ArithmeticShift ||
-                      C == Case::Compare || C == Case::SignedCompare ||
-                      C == Case::MoveZero || C == Case::MoveNonzero ||
-                      C == Case::DataRead || C == Case::DataChain ||
-                      C == Case::OmittedDataRead || C == Case::Omitted ||
-                      C == Case::OmittedLiteral)
+                      C == Case::SplitData || C == Case::SplitDataOmitted ||
+                      C == Case::JoinedData || C == Case::Argument ||
+                      C == Case::Literal || C == Case::LogicalShift ||
+                      C == Case::ArithmeticShift || C == Case::Compare ||
+                      C == Case::SignedCompare || C == Case::MoveZero ||
+                      C == Case::MoveNonzero || C == Case::DataRead ||
+                      C == Case::DataChain || C == Case::OmittedDataRead ||
+                      C == Case::Omitted || C == Case::OmittedLiteral)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),

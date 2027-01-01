@@ -396,9 +396,12 @@ void neverd::runTaskWorkers(unsigned Count, void (*Body)(void *),
 
 void neverd::runWithPipelineStack(void (*Body)(void *), void *Context) {
 #if NEVERD_USE_TBB && defined(NEVERD_SWITCHES_STACKS)
-  // Only the outer caller can lend a stack. Keep the native path when it
-  // has room already or when a stack switch cannot be made.
-  if (!InPipelineTask && !hasSpareWorkerStack()) {
+  // The initial thread's native stack can grow or change limits. Asking
+  // glibc for its current bounds can scan the process mappings at every
+  // batch. Give the whole request one known range instead. A nested
+  // request already on that stack still checks its remaining headroom.
+  if (!InPipelineTask &&
+      ((!KnownStack.Bytes && onInitialThread()) || !hasSpareWorkerStack())) {
     static PipelineStackSlot Slot;
     if (runGuarded(kDecompilerMainStackSize, Body, Context, &Slot))
       return;

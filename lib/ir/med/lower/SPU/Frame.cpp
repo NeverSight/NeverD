@@ -25,9 +25,11 @@
 #include "neverd/lift/SPU/SPURegisters.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -215,11 +217,68 @@ bool privateTransfers(const MedFunc &Func, const Definitions &Defs,
   return Accesses.empty();
 }
 
+// Stage only words actually written on a path to the transfer. Give SSA
+// their uses before it can discard a definition or prune a needed join.
+// An earlier call ends the proof that unchanged entry words still reach us.
+using BlockMap = llvm::DenseMap<int, const MedBlock *>;
+void findPreparedWords(const MedBlock &At, size_t Before,
+                       const BlockMap &Blocks, CallbackInputs &Inputs,
+                       size_t &Budget) {
+  llvm::DenseSet<int> Visited;
+  llvm::SmallVector<std::pair<const MedBlock *, size_t>, 8> Work;
+  Work.emplace_back(&At, Before);
+  auto Charge = [&]() {
+    if (!Budget)
+      throw LowToMedConversionError("SPU call argument work budget exceeded");
+    --Budget;
+  };
+  while (!Work.empty()) {
+    auto [Block, End] = Work.pop_back_val();
+    if (Block->isRuntimeEntry())
+      throw LowToMedConversionError("unsupported SPU event entry");
+    bool Stopped = false;
+    while (End) {
+      Charge();
+      const auto &Op = Block->Ops[--End];
+      if (Op.Dead)
+        continue;
+      const auto &V = Op.Output;
+      if (V.Kind == MedVar::Reg && V.Size && V.RegOff >= word(kFirstArgument) &&
+          V.RegOff < word(kLastArgument + 1)) {
+        if (V.Size != kWordBytes || V.RegOff % kWordBytes)
+          throw LowToMedConversionError("invalid SPU argument word");
+        Inputs.Written.set((V.RegOff - word(kFirstArgument)) / kWordBytes);
+      }
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        Inputs.FromEntry = false;
+        Stopped = true;
+        break;
+      }
+    }
+    if (Stopped)
+      continue;
+    for (int P : Block->Preds) {
+      Charge();
+      if (!Visited.insert(P).second)
+        continue;
+      const auto *Pred = Blocks.lookup(P);
+      if (!Pred)
+        throw LowToMedConversionError("missing SPU call predecessor");
+      Work.emplace_back(Pred, Pred->Ops.size());
+    }
+  }
+  const auto Count = Inputs.Written.count();
+  if (Count > Budget)
+    throw LowToMedConversionError("SPU call argument work budget exceeded");
+  Budget -= Count;
+}
+
 } // namespace
 
 // Capture the register uses before SSA can discard words that only
 // the callee observes. A proven independent leaf needs no device frame.
 void prepareFrameCalls(MedFunc &Func, const Functions *Callees, int &Next,
+                       CallbackEntries &Callbacks,
                        llvm::function_ref<MedVar(const NdVar &)> Bind) {
   if (Func.AnalysisOnly || Func.SkippedSSA)
     return;
@@ -228,6 +287,31 @@ void prepareFrameCalls(MedFunc &Func, const Functions *Callees, int &Next,
     return !Op.Dead && !Op.IsTailCall &&
            (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL);
   };
+  // Scan the unmodified CFG. An event guard can separate a prepared
+  // register and its use, even when they share a physical instruction.
+  BlockMap Blocks;
+  size_t ArgumentBudget = limits::ir::kSourceEntrySpillWork;
+  for (const auto &B : Func.Blocks) {
+    for (size_t I = 0; I < B.Ops.size(); ++I) {
+      const auto &Op = B.Ops[I];
+      if (Op.Dead || Op.Opcode != NdOp::INDIR_CALL)
+        continue;
+      if (Op.IsTailCall || Op.DoesNotReturn || Op.SourceCallHint ||
+          !Op.CallSiteId || Op.NumInputs != 1 ||
+          Op.Inputs[0].Size != kWordBytes || Op.Output.Kind != MedVar::Reg ||
+          Op.Output.RegOff != word(kFirstArgument) ||
+          Op.Output.Size != kWordBytes || !Op.IntrinsicOutputs.empty())
+        throw LowToMedConversionError("unsupported SPU indirect call shape");
+      if (Blocks.empty())
+        for (const auto &Block : Func.Blocks)
+          if (!Blocks.try_emplace(Block.Id, &Block).second)
+            throw LowToMedConversionError("duplicate SPU block identity");
+      auto [It, Added] = Callbacks.try_emplace(Op.CallSiteId);
+      if (!Added)
+        throw LowToMedConversionError("duplicate SPU indirect call");
+      findPreparedWords(B, I, Blocks, It->second, ArgumentBudget);
+    }
+  }
   auto Temp = [&](uint16_t Size) {
     if (Next == std::numeric_limits<int>::max())
       throw LowToMedConversionError("SPU call frame identity overflow");
@@ -253,12 +337,74 @@ void prepareFrameCalls(MedFunc &Func, const Functions *Callees, int &Next,
         throw LowToMedConversionError("invalid SPU call address");
       const bool Returns = !Op.DoesNotReturn;
       enterFrame(Result, Address, Bind, Temp, scalar);
+      if (Op.Opcode == NdOp::INDIR_CALL) {
+        const auto &Written = Callbacks.at(Op.CallSiteId).Written;
+        for (unsigned I = 0; I < kArgumentWords; ++I) {
+          if (!Written.test(I))
+            continue;
+          const auto V = Bind(
+              NdVar::reg(word(kFirstArgument) + I * kWordBytes, kWordBytes));
+          stageCallWord(Result, Address, I, V, scalar);
+        }
+      }
       Result.push_back(std::move(Op));
       if (Returns)
         leaveFrame(Result, Address, scalar);
     }
     B.Ops = std::move(Result);
   }
+}
+
+// Keep the physical call for SSA and register discovery. Its target
+// is a local-store PC, never a native function pointer. After recovery
+// bind unchanged parameter words in addition to explicit preparations.
+// Words absent from this source interface belong to the device context.
+bool dispatchCallbacks(MedFunc &Func, const CallbackEntries &Callbacks) {
+  if (Func.AnalysisOnly)
+    return false;
+  size_t Budget = limits::ir::kSourceEntrySpillWork;
+  bool Changed = false;
+  for (auto &B : Func.Blocks) {
+    if (llvm::none_of(B.Ops, [](const MedOp &Op) {
+          return !Op.Dead && Op.Opcode == NdOp::INDIR_CALL;
+        }))
+      continue;
+    std::vector<MedOp> Result;
+    Result.reserve(B.Ops.size());
+    for (auto &Op : B.Ops) {
+      if (!Op.Dead && Op.Opcode == NdOp::INDIR_CALL) {
+        const auto It = Callbacks.find(Op.CallSiteId);
+        if (It == Callbacks.end() || !validPC(Op.Addr) || Op.IsTailCall ||
+            Op.DoesNotReturn || Op.SourceCallHint ||
+            !Op.IntrinsicOutputs.empty() || Op.Output.TheArch != Arch::SPU ||
+            !projectCallback(
+                Op, [](const MedVar &V) { return V.ConstVal; }, scalar))
+          throw LowToMedConversionError("unavailable SPU callback state");
+        if (It->second.FromEntry) {
+          for (const auto &P : Func.Params) {
+            if (P.RegOff < word(kFirstArgument) ||
+                P.RegOff >= word(kLastArgument + 1) ||
+                P.RegOff % kQuadwordBytes || P.Size != kWordBytes)
+              throw LowToMedConversionError("invalid SPU callback parameter");
+            const unsigned I =
+                (P.RegOff - word(kFirstArgument)) / kQuadwordBytes;
+            const auto Index = I * kWordsPerRegister;
+            if (!It->second.Written.test(Index)) {
+              if (!Budget)
+                throw LowToMedConversionError(
+                    "SPU call argument work budget exceeded");
+              --Budget;
+              stageCallWord(Result, Op.Addr, Index, P, scalar);
+            }
+          }
+        }
+        Changed = true;
+      }
+      Result.push_back(std::move(Op));
+    }
+    B.Ops = std::move(Result);
+  }
+  return Changed;
 }
 
 bool projectMemory(MedFunc &Func, const Functions *Callees) {

@@ -49,7 +49,6 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
-#include <regex>
 #include <set>
 #include <string>
 #include <tuple>
@@ -1466,13 +1465,19 @@ int main(void) {
     }
 }
 
-void runCleanupFrameSource(const std::string &Source) {
+void runCleanupFrameSource(const std::string &Source,
+                           bool FrameAddress = true) {
   const std::string Providers = R"C(
+#include <stdint.h>
 #include <stdio.h>
 static bool should_throw;
 static int cleaned;
+static int64_t saved_value;
 static int fixture_getchar(void) {
-  if (should_throw) throw 42;
+  if (should_throw) {
+    ++saved_value;
+    throw 42;
+  }
   return 0;
 }
 static int fixture_putchar(int value) { cleaned = value; return value; }
@@ -1481,21 +1486,33 @@ static int fixture_putchar(int value) { cleaned = value; return value; }
 #define getchar fixture_getchar
 #define putchar fixture_putchar
 )C";
-  source_call_execution_test::compileAndRun(
-      Providers + Source + R"C(
+  // The saved pointer is live across the throwing call. Its pointee can
+  // change there, so an early load or a read from the frame is incorrect.
+  const std::string Call = FrameAddress ? R"C(
+    const int expected = 7;
+    auto invoke = [&] { return protected_value(7, branch); };
+)C"
+                                        : R"C(
+    saved_value = 20 + branch;
+    const int expected = 21 + branch;
+    auto invoke = [&] { return protected_value(7, branch, &saved_value); };
+)C";
+  source_call_execution_test::compileAndRun(Providers + Source + R"C(
 int main(void) {
   for (int branch = 0; branch != 2; ++branch) {
+)C" + Call + R"C(
     should_throw = false;
     cleaned = 0;
-    if (protected_value(7, branch) != 7 || cleaned) return 1;
+    if (invoke() != 7 || cleaned) return 1;
     should_throw = true;
-    try { protected_value(7, branch); return 2; }
-    catch (int value) { if (value != 42 || cleaned != 7) return 3; }
+    try { invoke(); return 2; }
+    catch (int value) { if (value != 42 || cleaned != expected) return 3; }
   }
   return 0;
 }
 )C",
-      {"--driver-mode=g++", "-x", "c++", "-std=c++20"});
+                                            {"--driver-mode=g++", "-x", "c++",
+                                             "-std=c++20"});
 }
 
 TEST(AAPCS64CallContract, CxxCleanupUsesTheFrameAtTheThrowingCall) {
@@ -1573,17 +1590,13 @@ TEST(AAPCS64CallContract, CleanupFrameAddressesAlsoSurviveInSavedRegisters) {
       // the very same register carried a frame address in the previous run:
       // the pad reads through what the register held at the call that threw,
       // the third parameter, as the unwinder restores it.
-      const std::regex ThroughSaved(
-          R"re((\w+) = arg2;[\s\S]*putchar\(\*\(int64_t \*\)\1\))re");
-      EXPECT_TRUE(std::regex_search(Source, ThroughSaved)) << Source;
       EXPECT_EQ(Source.find("incoming register has no definition"),
                 std::string::npos)
           << Source;
       EXPECT_EQ(Source.find("unknown register"), std::string::npos) << Source;
-      continue;
     }
     ASSERT_EQ(Source.find("unknown value"), std::string::npos) << Source;
-    runCleanupFrameSource(Source);
+    runCleanupFrameSource(Source, FrameAddress);
   }
 }
 

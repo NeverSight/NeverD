@@ -115,6 +115,64 @@ ExprPtr cast(ExprPtr Value, TypeRef Type) {
   return E;
 }
 
+TEST(CMemoryCopy, ZeroIsAMachineAddressOnlyWhenDereferenced) {
+  const auto U64 = NdType::makeInt(8, false);
+  const auto Zero = HighExpr::makeConst(0, 8);
+  HighFunc Load, Store, Value;
+  Load.Name = "load_zero";
+  Load.ReturnType = U64;
+  Load.Body = {ret(HighExpr::makeLoad(Zero, U64))};
+  Store.Name = "store_zero";
+  Store.Params = {{"bits", U64}};
+  Store.ReturnType = NdType::makeVoid();
+  HighStmt Write;
+  Write.Kind = StmtKind::Store;
+  Write.StoreAddr = Zero;
+  Write.StoreVal = param(0, U64);
+  Store.Body = {Write};
+  Value.Name = "plain_zero";
+  Value.ReturnType = U64;
+  Value.Body = {ret(Zero)};
+
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64-i64:64-i128:128"
+define i64 @load_zero() null_pointer_is_valid {
+  %x = load i64, ptr null, align 1
+  ret i64 %x
+}
+define void @store_zero(i64 %bits) null_pointer_is_valid {
+  store i64 %bits, ptr null, align 1
+  ret void
+}
+define i64 @plain_zero() {
+  ret i64 0
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  for (bool LLVM : {false, true})
+    for (bool Unaligned : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      SCOPED_TRACE(Unaligned);
+      CEmitterOptions Opts;
+      Opts.TheArch = Arch::X64;
+      Opts.UseUnalignedPointers = Unaligned;
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      if (LLVM) {
+        ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Opts));
+      } else {
+        ASSERT_TRUE(HighCEmitter().emit({Load, Store, Value}, OS, Opts));
+      }
+      EXPECT_EQ(llvm::StringRef(Source).count("(volatile uintptr_t[]){0}"), 2u)
+          << Source;
+      compileAndRun(Source +
+                    "\nint main(void) { return plain_zero() != 0; }\n");
+    }
+}
+
 TEST(CMemoryCopy, HighCExecutesCopiesAtTheirOriginalEvaluationPoint) {
   const auto U64 = NdType::makeInt(8, false);
   const auto I64 = NdType::makeInt(8, true);

@@ -13040,6 +13040,62 @@ TEST(HighControlFlowSemantics, ProvedNoReturnCalleeIsDeclaredNoreturn) {
   }
 }
 
+TEST(HighControlFlowSemantics, IndirectNoReturnEndsOnlyItsOwnPath) {
+  // An indirect call has no declaration to carry a noreturn attribute.
+  // The call can be a statement, a discarded result or an expression.
+  MedVar Target;
+  Target.Kind = MedVar::Param;
+  Target.Id = 0;
+  Target.Size = 8;
+  for (StmtKind Kind : {StmtKind::Call, StmtKind::Assign, StmtKind::ExprStmt})
+    for (bool NoReturn : {false, true}) {
+      SCOPED_TRACE(static_cast<int>(Kind));
+      SCOPED_TRACE(NoReturn);
+      auto Call =
+          HighExpr::makeCall("indirect", 0, {HighExpr::makeConst(7, 8)});
+      Call->IsIndirectCall = true;
+      Call->IndirectTarget = HighExpr::makeVar(Target);
+      Call->DoesNotReturn = NoReturn;
+      HighStmt Invoke;
+      Invoke.Kind = Kind;
+      Invoke.Addr = 0x1004;
+      if (Kind == StmtKind::Call)
+        Invoke.CallExpr = Call;
+      else
+        Invoke.Val = Call;
+      if (Kind == StmtKind::Assign)
+        Invoke.Dst = local(1);
+      HighFunc F;
+      F.Name = "checked";
+      F.Entry = 0x1000;
+      F.Params = {{"target", NdType::makeInt(8, false)}};
+      F.ReturnType = NdType::makeInt(8);
+      HighStmt Test;
+      Test.Kind = StmtKind::If;
+      Test.Addr = 0x1000;
+      Test.Cond = HighExpr::makeVar(Target);
+      Test.Body = {Invoke};
+      F.Body = {Test, result(0x1008, HighExpr::makeConst(42, 8))};
+      std::string Source;
+      llvm::raw_string_ostream Stream(Source);
+      ASSERT_TRUE(HighCEmitter().emit({F}, Stream, {}));
+      Stream.flush();
+      const size_t Arm = Source.find("if (");
+      ASSERT_NE(Arm, std::string::npos) << Source;
+      const size_t End = Source.find('}', Arm);
+      ASSERT_NE(End, std::string::npos) << Source;
+      const size_t Stop = Source.find("__builtin_unreachable()", Arm);
+      const size_t Argument = Source.find("(uint64_t)7", Arm);
+      ASSERT_LT(Argument, End) << Source;
+      EXPECT_EQ(Stop != std::string::npos, NoReturn) << Source;
+      if (NoReturn) {
+        EXPECT_LT(Argument, Stop) << Source;
+        EXPECT_LT(Stop, End) << Source;
+      }
+      EXPECT_NE(Source.find("return ", End), std::string::npos) << Source;
+    }
+}
+
 TEST(HighControlFlowSemantics, UnreachableCleanupDropsCodeAfterAJump) {
   // v = 1; goto X; v = 2; X: return v; -- nothing enters `v = 2`.
   HighFunc F;
@@ -16584,6 +16640,126 @@ TEST(HighControlFlowDAG, SharedPurePrefixCannotHideAnEffectfulSibling) {
   EXPECT_EQ(Body.front().Kind, StmtKind::Assign);
   EXPECT_EQ(Body.front().Val, Value);
   EXPECT_TRUE(containsVariable(Body));
+}
+
+TEST(HighControlFlowSemantics, StoreEntryMayBypassThePrecedingLoad) {
+  // On the taken edge the write stores the earlier value of the local.
+  // Only the fallthrough path writes back the bytes it read.
+  for (bool MemoryDestination : {false, true}) {
+    SCOPED_TRACE(MemoryDestination);
+    auto Read = assign(0x100c, 1, 0);
+    Read.Val = loadSlot();
+    auto Write = storeSlot(0x1010, local(1));
+    if (MemoryDestination) {
+      Write = assign(0x1010, 1, 0);
+      Write.Dst = loadSlot();
+      Write.Val = local(1);
+    }
+    HighFunc F;
+    F.Body = {storeSlot(0x1000, HighExpr::makeConst(7, 8)),
+              assign(0x1004, 1, 29),
+              conditional(0x1008, Write.Addr),
+              Read,
+              Write,
+              result(0x1014, loadSlot())};
+    ASSERT_EQ(execute(F, 0, true), 7u);
+    ASSERT_EQ(execute(F, 1, true), 29u);
+    eliminateUnusedValues(F);
+    EXPECT_EQ(execute(F, 0, true), 7u);
+    EXPECT_EQ(execute(F, 1, true), 29u);
+  }
+}
+
+TEST(HighControlFlowSemantics, EqualAddressCallsStillExecuteTwice) {
+  const auto Address = [] {
+    auto E = HighExpr::makeCall("next_address", 0x4000, {});
+    E->Type = NdType::makeInt(8);
+    return E;
+  };
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = HighExpr::makeLoad(Address(), NdType::makeInt(8));
+  auto Write = storeSlot(0x1004, local(1));
+  Write.StoreAddr = Address();
+  HighFunc F;
+  F.Body = {Read, Write, result(0x1008, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::Store);
+  EXPECT_EQ(F.Body[1].StoreAddr, Write.StoreAddr);
+}
+
+TEST(HighControlFlowSemantics, UninterruptedStoreBackKeepsOnlyTheRead) {
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = loadSlot();
+  HighFunc F;
+  F.Body = {Read, storeSlot(0x1004, local(1)), storeSlot(0x1008, local(1)),
+            result(0x100c, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 2u);
+  EXPECT_EQ(F.Body.front().Val, Read.Val);
+  EXPECT_EQ(F.Body.back().Kind, StmtKind::Return);
+}
+
+TEST(HighControlFlowSemantics, StoreEntryCanAlsoBeAnExceptionHandler) {
+  HighStmt Try;
+  Try.Kind = StmtKind::SEHTry;
+  Try.Addr = 0x1000;
+  Try.EHRange = {0x1000, 0x1004};
+  auto &Clause = Try.EHClauses.emplace_back();
+  Clause.Kind = HighEHClauseKind::SEHExcept;
+  Clause.HandlerVA = 0x1008;
+  auto Read = assign(0x1004, 1, 0);
+  Read.Val = loadSlot();
+  HighFunc F;
+  F.Body = {Try, Read, storeSlot(0x1008, local(1)), result(0x100c, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 4u);
+  EXPECT_EQ(F.Body[2].Kind, StmtKind::Store);
+}
+
+TEST(HighControlFlowSemantics, NarrowViewDoesNotRestoreTheLoadedWord) {
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = loadSlot();
+  auto Write = assign(0x1004, 1, 0);
+  Write.Dst = loadSlot();
+  Write.Val = local(1);
+  Write.Val->Type = NdType::makeInt(4);
+  HighFunc F;
+  F.Body = {Read, Write, result(0x1008, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body[1].Dst, Write.Dst);
+}
+
+TEST(HighControlFlowDAG, StoreBackBoundsSharedAddressComparison) {
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = HighExpr::makeLoad(sharedConstant(30), NdType::makeInt(8));
+  auto Write = storeSlot(0x1004, local(1));
+  Write.StoreAddr = sharedConstant(30);
+  HighFunc F;
+  F.Body = {Read, Write, result(0x1008, local(1))};
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::Store);
+}
+
+TEST(HighControlFlowSemantics, PlainAssignmentsInACatchStillNeedLiveness) {
+  // No top-level assignment and no complex RHS to classify for effects.
+  // Only the second of the two catch-local definitions reaches a read.
+  HighFunc F;
+  auto &Region = F.Body.emplace_back();
+  Region.Kind = StmtKind::CxxTry;
+  Region.EHClauses.emplace_back().Kind = HighEHClauseKind::CxxCatch;
+  Region.EHClauseBodies.push_back(
+      {assign(0x2000, 1, 17), assign(0x2004, 2, 23), result(0x2008, local(2))});
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 1u);
+  ASSERT_EQ(F.Body.front().EHClauseBodies.size(), 1u);
+  const auto &Handler = F.Body.front().EHClauseBodies.front();
+  ASSERT_EQ(Handler.size(), 2u);
+  EXPECT_EQ(Handler.front().Kind, StmtKind::Assign);
+  EXPECT_EQ(Handler.front().Addr, 0x2004u);
+  EXPECT_EQ(Handler.back().Kind, StmtKind::Return);
 }
 
 TEST(HighControlFlowSemantics, UnusedValuesKeepPlainReadsAndTheirAddresses) {

@@ -1290,10 +1290,15 @@ bool hasMIPSSourceReturnTargets(
   // pointer to the caller's own frame. They cannot justify publishing v0.
   const auto IntegerLayout = TRI.integerArgumentLayout(Format);
   using WordOrigin = MIPSReturnFrameFacts::WordOrigin;
+  // A read-only leaf can choose among external reads in different blocks.
+  // Keep the original block coverage for that proof. returnsLeafWord checks
+  // every edge, branch predicate and returned word. With memory present,
+  // NonFrameBytes below excludes all register live-ins, including arguments.
   const bool CheckLeaf =
       Frames && !HasCalls && QualifiedMemory && !HasStores &&
       MergeStores.empty() && !SourceResultOperands && SavedFPRs.empty() &&
-      (Function.Blocks.size() == 1 || MemoryAddresses.empty());
+      (Function.Blocks.size() == 1 || MemoryAddresses.empty() ||
+       Function.Blocks.size() == Low.Blocks.size());
   std::function<bool(const MedVar &, unsigned, unsigned)> NonFrameBytes;
   const auto IsNonFrame = [&](const MedVar &V) {
     return NonFrameBytes(V, 0, V.Size);

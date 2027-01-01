@@ -512,8 +512,7 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
               *Atomic.Operands[0], Atomic.Type ? Atomic.Type->Size : 0,
               /*EnterNestedAtZero=*/true, accessClassOf(&Atomic)))
         return "&" + *Member;
-    return addrStr(*Atomic.Operands[0], 0,
-                   Atomic.MemoryAddressSpace == NdMemoryAddressSpace::Default);
+    return memoryAddress(*Atomic.Operands[0], Atomic.MemoryAddressSpace);
   };
   auto CompareExchange = [&](const HighExpr &Atomic, bool SuccessOnly) {
     return atomicCompareExchangeExpr(

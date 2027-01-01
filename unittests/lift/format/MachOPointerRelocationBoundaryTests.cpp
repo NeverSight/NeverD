@@ -31,6 +31,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Object/ObjectFile.h"
@@ -65,6 +66,14 @@ public:
                                     const MedFunc &Func, uint64_t Value) {
     Emitter.CurMedFunc = &Func;
     return Emitter.constUsedAsPointer(Value);
+  }
+
+  static size_t callClobberHashCount(const MedLLVMEmitter &Emitter) {
+    using Key = decltype(Emitter.CallClobberIndex)::key_type;
+    std::set<unsigned> Hashes;
+    for (const auto &Entry : Emitter.CallClobberIndex)
+      Hashes.insert(llvm::DenseMapInfo<Key>::getHashValue(Entry.first));
+    return Hashes.size();
   }
 
   static const MedCallClobber *callClobber(MedLLVMEmitter &Emitter,
@@ -287,6 +296,12 @@ public:
     Emitter.TargetArch = TargetArch;
     Emitter.TargetFormat = Format;
     Emitter.CurMedFunc = &Func;
+  }
+
+  static bool codeIdentity(MedLLVMEmitter &Emitter, llvm::Module &Module,
+                           const MedVar &Value, bool IncludeLayout) {
+    Emitter.Mod = &Module;
+    return Emitter.codeIdentityOccurrenceMayRelocate(Value, IncludeLayout);
   }
 
   static bool frameReloadIsInitializedOnAllPaths(MedLLVMEmitter &Emitter,
@@ -512,7 +527,7 @@ public:
 
   static std::pair<bool, size_t> frameAddressWalk(MedLLVMEmitter &Emitter,
                                                   const MedVar &Value) {
-    llvm::DenseSet<std::pair<int64_t, int>> Visited;
+    llvm::DenseSet<MedLLVMEmitter::SSAValueKey> Visited;
     const bool Result = Emitter.frameAddressRec(Value, Visited);
     return {Result, Visited.size()};
   }
@@ -24401,6 +24416,43 @@ TEST(LLVMCodePointerInvariantBoundary,
 }
 
 TEST(LLVMCodePointerInvariantBoundary,
+     KeepsLayoutAndScalarRolesSeparateAcrossACachedCycle) {
+  const BinaryImage Image = makeChainedImage();
+  ASSERT_TRUE(Image.hasExecutableCodeOwnerAt(CodeVA));
+  llvm::LLVMContext Context;
+  llvm::Module Module("occurrences", Context);
+  for (bool LayoutFirst : {true, false}) {
+    SCOPED_TRACE(LayoutFirst);
+    MedFunc Func = makeLongExactIdentityRecurrence(
+        Arch::AArch64, LongExactIdentitySink::Return);
+    ASSERT_EQ(Func.Blocks.size(), 3u);
+    ASSERT_EQ(Func.Blocks[1].Phis.size(), 1u);
+    const PhiNode &Phi = Func.Blocks[1].Phis.front();
+    ASSERT_EQ(Phi.Args.size(), 2u);
+    const MedVar &Seed = Phi.Args.front().second;
+    const MedVar &Backedge = Phi.Args.back().second;
+    MedVar Scalar = Seed;
+    Scalar.Provenance = ConstantAddressProvenance::Scalar;
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, Func, Image,
+                                                    Image.Arch, Image.Format);
+    auto Query = [&](const MedVar &Value, bool Layout) {
+      return MedLLVMProvenanceTestPeer::codeIdentity(Emitter, Module, Value,
+                                                     Layout);
+    };
+    for (bool Layout : {LayoutFirst, !LayoutFirst, LayoutFirst}) {
+      // Give the cycle a cached leaf and query it from both directions.
+      // Only the broad role can use an executable mapping as evidence.
+      EXPECT_FALSE(Query(Scalar, Layout));
+      EXPECT_EQ(Query(Seed, Layout), Layout);
+      EXPECT_EQ(Query(Backedge, Layout), Layout);
+      EXPECT_EQ(Query(Phi.Output, Layout), Layout);
+      EXPECT_FALSE(Query(Scalar, Layout));
+    }
+  }
+}
+
+TEST(LLVMCodePointerInvariantBoundary,
      PreservesExactIdentityThroughLongPureForwardRecurrenceAcrossFormats) {
   for (BinaryFormat Format :
        {BinaryFormat::MachO, BinaryFormat::ELF, BinaryFormat::COFF})
@@ -24788,19 +24840,25 @@ TEST(LLVMCodePointerInvariantBoundary,
         }
         EXPECT_TRUE(SawExitPhiInitializer);
 
-        bool ReturnLoadsExitPhi = false;
-        for (const llvm::StoreInst *Store : Stores) {
-          if (Store->getPointerOperand()->stripPointerCasts() !=
-              ReturnLoad->getPointerOperand()->stripPointerCasts())
-            continue;
-          const auto *SourceLoad =
-              llvm::dyn_cast<llvm::LoadInst>(Store->getValueOperand());
-          ReturnLoadsExitPhi |=
-              SourceLoad &&
-              SourceLoad->getPointerOperand()->stripPointerCasts() ==
-                  ExitPhiSlot;
+        // A full-width copy may be bypassed at return. Trace the load
+        // back to the exit PHI in either shape, never to the loop header
+        // (one step behind) or just the last addition (absent at zero).
+        const llvm::Value *ReturnSlot =
+            ReturnLoad->getPointerOperand()->stripPointerCasts();
+        const llvm::LoadInst *ExitLoad = ReturnLoad;
+        if (ReturnSlot != ExitPhiSlot) {
+          ExitLoad = nullptr;
+          for (const llvm::StoreInst *Store : Stores) {
+            if (Store->getPointerOperand()->stripPointerCasts() != ReturnSlot)
+              continue;
+            ASSERT_EQ(ExitLoad, nullptr);
+            ExitLoad = llvm::dyn_cast<llvm::LoadInst>(Store->getValueOperand());
+            ASSERT_NE(ExitLoad, nullptr);
+          }
+          ASSERT_NE(ExitLoad, nullptr);
         }
-        EXPECT_TRUE(ReturnLoadsExitPhi);
+        EXPECT_EQ(ExitLoad->getPointerOperand()->stripPointerCasts(),
+                  ExitPhiSlot);
       }
 }
 
@@ -29423,6 +29481,9 @@ TEST(LLVMCallClobberIndex, RepeatedQueriesVisitEachRecordOnce) {
     EXPECT_EQ(MedLLVMProvenanceTestPeer::callClobberRecordsIndexed(Emitter),
               Records);
   }
+  // All records use version one. Dropping the ID while hashing still gives
+  // the right answers, but turns the repeated probes into linear scans.
+  EXPECT_GT(MedLLVMProvenanceTestPeer::callClobberHashCount(Emitter), 1u);
 }
 
 TEST(LLVMCallClobberIndex, KeepsViewsDuplicatesAndFullWidthCallIds) {

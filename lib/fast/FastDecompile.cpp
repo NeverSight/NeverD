@@ -73,6 +73,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/Support/Allocator.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/xxhash.h"
@@ -404,7 +405,7 @@ void eachWalk(llvm::ArrayRef<size_t> Order, size_t SingleWalkCount, Fn &Work) {
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
 /// room is handed on; each walk starts empty. The scalar template table
-/// belongs to this reading and outlives both passes.
+/// outlives both passes and may be shared with other pages of the image.
 class WalkStorage {
 public:
   /// Merge the two ordered lists once. With disjoint valid ranges the
@@ -448,6 +449,18 @@ public:
     Free.pop_back();
     return Kept;
   }
+  /// Share lifts for bounded walks and for small local readings. A larger
+  /// local body can fill a dedicated table with its own repeated operations.
+  bool canUsePageLifts(ViewRead View) const {
+    return View != ViewRead::None ||
+           (LocalBytes &&
+            X64Templates::Storage::indexBits(*LocalBytes, false) ==
+                fast::limits::kMinX64TemplateIndexBits);
+  }
+
+  /// Install the prepared viewer's table before creating any worker.
+  void usePageLifts(X64Templates::Table Table) { Templates = std::move(Table); }
+
   /// Size the template table for a local read. The distance to the
   /// following entry is a hint only. It never bounds the walk.
   std::optional<uint64_t> LocalBytes;
@@ -4689,7 +4702,8 @@ static ImageImports importNames(const BinaryImage &Image) {
 // What is said of an import by its name. A slot and the stub that jumps
 // through it share one, which is looked up once.
 struct NamedImport {
-  std::optional<CalleeFacts> Known;
+  // Most imported spellings have no declaration in the catalog.
+  std::unique_ptr<CalleeFacts> Known;
   /// Where a register stack carries floating results: whether the catalog
   /// says that it returns on it.
   bool ReturnsOnStack = false;
@@ -4701,8 +4715,37 @@ struct NamedImport {
 struct ImportDeclarations {
   llvm::DenseMap<va_t, CalleeFacts> Slots;
   std::vector<va_t> Stubs;
+  std::vector<va_t> UnresolvedStubs;
   std::vector<va_t> StackResults;
   std::vector<va_t> FloatingEnvironment;
+
+  // Spellings in the prepared index remain stable across readers.
+  llvm::DenseMap<llvm::StringRef, llvm::SmallVector<va_t, 1>> ByName;
+
+  /// A single body can own only stubs of its own names. A short list is
+  /// cheaper to scan than a longer list of aliases.
+  llvm::ArrayRef<va_t> candidates(llvm::StringRef Name,
+                                  llvm::ArrayRef<llvm::StringRef> Aliases,
+                                  llvm::SmallVectorImpl<va_t> &Matches) const {
+    if (Aliases.size() >= UnresolvedStubs.size())
+      return UnresolvedStubs;
+    const auto Append = [&](llvm::StringRef Spelling) {
+      if (auto It = ByName.find(Spelling); It != ByName.end())
+        Matches.append(It->second.begin(), It->second.end());
+    };
+    Append(Name);
+    // aliasesFor returns sorted, nonempty names. Several exports may
+    // name the same address, or repeat its listed spelling.
+    llvm::StringRef Previous;
+    for (llvm::StringRef Alias : Aliases) {
+      if (Alias != Name && Alias != Previous)
+        Append(Alias);
+      Previous = Alias;
+    }
+    // Preserve the order of a scan even when different spellings match.
+    llvm::sort(Matches);
+    return Matches;
+  }
 };
 
 struct NativeFunctionIndex {
@@ -4780,24 +4823,54 @@ struct NativeFunctionIndex {
   /// Store only what the image and catalog say. Which stubs are bodies of
   /// the requested view, and which declarations win, depend on the read.
   const ImportDeclarations &declaredImports(
-      const ImageImports &Initial,
-      llvm::function_ref<const NamedImport &(llvm::StringRef)> Lookup) const {
+      const ImageImports &Initial, bool IndexNames,
+      llvm::function_ref<NamedImport(llvm::StringRef)> Lookup) const {
     std::call_once(DeclarationsOnce, [&] {
+      llvm::StringMap<NamedImport, llvm::BumpPtrAllocator> Named;
       for (const auto &[Address, Name] : Initial.Imports) {
-        const NamedImport &Import = Lookup(Name);
+        auto [It, New] = Named.try_emplace(Name);
+        if (New)
+          It->second = Lookup(Name);
+        const NamedImport &Import = It->second;
         if (Import.FloatingEnvironment)
           Declarations.FloatingEnvironment.push_back(Address);
         if (Import.ReturnsOnStack)
           Declarations.StackResults.push_back(Address);
-        if (Import.Known) {
+        if (Import.Known)
           Declarations.Slots.try_emplace(Address, *Import.Known);
-          if (std::binary_search(Initial.ImportStubs.begin(),
-                                 Initial.ImportStubs.end(), Address))
-            Declarations.Stubs.push_back(Address);
+      }
+      // Retain the sorted order for direct calls and for matching the
+      // remaining stubs against the definitions of this reading.
+      for (va_t Stub : Initial.ImportStubs) {
+        if (Declarations.Slots.count(Stub)) {
+          Declarations.Stubs.push_back(Stub);
+          continue;
         }
+        Declarations.UnresolvedStubs.push_back(Stub);
+      }
+      if (IndexNames && !Declarations.UnresolvedStubs.empty()) {
+        Declarations.ByName.reserve(std::min<size_t>(
+            Named.size(), Declarations.UnresolvedStubs.size()));
+        for (va_t Stub : Declarations.UnresolvedStubs)
+          Declarations.ByName[Initial.Imports.find(Stub)->second].push_back(
+              Stub);
       }
     });
     return Declarations;
+  }
+
+  /// Reuse only instruction lifts for this unchanged image. Each walk
+  /// still owns its targets, facts, mappings and remaining budget.
+  X64Templates::Table pageLifts(const BinaryImage &Image) const {
+    // A reader opened for a single page has no lifts to reuse. Only
+    // call_once publishes the table; this flag merely detects reuse.
+    if (!ReadBefore.test_and_set(std::memory_order_relaxed))
+      return {};
+    std::call_once(PageOnce, [&] {
+      X64Templates Maker;
+      Maker.enable(Image, nullptr, &PageLifts, std::nullopt, &Registers);
+    });
+    return PageLifts;
   }
 
   // Register layout and calling convention depend only on the image.
@@ -4837,6 +4910,9 @@ private:
   mutable std::vector<va_t> DoubleWords;
   mutable std::optional<ImageImports> Imports;
   mutable ImportDeclarations Declarations;
+  mutable std::atomic_flag ReadBefore{};
+  mutable std::once_flag PageOnce;
+  mutable X64Templates::Table PageLifts;
 };
 
 NativeFunctionIndex::NativeFunctionIndex(
@@ -4951,6 +5027,33 @@ ViewRead exactViewOf(const BinaryImage &Image) {
   return fast::readsCallers(Image) ? ViewRead::Independent : ViewRead::Callees;
 }
 
+/// A prepared reader can reject a missing entry before acquiring a
+/// pipeline stack. A one-off read selects it when its index is ready.
+struct PageEntry {
+  const NativeFunctionIndex *Index = nullptr;
+  size_t Position = 0;
+
+  llvm::Error select(const BinaryImage &Image, const NativeFunctionIndex &From,
+                     va_t Entry) {
+    // An object file's undefined function has a slot and no body.
+    if (Image.ObjectExternFunctionEntries.count(Entry))
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          (Image.IsRelocatable ? "the object file declares the function at 0x"
+                               : "the module imports the function at 0x") +
+              llvm::utohexstr(Entry, /*LowerCase=*/true) +
+              " and does not define it: it has no body to read");
+    const auto &Entries = From.Names.Index;
+    const auto It = isAddressKey(Entry) ? Entries.find(Entry) : Entries.end();
+    if (It == Entries.end())
+      return llvm::createStringError(
+          "no listed function starts at this address");
+    Index = &From;
+    Position = It->second;
+    return llvm::Error::success();
+  }
+};
+
 /// Reads the functions and writes the text of each to \p OS, or with
 /// \p Walk set its walk; or, where \p Apart is given, gives each text apart
 /// in it and writes nothing.
@@ -4960,10 +5063,31 @@ llvm::Error run(const BinaryImage &Image,
                 FastDecompileOutput *Apart,
                 std::optional<va_t> Only = std::nullopt,
                 const FastBytecodeOptions *Options = nullptr,
-                ViewRead View = ViewRead::None,
-                const NativeFunctionIndex *Prepared = nullptr,
+                ViewRead View = ViewRead::None, PageEntry Page = {},
                 std::vector<FastViewPages::ShortMap> *Maps = nullptr,
                 const StatedFunctions *Stated = nullptr);
+
+llvm::Error runSingle(const BinaryImage &Image,
+                      llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                      va_t Entry, FastDecompileOutput &Output, ViewRead View,
+                      const NativeFunctionIndex *Prepared,
+                      FastDecompileStats *Stats = nullptr,
+                      const FastBytecodeOptions *Options = nullptr,
+                      const StatedFunctions *Stated = nullptr) {
+  PageEntry Page;
+  if (Prepared)
+    if (llvm::Error Failure = Page.select(Image, *Prepared, Entry))
+      return Failure;
+  const auto Read = [&] {
+    return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options,
+               View, Page, nullptr, Stated);
+  };
+  if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
+    return Read();
+  // Even one function can require several serial worker batches. Lend
+  // a small caller the same stack for discovery, summaries and printing.
+  return runWithPipelineStack(Read);
+}
 
 } // namespace
 
@@ -4994,7 +5118,7 @@ llvm::Error neverd::fast::fastDecompile(
     llvm::raw_ostream &OS, FastDecompileStats *Stats,
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   return run(Image, Functions, &OS, Stats, /*Walk=*/false, nullptr,
-             std::nullopt, Options, ViewRead::None, nullptr, nullptr, Stated);
+             std::nullopt, Options, ViewRead::None, {}, nullptr, Stated);
 }
 
 llvm::Error neverd::fast::fastDecompileFunctions(
@@ -5004,7 +5128,7 @@ llvm::Error neverd::fast::fastDecompileFunctions(
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   Output = FastDecompileOutput();
   return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output,
-             std::nullopt, Options, ViewRead::None, nullptr, nullptr, Stated);
+             std::nullopt, Options, ViewRead::None, {}, nullptr, Stated);
 }
 
 llvm::Error neverd::fast::fastDecompileFunction(
@@ -5013,8 +5137,8 @@ llvm::Error neverd::fast::fastDecompileFunction(
     FastDecompileOutput &Output, FastDecompileStats *Stats,
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   Output = FastDecompileOutput();
-  return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options,
-             ViewRead::None, nullptr, nullptr, Stated);
+  return runSingle(Image, Functions, Entry, Output, ViewRead::None, nullptr,
+                   Stats, Options, Stated);
 }
 
 namespace {
@@ -5026,8 +5150,8 @@ viewFunction(const BinaryImage &Image,
   if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
     return std::nullopt;
   FastDecompileOutput Output;
-  if (llvm::Error Failure = run(Image, Functions, nullptr, nullptr, false,
-                                &Output, Entry, nullptr, View, Prepared))
+  if (llvm::Error Failure =
+          runSingle(Image, Functions, Entry, Output, View, Prepared))
     return std::move(Failure);
   if (Output.Functions.empty())
     return std::nullopt;
@@ -5077,7 +5201,7 @@ FastViewPages::read(const BinaryImage &Image,
   Output = {};
   Maps.clear();
   return run(Image, Functions, nullptr, nullptr, false, &Output, std::nullopt,
-             Options, ViewRead::None, nullptr, &Maps, Stated);
+             Options, ViewRead::None, {}, &Maps, Stated);
 }
 
 llvm::Expected<std::optional<FastFunctionText>>
@@ -5096,8 +5220,7 @@ llvm::Error FastViewReader::readLocal(va_t Entry,
   if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
     return llvm::createStringError(
         "a local reader requires a native processor");
-  return run(Image, {}, nullptr, nullptr, false, &Output, Entry, nullptr,
-             ViewRead::None, Index.get());
+  return runSingle(Image, {}, Entry, Output, ViewRead::None, Index.get());
 }
 
 llvm::Error
@@ -5117,8 +5240,7 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
                 FastDecompileOutput *Apart, std::optional<va_t> Only,
                 const FastBytecodeOptions *Options, ViewRead View,
-                const NativeFunctionIndex *Prepared,
-                std::vector<FastViewPages::ShortMap> *Maps,
+                PageEntry Page, std::vector<FastViewPages::ShortMap> *Maps,
                 const StatedFunctions *Stated) {
   const bool IndependentOnly = View == ViewRead::Independent;
   const bool CalledFunctions = View == ViewRead::Callees;
@@ -5158,6 +5280,7 @@ llvm::Error run(const BinaryImage &Image,
       Summaries.resize(Entries.size());
     }
   };
+  const NativeFunctionIndex *Prepared = Page.Index;
   std::optional<NativeFunctionIndex> LocalIndex;
   if (!Prepared)
     Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow,
@@ -5170,22 +5293,16 @@ llvm::Error run(const BinaryImage &Image,
   const auto &Fixups = *Prepared->Fixups;
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
-    // An object file's undefined function has a slot and no body.
-    if (Image.ObjectExternFunctionEntries.count(*Only))
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          (Image.IsRelocatable ? "the object file declares the function at 0x"
-                               : "the module imports the function at 0x") +
-              llvm::utohexstr(*Only, /*LowerCase=*/true) +
-              " and does not define it: it has no body to read");
-    const auto Position = llvm::lower_bound(Listed, *Only);
-    if (Position == Listed.end() || *Position != *Only)
-      return llvm::createStringError(
-          "no listed function starts at this address");
+    if (LocalIndex)
+      if (llvm::Error Failure = Page.select(Image, *Prepared, *Only))
+        return Failure;
     if (!CalledFunctions) {
       Entries = llvm::ArrayRef<va_t>(*Only);
-      if (Position + 1 != Listed.end())
-        Walks.LocalBytes = Position[1] - *Position;
+      const size_t Next = Page.Position + 1;
+      if (Next != Listed.size())
+        Walks.LocalBytes = Listed[Next] - *Only;
+      if (!LocalIndex && Image.Arch == Arch::X64 && Walks.canUsePageLifts(View))
+        Walks.usePageLifts(Prepared->pageLifts(Image));
     }
   }
   // A bounded reading numbers its selected entries locally. Whole-image
@@ -5455,23 +5572,20 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Known;
   };
-  llvm::StringMap<NamedImport> NamedImports;
-  const auto ImportNamed = [&](llvm::StringRef Name) -> const NamedImport & {
-    const auto [Entry, New] = NamedImports.try_emplace(Name);
-    NamedImport &Import = Entry->second;
-    if (New) {
-      if (Registers.CatalogReturnsOnStack)
-        if (const std::optional<libc::LibCArity> Arity =
-                libc::libcArityForSymbol(
-                    std::string_view(Name.data(), Name.size()), Variant,
-                    Image.getPointerSize()))
-          Import.ReturnsOnStack = Registers.CatalogReturnsOnStack(*Arity);
-      Import.FloatingEnvironment = isFloatingEnvironmentRoutine(Name);
-      Import.Known = Catalog(Name);
-    }
+  const auto ImportNamed = [&](llvm::StringRef Name) {
+    NamedImport Import;
+    if (Registers.CatalogReturnsOnStack)
+      if (const std::optional<libc::LibCArity> Arity = libc::libcArityForSymbol(
+              std::string_view(Name.data(), Name.size()), Variant,
+              Image.getPointerSize()))
+        Import.ReturnsOnStack = Registers.CatalogReturnsOnStack(*Arity);
+    Import.FloatingEnvironment = isFloatingEnvironmentRoutine(Name);
+    if (auto Known = Catalog(Name))
+      Import.Known = std::make_unique<CalleeFacts>(std::move(*Known));
     return Import;
   };
-  const auto &ImportFacts = Prepared->declaredImports(Names.Bound, ImportNamed);
+  const auto &ImportFacts =
+      Prepared->declaredImports(Names.Bound, !LocalIndex, ImportNamed);
   Facts.DeclaredSlots = &ImportFacts.Slots;
   Facts.FloatingEnvironment.insert(ImportFacts.FloatingEnvironment.begin(),
                                    ImportFacts.FloatingEnvironment.end());
@@ -5484,12 +5598,30 @@ llvm::Error run(const BinaryImage &Image,
   }
   // The same code address may be a body in one read and an import stub
   // in another. A declaration of the body still wins over the catalog.
-  if (Only)
-    Facts.Functions.reserve(Facts.Functions.size() + ImportFacts.Stubs.size());
-  for (va_t Address : ImportFacts.Stubs)
-    if (!HasEntry(Address) && !Facts.stated(Address))
-      Facts.Functions.try_emplace(Address,
-                                  ImportFacts.Slots.find(Address)->second);
+  const auto PageDeclaration = [&](va_t Address) -> const CalleeFacts * {
+    if (Prepared->Deferred)
+      if (const auto *Known = Statement(Address))
+        return Known;
+    if (Address == *Only ||
+        !std::binary_search(ImportFacts.Stubs.begin(), ImportFacts.Stubs.end(),
+                            Address))
+      return nullptr;
+    return &ImportFacts.Slots.find(Address)->second;
+  };
+  // A single body does not refine its callees. Keep their declarations
+  // in the image index, except where a helper can acquire local facts.
+  if (Only && !CalledFunctions && !Prepared->I386HweightEntry &&
+      !ImportFacts.Stubs.empty()) {
+    Facts.Stated = PageDeclaration;
+  } else {
+    if (Only)
+      Facts.Functions.reserve(Facts.Functions.size() +
+                              ImportFacts.Stubs.size());
+    for (va_t Address : ImportFacts.Stubs)
+      if (!HasEntry(Address) && !Facts.stated(Address))
+        Facts.Functions.try_emplace(Address,
+                                    ImportFacts.Slots.find(Address)->second);
+  }
   Facts.FloatingEnvironment.insert(Prepared->FloatingEnvironment.begin(),
                                    Prepared->FloatingEnvironment.end());
   const auto HweightEntry = Prepared->I386HweightEntry;
@@ -5532,12 +5664,15 @@ llvm::Error run(const BinaryImage &Image,
   const DefinitionIndex *ByName = nullptr;
   const std::string *BodyName = nullptr;
   llvm::ArrayRef<llvm::StringRef> Aliases;
+  const auto ReadBodyNames = [&] {
+    if (!BodyName) {
+      BodyName = &SpellingAtIndex(0);
+      Aliases = Prepared->aliasesFor(*Only, Names.Bound);
+    }
+  };
   const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<va_t> {
     if (Only && !CalledFunctions) {
-      if (!BodyName) {
-        BodyName = &SpellingAtIndex(0);
-        Aliases = Prepared->aliasesFor(*Only, Names.Bound);
-      }
+      ReadBodyNames();
       if (Name == *BodyName ||
           std::binary_search(Aliases.begin(), Aliases.end(), Name))
         return *Only;
@@ -5562,10 +5697,16 @@ llvm::Error run(const BinaryImage &Image,
   constexpr size_t NoFunction = ~size_t(0);
   llvm::DenseMap<va_t, size_t> StubOwners;
   std::vector<std::pair<va_t, size_t>> StubsOfOwn;
-  for (va_t Stub : Names.Bound.ImportStubs)
-    if (!HasEntry(Stub) && !Facts.Functions.count(Stub) && !Facts.stated(Stub))
-      if (const std::optional<va_t> Own =
-              NamedLike(Names.Bound.Imports.find(Stub)->second)) {
+  llvm::ArrayRef<va_t> Candidates = ImportFacts.UnresolvedStubs;
+  llvm::SmallVector<va_t> MatchingStubs;
+  if (!Candidates.empty() && Only && !CalledFunctions && !LocalIndex) {
+    ReadBodyNames();
+    Candidates = ImportFacts.candidates(*BodyName, Aliases, MatchingStubs);
+  }
+  for (va_t Stub : Candidates)
+    if (!HasEntry(Stub) && !Facts.Functions.count(Stub))
+      if (const auto Own = NamedLike(Names.Bound.Imports.find(Stub)->second);
+          Own && !Facts.stated(Stub)) {
         const size_t I = CalledFunctions
                              ? llvm::lower_bound(Listed, *Own) - Listed.begin()
                              : IndexOf.find(*Own)->second;

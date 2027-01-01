@@ -585,6 +585,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   Buf.reserve(kFastViewEnvelopeReserveBytes + (TextEnd - TextBegin) +
               (End - Begin) * kFastViewRowReserveBytes);
   llvm::raw_string_ostream OS(Buf);
+  // Coalesce the short writes for each anchor and line number.
+  OS.SetBuffered();
   llvm::json::OStream J(OS);
   J.object([&] {
     J.attribute("address", vaHex(Entry));

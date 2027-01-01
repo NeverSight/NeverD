@@ -808,6 +808,9 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
            !Shuffle->matches(Op, A, Vector,
                              [](const MedVar &V) { return V.ConstVal; });
   }
+  if (const auto Effect = spu::effect(Id))
+    return Op.DoesNotReturn || !Effect->preservesCallSetup(RegistersOnly) ||
+           !spuEffectMedShapeIsValid(Op, Arch::SPU, *Effect);
   // The memory form of a selector or descriptor-table store may
   // overwrite a stack argument, but leaves the prepared GPRs alone.
   // A register destination, a load or a malformed store is not this case.

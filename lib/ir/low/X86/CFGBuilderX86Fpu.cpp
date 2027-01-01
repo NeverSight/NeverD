@@ -29,6 +29,7 @@
 #include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/X86/X87GuardedValue.h"
+#include "neverd/ir/X86/X87MMX.h"
 #include "neverd/ir/X86/X87Stack.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterBody.h"
@@ -2533,12 +2534,10 @@ void CFGBuilder::fixupFpuStack(
                  : Intrinsic::None;
     };
     bool HasContext = false, Prepared = false;
-    const auto MMXSlot = [](const NdVar &V) -> std::optional<unsigned> {
-      if (isStReg(V) && V.Size && V.Size <= 8)
-        return x86reg::stRegIndex(V.Offset);
-      return std::nullopt;
-    };
-    uint64_t Next = 0;
+    // The emulator indexes registers and temporaries by byte offset. Even
+    // if the instructions use no scratch space, keep the handle above the
+    // register file.
+    uint64_t Next = TmpBase;
     bool InvalidTemporary = false;
     const auto ReserveTemporary = [&](uint64_t Offset, uint64_t Bytes) {
       if (Offset > UINT64_MAX - Bytes) {
@@ -2550,12 +2549,12 @@ void CFGBuilder::fixupFpuStack(
     for (const auto &B : Func.Blocks)
       for (const auto &Op : B.Ops) {
         HasContext |= ContextId(Op) == Intrinsic::X87ContextStep;
-        HasContext |= MMXSlot(Op.Output).has_value();
+        HasContext |= X87MMXAccess::slot(Op.Output).has_value();
         Prepared |= ContextId(Op) == Intrinsic::X87ContextBegin;
         if (Op.Output.isTemp())
           ReserveTemporary(Op.Output.Offset, Op.Output.Size);
         for (unsigned I = 0; I < Op.NumInputs; ++I) {
-          HasContext |= MMXSlot(Op.Inputs[I]).has_value();
+          HasContext |= X87MMXAccess::slot(Op.Inputs[I]).has_value();
           if (Op.Inputs[I].isTemp())
             ReserveTemporary(Op.Inputs[I].Offset, Op.Inputs[I].Size);
         }
@@ -2607,7 +2606,7 @@ void CFGBuilder::fixupFpuStack(
             return RecapturedRoots.count(Successor);
           });
       std::vector<LowOp> Ops;
-      const auto emit = [&](Intrinsic Id, va_t Address) {
+      const auto emit = [&](Intrinsic Id, va_t Address) -> LowOp & {
         LowOp New;
         New.Opcode = NdOp::INTRINSIC;
         New.Addr = Address;
@@ -2616,7 +2615,10 @@ void CFGBuilder::fixupFpuStack(
           New.Output = Handle;
         else
           New.addInput(Handle);
-        Ops.push_back(New);
+        return Ops.emplace_back(New);
+      };
+      const auto Register = [](unsigned Slot) {
+        return NdVar::reg(x86reg::stReg(Slot), X87MMXAccess::Bytes);
       };
       // Set while the previous operation was a call whose RETURN follows
       // directly (a tail jump, or a call right before RET).
@@ -2630,29 +2632,10 @@ void CFGBuilder::fixupFpuStack(
         Boundary.FirstOp = Ops.size();
         if (Root && First == 0)
           emit(Intrinsic::X87ContextBegin, Boundary.Address);
-        std::set<unsigned> MMXReads, MMXWrites;
-        for (size_t I = First; I < End; ++I) {
-          const auto &Op = B.Ops[I];
-          if (auto Slot = MMXSlot(Op.Output))
-            MMXWrites.insert(*Slot);
-          for (unsigned J = 0; J < Op.NumInputs; ++J)
-            if (auto Slot = MMXSlot(Op.Inputs[J]))
-              MMXReads.insert(*Slot);
-        }
-        const bool MMX = !MMXReads.empty() || !MMXWrites.empty();
-        if (MMX) {
-          emit(Intrinsic::X87ContextStep, Boundary.Address);
-          auto &Wait = Ops.back();
-          Wait.addInput(NdVar::cst(0x9b, 4));
-          Wait.addInput(NdVar::cst(0, 8));
-          Wait.addInput(NdVar::cst(0, 8));
-          Wait.addInput(NdVar::cst(Boundary.Address, 8));
-          for (unsigned Slot : MMXReads) {
-            emit(Intrinsic::X87ContextMMXRead, Boundary.Address);
-            Ops.back().addInput(NdVar::cst(Slot, 4));
-            Ops.back().Output = NdVar::reg(x86reg::stReg(Slot), 8);
-          }
-        }
+        X87MMXAccess MMX;
+        for (size_t I = First; I < End; ++I)
+          MMX.observe(B.Ops[I]);
+        MMX.before(Boundary.Address, emit, Register);
         for (size_t I = First; I < End; ++I) {
           LowOp Op = B.Ops[I];
           Rewrite(Op.Output);
@@ -2683,14 +2666,7 @@ void CFGBuilder::fixupFpuStack(
             emit(Intrinsic::X87ContextRefresh, Op.Addr);
           ReturnsCallState = Returned;
         }
-        if (MMX) {
-          emit(Intrinsic::X87ContextMMXEnter, Boundary.Address);
-          for (unsigned Slot : MMXWrites) {
-            emit(Intrinsic::X87ContextMMXWrite, Boundary.Address);
-            Ops.back().addInput(NdVar::cst(Slot, 4));
-            Ops.back().addInput(NdVar::reg(x86reg::stReg(Slot), 8));
-          }
-        }
+        MMX.after(Boundary.Address, emit, Register);
         if (PublishEdge && End == B.Ops.size() &&
             (Ops.empty() || (Ops.back().Opcode != NdOp::BRANCH &&
                              Ops.back().Opcode != NdOp::COND_BR &&

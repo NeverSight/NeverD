@@ -94,6 +94,7 @@
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
+#include "neverd/ir/med/SPU/Arguments.h"
 #include "neverd/ir/med/X86/X86CpuidSubleaf.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86PlainFloating.h"
@@ -4966,8 +4967,14 @@ MedFunc LowToMedConverter::convertFunction(
               Op.Inputs[0].isConst() &&
               Image->PPC32PLTGOTDisplacements.contains(Op.Inputs[0].ConstVal))
             throw LowToMedConversionError("PPC32 PIC PLT call requires SSA");
+    if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+        SourceReturnProjectionEnabled)
+      for (const auto &B : Func.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::INDIR_CALL)
+            throw LowToMedConversionError("SPU source callback requires SSA");
     Func.SkippedSSA = true;
-    if (isPowerPC(TheArch) || TheArch == Arch::AArch64)
+    if (isPowerPC(TheArch) || TheArch == Arch::AArch64 || TheArch == Arch::SPU)
       materializePredicatedEffects(Func, Low);
     if (isMIPS(TheArch))
       requireMIPSSourceAccumulators(Func);
@@ -5194,8 +5201,8 @@ MedFunc LowToMedConverter::convertFunction(
     simplifyCfg(Func);
     debugVerifyMedFunc(Func, "simplifyCfg");
 
-    // ARM predication, MIPS annulled slots, PowerPC conditional transfers
-    // and AArch64 Linux alternatives use execution-unit guards.
+    // ARM predication, MIPS annulled slots, PowerPC conditional transfers,
+    // SPU event calls and AArch64 Linux alternatives use execution-unit guards.
     // Materialize that micro-CFG before SSA so the skip path keeps the incoming
     // architectural registers while the effect path receives the new
     // definitions.  Doing this in the LLVM emitter would be too late: SSA would
@@ -5218,9 +5225,11 @@ MedFunc LowToMedConverter::convertFunction(
     modelArmDivModCalls(Func);
     debugVerifyMedFunc(Func, "modelArmDivModCalls");
 
+    spu::CallbackEntries SPUCallbacks;
     if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
         SourceReturnProjectionEnabled)
       spu::prepareFrameCalls(Func, SourceCalleeFunctions, NextVarId,
+                             SPUCallbacks,
                              [&](const NdVar &V) { return ndVarToMedVar(V); });
 
     splitEntryLoopHeader(Func);
@@ -5625,6 +5634,8 @@ MedFunc LowToMedConverter::convertFunction(
     if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
         !BoundEntry)
       bindColdEntryComparison(Func, *Image);
+    if (!SPUCallbacks.empty())
+      spu::bindCallbackInputs(Func);
     detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry, ForCallSignature);
     if (XenBridge)
       Func.IsVariadic = true;
@@ -5838,10 +5849,13 @@ MedFunc LowToMedConverter::convertFunction(
       preserveX86LinuxObservations(Func, *Image);
     }
     if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
-        SourceReturnProjectionEnabled &&
-        spu::projectMemory(Func, SourceCalleeFunctions)) {
-      runDce(Func);
-      debugVerifyMedFunc(Func, "projectSPUMemory");
+        SourceReturnProjectionEnabled) {
+      bool Changed = spu::projectMemory(Func, SourceCalleeFunctions);
+      Changed |= spu::dispatchCallbacks(Func, SPUCallbacks);
+      if (Changed) {
+        runDce(Func);
+        debugVerifyMedFunc(Func, "projectSPUMemory");
+      }
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

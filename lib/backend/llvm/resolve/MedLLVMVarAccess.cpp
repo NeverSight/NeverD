@@ -86,16 +86,6 @@ static llvm::ConstantInt *rawIntegerConstant(llvm::LLVMContext &Context,
 // the constant classifiers and getVar avoid a linear block scan per query.
 //===----------------------------------------------------------------------===//
 
-// Pack a non-const MedVar's identity (Kind, Id, SSAVer) into the per-function
-// definition-index key.  Lossless: the 32-bit Id and SSAVer share the int64
-// .first, the small Kind enum is .second (never DenseMap's int sentinel).
-static std::pair<int64_t, int> medVarDefKey(const MedVar &V) {
-  return {static_cast<int64_t>(
-              (static_cast<uint64_t>(static_cast<uint32_t>(V.Id)) << 32) |
-              static_cast<uint32_t>(V.SSAVer)),
-          static_cast<int>(V.Kind)};
-}
-
 void MedLLVMEmitter::ensureDefPhiIndex() const {
   if (DefPhiIndexFor == CurMedFunc)
     return;
@@ -116,7 +106,7 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
     UniqueBlockIds &= UniqueBlockIndex.emplace(Blk.Id, &Blk).second;
     for (const MedOp &Op : Blk.Ops) {
       if (!Op.Output.isConst())
-        DefIndex.try_emplace(medVarDefKey(Op.Output), &Op);
+        DefIndex.try_emplace(ssaValueKey(Op.Output), &Op);
       if (Op.CallSiteId) {
         auto [It, Inserted] =
             CallOperationIndex.try_emplace(Op.CallSiteId, &Op);
@@ -127,12 +117,12 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
       // index the address result this owner can prove, not its count/flags.
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (x86RepConstantAddressOutput(Op, Output, TargetArch))
-          DefIndex.try_emplace(medVarDefKey(Output), &Op);
+          DefIndex.try_emplace(ssaValueKey(Output), &Op);
     }
     for (const PhiNode &P : Blk.Phis) {
       PhiBlocks.try_emplace(&P, &Blk);
       if (!P.Output.isConst())
-        PhiIndex.try_emplace(medVarDefKey(P.Output), &P);
+        PhiIndex.try_emplace(ssaValueKey(P.Output), &P);
     }
   }
   for (const MedCallClobber &Clobber : CurMedFunc->CallClobbers) {
@@ -143,7 +133,7 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
     if (Clobber.Value.isConst())
       continue;
     auto [It, Inserted] = CallClobberIndex.try_emplace(
-        medVarDefKey(Clobber.Value), IndexedCallClobber{&Clobber, false});
+        ssaValueKey(Clobber.Value), IndexedCallClobber{&Clobber, false});
     if (!Inserted)
       It->second.Ambiguous = true;
   }
@@ -154,7 +144,7 @@ MedLLVMEmitter::lookupCallClobber(const MedVar &V, bool RequireUnique) const {
   if (V.isConst())
     return nullptr;
   ensureDefPhiIndex();
-  const auto It = CallClobberIndex.find(medVarDefKey(V));
+  const auto It = CallClobberIndex.find(ssaValueKey(V));
   return It == CallClobberIndex.end() || (RequireUnique && It->second.Ambiguous)
              ? nullptr
              : It->second.First;
@@ -206,7 +196,7 @@ const MedOp *MedLLVMEmitter::lookupDef(const MedVar &V) const {
   if (V.isConst() || (CurMedFunc && CurMedFunc->SkippedSSA))
     return nullptr;
   ensureDefPhiIndex();
-  auto It = DefIndex.find(medVarDefKey(V));
+  auto It = DefIndex.find(ssaValueKey(V));
   return It == DefIndex.end() ? nullptr : It->second;
 }
 
@@ -214,7 +204,7 @@ const PhiNode *MedLLVMEmitter::lookupPhi(const MedVar &V) const {
   if (V.isConst() || (CurMedFunc && CurMedFunc->SkippedSSA))
     return nullptr;
   ensureDefPhiIndex();
-  auto It = PhiIndex.find(medVarDefKey(V));
+  auto It = PhiIndex.find(ssaValueKey(V));
   return It == PhiIndex.end() ? nullptr : It->second;
 }
 

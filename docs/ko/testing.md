@@ -1,6 +1,6 @@
 **언어**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← 문서 색인](README.md)
 
@@ -216,6 +216,21 @@ python3 -m unittest -v scripts.tests.test_audit_evm_opcode_metadata
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## 집중 스위트
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### 비정상 ELF 입력
+
+메모리에서 직접 점프 50,000회, 손상된 섹션 헤더 테이블 및 4 GiB 희소 세그먼트를 함께 테스트합니다. 분석 완료 여부뿐 아니라 명령어 커버리지와 반환값도 확인합니다.
+
+`ET_EXEC` 및 `ET_DYN` 분석 시 독립적으로 검증한 `PT_LOAD` 매핑을 대신 사용할 수 있습니다. 입력은 변경하지 않고 `elf.section_table_invalid`를 보고합니다. 테이블이 없는 것 자체는 오류가 아닙니다. `ELFLoader::validateBuffer`는 여전히 손상된 테이블을 거부합니다. 로더는 대상 명령어 집합과 ABI를 계속 검증합니다.
+
+복구하려면 파일 데이터가 있는 `PT_LOAD`가 하나 이상 필요합니다. `ET_REL` 오브젝트의 섹션 테이블을 대체하거나 0번 섹션 헤더에 저장된 프로그램 헤더 수(`PN_XNUM`)를 추정하지 않습니다. 4 GiB 테스트에서는 가상 주소 범위를 유지하지만 파일 데이터가 있는 앞부분만 읽을 수 있습니다.
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->
