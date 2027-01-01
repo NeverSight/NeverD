@@ -282,6 +282,7 @@ protected:
   void checkTreeOutputs();
   void checkDeviceErrors();
   void checkDelays();
+  void checkTimeouts();
   void checkDelayMismatch();
   void checkCalendar();
   void checkFixedTime();
@@ -13008,6 +13009,73 @@ TEST_P(LinuxKernelExecution,
   ASSERT_FALSE(bool(Conflict));
   EXPECT_NE(llvm::toString(Conflict.takeError()).find("without kernel_id"),
             std::string::npos);
+}
+
+TEST_P(LinuxKernelExecution, TimeoutWrappersReturnRemainingGuestTicks) {
+  checkTimeouts();
+}
+TEST_P(LinuxI386Execution, TimeoutWrappersReturnRemainingGuestTicks) {
+  checkTimeouts();
+}
+
+void LinuxKernelExecution::checkTimeouts() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Forever = I386 ? "0x7fffffff" : "0x7fffffffffffffff";
+  const std::string TooLarge = I386 ? "0x80000000" : "0x8000000000000000";
+  for (auto Fixture : {"delay-O0.ko", "delay-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(
+        Fixture, R"(,"symbol":"guest_timeouts",
+      "jiffies":"0xfffffffffffffffe","monotonic_ns":9,
+      "delays":[
+        {"op":"schedule_timeout_interruptible","timeout":5,"elapsed_ns":12000000,"ticks":3},
+        {"op":"schedule_timeout_uninterruptible","timeout":2,"elapsed_ns":12000000,"ticks":3},
+        {"op":"schedule_timeout_killable","timeout":0,"elapsed_ns":0,"ticks":0},
+        {"op":"schedule_timeout_idle","timeout":")" +
+                     Forever + R"(","elapsed_ns":2,"ticks":"0x100000002"}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = Scene->Run->run();
+    ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
+    ASSERT_EQ(E->Reason, Reason::Completed) << E->Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    EXPECT_EQ(O.getString("jiffies"), "0x100000006");
+    ASSERT_TRUE(O.getObject("delays"));
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x4");
+  }
+
+  const std::string Fields = R"(,"symbol":"guest_timeout","monotonic_ns":7)";
+  const std::string Start =
+      R"(,"jiffies":19,"delays":[{"op":"schedule_timeout_interruptible","elapsed_ns":1,)";
+  for (
+      const std::string &Invalid :
+      {Start + R"("timeout":")" + TooLarge + R"(","ticks":0}])",
+       Start + R"("timeout":1,"ticks":")" + TooLarge + R"("}])",
+       Start + R"("timeout":1,"state":1,"ticks":1}])",
+       Start + R"("timeout":1}])",
+       std::string(
+           R"(,"delays":[{"op":"schedule_timeout_idle","timeout":3,"elapsed_ns":1}])")}) {
+    auto Scene = create("delay-O0.ko", Fields + Invalid);
+    ASSERT_FALSE(bool(Scene)) << Invalid;
+    llvm::consumeError(Scene.takeError());
+  }
+
+  for (auto Args : {"[0,2]", "[1,1]"}) {
+    auto Scene = create("delay-O2.ko",
+                        Fields + Start +
+                            R"("timeout":1,"ticks":1}],"arguments":)" + Args);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = Scene->Run->run();
+    ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
+    EXPECT_EQ(E->State, ExecutionRunState::Failed);
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    ASSERT_TRUE(O.getObject("delays"));
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x0");
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x7");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 19u);
+  }
 }
 
 TEST_P(LinuxKernelExecution, DelaysAdvanceObservedClocksAndReadOnlyTicks) {

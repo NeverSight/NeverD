@@ -8484,9 +8484,27 @@ retain their full width. Reading `jiffies` gives the low word of
 in this example. Some earlier [GKI versions](android-gki-kernels.md#module-parameters)
 require one more tick for `msleep`.
 
+The [timeout wrappers](https://github.com/torvalds/linux/blob/v5.10/kernel/time/timer.c#L1690-L1800)
+`schedule_timeout_interruptible`, `schedule_timeout_uninterruptible`,
+`schedule_timeout_killable` and `schedule_timeout_idle` take a signed guest
+`long` in ticks. Set `jiffies` in the environment and record the requested
+`timeout` and the observed advances of both counters. For example, this
+record returns two ticks to the driver.
+
+```json
+{"op":"schedule_timeout_interruptible","timeout":5,"elapsed_ns":12000000,"ticks":3}
+```
+
+The remaining time is `max(timeout - ticks, 0)`, including across a
+`jiffies` wrap. Both counts must fit a nonnegative signed guest `long`
+for a finite wait. A timeout equal to `LONG_MAX` (31 value bits on i386,
+63 on x86-64 and arm64) waits indefinitely and returns the same value
+for any observed 64-bit tick delta. These helpers replay the observed
+wake-up without delivering a signal or switching tasks.
+
 Nested calls share the cursor. Inspect `delays.consumed`, clock samples
 and `jiffies` after each call. A mismatch or exhaustion stops the run
-without consuming a record or advancing time. Interruptible sleeps,
+without consuming a record or advancing time. `msleep_interruptible`,
 scheduler activity and asynchronous device completion remain unmodeled.
 
 ### Allocate whole pages in the guest heap

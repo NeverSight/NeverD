@@ -15,6 +15,13 @@
 #include "llvm/Support/Endian.h"
 
 namespace neverd::emulation::linux_supervisor {
+bool KernelDelay::isTimeout(llvm::StringRef Name) {
+  return Name == "schedule_timeout_idle" ||
+         Name == "schedule_timeout_interruptible" ||
+         Name == "schedule_timeout_killable" ||
+         Name == "schedule_timeout_uninterruptible";
+}
+
 namespace {
 namespace j = llvm::json;
 using namespace execution_json;
@@ -34,7 +41,19 @@ llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
   if (*Elapsed > INT64_MAX)
     return failure("delay elapsed_ns exceeds signed ktime");
   uint64_t MinimumTicks = 0;
-  if (Name == "usleep_range" || Name == "usleep_range_state") {
+  if (KernelDelay::isTimeout(Name)) {
+    if (auto E = keys(O, {"op", "timeout", "elapsed_ns", "ticks"}))
+      return E;
+    if (!D.After.Jiffies)
+      return failure("schedule_timeout requires jiffies");
+    auto Timeout = number(O.get("timeout"), "timeout");
+    if (!Timeout)
+      return Timeout.takeError();
+    if (*Timeout > WordMax / 2)
+      return failure("schedule_timeout exceeds signed guest long");
+    D.First = *Timeout;
+    D.Remaining = *Timeout;
+  } else if (Name == "usleep_range" || Name == "usleep_range_state") {
     if (auto E =
             keys(O, {"op", "min_us", "max_us", "state", "elapsed_ns", "ticks"}))
       return E;
@@ -93,6 +112,16 @@ llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
       return Ticks.takeError();
     if (*Ticks < MinimumTicks)
       return failure("delay ticks below msleep timeout");
+    if (D.Remaining) {
+      // MAX_SCHEDULE_TIMEOUT does not arm a timer. For finite deadlines
+      // use the observed tick delta, even across a guest word wrap.
+      if (D.First != WordMax / 2) {
+        if (*Ticks > WordMax / 2)
+          return failure(
+              "schedule_timeout tick delta exceeds signed guest long");
+        D.Remaining = D.First > *Ticks ? D.First - *Ticks : 0;
+      }
+    }
     // jiffies_64 wraps at 64 bits. i386 jiffies aliases its low word.
     *D.After.Jiffies += *Ticks;
   } else if (O.get("ticks"))
@@ -131,6 +160,7 @@ decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
 }
 
 llvm::Error KernelServices::delayCall(ExecutionBackend &CPU,
+                                      const IntegerABIInfo &Info,
                                       llvm::StringRef Name, uint64_t First,
                                       uint64_t Second, uint32_t State) {
   if (NextDelay == Delays.size())
@@ -143,6 +173,8 @@ llvm::Error KernelServices::delayCall(ExecutionBackend &CPU,
        Second != D.Second) ||
       (Name == "usleep_range_state" && State != D.State))
     return failure("kernel delay does not match observation");
+  if (D.Remaining && WaitEvent && WaitEvent->ActiveEntry)
+    return failure("schedule_timeout cannot leave an active wait_event");
   if (D.After.Jiffies) {
     uint8_t Bytes[8];
     if (sizeof(Bytes) >
@@ -153,6 +185,9 @@ llvm::Error KernelServices::delayCall(ExecutionBackend &CPU,
       return E;
     Transferred += sizeof(Bytes);
   }
+  if (D.Remaining)
+    if (auto E = CPU.writeRegister(Info.Result, {*D.Remaining, 0}))
+      return E;
   Time = D.After;
   ++NextDelay;
   return llvm::Error::success();

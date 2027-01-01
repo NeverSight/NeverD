@@ -103,7 +103,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "rtc_month_days" || Name == "rtc_year_days";
   const bool Delay = !Delays.empty() &&
                      (Name == "msleep" || Name.starts_with("usleep_range") ||
-                      Name.ends_with("delay"));
+                      Name.ends_with("delay") || KernelDelay::isTimeout(Name));
   const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
   const bool DeviceLog = Name.starts_with("_dev_") || netDeviceLog(Name) ||
                          Name == "__dynamic_pr_debug" ||
@@ -672,7 +672,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (PropertyAccess)
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (Delay)
-    return delayCall(CPU, Name, Args[0], Args[1], Args[2]);
+    return delayCall(CPU, Info, Name, Args[0], Args[1], Args[2]);
   if (Name == "__init_rwsem")
     return initRWSem(CPU, Info, Args[0]);
   if (RWSem)

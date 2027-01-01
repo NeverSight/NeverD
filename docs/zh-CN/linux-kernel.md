@@ -4808,7 +4808,15 @@ i386 的[范围上下界](https://github.com/torvalds/linux/blob/v6.12/include/l
 
 匹配成功后，每个已声明的时钟都增加 `elapsed_ns`，假定期间时钟同速、没有挂起和校时。任意一步会使时钟溢出的序列都会在执行前被拒绝。提供 `jiffies` 时，每步都须声明 `ticks`，否则省略。这个增量会更新来宾可读的 64 位无符号计数器。正数 `msleep` 至少需要一个节拍。提供 `tick_hz` 时会按毫秒换算下限，[所选 GKI](android-gki-kernels.md#模块参数) 可能额外要求一个节拍。
 
-嵌套调用共享同一游标。可以逐次查询 `delays.consumed`、各个时钟和 `jiffies`。遇到参数不符或记录用尽会停止，不推进时间或游标。可中断等待、调度器和异步设备完成仍未模拟。
+[定时等待包装函数](https://github.com/torvalds/linux/blob/v5.10/kernel/time/timer.c#L1690-L1800) `schedule_timeout_interruptible`、`schedule_timeout_uninterruptible`、`schedule_timeout_killable` 和 `schedule_timeout_idle` 接受以节拍计的来宾有符号 `long`。环境中须提供 `jiffies`，记录中分别填写请求的 `timeout` 和两个计数器的实际增量。例如，下面这条记录向驱动返回剩余的两个节拍。
+
+```json
+{"op":"schedule_timeout_interruptible","timeout":5,"elapsed_ns":12000000,"ticks":3}
+```
+
+剩余时间为 `max(timeout - ticks, 0)`，跨越 `jiffies` 回绕时也按增量计算。有限等待的两个节拍数都须在来宾有符号 `long` 的非负范围内。超时值为 `LONG_MAX`（i386 有 31 个数值位，x86-64 和 arm64 有 63 个）表示无限等待，允许任意 64 位无符号节拍增量，返回值始终为 `LONG_MAX`。这些调用回放观测到的唤醒结果，不发送信号或切换任务。
+
+嵌套调用共享同一游标。可以逐次查询 `delays.consumed`、各个时钟和 `jiffies`。遇到参数不符或记录用尽会停止，不推进时间或游标。`msleep_interruptible`、调度器和异步设备完成仍未模拟。
 
 ### 模块参数转换
 

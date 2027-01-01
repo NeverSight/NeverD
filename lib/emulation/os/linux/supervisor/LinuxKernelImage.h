@@ -363,6 +363,8 @@ struct KernelDelay {
   uint64_t First = 0, Second = 0;
   uint32_t State = 0;
   KernelTime After;
+  std::optional<uint64_t> Remaining;
+  static bool isTimeout(llvm::StringRef Name);
 };
 llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
@@ -796,8 +798,9 @@ struct KernelServices {
                                            llvm::StringRef Function,
                                            uint64_t Output, uint64_t Name,
                                            uint64_t Device);
-  llvm::Error delayCall(ExecutionBackend &CPU, llvm::StringRef Name,
-                        uint64_t First, uint64_t Second, uint32_t State);
+  llvm::Error delayCall(ExecutionBackend &CPU, const IntegerABIInfo &Info,
+                        llvm::StringRef Name, uint64_t First, uint64_t Second,
+                        uint32_t State);
   llvm::Error initRWSem(ExecutionBackend &CPU, const IntegerABIInfo &Info,
                         uint64_t Address);
   llvm::Error rwsemCall(ExecutionBackend &CPU, const IntegerABIInfo &Info,
