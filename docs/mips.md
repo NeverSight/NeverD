@@ -3958,6 +3958,14 @@ opaque effect, write to either register, or patch in either procedure prevents
 this inference. The final return must use the exact value produced by the
 transfer. A guessed entry or a synthetic fallthrough cannot establish it.
 
+For a conditional callback in an unframed classic ELF procedure, a delayed
+`jr $t9` can forward a full integer word when the call site has a fixed
+signature with register arguments. The jump captures `$t9` before the delay
+slot, while the callee sees arguments after the slot. The caller needs an
+independent function entry and unchanged SP and RA on every path. The check
+rejects a missing signature, a lost target snapshot or a narrowed return
+carrier. In particular, an n32 integer word still occupies eight bytes.
+
 Natural C record transport for o32, n32 and n64 is classified in
 `neverd/ir/MIPS/SourceRecordABI.h`. Each piece records its offset in the object,
 its register or stack slot, and its position in the carrier. On o32 every

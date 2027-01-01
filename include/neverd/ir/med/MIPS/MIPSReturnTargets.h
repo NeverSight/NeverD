@@ -95,7 +95,8 @@ void recoverMIPSTransferSpills(
 /// IsByteTransferSlot identifies fixed imported byte routines with a bounded
 /// destination. It does not establish the actual destination or count.
 /// IsLocalEntry authenticates an independent classic procedure entry for
-/// a direct transfer that supplies the unchanged caller link and stack.
+/// a direct transfer, or the caller itself for a typed indirect tail through
+/// t9 across multiple blocks. Both require the original caller link and stack.
 /// ImportedPointers and ImportedBuffers list proven bindings in increasing
 /// call site order.
 bool hasMIPSSourceReturnTargets(

@@ -3128,6 +3128,130 @@ TEST(MIPSScalarCalls, UnframedDirectTailPreservesThePhysicalLink) {
     }
 }
 
+TEST(MIPSScalarCalls, IndirectTailPreservesTheCapturedTargetAndLink) {
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                      Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(Target));
+    mips_test::ELFBytes File(
+        isMIPSN32(Target)
+            ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+            : Target);
+    if (isMIPSN32(Target))
+      File.put(36, 0x80000020, 4);
+    File.put(0x100, 0x0080c825, 4); // move t9,a0
+    File.put(0x104, 0x13200003, 4); // beqz t9,0x10114
+    File.put(0x108, 0x00001025, 4); // move v0,zero
+    File.put(0x10c, 0x03200008, 4); // jr t9
+    File.put(0x110, 0x00a02025, 4); // move a0,a1
+    File.put(0x114, 0x03e00008, 4); // jr ra
+    File.put(0x118, 0, 4);
+    const auto Check = [&](const mips_test::ELFBytes &F, bool Valid) {
+      auto Image = ELFLoader().loadBuffer(F.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_EQ(Image->Arch, Target);
+      Image->MIPS->FPABI = isMIPS64(Target) ? 1 : 6;
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, 28));
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      auto Low = CFGBuilder().build(*Image, Decode, Image->Entry, "wrapper");
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&*Image);
+      const auto Lower = [&] {
+        return Convert.convert(Low, Target, BinaryFormat::ELF);
+      };
+      std::optional<SourceCallOccurrenceKey> Site;
+      for (const auto &B : Low.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::INDIR_CALL) {
+            ASSERT_FALSE(Site);
+            Site = sourceCallOccurrenceKey(Op, Target);
+          }
+      ASSERT_TRUE(Site);
+      const auto Word = getTargetRegInfo(Target).integerReturnWordBytes();
+      const auto Type = NdType::makeInt(Word, false);
+      const auto Signature =
+          floatingCallArguments(Target, BinaryFormat::ELF, Type, {Type});
+      ASSERT_TRUE(Signature);
+      std::map<SourceCallOccurrenceKey, FloatingCallArguments> Calls{
+          {*Site, *Signature}};
+      Convert.setSourceCallHintsEnabled(true);
+      EXPECT_THROW(Lower(), LowToMedConversionError);
+      Convert.setCallSiteFloatingArguments(&Calls);
+      if (!Valid) {
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        return;
+      }
+      MedFunc Med;
+      ASSERT_NO_THROW(Med = Lower());
+      unsigned Tails = 0;
+      for (const auto &Block : Med.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.IsTailCall && Op.Opcode == NdOp::INDIR_CALL) {
+            ++Tails;
+            ASSERT_EQ(Op.NumInputs, 2u);
+            EXPECT_EQ(Op.Output.Size, Word);
+            EXPECT_EQ(Op.Inputs[1].Size, Word);
+            EXPECT_FALSE(Op.Inputs[0].isConst());
+          }
+      EXPECT_EQ(Tails, 1u);
+      const auto Narrow = floatingCallArguments(
+          Target, BinaryFormat::ELF, NdType::makeInt(Word / 2, false), {Type});
+      ASSERT_TRUE(Narrow);
+      Calls.at(*Site) = *Narrow;
+      EXPECT_THROW(Lower(), LowToMedConversionError);
+      Calls.at(*Site) = *Signature;
+      for (auto &B : Low.Blocks) {
+        if (B.Ops.size() < 2 ||
+            B.Ops[B.Ops.size() - 2].Opcode != NdOp::INDIR_CALL)
+          continue;
+        auto &Tail = B.InstructionBoundaries.back();
+        const auto Original = Tail;
+        Tail.Immediate = 0x10114;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Tail = Original;
+        Tail.TargetMode = LowInstructionTargetMode::MicroMIPS;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Tail = Original;
+        auto &Call = B.Ops[B.Ops.size() - 2];
+        const auto Saved = Call;
+        Call.Inputs[0] = B.Ops[Tail.FirstOp].Inputs[0];
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Call = Saved;
+        auto &Slot = B.Ops[Tail.FirstOp + 1];
+        const auto Before = Slot.Output;
+        Slot.Output = Saved.Inputs[0];
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Slot.Output = Before;
+        B.Ops.back().Inputs[0].Size /= 2;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        B.Ops.back().Inputs[0] = Call.Output;
+        ++B.Ops.back().Seq;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        --B.Ops.back().Seq;
+      }
+      Image->Symbols.back().IsBoundaryGuess = true;
+      ASSERT_TRUE(Image->boundaryGuessFunctionStarts().contains(Low.Entry));
+      EXPECT_THROW(Lower(), LowToMedConversionError);
+      Image->Symbols.back().IsBoundaryGuess = false;
+      Image->BytePatchRanges.emplace_back(0x10110, 1);
+      EXPECT_THROW(Lower(), LowToMedConversionError);
+    };
+    Check(File, true);
+    auto Clobber = File;
+    Clobber.put(0x108, 0x00a02025, 4); // move a0,a1
+    Clobber.put(0x110, 0x0000c825, 4); // clear t9 after capturing it
+    Clobber.put(0x118, 0x00001025, 4); // move v0,zero on the other arm
+    Check(Clobber, true);
+    for (uint32_t Change : {0x0000f825u, 0x0000e825u, 0xac820000u})
+      for (size_t At : {0x108, 0x110}) {
+        auto Modified = File;
+        Modified.put(At, Change, 4);
+        Check(Modified, false);
+      }
+  }
+}
+
 TEST(MIPSScalarCalls, FramedDirectTailNeedsTheRestoredLinkAndStack) {
   enum class Case {
     Plain,
