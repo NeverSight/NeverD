@@ -308,6 +308,7 @@ protected:
   void checkX86CPUIds();
   void checkBitmapImports();
   void checkStringLengths();
+  void checkAttributeCopies();
   void checkListUpdates();
   void checkBrokenLists();
   void checkIdleTimers();
@@ -9781,6 +9782,46 @@ void LinuxKernelExecution::checkStringLengths() {
     ASSERT_TRUE(Calls);
     EXPECT_EQ(Calls->getString("strlcpy"), "0x5");
     EXPECT_EQ(Calls->getString("strlcat"), "0x3");
+  }
+}
+
+TEST_P(LinuxKernelExecution, NetlinkAttributeCopiesRespectExplicitLength) {
+  checkAttributeCopies();
+}
+
+TEST_P(LinuxI386Execution, NetlinkAttributeCopiesRespectExplicitLength) {
+  checkAttributeCopies();
+}
+
+void LinuxKernelExecution::checkAttributeCopies() {
+  const std::string Options =
+      R"(,"symbol":"guest_attribute_copies","arguments":[)";
+  for (auto Fixture : {"strings-O0.ko", "strings-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, Options + "0]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("nla_memcpy"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_strscpy"), "0x4");
+    EXPECT_EQ(Calls->getString("nla_strlcpy"), "0x3");
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "attribute length"},
+                           {"2", "negative nla_memcpy"},
+                           {"3", "kernel warning"},
+                           {"4", "overlapping netlink attribute"},
+                           {"5", "destination is not writable"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("strings-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
   }
 }
 

@@ -4009,6 +4009,16 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 带分片的包按零剩余空间处理。空间不足时不改包，也不读取源负载。零字节无头追加要求线性包。不支持的长度、输入与输出重叠或无法访问的内存会使调用停止。元数据与属性字节一起提交，只在来宾内存中构造消息。
 
+### 读取 Netlink 属性
+
+用 `I386-strings-O2.ko`、`X64-strings-O2.ko` 或 `AArch64-strings-O2.ko` 调用 `guest_attribute_copies`，参数为零。用例检查二进制和字符串复制，成功返回 42。这些独立模块导入函数读取来宾四字节 `nlattr` 头中的长度，无需配置包布局。
+
+- [`nla_memcpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L779-L798) 取负载长度和请求字节数的较小值进行复制，返回实际复制的字节数，不计补零部分。
+- [`nla_strscpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L716-L755) 成功时返回源长度，截断或容量为零时返回 `-E2BIG`。容量超过 65,535 时，在内核会发出警告的位置停止执行。
+- 旧版 [`nla_strlcpy`](https://github.com/torvalds/linux/blob/v5.10/lib/nlattr.c#L670-L697) 在容量不足时仍返回源长度。
+
+两个字符串函数只扣除一个末尾 NUL，保留中间的 NUL。容量大于零时会留出终止字节。三个函数都会把目标区域的剩余部分补零。长度无效、负载与目标重叠、内存不可访问或助手字节预算耗尽时，调用停止。
+
 ### 将缓冲区加入和移出队列
 
 把 `I386-skb_queue-O2.ko`、`X64-skb_queue-O2.ko` 或 `AArch64-skb_queue-O2.ko` 绑定为 `demo`。例程从两端入队，移除中间节点，再次使用已移除的缓冲区。成功返回 `0x2A`。

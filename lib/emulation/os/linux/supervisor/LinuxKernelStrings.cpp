@@ -310,10 +310,87 @@ KernelServices::duplicateText(ExecutionBackend &CPU, std::string Text,
   return *Dest;
 }
 
+namespace {
+// Attribute payloads can contain embedded NUL bytes. Only a final NUL
+// is excluded from the two string helpers' source lengths.
+llvm::Expected<uint64_t> copyAttribute(KernelServices &S, ExecutionBackend &CPU,
+                                       llvm::StringRef Name,
+                                       uint64_t Destination, uint64_t Attribute,
+                                       uint64_t Capacity) {
+  const bool Binary = Name == "nla_memcpy";
+  const bool Checked = Name == "nla_strscpy";
+  if (Binary) {
+    Capacity = uint32_t(Capacity);
+    if (Capacity > INT32_MAX)
+      return failure("negative nla_memcpy count");
+  }
+  if (Checked && Capacity > UINT16_MAX)
+    return failure("nla_strscpy size would trigger a kernel warning");
+
+  auto Header =
+      readKernelWord<uint32_t>(CPU, Attribute, S.Transferred, "nlattr header");
+  if (!Header)
+    return Header.takeError();
+  const uint64_t Max =
+      CPU.architecture() == GuestArchitecture::X86 ? UINT32_MAX : UINT64_MAX;
+  const uint32_t Total = uint16_t(*Header);
+  if (Total < 4 || Attribute > Max - (Total - 1))
+    return failure("invalid netlink attribute length");
+  if (!Capacity && (Binary || Checked))
+    return Binary ? 0 : uint64_t(-7); // -E2BIG
+  if (Capacity > kLinuxKernelMaxServiceBytes - S.Transferred)
+    return failure("kernel memory helper budget exhausted");
+
+  const uint64_t Source = Attribute + 4;
+  uint32_t Payload = Total - 4;
+  if (Capacity && Payload &&
+      (Destination < Source ? Source - Destination < Capacity
+                            : Destination - Source < Payload))
+    return failure("overlapping netlink attribute copy");
+  // Read the last byte even when the destination is too small to hold it.
+  // Do not scan the intervening bytes on a truncated copy.
+  uint8_t Last = 0;
+  if (!Binary && Payload) {
+    auto End = readKernelWord<uint8_t>(CPU, Source + Payload - 1, S.Transferred,
+                                       "netlink attribute terminator");
+    if (!End)
+      return End.takeError();
+    Last = *End;
+    if (!Last)
+      --Payload;
+  }
+  if (!Capacity)
+    return Payload;
+
+  const uint64_t Copy =
+      std::min<uint64_t>(Payload, Binary ? Capacity : Capacity - 1);
+  const bool IncludeLast = Last && Copy == Payload;
+  const auto Prefix = Copy - IncludeLast;
+  if (Prefix + Capacity > kLinuxKernelMaxServiceBytes - S.Transferred)
+    return failure("kernel memory helper budget exhausted");
+  std::vector<uint8_t> Output(Capacity);
+  if (Prefix) {
+    if (auto E = readKernelBytes(
+            CPU, Source, llvm::MutableArrayRef(Output).take_front(Prefix),
+            S.Transferred, "netlink attribute payload"))
+      return std::move(E);
+  }
+  if (IncludeLast)
+    Output[Copy - 1] = Last;
+  if (auto E = S.store(CPU, Destination, Output))
+    return std::move(E);
+  if (Binary)
+    return Copy;
+  return Checked && Copy != Payload ? uint64_t(-7) : Payload;
+}
+} // namespace
+
 llvm::Expected<uint64_t> KernelServices::stringCall(ExecutionBackend &CPU,
                                                     llvm::StringRef Name,
                                                     uint64_t A, uint64_t B,
                                                     uint64_t C) {
+  if (Name == "nla_memcpy" || Name == "nla_strscpy" || Name == "nla_strlcpy")
+    return copyAttribute(*this, CPU, Name, A, B, C);
   const bool Managed = Name == "devm_kstrdup";
   const bool Duplicate = Name == "kstrdup" || Name == "kstrndup" || Managed;
   if (Name == "strlen" || Name == "strnlen" || Duplicate) {

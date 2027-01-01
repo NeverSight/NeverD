@@ -1886,6 +1886,7 @@ functions never service a call.
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
+| `nla_memcpy`, `nla_strscpy`, `nla_strlcpy` | [Copy a Netlink attribute](#read-a-netlink-attribute) from a guest `nlattr` |
 | `nla_put`, `nla_put_64bit`, `nla_put_nohdr`, `nla_reserve`, `nla_reserve_64bit`, `nla_reserve_nohdr` | [Netlink attributes](#append-netlink-attributes) with `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
@@ -7124,6 +7125,28 @@ packet unchanged and does not read the source. A zero-byte raw append
 requires a linear packet. Unsupported lengths, overlapping input and output
 and inaccessible memory stop the call. Metadata and attribute bytes commit
 together. The guest only builds the message in memory.
+
+### Read a Netlink attribute
+
+Run `guest_attribute_copies` with argument zero in `I386-strings-O2.ko`,
+`X64-strings-O2.ko` or `AArch64-strings-O2.ko`. It returns 42 after
+checking binary and string copies. These standalone imports use the
+length in the guest's four-byte `nlattr` header and need no packet layout.
+
+* [`nla_memcpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L779-L798)
+  copies the smaller of the payload length and the requested count. It
+  returns the number copied, excluding any zero padding.
+* [`nla_strscpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L716-L755)
+  returns the source length on success and `-E2BIG` on truncation or zero
+  capacity. A size over 65,535 stops execution at the kernel warning path.
+* The older [`nla_strlcpy`](https://github.com/torvalds/linux/blob/v5.10/lib/nlattr.c#L670-L697)
+  returns the source length even when the destination is too small.
+
+The string helpers exclude one trailing NUL from the source length,
+preserve embedded NULs and reserve space for a terminator whenever the
+capacity is positive. All three helpers zero-fill unused destination bytes.
+Invalid lengths, overlapping payload and destination ranges, inaccessible
+memory and an exhausted helper budget stop the call.
 
 ### Queue packet buffers
 

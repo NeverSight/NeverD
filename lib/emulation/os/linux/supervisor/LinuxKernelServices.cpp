@@ -206,6 +206,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "memcmp",     "strcmp",   "strncmp",        "memchr",
                    "memchr_inv", "strrchr",  "check_signature"},
                   true)
+           .Cases({"nla_memcpy", "nla_strscpy", "nla_strlcpy"}, true)
            .Cases({"rcu_barrier", "mmu_notifier_synchronize",
                    "vga_switcheroo_unregister_handler"},
                   true)
