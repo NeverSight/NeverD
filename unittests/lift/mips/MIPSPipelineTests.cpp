@@ -922,6 +922,53 @@ TEST(MIPSPageSwitch, ALinkedGOTPageNamesTheTableOnlyWithItsSignedDisplacement) {
   }
 }
 
+TEST(MIPSEntryGP, AnUnmappedDynamicLocalGOTPageNeedsStorageToo) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPSN64(A);
+    const unsigned W = Wide ? 8 : 4;
+    mips_test::ELFBytes File(
+        isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                     : A);
+    File.dynamicGOT();
+    if (isMIPSN32(A))
+      File.put(36, 0x80000020, 4);
+    File.put(24, 0x10140, W);
+    File.put(0x180 + 13 * W, 4, W); // DT_MIPS_LOCAL_GOTNO
+    File.put(0x380 + 2 * W, 0x30000, W);
+    File.put(0x380 + 3 * W, 0x10310, W);
+    // Set up gp in t0 from the procedure address in t9.
+    File.put(0x140, 0x3c080001, 4);
+    File.put(0x144, Wide ? 0x65088230 : 0x25088230, 4);
+    File.put(0x148, Wide ? 0x0119402d : 0x01194021, 4);
+    File.put(0x14c, 0x03e00008, 4);
+    for (bool Page : {false, true}) {
+      SCOPED_TRACE(Page);
+      const unsigned Offset = 0x8010 + (Page ? 2 : 3) * W;
+      File.put(0x150, (Wide ? 0xdd020000 : 0x8d020000) | Offset, 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->MIPS);
+      Image->MIPS->PICGP = 0x18370;
+      EXPECT_EQ(Image->MIPS->UnmappedGOTPageSlots,
+                std::vector<va_t>{0x10380 + 2 * W});
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      const auto Low =
+          CFGBuilder().build(*Image, Decode, Image->Entry, "local_got");
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&*Image);
+      if (Page)
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+      else
+        EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
+    }
+  }
+}
+
 TEST(MIPSEntryGP, StaticGOTPageMustBeRebasedWhenItsCellIsRead) {
   using namespace llvm::ELF;
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,

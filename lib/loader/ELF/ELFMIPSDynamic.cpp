@@ -141,6 +141,13 @@ bool isMIPSRuntimeSymbolPointer(const RelocationEntry &R, unsigned Width) {
 
 namespace neverd::elf_loader::detail {
 
+static void noteLocalGOTPage(BinaryImage &Image, va_t Slot, va_t Value) {
+  // Both kinds of primary GOT can hold a rounded page instead of the
+  // address of a mapped object. Keep the slot for the GP use proof.
+  if (Value && !(Value & 0xffff) && !Image.getSegmentFor(Value))
+    Image.MIPS->UnmappedGOTPageSlots.push_back(Slot);
+}
+
 template <typename ELFT>
 static void
 collectStaticGOTPointers(BinaryImage &Img,
@@ -155,8 +162,7 @@ collectStaticGOTPointers(BinaryImage &Img,
     const uint64_t Target = readPtr(Bytes + Offset, ELFT::Is64Bits, Little);
     if (Target) {
       Pointers.push_back({Got->VA + Offset, Target});
-      if (!(Target & 0xffff) && !Img.getSegmentFor(Target))
-        Img.MIPS->UnmappedGOTPageSlots.push_back(Got->VA + Offset);
+      noteLocalGOTPage(Img, Got->VA + Offset, Target);
     }
   }
 }
@@ -514,6 +520,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
     typename ELFT::Addr Value;
     std::memcpy(&Value, Bytes + I * Width, Width);
     Pointers.push_back({GOT->second + I * Width, Value});
+    noteLocalGOTPage(Img, GOT->second + I * Width, Value);
   }
   recordAbsolutePointerRelocations(Img, Pointers);
   if (!Globals)

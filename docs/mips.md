@@ -1537,9 +1537,11 @@ remains the default for r19 and r20 inputs.
   pointer can lose a forwarded incoming integer argument in High or LLVM
   source. Retaining the DWARF caller and function-pointer types preserves
   that argument in the tested n32 Release 2, 3, 5 and 6 programs.
-  A local GOT cell can also contain a rounded 64 KiB page address outside
-  the mapped image. Source conversion reports a proved load of such a cell
-  when the page and its displacement lack relocatable storage identity.
+  A local GOT cell in a static or dynamically linked image can also hold
+  a rounded 64 KiB page address outside the mapped image. After the two
+  reserved words a dynamic GOT's local range ends at `DT_MIPS_LOCAL_GOTNO`.
+  Source conversion reports a proved load of such a cell when the page
+  and its displacement lack relocatable storage identity.
   Scoped GP records cannot supply the image-wide GP proof.
 - On n32, a load or store through a sign-extended ELF32 symbol uses that
   symbol's 32-bit address when the program is relinked. Other uses of the
