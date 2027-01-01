@@ -1506,13 +1506,13 @@ def check_local_markers(neverd, folder):
     real, tail, leaf, storage = 0x1200, 0x1240, 0x1280, start + REPLACEMENT_OFFSET
     table, stub, stray, helper = 0x1300, 0x1340, 0x1440, 0x1450
     hyp, plain, private, target = 0x1380, 0x14A0, 0x14C0, 0x14E0
+    unnamed = target + 32
     symbols = [(wrap, "Tshrink"), (link, "Tflush"), (tramp, "Ttrampoline"),
                (caller, "Tcaller"), (called, "Tcalled"), (other, "Tother"),
                (join, "Tjoin"), (landing, "Tlanding"), (real, "Treal"), (tail, "Ttail"),
                (table, "R__start_rodata"), (table + 8, "dlookup"), (stub, "Tstub"),
                (stub + 24, "R__end_rodata"), (hyp, "D__hyp_rodata_start"),
-               (hyp + 16, "D__hyp_rodata_end"), (plain, "tplain"), (private, "tprivate"),
-               (target, "ttarget")]
+               (hyp + 16, "D__hyp_rodata_end"), (target, "ttarget")]
     path = folder / "markers.Image"
     data = make_image(start, extra_symbols=symbols)
 
@@ -1542,6 +1542,9 @@ def check_local_markers(neverd, folder):
     write(storage + 16, PACIASP, RET)
     field = start + TABLE_OFFSET + 7 * 12 + 4
     replacement = leaf + 0x40
+    # The default record replaces a BL with a NOP. A replacement BL
+    # instead needs a fallthrough original, not two competing calls.
+    write(start + 0x12C, NOP)
     struct.pack_into("<i", data, field, replacement - field)
     write(replacement, branch(replacement, leaf) | 1 << 31)
     write(leaf, ADD, RET)
@@ -1555,8 +1558,8 @@ def check_local_markers(neverd, folder):
     # genuine conditional edge in mixed text must still constrain a PAC.
     write(table + 16, cbz_w1(table + 16, plain))
     write(hyp + 4, cbz_w1(hyp + 4, private))
-    write(stub + 20, cbz_w1(stub + 20, target))
-    for at in (plain, private, target):
+    write(stub + 20, cbz_w1(stub + 20, unnamed))
+    for at in (plain, private, target, unnamed):
         write(at - 4, RET, PACIASP, ADD, AUTIASP, RET)
 
     def entries():
@@ -1565,15 +1568,54 @@ def check_local_markers(neverd, folder):
             [neverd, "funcs", str(path), "--loader=binary", "--processor=aarch64", "--json"]))}
 
     expected = {link, tramp, caller, called + 4, other, other + 16, other + 32,
-                other + 48, real + 12, tail + 12, leaf, helper, plain, private}
-    local = {wrap + 4, join + 20, landing + 8, tramp + 12, storage + 16, stray, target,
+                other + 48, real + 12, tail + 12, leaf, helper, plain, private, target}
+    local = {wrap + 4, join + 20, landing + 8, tramp + 12, storage + 16, stray, unnamed,
              *range(link + 12, link + 28, 4)}
     active = entries()
     assert expected <= active, sorted(expected - active)
+    assert not active.intersection(local), sorted(active.intersection(local))
+    # A named entry has independent evidence. Retargeting the CBZ also
+    # releases the otherwise identical anonymous PAC after a return.
+    write(stub + 20, cbz_w1(stub + 20, target))
+    assert {target, unnamed} <= entries()
     # Without kernel metadata, identical bytes retain generic detection.
     struct.pack_into("<I", data, 0x38, 0)
     assert {wrap + 4, link + 12, tramp + 12, stray} <= entries()
-    assert not active.intersection(local), sorted(active.intersection(local))
+
+
+def check_replacement_entries(neverd, folder):
+    """Use relocated calls and forward tests, never a BL-shaped data word."""
+    start, leaf, stored = 0x2200, 0x1280, 0x12C0
+    caller, marker = start + 0x120, start + 0x320
+    site, field = caller + 12, start + TABLE_OFFSET + 7 * 12 + 4
+    other = start + REPLACEMENT_OFFSET + 16
+    for case in ("call", "jump", "end", "data", "rejected", "forward", "nop"):
+        data = make_image(start)
+        struct.pack_into("<i", data, field, stored - field)
+        struct.pack_into("<2I", data, leaf, ADD, RET)
+        struct.pack_into("<5I", data, marker - 4, RET, PACIASP, ADD, AUTIASP, RET)
+        if case != "rejected":
+            struct.pack_into("<I", data, site, NOP)
+        target = {"end": stored + 4, "data": other}.get(case, leaf)
+        word = {"jump": branch(stored, leaf), "forward": cbz_w1(stored, marker),
+                "nop": NOP}.get(case, branch(stored, target) | 1 << 31)
+        struct.pack_into("<I", data, stored, word)
+        for elf, base in ((False, 0x570000), (True, 0xFFFFFFC008000000)):
+            path = folder / ("replacement.elf" if elf else "replacement.Image")
+            path.write_bytes(linked_elf(data, start, base) if elf else data)
+            opts = [str(path)]
+            if not elf:
+                opts.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
+            rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
+            entries = {int(r["addr"], 16) - base for r in rows}
+            assert (leaf in entries) == (case == "call"), (case, elf, entries)
+            assert (marker in entries) == (case != "forward"), (case, elf, entries)
+            assert not {site + 4, stored, stored + 4, other} & entries, (case, elf, entries)
+            if case == "call":
+                for src in kernel_sources(neverd, opts, base + caller, folder / "replace.c"):
+                    assert "__alternative_applied" in src and "__builtin_trap" not in src, src
+                    assert src.count(f"sub_{base + leaf:X}(") == 2, src
+                    assert re.search(r"\breturn (?:17|0x11);", src), src
 
 
 def check_nvhe_branch_entries(neverd, folder):
@@ -14419,6 +14461,7 @@ def main():
             check_jump_return_markers(args.neverd, Path(directory))
             check_static_key_join(args.neverd, Path(directory))
             check_local_markers(args.neverd, Path(directory))
+            check_replacement_entries(args.neverd, Path(directory))
             check_btf_markers(args.neverd, Path(directory))
             check_replacement_end(args.neverd, Path(directory))
             check_signature_replacement_bound(args.neverd, Path(directory))

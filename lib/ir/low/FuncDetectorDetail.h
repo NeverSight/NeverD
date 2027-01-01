@@ -253,6 +253,7 @@ struct AArch64EntryScan {
   /// that finds them. The complete map is the bitwise union of all scans.
   llvm::DenseMap<va_t, uint64_t> ConditionalTargets;
   void recordConditionalTarget(va_t Target);
+  void recordReplacementTargets(const BinaryImage &Img);
   va_t lastConditionalTarget(va_t Marker) const;
   /// Marker addresses from every executable scan range.
   std::vector<va_t> EntryCandidates;

@@ -2060,6 +2060,8 @@ void FuncDetector::scanCallTargets(
   MarkedAArch64Entries.clear();
   func_detect_detail::AArch64EntryScan A64Entries;
   const auto finishAArch64 = [&] {
+    if (A64 && Img.AArch64LinuxKernel)
+      A64Entries.recordReplacementTargets(Img);
     // Insert each direct target into the ordered inventory once, after
     // deduplicating the call sites and merging the scan pieces.
     if (!A64Entries.DirectTargets.empty()) {

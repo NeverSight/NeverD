@@ -240,7 +240,7 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
 // An EFI mapping can put constants and real trampolines in executable
 // .text. A data word can look like BL, or like a forward CBZ into a real
 // prologue. Require a data object covering the word within proved bounds.
-// A replacement still contributes live control flow at its patch site.
+// Replacement storage is data. Its live edges are recorded at the patch site.
 bool kernelTransferSite(const AArch64LinuxKernelMetadata &Kernel, va_t At,
                         bool Data) {
   const auto within = [At](const auto &Range) {
@@ -249,7 +249,7 @@ bool kernelTransferSite(const AArch64LinuxKernelMetadata &Kernel, va_t At,
   if (!Data && (within(Kernel.ReadOnlyData) || within(Kernel.UnnamedHypROData)))
     if (const auto Object = Kernel.embeddedDataAt(At))
       Data = Object->second - (At - Object->first) >= 4;
-  return !Data || Kernel.isReplacementStorage(At);
+  return !Data;
 }
 
 // An enum value inside BTF can itself encode PACIASP or BTI. In a
@@ -298,6 +298,33 @@ void AArch64EntryScan::recordConditionalTarget(va_t Target) {
   const va_t Word = Target / branch::A64InstructionBytes;
   ConditionalTargets[Word / TargetGroupWords] |= uint64_t{1}
                                                  << (Word % TargetGroupWords);
+}
+
+// The loader has already relocated the branch and excluded internal labels.
+// Merge this evidence once, before classifying markers across scan chunks.
+void AArch64EntryScan::recordReplacementTargets(const BinaryImage &Img) {
+  const auto &Kernel = *Img.AArch64LinuxKernel;
+  for (const auto &Edge : Kernel.ReplacementTransfers) {
+    const auto Alts = aarch64LinuxAlternativesFrom(Img, Edge.Site);
+    if (Alts.empty() || Alts.front().Site != Edge.Site ||
+        !aarch64LinuxAlternativeIsCurrent(Img, Alts.front()))
+      continue;
+    const auto &Alt = Alts.front();
+    if (Edge.IsCall) {
+      // The replacement's end label names the original continuation,
+      // not a separately called function.
+      if (Edge.Target != Alt.continuation() &&
+          !Img.DataInCode.contains(Edge.Target) &&
+          Img.hasExecutableCodeOwnerRange(Edge.Target, 4) &&
+          kernelCallEvidence(Img, Edge.Instruction, Edge.Target))
+        DirectTargets.insert(Edge.Target);
+    } else if (Edge.Target > Edge.Instruction) {
+      const auto *Code = Kernel.replacementBytes(Alt).data();
+      const auto Word = readLE<uint32_t>(Code + (Edge.Instruction - Edge.Site));
+      if (branch::a64ConditionalBranchDisplacement(Word))
+        recordConditionalTarget(Edge.Target);
+    }
+  }
 }
 
 va_t AArch64EntryScan::lastConditionalTarget(va_t Marker) const {

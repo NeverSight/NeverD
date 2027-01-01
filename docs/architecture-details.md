@@ -39425,6 +39425,15 @@ trap-only functions; a preceding fall-through instruction or UDF word alone
 cannot invalidate that evidence. Raw/PE data-window classification remains a
 heuristic for sweeping unidentified bytes, not a CFG or ABI proof.
 
+An arm64 Linux alternative can be the only caller of a private helper.
+Keep the stored bytes out of the scan, including when the file maps them
+as executable. Before deciding which markers begin functions, merge the
+loader's external transfers at the installed PCs. A current replacement
+BL can supply a direct target, but neither an internal label, the original
+continuation nor another storage slot is a new callee. A forward
+conditional branch can instead make a PAC marker an internal target.
+Edits to the site, storage or table invalidate this evidence.
+
 SDK function extents inferred from blocks stop before another known entry,
 including an entry exactly at the next block. Recovered instruction pages
 exclude synthetic tail-call stubs. HighIR fallback skeletons remain available
