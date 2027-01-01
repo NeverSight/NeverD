@@ -1544,8 +1544,9 @@ bool bindLoadedPointerComparison(const LowFunc &Low, MedBlock &B,
   // relocation at the exact slot, with the same target and section. The
   // slot can be reassigned: move the sentinel, never fold the live load.
   if (Flat) {
-    if (Load->NumInputs != 1 || !Load->Inputs[0].isConst() ||
-        Load->Inputs[0].Size != Limit.Size)
+    // An i386 absolute address can be carried in eight bytes. The load's
+    // output, not the width of its address, determines the slot width.
+    if (Load->NumInputs != 1 || !Load->Inputs[0].isConst())
       return false;
     const auto Slot = Load->Inputs[0].ConstVal;
     const auto It = Image.DataPtrRelocTargetOwners.find(Slot);

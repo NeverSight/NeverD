@@ -3904,6 +3904,9 @@ TEST(X86LinuxKernelSource, I386ConstantCopyNeedsADeclaredAndDefinedPair) {
   // Neither an untouched EDX nor one used to form EAX supplies a high word.
   Check(Copy, {0x8d, 0x40, 1, 0xc3}, 8, true, false);
   Check(Copy, {1, 0xc2, 0x8d, 0x42, 1, 0xc3}, 8, true, false);
+  Check(Copy, {1, 0xc2, 0x8d, 0x02, 0xc3}, 8, true, false);
+  // Changing only the LEA base to EAX leaves two independent words.
+  Check(Copy, {1, 0xc2, 0x8d, 0x40, 1, 0xc3}, 8, true, true);
 }
 
 TEST(X86LinuxKernelSource, I386NullSpecializationKeepsAStackPairIntact) {
@@ -4002,12 +4005,34 @@ TEST(X86LinuxKernelSource, I386NullSpecializationKeepsAStackPairIntact) {
             EXPECT_EQ(Params[0].Register, x86reg::RAX);
             EXPECT_EQ(Params[1].Register, x86reg::RDX);
             ASSERT_EQ(Call.Args.size(), 4u);
+            EXPECT_EQ(Call.StackArgumentOffsets, (std::vector<int64_t>{0, 4}));
             for (unsigned J = 2; J < 4; ++J) {
               EXPECT_EQ(Params[J].Kind, SourceABICarrierKind::Stack);
               EXPECT_EQ(Params[J].StackOffset, 4 * (J - 1));
-              ASSERT_TRUE(Call.Args[J].isConst()) << C.str();
-              EXPECT_EQ(Call.Args[J].ConstVal, J == 2 ? 17u : 35u);
+              EXPECT_EQ(Params[J].Bytes, 4u);
+              EXPECT_EQ(Call.Args[J].Size, 4u);
             }
+            ASSERT_TRUE(Call.Args[2].isConst()) << C.str();
+            EXPECT_EQ(Call.Args[2].ConstVal, 17u);
+            // The first push used an earlier SP. Forwarding the reload
+            // can leave a copy of its constant as the high argument.
+            const auto &High = Call.Args[3];
+            if (High.isConst())
+              EXPECT_EQ(High.ConstVal, 35u);
+            else {
+              const auto &Ops = F.Blocks[Call.BlockId].Ops;
+              const auto Copy = llvm::find_if(Ops, [&](const MedOp &Def) {
+                return !Def.Dead && Def.Output == High && Def.Output.Size == 4;
+              });
+              ASSERT_NE(Copy, Ops.end());
+              ASSERT_EQ(Copy->Opcode, NdOp::COPY);
+              ASSERT_EQ(Copy->NumInputs, 1u);
+              ASSERT_TRUE(Copy->Inputs[0].isConst());
+              EXPECT_EQ(Copy->Inputs[0].ConstVal, 35u);
+            }
+            EXPECT_TRUE(llvm::StringRef(plainNumbers(C))
+                            .contains("sum_constprop_4(1, 2, 0x11, 0x23)"))
+                << C.str();
             EXPECT_TRUE(C.contains("regparm(2)")) << C.str();
             EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
           },

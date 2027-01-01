@@ -75,6 +75,40 @@ class PairReturnEvidence {
                      isIncomingRegisterCopy(*It->second.first);
   }
 
+  // An i386 LEA can hide the base of the low result behind the lifter's
+  // 32-bit address calculation, extension and low view. Only follow the
+  // temporaries of this instruction, not other uses of a returned pair.
+  bool usesHighWordAsBase(const MedBlock &Block, const MedOp &Low,
+                          const MedVar &High) const {
+    if (TRI.TheArch != Arch::X86 || High.Size != 4 || Low.Output.Size != 4 ||
+        Low.Opcode != NdOp::COPY || Low.NumInputs != 1)
+      return false;
+    const auto Local = [&](const MedVar &V, unsigned Size) -> const MedOp * {
+      if (V.Kind != MedVar::Temp || V.Size != Size)
+        return nullptr;
+      const auto It = Definitions.find(key(V));
+      if (It == Definitions.end() || It->second.second != Block.Id)
+        return nullptr;
+      const auto *Def = It->second.first;
+      return Def->Addr == Low.Addr && Def->Output.Size == Size ? Def : nullptr;
+    };
+    const auto *View = Local(Low.Inputs[0], 4);
+    if (!View || View->Opcode != NdOp::SUBBYTES || View->NumInputs != 2 ||
+        !View->Inputs[1].isConst() || View->Inputs[1].ConstVal != 0)
+      return false;
+    const auto *Ext = Local(View->Inputs[0], 8);
+    if (!Ext || Ext->Opcode != NdOp::INT_ZEXT || Ext->NumInputs != 1 ||
+        Ext->Inputs[0].Size != 4)
+      return false;
+    const auto &Address = Ext->Inputs[0];
+    if (Address == High)
+      return true;
+    const auto *Add = Local(Address, 4);
+    return Add && Add->Opcode == NdOp::INT_ADD && Add->NumInputs == 2 &&
+           Add->Inputs[0].Size == 4 && Add->Inputs[0] == High &&
+           Add->Inputs[1].isConst();
+  }
+
   // i386 epilogues can discard a reserved word with POP EDX. An
   // address-taken callback is not an EDX:EAX producer if even one path
   // reaches the pop without having supplied that word. A PUSH or an
@@ -615,6 +649,8 @@ public:
           for (uint8_t K = 0; K < Use.NumInputs; ++K)
             if (Use.Inputs[K] == Op.Output)
               return false;
+          if (usesHighWordAsBase(*Block, Use, Op.Output))
+            return false;
         }
         return true;
       }

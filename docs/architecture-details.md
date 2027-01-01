@@ -22887,8 +22887,11 @@ suffix, a direct abstract origin in the same compilation unit can supply
 the integer result width. Require the parent name, C prototype and exact
 entry extent to agree. The prototype supplies a reason to look for two
 words, not proof that the copy returns them. Check the carriers at every
-exit. Do not infer a pair for an omitted provider from its parent, or
-inherit the parent's parameter list.
+exit. In particular, a value left in EDX as the base for `lea eax, [edx+d]`
+does not establish an independent high result. Look through the same
+instruction's zero extension and low view of the address, not unrelated
+calculations. Do not infer a pair for an omitted provider from its parent,
+or inherit the parent's parameter list.
 
 For a declared i386 pair returned through a patchable static call, keep
 the slot as the call target. Its tagged, unpatched jump can identify an
@@ -23611,6 +23614,8 @@ The slot's data-pointer relocation must name the same section, and the
 unpatched pointer-sized word must contain that exact target. Rebase the
 compared address in MedIR, not other uses of its numeric value. Keep the
 load: the slot can point to a different object by the time the branch runs.
+On i386 an absolute address can have an eight-byte IR representation.
+Use the width of the loaded word, not its address, to check the slot.
 
 An amd64 formatter can take a string selected from an array by adding
 its linked base to a register holding a byte offset. Only rebase the ADD
