@@ -1686,6 +1686,7 @@ functions never service a call.
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
+| `init_wait_entry`, `prepare_to_wait_event`, `finish_wait` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
 | `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest lists |
@@ -6417,6 +6418,65 @@ Guest reads and writes count towards `helper_bytes`. Each update checks
 all destinations before writing. The single stopped caller retains its
 interrupt mask and unlocked lock word. A busy lock stops execution.
 Debug locks, RT locks and concurrent writers require a different model.
+
+### Check one task waiting for a condition
+
+Use `wait_event-O2.ko` on i386, x86-64 or arm64. The fixture reserves a
+zero-filled page for a synthetic task and expects its state at byte 16.
+It returns 42 after checking the queue links, a repeated prepare, an
+exclusive waiter and an interrupted wait.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_wait_event",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "wait_event": {
+      "task": "0x60000000",
+      "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1},
+        {"state": 2},
+        {"state": 258},
+        {"state": 1, "interrupted": true}
+      ]
+    }
+  }
+}
+```
+
+For a standalone driver, use an aligned task address and the byte offset of
+its writable state field. On arm64 with a `current_task` block, select
+`"task":"current_task"` to use the same task as SP_EL0. If you set
+`mutex_owner` it must agree. Use `--wait-queue` with
+[the preparation script](../scripts/prepare_linux_kernel.py) to read
+`task_struct.__state` or the older `state` from BTF alongside the queue
+layout. Supply `--module-btf` to select the module's types. An explicit
+`state_offset` or `state_size` must match BTF. Without BTF, `state_size`
+defaults to four bytes and may also be eight on LP64.
+
+[`init_wait_entry`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L242-L249)
+stores the task and `autoremove_wake_function` identities. When the module
+imports the latter, mark the address-only import as `"function"` in
+`import_kinds` and omit `wake_function`. Otherwise supply its observed
+guest address. The emulator never calls that pointer.
+
+Give one `prepare` record per `prepare_to_wait_event` call, up to 256.
+The supported [task states](https://github.com/torvalds/linux/blob/v6.12/include/linux/sched.h#L95-L129)
+are interruptible (1), uninterruptible (2), normal (3), killable (258)
+and idle (1026). For an interruptible or killable state, `interrupted`
+on a detached caller records a pending signal and returns `-ERESTARTSYS`
+(−512). Otherwise an ordinary waiter joins after priority entries, an
+exclusive one joins the tail and a second prepare keeps its position.
+[`finish_wait`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L333-L357)
+restores the running state and self-links. Inspect `wait_event` for the
+consumed count, interruptions, active entry and state. This single-caller
+mode excludes `kernel_thread`, actual scheduling and callback delivery.
 
 ### Manage a wait queue
 

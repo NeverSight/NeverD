@@ -205,6 +205,66 @@ def check_kernel_pages(config, name, maximum):
         raise ValueError(f"invalid {name} pages")
 
 
+def prepare_wait_event(env, arch, types):
+    event = env["wait_event"]
+    if (env.get("spinlock_layout") != "qspinlock" or "kernel_thread" in env or
+            not isinstance(event, dict) or
+            event.keys() - {"task", "state_offset", "state_size", "wake_function", "prepare"}):
+        raise ValueError("wait_event requires a single caller and qspinlock")
+    word = 4 if arch == "x86" else 8
+    if types is not None:
+        record = btf_records(types, ["task_struct"])["task_struct"]
+        fields = [m for m in record.get("members", []) if m["name"] in ("__state", "state")]
+        if (record.get("kind") != "struct" or record.get("defined") is not True or
+                type(record.get("size")) is not int or not 0 < record["size"] <= 65536 or
+                len(fields) != 1):
+            raise ValueError("wait_event requires one task_struct state field")
+        member = fields[0]
+        width = 4 if member["name"] == "__state" else word
+        spelling = "uint32_t" if member["name"] == "__state" else ("int32_t" if word == 4 else "int64_t")
+        offset = member["offset"]
+        require_field(fields, member["name"], offset, width, spelling)
+        if type(offset) is not int or offset < 0 or offset + width > record["size"]:
+            raise ValueError("wait_event state field outside task_struct")
+        for key, expected in (("state_offset", offset), ("state_size", width)):
+            if guest_unsigned(event.get(key, expected)) != expected:
+                raise ValueError(f"wait_event {key} disagrees with BTF")
+            event[key] = expected
+    size = guest_unsigned(event.get("state_size", 4))
+    offset = guest_unsigned(event.get("state_offset"))
+    if size not in (4, word) or offset is None or offset % size or offset + size > 65536:
+        raise ValueError("invalid wait_event state layout, use --wait-queue with BTF")
+    maximum = (1 << (8 * word)) - 1
+    task = event.get("task")
+    if task == "current_task":
+        if arch != "aarch64" or "current_task" not in env:
+            raise ValueError("wait_event current_task requires an arm64 task block")
+        check_kernel_pages(env["current_task"], "current_task", 65536)
+        if (offset + size > guest_unsigned(env["current_task"]["size"]) or
+                env.get("mutex_owner", task) != task):
+            raise ValueError("wait_event disagrees with current_task or mutex_owner")
+    else:
+        task = guest_unsigned(task)
+        if (not task or task % word or task > maximum - 4095 or
+                task + offset + size - 1 > maximum or "current_task" in env or
+                guest_unsigned(env.get("mutex_owner", task)) != task):
+            raise ValueError("invalid wait_event task or mutex_owner")
+    if "wake_function" in event:
+        fn = guest_unsigned(event["wake_function"])
+        if not fn or fn > maximum - 4095 or (arch == "aarch64" and fn % 4):
+            raise ValueError("invalid wait_event wake_function")
+    plan = event.get("prepare")
+    if not isinstance(plan, list) or not 1 <= len(plan) <= 256:
+        raise ValueError("wait_event requires 1 to 256 prepare observations")
+    for row in plan:
+        if (not isinstance(row, dict) or row.keys() - {"state", "interrupted"} or
+                type(row.get("interrupted", False)) is not bool):
+            raise ValueError("invalid wait_event observation")
+        state = guest_unsigned(row.get("state"))
+        if state not in (1, 2, 3, 0x102, 0x402) or (row.get("interrupted") and not state & 0x101):
+            raise ValueError("invalid wait_event state or interrupt")
+
+
 def check_kernel_thread(env, arch, task_types):
     thread = env["kernel_thread"]
     if (not isinstance(thread, dict) or
@@ -2928,7 +2988,7 @@ def prepare_softirqs(arch, env, task_types):
 def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_from_image=False,
                    layout_reader=None, queue_reader=None, task_reader=None, import_reader=None,
                    driver_reader=None, termios_reader=None, per_cpu_reader=None, driver_objects=None,
-                   provider_reader=None, bitmap_reader=None):
+                   provider_reader=None, bitmap_reader=None, wait_reader=None):
     if provider_reader is not None and (module is None or import_reader is None):
         raise ValueError("--import-provider requires a module and --import-addresses")
     if driver_objects and not driver_reader:
@@ -2958,6 +3018,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("heap.linked_imports requires --kernel-id")
         if "kmalloc_caches" in env["heap"] and module is None:
             raise ValueError("kmalloc_caches requires a module")
+    if "wait_event" in env and (module is None or kernel_id is not None):
+        raise ValueError("wait_event requires a standalone module")
     if kernel_id is None and "kernel_id" in env:
         raise ValueError("set --kernel-id explicitly to bind a linked kernel")
 
@@ -3137,7 +3199,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
-                       "deferred_work", "kernel_thread", "module_timers", "kernel_warnings", "jiffies",
+                       "deferred_work", "kernel_thread", "wait_event", "module_timers", "kernel_warnings", "jiffies",
                        "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "waitqueue_abi",
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
@@ -3396,6 +3458,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     task_types = task_reader() if task_reader is not None else None
     if task_reader is not None:
         env["current_task"] = arm64_task(task_types, env.get("current_task", {}))
+    if "wait_event" in env:
+        prepare_wait_event(env, arch, wait_reader() if wait_reader else task_types)
     prepare_softirqs(arch, env, task_types)
     if "kernel_thread" in env:
         check_kernel_thread(env, arch, task_types)
@@ -3515,6 +3579,8 @@ def main():
                 names.append("sk_buff")
             if args.current_task:
                 names.extend(("task_struct", "thread_info"))
+            if args.wait_queue and "wait_event" in base.get("environment", {}):
+                names.append("task_struct")
             if args.driver_layouts:
                 names.extend(driver_type_names())
             standalone = args.module_btf and module.get("linux_module", {}).get("btf_kind") == "standalone"
@@ -3620,6 +3686,7 @@ def main():
                                 layout_reader=layout if args.sk_buff else None,
                                 queue_reader=queue if queues else None,
                                 task_reader=types if args.current_task else None,
+                                wait_reader=types if args.wait_queue else None,
                                 import_reader=imports if args.import_addresses else None,
                                 provider_reader=providers if args.import_provider else None,
                                 driver_reader=drivers if args.driver_layouts else None,

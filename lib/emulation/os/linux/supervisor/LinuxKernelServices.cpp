@@ -157,7 +157,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "__wake_up_sync_key" || Name == "add_wait_queue" ||
       Name == "add_wait_queue_exclusive" || Name == "add_wait_queue_priority" ||
       Name == "add_wait_queue_priority_exclusive" ||
-      Name == "remove_wait_queue";
+      Name == "remove_wait_queue" || Name == "init_wait_entry" ||
+      Name == "prepare_to_wait_event" || Name == "finish_wait";
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
@@ -658,8 +659,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (Completion)
     return completionCall(CPU, ABI, Name, Args[0], Args[1]);
   if (Queue) {
-    auto Result = waitQueueCall(CPU, Name, Args[0], Args[1]);
-    if (Name == "add_wait_queue_priority_exclusive" ||
+    auto Result = waitQueueCall(CPU, Name, Args[0], Args[1], uint32_t(Args[2]));
+    if (Name == "prepare_to_wait_event" ||
+        Name == "add_wait_queue_priority_exclusive" ||
         (Name == "__wake_up" && WaitQueue && WaitQueue->WakeReturnsCount))
       return Return(std::move(Result));
     return Result.takeError();

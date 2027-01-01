@@ -125,6 +125,7 @@ struct Configuration {
   bool QRWLocks = false;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
+  std::optional<KernelWaitEvent> WaitEvent;
   KernelImports Imports;
   LinkedHeapImports LinkedHeap;
   std::optional<KernelThread> Thread;
@@ -278,6 +279,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "rwlock_layout",
                          "xarray_mark_shift",
                          "waitqueue_abi",
+                         "wait_event",
                          "sk_buff_layout",
                          "usb_urb_size",
                          "import_kinds",
@@ -592,6 +594,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "spinlock_layout",
                            "rwlock_layout",
                            "waitqueue_abi",
+                           "wait_event",
                            "xarray_mark_shift",
                            "driver_registrations",
                            "kernel_thread",
@@ -907,6 +910,19 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                        "identity consistent with current_task");
       C.MutexOwner = *N;
     }
+  }
+  if (const auto *V = O->get("wait_event")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty() || !C.QSpinlocks ||
+        O->get("kernel_thread"))
+      return failure("wait_event requires a standalone module with qspinlock "
+                     "and a single caller");
+    auto Event =
+        KernelWaitEvent::decode(*V, ISA, ContextBase, C.CurrentTask.size());
+    if (!Event)
+      return Event.takeError();
+    if (C.MutexOwner && Event->Task != *C.MutexOwner)
+      return failure("wait_event task conflicts with mutex_owner");
+    C.WaitEvent = std::move(*Event);
   }
   if (const auto *Policy = O->get("rwsem_reader_release")) {
     if (!C.RWSemLayout || !C.MutexOwner)
@@ -1303,6 +1319,8 @@ struct Observation {
           j::Object{{"priority_flag", ABI->PriorityFlag},
                     {"wake_returns_count", ABI->WakeReturnsCount},
                     {"separate_exclusive", ABI->SeparateExclusive}};
+    if (Services.WaitEvent)
+      O["wait_event"] = Services.WaitEvent->report();
     if (Services.SocketBuffer)
       O["sk_buff_layout"] = Services.SocketBuffer->report();
     if (Services.RWSemLayout)
@@ -1554,6 +1572,22 @@ public:
     State->Services.QRWLocks = Config.QRWLocks;
     State->Services.XArrayMarkShift = Config.XArrayMarkShift;
     State->Services.WaitQueue = Config.WaitQueue;
+    if (Config.WaitEvent) {
+      State->Services.WaitEvent = Config.WaitEvent;
+      auto &Event = *State->Services.WaitEvent;
+      Event.Current = Config.EL0;
+      for (const auto &[PC, Gate] : State->Layout->Imports)
+        if (Gate.Name == "autoremove_wake_function") {
+          auto Address = PC;
+          if (Event.Wake && Event.Wake != Address)
+            return failure(
+                "wait_event wake_function conflicts with module import");
+          Event.Wake = Address;
+        }
+      if (!Event.Wake)
+        return failure("wait_event requires wake_function or an "
+                       "autoremove_wake_function import");
+    }
     State->Services.SocketBuffer = Config.SocketBuffer;
     State->Services.URBs.Size = Config.URBSize;
     State->Services.RandomBytes = std::move(Config.RandomBytes);

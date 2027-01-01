@@ -3637,6 +3637,40 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 两端操作检查队列头和相邻链接，移除中间节点时还会沿链表核对归属。读写均计入 `helper_bytes`。更新前先检查全部写入目标。单个调用者在处理期间暂停，返回时中断掩码和未上锁的锁字保持不变。锁忙时停止执行。该布局不适用于调试锁、RT 锁或多方并发写入。
 
+### 核对单个任务的条件等待
+
+在 i386、x86-64 或 arm64 上使用 `wait_event-O2.ko`。测试模块用一页零填充的来宾内存表示任务，状态字段位于偏移 16。它检查链表、重复准备、独占等待和信号中断，成功时返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_wait_event",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "wait_event": {
+      "task": "0x60000000",
+      "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1},
+        {"state": 2},
+        {"state": 258},
+        {"state": 1, "interrupted": true}
+      ]
+    }
+  }
+}
+```
+
+独立驱动需要对齐的任务地址和可写状态字段的字节偏移。arm64 配置了 `current_task` 时，用 `"task":"current_task"` 选择 SP_EL0 指向的任务。`mutex_owner` 若存在也必须与它一致。可给[配置脚本](../../scripts/prepare_linux_kernel.py)加 `--wait-queue`，从 BTF 读取队列布局和 `task_struct.__state` 或旧版 `state`。加 `--module-btf` 使用模块类型。显式指定的 `state_offset` 和 `state_size` 必须与 BTF 相符。不用 BTF 时宽度默认为 4 字节，LP64 也可以指定 8 字节。
+
+[`init_wait_entry`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L242-L249) 写入任务指针和 `autoremove_wake_function` 的地址。模块若导入该函数且只取其地址，给 `import_kinds` 中的对应项填 `"function"`，省略 `wake_function` 即可。其他情况应提供观察到的来宾地址。模拟器不调用该指针。
+
+每次 `prepare_to_wait_event` 对应一条 `prepare`，最多 256 条。支持的[任务状态](https://github.com/torvalds/linux/blob/v6.12/include/linux/sched.h#L95-L129)有可中断（1）、不可中断（2）、普通（3）、可终止（258）和空闲（1026）。状态含可中断或可终止位时，可给尚未入队的等待项指定 `interrupted`，模拟待处理信号并返回 `-ERESTARTSYS`（−512）。否则普通等待项排在优先项之后，独占等待项排在队尾，重复准备保持原位。[`finish_wait`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L333-L357) 恢复运行状态和自指链表。`wait_event` 报告包含已消费次数、中断次数、活动等待项和任务状态。该模式只处理一个调用者，不能与 `kernel_thread` 一起使用，不执行调度和回调。
+
 ### 管理等待队列
 
 把 `X64-wait-O2.ko` 或 `AArch64-wait-O2.ko` 绑定为 `demo`。两个参数是样例预期的优先位和是否单设优先独占入口。它会检查入队顺序、回调和私有数据、独占冲突以及移除后复用。成功时返回 `0x2A`。

@@ -4413,6 +4413,51 @@ class ModuleImageTests(unittest.TestCase):
                     result = module_options(self.kernel, self.module, {})
                     self.assertEqual(result["environment"]["tick_hz"], value)
 
+    def test_wait_event_validates_guest_identity_and_btf_task_state(self):
+        for arch, offset in (("x86", 16), ("x86_64", 24), ("aarch64", 24)):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            current = {"current_task": {"size": 4096}} if arch == "aarch64" else {}
+            event = dict(task="current_task" if current else "0x60000000",
+                         wake_function="0x51000200",
+                         prepare=[dict(state=1), dict(state=2), dict(state=258, interrupted=True)])
+            field = dict(name="__state", type="uint32_t", offset=offset, bitOffset=8 * offset,
+                         size=4, kind="field")
+            record = dict(name="task_struct", origin="btf", size=4096, kind="struct", defined=True,
+                          members=[field])
+
+            def options(item, task=record, **extra):
+                env = dict(current, wait_event=item, **extra)
+                return module_options(kernel, module, dict(environment=env),
+                                      wait_reader=lambda: [task], queue_reader=lambda: "qspinlock")
+
+            with self.subTest(arch=arch):
+                result = options(event)["environment"]["wait_event"]
+                self.assertEqual(result, dict(event, state_offset=offset, state_size=4))
+                self.assertNotIn("state_offset", event)
+                for patch in (dict(state_offset=8), dict(state_size=8), dict(task=1),
+                              dict(wake_function=0), dict(prepare=[]), dict(extra=1),
+                              dict(prepare=[dict(state=1)] * 257),
+                              dict(prepare=[dict(state=2, interrupted=True)]),
+                              dict(prepare=[dict(state=1, interrupted=1)]),
+                              dict(prepare=[dict(state=0x4000)])):
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, **patch))
+                for members in ([], [field, field], [dict(field, size=8)],
+                                [dict(field, bitOffset=0)], [dict(field, type="void *")]):
+                    with self.assertRaises(ValueError):
+                        options(event, dict(record, members=members))
+                if arch == "x86":
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, task=1 << 32))
+                if arch == "aarch64":
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, wake_function=7))
+                if arch == "x86_64":
+                    old = dict(field, size=8, name="state", type="int64_t")
+                    legacy = options(event, dict(record, members=[old]))
+                    self.assertEqual(legacy["environment"]["wait_event"]["state_size"], 8)
+
     def test_queue_requires_links_and_a_complete_qspinlock_chain(self):
         def field(name, spelling, offset, width):
             return dict(kind="field", name=name, type=spelling, size=width, offset=offset,

@@ -238,6 +238,7 @@ protected:
   void checkPacketCursorRefusals();
   void checkPacketQueues();
   void checkPacketQueueRefusals();
+  void checkWaitEvent();
   void checkWaitQueueRefusals();
   void checkCompletionCounts();
   void checkCompletionTimeouts();
@@ -9278,6 +9279,74 @@ void LinuxKernelExecution::checkPacketQueueRefusals() {
   Reject(3, Detached, 128, A, "backlinks");
   Reject(4, Detached, Length, 3, "not in the queue");
   Reject(4, B, 64, A, "chain");
+}
+
+TEST_P(LinuxKernelExecution, WaitEventChecksTaskStateAndQueueOwnership) {
+  checkWaitEvent();
+}
+TEST_P(LinuxI386Execution, WaitEventChecksTaskStateAndQueueOwnership) {
+  checkWaitEvent();
+}
+
+void LinuxKernelExecution::checkWaitEvent() {
+  auto Create = [&](const char *File, unsigned Mode) {
+    std::string Fields = R"(,"symbol":"guest_wait_event","arguments":[)";
+    Fields += std::to_string(Mode);
+    Fields +=
+        R"(],"heap":{"size":4096,"fill":0},"spinlock_layout":"qspinlock",)"
+        R"("wait_event":{"task":"0x60000000","state_offset":16,)"
+        R"("wake_function":"0x51000200","prepare":[{"state":1},)"
+        R"({"state":2},{"state":258},{"state":1,"interrupted":true}]})";
+    return create(File, Fields);
+  };
+  for (auto File : {"wait_event-O0.ko", "wait_event-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *E = Root.getObject("wait_event");
+    ASSERT_NE(E, nullptr);
+    EXPECT_EQ(E->getString("initializations"), "0x3");
+    EXPECT_EQ(E->getString("finishes"), "0x3");
+    EXPECT_EQ(E->getString("interruptions"), "0x1");
+    EXPECT_EQ(E->getString("consumed"), "0x4");
+    EXPECT_EQ(E->getString("remaining"), "0x0");
+    EXPECT_EQ(E->getInteger("state"), 0);
+    EXPECT_EQ(E->getString("active_entry"), "0x0");
+    EXPECT_EQ(E->getString("active_head"), "0x0");
+  }
+  const char *Errors[] = {"",
+                          "invalid or active init_wait_entry",
+                          "task or callback mismatch",
+                          "task or callback mismatch",
+                          "requires an initialized entry",
+                          "unexpected wait_event task state",
+                          "prepare observation",
+                          "ownership mismatch",
+                          "active init_wait_entry",
+                          "requires finish_wait",
+                          "cannot reset an active",
+                          "exhausted wait_event"};
+  for (unsigned Mode = 1; Mode < std::size(Errors); ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("wait_event-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *E = Snapshot.getAsObject()->getObject("wait_event");
+    ASSERT_NE(E, nullptr);
+    EXPECT_EQ(E->getString("consumed"), Mode < 7    ? "0x0"
+                                        : Mode < 11 ? "0x1"
+                                                    : "0x4");
+    EXPECT_EQ(E->getInteger("state"), Mode >= 7 && Mode < 11 ? 1 : 0);
+  }
 }
 
 TEST_P(LinuxKernelExecution, WaitQueuesFollowBranchFlagsAndReturnTypes) {
