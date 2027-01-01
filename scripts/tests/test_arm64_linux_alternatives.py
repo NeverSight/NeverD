@@ -1589,32 +1589,49 @@ def check_replacement_entries(neverd, folder):
     caller, marker = start + 0x120, start + 0x320
     site, field = caller + 12, start + TABLE_OFFSET + 7 * 12 + 4
     other = start + REPLACEMENT_OFFSET + 16
-    for case in ("call", "jump", "end", "data", "rejected", "forward", "nop"):
+    for case in ("call", "unary", "original", "jump", "end", "data", "rejected",
+                 "forward", "nop"):
         data = make_image(start)
         struct.pack_into("<i", data, field, stored - field)
-        struct.pack_into("<2I", data, leaf, ADD, RET)
+        struct.pack_into("<2I", data, leaf, add_w0(11) if case == "unary" else ADD, RET)
         struct.pack_into("<5I", data, marker - 4, RET, PACIASP, ADD, AUTIASP, RET)
-        if case != "rejected":
+        if case == "original":
+            struct.pack_into("<I", data, site, branch(site, leaf) | 1 << 31)
+        elif case != "rejected":
             struct.pack_into("<I", data, site, NOP)
         target = {"end": stored + 4, "data": other}.get(case, leaf)
         word = {"jump": branch(stored, leaf), "forward": cbz_w1(stored, marker),
-                "nop": NOP}.get(case, branch(stored, target) | 1 << 31)
+                "nop": NOP, "original": NOP}.get(case, branch(stored, target) | 1 << 31)
         struct.pack_into("<I", data, stored, word)
         for elf, base in ((False, 0x570000), (True, 0xFFFFFFC008000000)):
             path = folder / ("replacement.elf" if elf else "replacement.Image")
-            path.write_bytes(linked_elf(data, start, base) if elf else data)
+            image = linked_elf(data, start, base) if elf else data.copy()
+            # The raw page also contains kallsyms. Only the original
+            # alternative site, not the word past RET, is known code.
+            unused = leaf + 0x20
+            if not elf and case == "original":
+                struct.pack_into("<2I", image, unused, ADD, RET)
+                struct.pack_into("<I", image, site + 12, branch(site + 12, unused) | 1 << 31)
+            path.write_bytes(image)
             opts = [str(path)]
             if not elf:
                 opts.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
             rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
             entries = {int(r["addr"], 16) - base for r in rows}
-            assert (leaf in entries) == (case == "call"), (case, elf, entries)
+            calls = case in ("call", "unary", "original")
+            assert (leaf in entries) == calls, (case, elf, entries)
             assert (marker in entries) == (case != "forward"), (case, elf, entries)
-            assert not {site + 4, stored, stored + 4, other} & entries, (case, elf, entries)
-            if case == "call":
+            assert not {site + 4, stored, stored + 4, other, unused} & entries, (case, elf, entries)
+            if calls:
+                # Selecting only the caller must not drop the leaf's incoming
+                # x1, or forward it to an otherwise identical one-input leaf.
+                extra = "" if case == "unary" else ", arg1"
+                name = f"sub_{base + leaf:X}"
                 for src in kernel_sources(neverd, opts, base + caller, folder / "replace.c"):
                     assert "__alternative_applied" in src and "__builtin_trap" not in src, src
-                    assert src.count(f"sub_{base + leaf:X}(") == 2, src
+                    assert src.count(name + "(") == 2, src
+                    assert re.search(rf"{name}\((?:\(u?int64_t\))?(?:17|0x11){extra}\)", src), src
+                    assert ("arg1" in src) == bool(extra), src
                     assert re.search(r"\breturn (?:17|0x11);", src), src
 
 

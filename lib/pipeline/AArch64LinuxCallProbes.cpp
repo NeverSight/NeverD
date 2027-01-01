@@ -8,7 +8,9 @@
 
 #include "PipelineCallAbiDetail.h"
 
+#include "neverd/decode/AArch64/AArch64FastClassify.h"
 #include "neverd/ir/SourceCallABI.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
@@ -35,6 +37,36 @@
 #include <utility>
 
 namespace neverd::pipeline_detail {
+
+bool canProbeKernelCall(const BinaryImage &Image, va_t At, va_t Target) {
+  const auto &Kernel = *Image.AArch64LinuxKernel;
+  if (Kernel.isReplacementStorage(Target) || Image.functionHasBytePatch(Target))
+    return false;
+  // LowIR keeps the physical address for a selected replacement, but
+  // the decoded call runs at the patch site. Only a current external
+  // transfer can witness the target. Never decode stored words as code.
+  if (Kernel.isReplacementStorage(At)) {
+    for (const auto &Edge : Kernel.ReplacementTransfers) {
+      if (!Edge.IsCall || Edge.Target != Target)
+        continue;
+      const auto Alts = aarch64LinuxAlternativesFrom(Image, Edge.Site);
+      if (Alts.empty() || Alts.front().Site != Edge.Site)
+        continue;
+      const auto &Alt = Alts.front();
+      if (At - Alt.Replacement == Edge.Instruction - Alt.Site &&
+          Target != Alt.continuation() &&
+          aarch64LinuxAlternativeIsCurrent(Image, Alt))
+        return true;
+    }
+    return false;
+  }
+  if (Image.DataInCode.contains(At) || Image.hasBytePatchIn(At, 4) ||
+      !Image.hasExecutableCodeOwnerRange(At, 4))
+    return false;
+  const auto *Bytes = Image.readVA(At, 4);
+  return Bytes &&
+         a64fast::directCallTarget(readLE<uint32_t>(Bytes), At) == Target;
+}
 
 std::optional<AArch64LinuxRoutineABI>
 kernelInputVariant(const LocalRegisterEffect &Effect,

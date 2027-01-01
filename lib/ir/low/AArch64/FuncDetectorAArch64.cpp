@@ -272,6 +272,21 @@ bool embeddedBTFMarker(const BinaryImage &Img, va_t At) {
   return btf::isPackedTable({Bytes, Span->second});
 }
 
+// Flat Images can put the last instructions and kallsyms on the same
+// page. A live patch record witnesses the original instruction range,
+// not adjacent BL-shaped constants, local labels or the continuation.
+bool originalAlternativeCall(const BinaryImage &Img, va_t At, va_t Target) {
+  const auto &Alts = Img.AArch64LinuxKernel->Alternatives;
+  const auto Next = llvm::upper_bound(
+      Alts, At, [](va_t PC, const auto &Alt) { return PC < Alt.Site; });
+  if (Next == Alts.begin())
+    return false;
+  const auto &Alt = *std::prev(Next);
+  return At < Alt.continuation() && Target - Alt.Site > Alt.Size &&
+         !Img.DataInCode.contains(Target) &&
+         aarch64LinuxAlternativeIsCurrent(Img, Alt);
+}
+
 // Linux uses BL for return-stack maintenance without calling a function.
 // Ignore just that edge: a real call elsewhere still supplies its target.
 bool kernelCallEvidence(const BinaryImage &Img, va_t At, va_t Target) {
@@ -559,8 +574,9 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
         Owned(At) &&
         (Ownership.contains(Target, 1) ||
          Img.hasExecutableCodeOwnerAt(Target)) &&
-        !(MayHoldData && InDataPage(At)) && TransferSite(At) &&
-        (!Kernel || kernelCallEvidence(Img, At, Target)))
+        (!MayHoldData || !InDataPage(At) ||
+         (Kernel && originalAlternativeCall(Img, At, Target))) &&
+        TransferSite(At) && (!Kernel || kernelCallEvidence(Img, At, Target)))
       Entries.DirectTargets.insert(Target);
   };
   const auto Forward = [&](va_t At, int64_t Disp) {

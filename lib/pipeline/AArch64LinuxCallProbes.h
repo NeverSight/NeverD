@@ -33,6 +33,9 @@ class BTFIntegerCallIndex;
 
 namespace pipeline_detail {
 
+/// A verified direct call permits a bounded body read, not a prototype.
+bool canProbeKernelCall(const BinaryImage &Image, va_t At, va_t Target);
+
 bool writesVGICListRegister(const BinaryImage &Image, const LowFunc &Body);
 
 /// Bind a checked post-write trace to its actual store, after SSA.

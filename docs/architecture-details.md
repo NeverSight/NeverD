@@ -39432,7 +39432,17 @@ loader's external transfers at the installed PCs. A current replacement
 BL can supply a direct target, but neither an internal label, the original
 continuation nor another storage slot is a new callee. A forward
 conditional branch can instead make a PAC marker an internal target.
-Edits to the site, storage or table invalidate this evidence.
+Edits to the site, storage or table invalidate this evidence. In a flat
+Image where code shares a page with kallsyms, the original arm is also
+instruction evidence, but only within the validated patch interval.
+
+When a source selection omits an unnamed callee, a verified direct BL
+can request the same bounded body read as a named call. For a replacement
+instruction, match its physical offset and relocated target to the current
+record, rather than interpreting the storage address as a PC. The call
+alone proves no arity: the callee's incoming reads determine whether, for
+example, X1 must be forwarded even when the caller sets only W0. Explicit
+prototypes take precedence.
 
 SDK function extents inferred from blocks stop before another known entry,
 including an entry exactly at the next block. Recovered instruction pages
