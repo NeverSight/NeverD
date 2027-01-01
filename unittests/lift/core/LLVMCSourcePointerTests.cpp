@@ -782,6 +782,107 @@ int main(void) {
     source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
 }
 
+TEST(LLVMCSourcePointers, HighCComparesCapturedPointerAddresses) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Number = NdType::makePtr(NdType::makeInt(4));
+  auto Record = NdType::makeNamedRecord("Pair", 32);
+  Record->FieldDisplayNames = {"left", "right", "next", "data"};
+  Record->FieldDisplayOffsets = {0, 8, 16, 24};
+  Record->FieldDisplayTypes = {Number, NdType::makePtr(Word),
+                               NdType::makePtr(NdType::makeInt(4)),
+                               NdType::makePtr(NdType::makeVoid())};
+  PointerContext Debug;
+  auto &Clear = Debug.Functions[0x5000];
+  Clear.Addr = 0x5000;
+  Clear.Name = "clear_pair";
+  Clear.Params = {{"pair", NdType::makePtr(Record)}};
+  Clear.ReturnType = NdType::makeVoid();
+  auto Compare = [&](const char *Name, va_t Entry, NdOp Op, unsigned Index) {
+    auto &Signature = Debug.Functions[Entry];
+    Signature.Addr = Entry;
+    Signature.Name = Name;
+    Signature.Params = Clear.Params;
+    Signature.ReturnType = NdType::makeInt(4);
+    HighFunc F;
+    F.Entry = Entry;
+    F.Name = Name;
+    F.Params = {{"arg0", Word}};
+    F.ReturnType = Signature.ReturnType;
+    MedVar Arg;
+    Arg.Kind = MedVar::Param;
+    Arg.Id = 0;
+    Arg.Size = 8;
+    Arg.TheArch = Arch::X64;
+    auto Owner = HighExpr::makeVar(Arg, Word);
+    auto Capture = [&](unsigned Field, int Id) {
+      auto Address = HighExpr::makeBinop(
+          NdOp::INT_ADD, Owner,
+          HighExpr::makeConst(Record->FieldDisplayOffsets[Field], 8));
+      MedVar Temp = Arg;
+      Temp.Kind = MedVar::Temp;
+      Temp.Id = Id;
+      HighStmt Save;
+      Save.Kind = StmtKind::Assign;
+      Save.Dst = HighExpr::makeVar(Temp, Record->FieldDisplayTypes[Field]);
+      Save.Val = HighExpr::makeLoad(Address, Word);
+      F.Body.push_back(Save);
+      return HighExpr::makeVar(Temp, Word);
+    };
+    auto Left = Capture(0, 1);
+    auto Right = Capture(Index, 2);
+    HighStmt Step, Return;
+    Step.Kind = StmtKind::Call;
+    Step.CallExpr = HighExpr::makeCall(Clear.Name, Clear.Addr, {Owner});
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeBinop(Op, Left, Right);
+    F.Body.push_back(Step);
+    F.Body.push_back(Return);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Pair { int32_t *left; uint64_t *right; int32_t "
+                       "*next; void *data; };\n";
+    Definitions.Records = Definitions.Tags = {{"Pair", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Compare("equal_count", 0x1000, NdOp::INT_EQUAL, 1),
+       Compare("different_count", 0x2000, NdOp::INT_NOTEQUAL, 1),
+       Compare("equal_number", 0x3000, NdOp::INT_EQUAL, 2),
+       Compare("different_object", 0x4000, NdOp::INT_NOTEQUAL, 3)},
+      OS, Options, &Debug));
+  EXPECT_NE(Source.find("t1 == t2"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("t1 != t2"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+void clear_pair(struct Pair *p) { *p = (struct Pair){0}; }
+int main(void) {
+  union { int32_t number; uint64_t count; } a, b;
+  struct Pair both = {&a.number, &a.count, &a.number, &a};
+  struct Pair apart = {&a.number, &b.count, &b.number, &b};
+  struct Pair p = both, q = apart;
+  if (!equal_count(&p) || equal_count(&q) || p.left || q.right)
+    return 1;
+  p = both; q = apart;
+  if (different_count(&p) || !different_count(&q))
+    return 2;
+  p = both; q = apart;
+  if (!equal_number(&p) || !different_object(&q))
+    return 3;
+  if (!equal_count(&p) || different_count(&q))
+    return 4;
+  return 0;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
 TEST(LLVMCSourcePointers, HighCCapturesAQualifiedMemberAcrossACall) {
   auto Word = NdType::makeInt(8, false);
   auto Slot = NdType::makeNamedRecord("Slot", 16);

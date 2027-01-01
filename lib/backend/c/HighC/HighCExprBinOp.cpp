@@ -17,6 +17,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/backend/Limits.h"
+#include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 
 #include "llvm/Support/ErrorHandling.h"
@@ -1263,6 +1264,23 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
         isStringLiteralText(LHS) || printsPointer(*E.Operands[0], LHS);
     const bool RightPointer =
         isStringLiteralText(RHS) || printsPointer(*E.Operands[1], RHS);
+    // Unrelated pointer declarations can still carry the same machine
+    // address. Keep direct equality for compatible pointers and void *.
+    if (LeftPointer && RightPointer) {
+      auto Pointer = [&](const HighExpr &Value, llvm::StringRef Text) {
+        std::string Storage;
+        bool Unspelled = false;
+        return argumentPointerType(Value, plainText(Text, Storage), Unspelled);
+      };
+      const TypeRef Left = Pointer(*E.Operands[0], LHS);
+      const TypeRef Right = Pointer(*E.Operands[1], RHS);
+      if (Left && Left->Kind == NdTypeKind::Ptr && Right &&
+          Right->Kind == NdTypeKind::Ptr && !pointsToVoid(Left) &&
+          !pointsToVoid(Right) && !sameDeclaredType(Left, Right)) {
+        LHS = "(uintptr_t)" + castOperandText(LHS);
+        RHS = "(uintptr_t)" + castOperandText(RHS);
+      }
+    }
     if (LeftPointer && !RightPointer && !isScalarZero(B))
       LHS = "(uintptr_t)(" + LHS + ")";
     if (RightPointer && !LeftPointer && !isScalarZero(A))
