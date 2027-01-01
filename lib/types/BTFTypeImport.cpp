@@ -2023,6 +2023,10 @@ btfUnaryScalarDefinition(const BTFIntegerCallIndex &Index,
   return Index.unaryScalar(Function);
 }
 
+bool btfHasFunction(const BTFIntegerCallIndex &Index, llvm::StringRef Name) {
+  return Index.hasFunction(Name);
+}
+
 size_t btfTypeCount(const BTFIntegerCallIndex &Index) {
   return Index.typeCount();
 }

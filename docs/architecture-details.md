@@ -33078,6 +33078,13 @@ ellipsis occupies a separate record with type ID zero. A test of an
 incoming register outside those arguments rules out the declaration.
 This includes a test just after a landing pad or an access that preserves
 all argument registers.
+An arm64 KVM host name can share its address with a linker alias.
+Accept exactly two strong text labels, the host and `__kvm_nvhe_`
+followed by the same name. Both spellings must occur only there.
+Only the host may have a BTF function, and it must pass the usual
+scalar declaration and entry checks. Apply the type at that address
+after other bindings, without using it to type additional bodies.
+
 An unused parameter alone gives no such evidence. The complete byte type
 `signed char` keeps its explicit sign in older tables without encoding
 flags. Pointers carry no inferred record layout. MedIR expands these

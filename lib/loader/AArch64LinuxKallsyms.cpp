@@ -2574,6 +2574,20 @@ bool KernelTextNames::localDefinition(size_t Index,
   return Plain && !Bad;
 }
 
+bool KernelTextNames::nvhePair(size_t Index, llvm::StringRef Host) const {
+  bool Plain = false, Alias = false;
+  const bool Bad = visitNames(Index, [&](llvm::StringRef Name, bool) {
+    if (!Name.consume_front("T"))
+      return true;
+    if (Name == Host)
+      return std::exchange(Plain, true);
+    if (Name.consume_front("__kvm_nvhe_") && Name == Host)
+      return std::exchange(Alias, true);
+    return true;
+  });
+  return Plain && Alias && !Bad;
+}
+
 bool KernelTextNames::soleLocal(size_t Index, llvm::StringRef Expected) const {
   return visitNames(Index, [&](llvm::StringRef Name, bool Sole) {
     return Sole && Name.consume_front("t") && Name == Expected;
