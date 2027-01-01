@@ -90,7 +90,9 @@ inline std::string unrealELF() {
   nativePut(Bytes, 62, 4, 2);
   Bytes[0x100] = '\xc3';
 
-  const std::string Symbol = "_ZN7UObject12ProcessEventEP9UFunctionPv";
+  const std::string Symbol =
+      "_ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
+      "RNS1_8TVector2IdEEb";
   const std::string Strings = std::string("\0", 1) + Symbol + '\0';
   Bytes.replace(0x140, Strings.size(), Strings);
   nativePut(Bytes, 0x120, 1, 4);
