@@ -8822,7 +8822,8 @@ TEST_F(SessionCAPITest, FunctionsAreFoundUnderTheNamesTheyHaveNow) {
   EXPECT_EQ(neverd_func_find_by_name(Session, "reviewed_entry"), -1);
   ASSERT_EQ(neverd_rename_func(Session, "evm_entry", "reviewed_entry"), 0);
   EXPECT_EQ(neverd_func_find_by_name(Session, "reviewed_entry"), 0);
-  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), -1);
+  // The name it had before the rename still finds it.
+  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), 0);
 
   write("names.evm.neverd/renames.json", "[]");
   ASSERT_EQ(neverd_renames_load(Session), 0);
@@ -8834,7 +8835,7 @@ TEST_F(SessionCAPITest, FunctionsAreFoundUnderTheNamesTheyHaveNow) {
       0);
   EXPECT_EQ(takeString(neverd_func_name(Session, 0)), "by_address");
   EXPECT_EQ(neverd_func_find_by_name(Session, "by_address"), 0);
-  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), -1);
+  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), 0);
 }
 
 TEST_F(SessionCAPITest, ReloadingRenamesRestoresNamesRemovedFromTheSidecar) {
@@ -8866,7 +8867,7 @@ TEST_F(SessionCAPITest, FindingByNameFollowsNamesReadAgain) {
   write("again.evm.neverd/renames.json", Table);
   ASSERT_EQ(neverd_renames_load(Session), 0);
   EXPECT_EQ(neverd_func_find_by_name(Session, "read_again"), 0);
-  EXPECT_LT(neverd_func_find_by_name(Session, "evm_entry"), 0);
+  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), 0);
   // Read again to the same names, it still finds them.
   ASSERT_EQ(neverd_renames_load(Session), 0);
   EXPECT_EQ(neverd_func_find_by_name(Session, "read_again"), 0);
@@ -8878,7 +8879,7 @@ TEST_F(SessionCAPITest, FindingByNameFollowsNamesReadAgain) {
   // reads the list again.
   ASSERT_EQ(neverd_rename_func(Session, "evm_entry", "renamed_in_list"), 0);
   EXPECT_EQ(neverd_func_find_by_name(Session, "renamed_in_list"), 0);
-  EXPECT_LT(neverd_func_find_by_name(Session, "evm_entry"), 0);
+  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), 0);
 }
 
 TEST_F(SessionCAPITest, TakingANameReadsAsLoadingItsTable) {
@@ -8894,7 +8895,7 @@ TEST_F(SessionCAPITest, TakingANameReadsAsLoadingItsTable) {
   ASSERT_EQ(neverd_rename_take(Session, Entry, "taken_entry"), 0);
   EXPECT_EQ(takeString(neverd_func_name(Session, 0)), "taken_entry");
   EXPECT_EQ(neverd_func_find_by_name(Session, "taken_entry"), 0);
-  EXPECT_LT(neverd_func_find_by_name(Session, "evm_entry"), 0);
+  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), 0);
   EXPECT_EQ(neverd_func_find_by_addr(Session, Entry), 0);
   // The session that reads the same table from its file holds the same.
   const std::string Taken = takeString(neverd_renames_json(Session));
@@ -15211,7 +15212,7 @@ TEST_F(SessionCAPITest, RecoveredExtentsKeepFunctionNamesAndLaterRenames) {
   const int First = neverd_func_find_by_addr(Session, Entry);
   const auto Former = takeString(neverd_func_name(Session, First));
   ASSERT_EQ(neverd_rename_func(Session, Former.c_str(), "reviewed_extent"), 0);
-  EXPECT_EQ(neverd_func_find_by_name(Session, Former.c_str()), -1);
+  EXPECT_EQ(neverd_func_find_by_name(Session, Former.c_str()), First);
   const int Renamed = neverd_func_find_by_name(Session, "reviewed_extent");
   ASSERT_GE(Renamed, 0);
   EXPECT_EQ(neverd_func_entry(Session, Renamed), Entry);
