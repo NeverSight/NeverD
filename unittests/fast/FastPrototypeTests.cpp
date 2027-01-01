@@ -2762,6 +2762,48 @@ TEST(FastPrototype, KernelRegisterWidthsFollowTheIncomingValueAtAJoin) {
   EXPECT_NE(Text.find("numeric(uint64_t x0"), std::string::npos) << Text;
 }
 
+TEST(FastPrototype, KernelArgumentCanBeMaskedByAnUnsignedLoad) {
+  constexpr va_t Entry = 0x401000;
+  const auto Decode = [&](uint8_t Bytes, uint32_t Load, uint32_t Op,
+                          uint32_t Before = 0xd503201f) {
+    // Load the mask from x1, optionally shift w0, then combine the words.
+    uint8_t Code[16];
+    writeLE<uint32_t>(Code, Load);
+    writeLE<uint32_t>(Code + 4, Before);
+    writeLE<uint32_t>(Code + 8, Op);
+    writeLE<uint32_t>(Code + 12, 0xd65f03c0); // ret
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Entry;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    types::BTFScalarDefinition D;
+    D.Result = {4, false, false};
+    D.Parameters = {{{Bytes, false, false}, "id"}, {{8, false, true}, "mask"}};
+    Kernel->ScalarDefinitions.emplace_back(Entry, std::move(D));
+    Image.AArch64LinuxKernel = std::move(Kernel);
+    return fasttest::decompile(Image, {{Entry, "masked"}});
+  };
+  constexpr uint32_t Byte = 0x39400028;   // ldrb w8, [x1]
+  constexpr uint32_t Half = 0x79400028;   // ldrh w8, [x1]
+  constexpr uint32_t Signed = 0x79c00028; // ldrsh w8, [x1]
+  constexpr uint32_t And = 0x0a080000;    // and w0, w0, w8
+  for (auto Op : {And, 0x0a000100u}) {    // or and w0, w8, w0
+    expectHas(Decode(1, Byte, Op), "masked", {"masked(uint8_t "});
+    expectHas(Decode(2, Half, Op), "masked", {"masked(uint16_t "});
+    expectHas(Decode(1, Half, Op), "masked", {"masked(uint32_t "});
+    expectHas(Decode(2, Signed, Op), "masked", {"masked(uint32_t "});
+  }
+  // An OR can retain every high bit. Shifting before the AND moves
+  // bit 16 down into the halfword and keeps it observable too.
+  expectHas(Decode(2, Half, 0x2a080000), "masked", {"masked(uint32_t "});
+  expectHas(Decode(2, Half, And, 0x53017c00), "masked", {"masked(uint32_t "});
+}
+
 TEST(FastPrototype, KernelNarrowInputFollowsAWordCopyToALaterTest) {
   constexpr va_t Entry = 0x401000;
   // mov w9,w0; cbz x1,test; str wzr,[x1]; test: tbz w9,#bit,zero.

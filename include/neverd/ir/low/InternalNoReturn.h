@@ -62,9 +62,10 @@ public:
   /// start.  Without such a range in an x64, ARM or ARM64 PE or raw image, true
   /// when no path from the start reaches a return (entryFlowNeverResumes), as
   /// in a __fastfail stub or a routine that ends in a loop. An unsized kernel
-  /// label without a return also requests a full proof. Otherwise without such
-  /// a range, past limits::kMaxNoReturnScreenBytes, or where a byte does not
-  /// decode, the function may return. Also true when each return in that
+  /// label without a return or a possible GBA branch exchange also requests
+  /// a full proof. Otherwise without such a range, past
+  /// limits::kMaxNoReturnScreenBytes, or where a byte does not decode, the
+  /// function may return. Also true when each return in that
   /// range follows a call that cannot come back (returnsFollowNoReturnCalls):
   /// the function still holds its return, although no path reaches it.
   /// Memoized.

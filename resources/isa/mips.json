@@ -211,6 +211,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "add_a.w $w0, $w1, $w2",
+          "before": [["$w1", "0x0000000900000014fffffff900000006"], ["$w2", "0x00000009000000050000000200000003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = |$w1| + |$w2| = [9, 9, 25, 18].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = |$w1| + |$w2| = [9, 9, 25, 18]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = |$w1| + |$w2| = [9, 9, 25, 18]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = |$w1| + |$w2| = [9, 9, 25, 18]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = |$w1| + |$w2| = [9, 9, 25, 18].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = |$w1| + |$w2| = [9, 9, 25, 18].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = |$w1| + |$w2| = [9, 9, 25, 18].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = |$w1| + |$w2| = [9, 9, 25, 18].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = |$w1| + |$w2| = [9, 9, 25, 18].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = |$w1| + |$w2| = [9, 9, 25, 18].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = |$w1| + |$w2| = [9, 9, 25, 18]."
+          }
+        }
+      ],
       "see": ["adds_s.b", "max_s.b"]
     },
     "add_a.d": {
@@ -609,6 +628,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "adds_s.w $w0, $w1, $w2",
+          "before": [["$w1", "0x0000000900000014800000057ffffff6"], ["$w2", "0x0000000900000005ffffff9c00000064"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = sat32($w1 + $w2) = [2147483647, -2147483648, 25, 18]."
+          }
+        }
+      ],
       "see": ["addv.b", "add_a.b"]
     },
     "adds_s.d": {
@@ -874,6 +912,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "addv.w $w0, $w1, $w2",
+          "before": [["$w1", "0x0000000900000014fffffff900000006"], ["$w2", "0x00000009000000050000000200000003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 + $w2 = [9, -5, 25, 18].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 + $w2 = [9, -5, 25, 18]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 + $w2 = [9, -5, 25, 18]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 + $w2 = [9, -5, 25, 18]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 + $w2 = [9, -5, 25, 18].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 + $w2 = [9, -5, 25, 18].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 + $w2 = [9, -5, 25, 18].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 + $w2 = [9, -5, 25, 18].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 + $w2 = [9, -5, 25, 18].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 + $w2 = [9, -5, 25, 18].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 + $w2 = [9, -5, 25, 18]."
+          }
+        }
+      ],
       "see": ["adds_s.b", "mulv.b", "add"]
     },
     "addv.d": {
@@ -930,6 +987,25 @@
           "it": "Un'istruzione MIPS Release 6 (R6): esiste solo nel codice destinato a R6, e nelle versioni precedenti la stessa codifica è un'altra istruzione o è riservata.",
           "ru": "Инструкция MIPS Release 6 (R6): она есть только в коде для R6, а в более ранних выпусках тот же код операции означает другую инструкцию или зарезервирован.",
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "align $t0, $t1, $t2, 1",
+          "before": [["$t1", "0x55667788"], ["$t2", "0x11223344"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = ($t2:$t1 << 8)[63:32] = 0x22334455。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = ($t2:$t1 << 8)[63:32] = 0x22334455。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = ($t2:$t1 << 8)[63:32] = 0x22334455."
+          }
         }
       ],
       "see": ["lwl", "lwr", "rotr"]
@@ -1007,6 +1083,25 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "and.v $w0, $w1, $w2",
+          "before": [["$w1", "0x00000001000000ff000000cc000000f0"], ["$w2", "0x000000020000000f000000aa0000003c"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 & $w2 = [0x30, 0x88, 0xf, 0x0]."
+          }
         }
       ],
       "see": ["andi.b", "bmnz.v", "and"]
@@ -1130,6 +1225,25 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "andi.b $w0, $w1, 0x0f",
+          "before": [["$w1", "0x12345678123456781234567812345678"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 & 0x0f0f0f0f… = 0x02040608020406080204060802040608."
+          }
         }
       ],
       "see": ["and.v", "bmnz.v"]
@@ -1256,6 +1370,25 @@
           "it": "Un'istruzione MIPS Release 6 (R6): esiste solo nel codice destinato a R6, e nelle versioni precedenti la stessa codifica è un'altra istruzione o è riservata.",
           "ru": "Инструкция MIPS Release 6 (R6): она есть только в коде для R6, а в более ранних выпусках тот же код операции означает другую инструкцию или зарезервирован.",
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "aui $t0, $t1, 0x12",
+          "before": [["$t1", "0x34"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = 0x34 + (0x12 << 16) = 0x120034.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = 0x34 + (0x12 << 16) = 0x120034。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = 0x34 + (0x12 << 16) = 0x120034。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = 0x34 + (0x12 << 16) = 0x120034。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = 0x34 + (0x12 << 16) = 0x120034.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = 0x34 + (0x12 << 16) = 0x120034.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = 0x34 + (0x12 << 16) = 0x120034.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = 0x34 + (0x12 << 16) = 0x120034.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = 0x34 + (0x12 << 16) = 0x120034.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = 0x34 + (0x12 << 16) = 0x120034.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = 0x34 + (0x12 << 16) = 0x120034."
+          }
         }
       ],
       "see": ["lui", "daui", "auipc"]
@@ -1615,6 +1748,25 @@
           "it": "I salti e le diramazioni compatti non hanno delay slot: l'esecuzione prosegue alla destinazione o, se il salto non è preso, all'istruzione successiva. L'istruzione che li segue non può essere un salto né una diramazione (il forbidden slot).",
           "ru": "У компактных переходов нет слота задержки: выполнение продолжается с цели или, если переход не выполнен, со следующей инструкции. Следующая за ними инструкция не должна быть переходом (запрещённый слот).",
           "ar": "ليس للتفرعات والقفزات المدمجة فتحة تأخير: يستمر التنفيذ عند الهدف أو عند التعليمة التالية إذا لم يحدث التفرع. ولا يجوز أن تكون التعليمة التالية مباشرة تفرعًا أو قفزة (الفتحة المحظورة)."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "bc done\nli $t0, 1\ndone:\naddiu $t0, $t0, 4",
+          "before": [["$t0", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = 0 + 4 = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = 0 + 4 = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = 0 + 4 = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = 0 + 4 = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = 0 + 4 = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = 0 + 4 = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = 0 + 4 = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = 0 + 4 = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = 0 + 4 = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = 0 + 4 = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = 0 + 4 = 4."
+          }
         }
       ],
       "see": ["balc", "beqzc", "b"]
@@ -2015,6 +2167,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "bclr.w $w0, $w1, $w2",
+          "before": [["$w1", "0x000000ff000000ff000000ff000000ff"], ["$w2", "0x00000007000000020000000100000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 & ~(1 << $w2) = [0xfe, 0xfd, 0xfb, 0x7f]."
+          }
+        }
+      ],
       "see": ["binsl.b", "and.v"]
     },
     "bclr.d": {
@@ -2168,6 +2339,25 @@
           "it": "I salti e le diramazioni compatti non hanno delay slot: l'esecuzione prosegue alla destinazione o, se il salto non è preso, all'istruzione successiva. L'istruzione che li segue non può essere un salto né una diramazione (il forbidden slot).",
           "ru": "У компактных переходов нет слота задержки: выполнение продолжается с цели или, если переход не выполнен, со следующей инструкции. Следующая за ними инструкция не должна быть переходом (запрещённый слот).",
           "ar": "ليس للتفرعات والقفزات المدمجة فتحة تأخير: يستمر التنفيذ عند الهدف أو عند التعليمة التالية إذا لم يحدث التفرع. ولا يجوز أن تكون التعليمة التالية مباشرة تفرعًا أو قفزة (الفتحة المحظورة)."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "beqc $t1, $t2, done\nli $t0, 1\ndone:\naddiu $t0, $t0, 4",
+          "before": [["$t0", "0"], ["$t1", "5"], ["$t2", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = 0 + 4 = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = 0 + 4 = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = 0 + 4 = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = 0 + 4 = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = 0 + 4 = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = 0 + 4 = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = 0 + 4 = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = 0 + 4 = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = 0 + 4 = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = 0 + 4 = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = 0 + 4 = 4."
+          }
         }
       ],
       "see": ["beq", "bne", "beqzc"]
@@ -2487,6 +2677,25 @@
           "it": "I salti e le diramazioni compatti non hanno delay slot: l'esecuzione prosegue alla destinazione o, se il salto non è preso, all'istruzione successiva. L'istruzione che li segue non può essere un salto né una diramazione (il forbidden slot).",
           "ru": "У компактных переходов нет слота задержки: выполнение продолжается с цели или, если переход не выполнен, со следующей инструкции. Следующая за ними инструкция не должна быть переходом (запрещённый слот).",
           "ar": "ليس للتفرعات والقفزات المدمجة فتحة تأخير: يستمر التنفيذ عند الهدف أو عند التعليمة التالية إذا لم يحدث التفرع. ولا يجوز أن تكون التعليمة التالية مباشرة تفرعًا أو قفزة (الفتحة المحظورة)."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "bgec $t1, $t2, done\nli $t0, 1\ndone:\naddiu $t0, $t0, 4",
+          "before": [["$t0", "0"], ["$t1", "6"], ["$t2", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = 0 + 4 = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = 0 + 4 = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = 0 + 4 = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = 0 + 4 = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = 0 + 4 = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = 0 + 4 = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = 0 + 4 = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = 0 + 4 = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = 0 + 4 = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = 0 + 4 = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = 0 + 4 = 4."
+          }
         }
       ],
       "see": ["beqc", "blezc", "slt"]
@@ -3015,6 +3224,25 @@
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "bitswap $t0, $t1",
+          "before": [["$t1", "0x01020f80"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = 0x8040f001.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = 0x8040f001。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = 0x8040f001。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = 0x8040f001。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = 0x8040f001.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = 0x8040f001.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = 0x8040f001.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = 0x8040f001.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = 0x8040f001.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = 0x8040f001.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = 0x8040f001."
+          }
+        }
+      ],
       "see": ["wsbh", "dsbh", "dshd"]
     },
     "blez": {
@@ -3118,6 +3346,25 @@
           "it": "I salti e le diramazioni compatti non hanno delay slot: l'esecuzione prosegue alla destinazione o, se il salto non è preso, all'istruzione successiva. L'istruzione che li segue non può essere un salto né una diramazione (il forbidden slot).",
           "ru": "У компактных переходов нет слота задержки: выполнение продолжается с цели или, если переход не выполнен, со следующей инструкции. Следующая за ними инструкция не должна быть переходом (запрещённый слот).",
           "ar": "ليس للتفرعات والقفزات المدمجة فتحة تأخير: يستمر التنفيذ عند الهدف أو عند التعليمة التالية إذا لم يحدث التفرع. ولا يجوز أن تكون التعليمة التالية مباشرة تفرعًا أو قفزة (الفتحة المحظورة)."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "blezc $t1, done\nli $t0, 1\ndone:\naddiu $t0, $t0, 4",
+          "before": [["$t0", "0"], ["$t1", "0xfffffffd"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = 0 + 4 = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = 0 + 4 = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = 0 + 4 = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = 0 + 4 = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = 0 + 4 = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = 0 + 4 = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = 0 + 4 = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = 0 + 4 = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = 0 + 4 = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = 0 + 4 = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = 0 + 4 = 4."
+          }
         }
       ],
       "see": ["bgec", "blez", "bgez", "bgtz", "bltz"]
@@ -4386,6 +4633,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "ceq.w $w0, $w1, $w2",
+          "before": [["$w1", "0x0000000900000014fffffff900000006"], ["$w2", "0x00000009000000050000000200000003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 == $w2 ? -1 : 0 = [0, 0, 0, -1]."
+          }
+        }
+      ],
       "see": ["max_s.b", "add_a.b"]
     },
     "ceq.d": {
@@ -5024,6 +5290,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "copy_s.b $t0, $w1[1]",
+          "before": [["$w1", "0x0000000000000000000000000000fe01"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = s8(0xfe) = -2.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = s8(0xfe) = -2。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = s8(0xfe) = -2。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = s8(0xfe) = -2。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = s8(0xfe) = -2.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = s8(0xfe) = -2.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = s8(0xfe) = -2.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = s8(0xfe) = -2.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = s8(0xfe) = -2.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = s8(0xfe) = -2.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = s8(0xfe) = -2."
+          }
+        }
+      ],
       "see": ["insert.b", "splat.b"]
     },
     "copy_s.d": {
@@ -5472,6 +5757,28 @@
       },
       "operation": "rd ← rs + rt",
       "forms": ["dadd rd, rs, rt"],
+      "examples": [
+        {
+          "asm": "dadd $t0, $t1, $t2",
+          "mode": "mips64",
+          "before": [["$t1", "7"], ["$t2", "3"]],
+          "report": ["$t0"],
+          "after": [["$t0", "0xa"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["daddu", "add"]
     },
     "daddi": {
@@ -5491,6 +5798,28 @@
       },
       "operation": "rt ← rs + sign_extend(imm16)",
       "forms": ["daddi rt, rs, imm16"],
+      "examples": [
+        {
+          "asm": "daddi $t0, $t1, 3",
+          "mode": "mips64",
+          "before": [["$t1", "4"]],
+          "report": ["$t0"],
+          "after": [["$t0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["daddiu", "addi"]
     },
     "daddiu": {
@@ -5614,6 +5943,25 @@
           "it": "Un'istruzione MIPS Release 6 (R6): esiste solo nel codice destinato a R6, e nelle versioni precedenti la stessa codifica è un'altra istruzione o è riservata.",
           "ru": "Инструкция MIPS Release 6 (R6): она есть только в коде для R6, а в более ранних выпусках тот же код операции означает другую инструкцию или зарезервирован.",
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "daui $t0, $t1, 0x12",
+          "before": [["$t1", "0x100000034"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = 0x100000034 + (0x12 << 16) = 0x100120034.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = 0x100000034 + (0x12 << 16) = 0x100120034。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = 0x100000034 + (0x12 << 16) = 0x100120034。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = 0x100000034 + (0x12 << 16) = 0x100120034。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = 0x100000034 + (0x12 << 16) = 0x100120034.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = 0x100000034 + (0x12 << 16) = 0x100120034.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = 0x100000034 + (0x12 << 16) = 0x100120034.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = 0x100000034 + (0x12 << 16) = 0x100120034.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = 0x100000034 + (0x12 << 16) = 0x100120034.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = 0x100000034 + (0x12 << 16) = 0x100120034.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = 0x100000034 + (0x12 << 16) = 0x100120034."
+          }
         }
       ],
       "see": ["aui", "lui", "ori"]
@@ -6317,6 +6665,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "div_s.w $w0, $w1, $w2",
+          "before": [["$w1", "0x0000000900000014fffffff900000006"], ["$w2", "0x00000009000000050000000200000003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = trunc($w1 / $w2) = [2, -3, 4, 1].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = trunc($w1 / $w2) = [2, -3, 4, 1]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = trunc($w1 / $w2) = [2, -3, 4, 1]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = trunc($w1 / $w2) = [2, -3, 4, 1]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = trunc($w1 / $w2) = [2, -3, 4, 1].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = trunc($w1 / $w2) = [2, -3, 4, 1].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = trunc($w1 / $w2) = [2, -3, 4, 1].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = trunc($w1 / $w2) = [2, -3, 4, 1].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = trunc($w1 / $w2) = [2, -3, 4, 1].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = trunc($w1 / $w2) = [2, -3, 4, 1].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = trunc($w1 / $w2) = [2, -3, 4, 1]."
+          }
+        }
+      ],
       "see": ["mulv.b", "div", "mod"]
     },
     "div_s.d": {
@@ -6891,6 +7258,28 @@
       },
       "operation": "rd ← 0 − rt",
       "forms": ["dnegu rd, rt"],
+      "examples": [
+        {
+          "asm": "dnegu $t0, $t1",
+          "mode": "mips64",
+          "before": [["$t0", "7"], ["$t1", "3"]],
+          "report": ["$t0"],
+          "after": [["$t0", "0xfffffffffffffffd"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["dneg", "dsubu", "negu"]
     },
     "dotp_s.d": {
@@ -7737,6 +8126,28 @@
       },
       "operation": "rd ← rs − rt",
       "forms": ["dsub rd, rs, rt"],
+      "examples": [
+        {
+          "asm": "dsub $t0, $t1, $t2",
+          "mode": "mips64",
+          "before": [["$t1", "7"], ["$t2", "3"]],
+          "report": ["$t0"],
+          "after": [["$t0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["dsubu", "sub"]
     },
     "dsubu": {
@@ -8077,6 +8488,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "fadd.w $w0, $w1, $w2",
+          "before": [["$w1", "0x3f00000040800000400000003fc00000"], ["$w2", "0x400000003f80000040a0000040400000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 + $w2 = [4.5, 7.0, 5.0, 2.5]."
+          }
+        }
+      ],
       "see": ["fmadd.w", "add.fmt", "mul.fmt"]
     },
     "fcaf.d": {
@@ -8403,6 +8833,25 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fill.w $w0, $t1",
+          "before": [["$t1", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = [7, 7, 7, 7].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = [7, 7, 7, 7]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = [7, 7, 7, 7]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = [7, 7, 7, 7]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = [7, 7, 7, 7].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = [7, 7, 7, 7].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = [7, 7, 7, 7].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = [7, 7, 7, 7].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = [7, 7, 7, 7].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = [7, 7, 7, 7].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = [7, 7, 7, 7]."
+          }
         }
       ],
       "see": ["splat.b", "ldi.b"]
@@ -9162,6 +9611,25 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "insert.w $w0[1], $t1",
+          "before": [["$w0", "0x0000000900000014fffffff900000006"], ["$t1", "50"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = [6, 50, 20, 9].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = [6, 50, 20, 9]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = [6, 50, 20, 9]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = [6, 50, 20, 9]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = [6, 50, 20, 9].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = [6, 50, 20, 9].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = [6, 50, 20, 9].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = [6, 50, 20, 9].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = [6, 50, 20, 9].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = [6, 50, 20, 9].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = [6, 50, 20, 9]."
+          }
         }
       ],
       "see": ["copy_s.b", "splat.b"]
@@ -9957,6 +10425,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "ld.w $w0, 0($t1)",
+          "before": [["$t1", "0x1000"], ["[0x1000]", "0x0000000900000014fffffff900000006"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = [6, -7, 20, 9].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = [6, -7, 20, 9]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = [6, -7, 20, 9]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = [6, -7, 20, 9]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = [6, -7, 20, 9].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = [6, -7, 20, 9].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = [6, -7, 20, 9].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = [6, -7, 20, 9].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = [6, -7, 20, 9].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = [6, -7, 20, 9].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = [6, -7, 20, 9]."
+          }
+        }
+      ],
       "see": ["lw", "sw", "ldc1"]
     },
     "ld.d": {
@@ -10107,6 +10594,24 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldi.w $w0, -5",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = [-5, -5, -5, -5].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = [-5, -5, -5, -5]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = [-5, -5, -5, -5]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = [-5, -5, -5, -5]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = [-5, -5, -5, -5].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = [-5, -5, -5, -5].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = [-5, -5, -5, -5].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = [-5, -5, -5, -5].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = [-5, -5, -5, -5].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = [-5, -5, -5, -5].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = [-5, -5, -5, -5]."
+          }
         }
       ],
       "see": ["fill.b", "li"]
@@ -10636,6 +11141,25 @@
       },
       "operation": "rd ← sign_extend((rs << sa) + rt), sa = 1 to 4",
       "forms": ["lsa rd, rs, rt, sa", "dlsa rd, rs, rt, sa"],
+      "examples": [
+        {
+          "asm": "lsa $t0, $t1, $t2, 2",
+          "before": [["$t1", "3"], ["$t2", "0x1000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = (3 << 2) + 0x1000 = 0x100c.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = (3 << 2) + 0x1000 = 0x100c。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = (3 << 2) + 0x1000 = 0x100c。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = (3 << 2) + 0x1000 = 0x100c。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = (3 << 2) + 0x1000 = 0x100c.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = (3 << 2) + 0x1000 = 0x100c.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = (3 << 2) + 0x1000 = 0x100c.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = (3 << 2) + 0x1000 = 0x100c.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = (3 << 2) + 0x1000 = 0x100c.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = (3 << 2) + 0x1000 = 0x100c.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = (3 << 2) + 0x1000 = 0x100c."
+          }
+        }
+      ],
       "see": ["addu", "sll", "daddu"]
     },
     "lui": {
@@ -11550,6 +12074,25 @@
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "maddf.d $f0, $f2, $f4",
+          "before": [["$f0", "0x4024000000000000"], ["$f2", "0x3ff8000000000000"], ["$f4", "0x4010000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $f0 = 10.0 + 1.5 × 4.0 = 16.0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$f0 = 10.0 + 1.5 × 4.0 = 16.0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$f0 = 10.0 + 1.5 × 4.0 = 16.0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $f0 = 10.0 + 1.5 × 4.0 = 16.0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $f0 = 10.0 + 1.5 × 4.0 = 16.0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $f0 = 10.0 + 1.5 × 4.0 = 16.0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $f0 = 10.0 + 1.5 × 4.0 = 16.0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $f0 = 10.0 + 1.5 × 4.0 = 16.0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $f0 = 10.0 + 1.5 × 4.0 = 16.0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $f0 = 10.0 + 1.5 × 4.0 = 16.0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $f0 = 10.0 + 1.5 × 4.0 = 16.0."
+          }
+        }
+      ],
       "see": ["madd.fmt", "msub.fmt", "mul.fmt"]
     },
     "maddf.s": {
@@ -11717,6 +12260,25 @@
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "max.d $f0, $f2, $f4",
+          "before": [["$f2", "0x3ff8000000000000"], ["$f4", "0x4010000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $f0 = max(1.5, 4.0) = 4.0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$f0 = max(1.5, 4.0) = 4.0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$f0 = max(1.5, 4.0) = 4.0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $f0 = max(1.5, 4.0) = 4.0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $f0 = max(1.5, 4.0) = 4.0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $f0 = max(1.5, 4.0) = 4.0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $f0 = max(1.5, 4.0) = 4.0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $f0 = max(1.5, 4.0) = 4.0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $f0 = max(1.5, 4.0) = 4.0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $f0 = max(1.5, 4.0) = 4.0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $f0 = max(1.5, 4.0) = 4.0."
+          }
+        }
+      ],
       "see": ["abs.fmt", "c.cond.fmt", "sel.d"]
     },
     "max.s": {
@@ -11773,6 +12335,25 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "max_s.w $w0, $w1, $w2",
+          "before": [["$w1", "0x0000000900000014fffffff900000006"], ["$w2", "0x00000009000000050000000200000003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = max($w1, $w2) = [6, 2, 20, 9].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = max($w1, $w2) = [6, 2, 20, 9]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = max($w1, $w2) = [6, 2, 20, 9]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = max($w1, $w2) = [6, 2, 20, 9]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = max($w1, $w2) = [6, 2, 20, 9].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = max($w1, $w2) = [6, 2, 20, 9].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = max($w1, $w2) = [6, 2, 20, 9].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = max($w1, $w2) = [6, 2, 20, 9].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = max($w1, $w2) = [6, 2, 20, 9].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = max($w1, $w2) = [6, 2, 20, 9].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = max($w1, $w2) = [6, 2, 20, 9]."
+          }
         }
       ],
       "see": ["ave_s.b", "ceq.b"]
@@ -12312,6 +12893,25 @@
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "mod $t0, $t1, $t2",
+          "before": [["$t1", "0xffffffef"], ["$t2", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = -17 mod 5 = -2.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = -17 mod 5 = -2。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = -17 mod 5 = -2。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = -17 mod 5 = -2。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = -17 mod 5 = -2.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = -17 mod 5 = -2.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = -17 mod 5 = -2.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = -17 mod 5 = -2.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = -17 mod 5 = -2.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = -17 mod 5 = -2.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = -17 mod 5 = -2."
+          }
+        }
+      ],
       "see": ["div", "divu", "ddiv"]
     },
     "mod_s.b": {
@@ -12501,6 +13101,25 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "move.v $w0, $w1",
+          "before": [["$w1", "0x0000000900000014fffffff900000006"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 = [6, -7, 20, 9].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 = [6, -7, 20, 9]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 = [6, -7, 20, 9]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 = [6, -7, 20, 9]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 = [6, -7, 20, 9].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 = [6, -7, 20, 9].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 = [6, -7, 20, 9].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 = [6, -7, 20, 9].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 = [6, -7, 20, 9].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 = [6, -7, 20, 9].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 = [6, -7, 20, 9]."
+          }
         }
       ],
       "see": ["and.v", "fill.b"]
@@ -13424,6 +14043,25 @@
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "muh $t0, $t1, $t2",
+          "before": [["$t1", "0x40000000"], ["$t2", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = (0x40000000 × 8) >> 32 = 2.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = (0x40000000 × 8) >> 32 = 2。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = (0x40000000 × 8) >> 32 = 2。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = (0x40000000 × 8) >> 32 = 2。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = (0x40000000 × 8) >> 32 = 2.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = (0x40000000 × 8) >> 32 = 2.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = (0x40000000 × 8) >> 32 = 2.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = (0x40000000 × 8) >> 32 = 2.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = (0x40000000 × 8) >> 32 = 2.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = (0x40000000 × 8) >> 32 = 2.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = (0x40000000 × 8) >> 32 = 2."
+          }
+        }
+      ],
       "see": ["mul", "mult", "multu", "mod"]
     },
     "muhu": {
@@ -13810,6 +14448,25 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "mulv.w $w0, $w1, $w2",
+          "before": [["$w1", "0x0000000900000014fffffff900000006"], ["$w2", "0x00000009000000050000000200000003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 × $w2 = [18, -14, 100, 81].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 × $w2 = [18, -14, 100, 81]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 × $w2 = [18, -14, 100, 81]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 × $w2 = [18, -14, 100, 81]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 × $w2 = [18, -14, 100, 81].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 × $w2 = [18, -14, 100, 81].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 × $w2 = [18, -14, 100, 81].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 × $w2 = [18, -14, 100, 81].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 × $w2 = [18, -14, 100, 81].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 × $w2 = [18, -14, 100, 81].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 × $w2 = [18, -14, 100, 81]."
+          }
         }
       ],
       "see": ["addv.b", "mul_q.h", "mul"]
@@ -14476,6 +15133,25 @@
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
         }
       ],
+      "examples": [
+        {
+          "asm": "pcnt.w $w0, $w1",
+          "before": [["$w1", "0x0000000000000007000000ff00000001"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = popcount($w1) = [1, 8, 3, 0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = popcount($w1) = [1, 8, 3, 0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = popcount($w1) = [1, 8, 3, 0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = popcount($w1) = [1, 8, 3, 0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = popcount($w1) = [1, 8, 3, 0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = popcount($w1) = [1, 8, 3, 0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = popcount($w1) = [1, 8, 3, 0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = popcount($w1) = [1, 8, 3, 0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = popcount($w1) = [1, 8, 3, 0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = popcount($w1) = [1, 8, 3, 0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = popcount($w1) = [1, 8, 3, 0]."
+          }
+        }
+      ],
       "see": ["clz", "clo"]
     },
     "pcnt.d": {
@@ -15013,6 +15689,25 @@
           "it": "Un'istruzione MIPS Release 6 (R6): esiste solo nel codice destinato a R6, e nelle versioni precedenti la stessa codifica è un'altra istruzione o è riservata.",
           "ru": "Инструкция MIPS Release 6 (R6): она есть только в коде для R6, а в более ранних выпусках тот же код операции означает другую инструкцию или зарезервирован.",
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "rint.d $f0, $f2",
+          "before": [["$f2", "0x4004000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $f0 = rint(2.5) = 2.0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$f0 = rint(2.5) = 2.0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$f0 = rint(2.5) = 2.0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $f0 = rint(2.5) = 2.0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $f0 = rint(2.5) = 2.0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $f0 = rint(2.5) = 2.0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $f0 = rint(2.5) = 2.0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $f0 = rint(2.5) = 2.0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $f0 = rint(2.5) = 2.0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $f0 = rint(2.5) = 2.0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $f0 = rint(2.5) = 2.0."
+          }
         }
       ],
       "see": ["round.w.fmt", "trunc.w.fmt", "ceil.w.fmt"]
@@ -16025,6 +16720,25 @@
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "sel.d $f0, $f2, $f4",
+          "before": [["$f0", "0x0000000000000001"], ["$f2", "0x3ff8000000000000"], ["$f4", "0x4010000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $f0 = $f4 = 4.0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$f0 = $f4 = 4.0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$f0 = $f4 = 4.0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $f0 = $f4 = 4.0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $f0 = $f4 = 4.0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $f0 = $f4 = 4.0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $f0 = $f4 = 4.0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $f0 = $f4 = 4.0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $f0 = $f4 = 4.0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $f0 = $f4 = 4.0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $f0 = $f4 = 4.0."
+          }
+        }
+      ],
       "see": ["seleqz", "movz.fmt", "movn.fmt"]
     },
     "sel.s": {
@@ -16060,6 +16774,25 @@
           "it": "Un'istruzione MIPS Release 6 (R6): esiste solo nel codice destinato a R6, e nelle versioni precedenti la stessa codifica è un'altra istruzione o è riservata.",
           "ru": "Инструкция MIPS Release 6 (R6): она есть только в коде для R6, а в более ранних выпусках тот же код операции означает другую инструкцию или зарезервирован.",
           "ar": "تعليمة من MIPS Release 6 (R6): لا توجد إلا في الشيفرة الموجهة إلى R6، وفي الإصدارات الأقدم يكون الترميز نفسه تعليمة أخرى أو محجوزًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "seleqz $t0, $t1, $t2",
+          "before": [["$t1", "7"], ["$t2", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $t0 = $t1 = 7.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$t0 = $t1 = 7。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$t0 = $t1 = 7。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $t0 = $t1 = 7。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $t0 = $t1 = 7.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $t0 = $t1 = 7.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $t0 = $t1 = 7.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $t0 = $t1 = 7.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $t0 = $t1 = 7.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $t0 = $t1 = 7.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $t0 = $t1 = 7."
+          }
         }
       ],
       "see": ["movz", "movn", "sel.d"]
@@ -16572,6 +17305,25 @@
           "it": "MSA, l'architettura SIMD di MIPS, opera sui registri vettoriali a 128 bit $w0–$w31, che condividono lo spazio con i registri in virgola mobile. Il suffisso indica la dimensione degli elementi: b è 8 bit, h è 16 bit, w è 32 bit e d è 64 bit, e ogni elemento viene elaborato in modo indipendente.",
           "ru": "MSA, SIMD-архитектура MIPS, работает со 128-битными векторными регистрами $w0–$w31, которые делят хранилище с регистрами с плавающей запятой. Суффикс задаёт размер элемента: b — 8 бит, h — 16 бит, w — 32 бита, d — 64 бита; каждый элемент обрабатывается независимо.",
           "ar": "تعمل MSA، بنية SIMD في MIPS، على سجلات المتجهات ذات 128 بت $w0–$w31 التي تشترك في التخزين مع سجلات الفاصلة العائمة. يحدد اللاحق حجم العنصر: b يعني 8 بتات وh يعني 16 بتًا وw يعني 32 بتًا وd يعني 64 بتًا، ويُعالَج كل عنصر على حدة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sll.w $w0, $w1, $w2",
+          "before": [["$w1", "0x00000007000000050000000300000001"], ["$w2", "0x00000008000000040000000100000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: $w0 = $w1 << $w2 = [1, 6, 80, 1792].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：$w0 = $w1 << $w2 = [1, 6, 80, 1792]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：$w0 = $w1 << $w2 = [1, 6, 80, 1792]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: $w0 = $w1 << $w2 = [1, 6, 80, 1792]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: $w0 = $w1 << $w2 = [1, 6, 80, 1792].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : $w0 = $w1 << $w2 = [1, 6, 80, 1792].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: $w0 = $w1 << $w2 = [1, 6, 80, 1792].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: $w0 = $w1 << $w2 = [1, 6, 80, 1792].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: $w0 = $w1 << $w2 = [1, 6, 80, 1792].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: $w0 = $w1 << $w2 = [1, 6, 80, 1792].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: $w0 = $w1 << $w2 = [1, 6, 80, 1792]."
+          }
         }
       ],
       "see": ["sll", "srl", "sra"]

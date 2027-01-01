@@ -12,6 +12,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QTemporaryFile>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -457,7 +458,12 @@ QString ProjectDatabase::workingDirectory(const QString &database) {
 }
 
 bool ProjectDatabase::canKeepBeside(const QString &binary) {
-  return QFileInfo(QFileInfo(binary).absolutePath()).isWritable();
+  // QFileInfo::isWritable reads a directory's read-only attribute on
+  // Windows, which System32 and other ACL-protected folders do not set.
+  // Try to create a file there instead.
+  const QString folder = QFileInfo(binary).absolutePath();
+  QTemporaryFile probe(QDir(folder).filePath(QStringLiteral(".neverd-write-XXXXXX")));
+  return probe.open();
 }
 
 QString ProjectDatabase::workingCopy(const QString &binary, QString *error) {

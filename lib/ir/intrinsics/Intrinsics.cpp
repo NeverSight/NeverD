@@ -11,6 +11,7 @@
 
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/support/ConstantNames.h"
 
@@ -53,6 +54,16 @@ const char *intrinsicName(Intrinsic Id) {
     return "architectural_value_v1";
   if (Id == Intrinsic::RawReturningCallV1)
     return "raw_returning_call_v1";
+  if (const char *Reset = gba::resetName(Id))
+    return Reset;
+  if (Id == Intrinsic::ArmGBASqrt)
+    return "gba_swi_sqrt";
+  if (Id == Intrinsic::ArmGBAUnspecified)
+    return "gba_swi_unspecified";
+  if (Id == Intrinsic::ArmGBADiv)
+    return "gba_swi_div";
+  if (Id == Intrinsic::ArmGBADivArm)
+    return "gba_swi_divarm";
   if (Id == Intrinsic::X86ReturnTransfer)
     return "x86_return_transfer";
   if (auto *CName = intrinsicCName(Id))

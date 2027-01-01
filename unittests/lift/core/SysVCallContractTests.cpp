@@ -14,6 +14,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/pipeline/PipelineCallAbiDetail.h"
 #include "../../../lib/pipeline/PipelineLowIRDetail.h"
 #include "LocalTypesDebugContext.h"
 #include "PointerCallText.h"
@@ -500,6 +501,101 @@ makeImportImage(std::vector<uint8_t> Code,
     Img.Symbols.push_back(std::move(Function));
   }
   return Img;
+}
+
+TEST(SysVCallContract, AFixedFailureCallDoesNotConsumeTheIncomingPointer) {
+  enum Case {
+    Fixed,
+    Header,
+    Returning,
+    Unbound,
+    WithArgument,
+    Indirect,
+    UserType,
+    OtherType,
+    Variadic,
+    ExtraInput,
+    NoProof,
+    NoReturnOnly
+  };
+  constexpr va_t Reader = Text + 0x80, Stop = Text + 0x90;
+  for (auto Kind :
+       {Fixed, Header, Returning, Unbound, WithArgument, Indirect, UserType,
+        OtherType, Variadic, ExtraInput, NoProof, NoReturnOnly}) {
+    SCOPED_TRACE(static_cast<unsigned>(Kind));
+    class Prototypes final : public NullDebugContext {
+    public:
+      Case Kind = Fixed;
+      std::optional<FunctionSym>
+      resolvePrototype(llvm::StringRef Name) const override {
+        FunctionSym S;
+        S.Name = Name.str();
+        S.PrototypeFromHeader = true;
+        if (Name == "read_text") {
+          S.ReturnType = NdType::makeInt(4);
+          S.Params = {{"text", NdType::makePtr(NdType::makeInt(1))}};
+          return S;
+        }
+        if (Name != "__stack_chk_fail" ||
+            (Kind != OtherType && Kind != Variadic && Kind != Header))
+          return std::nullopt;
+        S.ReturnType = NdType::makeVoid();
+        S.IsVariadic = Kind == Variadic;
+        if (Kind == OtherType)
+          S.Params = {{"status", NdType::makeInt(4)}};
+        return S;
+      }
+    } Debug;
+    Debug.Kind = Kind;
+    std::vector<std::pair<va_t, const char *>> Imports = {
+        {Reader, "read_text"}};
+    if (Kind != Unbound)
+      Imports.emplace_back(Stop, Kind == WithArgument   ? "exit"
+                                 : Kind == NoReturnOnly ? "some_fatal"
+                                                        : "__stack_chk_fail");
+    auto Img = makeImportImage(std::vector<uint8_t>(0xA0, 0xCC),
+                               {{Text, "report"}}, Imports);
+    MedVar P;
+    P.Kind = MedVar::Param;
+    P.Id = 0;
+    P.RegOff = x86reg::RDI;
+    P.Size = 8;
+    P.TheArch = Arch::X64;
+    PipelineResult R;
+    auto &F = R.MedFuncs.emplace_back();
+    F.Entry = Text;
+    F.Params = {P};
+    F.TypedParams = {{"arg0", NdType::makeInt(8)}};
+    auto &Block = F.Blocks.emplace_back();
+    Block.Id = 0;
+    if (Kind != NoProof) {
+      R.CallEntryIntegerArguments.try_emplace(Reader);
+      auto &Use = Block.Ops.emplace_back();
+      Use.Opcode = NdOp::CALL;
+      Use.addInput(MedVar::makeConst(Reader, 8));
+      Use.addInput(P);
+    }
+    auto &End = Block.Ops.emplace_back();
+    End.Opcode = Kind == Indirect ? NdOp::INDIR_CALL : NdOp::CALL;
+    End.addInput(MedVar::makeConst(Stop, 8));
+    End.DoesNotReturn = Kind != Returning;
+    if (Kind == ExtraInput)
+      End.addInput(P);
+    if (Kind == UserType)
+      R.CallUserPrototypes.insert(Stop);
+    refineSourcePointerParameters(Img, R, &Debug);
+    const auto &T = F.TypedParams.front().Type;
+    ASSERT_TRUE(T);
+    if (Kind == Fixed || Kind == Header) {
+      ASSERT_EQ(T->Kind, NdTypeKind::Ptr);
+      ASSERT_TRUE(T->Pointee);
+      EXPECT_EQ(T->Pointee->Size, 1u);
+    } else {
+      EXPECT_EQ(T->Kind, NdTypeKind::Int);
+    }
+    EXPECT_EQ(End.NumInputs, Kind == ExtraInput ? 2u : 1u);
+    EXPECT_FALSE(End.ExactArguments);
+  }
 }
 
 TEST(SysVCallContract, TheMessageAndItsSubstitutionHaveSeparateEvidence) {

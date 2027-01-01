@@ -1198,14 +1198,18 @@ const char *neverd_disasm_text(neverd_session_t Sess,
   if (!S->Dec.init(S->Img))
     return nullptr;
 
+  // The header states the extent the function list shows, not a missing or
+  // coalesced symbol size.
+  const uint64_t ShownSize = S->listedFunctionDisplaySize(Function->Entry);
+  const uint64_t HeaderSize = ShownSize ? ShownSize : Function->Size;
   std::string Buf;
   llvm::raw_string_ostream OS(Buf);
   OS << "; " << Function->Name << " (0x" << llvm::utohexstr(Function->Entry)
-     << ", " << Function->Size << " bytes)\n";
+     << ", " << HeaderSize << " bytes)\n";
 
   va_t Addr = Function->Entry;
   std::optional<InstructionMode> PathMode = S->Img.instructionModeAt(Addr);
-  uint64_t Span = Function->Size > 0 ? Function->Size : 0x100;
+  uint64_t Span = HeaderSize > 0 ? HeaderSize : 0x100;
   while (Addr >= Function->Entry && Addr - Function->Entry < Span &&
          Seg->contains(Addr)) {
     uint64_t Off64 = Addr - Seg->VA;

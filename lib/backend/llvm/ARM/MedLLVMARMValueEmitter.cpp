@@ -17,6 +17,7 @@
 #define DEBUG_TYPE "neverd-med-llvm-arm-value"
 #include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -24,6 +25,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsARM.h"
 #include "llvm/Support/ErrorHandling.h"
 
@@ -101,6 +103,57 @@ llvm::Value *MedLLVMEmitter::emitARMIntrinsicValue(const MedOp &Op,
             llvm::FunctionType::get(Builder.getInt32Ty(), false), Asm,
             "=r,~{memory}", /*hasSideEffects=*/true),
         {}, "status.register");
+  }
+  if (IC == I::ArmGBAUnspecified)
+    throw std::runtime_error(gba::kUnspecifiedResult);
+  if (IC == I::ArmGBASqrt) {
+    if (!gbaSqrtMedShapeIsValid(Op))
+      throw std::runtime_error("invalid GBA BIOS square root");
+    auto *Input = getVar(Op.Inputs[1], Builder);
+    auto *Entry = Builder.GetInsertBlock();
+    auto *F = Entry->getParent();
+    auto *Loop = llvm::BasicBlock::Create(*Ctx, "gba.sqrt", F);
+    auto *Done = llvm::BasicBlock::Create(*Ctx, "gba.done", F);
+    Builder.CreateBr(Loop);
+    Builder.SetInsertPoint(Loop);
+    auto *Bit = Builder.CreatePHI(Builder.getInt32Ty(), 2, "bit");
+    auto *Root = Builder.CreatePHI(Builder.getInt32Ty(), 2, "root");
+    Bit->addIncoming(Builder.getInt32(gba::kFirstRootBit), Entry);
+    Root->addIncoming(Builder.getInt32(0), Entry);
+    // Trial never exceeds UINT16_MAX, so its square fits in one word.
+    auto *Trial = Builder.CreateOr(Root, Bit);
+    auto *Square = Builder.CreateMul(Trial, Trial);
+    auto *Next =
+        Builder.CreateSelect(Builder.CreateICmpULE(Square, Input), Trial, Root);
+    auto *Lower = Builder.CreateLShr(Bit, 1);
+    Bit->addIncoming(Lower, Loop);
+    Root->addIncoming(Next, Loop);
+    Builder.CreateCondBr(Builder.CreateIsNull(Lower), Done, Loop);
+    Builder.SetInsertPoint(Done);
+    return Next;
+  }
+  if (gba::isDivision(IC)) {
+    if (!gbaDivisionMedShapeIsValid(Op))
+      throw std::runtime_error("invalid GBA BIOS division");
+    auto *N = getVar(Op.Inputs[1 + gba::numerator(IC)], Builder);
+    auto *D = getVar(Op.Inputs[1 + gba::denominator(IC)], Builder);
+    const auto *Known = llvm::dyn_cast<llvm::ConstantInt>(D);
+    if (!Known || Known->isZero()) {
+      auto *F = Builder.GetInsertBlock()->getParent();
+      auto *Zero = llvm::BasicBlock::Create(*Ctx, "gba.zero", F);
+      auto *Divide = llvm::BasicBlock::Create(*Ctx, "gba.divide", F);
+      Builder.CreateCondBr(Builder.CreateIsNull(D), Zero, Divide);
+      Builder.SetInsertPoint(Zero);
+      Builder.CreateCall(
+          llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap));
+      Builder.CreateUnreachable();
+      Builder.SetInsertPoint(Divide);
+    }
+    // The signed quotient fits in 64 bits even for INT_MIN / -1.
+    auto *Wide = Builder.getInt64Ty();
+    auto *Q = Builder.CreateSDiv(Builder.CreateSExt(N, Wide),
+                                 Builder.CreateSExt(D, Wide), "gba.div");
+    return Builder.CreateTrunc(Q, Builder.getInt32Ty());
   }
   if (IC == I::Arm7Ldrsh) {
     if (!arm7LdrshMedShapeIsValid(Op))

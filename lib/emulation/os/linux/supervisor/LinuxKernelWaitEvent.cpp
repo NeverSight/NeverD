@@ -11,47 +11,107 @@
 #include "../../../runtime/ExecutionJSONParsing.h"
 #include "LinuxKernelQueue.h"
 
+#include "neverd/emulation/AddressSpace.h"
+
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+
+#include <array>
 
 namespace neverd::emulation::linux_supervisor {
 namespace {
 namespace j = llvm::json;
 using namespace execution_json;
 
-bool allowedState(uint64_t State) {
+bool overlaps(uint64_t A, uint64_t SizeA, uint64_t B, uint64_t SizeB) {
+  return A <= B ? B - A < SizeA : A - B < SizeB;
+}
+
+} // namespace
+
+// A timed wake makes the caller runnable, may detach its wait entry and
+// advances the read-only jiffies backing. update() has checked the ordinary
+// guest destinations. Commit all fields in a single memory transaction.
+llvm::Error QueueMemory::updateTimed(llvm::ArrayRef<Field> Fields,
+                                     uint64_t Ticks) const {
+  llvm::SmallVector<std::array<uint8_t, 8>, 5> Bytes(Fields.size());
+  llvm::SmallVector<BackingPatch, 6> Changes;
+  uint64_t Written = sizeof(Ticks);
+  for (auto [I, F] : llvm::enumerate(Fields)) {
+    llvm::support::endian::write64le(Bytes[I].data(), F.Value);
+    Changes.push_back(
+        {F.Address, llvm::ArrayRef(Bytes[I]).take_front(F.Width)});
+    Written += F.Width;
+  }
+  uint8_t Counter[8];
+  llvm::support::endian::write64le(Counter, Ticks);
+  Changes.push_back({JiffiesBase, Counter});
+  auto Transaction = CPU.addressSpace()->prepareMappings({}, Changes);
+  if (!Transaction)
+    return Transaction.takeError();
+  if (auto E = (*Transaction)->commit())
+    return E;
+  Services.Transferred += Written;
+  return llvm::Error::success();
+}
+
+bool KernelTaskState::isSleepState(uint64_t State) {
   // TASK_INTERRUPTIBLE, UNINTERRUPTIBLE, NORMAL, KILLABLE, IDLE.
   // INTERRUPTIBLE and KILLABLE may also carry TASK_FREEZABLE.
   return State == 1 || State == 2 || State == 3 || State == 0x102 ||
          State == 0x402 || State == 0x2001 || State == 0x2102;
 }
 
-bool overlaps(uint64_t A, uint64_t SizeA, uint64_t B, uint64_t SizeB) {
-  return A <= B ? B - A < SizeA : A - B < SizeB;
+llvm::Error KernelTaskState::checkState(ExecutionBackend &CPU,
+                                        KernelServices &Services,
+                                        uint32_t Expected,
+                                        llvm::StringRef Label) const {
+  if (Current && *Current != Task)
+    return failure(Label + " task no longer matches SP_EL0");
+  uint8_t Bytes[8] = {};
+  if (auto E =
+          readKernelBytes(CPU, Task + Offset,
+                          llvm::MutableArrayRef(Bytes).take_front(StateSize),
+                          Services.Transferred, (Label + " task state").str()))
+    return E;
+  if (llvm::support::endian::read64le(Bytes) != Expected)
+    return failure("unexpected " + Label + " task state");
+  return llvm::Error::success();
 }
 
-llvm::Error checkState(ExecutionBackend &CPU, KernelServices &Services,
-                       const KernelWaitEvent &Event) {
-  if (Event.Current && *Event.Current != Event.Task)
-    return failure("wait_event task no longer matches SP_EL0");
-  auto At = Event.Task + Event.Offset;
-  if (Event.StateSize == 4) {
-    auto V = readKernelWord<uint32_t>(CPU, At, Services.Transferred,
-                                      "wait_event task state");
-    if (!V)
-      return V.takeError();
-    if (*V == Event.ActiveState)
-      return llvm::Error::success();
-  } else {
-    auto V = readKernelWord<uint64_t>(CPU, At, Services.Transferred,
-                                      "wait_event task state");
-    if (!V)
-      return V.takeError();
-    if (*V == Event.ActiveState)
-      return llvm::Error::success();
+llvm::Error KernelTaskState::decodeTask(const j::Object &Fields,
+                                        GuestArchitecture ISA,
+                                        uint64_t TaskBase, uint64_t TaskBytes,
+                                        llvm::StringRef Label) {
+  const auto I386 = ISA == GuestArchitecture::X86;
+  const unsigned Width = I386 ? 4 : 8;
+  const uint64_t Max = I386 ? UINT32_MAX : UINT64_MAX;
+  if (Fields.getString("task") == "current_task") {
+    if (!TaskBytes)
+      return failure(Label + " requires a current_task block");
+    Task = TaskBase;
+  } else if (auto E = positive(Fields, "task", Task, Max - 4095))
+    return E;
+  auto FieldOffset =
+      number(Fields.get("state_offset"), (Label + ".state_offset").str());
+  if (!FieldOffset)
+    return FieldOffset.takeError();
+  Offset = *FieldOffset;
+  if (Fields.get("state_size")) {
+    auto Size = number(Fields.get("state_size"), (Label + ".state_size").str());
+    if (!Size)
+      return Size.takeError();
+    if (*Size != 4 && *Size != Width)
+      return failure("invalid " + Label + " state_size");
+    StateSize = unsigned(*Size);
   }
-  return failure("unexpected wait_event task state");
+  if (Task % Width || Offset % StateSize ||
+      Offset > limits::emulation::kLinuxKernelMaxTaskBytes - StateSize ||
+      Max - Task < Offset + StateSize - 1 ||
+      (TaskBytes && (Task != TaskBase || TaskBytes < Offset + StateSize)))
+    return failure("invalid " + Label + " task or state_offset");
+  return llvm::Error::success();
 }
-} // namespace
 
 llvm::Expected<KernelWaitEvent> KernelWaitEvent::decode(const j::Value &V,
                                                         GuestArchitecture ISA,
@@ -64,32 +124,9 @@ llvm::Expected<KernelWaitEvent> KernelWaitEvent::decode(const j::Value &V,
                          "prepare"}))
     return E;
   KernelWaitEvent R;
-  const auto I386 = ISA == GuestArchitecture::X86;
-  const unsigned Width = I386 ? 4 : 8;
-  const uint64_t Max = I386 ? UINT32_MAX : UINT64_MAX;
-  if (O->getString("task") == "current_task") {
-    if (!TaskBytes)
-      return failure("wait_event requires a current_task block");
-    R.Task = TaskBase;
-  } else if (auto E = positive(*O, "task", R.Task, Max - 4095))
-    return E;
-  auto Offset = number(O->get("state_offset"), "wait_event.state_offset");
-  if (!Offset)
-    return Offset.takeError();
-  R.Offset = *Offset;
-  if (O->get("state_size")) {
-    auto Size = number(O->get("state_size"), "wait_event.state_size");
-    if (!Size)
-      return Size.takeError();
-    if (*Size != 4 && *Size != Width)
-      return failure("invalid wait_event state_size");
-    R.StateSize = unsigned(*Size);
-  }
-  if (R.Task % Width || R.Offset % R.StateSize ||
-      R.Offset > limits::emulation::kLinuxKernelMaxTaskBytes - R.StateSize ||
-      Max - R.Task < R.Offset + R.StateSize - 1 ||
-      (TaskBytes && (R.Task != TaskBase || TaskBytes < R.Offset + R.StateSize)))
-    return failure("invalid wait_event task or state_offset");
+  if (auto E = R.decodeTask(*O, ISA, TaskBase, TaskBytes, "wait_event"))
+    return std::move(E);
+  const uint64_t Max = ISA == GuestArchitecture::X86 ? UINT32_MAX : UINT64_MAX;
   if (O->get("wake_function")) {
     if (auto E = positive(*O, "wake_function", R.Wake, Max - 4095))
       return E;
@@ -111,13 +148,15 @@ llvm::Expected<KernelWaitEvent> KernelWaitEvent::decode(const j::Value &V,
     bool Interrupted = false;
     if (auto E = boolean(*P, "interrupted", Interrupted))
       return E;
-    if (!allowedState(*State) || (Interrupted && !(*State & 0x101)))
+    if (!isSleepState(*State) || (Interrupted && !(*State & 0x101)))
       return failure("invalid wait_event state or interrupt");
     Resume OnSchedule = Resume::None;
     if (P->get("resume")) {
       auto Name = P->getString("resume");
       if (Name == "event")
         OnSchedule = Resume::Event;
+      else if (Name == "timeout")
+        OnSchedule = Resume::Timeout;
       else if (Name == "signal" && (*State & 0x101))
         OnSchedule = Resume::Signal;
       else
@@ -148,6 +187,7 @@ j::Object KernelWaitEvent::report() const {
                    {"interruptions", Hex(Interruptions)},
                    {"event_wakes", Hex(EventWakes)},
                    {"signal_wakes", Hex(SignalWakes)},
+                   {"timeout_wakes", Hex(TimeoutWakes)},
                    {"finishes", Hex(Finishes)},
                    {"active_head", Hex(ActiveHead)},
                    {"active_entry", Hex(ActiveEntry)},
@@ -163,7 +203,7 @@ llvm::Error KernelWaitEvent::initialize(ExecutionBackend &CPU,
       Entry > (Small ? UINT32_MAX : UINT64_MAX) - (5 * W - 1) ||
       overlaps(Entry, 5 * W, Task, Offset + StateSize))
     return failure("invalid or active init_wait_entry");
-  if (auto E = checkState(CPU, Services, *this))
+  if (auto E = checkState(CPU, Services, ActiveState, "wait_event"))
     return E;
   QueueMemory Memory{CPU, Services};
   auto Node = Entry + 3 * W;
@@ -177,11 +217,10 @@ llvm::Error KernelWaitEvent::initialize(ExecutionBackend &CPU,
   return llvm::Error::success();
 }
 
-llvm::Expected<uint64_t>
-KernelWaitEvent::transition(ExecutionBackend &CPU, KernelServices &Services,
-                            uint64_t Head, uint64_t Entry, uint32_t State,
-                            Step Call, bool Member, uint64_t Before,
-                            uint64_t After, uint64_t Last) {
+llvm::Expected<uint64_t> KernelWaitEvent::transition(
+    ExecutionBackend &CPU, KernelServices &Services, uint64_t Head,
+    uint64_t Entry, uint32_t State, Step Call, bool Member, uint64_t Before,
+    uint64_t After, uint64_t Last, const KernelDelay *Timeout) {
   const unsigned W = CPU.architecture() == GuestArchitecture::X86 ? 4 : 8;
   const auto Node = Entry + 3 * W;
   const auto Sentinel = Head + W;
@@ -191,7 +230,7 @@ KernelWaitEvent::transition(ExecutionBackend &CPU, KernelServices &Services,
       Member != bool(ActiveEntry) ||
       (Member && (Entry != ActiveEntry || Head != ActiveHead)))
     return failure("wait_event entry or queue ownership mismatch");
-  if (auto E = checkState(CPU, Services, *this))
+  if (auto E = checkState(CPU, Services, ActiveState, "wait_event"))
     return std::move(E);
   auto Owner = Memory.links(Entry + W, "wait_event private", "wait_event func");
   if (!Owner)
@@ -224,20 +263,24 @@ KernelWaitEvent::transition(ExecutionBackend &CPU, KernelServices &Services,
   if (Call == Step::Schedule) {
     if (Pending == Resume::None)
       return failure("unexpected schedule without wait_event resume");
-    // A successful autoremove wake unlinks the waiter. A signal makes the
-    // task runnable directly and leaves the entry for the next prepare.
+    if (Pending == Resume::Timeout && (!Timeout || *Timeout->Remaining))
+      return failure("wait_event timeout requires an expired schedule_timeout");
+    // Only an autoremove wake unlinks the waiter. Both a signal and a
+    // timer make the task runnable and leave the entry for the caller.
     Writes.push_back({Task + Offset, 0, StateSize});
     if (Pending == Resume::Event)
       Detach();
-    if (auto E = Memory.update(Writes))
+    if (auto E = Memory.update(Writes,
+                               Timeout ? Timeout->After.Jiffies : std::nullopt))
       return std::move(E);
     ActiveState = 0;
     if (Pending == Resume::Event) {
       ActiveEntry = ActiveHead = 0;
       ++EventWakes;
-    } else {
+    } else if (Pending == Resume::Signal)
       ++SignalWakes;
-    }
+    else
+      ++TimeoutWakes;
     return 0;
   }
   if (Pending != Resume::None && ActiveState)

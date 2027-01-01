@@ -91,6 +91,12 @@ public:
     update();
   }
 
+  /// Shows instructions of the open file's architecture; x86 when none.
+  void setArchitecture(const QString &architecture) {
+    architecture_ = architecture.toLower();
+    update();
+  }
+
   QSize sizeHint() const override {
     // Leave room to see even the last step of the byte spin box. Use
     // the normal face: trying a large font must not resize the dialog.
@@ -205,6 +211,41 @@ protected:
         write(shown.leftJustified(byteWidth), Role::ListingOpcodeBytes);
       }
     };
+    const bool arm = architecture_.startsWith(QLatin1String("aarch64")) ||
+                     architecture_.startsWith(QLatin1String("arm64"));
+    const bool arm32 = !arm && architecture_.startsWith(QLatin1String("arm"));
+    if (arm || arm32) {
+      struct Line {
+        const char *address;
+        const char *bytes;
+        const char *mnemonic;
+        const char *operands;
+        Role flow;
+      };
+      const Line lines[] = {
+          {".text:0000000100004000", "", "area:", "", Role::ListingCodeName},
+          {arm ? ".text:0000000100004000" : ".text:00004000",
+           arm ? "E0 03 01 AA" : "01 00 A0 E1",
+           arm ? "  mov   " : "  mov   ", arm ? "x0, x1" : "r0, r1",
+           Role::ListingMnemonic},
+          {arm ? ".text:0000000100004004" : ".text:00004004",
+           arm ? "00 7C 02 9B" : "91 00 02 E0",
+           "  mul   ", arm ? "x0, x0, x2" : "r0, r1, r2",
+           Role::ListingMnemonic},
+          {arm ? ".text:0000000100004008" : ".text:00004008",
+           arm ? "C0 03 5F D6" : "1E FF 2F E1", "  ret", "",
+           Role::ListingFlowMnemonic},
+      };
+      for (int i = 0; i < 4; ++i) {
+        row(i, QString::fromLatin1(lines[i].address),
+            QString::fromLatin1(lines[i].bytes));
+        write(QString::fromLatin1(lines[i].mnemonic), lines[i].flow);
+        const QString operands = QString::fromLatin1(lines[i].operands);
+        if (!operands.isEmpty())
+          write(operands, Role::ListingRegister, i == 1);
+      }
+      return;
+    }
     const auto operands = [&](const QString &source, bool selected) {
       // At the largest sizes even the instruction alone can be too wide.
       // Elide the operands together rather than cutting a glyph in half.
@@ -257,6 +298,7 @@ private:
   QFont codeFont_ = Theme::instance().codeFont();
   bool prefixes_;
   int bytes_;
+  QString architecture_;
 };
 
 // A small version of the actual palette, including both token contrasts.
@@ -355,6 +397,8 @@ void MainWindow::chooseFont() {
             [&dialog] { dialog.setCurrentFont(Theme::defaultCodeFont()); });
     const int originalHeight = grid->sizeHint().height();
     auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+    if (session_.loaded())
+      sample->setArchitecture(session_.architecture());
     // Keep room for the style name and Qt's own writing-system sample
     // when the picker is narrowed.
     sample->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
@@ -386,6 +430,8 @@ void MainWindow::chooseTheme() {
   layout->setSpacing(config::kWorkbenchStyleDialogMargin);
   // Keep the sample above the popup in both theme pickers.
   auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+    if (session_.loaded())
+      sample->setArchitecture(session_.architecture());
   auto *preview =
       optionSection(dialog, QStringLiteral("colors"), sample->accessibleName());
   preview->addWidget(sample);
@@ -419,6 +465,8 @@ void MainWindow::showOptions() {
   };
   section(QStringLiteral("options"), tr("Appearance"));
   auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+    if (session_.loaded())
+      sample->setArchitecture(session_.architecture());
   form->addRow(sample);
   auto *theme = themeSelector(*form, *sample);
 

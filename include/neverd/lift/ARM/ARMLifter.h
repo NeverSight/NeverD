@@ -41,7 +41,15 @@ public:
 
   /// The ARM7TDMI aligns word and halfword transfers on the bus.
   void setARM7DataAccesses(bool Enabled) { ARM7DataAccesses = Enabled; }
-  bool usesARM7DataAccesses() const { return ARM7DataAccesses; }
+  bool usesARM7DataAccesses() const {
+    return ARM7DataAccesses || GameBoyAdvance;
+  }
+
+  /// The GBA combines ARM7 bus transfers with its own BIOS calling convention.
+  void setGameBoyAdvance(bool Enabled) { GameBoyAdvance = Enabled; }
+
+  /// Whether this instruction unconditionally leaves the current program.
+  bool isUnconditionalGBAReset(const cs_insn *I) const;
 
   void setStrict(bool S) { Strict = S; }
   bool isStrict() const { return Strict; }
@@ -195,6 +203,7 @@ private:
   bool Strict = true;
   bool MovesNumbers = false;
   bool ARM7DataAccesses = false;
+  bool GameBoyAdvance = false;
   std::optional<NdVar> MovedHighHalf;
 };
 

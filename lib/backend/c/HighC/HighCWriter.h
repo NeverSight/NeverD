@@ -2339,6 +2339,9 @@ public:
   std::map<std::pair<Intrinsic, unsigned>, std::string> X86FPStateHelpers;
   /// Raises a Windows program's divide error; empty where no division needs it.
   std::string X86DivideErrorHelper;
+  /// The two GBA division services differ only in the order of the inputs.
+  std::string GBADivisionHelper;
+  std::string GBASqrtHelper;
   std::map<std::pair<Intrinsic, unsigned>, std::string> MIPSScalarHelpers;
   bool UsesX87Extended = false;
   /// Checked addition of the dynamic frame's outgoing call storage.
@@ -3261,6 +3264,8 @@ public:
   /// The C type \p Type of a prototype on this target: `WINAPI` is stdcall
   /// on 32-bit x86 and nothing elsewhere.
   std::string prototypeType(std::string_view Type) const;
+  /// The final C expression of an instruction whose result is unused.
+  std::string discardedIntrinsicText(const HighExpr &E, std::string Text) const;
   /// The call a statement makes for its effect alone, whose result no
   /// conversion prints.
   const HighExpr *StatementCall = nullptr;
@@ -3269,7 +3274,7 @@ public:
     const HighExpr *Outer = std::exchange(StatementCall, &E);
     std::string Text = exprStr(E);
     StatementCall = Outer;
-    return Text;
+    return discardedIntrinsicText(E, std::move(Text));
   }
   /// The image's function symbols by address, which noteFunctionAddress()
   /// reads: those the emitter prepared for the image when it did, else the

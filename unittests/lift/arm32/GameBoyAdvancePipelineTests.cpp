@@ -7,7 +7,10 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/IndexedDispatch.h"
 #include "neverd/loader/Raw/RawLoader.h"
@@ -98,6 +101,140 @@ TEST(GameBoyAdvancePipeline, IndexedPCNeedsEverySlotAndAnUnbrokenGuard) {
     Put(0xe4, Branches ? 0xe1a00000 : Base + 0xed);
     Check(false); // One non-branch slot or one misaligned destination.
   }
+}
+
+TEST(GameBoyAdvancePipeline, ConditionalExchangeNeedsAllIncomingDefinitions) {
+  for (uint32_t Producer : {0xe28f3019u,    // adr r3,0x080000f1
+                            0xe59f3010u,    // ldr r3,[pc,#16]
+                            0xe59f3011u}) { // ldr r3,[pc,#17] rotates right
+    SCOPED_TRACE(Producer);
+    auto Bytes = exchange(Producer);
+    Bytes.resize(0xf4);
+    auto Put = [&](unsigned At, uint32_t Value) {
+      llvm::support::endian::write32le(Bytes.data() + At, Value);
+    };
+    Put(0xd4, 0xe1a02003); // mov r2,r3
+    Put(0xd8, 0xe3500009); // cmp r0,#9
+    Put(0xdc, 0x012fff12); // bxeq r2
+    Put(0xe0, 0xe3a0003d); // mov r0,#61
+    Put(0xe4, 0xe12fff1e); // bx lr
+    const uint32_t Pointer = Base + 0xf1;
+    Put(0xe8, Producer == 0xe59f3011 ? llvm::rotl(Pointer, 8) : Pointer);
+    Put(0xf0, 0x47703007); // Thumb adds r0,#7; bx lr
+    for (bool Bypass : {false, true}) {
+      SCOPED_TRACE(Bypass);
+      if (Bypass) {
+        Put(0, 0xea000031);    // b 0xcc
+        Put(0xcc, 0x0a000001); // beq 0xd8 skips both definitions
+      }
+      auto Image = loadCartridge(Bytes);
+      ASSERT_TRUE(static_cast<bool>(Image))
+          << llvm::toString(Image.takeError());
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(*Image));
+      CFGBuilder Builder;
+      const std::set<va_t> Entries{Base, Base + 0xf0};
+      Builder.setKnownFuncEntries(&Entries);
+      const auto F = Builder.build(*Image, Dec, Image->Entry);
+      bool Direct = false;
+      bool Fallthrough = false;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::COND_BR) &&
+              Op.NumInputs && Op.Inputs[0].isConst())
+            Direct |= Op.Inputs[0].Offset == Base + 0xf0;
+          Fallthrough |= Op.Addr == Base + 0xe0;
+        }
+      EXPECT_EQ(Direct, !Bypass);
+      EXPECT_TRUE(Fallthrough);
+    }
+  }
+}
+
+TEST(GameBoyAdvancePipeline, BIOSServicesUseTheServiceByteOfTheCurrentImage) {
+  auto Image = loadCartridge(exchange(0xe59f3000));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Check = [&](uint32_t Word, Intrinsic Expected,
+                         bool Terminates = false) {
+    SCOPED_TRACE(Word);
+    uint8_t Bytes[sizeof(Word)];
+    llvm::support::endian::write32le(Bytes, Word);
+    DecodedInsn Insn{};
+    ASSERT_EQ(Dec.decodeOne(Bytes, sizeof(Bytes), Image->Entry, Insn), 4);
+    std::vector<LowOp> Ops;
+    EXPECT_EQ(Dec.isFunctionTerminator(Insn), Terminates);
+    Dec.liftToLow(Insn, Ops);
+    unsigned Calls = 0;
+    for (const auto &Op : Ops) {
+      if (Op.Opcode != NdOp::INTRINSIC)
+        continue;
+      ++Calls;
+      ASSERT_GE(Op.NumInputs, 1);
+      EXPECT_EQ(Op.Inputs[0].Offset, static_cast<unsigned>(Expected));
+      if (Expected == Intrinsic::ArmGBASoftReset ||
+          Expected == Intrinsic::ArmGBAHardReset) {
+        EXPECT_EQ(Op.NumInputs, 1);
+        EXPECT_EQ(Op.Output.Size, 0);
+      } else if (Expected != Intrinsic::ArmSvc) {
+        ASSERT_EQ(Op.NumInputs, 3);
+        EXPECT_TRUE(Op.Inputs[1].isReg());
+        EXPECT_TRUE(Op.Inputs[2].isReg());
+        EXPECT_EQ(Op.Inputs[1].Size, sizeof(uint32_t));
+        EXPECT_EQ(Op.Inputs[2].Size, sizeof(uint32_t));
+      }
+    }
+    EXPECT_EQ(Calls, 1u);
+  };
+  Check(0xef060001, Intrinsic::ArmGBADiv);
+  Check(0xef07ffff, Intrinsic::ArmGBADivArm);
+  Check(0xef000006, Intrinsic::ArmGBASoftReset, true);
+  Check(0xef26abcd, Intrinsic::ArmGBAHardReset, true);
+  Check(0x0f000000, Intrinsic::ArmGBASoftReset);
+  Check(0x1f260000, Intrinsic::ArmGBAHardReset);
+  Check(0xef020000, Intrinsic::ArmSvc);
+  Image->ARMGameBoyAdvance = false;
+  ASSERT_TRUE(Dec.selectMode(*Image, Image->Entry));
+  Check(0xef060000, Intrinsic::ArmSvc);
+  Check(0xef000000, Intrinsic::ArmSvc);
+  Check(0xef260000, Intrinsic::ArmSvc);
+}
+
+TEST(GameBoyAdvancePipeline, SqrtDefinesR0AndDiscardsScratchInputs) {
+  auto Image = loadCartridge(exchange(0xe59f3000));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  constexpr uint8_t Code[] = {0x00, 0x00, 0x08, 0xef};
+  DecodedInsn Insn{};
+  ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), Image->Entry, Insn), 4);
+  std::vector<LowOp> Ops;
+  Dec.liftToLow(Insn, Ops);
+  unsigned Outputs = 0;
+  for (const auto &Op : Ops) {
+    if (Op.Opcode != NdOp::INTRINSIC)
+      continue;
+    ASSERT_TRUE(Op.Output.isReg());
+    ASSERT_EQ(Op.Output.Size, sizeof(uint32_t));
+    ASSERT_GE(Op.NumInputs, 2);
+    if (Op.Inputs[0].Offset == unsigned(Intrinsic::ArmGBASqrt)) {
+      EXPECT_EQ(Op.NumInputs, 2);
+      EXPECT_EQ(Op.Output.Offset, armreg::R0);
+      EXPECT_EQ(Op.Inputs[1], Op.Output);
+      Outputs |= 1;
+    } else {
+      ASSERT_EQ(Op.Inputs[0].Offset, unsigned(Intrinsic::ArmGBAUnspecified));
+      ASSERT_EQ(Op.NumInputs, 3);
+      ASSERT_TRUE(Op.Inputs[1].isConst() && Op.Inputs[2].isConst());
+      EXPECT_EQ(Op.Inputs[1].Offset, 8u);
+      const auto R = Op.Inputs[2].Offset;
+      ASSERT_TRUE(R == 1 || R == 3);
+      EXPECT_EQ(Op.Output.Offset, R == 1 ? armreg::R1 : armreg::R3);
+      Outputs |= 1u << R;
+    }
+  }
+  EXPECT_EQ(Outputs, 0xbu);
 }
 
 TEST(GameBoyAdvancePipeline, MemoryProfileFollowsTheSelectedImage) {
@@ -250,6 +387,62 @@ void expectThumbExchange(const BinaryImage &Image, Decoder &Dec, unsigned Entry,
       }
   EXPECT_TRUE(Reached);
   EXPECT_EQ(Returned && !Calls, IsReturn);
+}
+
+TEST(GameBoyAdvancePipeline, ResetProofFollowsTheUntakenEdge) {
+  for (bool Returns : {true, false}) {
+    auto Bytes = exchange(0xe3500009); // cmp r0,#9
+    llvm::support::endian::write32le(Bytes.data() + 0xd4, 0x0f000000); // swieq
+    llvm::support::endian::write32le(Bytes.data() + 0xd8,
+                                     Returns ? 0xe12fff1e
+                                             : 0xef260000); // bx lr or reset
+    auto Image = loadCartridge(Bytes);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    CFGBuilder Builder;
+    const auto F = Builder.build(*Image, Dec, Image->Entry);
+    EXPECT_EQ(lowFunctionNeverReturns(F, Arch::ARM), !Returns);
+  }
+}
+
+TEST(GameBoyAdvancePipeline, ExchangeOnlyRequestsTheCalleeProof) {
+  for (bool Returns : {true, false}) {
+    auto Bytes = exchange(0xe28f3009); // adr r3,0x080000e1
+    llvm::support::endian::write16le(Bytes.data() + 0xe0,
+                                     Returns ? 0x4770
+                                             : 0xdf00); // bx lr or reset
+    auto Image = loadCartridge(Bytes);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    const std::set<va_t> Entries{Base, Base + 0xe0};
+    InternalNoReturnIndex Proof(*Image, &Entries, nullptr, nullptr, nullptr);
+    EXPECT_TRUE(Proof.mayNeverReturn(Image->Entry));
+    EXPECT_EQ(Proof.neverReturns(Image->Entry, 0), !Returns);
+  }
+}
+
+TEST(GameBoyAdvancePipeline, BIOSResetCannotDiscoverUnreachableCallees) {
+  for (const uint32_t SWI :
+       {0xef000008u, 0xef26abcdu, 0x0f260000u, 0xef050000u}) {
+    SCOPED_TRACE(SWI);
+    auto Bytes = exchange(SWI);
+    llvm::support::endian::write32le(Bytes.data() + 0xd4,
+                                     0xe28f3005); // adr r3, 0xe1
+    llvm::support::endian::write32le(Bytes.data() + 0xd8, 0xe12fff13); // bx r3
+    auto Image = loadCartridge(Bytes);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    const bool Live = SWI == 0x0f260000 || SWI == 0xef050000;
+    EXPECT_EQ(Image->ARMVeneerTargets.count(Base + 0xe0), Live);
+    EXPECT_EQ(Image->instructionModeAt(Base + 0xe0).has_value(), Live);
+  }
+  for (const uint16_t SWI : {0xdf00, 0xdf26, 0xdf05}) {
+    SCOPED_TRACE(SWI);
+    auto Image =
+        loadThumbProgram({SWI, 0xf000, 0xf801, 0x4770, // bl 0xe8; bx lr
+                          0x3007, 0x4770});
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    EXPECT_EQ(Image->instructionModeAt(Base + 0xe8).has_value(), SWI == 0xdf05);
+  }
 }
 
 TEST(GameBoyAdvancePipeline, ThumbLinkOnlyPushRequiresOneUnbrokenPath) {

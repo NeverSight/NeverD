@@ -705,7 +705,8 @@ llvm::Expected<bool> moduleSchemaMarked(const llvm::Module &Module) {
 /// is marked, adding what it requires to \p Result.
 llvm::Error validateFunctionContract(const llvm::Function &Function,
                                      bool IsMarkedModule,
-                                     Requirements &Result) {
+                                     Requirements &Result,
+                                     bool ToleratePartialSource = false) {
   const llvm::MDNode *Contract = Function.getMetadata(FunctionAttachment);
   if (!IsMarkedModule) {
     if (Contract)
@@ -746,8 +747,14 @@ llvm::Error validateFunctionContract(const llvm::Function &Function,
 
   const auto Source = static_cast<SourceState>(*SourceValue);
   const auto Lowering = static_cast<LoweringState>(*LoweringValue);
-  if (Source == SourceState::Partial)
-    return contractError(Function, ContractErrorReason::PartialSource);
+  if (Source == SourceState::Partial) {
+    if (!ToleratePartialSource)
+      return contractError(Function, ContractErrorReason::PartialSource);
+    llvm::errs() << "note: exception rewrite skipped for '"
+                 << Function.getName()
+                 << "': source exception metadata is partial\n";
+    return llvm::Error::success();
+  }
   if (Source == SourceState::Malformed)
     return contractError(Function, ContractErrorReason::MalformedSource);
 
@@ -793,7 +800,8 @@ llvm::Error validateFunctionContract(const llvm::Function &Function,
 
 llvm::Expected<Requirements> validateExceptionRewriteContracts(
     const llvm::Module &Module,
-    llvm::function_ref<bool(const llvm::Function &)> KeptBody) {
+    llvm::function_ref<bool(const llvm::Function &)> KeptBody,
+    bool ToleratePartialSource) {
   llvm::Expected<bool> IsMarkedModule = moduleSchemaMarked(Module);
   if (!IsMarkedModule)
     return IsMarkedModule.takeError();
@@ -801,8 +809,8 @@ llvm::Expected<Requirements> validateExceptionRewriteContracts(
   for (const llvm::Function &Function : Module) {
     if (Function.isDeclaration() || (KeptBody && KeptBody(Function)))
       continue;
-    if (llvm::Error Error =
-            validateFunctionContract(Function, *IsMarkedModule, Result))
+    if (llvm::Error Error = validateFunctionContract(
+            Function, *IsMarkedModule, Result, ToleratePartialSource))
       return std::move(Error);
   }
   Result.RequiresRegisteredUnwind = !Result.Functions.empty();
@@ -811,7 +819,13 @@ llvm::Expected<Requirements> validateExceptionRewriteContracts(
 
 llvm::Expected<Requirements>
 validateExceptionRewriteContracts(const llvm::Module &Module) {
-  return validateExceptionRewriteContracts(Module, nullptr);
+  return validateExceptionRewriteContracts(Module, nullptr, false);
+}
+
+llvm::Expected<Requirements> validateExceptionRewriteContracts(
+    const llvm::Module &Module,
+    llvm::function_ref<bool(const llvm::Function &)> KeptBody) {
+  return validateExceptionRewriteContracts(Module, KeptBody, false);
 }
 
 std::vector<const llvm::Function *>

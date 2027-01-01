@@ -3643,7 +3643,7 @@ void collectTraceTypes(const ExtentEvidence &E, const KernelSymbols &Symbols,
   for (const auto &S : Bodies) {
     llvm::StringRef Event = S.Name;
     if (!S.IsFunc || !Event.consume_front("__traceiter_") ||
-        Declarations.contains(S.Addr) || Kernel.RoutineABIs.contains(S.Addr))
+        Kernel.RoutineABIs.contains(S.Addr))
       continue;
     const auto It =
         llvm::lower_bound(Tracepoints, Event, [](const auto &T, auto Name) {
@@ -3664,15 +3664,24 @@ void collectTraceTypes(const ExtentEvidence &E, const KernelSymbols &Symbols,
     auto D = cfiSignature(It->Type);
     if (!D)
       continue;
+    const bool Narrow = llvm::any_of(
+        D->Parameters, [](const auto &P) { return P.Type.Bytes < 4; });
+    auto Known = Declarations.find(S.Addr);
+    if (Known != Declarations.end() &&
+        (!Narrow || !sameScalarSignature(Known->second.Signature, *D)))
+      continue;
     const auto Loop =
         traceFunctions(E, DataPatches, Index, *D, It->Bools, It->Restricted);
     if (!Loop ||
         !traceDescriptor(E, Symbols, DataPatches, Loop->List, Event, S.Addr))
       continue;
-    // A W-register copy alone does not prove the width of a byte or
-    // halfword. Only the checked loop calls with the header's widths.
-    const bool Narrow = llvm::any_of(
-        D->Parameters, [](const auto &P) { return P.Type.Bytes < 4; });
+    // A CRC can establish a public signature without saying anything
+    // about the indirect call. Keep that declaration and its identity.
+    // Only the checked loop and matching descriptor type the callback.
+    if (Known != Declarations.end()) {
+      Known->second.TraceCall = Loop->Call;
+      continue;
+    }
     Declarations.try_emplace(
         S.Addr,
         ModulePrototype{0, std::move(*D), Narrow ? Loop->Call : InvalidVA});

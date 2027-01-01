@@ -25,10 +25,7 @@ void CodeLabels::collect() const {
     if (!Functions.count(Address))
       Labels.push_back(Address);
   };
-  for (const va_t Slot : Image.CodePtrRelocSlots)
-    if (const std::optional<va_t> Address =
-            normalizedRelocatedCodeTarget(Image, Slot))
-      Add(*Address);
+  visitRelocatedCodeTargets(Image, [&](va_t, va_t Target) { Add(Target); });
   for (const auto &[At, Field] : Image.CodeAddressRelocOperands)
     Add(normalizeCodeAddress(Field.TargetVA, Image.Arch, Image.Mode));
   llvm::sort(Labels);

@@ -818,10 +818,21 @@ bool ParameterReads::usesOnlyLowBytes(uint32_t Cell, unsigned Bytes,
         return (R | C) & Width;
       if (!C) {
         switch (N.Opcode) {
-        case NdOp::INT_AND:
-          if (auto Mask = Values.asConstant(A ? N.B : N.A))
+        case NdOp::INT_AND: {
+          const Value Other = A ? N.B : N.A;
+          if (auto Mask = Values.asConstant(Other))
             return Both & *Mask & Width;
+          // A zero-extended mask clears every bit above its source
+          // width even when its low bits come from a run-time load.
+          // Keep the dependency positions after any earlier shifts.
+          const ValueNode &M = Values.node(Other);
+          if (M.Kind == ValueKind::Operation && M.Opcode == NdOp::INT_ZEXT) {
+            const unsigned Low = Values.node(M.A).Size;
+            if (Low && Low < N.Size)
+              return Both & llvm::maskTrailingOnes<uint64_t>(8 * Low);
+          }
           return Both & Width;
+        }
         case NdOp::INT_OR:
           if (auto Mask = Values.asConstant(A ? N.B : N.A))
             return Both & ~*Mask & Width;

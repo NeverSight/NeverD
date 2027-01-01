@@ -4114,7 +4114,45 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 }
 ```
 
-只有当本次准备确实在[等待循环](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298)里调用 `schedule` 时才填 `resume`。`event` 表示[事件唤醒成功](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)，等待项立即恢复自指。`signal` 表示[任务被信号直接唤醒](https://github.com/torvalds/linux/blob/v6.12/kernel/signal.c#L715-L729)，任务恢复运行，等待项仍在队列。下一条必须是相同状态的中断记录，由该次准备退队并返回 `-ERESTARTSYS`。缺少、多出或重复调用 `schedule` 都会停止执行。`wait_event` 报告的 `event_wakes` 和 `signal_wakes` 分别统计两种唤醒。模拟器不切换任务、不设置信号位、不冻结进程，也不替驱动改变等待条件。如果等待前还单独检查是否需要调度，只在确认没有待调度请求时设置 `driver_policy.need_resched` 为 false。
+只有当本次准备确实在[等待循环](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298)里调用 `schedule` 或 `schedule_timeout` 时才填 `resume`。`event` 表示[事件唤醒成功](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)，等待项立即恢复自指。`signal` 表示[任务被信号直接唤醒](https://github.com/torvalds/linux/blob/v6.12/kernel/signal.c#L715-L729)，任务恢复运行，等待项仍在队列。下一条必须是相同状态的中断记录，由该次准备退队并返回 `-ERESTARTSYS`。缺少、多出或重复调用 `schedule` 都会停止执行。`wait_event` 报告的 `event_wakes` 和 `signal_wakes` 分别统计两种唤醒。模拟器不切换任务、不设置信号位、不冻结进程，也不替驱动改变等待条件。如果等待前还单独检查是否需要调度，只在确认没有待调度请求时设置 `driver_policy.need_resched` 为 false。
+
+#### 回放定时等待队列
+
+[定时等待循环](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L358-L388) 直接使用 `wait_event` 的任务，无需填写 `schedule_task`。每次 `schedule_timeout` 调用都要配一条 `delays` 记录，`state` 必须和当前等待项一致。
+
+把 `wait_event-O2.ko` 绑定为 `core`，调用 `guest_timed_wait`。第一次等待被事件唤醒，剩余三个节拍。第二次等待超时，驱动再次检查条件后调用 `finish_wait`。最后一次独占等待被信号中断。测试函数返回 42，`jiffies` 最终为 14。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_timed_wait",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "jiffies": 7,
+    "wait_event": {
+      "task": "0x60000000", "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1, "resume": "event"},
+        {"state": 1, "resume": "timeout"},
+        {"state": 1},
+        {"state": 258, "resume": "signal"},
+        {"state": 258, "interrupted": true}
+      ]
+    },
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"ticks":2,"elapsed_ns":20},
+      {"op":"schedule_timeout","state":1,"timeout":3,"ticks":4,"elapsed_ns":40},
+      {"op":"schedule_timeout","state":258,"timeout":3,"ticks":1,"elapsed_ns":10}
+    ]
+  }
+}
+```
+
+只有定时器确实到期且剩余节拍为零时才用 `"resume":"timeout"`。任务恢复运行，等待项保留在队列中，等待下一次准备或清理。是否刚好在截止时满足条件由来宾代码判断，包括条件成立时返回 1 的情况。计时器唤醒次数记在 `wait_event.timeout_wakes`。等待项链接、任务状态和节拍计数一起更新。
 
 ### 管理等待队列
 
@@ -4804,11 +4842,56 @@ i386 的[范围上下界](https://github.com/torvalds/linux/blob/v6.12/include/l
 }
 ```
 
-数组接受 1 到 4096 条记录。`op` 必须与实际导入的函数名相同。`msleep` 使用 0 到 2,147,483,647 之间的 `msecs`。范围等待要求 `min_us` 不超过 `max_us`。只有 `usleep_range_state` 需要 `state`，可选 2（不可中断）或 1026（空闲）。`elapsed_ns` 必须覆盖请求的毫秒数或最短微秒数。重新调度可能使实测时间超过范围上界。忙等待需要记录实际参数 `usecs`、`nsecs` 或 `xloops`，无法从循环计数推算耗时。
+数组接受 1 到 4096 条记录。`op` 必须与实际导入的函数名相同。`msleep` 使用 0 到 2,147,483,647 之间的 `msecs`。范围等待要求 `min_us` 不超过 `max_us`。范围等待中只有 `usleep_range_state` 需要 `state`，可选 2（不可中断）或 1026（空闲）。`elapsed_ns` 必须覆盖 `msleep` 请求的毫秒数或范围等待的最短微秒数。重新调度可能使实测时间超过范围上界。忙等待需要记录实际参数 `usecs`、`nsecs` 或 `xloops`，无法从循环计数推算耗时。
 
 匹配成功后，每个已声明的时钟都增加 `elapsed_ns`，假定期间时钟同速、没有挂起和校时。任意一步会使时钟溢出的序列都会在执行前被拒绝。提供 `jiffies` 时，每步都须声明 `ticks`，否则省略。这个增量会更新来宾可读的 64 位无符号计数器。正数 `msleep` 至少需要一个节拍。提供 `tick_hz` 时会按毫秒换算下限，[所选 GKI](android-gki-kernels.md#模块参数) 可能额外要求一个节拍。
 
-嵌套调用共享同一游标。可以逐次查询 `delays.consumed`、各个时钟和 `jiffies`。遇到参数不符或记录用尽会停止，不推进时间或游标。可中断等待、调度器和异步设备完成仍未模拟。
+`msleep_interruptible` 可以提前返回。环境中提供 `tick_hz` 和 `jiffies`，记录中除了实际经过的时间和节拍，还要填写剩余的 `remaining_ticks`。返回值按来宾的 `jiffies_to_msecs(remaining_ticks)` 换算。由于舍入，它可能大于最初请求的毫秒数。调用时已有信号可能完全跳过等待。正常到期时填零个剩余节拍。
+
+在 `delay-O2.ko` 中，下面的调用返回 12 毫秒。在 250 Hz 下，10 毫秒向上取整为三个节拍，额外增加一个节拍后超时值为四，实际已过一个节拍。
+
+```json
+{
+  "environment": {
+    "symbol": "guest_interruptible",
+    "tick_hz": 250, "jiffies": 7, "msleep_extra_tick": true,
+    "delays": [
+      {"op":"msleep_interruptible","msecs":10,"elapsed_ns":4000000,"ticks":1,"remaining_ticks":3}
+    ]
+  }
+}
+```
+
+对 [Linux 6.1](https://github.com/torvalds/linux/blob/v6.1/kernel/time/timer.c#L1957-L1977) 等额外增加一个节拍的普通内核，设置 `msleep_extra_tick` 为 true。默认值为 false，与 [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timer.c#L2602-L2622) 一致。指定 `gki` 后需省略 `msleep_extra_tick`。两个毫秒等待函数共用同一规则。剩余节拍不能大于初始超时值，`ticks` 要覆盖已消耗的节拍。
+
+[定时等待包装函数](https://github.com/torvalds/linux/blob/v5.10/kernel/time/timer.c#L1690-L1800) `schedule_timeout_interruptible`、`schedule_timeout_uninterruptible`、`schedule_timeout_killable` 和 `schedule_timeout_idle` 接受以节拍计的来宾有符号 `long`。环境中须提供 `jiffies`，记录中分别填写请求的 `timeout` 和两个计数器的实际增量。例如，下面这条记录向驱动返回剩余的两个节拍。
+
+```json
+{"op":"schedule_timeout_interruptible","timeout":5,"elapsed_ns":12000000,"ticks":3}
+```
+
+剩余时间为 `max(timeout - ticks, 0)`，跨越 `jiffies` 回绕时也按增量计算。有限等待的两个节拍数都须在来宾有符号 `long` 的非负范围内。超时值为 `LONG_MAX`（i386 有 31 个数值位，x86-64 和 arm64 有 63 个）表示无限等待，允许任意 64 位无符号节拍增量，返回值始终为 `LONG_MAX`。这些调用回放观测到的唤醒结果，不发送信号或切换任务。
+
+直接调用 `schedule_timeout` 时，驱动会自行设置任务状态。[定时等待队列](#回放定时等待队列) 使用 `wait_event`。独立模块在队列之外使用 `schedule_task` 绑定一个调用者。此例将任务放在来宾堆开头，驱动调用前已写入 `TASK_INTERRUPTIBLE`。
+
+```json
+{
+  "environment": {
+    "heap": {"size": 4096, "fill": 0},
+    "schedule_task": {"task": "0x60000000", "state_offset": 24, "state_size": 4},
+    "jiffies": 42,
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"elapsed_ns":12000000,"ticks":3}
+    ]
+  }
+}
+```
+
+`task` 须指向驱动实际读取的当前任务。arm64 配置 `current_task` 块后，用 `"task":"current_task"` 核对 `SP_EL0`，已设置的 `mutex_owner` 也要指向同一个任务。示例偏移仅适用于对应构建。`scripts/prepare_linux_kernel.py --task-state` 从 `task_struct` 的 BTF 推导并校验偏移和宽度，加 `--module-btf` 可以使用模块类型。手动配置时提供 `state_offset` 和字节宽度 `state_size`。新版 `__state` 默认为 4 字节，旧版 `long state` 需要与来宾字长一致。
+
+`state` 支持 0（运行）、1、2、3、258（可终止）、1026（空闲）、8193 或 8450（可冻结）。状态不匹配或字段只读会在推进时钟之前停止。成功时状态随节拍更新一起恢复为 `TASK_RUNNING`（零）。`schedule_task` 不能与 `wait_event` 或 `kernel_thread` 同时使用。
+
+嵌套调用共享同一游标。可以逐次查询 `delays.consumed`、各个时钟和 `jiffies`。遇到参数不符或记录用尽会停止，不推进时间或游标。调度器和异步设备完成仍未模拟。
 
 ### 模块参数转换
 
@@ -5189,6 +5272,15 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 同时指定 `--backend` 和 `--bit-counts`，脚本会调用来宾的 `__sw_hweight32`，并检查镜像里能解析到的 8、16 和 64 位版本。输入覆盖零、逐个置位和多种密集位模式。i386 用 `eax` 和 `edx` 分别传递 64 位输入的低半和高半。结果的 `bit_counts` 按函数名列出检查次数。再加 `--decompile` 可以核对普通、LLVM 和快速模式是否都生成单参数、有返回值的 `__sw_hweight32` 定义。
 
 给执行命令加上 `--ticks` 后，脚本会调用镜像本身的 `clock_t_to_jiffies(100)` 测量每秒节拍数。若该名称无法解析，则将 499999 和 500001 微秒各自换算的节拍数相加再减一。`ticks.source` 记录所用函数。脚本核对可用的 `CONFIG_HZ`，再使用 `__msecs_to_jiffies` 和 `__usecs_to_jiffies` 检查舍入与饱和边界。高于 1000 Hz 时还需要 `jiffies_to_msecs`。结果中的 `ticks.tick_hz` 可用于同一内核所编译模块的 `environment.tick_hz`。若能解析 [`jiffies64_to_nsecs`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)，脚本还会核对 7 组转换，包括超出 32 位的输入，结果记入 `ticks.nsec_cases`。若每个节拍对应整数纳秒，最后一组检查 64 位无符号回绕。其他频率下会限制输入，确保除法前的乘积不会溢出。
+
+同时指定 `--backend` 和 `--interruptible-sleep` 后，脚本会先做 `--ticks` 检查，再调用镜像中的 `msleep_interruptible`。脚本用零毫秒请求判断内核是否多加一个节拍，并按同一规则核对其余输入。共 21 个请求，最大为 `INT_MAX`。仅当每个节拍对应整数毫秒时，才允许镜像缺少 `jiffies_to_msecs`。没有指定 `gki` 时，可把输出中的 `interruptible_sleep.msleep_extra_tick` 用在独立模块配置中。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --interruptible-sleep /images/kernel
+```
+
+检查要求 `thread_info` 位于任务结构开头。arm64 使用通过 `SP_EL0` 指定的来宾任务，x86 要求 `current_task` 或 `pcpu_hot` 的首个字指向镜像中的 `init_task`。结果中的 `task_source` 记录所用来源。脚本临时设置来宾 `thread_info.flags` 的一位，让函数立即返回，并在恢复 `int_sqrt` 执行前还原原字节。这项检查核对立即中断时的取整行为，不推进调度器，也不向宿主发送信号。
 
 对导出 `int_sqrt` 的镜像，可一次指定多个文件。脚本把每个文件单独复制到空目录，核对头信息和导出表，每个文件输出一行 JSON。任一文件验证失败时返回非零退出码。
 

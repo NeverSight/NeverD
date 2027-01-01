@@ -141,6 +141,51 @@ TEST_F(NativePointerRelocationBoundary,
 }
 
 TEST_F(NativePointerRelocationBoundary,
+       MarkedCodeScanKeepsSlotOrderAndTargetSemantics) {
+  BinaryImage Image;
+  Segment Table;
+  Table.VA = 0x2000;
+  Table.Size = Table.FileSz = 16;
+  Table.Flags = SegmentFlags::Readable;
+  Table.Data.resize(16);
+  Table.Data[0] = Table.Data[8] = 0x15;
+  Table.Data[4] = 0x23;
+  Table.Data[12] = 0x48;
+  Image.Segments.push_back(std::move(Table));
+  // The second word is unmarked, the last slot truncated. Two slots name
+  // the same target and the remaining marked word follows them.
+  Image.CodePtrRelocSlots = {0x1000, 0x2000, 0x2008, 0x200c, 0x200f};
+  using Coordinates = std::vector<std::pair<va_t, va_t>>;
+  auto Scan = [&] {
+    Coordinates Seen;
+    visitRelocatedCodeTargets(Image, [&](va_t Slot, va_t Target) {
+      Seen.emplace_back(Slot, Target);
+      EXPECT_EQ(normalizedRelocatedCodeTarget(Image, Slot), Target);
+    });
+    EXPECT_FALSE(normalizedRelocatedCodeTarget(Image, 0x2004));
+    return Seen;
+  };
+  Image.Arch = Arch::ARM;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Bits = Bitness::Bits32;
+  EXPECT_EQ(Scan(),
+            (Coordinates{{0x2000, 0x14}, {0x2008, 0x14}, {0x200c, 0x48}}));
+  Image.Arch = Arch::MIPS32;
+  Image.Mode = InstructionMode::Default;
+  EXPECT_EQ(Scan(), (Coordinates{{0x2000, 0x15000000},
+                                 {0x2008, 0x15000000},
+                                 {0x200c, 0x48000000}}));
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  EXPECT_EQ(Scan(),
+            (Coordinates{{0x2000, 0x2300000015}, {0x2008, 0x4800000015}}));
+  for (auto Bits : {Bitness::Unknown, Bitness::Bits256}) {
+    Image.Bits = Bits;
+    EXPECT_TRUE(Scan().empty());
+  }
+}
+
+TEST_F(NativePointerRelocationBoundary,
        PEHeaderAddressesReachTheLinkerImageBase) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "header address code generation requires Clang";

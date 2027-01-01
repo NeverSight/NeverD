@@ -37,6 +37,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
 #include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -1566,6 +1567,14 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
   case I::ArmMsr:
   case I::ArmCps:
     return renderArmStatusInstruction(Id, Ops, ResultBytes);
+  case I::ArmGBASoftReset:
+  case I::ArmGBAHardReset: {
+    if (!Ops.empty() || ResultBytes)
+      throw std::invalid_argument("invalid GBA BIOS reset");
+    const std::string Name = gba::resetName(Id);
+    return "__extension__ ({ extern void " + Name +
+           "(void) __attribute__((__noreturn__)); " + Name + "(); })";
+  }
   case I::Arm7Ldrsh: {
     if (Ops.size() != 1 || (ResultBytes && ResultBytes != 4) ||
         OperandBytes.size() != 1 || OperandBytes[0] != 4)

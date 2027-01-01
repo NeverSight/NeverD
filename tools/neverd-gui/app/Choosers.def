@@ -48,7 +48,7 @@ NEVERD_CHOOSER_COLUMN(Functions, "address",
                       QT_TRANSLATE_NOOP("Choosers", "Start"), Address,
                       "address")
 NEVERD_CHOOSER_COLUMN(Functions, "size",
-                      QT_TRANSLATE_NOOP("Choosers", "Length"), Hex, "size")
+                      QT_TRANSLATE_NOOP("Choosers", "Size"), Hex, "size")
 
 NEVERD_CHOOSER(Names, "names", QT_TRANSLATE_NOOP("Choosers", "Names"), "names",
                true, false)

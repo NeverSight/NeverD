@@ -1935,7 +1935,8 @@ functions never service a call.
 | `request_firmware_nowait` | [Deliver a firmware callback](#deliver-a-firmware-callback) |
 | `request_firmware_into_buf`, `request_partial_firmware_into_buf` | [Load firmware into a driver buffer](#load-firmware-into-a-driver-buffer) |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
-| `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
+| `schedule_timeout`, `schedule_timeout_interruptible`, `schedule_timeout_uninterruptible`, `schedule_timeout_killable`, `schedule_timeout_idle` | [Observed waits](#replay-driver-delays) returning the remaining ticks |
+| `msleep`, `msleep_interruptible`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
 | `sysfs_emit`, `sysfs_emit_at`, `sysfs_streq` | Page-bounded driver attributes and trailing newline comparisons |
 
 A standalone x86-64 [indirect thunk](https://github.com/torvalds/linux/blob/v6.12/arch/x86/lib/retpoline.S)
@@ -7280,7 +7281,7 @@ the next prepare.
 }
 ```
 
-Add `resume` only when this prepare reaches `schedule` in the
+Add `resume` only when this prepare reaches `schedule` or `schedule_timeout` in the
 [wait loop](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298).
 An `event` records a successful [autoremove wake](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)
 and restores the entry's self-links. A `signal` records a
@@ -7293,6 +7294,55 @@ model does not run another task, set signal bits, freeze the process or
 change the driver's condition. For a separate check before waiting, declare
 `driver_policy.need_resched` false only when the check observed no pending
 reschedule.
+
+#### Replay a timed wait
+
+A [timed wait loop](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L358-L388)
+uses the same task as `wait_event`. Omit `schedule_task` and pair each
+`schedule_timeout` call with a [delay record](#replay-driver-delays).
+The observed state must match the active wait entry.
+
+Run `guest_timed_wait` from `wait_event-O2.ko` as `core`. An event wakes
+the first wait with three ticks left. Its next wait expires, then the
+driver checks the condition and calls `finish_wait`. A separate exclusive
+wait receives a signal. The fixture returns 42 and leaves `jiffies` at 14.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_timed_wait",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "jiffies": 7,
+    "wait_event": {
+      "task": "0x60000000", "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1, "resume": "event"},
+        {"state": 1, "resume": "timeout"},
+        {"state": 1},
+        {"state": 258, "resume": "signal"},
+        {"state": 258, "interrupted": true}
+      ]
+    },
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"ticks":2,"elapsed_ns":20},
+      {"op":"schedule_timeout","state":1,"timeout":3,"ticks":4,"elapsed_ns":40},
+      {"op":"schedule_timeout","state":258,"timeout":3,"ticks":1,"elapsed_ns":10}
+    ]
+  }
+}
+```
+
+Use `"resume":"timeout"` only when the timer expires. The remaining count
+must be zero. The task becomes runnable and its entry remains linked
+until the next prepare or finish. The guest evaluates its condition at
+the deadline, including the case that returns one tick for a true
+condition. A successful timer wake increments `wait_event.timeout_wakes`.
+The entry links, task state and tick counter change together.
 
 ### Manage a wait queue
 
@@ -8458,9 +8508,9 @@ The array accepts 1 to 4096 records. `op` names the exact import.
 [Millisecond sleeps](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timer.c)
 take `msecs` in the range 0 through 2,147,483,647. Range sleeps take
 `min_us` and `max_us` in ascending order, including equal bounds.
-Only `usleep_range_state` takes `state`, either 2 (uninterruptible)
+For a range sleep, only `usleep_range_state` takes `state`, either 2 (uninterruptible)
 or 1026 (idle). The observed `elapsed_ns` must cover the requested
-milliseconds or minimum microseconds. It can exceed the range's upper
+milliseconds for `msleep` or minimum microseconds for a range sleep. It can exceed the range's upper
 bound when rescheduling takes longer. For busy waits, record the actual
 `usecs`, `nsecs` or `xloops` argument. Both
 [x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/lib/delay.c)
@@ -8484,10 +8534,92 @@ retain their full width. Reading `jiffies` gives the low word of
 in this example. Some earlier [GKI versions](android-gki-kernels.md#module-parameters)
 require one more tick for `msleep`.
 
+`msleep_interruptible` can return early. Supply `tick_hz`, `jiffies` and
+the observed `remaining_ticks` in addition to the elapsed time and ticks.
+The return value is the guest's `jiffies_to_msecs(remaining_ticks)`.
+Rounding can make this larger than the original request. A pending signal
+can prevent the first wait. Use zero remaining ticks for a completed wait.
+
+With `delay-O2.ko`, this example returns 12 milliseconds. At 250 Hz the
+request rounds to three ticks. The extra tick gives a four-tick timeout,
+of which one has elapsed.
+
+```json
+{
+  "environment": {
+    "symbol": "guest_interruptible",
+    "tick_hz": 250, "jiffies": 7, "msleep_extra_tick": true,
+    "delays": [
+      {"op":"msleep_interruptible","msecs":10,"elapsed_ns":4000000,"ticks":1,"remaining_ticks":3}
+    ]
+  }
+}
+```
+
+Set `msleep_extra_tick` for non-GKI builds such as
+[Linux 6.1](https://github.com/torvalds/linux/blob/v6.1/kernel/time/timer.c#L1957-L1977)
+that add one tick. It defaults to false, as in
+[Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timer.c#L2602-L2622).
+When `gki` selects the rule, omit `msleep_extra_tick`. Both helpers use the
+same rule. The remaining ticks must fit the initial timeout, and `ticks`
+must cover the decrease in the remaining count.
+
+The [timeout wrappers](https://github.com/torvalds/linux/blob/v5.10/kernel/time/timer.c#L1690-L1800)
+`schedule_timeout_interruptible`, `schedule_timeout_uninterruptible`,
+`schedule_timeout_killable` and `schedule_timeout_idle` take a signed guest
+`long` in ticks. Set `jiffies` in the environment and record the requested
+`timeout` and the observed advances of both counters. For example, this
+record returns two ticks to the driver.
+
+```json
+{"op":"schedule_timeout_interruptible","timeout":5,"elapsed_ns":12000000,"ticks":3}
+```
+
+The remaining time is `max(timeout - ticks, 0)`, including across a
+`jiffies` wrap. Both counts must fit a nonnegative signed guest `long`
+for a finite wait. A timeout equal to `LONG_MAX` (31 value bits on i386,
+63 on x86-64 and arm64) waits indefinitely and returns the same value
+for any observed 64-bit tick delta. These helpers replay the observed
+wake-up without delivering a signal or switching tasks.
+
+A direct `schedule_timeout` call also reads the state the driver stored
+in its task. A [timed wait loop](#replay-a-timed-wait) uses `wait_event`.
+For an unqueued single caller in a standalone module use `schedule_task`. Here the task starts at the first byte of the guest heap and
+the driver has stored `TASK_INTERRUPTIBLE` before calling the helper.
+
+```json
+{
+  "environment": {
+    "heap": {"size": 4096, "fill": 0},
+    "schedule_task": {"task": "0x60000000", "state_offset": 24, "state_size": 4},
+    "jiffies": 42,
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"elapsed_ns":12000000,"ticks":3}
+    ]
+  }
+}
+```
+
+Use the address the driver reads as its current task. On arm64 with a
+`current_task` block, use `"task":"current_task"` to follow the configured
+`SP_EL0` identity. Any `mutex_owner` must identify the same task. The
+example offset is build-specific. `scripts/prepare_linux_kernel.py
+--task-state` derives the offset and width from `task_struct` BTF and
+checks any supplied values. Add `--module-btf` to use module types.
+Without BTF, supply `state_offset` and the width in bytes. The width
+defaults to four for `__state` and must match the guest word for a
+legacy `long state`.
+
+The observed `state` may be 0 (running), 1, 2, 3, 258 (killable),
+1026 (idle), 8193 or 8450 (freezable). A mismatch or a read-only state
+field stops the call before the clock advances. On success the state
+returns to `TASK_RUNNING` (zero) together with the tick update. The
+direct call cannot share `schedule_task` with `wait_event` or `kernel_thread`.
+
 Nested calls share the cursor. Inspect `delays.consumed`, clock samples
 and `jiffies` after each call. A mismatch or exhaustion stops the run
-without consuming a record or advancing time. Interruptible sleeps,
-scheduler activity and asynchronous device completion remain unmodeled.
+without consuming a record or advancing time. Scheduler activity and
+asynchronous device completion remain unmodeled.
 
 ### Allocate whole pages in the guest heap
 
@@ -8819,3 +8951,26 @@ When [`jiffies64_to_nsecs`](https://github.com/torvalds/linux/blob/v6.12/kernel/
 is available, `ticks.nsec_cases` counts seven conversions including inputs
 above 32 bits. The last case checks unsigned wraparound for whole nanoseconds
 per tick. For fractional rates it keeps the product in range before division.
+
+Use `--interruptible-sleep` with `--backend` to include `--ticks` and
+measure the image's `msleep_interruptible`. The check compares 21 requests
+from zero to `INT_MAX` against the guest's conversions. It determines whether
+the kernel adds a tick from the zero request, then checks the same rule on
+all other inputs. A missing `jiffies_to_msecs` is allowed only when each
+tick is a whole number of milliseconds. Use the reported
+`interruptible_sleep.msleep_extra_tick` for a standalone module without
+a `gki` selection.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --interruptible-sleep /images/kernel
+```
+
+The verifier temporarily sets one pending bit in the guest's
+`thread_info.flags` to return immediately. It restores the original byte
+before resuming `int_sqrt`. This requires `thread_info` at the start of
+the task. On arm64 the verifier supplies a task through `SP_EL0`. On x86
+it requires `current_task` or the first word of `pcpu_hot` to point to
+`init_task` in the image. The result records the source in `task_source`.
+This checks rounding for an immediate interruption. It does not advance
+a scheduler or send a host signal.

@@ -798,12 +798,7 @@ void MachOLoader::identify(llvm::MemoryBufferRef Buffer,
     // A row for every slice; load() reads the one chooseUniversalSlice picks
     // unless the load options name another.
     const auto Chosen = macho_loader::chooseUniversalSlice(*Universal);
-    std::string ChosenName;
     size_t Index = 0;
-    for (const auto &Slice : Universal->objects())
-      if (Index++ == Chosen)
-        ChosenName = cpuName(Slice.getCPUType(), Slice.getCPUSubType());
-    Index = 0;
     for (const auto &Slice : Universal->objects()) {
       LoadCandidate Row;
       Row.Row = LoadRow::FatMachO;
@@ -821,12 +816,10 @@ void MachOLoader::identify(llvm::MemoryBufferRef Buffer,
                           llvm::toString(Obj.takeError()))
                 .str();
       }
-      if (Row.Loadable && Chosen != Index) {
-        Row.Loadable = false;
-        Row.Reason = llvm::formatv(getLoadReasonText(LoadReason::Slice).data(),
-                                   ChosenName, Row.MachOSlice)
-                         .str();
-      }
+      // Every slice that reads can be loaded: the load options name the
+      // one a row other than the preferred one reads.
+      if (Row.Loadable && Chosen == Index)
+        Row.PreferredSlice = true;
       Rows.push_back(std::move(Row));
       ++Index;
     }

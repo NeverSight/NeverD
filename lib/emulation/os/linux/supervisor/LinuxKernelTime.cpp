@@ -258,6 +258,11 @@ uint64_t KernelTime::minimumSleepTicks(uint32_t Msecs, uint64_t WordMax) const {
                 : uint64_t(Msecs != 0);
 }
 
+llvm::Expected<uint64_t> KernelTime::sleepMilliseconds(uint64_t Ticks,
+                                                       uint64_t WordMax) const {
+  return convert("jiffies_to_msecs", Ticks, TickHz, WordMax);
+}
+
 llvm::Error KernelServices::timeCall(ExecutionBackend &CPU,
                                      const IntegerABI &ABI,
                                      llvm::StringRef Name,

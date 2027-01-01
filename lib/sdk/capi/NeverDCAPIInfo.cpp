@@ -266,7 +266,8 @@ extern "C" void nd_cli_stream_function_list_json(neverd_session_t Sess,
       // string name and signed size, without crossing the ABI for each field.
       Row["name"] = jsonSafeText(F.Name.c_str());
       Row["addr"] = vaHex(F.Entry);
-      Row["size"] = static_cast<int64_t>(static_cast<int>(F.Size));
+      Row["size"] = static_cast<int64_t>(
+          static_cast<int>(S->listedFunctionDisplaySize(F.Entry)));
       JSON.value(std::move(Row));
     }
   }
@@ -286,7 +287,8 @@ extern "C" void nd_cli_visit_function_list_text(neverd_session_t Sess,
     const auto Identity = S->functionIdentity(F.Entry);
     const auto Display = Identity.getString("display_name");
     const std::string Name = Display ? Display->str() : F.Name;
-    Row(Context, F.Entry, static_cast<int>(F.Size), Name.c_str());
+    Row(Context, F.Entry,
+        static_cast<int>(S->listedFunctionDisplaySize(F.Entry)), Name.c_str());
   }
 }
 

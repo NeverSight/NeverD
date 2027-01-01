@@ -33,6 +33,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 6\nint-to-double 2, 2\nconst/4 4, 2\nint-to-double 4, 4\nadd-double v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x4020000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "add-double/2addr": {
@@ -65,6 +85,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 6\nint-to-double v0, v0\nconst/4 2, 2\nint-to-double 2, 2\nadd-double/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x4020000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -99,6 +139,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 6\nint-to-float v1, v1\nconst/4 v2, 2\nint-to-float v2, v2\nadd-float v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x41000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "add-float/2addr": {
@@ -131,6 +191,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 6\nint-to-float v0, v0\nconst/4 v1, 2\nint-to-float v1, v1\nadd-float/2addr v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0x41000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -377,6 +457,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 2\nconst-wide/16 4, 3\nadd-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "add-long/2addr": {
@@ -409,6 +509,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 2\nconst-wide/16 2, 3\nadd-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -443,6 +563,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 2\nnew-array v1, v0, [I\nconst/4 v2, 0\nconst/4 v3, 7\naput v3, v1, v2\naget v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aget-boolean": {
@@ -475,6 +615,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [Z\nconst/4 v3, 0\nconst/4 v4, 1\naput-boolean v4, v6, v3\naget-boolean v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -509,6 +669,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [B\nconst/4 v3, 0\nconst/16 v4, 200\naput-byte v4, v6, v3\naget-byte v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0xffffffc8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aget-char": {
@@ -541,6 +721,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [C\nconst/4 v3, 0\nconst/4 v4, -1\naput-char v4, v6, v3\naget-char v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0xffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -575,6 +775,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v8, v2, [[I\nconst/4 v3, 0\nconst/4 v2, 3\nnew-array v6, v2, [I\naput-object v6, v8, v3\naget-object v0, v8, v3\narray-length v0, v0",
+          "report": ["v0"],
+          "after": [["v0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aget-short": {
@@ -608,6 +828,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [S\nconst/4 v3, 0\nconst v4, 40000\naput-short v4, v6, v3\naget-short v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0xffff9c40"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aget-wide": {
@@ -640,6 +880,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [J\nconst/4 v3, 0\nconst-wide v4, 0x100000000\naput-wide v4, v6, v3\naget-wide v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0x100000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -886,6 +1146,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 7\nconst-wide/16 4, 3\nand-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "and-long/2addr": {
@@ -918,6 +1198,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 7\nconst-wide/16 2, 3\nand-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -952,6 +1252,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 2\nnew-array v1, v0, [I\nconst/4 v2, 0\nconst/4 v3, 7\naput v3, v1, v2\naget v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aput-boolean": {
@@ -984,6 +1304,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [Z\nconst/4 v3, 0\nconst/4 v4, 1\naput-boolean v4, v6, v3\naget-boolean v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1018,6 +1358,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [B\nconst/4 v3, 0\nconst/16 v4, 200\naput-byte v4, v6, v3\naget-byte v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0xffffffc8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aput-char": {
@@ -1050,6 +1410,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [C\nconst/4 v3, 0\nconst/4 v4, -1\naput-char v4, v6, v3\naget-char v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0xffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1084,6 +1464,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v8, v2, [[I\nconst/4 v3, 0\nconst/4 v2, 3\nnew-array v6, v2, [I\naput-object v6, v8, v3\naget-object v0, v8, v3\narray-length v0, v0",
+          "report": ["v0"],
+          "after": [["v0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aput-short": {
@@ -1116,6 +1516,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [S\nconst/4 v3, 0\nconst v4, 40000\naput-short v4, v6, v3\naget-short v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0xffff9c40"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1150,6 +1570,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 2\nnew-array v6, v2, [J\nconst/4 v3, 0\nconst-wide v4, 0x100000000\naput-wide v4, v6, v3\naget-wide v0, v6, v3",
+          "report": ["v0"],
+          "after": [["v0", "0x100000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "array-length": {
@@ -1182,6 +1622,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 2\nnew-array v1, v0, [I\narray-length v2, v1",
+          "report": ["v2"],
+          "after": [["v2", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1249,6 +1709,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 2\nconst-wide/16 4, 7\ncmp-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "cmpg-double": {
@@ -1281,6 +1761,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 6\nint-to-double 2, 2\nconst/4 4, 2\nint-to-double 4, 4\ncmpg-double v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1315,6 +1815,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 6\nint-to-float v1, v1\nconst/4 v2, 2\nint-to-float v2, v2\ncmpg-float v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "cmpl-double": {
@@ -1348,6 +1868,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 6\nint-to-double 2, 2\nconst/4 4, 2\nint-to-double 4, 4\ncmpl-double v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "cmpl-float": {
@@ -1380,6 +1920,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 6\nint-to-float v1, v1\nconst/4 v2, 2\nint-to-float v2, v2\ncmpl-float v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1632,6 +2192,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide v0, 7",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "const-wide/16": {
@@ -1664,6 +2244,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 7",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1698,6 +2298,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/32 v0, 7",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "const-wide/high16": {
@@ -1730,6 +2350,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/high16 v0, 1",
+          "report": ["v0"],
+          "after": [["v0", "0x1000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1870,6 +2510,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/high16 v0, 0x3f80",
+          "report": ["v0"],
+          "after": [["v0", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "div-double": {
@@ -1902,6 +2562,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 6\nint-to-double 2, 2\nconst/4 4, 2\nint-to-double 4, 4\ndiv-double v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x4008000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1936,6 +2616,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 6\nint-to-double v0, v0\nconst/4 2, 2\nint-to-double 2, 2\ndiv-double/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x4008000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "div-float": {
@@ -1969,6 +2669,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 6\nint-to-float v1, v1\nconst/4 v2, 2\nint-to-float v2, v2\ndiv-float v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x40400000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "div-float/2addr": {
@@ -2001,6 +2721,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 6\nint-to-float v0, v0\nconst/4 v1, 2\nint-to-float v1, v1\ndiv-float/2addr v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0x40400000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2247,6 +2987,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 8\nconst-wide/16 4, 2\ndiv-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "div-long/2addr": {
@@ -2279,6 +3039,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 8\nconst-wide/16 2, 2\ndiv-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2313,6 +3093,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 6\nint-to-double v2, v2\ndouble-to-float v0, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x40c00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "double-to-int": {
@@ -2346,6 +3146,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 7\nint-to-double v1, v1\ndouble-to-int v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "double-to-long": {
@@ -2378,6 +3198,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 7\nint-to-double 2, 2\ndouble-to-long v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2511,6 +3351,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 6\nint-to-float v2, v2\nfloat-to-double v0, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x4018000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "float-to-int": {
@@ -2543,6 +3403,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 7\nint-to-float v1, v1\nfloat-to-int v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2577,6 +3457,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 7\nint-to-float 2, 2\nfloat-to-long v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "goto": {
@@ -2609,6 +3509,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 1\ngoto done\nconst/4 v0, 2\ndone:\nconst/4 v1, 3",
+          "report": ["v0", "v1"],
+          "after": [["v0", "0x1"], ["v1", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2643,6 +3563,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 1\ngoto/16 done\nconst/4 v0, 2\ndone:\nconst/4 v1, 3",
+          "report": ["v0", "v1"],
+          "after": [["v0", "0x1"], ["v1", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "goto/32": {
@@ -2675,6 +3615,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 1\ngoto/32 done\nconst/4 v0, 2\ndone:\nconst/4 v1, 3",
+          "report": ["v0", "v1"],
+          "after": [["v0", "0x1"], ["v1", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2709,6 +3669,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 3\nconst/4 v1, 3\nif-eq v0, v1, taken\nconst/4 v2, 2\ntaken:\nconst/4 v2, 5",
+          "report": ["v2"],
+          "after": [["v2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if-eqz": {
@@ -2741,6 +3721,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 0\nif-eqz v0, taken\nconst/4 v1, 2\ntaken:\nconst/4 v1, 5",
+          "report": ["v1"],
+          "after": [["v1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2775,6 +3775,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 4\nconst/4 v1, 3\nif-ge v0, v1, taken\nconst/4 v2, 2\ntaken:\nconst/4 v2, 5",
+          "report": ["v2"],
+          "after": [["v2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if-gez": {
@@ -2807,6 +3827,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 0\nif-gez v0, taken\nconst/4 v1, 2\ntaken:\nconst/4 v1, 5",
+          "report": ["v1"],
+          "after": [["v1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2841,6 +3881,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 4\nconst/4 v1, 3\nif-gt v0, v1, taken\nconst/4 v2, 2\ntaken:\nconst/4 v2, 5",
+          "report": ["v2"],
+          "after": [["v2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if-gtz": {
@@ -2873,6 +3933,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 1\nif-gtz v0, taken\nconst/4 v1, 2\ntaken:\nconst/4 v1, 5",
+          "report": ["v1"],
+          "after": [["v1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2907,6 +3987,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 3\nconst/4 v1, 3\nif-le v0, v1, taken\nconst/4 v2, 2\ntaken:\nconst/4 v2, 5",
+          "report": ["v2"],
+          "after": [["v2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if-lez": {
@@ -2939,6 +4039,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 0\nif-lez v0, taken\nconst/4 v1, 2\ntaken:\nconst/4 v1, 5",
+          "report": ["v1"],
+          "after": [["v1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2973,6 +4093,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 3\nconst/4 v1, 4\nif-lt v0, v1, taken\nconst/4 v2, 2\ntaken:\nconst/4 v2, 5",
+          "report": ["v2"],
+          "after": [["v2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if-ltz": {
@@ -3005,6 +4145,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, -1\nif-ltz v0, taken\nconst/4 v1, 2\ntaken:\nconst/4 v1, 5",
+          "report": ["v1"],
+          "after": [["v1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3039,6 +4199,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 3\nconst/4 v1, 4\nif-ne v0, v1, taken\nconst/4 v2, 2\ntaken:\nconst/4 v2, 5",
+          "report": ["v2"],
+          "after": [["v2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if-nez": {
@@ -3071,6 +4251,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 1\nif-nez v0, taken\nconst/4 v1, 2\ntaken:\nconst/4 v1, 5",
+          "report": ["v1"],
+          "after": [["v1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3369,6 +4569,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/16 v1, 0x1ff\nint-to-byte v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "int-to-char": {
@@ -3401,6 +4621,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, -1\nint-to-char v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0xffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3435,6 +4675,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 6\nint-to-double v0, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x4018000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "int-to-float": {
@@ -3467,6 +4727,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 6\nint-to-float v0, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x40c00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3501,6 +4781,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 7\nint-to-long v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "int-to-short": {
@@ -3533,6 +4833,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const v1, 0x1ffff\nint-to-short v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4260,6 +5580,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v2, 6\nlong-to-double v0, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x4018000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "long-to-float": {
@@ -4293,6 +5633,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v2, 6\nlong-to-float v0, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x40c00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "long-to-int": {
@@ -4325,6 +5685,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v1, 7\nlong-to-int v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4511,6 +5891,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 3\nnew-array v6, v2, [I\nmove-object v0, v6\narray-length v0, v0",
+          "report": ["v0"],
+          "after": [["v0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "move-object/16": {
@@ -4544,6 +5944,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 3\nnew-array v6, v2, [I\nmove-object/16 v0, v6\narray-length v0, v0",
+          "report": ["v0"],
+          "after": [["v0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "move-object/from16": {
@@ -4576,6 +5996,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 3\nnew-array v6, v2, [I\nmove-object/from16 v0, v6\narray-length v0, v0",
+          "report": ["v0"],
+          "after": [["v0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4709,6 +6149,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 9\nmove-wide v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "move-wide/16": {
@@ -4742,6 +6202,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 9\nmove-wide/16 v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "move-wide/from16": {
@@ -4774,6 +6254,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 9\nmove-wide/from16 v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4914,6 +6414,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 6\nint-to-double 2, 2\nconst/4 4, 2\nint-to-double 4, 4\nmul-double v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x4028000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "mul-double/2addr": {
@@ -4946,6 +6466,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 6\nint-to-double v0, v0\nconst/4 2, 2\nint-to-double 2, 2\nmul-double/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x4028000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4980,6 +6520,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 6\nint-to-float v1, v1\nconst/4 v2, 2\nint-to-float v2, v2\nmul-float v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x41400000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "mul-float/2addr": {
@@ -5012,6 +6572,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 6\nint-to-float v0, v0\nconst/4 v1, 2\nint-to-float v1, v1\nmul-float/2addr v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0x41400000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5258,6 +6838,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 3\nconst-wide/16 4, 4\nmul-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0xc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "mul-long/2addr": {
@@ -5290,6 +6890,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 3\nconst-wide/16 2, 4\nmul-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0xc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5324,6 +6944,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 6\nint-to-double v2, v2\nneg-double v0, v2",
+          "report": ["v0"],
+          "after": [["v0", "0xc018000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "neg-float": {
@@ -5356,6 +6996,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 6\nint-to-float v2, v2\nneg-float v0, v2",
+          "report": ["v0"],
+          "after": [["v0", "0xc0c00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5443,6 +7103,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 5\nneg-long v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0xfffffffffffffffb"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "new-array": {
@@ -5475,6 +7155,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v2, 3\nnew-array v6, v2, [I\narray-length v0, v6",
+          "report": ["v0"],
+          "after": [["v0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5647,6 +7347,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 0\nnot-long v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0xffffffffffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5893,6 +7613,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 4\nconst-wide/16 4, 1\nor-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "or-long/2addr": {
@@ -5925,6 +7665,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 4\nconst-wide/16 2, 1\nor-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5959,6 +7719,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 1\npacked-switch v0, 0, case0, case1\nconst/4 v1, 9\ngoto done\ncase0:\nconst/4 v1, 0\ngoto done\ncase1:\nconst/4 v1, 7\ndone:\nnop",
+          "report": ["v1"],
+          "after": [["v1", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "rem-double": {
@@ -5991,6 +7771,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 7\nint-to-double 2, 2\nconst/4 4, 2\nint-to-double 4, 4\nrem-double v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6025,6 +7825,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 7\nint-to-double v0, v0\nconst/4 2, 2\nint-to-double 2, 2\nrem-double/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "rem-float": {
@@ -6058,6 +7878,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 7\nint-to-float v1, v1\nconst/4 v2, 2\nint-to-float v2, v2\nrem-float v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "rem-float/2addr": {
@@ -6090,6 +7930,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 7\nint-to-float v0, v0\nconst/4 v1, 2\nint-to-float v1, v1\nrem-float/2addr v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6336,6 +8196,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 9\nconst-wide/16 4, 4\nrem-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "rem-long/2addr": {
@@ -6369,6 +8249,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 9\nconst-wide/16 2, 4\nrem-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "return": {
@@ -6401,6 +8301,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 5\nreturn v0\nconst/4 v0, 1",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6468,6 +8388,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 5\nreturn-void\nconst/4 v0, 1",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "return-wide": {
@@ -6500,6 +8440,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 5\nreturn-wide v0\nconst-wide/16 v0, 1",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7030,6 +8990,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 1\nconst-wide/16 4, 3\nshl-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "shl-long/2addr": {
@@ -7062,6 +9042,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 1\nconst-wide/16 2, 3\nshl-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7255,6 +9255,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 16\nconst-wide/16 4, 2\nshr-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "shr-long/2addr": {
@@ -7288,6 +9308,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 16\nconst-wide/16 2, 2\nshr-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "sparse-switch": {
@@ -7320,6 +9360,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 2\nsparse-switch v0, 2, hit\nconst/4 v1, 9\ngoto done\nhit:\nconst/4 v1, 7\ndone:\nnop",
+          "report": ["v1"],
+          "after": [["v1", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7585,6 +9645,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 2, 6\nint-to-double 2, 2\nconst/4 4, 2\nint-to-double 4, 4\nsub-double v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x4010000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "sub-double/2addr": {
@@ -7617,6 +9697,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 6\nint-to-double v0, v0\nconst/4 2, 2\nint-to-double 2, 2\nsub-double/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x4010000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7651,6 +9751,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v1, 6\nint-to-float v1, v1\nconst/4 v2, 2\nint-to-float v2, v2\nsub-float v0, v1, v2",
+          "report": ["v0"],
+          "after": [["v0", "0x40800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "sub-float/2addr": {
@@ -7683,6 +9803,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const/4 v0, 6\nint-to-float v0, v0\nconst/4 v1, 2\nint-to-float v1, v1\nsub-float/2addr v0, v1",
+          "report": ["v0"],
+          "after": [["v0", "0x40800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7823,6 +9963,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 7\nconst-wide/16 4, 2\nsub-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "sub-long/2addr": {
@@ -7855,6 +10015,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 7\nconst-wide/16 2, 2\nsub-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -8081,6 +10261,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 16\nconst-wide/16 4, 2\nushr-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ushr-long/2addr": {
@@ -8113,6 +10313,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 16\nconst-wide/16 2, 2\nushr-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -8359,6 +10579,26 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 2, 5\nconst-wide/16 4, 3\nxor-long v0, 2, 4",
+          "report": ["v0"],
+          "after": [["v0", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "xor-long/2addr": {
@@ -8391,6 +10631,26 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-wide/16 v0, 5\nconst-wide/16 2, 3\nxor-long/2addr v0, 2",
+          "report": ["v0"],
+          "after": [["v0", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     }

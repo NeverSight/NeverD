@@ -14,6 +14,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -886,6 +887,7 @@ struct InstructionFacts {
     Conditional = 1u << 3,
     // `blx #imm`: the target runs in the other instruction set.
     SwitchesMode = 1u << 4,
+    // Stops discovery on the executing path, including a BIOS reset.
     Trap = 1u << 5,
     // A supervisor call may clobber registers. Linux svc #0 may exit.
     SupervisorCall = 1u << 6,
@@ -916,6 +918,8 @@ struct InstructionFacts {
   /// `add rN, pc` adds the PC to.
   uint8_t LoadedRegister = kNoRegister;
   uint8_t AddedRegister = kNoRegister;
+  /// An unshifted MOV copies this register to LoadedRegister.
+  uint8_t CopiedRegister = kNoRegister;
   uint8_t CalledRegister = kNoRegister;
   uint8_t ExchangeRegister = kNoRegister;
 
@@ -2236,6 +2240,13 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
         Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
         Insn->detail->arm.operands[0].imm == 0)))
     F.Flags |= InstructionFacts::SupervisorCall;
+  if (Img.ARMGameBoyAdvance && Insn->id == ARM_INS_SVC &&
+      Insn->detail->arm.op_count == 1 &&
+      Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
+      gba::resetService(gba::serviceNumber(Insn->detail->arm.operands[0].imm,
+                                           Mode == InstructionMode::Thumb)) !=
+          Intrinsic::None)
+    F.Flags |= InstructionFacts::Trap;
   uint16_t Read[64], Written[64];
   uint8_t ReadCount = 0, WriteCount = 0;
   if (cs_regs_access(Handle, Insn, Read, &ReadCount, Written, &WriteCount) ==
@@ -2285,6 +2296,21 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       F.LoadedWord = Insn->id == ARM_INS_ADD ? PC + Offset : PC - Offset;
       F.LoadedRegister = gprIndex(Arm.operands[0].reg);
       F.Flags |= InstructionFacts::TakesAddress;
+    }
+  }
+  if (Img.ARMGameBoyAdvance && Mode == InstructionMode::ARM &&
+      Insn->id == ARM_INS_MOV && !F.has(InstructionFacts::UnknownWrites)) {
+    const auto &Arm = Insn->detail->arm;
+    if (Arm.cc == ARMCC_AL && Arm.op_count == 2 &&
+        Arm.operands[0].type == ARM_OP_REG &&
+        Arm.operands[1].type == ARM_OP_REG &&
+        Arm.operands[1].shift.type == ARM_SFT_INVALID &&
+        Arm.operands[0].reg >= ARM_REG_R0 &&
+        Arm.operands[0].reg <= ARM_REG_R12 &&
+        Arm.operands[1].reg >= ARM_REG_R0 &&
+        Arm.operands[1].reg <= ARM_REG_R12) {
+      F.LoadedRegister = gprIndex(Arm.operands[0].reg);
+      F.CopiedRegister = gprIndex(Arm.operands[1].reg);
     }
   }
   if (const auto Added = pcAddedRegister(*Insn)) {
@@ -2675,7 +2701,13 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
           LiteralTransferCandidates.emplace(Address, InstructionMode::ARM);
         }
       }
+      const bool CopiesAddress = F.CopiedRegister != kNoRegister &&
+                                 (KnownAddresses & (1u << F.CopiedRegister));
       KnownAddresses &= ~F.Written;
+      if (CopiesAddress) {
+        KnownAddresses |= uint16_t(1u << F.LoadedRegister);
+        Addresses[F.LoadedRegister] = Addresses[F.CopiedRegister];
+      }
       if (F.has(InstructionFacts::AddsPC) && F.AddedRegister != kNoRegister &&
           (KnownWords & (1u << F.AddedRegister))) {
         const va_t PC =
@@ -2720,7 +2752,13 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
            F.has(InstructionFacts::UnknownWrites | InstructionFacts::Trap |
                  InstructionFacts::SupervisorCall))) {
         KnownWords = 0;
-        KnownAddresses = 0;
+        // A direct conditional branch leaves registers intact on its
+        // fallthrough. Keep the possible BX destination for mode discovery.
+        // The CFG still has to prove the same pointer on every incoming path.
+        if (!(Img.ARMGameBoyAdvance && Mode == InstructionMode::ARM && IsJump &&
+              !IsCall && Conditional && F.Target != InvalidVA &&
+              !F.has(InstructionFacts::UnknownWrites)))
+          KnownAddresses = 0;
       }
       if (IsCall || IsJump)
         IndexedCallback = InvalidVA;

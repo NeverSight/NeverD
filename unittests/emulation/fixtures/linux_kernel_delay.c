@@ -62,3 +62,64 @@ unsigned long long guest_wait_ticks(Word loops) {
 }
 
 Word guest_interruptible(void) { return msleep_interruptible(10); }
+
+Word guest_interruptible_ms(unsigned msecs) {
+  return msleep_interruptible(msecs);
+}
+
+Word guest_interruptible_series(void) {
+  if (msleep_interruptible(7) != 8 || jiffies != 0 || ktime_get() != 4000003)
+    return 1;
+  if (msleep_interruptible(7) != 12 || jiffies != 0 || ktime_get() != 4000003)
+    return 2;
+  if (msleep_interruptible(12) || jiffies_64 != 4 || ktime_get() != 20000003)
+    return 3;
+  return 42;
+}
+
+extern long schedule_timeout(long);
+
+Word guest_schedule(volatile unsigned *state, Word width, Word value,
+                    Word timeout) {
+  if (width == 4)
+    *state = value;
+  else if (width)
+    *(volatile Word *)state = value;
+  Word result = schedule_timeout(timeout);
+  if (width && (width == 4 ? *state : *(volatile Word *)state))
+    return ~0UL;
+  return result;
+}
+
+extern long schedule_timeout_interruptible(long);
+extern long schedule_timeout_uninterruptible(long);
+extern long schedule_timeout_killable(long);
+extern long schedule_timeout_idle(long);
+
+Word guest_timeout(Word op, Word timeout) {
+  switch (op) {
+  case 0:
+    return schedule_timeout_interruptible(timeout);
+  case 1:
+    return schedule_timeout_uninterruptible(timeout);
+  case 2:
+    return schedule_timeout_killable(timeout);
+  default:
+    return schedule_timeout_idle(timeout);
+  }
+}
+
+Word guest_timeouts(void) {
+  const Word forever = ~0UL >> 1;
+  if (schedule_timeout_interruptible(5) != 2 || jiffies_64 != 1 ||
+      ktime_get() != 12000009)
+    return 1;
+  if (schedule_timeout_uninterruptible(2) || jiffies != 4)
+    return 2;
+  if (schedule_timeout_killable(0) || jiffies != 4)
+    return 3;
+  if (schedule_timeout_idle(forever) != forever ||
+      jiffies_64 != 0x100000006ULL || ktime_get() != 24000011)
+    return 4;
+  return 42;
+}

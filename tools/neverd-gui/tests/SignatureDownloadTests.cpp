@@ -215,8 +215,10 @@ private slots:
     QVERIFY(!bar->isVisible());
     const auto promptSize = library.size();
     QTest::mouseClick(start, Qt::LeftButton);
-    QTRY_COMPARE(hold.pending.size(), 1);
+    // The prompt also asks the releases listing for the download size.
+    QTRY_VERIFY(hold.pending.size() >= 1);
     const auto discovery = hold.pending.takeFirst();
+
     QVERIFY(discovery.socket && discovery.line.startsWith("GET /releases "));
     QCOMPARE(transfer->stage(), SignatureDownload::Stage::Discovering);
     QVERIFY(library.isVisible() && bar->isVisible() && bar->height() >= 4);
@@ -239,6 +241,11 @@ private slots:
       library.offerDownload(dest);
       QCOMPARE(library.size(), promptSize);
       QTest::mouseClick(start, Qt::LeftButton);
+      QTRY_VERIFY(!hold.pending.isEmpty());
+      // Drop the prompt's size lookup, which is also a releases request.
+      while (!hold.pending.isEmpty() &&
+             hold.pending.first().line.startsWith("GET /releases "))
+        hold.pending.removeFirst();
       QTRY_COMPARE(hold.pending.size(), 1);
       const auto checksum = hold.pending.takeFirst();
       QVERIFY(checksum.socket && checksum.line.startsWith("GET /SHA256SUMS "));

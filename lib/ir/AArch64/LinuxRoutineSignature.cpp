@@ -59,11 +59,12 @@ bool linuxKernelSignatureIsCurrent(const BinaryImage &Image, va_t Entry,
   return !Image.functionHasBytePatch(Entry);
 }
 
-// MSVC counts each else-if as a nested block. Keep the fixed kernel
-// services separate from the cases that need a forwarding decision.
-static bool setKernelServiceSignature(AArch64LinuxRoutineABI ABI,
-                                      SourceFunctionTypeHint &Hint,
-                                      const TypeRef &Word, const TypeRef &U32) {
+namespace {
+
+/// MSVC counts each else-if as another nested block. Handle the initial
+/// fixed cases before considering the forwarding rules below.
+bool setFixedRoutineHint(AArch64LinuxRoutineABI ABI, const TypeRef &Word,
+                         const TypeRef &U32, SourceFunctionTypeHint &Hint) {
   if (aarch64LinuxIRQDispatch(ABI)) {
     Hint = aarch64LinuxIRQSignature(ABI, /*Callback=*/false);
   } else if (ABI == AArch64LinuxRoutineABI::Poly1305Init ||
@@ -697,11 +698,12 @@ static bool setKernelServiceSignature(AArch64LinuxRoutineABI ABI,
   return true;
 }
 
-static bool setPlatformOrForwarderSignature(AArch64LinuxRoutineABI ABI,
-                                            bool VariadicForwarder,
-                                            SourceFunctionTypeHint &Hint,
-                                            const TypeRef &Word,
-                                            const TypeRef &U32) {
+bool setRoutineHint(AArch64LinuxRoutineABI ABI, bool VariadicForwarder,
+                    SourceFunctionTypeHint &Hint) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto U32 = NdType::makeInt(4, false);
+  if (setFixedRoutineHint(ABI, Word, U32, Hint))
+    return true;
   if (VariadicForwarder && (ABI == AArch64LinuxRoutineABI::Printk ||
                             ABI == AArch64LinuxRoutineABI::Panic)) {
     Hint.ReturnType = ABI == AArch64LinuxRoutineABI::Printk
@@ -1200,6 +1202,8 @@ static bool setPlatformOrForwarderSignature(AArch64LinuxRoutineABI ABI,
   return true;
 }
 
+} // namespace
+
 std::optional<SourceFunctionTypeHint>
 linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
                             bool VariadicForwarder) {
@@ -1211,10 +1215,7 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
     return std::nullopt;
   SourceCallTypeHint Call;
   auto &Hint = Call.Signature;
-  const auto Word = NdType::makeInt(8, false);
-  const auto U32 = NdType::makeInt(4, false);
-  if (!setKernelServiceSignature(ABI, Hint, Word, U32) &&
-      !setPlatformOrForwarderSignature(ABI, VariadicForwarder, Hint, Word, U32))
+  if (!setRoutineHint(ABI, VariadicForwarder, Hint))
     return std::nullopt;
   std::string Error;
   if (!assignAnalystCallABI(Call, Arch::AArch64, BinaryFormat::ELF, Error))

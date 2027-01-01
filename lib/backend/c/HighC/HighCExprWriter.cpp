@@ -88,6 +88,7 @@
 #include "neverd/ir/high/X86/X87GuardedValueShape.h"
 #include "neverd/ir/high/X86/X87ValueShape.h"
 #include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/M68K/Memory.h"
 #include "neverd/ir/intrinsics/M68K/TestAndSet.h"
@@ -138,6 +139,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 
 namespace neverd {
@@ -473,6 +475,17 @@ std::string uintptrOperand(const std::string &Text) {
 /// `p->next`, `(*(T *)&slot).opaque`, and not a cast of one
 /// (`(uint32_t)s.len`) or an operation on it.
 bool readsMemberLast(llvm::StringRef Text) {
+  // A record path can end in one or more constant array indices. The
+  // selected element's type is known separately by printedPointerSource.
+  while (Text.consume_back("]")) {
+    const size_t Open = Text.rfind('[');
+    if (Open == llvm::StringRef::npos)
+      return false;
+    const llvm::StringRef Index = Text.drop_front(Open + 1);
+    if (Index.empty() || !llvm::all_of(Index, llvm::isDigit))
+      return false;
+    Text = Text.take_front(Open);
+  }
   size_t End = Text.size();
   while (End && (llvm::isAlnum(Text[End - 1]) || Text[End - 1] == '_'))
     --End;
@@ -1719,7 +1732,20 @@ std::string HighCWriter::integerReadText(const HighExpr &E, unsigned Bytes,
     if (DeferredPartialWidths.count(Name))
       return unknownVarUse(E, Name, Raw, Bytes);
   }
-  return exprStr(E, ParentPrec);
+  std::string Text = exprStr(E, ParentPrec);
+  // A machine word can name a field's address in C. Select its low
+  // bytes from the address as an integer, including in an implicit
+  // conversion to a narrower result.
+  const uint16_t PointerBytes = pointerBytes(Opts.TheArch);
+  if (Bytes && Bytes < PointerBytes) {
+    std::string Storage;
+    const llvm::StringRef Plain = plainText(Text, Storage);
+    if (Plain.starts_with("&") ||
+        (readsMemberLast(Plain) && printsPointer(E, Text)))
+      return typedText(E, "(uintptr_t)" + castOperandText(std::move(Text)),
+                       PointerBytes, false);
+  }
+  return Text;
 }
 
 std::string HighCWriter::booleanText(const HighExpr &E, int ParentPrec) {
@@ -3958,6 +3984,25 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         }
       }
     }
+    if (E.IntrinsicId == Intrinsic::ArmGBAUnspecified)
+      throw std::runtime_error(gba::kUnspecifiedResult);
+    if (E.IntrinsicId == Intrinsic::ArmGBASqrt) {
+      if (Opts.TheArch != Arch::ARM || GBASqrtHelper.empty() ||
+          OpStrs.size() != 1 || OpBytes.size() != 1 ||
+          OpBytes[0] != sizeof(uint32_t) ||
+          (E.Type && E.Type->Size && E.Type->Size != sizeof(uint32_t)))
+        throw std::invalid_argument("invalid GBA BIOS square root");
+      return GBASqrtHelper + "(" + OpStrs.front() + ")";
+    }
+    if (gba::isDivision(E.IntrinsicId)) {
+      if (Opts.TheArch != Arch::ARM || GBADivisionHelper.empty() ||
+          OpStrs.size() != 2 || OpBytes.size() != 2 ||
+          OpBytes[0] != sizeof(uint32_t) || OpBytes[1] != sizeof(uint32_t) ||
+          (E.Type && E.Type->Size && E.Type->Size != sizeof(uint32_t)))
+        throw std::invalid_argument("invalid GBA BIOS division");
+      return GBADivisionHelper + "(" + OpStrs[gba::numerator(E.IntrinsicId)] +
+             ", " + OpStrs[gba::denominator(E.IntrinsicId)] + ")";
+    }
     if (Rendered.empty())
       Rendered = renderIntrinsicCall(
           E.IntrinsicId, Opts.TheArch, OpStrs, E.Type ? E.Type->Size : 0,
@@ -5510,8 +5555,22 @@ bool HighCWriter::printsPointer(const HighExpr &Value,
           Interior && Text == *Interior)
         return true;
   }
-  if (!printedPointerSource(Value))
-    return false;
+  if (!printedPointerSource(Value)) {
+    // A forwarded field keeps its declared type when the slot beneath
+    // it becomes a view of frame storage. The load alone can now see
+    // only the storage's integer member. Check the expression actually
+    // printed, since a conversion of that field has its own type.
+    if (FrameStorageSlots.empty() || FieldForward.empty() ||
+        (Value.Kind != ExprKind::Var && Value.Kind != ExprKind::Phi) ||
+        !readsMemberLast(Text))
+      return false;
+    const auto Field = FieldForward.find(copyForwardName(varName(Value.Var)));
+    if (Field == FieldForward.end() || Field->second != Text)
+      return false;
+    const auto Type = FieldForwardTypes.find(Field->first);
+    return Type != FieldForwardTypes.end() && Type->second &&
+           Type->second->Kind == NdTypeKind::Ptr;
+  }
   // The text is the pointer itself, not a conversion of it.
   return readsMemberLast(Text) ||
          (!Text.empty() &&
@@ -12464,7 +12523,13 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (isPlainInteger(To) && isPlainInteger(E.Operands[0]->Type))
       return typedText(E, integerView(*E.Operands[0], To, ParentPrec), To->Size,
                        To->IsSigned);
-    std::string Text = "(" + typeToC(To) + ")" + exprStr(*E.Operands[0], 99);
+    const HighExpr &Operand = *E.Operands[0];
+    if (isPlainInteger(To) && To->Size < pointerBytes(Opts.TheArch) &&
+        !isBooleanType(To) && Operand.Type &&
+        Operand.Type->Kind == NdTypeKind::Ptr)
+      return typedText(E, throughAddressInteger(To, exprStr(Operand, 99)),
+                       To->Size, To->IsSigned);
+    std::string Text = "(" + typeToC(To) + ")" + exprStr(Operand, 99);
     // A conversion's text has its type, whatever it converts: `(int8_t)v`
     // of a 128-bit v is a signed byte wherever it is printed in place.
     if (isPlainInteger(To))

@@ -86,6 +86,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nldc.i4.3\nadd.ovf",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "add.ovf.un": {
@@ -118,6 +138,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nldc.i4.3\nadd.ovf.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -238,6 +278,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.3\nbeq taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "beq.s": {
@@ -270,6 +330,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.3\nbeq.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -304,6 +384,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nldc.i4.3\nbge taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bge.s": {
@@ -336,6 +436,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nldc.i4.3\nbge.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -370,6 +490,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nldc.i4.3\nbge.un taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bge.un.s": {
@@ -402,6 +542,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nldc.i4.3\nbge.un.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -436,6 +596,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nldc.i4.3\nbgt taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bgt.s": {
@@ -468,6 +648,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nldc.i4.3\nbgt.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -502,6 +702,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nldc.i4.3\nbgt.un taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bgt.un.s": {
@@ -534,6 +754,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nldc.i4.3\nbgt.un.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -568,6 +808,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.3\nble taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ble.s": {
@@ -600,6 +860,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.3\nble.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -634,6 +914,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.3\nble.un taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ble.un.s": {
@@ -666,6 +966,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.3\nble.un.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -700,6 +1020,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.4\nblt taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "blt.s": {
@@ -732,6 +1072,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.4\nblt.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -766,6 +1126,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.4\nblt.un taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "blt.un.s": {
@@ -798,6 +1178,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.4\nblt.un.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -832,6 +1232,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.4\nbne.un taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bne.un.s": {
@@ -864,6 +1284,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.4\nbne.un.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -931,6 +1371,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.1\nbr done\nldc.i4.2\ndone:\nldc.i4.3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "br.s": {
@@ -963,6 +1423,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.1\nbr.s done\nldc.i4.2\ndone:\nldc.i4.3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1030,6 +1510,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.0\nbrfalse taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "brfalse.s": {
@@ -1062,6 +1562,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.0\nbrfalse.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1096,6 +1616,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.1\nbrtrue taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "brtrue.s": {
@@ -1128,6 +1668,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.1\nbrtrue.s taken\nldc.i4.2\ntaken:\nldc.i4.5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1294,6 +1854,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.3\nceq",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "cgt": {
@@ -1326,6 +1906,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nldc.i4.2\ncgt",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1360,6 +1960,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nldc.i4.2\ncgt.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ckfinite": {
@@ -1392,6 +2012,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.r8 7\nckfinite",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1426,6 +2066,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nldc.i4.7\nclt",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "clt.un": {
@@ -1458,6 +2118,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nldc.i4.7\nclt.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1526,6 +2206,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.i",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.i1": {
@@ -1558,6 +2258,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4 0xff\nconv.i1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffffffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1592,6 +2312,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4 0xffff\nconv.i2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffffffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.i4": {
@@ -1624,6 +2364,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i8 7\nconv.i4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1658,6 +2418,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.i8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.i": {
@@ -1690,6 +2470,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1724,6 +2524,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.i1": {
@@ -1756,6 +2576,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1790,6 +2630,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i1.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.i2": {
@@ -1822,6 +2682,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1856,6 +2736,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i2.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.i4": {
@@ -1888,6 +2788,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1922,6 +2842,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i4.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.i8": {
@@ -1954,6 +2894,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1988,6 +2948,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.i8.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.u": {
@@ -2020,6 +3000,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2054,6 +3054,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.u1": {
@@ -2086,6 +3106,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2120,6 +3160,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u1.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.u2": {
@@ -2152,6 +3212,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2186,6 +3266,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u2.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.u4": {
@@ -2218,6 +3318,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2252,6 +3372,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u4.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.ovf.u8": {
@@ -2284,6 +3424,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2318,6 +3478,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.ovf.u8.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.r.un": {
@@ -2350,6 +3530,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.r.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2384,6 +3584,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.r4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40e00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.r8": {
@@ -2416,6 +3636,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.r8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2450,6 +3690,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.m1\nconv.u",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.u1": {
@@ -2482,6 +3742,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4 0x1ff\nconv.u1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2516,6 +3796,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4 0x1ffff\nconv.u2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.u4": {
@@ -2549,6 +3849,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.m1\nconv.u4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "conv.u8": {
@@ -2581,6 +3901,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.u8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2681,6 +4021,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.8\nldc.i4.2\ndiv",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "div.un": {
@@ -2713,6 +4073,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.8\nldc.i4.2\ndiv.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2998,6 +4378,27 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldarg 0",
+          "before": [["arg[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldarg.0": {
@@ -3030,6 +4431,27 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldarg.0",
+          "before": [["arg[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3064,6 +4486,27 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldarg.1",
+          "before": [["arg[1]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldarg.2": {
@@ -3096,6 +4539,27 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldarg.2",
+          "before": [["arg[2]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3130,6 +4594,27 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldarg.3",
+          "before": [["arg[3]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldarg.s": {
@@ -3162,6 +4647,27 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldarg.s 0",
+          "before": [["arg[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3196,6 +4702,27 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldarga 0\nldind.i4",
+          "before": [["arg[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldarga.s": {
@@ -3228,6 +4755,27 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldarga.s 0\nldind.i4",
+          "before": [["arg[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3898,6 +5446,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i8 7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldc.r4": {
@@ -3930,6 +5498,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.r4 7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40e00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3964,6 +5552,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.r8 7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldelem": {
@@ -3996,6 +5604,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int32\ndup\nldc.i4.0\nldc.i4.7\nstelem int32\nldc.i4.0\nldelem int32",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4030,6 +5658,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr native int\ndup\nldc.i4.0\nldc.i4.7\nconv.i\nstelem.i\nldc.i4.0\nldelem.i",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldelem.i1": {
@@ -4062,6 +5710,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int8\ndup\nldc.i4.0\nldc.i4.7\nstelem.i1\nldc.i4.0\nldelem.i1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4096,6 +5764,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int16\ndup\nldc.i4.0\nldc.i4.7\nstelem.i2\nldc.i4.0\nldelem.i2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldelem.i4": {
@@ -4128,6 +5816,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int32\ndup\nldc.i4.0\nldc.i4.7\nstelem.i4\nldc.i4.0\nldelem.i4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4162,6 +5870,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int64\ndup\nldc.i4.0\nldc.i8 7\nstelem.i8\nldc.i4.0\nldelem.i8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldelem.r4": {
@@ -4194,6 +5922,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr float32\ndup\nldc.i4.0\nldc.r4 7\nstelem.r4\nldc.i4.0\nldelem.r4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40e00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4228,6 +5976,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr float64\ndup\nldc.i4.0\nldc.r8 7\nstelem.r8\nldc.i4.0\nldelem.r8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldelem.ref": {
@@ -4260,6 +6028,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr object\ndup\nldc.i4.0\nldc.i4.3\nnewarr int32\nstelem.ref\nldc.i4.0\nldelem.ref\nldlen",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4294,6 +6082,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr uint8\ndup\nldc.i4.0\nldc.i4.7\nstelem.i1\nldc.i4.0\nldelem.u1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldelem.u2": {
@@ -4327,6 +6135,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr uint16\ndup\nldc.i4.0\nldc.i4.7\nstelem.i2\nldc.i4.0\nldelem.u2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldelem.u4": {
@@ -4359,6 +6187,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr uint32\ndup\nldc.i4.0\nldc.i4.7\nstelem.i4\nldc.i4.0\nldelem.u4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4525,6 +6373,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nconv.i\nstloc.0\nldloca.s 0\nldind.i",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldind.i1": {
@@ -4557,6 +6425,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.0\nldloca.s 0\nldind.i1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4591,6 +6479,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.0\nldloca.s 0\nldind.i2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldind.i4": {
@@ -4623,6 +6531,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.0\nldloca.s 0\nldind.i4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4657,6 +6585,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i8 7\nstloc.0\nldloca.s 0\nldind.i8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldind.r4": {
@@ -4690,6 +6638,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.r4 7\nstloc.0\nldloca.s 0\nldind.r4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40e00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldind.r8": {
@@ -4722,6 +6690,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.r8 7\nstloc.0\nldloca.s 0\nldind.r8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4789,6 +6777,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.0\nldloca.s 0\nldind.u1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldind.u2": {
@@ -4821,6 +6829,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.0\nldloca.s 0\nldind.u2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4855,6 +6883,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.0\nldloca.s 0\nldind.u4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldlen": {
@@ -4888,6 +6936,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int32\nldlen",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldloc": {
@@ -4920,6 +6988,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.0\nldloc 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5170,6 +7258,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.0\nldloc.s 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldloca": {
@@ -5202,6 +7310,27 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca 0\nldind.i4",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5236,6 +7365,27 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldind.i4",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldnull": {
@@ -5268,6 +7418,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldnull",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5500,6 +7670,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.1\nleave done\nldc.i4.2\ndone:\nldc.i4.3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "leave.s": {
@@ -5532,6 +7722,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.1\nleave.s done\nldc.i4.2\ndone:\nldc.i4.3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5685,6 +7895,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.4\nmul.ovf",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "mul.ovf.un": {
@@ -5717,6 +7947,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.3\nldc.i4.4\nmul.ovf.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5803,6 +8053,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int32\nldlen",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6182,6 +8452,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nldc.i4.3\nrem",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "rem.un": {
@@ -6215,6 +8505,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nldc.i4.3\nrem.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ret": {
@@ -6247,6 +8557,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.5\nret\nldc.i4.1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6314,6 +8644,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.1\nldc.i4.3\nshl",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "shr": {
@@ -6347,6 +8697,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.s 16\nldc.i4.2\nshr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "shr.un": {
@@ -6379,6 +8749,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.s 16\nldc.i4.2\nshr.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6446,6 +8836,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstarg 0",
+          "report": ["arg[0]"],
+          "after": [["arg[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "starg.s": {
@@ -6478,6 +8888,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstarg.s 0",
+          "report": ["arg[0]"],
+          "after": [["arg[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6512,6 +8942,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int32\ndup\nldc.i4.0\nldc.i4.7\nstelem int32\nldc.i4.0\nldelem int32",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stelem.i": {
@@ -6544,6 +8994,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr native int\ndup\nldc.i4.0\nldc.i4.7\nconv.i\nstelem.i\nldc.i4.0\nldelem.i",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6578,6 +9048,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int8\ndup\nldc.i4.0\nldc.i4.7\nstelem.i1\nldc.i4.0\nldelem.i1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stelem.i2": {
@@ -6610,6 +9100,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int16\ndup\nldc.i4.0\nldc.i4.7\nstelem.i2\nldc.i4.0\nldelem.i2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6644,6 +9154,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int32\ndup\nldc.i4.0\nldc.i4.7\nstelem.i4\nldc.i4.0\nldelem.i4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stelem.i8": {
@@ -6676,6 +9206,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr int64\ndup\nldc.i4.0\nldc.i8 7\nstelem.i8\nldc.i4.0\nldelem.i8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6710,6 +9260,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr float32\ndup\nldc.i4.0\nldc.r4 7\nstelem.r4\nldc.i4.0\nldelem.r4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40e00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stelem.r8": {
@@ -6743,6 +9313,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr float64\ndup\nldc.i4.0\nldc.r8 7\nstelem.r8\nldc.i4.0\nldelem.r8",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stelem.ref": {
@@ -6775,6 +9365,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr object\ndup\nldc.i4.0\nldc.i4.3\nnewarr int32\nstelem.ref\nldc.i4.0\nldelem.ref\nldlen",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6842,6 +9452,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.i4.7\nconv.i\nstind.i",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stind.i1": {
@@ -6874,6 +9504,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.i4.7\nstind.i1",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6908,6 +9558,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.i4.7\nstind.i2",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stind.i4": {
@@ -6940,6 +9610,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.i4.7\nstind.i4",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6974,6 +9664,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.i8 7\nstind.i8",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stind.r4": {
@@ -7007,6 +9717,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.r4 7\nstind.r4",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x40e00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stind.r8": {
@@ -7039,6 +9769,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.r8 7\nstind.r8",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7105,6 +9855,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc 0\nldloc.0",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7351,6 +10121,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nstloc.s 0\nldloc.0",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "stobj": {
@@ -7503,6 +10293,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nldc.i4.2\nsub.ovf",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "sub.ovf.un": {
@@ -7536,6 +10346,26 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.7\nldc.i4.2\nsub.ovf.un",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "switch": {
@@ -7568,6 +10398,26 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.1\nswitch case0, case1\nldc.i4.9\nbr done\ncase0:\nldc.i4.0\nbr done\ncase1:\nldc.i4.7\ndone:\nnop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7670,6 +10520,27 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nunaligned. 1\nldind.i4",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "unbox": {
@@ -7769,6 +10640,27 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nvolatile.\nldind.i4",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },

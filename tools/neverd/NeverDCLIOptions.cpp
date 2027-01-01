@@ -2915,6 +2915,13 @@ cl::opt<bool>
                       "(Application Support for signed macOS packages)"),
              cl::sub(SigsCmd));
 
+cl::opt<bool> SigFetchYes(
+    "yes",
+    cl::desc("Download the signature library without asking; without it, "
+             "--fetch shows the download size and asks on a terminal, and "
+             "refuses when standard input is not a terminal"),
+    cl::sub(SigsCmd));
+
 //===----------------------------------------------------------------------===//
 // merge-project and setup-git
 //===----------------------------------------------------------------------===//

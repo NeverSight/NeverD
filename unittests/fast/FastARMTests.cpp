@@ -438,6 +438,49 @@ TEST(FastARM, AJumpTakesTheWordsItLeavesInPlace) {
       << Out;
 }
 
+TEST(FastARM, CodeAfterACartridgeResetCallCannotSupplyAResult) {
+  for (const bool Conditional : {false, true}) {
+    SCOPED_TRACE(Conditional);
+    BinaryImage Image = armWordsImage(
+        {
+            0xe92d4010,                              // 0x401000 push {r4, lr}
+            0xeb000001,                              // bl restart
+            0xe3a0003d,                              // mov r0, #61
+            0xe8bd8010,                              // pop {r4, pc}
+            0xe3500009,                              // 0x401010 cmp r0, #9
+            Conditional ? 0x0f000000u : 0xef000000u, // swieq or swi SoftReset
+            0xe12fff1e,                              // bx lr
+        },
+        BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = true;
+    const auto Out = fasttest::decompile(
+        Image, {{0x401000, "entry"}, {0x401010, "restart"}});
+    const auto Text = functionText(Out, "entry");
+    EXPECT_NE(Text.find("restart("), std::string::npos) << Out;
+    EXPECT_EQ(Text.find("return 0x3d;") != std::string::npos, Conditional)
+        << Out;
+  }
+}
+
+TEST(FastARM, AJumpToANonReturningTargetHasNoResult) {
+  BinaryImage Image = armWordsImage(
+      {
+          0xea000000, // 0x401000 enter: b restart
+          0xeaffffff, // 0x401004 relay: b restart
+          0xef000000, // 0x401008 restart: swi SoftReset
+      },
+      BinaryFormat::Raw);
+  Image.ARMGameBoyAdvance = true;
+  const auto Out = fasttest::decompile(
+      Image, {{0x401000, "enter"}, {0x401004, "relay"}, {0x401008, "restart"}});
+  EXPECT_NE(Out.find("__gba_swi_soft_reset();"), std::string::npos) << Out;
+  for (auto Name : {"enter", "relay"}) {
+    const auto Text = functionText(Out, Name);
+    EXPECT_NE(Text.find("restart();"), std::string::npos) << Out;
+    EXPECT_EQ(Text.find("return"), std::string::npos) << Out;
+  }
+}
+
 TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
   BinaryImage Image;
   Image.Arch = Arch::ARM;

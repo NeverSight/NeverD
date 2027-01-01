@@ -16,6 +16,8 @@
 
 #include "neverd/Common.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <optional>
 
 namespace neverd {
@@ -27,6 +29,13 @@ struct BinaryImage;
 /// coordinate, never permission to emit a pointer literal or freeze a load.
 std::optional<va_t> normalizedRelocatedCodeTarget(const BinaryImage &Image,
                                                   va_t Slot);
+
+/// Visit each readable marked slot and its normalized target in slot order.
+/// Equal targets in different slots remain separate. As with a single lookup,
+/// neither the slot nor the coordinate proves the target is a function.
+void visitRelocatedCodeTargets(
+    const BinaryImage &Image,
+    llvm::function_ref<void(va_t Slot, va_t Target)> Visit);
 
 /// Whether \p Image is one its loader may move, so that every address of its
 /// own it holds as a number has a relocation: a number without one is none.

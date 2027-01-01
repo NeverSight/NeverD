@@ -86,6 +86,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 2\naddi r0, r1, 3",
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "addk": {
@@ -118,6 +138,27 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 2\naddk r0, r1, k0",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -152,6 +193,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nloadi r2, 3\nband r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bandk": {
@@ -184,6 +245,27 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nbandk r0, r1, k0",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -218,6 +300,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 0\nbnot r0, r1",
+          "report": ["r0"],
+          "after": [["r0", "0xffffffffffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bor": {
@@ -250,6 +352,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 4\nloadi r2, 1\nbor r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -284,6 +406,27 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 4\nbork r0, r1, k0",
+          "before": [["k0", "1"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bxor": {
@@ -317,6 +460,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 5\nloadi r2, 3\nbxor r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bxork": {
@@ -349,6 +512,27 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 5\nbxork r0, r1, k0",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -515,6 +699,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 8\nloadi r2, 2\ndiv r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "divk": {
@@ -547,6 +751,27 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 8\ndivk r0, r1, k0",
+          "before": [["k0", "2"]],
+          "report": ["r0"],
+          "after": [["r0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -581,6 +806,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 3\nloadi r1, 3\neq r0, r1, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "eqi": {
@@ -614,6 +859,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 3\neqi r0, 3, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "eqk": {
@@ -646,6 +911,27 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 3\neqk r0, k0, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "before": [["k0", "3"]],
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -812,6 +1098,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 7\ngei r0, 2, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getfield": {
@@ -844,6 +1150,27 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadi r2, 7\nsetfield r1, k0, r2\ngetfield r0, r1, k0",
+          "before": [["k0", "1"]],
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -878,6 +1205,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nsetglobal r1, 0\ngetglobal r0, 0",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "geti": {
@@ -911,6 +1258,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r0, 0, 0\nloadi r1, 7\nseti r0, 1, r1\ngeti r2, r0, 1",
+          "report": ["r2"],
+          "after": [["r2", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "gettable": {
@@ -943,6 +1310,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r0, 0, 0\nloadi r1, 1\nloadi r2, 7\nsettable r0, r1, r2\ngettable r3, r0, r1",
+          "report": ["r3"],
+          "after": [["r3", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1010,6 +1397,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nsetupval r1, 0\ngetupval r0, 0",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getvarg": {
@@ -1076,6 +1483,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 7\ngti r0, 2, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "idiv": {
@@ -1108,6 +1535,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nloadi r2, 2\nidiv r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1142,6 +1589,27 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nidivk r0, r1, k0",
+          "before": [["k0", "2"]],
+          "report": ["r0"],
+          "after": [["r0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jmp": {
@@ -1174,6 +1642,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 1\njmp done\nloadi r0, 2\ndone:\nloadi r1, 3",
+          "report": ["r0", "r1"],
+          "after": [["r0", "0x1"], ["r1", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1208,6 +1696,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 2\nloadi r1, 2\nle r0, r1, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lei": {
@@ -1240,6 +1748,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 2\nlei r0, 2, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1274,6 +1802,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r0, 0, 0\nloadi r1, 7\nseti r0, 1, r1\nlen r2, r0",
+          "report": ["r2"],
+          "after": [["r2", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lfalseskip": {
@@ -1306,6 +1854,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 7\nlfalseskip r0\nloadtrue r0\nloadi r1, 5",
+          "report": ["r0", "r1"],
+          "after": [["r0", "0x0"], ["r1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1340,6 +1908,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadbool r0, 1",
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "loadf": {
@@ -1373,6 +1961,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadf r0, 7",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "loadfalse": {
@@ -1405,6 +2013,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 7\nloadfalse r0",
+          "report": ["r0"],
+          "after": [["r0", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1546,6 +2174,27 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadkx r0, k0",
+          "before": [["k0", "7"]],
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "loadnil": {
@@ -1578,6 +2227,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 7\nloadnil r0",
+          "report": ["r0"],
+          "after": [["r0", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1612,6 +2281,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadtrue r0",
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lt": {
@@ -1645,6 +2334,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 2\nloadi r1, 7\nlt r0, r1, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lti": {
@@ -1677,6 +2386,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 2\nlti r0, 7, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1810,6 +2539,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nloadi r2, 3\nmod r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "modk": {
@@ -1842,6 +2591,27 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nmodk r0, r1, k0",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1982,6 +2752,27 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 3\nmulk r0, r1, k0",
+          "before": [["k0", "4"]],
+          "report": ["r0"],
+          "after": [["r0", "0xc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "newtable": {
@@ -2014,6 +2805,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r0, 0, 0\nloadi r1, 7\nseti r0, 1, r1\ngeti r2, r0, 1",
+          "report": ["r2"],
+          "after": [["r2", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2048,6 +2859,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadfalse r1\nnot r0, r1",
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pow": {
@@ -2080,6 +2911,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 2\nloadi r2, 3\npow r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2114,6 +2965,27 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 2\npowk r0, r1, k0",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "return": {
@@ -2146,6 +3018,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 5\nreturn r0, 2, 0\nloadi r0, 1",
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2180,6 +3072,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 5\nreturn0\nloadi r0, 1",
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "return1": {
@@ -2212,6 +3124,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 5\nreturn1 r0\nloadi r0, 1",
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2279,6 +3211,27 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadi r2, 7\nsetfield r1, k0, r2\ngetfield r0, r1, k0",
+          "before": [["k0", "1"]],
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setglobal": {
@@ -2311,6 +3264,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nsetglobal r1, 0\ngetglobal r0, 0",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2345,6 +3318,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r0, 0, 0\nloadi r1, 7\nseti r0, 1, r1\ngeti r2, r0, 1",
+          "report": ["r2"],
+          "after": [["r2", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setlist": {
@@ -2377,6 +3370,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadi r2, 5\nloadi r3, 7\nsetlist r1, 2, 0\ngeti r0, r1, 2",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2444,6 +3457,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r0, 0, 0\nloadi r1, 1\nloadi r2, 7\nsettable r0, r1, r2\ngettable r3, r0, r1",
+          "report": ["r3"],
+          "after": [["r3", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "settabup": {
@@ -2510,6 +3543,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nsetupval r1, 0\ngetupval r0, 0",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "shl": {
@@ -2542,6 +3595,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 1\nloadi r2, 3\nshl r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2576,6 +3649,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 3\nshli r0, r1, 5",
+          "report": ["r0"],
+          "after": [["r0", "0x28"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "shr": {
@@ -2609,6 +3702,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 16\nloadi r2, 2\nshr r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "shri": {
@@ -2641,6 +3754,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 16\nshri r0, r1, 2",
+          "report": ["r0"],
+          "after": [["r0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2727,6 +3860,27 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\nsubk r0, r1, k0",
+          "before": [["k0", "2"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2827,6 +3981,26 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r0, 1\ntest r0, 1\njmp taken\nloadi r2, 2\ntaken:\nloadi r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "testset": {
@@ -2859,6 +4033,26 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadi r1, 7\ntestset r0, r1, 1\njmp done\nloadi r0, 2\ndone:\nloadi r2, 5",
+          "report": ["r0", "r2"],
+          "after": [["r0", "0x7"], ["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },

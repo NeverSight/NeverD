@@ -17721,7 +17721,10 @@ proof can drop a temporary holding the unread old value of a fetch-add.
 Its address and addend remain live and the update still runs exactly once.
 Adjacent byte slices of the same local are simplified in HighIR before this
 analysis, preserving their result type. This identity does not merge
-independent loads or calls.
+independent loads or calls. When a slice is ANDed, ORed or XORed with a
+constant, place its mask at the slice's position, leaving neighbouring
+bits unchanged. Use ones for the untouched bits of AND and zeros for OR
+and XOR. Do not combine updates from different operations.
 Repeated single-bit tests also share a fact: `x & 2` and `(x >> 1) & 1`
 observe the same original bit when their integer widths agree. Narrowing,
 promoted byte operands and sign-extension bits do not establish this identity.
@@ -17778,6 +17781,11 @@ Complete COPY/PHI forwarding preserves those roles; narrowed views, scalar uses,
 unknown calls and mismatched argument lists prevent refinement. A call-clobbered
 SSA version zero is not an incoming register, and a separately defined narrow
 register view does not redefine the full-width entry value.
+A direct no-return call with only a target operand can leave this proof
+intact if its import has a fixed void declaration taking no parameters.
+Check the binding and conflicting declarations separately: termination
+alone says nothing about arguments. An empty signature neither infers a
+pointer nor changes machine operands or the candidate work list.
 `PipelineSourcePointerParameters` owns declaration admission and runs candidate
 use graphs on the existing weighted workers. Explicit entry declarations remain
 authoritative. The shared use graph also meets compatible declared object
@@ -27093,6 +27101,44 @@ At the end of a void function a single predicated word store can show
 both arms of a flag update. Require a single bit and its complement on
 the same integer, an ordinary store and a simple destination. Each arm
 writes once with its original width and maps to the same instruction.
+When the arms instead have separate stores and identical scalar exits,
+keep each store in its arm and map both exits to one return. An enclosing
+constant error exit can guard the update. Keep the word load after that
+guard and distinguish a test of the whole old word from a bit test.
+
+A linked ARM image may select both a descriptor and its first callback
+in one-time registration code. A pair of constant choices can join the
+unresolved path at its callback load only when the fixed, read-only
+image bytes prove each tag and its corresponding function pointer. Keep
+the fallback base for all other keys. Never load from it before selecting
+a descriptor. Publish, invoke and mark the registration ready in order;
+retain all three paths' source mappings. Leave mutable or relocated
+descriptors and differing continuations in their individual arms.
+
+A count-limited loop may finish with either its published word or a
+reload after an empty read. Join the completion paths only if the
+published value is a private zero-extended word, the unsigned bound
+proves it nonzero and the remaining actions match. Choose the word's
+address, not its value: another trip can change the backing count
+even when the call returns zero. The full path must not read storage
+again. Keep the empty-count failure path and both source mappings.
+
+When both final paths of a guarded void function can retry recursively,
+the initial guard can return early and each arm can finish independently.
+Perform the stack check once on each exit, after any recursive calls.
+A choice of an integer call result or a plain load may use a conditional
+expression. Keep the capture in the call operand and leave the fallback
+read in the other. The immediate status-test rule also accepts the low
+word of a wider call, preserving both the slice and the capture type.
+
+HighC can join a polling loop's two exits when both run the same
+cleanup and clear the same slot. Each trip samples first, reloads the
+slot address, and saves the sample before the comparison. A mismatch
+can leave only with the sentinel. The saved word must be a local that
+cannot escape; assigning that sentinel again changes nothing on this
+edge. The two setup checks still short-circuit, and each return keeps
+its stack guard. Do not unify observed stores, different calls or
+conflicting vector counts. Keep both sites in the source map.
 
 HighC can return the value on each edge of a final if/else tree when
 every leaf assigns the same full-width integer result carrier. Check the
@@ -27509,6 +27555,9 @@ HighIR can remove a repeated guard only if it tests the same bits. Testing a
 low word for zero does not establish that the full register is zero, even
 when both views name the same SSA value or field load. A widening integer
 extension preserves a zero test, but may change a signed comparison.
+A low slice of successive sign or zero extensions can test the original
+value directly only if the chain reaches the exact width of the slice.
+A wider source may be nonzero even when all the selected bytes are zero.
 
 A final conditional break in an unconditional HighIR loop can become its
 trailing test only if no `continue` bypasses the test. For a strong exchange,
@@ -33179,6 +33228,8 @@ Widening a value for the trace alone does not widen the signature.
 Fast tracks an incoming value separately from later writes to its
 register. A full word copy of a byte flag can cross a block boundary.
 Follow the copy through joins and low slices up to a fixed work limit.
+An AND with a zero-extended value clears bits above its original width
+even for a mask read from memory. A signed load offers no such guarantee.
 Track the bits that could change after truncation. A carry or borrow
 can affect every more significant bit. A shift can move a high bit
 into the low byte. Both arms of a selection must fit, and its condition
@@ -33555,6 +33606,9 @@ declaration supplies no CFI group evidence. When the header fills a missing
 declaration, Fast can use the narrow argument widths at that loop's
 verified indirect call. The same W-register copies at an unrelated
 indirect call still require all 32 bits.
+For an exported iterator, retain the versioned declaration and its
+identity. The callback can use narrow inputs only when the header
+agrees on every scalar and the loop and descriptor also match.
 
 When an Android 12 module or header supplies a missing declaration,
 a local `.cfi_jt` slot can share it without a type group. Require an

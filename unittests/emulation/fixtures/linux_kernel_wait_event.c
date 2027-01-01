@@ -90,6 +90,45 @@ Word guest_wait_event(unsigned mode) {
 }
 
 extern void schedule(void);
+extern long schedule_timeout(long);
+
+Word guest_timed_wait(unsigned mode) {
+  struct Wait w;
+  struct Queue head;
+  volatile unsigned *state = (volatile unsigned *)0x60000010;
+  __init_waitqueue_head(&head, "wait", 0);
+  init_wait_entry(&w, 0);
+  if (prepare_to_wait_event(&head, &w, 1) || *state != 1)
+    return 1;
+  if (mode == 1)
+    schedule();
+  if (mode == 2)
+    w.func = 0;
+  if (schedule_timeout(5) != 3 || *state || !detached(&w) ||
+      head.head.next != &head.head)
+    return 2;
+  if (prepare_to_wait_event(&head, &w, 1) || *state != 1)
+    return 3;
+  if (schedule_timeout(3) || *state || detached(&w) ||
+      head.head.next != &w.entry || head.head.prev != &w.entry)
+    return 4;
+  if (prepare_to_wait_event(&head, &w, 1) || *state != 1)
+    return 5;
+  finish_wait(&head, &w);
+  if (*state || !detached(&w) || head.head.next != &head.head ||
+      head.head.prev != &head.head)
+    return 6;
+  init_wait_entry(&w, 1);
+  if (prepare_to_wait_event(&head, &w, 0x102) || *state != 0x102)
+    return 7;
+  if (schedule_timeout(3) != 2 || *state || detached(&w))
+    return 8;
+  if (prepare_to_wait_event(&head, &w, 0x102) != -512 || *state ||
+      !detached(&w) || head.head.next != &head.head ||
+      head.head.prev != &head.head)
+    return 9;
+  return 42;
+}
 
 Word guest_wait_resume(unsigned mode) {
   struct Wait w;

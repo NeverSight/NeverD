@@ -1344,6 +1344,13 @@ struct Session {
   /// their existing eager analysis contract. All public function-oriented APIs
   /// consume this single session view.
   bool synchronizeFunctions();
+  /// The extent the function list shows for the listed function at
+  /// \p Entry, as the workbench shows it: a stated size stops at the next
+  /// listed function or the end of its section, and a function without a
+  /// stated size (a Mach-O nlist symbol has none, and a compact-unwind row
+  /// the linker coalesced covers several functions) runs to that bound.
+  /// Call after synchronizeFunctions().
+  uint64_t listedFunctionDisplaySize(va_t Entry);
   /// Presentation-only snapshot. Raw names remain the semantic identity;
   /// metadata queries never force native function analysis.
   llvm::json::Object functionIdentity(va_t Entry) const;

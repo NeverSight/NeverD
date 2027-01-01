@@ -83,7 +83,12 @@ bool lowFunctionNeverReturns(
           if (terminalMayResumeCaller(
                   static_cast<Intrinsic>(Op.Inputs[0].Offset)))
             return false;
-          PathEnds = true;
+          // The inverse edge of a guarded instruction skips this operation.
+          // It must still lead to a non-returning continuation.
+          if (!hasLowInstructionControlFlag(
+                  Insn.ControlFlags,
+                  LowInstructionControlFlag::InstructionGuard))
+            PathEnds = true;
         }
       }
       if (PathEnds)

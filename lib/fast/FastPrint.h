@@ -50,7 +50,8 @@ namespace fast {
 class FunctionPrinter {
 public:
   FunctionPrinter(const BinaryImage &Image, const RegisterModel &Registers,
-                  const ValueGraph &Values, const ImageNames &Names);
+                  const ValueGraph &Values, const ImageNames &Names,
+                  const llvm::DenseSet<va_t> &NeverReturns);
 
   /// Appends the text of the function to \p Out. Where the function saves
   /// a register again on a way a restore of it leads to, the liveness of
@@ -811,6 +812,7 @@ private:
   const RegisterModel &Registers;
   const ValueGraph &Values;
   const ImageNames &Names;
+  const llvm::DenseSet<va_t> &NeverReturns;
   /// The names registerName() has made, and by cell the place of its name
   /// among them, counted from one, or zero before it is asked for. A function
   /// names few of the many cells a machine has, and most of the printers a

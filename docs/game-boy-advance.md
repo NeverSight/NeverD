@@ -30,8 +30,11 @@ The image must fit the 32 MiB ROM window.
 The reset instruction is the entry point. The target need not be the first
 word after the header. Reachable instructions select ARM or Thumb state.
 A branch exchange can select a Thumb routine using a tagged literal or an
-address computed from the PC. The CFG builder also checks the producer in
-the current block before emitting a direct tail call. A word-aligned Thumb
+address computed from the PC. For a conditional ARM exchange, discovery
+also follows unshifted register copies and the fallthrough of a direct
+conditional branch. The CFG builder checks that every incoming path proves
+the same pointer, including the state bit. A conditional tail call keeps
+its original fallthrough when the condition fails. A word-aligned Thumb
 `bx pc` resumes in ARM state after the intervening halfword.
 
 In ARM state, a comparison immediately followed by `ldrls pc, [pc, Rn, lsl #2]`
@@ -87,6 +90,38 @@ registers. Its address stays dynamic. An unknown pointer or a load from
 writable RAM alone cannot identify a device. Each read is a separate statement,
 even if its result is unused. The target environment supplies the device
 behavior.
+
+## BIOS arithmetic
+
+In a cartridge or multiboot image, the service number is the top byte of
+an ARM SWI operand or the entire Thumb immediate. Div (06h) divides the
+signed value in r0 by r1. DivArm (07h) exchanges the operands. Both set r0
+to the quotient truncated toward zero, r1 to the signed remainder and r3
+to the unsigned magnitude of the quotient. The Fast listing names the
+two services separately. High C shares one signed division helper.
+
+The C outputs widen the signed division to represent the quotient of
+INT32_MIN and -1 before narrowing to the low 32 bits. Division by zero
+has no reliable returning BIOS result. The outputs trap on that path,
+even if the caller discards all results. See [GBATEK, BIOS arithmetic
+functions](https://rust-console.github.io/gbatek-gbaonly/#bios-arithmetic-functions).
+
+Sqrt (08h) returns the floor of the unsigned square root of r0. Each C
+view uses integer arithmetic with a 16-bit candidate and a 32-bit square.
+The instruction preserves r2. A read of r1 or r3 after Sqrt has no
+specified value. Fast marks such results as `__gba_swi_unspecified`.
+The C emitters diagnose a live use of either register. Merely reaching a
+return with r1 unchanged after the call does not count as a use.
+
+SoftReset (00h) and HardReset (26h) leave the current program. A
+conditional ARM reset ends only the path that executes it. Calls through
+an ARM stub to a Thumb reset can end the caller's path once the CFG proves
+the exchange target and that the target cannot return. The outputs
+use separate external functions `__gba_swi_soft_reset(void)` and
+`__gba_swi_hard_reset(void)`. Both have a void result and must never
+return. The target environment supplies the new entry point and the
+hardware effects of the reset. See [GBATEK, BIOS reset
+functions](https://rust-console.github.io/gbatek-gbaonly/#bios-reset-functions).
 
 ## Multiboot programs in work RAM
 
@@ -151,5 +186,5 @@ strings. The inspector creates no save memory from this evidence.
 This is static analysis of linear cartridges and explicitly placed
 multiboot images. Header recognition alone does not verify that a file
 boots. Code copied from ROM into RAM, hardware registers, external save
-storage and BIOS services require additional information. A flat ARM
+storage and other BIOS services require additional information. A flat ARM
 mapping outside these layouts keeps the supplied placement.
