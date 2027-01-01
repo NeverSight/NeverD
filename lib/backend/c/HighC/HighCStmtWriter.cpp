@@ -3943,6 +3943,23 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
   return true;
 }
 
+// The result of a final call is an alternative to a proved stop, not
+// a continuation of it. Keep the capture and conversion on the normal path.
+static bool endsWithAlternativeCalls(HighCWriter &W, const HighStmt &Check,
+                                     const HighStmt &Capture,
+                                     const HighStmt &Ret) {
+  return Check.Cond && Check.ElseBody.empty() && !Check.Body.empty() &&
+         !W.stmtHiddenFromC(Check.Body.back()) &&
+         isNoReturnCallStmt(Check.Body.back()) &&
+         Capture.Kind == StmtKind::Assign && Capture.Dst &&
+         Capture.Dst->Kind == ExprKind::Var && Capture.Val &&
+         Capture.Val->Kind == ExprKind::Call &&
+         !isNoreturnCallExpr(*Capture.Val) && !W.knownVoidCall(*Capture.Val) &&
+         Ret.Kind == StmtKind::Return &&
+         Ret.CxxContinuationReturnTargets.empty() && Ret.RetVal &&
+         Capture.Dst->structuralEq(*Ret.RetVal);
+}
+
 const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
                                         int Indent, size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
@@ -3954,15 +3971,13 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
                                   FunctionBody ? 0 : EmittingAddr);
   if (End > Stmts.size())
     End = Stmts.size();
-  const HighStmt *FinalJoin =
+  const bool CanCloseFunction =
       FunctionBody && !First && End == Stmts.size() && EmitFunctionWrapper &&
-              GotoTargetUses.empty() && GotoTargets.empty() &&
-              !currentVaStart() && IndirectReturnName.empty() &&
-              !FinallyReturns && !InCxxCleanupBody && !InEHClauseBody &&
-              !GoLowered && ItaniumInvokes.empty() && MsvcInvokes.empty() &&
-              SEHLandings.empty()
-          ? finalJoinControl(Stmts)
-          : nullptr;
+      GotoTargetUses.empty() && GotoTargets.empty() && !currentVaStart() &&
+      IndirectReturnName.empty() && !FinallyReturns && !InCxxCleanupBody &&
+      !InEHClauseBody && !GoLowered && ItaniumInvokes.empty() &&
+      MsvcInvokes.empty() && SEHLandings.empty();
+  const auto *FinalJoin = CanCloseFunction ? finalJoinControl(Stmts) : nullptr;
   const HighStmt *CheckedStore = nullptr;
   std::string CheckedFlag;
   va_t LastLabel = InvalidVA;
@@ -4510,6 +4525,25 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       ++I;
       AfterNoReturn = Closed = false;
       continue;
+    }
+    if (CanCloseFunction && !EmittedLabel && S.Kind == StmtKind::If &&
+        I + 3 == End && !InferredVoid &&
+        endsWithAlternativeCalls(*this, S, Stmts[I + 1], Stmts.back())) {
+      writeMappedStmt(S, [&] {
+        emitIndent(Indent);
+        OS << "if (" << condStr(*S.Cond) << ") {\n";
+        writeBracedBody(S.Body, Indent + 1);
+        emitIndent(Indent);
+        OS << "} else {\n";
+        auto Normal = [&] { writeStmts(Stmts, Indent + 1, End, I + 1); };
+        if (stmtHiddenFromC(Stmts[I + 1]))
+          writeObserved(Stmts[I + 1], Normal);
+        else
+          Normal();
+        emitIndent(Indent);
+        OS << "}\n";
+      });
+      return nullptr;
     }
     if (FinalJoin && !EmittedLabel) {
       if (&S == FinalJoin && S.Kind == StmtKind::Store && InferredVoid &&
