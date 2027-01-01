@@ -60,6 +60,8 @@ struct ConstantNode {
   MedVar Output;
   ConstantInputs Inputs;
   llvm::SmallVector<ConstantNode *, 1> Users;
+  // Resolved after the last node insertion.
+  ConstantNode *SingleDefinition = nullptr;
   Knowledge State = Knowledge::Pending;
   MedVar Value;
   bool Queued = false;
@@ -160,6 +162,50 @@ bool hasCompleteOrdinaryPhiInputs(const MedBlock &Block, const PhiNode &Phi,
 }
 
 namespace {
+bool rewriteConstantInputs(MedFunc &Func, const auto &Find) {
+  // Which constants pass through a width view.  Such a constant reaches the
+  // arithmetic that reads it, but not:
+  // - a call, which reads its argument registers as its convention or source
+  //   signature binds them (an Objective-C message's `W2`);
+  // - a copy or another view, which keeps the register chain a later reader
+  //   folds;
+  // - a shift or a multiplication: a shifted word reads as an int literal in
+  //   C (`(uint32_t)(0 >> 32)`), and a scaled index keeps the selector of the
+  //   jump table it addresses.
+  bool Changed = false;
+  auto Replace = [&](MedVar &Input, bool Numeric, bool KeepsViews) {
+    if (Input.isConst())
+      return;
+    const auto *Definition = Find(Input);
+    if (!Definition || Definition->State != Knowledge::Constant ||
+        Definition->Output.Size != Input.Size ||
+        (KeepsViews && Definition->FromView))
+      return;
+    Input = Definition->Value;
+    if (Numeric && Input.Provenance == ConstantAddressProvenance::Unknown)
+      Input.Provenance = ConstantAddressProvenance::Scalar;
+    Changed = true;
+  };
+  for (auto &Block : Func.Blocks) {
+    for (auto &Phi : Block.Phis)
+      for (auto &[Predecessor, Value] : Phi.Args)
+        Replace(Value, false, false);
+    for (auto &Op : Block.Ops) {
+      const bool KeepsViews =
+          Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
+          Op.Opcode == NdOp::INT_SEXT || Op.Opcode == NdOp::SUBBYTES ||
+          Op.Opcode == NdOp::INT_LEFT || Op.Opcode == NdOp::INT_RIGHT ||
+          Op.Opcode == NdOp::INT_ASHR || Op.Opcode == NdOp::INT_MULT;
+      for (uint8_t I = 0; I < Op.NumInputs; ++I)
+        if (canPropagateConstantToOperand(Op.Opcode, I))
+          Replace(Op.Inputs[I], isNumericConstantOperand(Op.Opcode, I),
+                  KeepsViews);
+    }
+  }
+  return Changed;
+}
+
 /// Solves the constants that copies, width views and complete PHIs carry
 /// through \p Func. With \p Report it names each value that holds one and
 /// changes nothing; otherwise it replaces the operands of \p Rewrite, which
@@ -179,13 +225,11 @@ bool solveInvariantConstants(
       kMedConstantPropagationPropagateInvariantConstantsBudget;
   size_t Definitions = 0;
   bool HasLiteralInput = false;
-  std::map<int, const MedBlock *> Blocks;
-  std::map<int, std::set<int>> Incoming;
   for (const auto &Block : Func.Blocks) {
     Definitions += Block.Ops.size() + Block.Phis.size();
     if (Definitions >
             ::neverd::limits::ir::kMedConstantPropagationMaxDefinitions ||
-        Block.Id < 0 || !Blocks.emplace(Block.Id, &Block).second ||
+        Block.Id < 0 ||
         (!Report &&
          (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())))
       return false;
@@ -202,30 +246,43 @@ bool solveInvariantConstants(
         return Op.NumInputs && Op.Inputs[0].isConst() &&
                transportsConstantInput(Op);
       });
-    for (int Successor : Block.Succs) {
-      if (!Budget--)
-        return false;
-      Incoming[Successor].insert(Block.Id);
-    }
+    if (Block.Succs.size() > Budget)
+      return false;
+    Budget -= Block.Succs.size();
   }
   // Without a literal input, copies, width views and PHIs can only forward
   // pending or varying values. No operand can change in this function.
   if (!HasLiteralInput)
     return false;
-  for (const auto &[Id, Predecessors] : Incoming)
-    if (!Blocks.count(Id))
+  // Validate every edge, but only PHIs need predecessor sets.
+  llvm::SmallDenseMap<int, bool> HasPhis;
+  for (const auto &Block : Func.Blocks)
+    if (!HasPhis.try_emplace(Block.Id, !Block.Phis.empty()).second)
       return false;
+  std::map<int, std::set<int>> Incoming;
+  for (const auto &Block : Func.Blocks)
+    for (int Successor : Block.Succs) {
+      if (Successor < 0)
+        return false;
+      const auto Target = HasPhis.find(Successor);
+      if (Target == HasPhis.end())
+        return false;
+      if (Target->second)
+        Incoming[Successor].insert(Block.Id);
+    }
 
   // Keep the large nodes outside the hash table: resizing the SSA index need
   // only move keys and positions, while node storage stays contiguous.
   llvm::DenseMap<Key, size_t, ConstantKeyInfo> DefinitionIndex;
+  DefinitionIndex.reserve(Definitions);
   std::vector<ConstantNode> Nodes;
   Nodes.reserve(Definitions);
   auto Find = [&](const MedVar &Value) -> ConstantNode * {
     auto It = DefinitionIndex.find(key(Value));
     return It == DefinitionIndex.end() ? nullptr : &Nodes[It->second];
   };
-  auto Add = [&](const MedVar &Output, ConstantInputs Inputs, bool Valid) {
+  auto Add = [&](const MedVar &Output, ConstantInputs Inputs, bool Valid,
+                 const MedOp *View = nullptr) {
     if (Output.isConst() || Output.Id < 0 || !Output.Size)
       return;
     auto [It, Inserted] =
@@ -233,6 +290,8 @@ bool solveInvariantConstants(
     if (Inserted)
       Nodes.emplace_back();
     auto &Node = Nodes[It->second];
+    if (View)
+      Node.View = View;
     if (!Inserted) {
       Node.State = Knowledge::Varying;
       Node.Inputs = {};
@@ -262,15 +321,92 @@ bool solveInvariantConstants(
         return false;
       const bool Tracked =
           transportsConstantInput(Op) && !isRuntimeConstant(Block, Op);
-      Add(Op.Output, {.Single = Tracked ? &Op.Inputs[0] : nullptr}, Tracked);
-      if (Tracked && Op.Opcode != NdOp::COPY && !Op.Output.isConst() &&
-          Op.Output.Id >= 0)
-        if (auto *Node = Find(Op.Output))
-          Node->View = &Op;
+      Add(Op.Output, {.Single = Tracked ? &Op.Inputs[0] : nullptr}, Tracked,
+          Tracked && Op.Opcode != NdOp::COPY ? &Op : nullptr);
     }
   }
 
-  // No nodes are inserted after this point, so their addresses stay stable.
+  // The last node insertion is complete. The single-input links below
+  // stay valid in both the forward walk and the fixed-point solver.
+  auto InputDefinition = [&](const ConstantNode &Node, const MedVar &Input) {
+    return Node.Inputs.Single ? Node.SingleDefinition : Find(Input);
+  };
+  auto Evaluate = [&](ConstantNode &Node) {
+    if (Node.State == Knowledge::Varying)
+      return true;
+    Knowledge State = Knowledge::Pending;
+    MedVar Value;
+    for (size_t I = 0; I < Node.Inputs.size(); ++I) {
+      const MedVar &Input = Node.Inputs[I];
+      if (!Budget--)
+        return false;
+      if (!Node.View && Input.Size != Node.Output.Size) {
+        State = Knowledge::Varying;
+        break;
+      }
+      const MedVar *Constant = &Input;
+      if (!Input.isConst()) {
+        const auto *Definition = InputDefinition(Node, Input);
+        if (!Definition || Definition->Output.Size != Input.Size ||
+            Definition->State == Knowledge::Varying) {
+          State = Knowledge::Varying;
+          break;
+        }
+        if (Definition->State == Knowledge::Pending)
+          continue;
+        Constant = &Definition->Value;
+      }
+      const std::optional<MedVar> Viewed =
+          Node.View ? medConstantView(*Node.View, *Constant) : *Constant;
+      if (!Viewed || (State == Knowledge::Constant && Value != *Viewed)) {
+        State = Knowledge::Varying;
+        break;
+      }
+      State = Knowledge::Constant;
+      Value = *Viewed;
+    }
+    if (Node.State == Knowledge::Constant && State == Knowledge::Constant &&
+        Node.Value != Value)
+      State = Knowledge::Varying;
+    if (State == Node.State)
+      return true;
+    Node.State = State;
+    Node.Value = Value;
+    return true;
+  };
+
+  // Single-input definitions in dependency order settle in one walk.
+  // Preserve the general solver's budget boundary. For such a graph the
+  // initial input visit costs one, the queue can visit each node and its
+  // input twice (its source changes at most once), and width propagation
+  // visits each node and edge once. Reports still require sorted keys.
+  constexpr size_t kMaxWorkPerNode = 1 + 2 * 2 + 2;
+  bool Forward = !Report && Nodes.size() <= Budget / kMaxWorkPerNode;
+  for (auto &Node : Nodes) {
+    if (Node.Inputs.Phi) {
+      Forward = false;
+      continue;
+    }
+    if (Node.Inputs.Single && !Node.Inputs.Single->isConst()) {
+      Node.SingleDefinition = Find(*Node.Inputs.Single);
+      if (Node.SingleDefinition && Node.SingleDefinition > &Node)
+        Forward = false;
+    }
+  }
+  if (Forward) {
+    for (auto &Node : Nodes) {
+      // A register live-in can be defined by an identity copy of
+      // itself. This one-input cycle has no seed.
+      if (Node.SingleDefinition == &Node)
+        Node.State = Knowledge::Varying;
+      if (!Evaluate(Node))
+        return false;
+      Node.FromView = Node.View || (Node.SingleDefinition &&
+                                    Node.SingleDefinition->FromView);
+    }
+    return rewriteConstantInputs(*Rewrite, Find);
+  }
+
   // Preserve the ordered-map visitation order, including users and pending
   // cycles: it also determines when the existing shared budget is exhausted.
   std::vector<ConstantNode *> Ordered;
@@ -294,7 +430,7 @@ bool solveInvariantConstants(
       if (!Budget--)
         return false;
       if (!Input.isConst())
-        if (auto *Definition = Find(Input))
+        if (auto *Definition = InputDefinition(Node, Input))
           Definition->Users.push_back(&Node);
     }
     Enqueue(&Node);
@@ -306,46 +442,11 @@ bool solveInvariantConstants(
       auto &Node = *Work.front();
       Work.pop_front();
       Node.Queued = false;
-      if (Node.State == Knowledge::Varying)
+      const auto Old = Node.State;
+      if (!Evaluate(Node))
+        return false;
+      if (Node.State == Old)
         continue;
-      Knowledge State = Knowledge::Pending;
-      MedVar Value;
-      for (size_t I = 0; I < Node.Inputs.size(); ++I) {
-        const MedVar &Input = Node.Inputs[I];
-        if (!Budget--)
-          return false;
-        if (!Node.View && Input.Size != Node.Output.Size) {
-          State = Knowledge::Varying;
-          break;
-        }
-        const MedVar *Constant = &Input;
-        if (!Input.isConst()) {
-          const auto *Definition = Find(Input);
-          if (!Definition || Definition->Output.Size != Input.Size ||
-              Definition->State == Knowledge::Varying) {
-            State = Knowledge::Varying;
-            break;
-          }
-          if (Definition->State == Knowledge::Pending)
-            continue;
-          Constant = &Definition->Value;
-        }
-        const std::optional<MedVar> Viewed =
-            Node.View ? medConstantView(*Node.View, *Constant) : *Constant;
-        if (!Viewed || (State == Knowledge::Constant && Value != *Viewed)) {
-          State = Knowledge::Varying;
-          break;
-        }
-        State = Knowledge::Constant;
-        Value = *Viewed;
-      }
-      if (Node.State == Knowledge::Constant && State == Knowledge::Constant &&
-          Node.Value != Value)
-        State = Knowledge::Varying;
-      if (State == Node.State)
-        continue;
-      Node.State = State;
-      Node.Value = Value;
       for (const auto &User : Node.Users)
         Enqueue(User);
     }
@@ -373,15 +474,6 @@ bool solveInvariantConstants(
     return false;
   }
 
-  // Which constants pass through a width view.  Such a constant reaches the
-  // arithmetic that reads it, but not:
-  // - a call, which reads its argument registers as its convention or source
-  //   signature binds them (an Objective-C message's `W2`);
-  // - a copy or another view, which keeps the register chain a later reader
-  //   folds;
-  // - a shift or a multiplication: a shifted word reads as an int literal in
-  //   C (`(uint32_t)(0 >> 32)`), and a scaled index keeps the selector of the
-  //   jump table it addresses.
   // The value solver has drained Work. Reuse its dependency graph to visit
   // each reachable node and use edge once, including cycles and shared tails.
   // Rescanning every input would take quadratic work on a reverse-ID chain.
@@ -406,38 +498,7 @@ bool solveInvariantConstants(
     }
   }
 
-  bool Changed = false;
-  auto Replace = [&](MedVar &Input, bool Numeric, bool KeepsViews) {
-    if (Input.isConst())
-      return;
-    const auto *Definition = Find(Input);
-    if (!Definition || Definition->State != Knowledge::Constant ||
-        Definition->Output.Size != Input.Size ||
-        (KeepsViews && Definition->FromView))
-      return;
-    Input = Definition->Value;
-    if (Numeric && Input.Provenance == ConstantAddressProvenance::Unknown)
-      Input.Provenance = ConstantAddressProvenance::Scalar;
-    Changed = true;
-  };
-  for (auto &Block : Rewrite->Blocks) {
-    for (auto &Phi : Block.Phis)
-      for (auto &[Predecessor, Value] : Phi.Args)
-        Replace(Value, false, false);
-    for (auto &Op : Block.Ops) {
-      const bool KeepsViews =
-          Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-          Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
-          Op.Opcode == NdOp::INT_SEXT || Op.Opcode == NdOp::SUBBYTES ||
-          Op.Opcode == NdOp::INT_LEFT || Op.Opcode == NdOp::INT_RIGHT ||
-          Op.Opcode == NdOp::INT_ASHR || Op.Opcode == NdOp::INT_MULT;
-      for (uint8_t I = 0; I < Op.NumInputs; ++I)
-        if (canPropagateConstantToOperand(Op.Opcode, I))
-          Replace(Op.Inputs[I], isNumericConstantOperand(Op.Opcode, I),
-                  KeepsViews);
-    }
-  }
-  return Changed;
+  return rewriteConstantInputs(*Rewrite, Find);
 }
 } // namespace
 

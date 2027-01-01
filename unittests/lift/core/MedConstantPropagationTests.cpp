@@ -10,6 +10,7 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -2137,6 +2138,68 @@ TEST(MedConstantPropagation, AReaderLearnsWhatTheSolverWouldReplace) {
     EXPECT_FALSE(propagateInvariantConstants(Guarded));
     EXPECT_EQ(result(Guarded), Join);
   }
+}
+
+TEST(MedConstantPropagation, EntryCopiesAndWidthOriginsSurviveReordering) {
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    MedFunc Func;
+    auto &B = Func.Blocks.emplace_back();
+    B.Id = 0;
+    auto Live = variable(1, 4);
+    Live.Kind = MedVar::Reg;
+    Live.SSAVer = 0;
+    const auto Wide = variable(9, 4);
+    const auto Copy = variable(3, 4);
+    B.Ops = {operation(NdOp::COPY, Live, {Live}),
+             operation(NdOp::INT_ZEXT, Wide, {MedVar::makeConst(7, 1)}),
+             operation(NdOp::COPY, Copy, {Wide}),
+             operation(NdOp::INT_ADD, variable(6, 4), {Live, Copy}),
+             operation(NdOp::RETURN, {}, {Copy})};
+    if (Reverse)
+      std::swap(B.Ops[1], B.Ops[2]);
+
+    std::vector<int> Reported;
+    forEachInvariantConstant(Func, [&](const MedVar &V, const MedVar &Value) {
+      EXPECT_EQ(Value, MedVar::makeConst(7, 4));
+      Reported.push_back(V.Id);
+    });
+    EXPECT_EQ(Reported, (std::vector<int>{Copy.Id, Wide.Id}));
+    ASSERT_TRUE(propagateInvariantConstants(Func));
+    EXPECT_EQ(B.Ops[0].Inputs[0], Live);
+    EXPECT_EQ(B.Ops[Reverse ? 1 : 2].Inputs[0], Wide);
+    EXPECT_EQ(B.Ops[3].Inputs[0], Live);
+    EXPECT_EQ(B.Ops[3].Inputs[1],
+              MedVar::makeConst(7, 4, ConstantAddressProvenance::Scalar));
+    EXPECT_EQ(B.Ops.back().Inputs[0], MedVar::makeConst(7, 4));
+  }
+}
+
+TEST(MedConstantPropagation, ForwardCopiesRespectTheRemainingEdgeBudget) {
+  MedFunc Func;
+  Func.Blocks.resize(2);
+  auto &Entry = Func.Blocks[0];
+  auto &Exit = Func.Blocks[1];
+  Entry.Id = 0;
+  Exit.Id = 1;
+  Exit.Preds = {Entry.Id};
+  const auto Seed = MedVar::makeConst(7, 4);
+  const auto Value = variable(2, 4);
+  Entry.Ops = {operation(NdOp::COPY, Value, {Seed})};
+  Exit.Ops = {operation(NdOp::RETURN, {}, {Value})};
+
+  // Repeated edges to one destination still consume the scan budget.
+  constexpr size_t Budget = neverd::limits::ir::
+      kMedConstantPropagationPropagateInvariantConstantsBudget;
+  Entry.Succs.assign(Budget - 1, Exit.Id);
+  EXPECT_FALSE(propagateInvariantConstants(Func));
+  EXPECT_EQ(Exit.Ops.back().Inputs[0], Value);
+  Entry.Succs = {Exit.Id, -1};
+  EXPECT_FALSE(propagateInvariantConstants(Func));
+  EXPECT_EQ(Exit.Ops.back().Inputs[0], Value);
+  Entry.Succs = {Exit.Id};
+  ASSERT_TRUE(propagateInvariantConstants(Func));
+  EXPECT_EQ(Exit.Ops.back().Inputs[0], Seed);
 }
 
 TEST(MedConstantPropagation, BudgetExhaustionLeavesAllOperandsUnchanged) {
