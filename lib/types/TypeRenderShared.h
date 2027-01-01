@@ -106,8 +106,10 @@ private:
   /// LastOrdinal have claimed a spelling.
   const TypeLibrary &Library;
   uint32_t LastOrdinal = 0;
-  llvm::DenseMap<uint32_t, std::string> RenamedTypes;
   llvm::StringMap<const LocalType *, llvm::BumpPtrAllocator> OriginalTypes;
+  /// The reverse index owns these keys. Rehashing moves the buckets,
+  /// not the arena-allocated entries, and no key is erased.
+  llvm::DenseMap<uint32_t, llvm::StringRef> RenamedTypes;
   std::map<const EnumDef *, std::vector<std::string>> Enumerators;
   std::vector<std::pair<std::string, std::string>> Renamed;
 };
