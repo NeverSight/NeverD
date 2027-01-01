@@ -34112,7 +34112,10 @@ An early boot continuation can address a page outside the file via ADRP.
 An assembler reference to that page does not establish readable storage.
 When the BUG table is absent, a direct call to a known non-returning
 boot routine followed by its BRK backstop bounds the continuation.
-The BRK immediate by itself is insufficient: WARN can resume.
+The BRK immediate alone cannot distinguish a WARN from a BUG. Fast
+continues at a verified WARN only if the following instruction fits
+within the same function and lies outside replacement storage. Editing
+the site or its bug table invalidates that evidence.
 
 On a repacked arm64 boot ELF, allocated sections can have different file
 offsets from the load headers. The loader checks the entry header and the

@@ -27,6 +27,7 @@
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86HypercallEncoding.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
@@ -1851,8 +1852,21 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         Function.Floating |= Floating;
         Function.WritesVectors |= WritesVector && VectorBytes;
         if (Whole && Part.Leaves == Transfer::None && !Part.Calls &&
-            Dec.isFunctionTerminator(DI))
-          Part.Leaves = Transfer::Stop;
+            Dec.isFunctionTerminator(DI)) {
+          // BUG and WARN use the same instruction. Only the exact warning
+          // site can resume, and only with a complete successor before the
+          // next entry. Never cache that decision by instruction word.
+          const auto *Kernel = Image.AArch64LinuxKernel.get();
+          const bool Warning =
+              Kernel && Image.Arch == Arch::AArch64 && Size == 4 &&
+              Available >= 8 && Dec.isResumableTrap(DI) &&
+              llvm::support::endian::read32le(BytesHere) ==
+                  kAArch64LinuxBugWord &&
+              Kernel->isWarningAt(Cur, Image) &&
+              !Kernel->isReplacementStorage(Next) && Image.isCodeAddress(Next);
+          if (!Warning)
+            Part.Leaves = Transfer::Stop;
+        }
       };
       // Where the walk goes on from it; false when it does not run on.
       const auto Follow = [&](ExploredInstruction &Part) {
