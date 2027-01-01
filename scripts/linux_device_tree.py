@@ -142,10 +142,20 @@ class _TreeImage(NamedTuple):
 
 
 def _concatenated(source, start, end):
+    # A raw partition can be rounded up to the next OTA block. Do not
+    # relax the extent declared inside boot or vendor_boot.
+    raw = start == 0
     images = []
     while start < end:
         source.seek(start)
-        prefix = source.read(min(8, end - start))
+        remaining = end - start
+        prefix = source.read(min(8, remaining))
+        if (raw and images and prefix.startswith(b"\0") and
+                any(remaining < block and end % block == 0 for block in
+                    (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536))):
+            tail = prefix + source.read(remaining - len(prefix))
+            if tail == bytes(remaining):
+                break
         if len(prefix) != 8 or len(images) >= MAX_BLOBS:
             raise ValueError("truncated or excessive DTB list")
         magic, total = struct.unpack(">II", prefix)

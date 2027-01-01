@@ -299,6 +299,33 @@ class DeviceTreeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_tree(stream, 1)
 
+    def test_raw_dtb_block_padding_is_outside_the_last_tree(self):
+        raw = device_tree()
+        other = device_tree(b"other\0")
+        for count in (1, 2, 256):
+            data = raw * (count - 1) + other
+            for block in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536):
+                padded = data + bytes(-len(data) % block)
+                source = io.BytesIO(padded)
+                entries = tree_manifest(source)["entries"]
+                self.assertEqual(len(entries), count)
+                self.assertEqual(entries[-1]["size"], len(other))
+                self.assertEqual(entries[-1]["offset"], len(data) - len(other))
+                self.assertEqual(read_tree(source, count - 1), parse_tree(other))
+        aligned = raw + bytes(-len(raw) % 4096)
+        for bad in (aligned[:-1], aligned[:-1] + b"x", raw + bytes(65536 * 2 - len(raw)),
+                    (raw + b"\0" + other).ljust(4096, b"\0"), bytes(4096), raw * 257):
+            with self.assertRaises(ValueError):
+                read_tree(io.BytesIO(bad), 0)
+        # The extent in a boot header must exclude alignment padding.
+        aligned = raw + bytes(-len(raw) % 2048)
+        header = bytearray(2048)
+        struct.pack_into("<8s5I", header, 0, b"ANDROID!", 2, 0, 7, 0, 1)
+        struct.pack_into("<II", header, 36, 2048, 2)
+        struct.pack_into("<IQII", header, 1632, 6, 8192, 1660, len(aligned))
+        with self.assertRaises(ValueError):
+            read_tree(io.BytesIO(header + bytes(8192) + aligned))
+
     def test_selects_a_complete_tree_by_index_and_preserves_property_bytes(self):
         raw = device_tree() + device_tree(b"second\0")
         source = io.BytesIO(raw)

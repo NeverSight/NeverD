@@ -662,6 +662,10 @@ and [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partit
 [Table v0 and v1](https://android.googlesource.com/platform/system/libufdt/+/refs/heads/main/utils/src/mkdtboimg.py)
 entries may share an identical extent. Version 1 also supports zlib and
 gzip entries. A tree has a 16 MiB limit before and after decompression.
+In a raw DTB image, only the last tree may be followed by zero padding
+to the next block boundary (a power of two from 512 bytes to 64 KiB).
+The listed size excludes this padding. Trees in the list remain contiguous,
+and declared DTB extents in boot images still require an exact fit.
 A container holds up to 256 trees. Supply a zero-based `--dtb-index` for
 multiple entries. The vendor ramdisk index is independent. The reader
 does not search the kernel for appended trees.
