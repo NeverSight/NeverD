@@ -258,6 +258,24 @@ TEST_P(AndroidPoll, MemFDUsesRawAndVariadicSyscallRoutes) {
   }
 }
 
+TEST_P(AndroidPoll, OpenAt2SharesRawAndBionicSyscallResolution) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  Options.InstructionQuantum = 50000;
+  for (auto K :
+       {AndroidGKIKernel::Android12_5_10, AndroidGKIKernel::Android17_6_18}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    for (unsigned Route : {0u, 1u}) {
+      SCOPED_TRACE(Route);
+      auto R =
+          run("resolved_open", {Route, K == AndroidGKIKernel::Android17_6_18});
+      ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+      EXPECT_EQ(R.ReturnValue, 0u);
+    }
+  }
+}
+
 TEST_P(AndroidPoll, OrdinaryOpenFlagsKeepBionicErrnoAndStatus) {
   selectFixture("truncate");
   Options.LinuxFiles = fileWriteTestInput();

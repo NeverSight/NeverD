@@ -630,6 +630,9 @@ The supported Bionic subset is:
   `syscall` also accept [path-only descriptors](process-emulation.md#explicit-memory-files).
   Use `O_PATH | O_NOFOLLOW` to inspect the target of a declared link
   through `readlinkat` with an empty name. Other path forms and flags stop explicitly.
+  For `openat2`, issue raw syscall 437 or Bionic `syscall` with a guest
+  [`open_how` structure](process-emulation.md#explicit-memory-files).
+  Both routes apply the same directory scope, link limits and guest page size.
   For [anonymous memory files](process-emulation.md#explicit-memory-files)
   supply `linux_files.memfd` and a realtime clock. Use a raw trap or
   Bionic `syscall` for `memfd_create` on API 28. The named

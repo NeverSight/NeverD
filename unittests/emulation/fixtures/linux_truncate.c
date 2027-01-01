@@ -281,6 +281,62 @@ U memfd_data(U Route, U ExecSeals) {
              : 10;
 }
 
+static long open_how(U Route, long FD, const char *Path, U Flags, U Mode,
+                     U Resolve, U Size, U Extra) {
+  U How[4] = {Flags, Mode, Resolve, Extra};
+  return checkedCall(Route, 437, FD, (U)Path, (U)How, Size, 0, 0);
+}
+
+U resolved_open(U Route, U Strict) {
+  enum {
+    Path = 010000000,
+    Cloexec = 02000000,
+    Beneath = 8,
+    InRoot = 16,
+    Cached = 32,
+    NoSymlinks = 4,
+    NoMagic = 2,
+    NoXDev = 1
+  };
+  if (checkedCall(Route, 437, -1, 1, 1, 23, 0, 0) != -22 ||
+      checkedCall(Route, 437, -1, 1, 1, 65537, 0, 0) != -7 ||
+      checkedCall(Route, 437, -1, 1, 1, 24, 0, 0) != -14 ||
+      open_how(Route, -1, 0, 0, 0, 0, 32, 1) != -7 ||
+      open_how(Route, -1, 0, Path | 1, 0, 0, 24, 0) != -22 ||
+      open_how(Route, -1, 0, 0, 1, 0, 24, 0) != -22 ||
+      open_how(Route, -1, 0, 0, 0, InRoot | Beneath, 24, 0) != -22 ||
+      open_how(Route, -1, 0, 1UL << 36, 0, 0, 24, 0) != -22 ||
+      open_how(Route, -1, 0, 0100, 0600, Cached, 24, 0) != -11)
+    return 1;
+  long Dir =
+      open_how(Route, -1, "/fixture", Path | Directory, 0, NoSymlinks, 32, 0);
+  if (Dir < 0 || open_how(Route, Dir, "/data", 0, 0, Beneath, 24, 0) != -18 ||
+      open_how(Route, Dir, "../data", 0, 0, Beneath, 24, 0) != -18 ||
+      open_how(Route, Dir, "unknown/../data", 0, 0, Beneath, 24, 0) != -2 ||
+      open_how(Route, Dir, "data/..", 0, 0, InRoot, 24, 0) != -20 ||
+      open_how(Route, Dir, "unknown", 0, 0, Cached, 24, 0) != -11 ||
+      open_how(Route, Dir, "link", 0, 0, NoSymlinks, 24, 0) != -40 ||
+      open_how(Route, Dir, "link/", NoFollow, 0, NoSymlinks, 24, 0) != -40)
+    return 2;
+  long FD = open_how(Route, Dir, "link", Cloexec, 0, NoMagic | Beneath | NoXDev,
+                     24, 0);
+  long Other = open_how(Route, Dir, "/.././data", 0, 0, InRoot, 25, 0);
+  long Link =
+      open_how(Route, Dir, "link", Path | NoFollow, 0, NoSymlinks, 24, 0);
+  if (FD < 0 || Other < 0 || Link < 0 || call6(Fcntl, FD, 1, 0, 0, 0, 0) != 1 ||
+      call6(Fcntl, Link, 3, 0, 0, 0, 0) != (Path | NoFollow) ||
+      call6(Fcntl, Other, 3, 0, 0, 0, 0) != LargeFile)
+    return 3;
+  unsigned char A = 0, B = 0;
+  if (call6(ReadAt, FD, (U)&A, 1, 1, 0, 0) != 1 ||
+      call6(ReadAt, Other, (U)&B, 1, 1, 0, 0) != 1 || A != 255 || B != A)
+    return 4;
+  long Masked = open_how(Route, Dir, "data", 1UL << 26, 0, 0, 24, 0);
+  if (Strict ? Masked != -22 : Masked < 0)
+    return 5;
+  return 0;
+}
+
 U ordinary_open(U Route) {
   enum {
     Nonblock = 04000,
@@ -631,6 +687,7 @@ void process_main(U *Stack) {
                  ? creation_query(0, Stack[0] > 2 && *(char *)Stack[3] == '1')
              : Mode == 's'                ? seek_extents(0)
              : Mode == 'p'                ? path_only(0)
+             : Mode == 'h' || Mode == 'H' ? resolved_open(0, Mode == 'H')
              : Mode == 'o'                ? ordinary_open(0)
              : Mode == 'm' || Mode == 'M' ? memfd_data(0, Mode == 'M')
              : Mode == 'a'                ? allocate_extents(0)

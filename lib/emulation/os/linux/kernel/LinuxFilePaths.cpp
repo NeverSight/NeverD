@@ -294,7 +294,8 @@ LinuxFiles::access(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
 
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
-                 ProcessResult &Result, uint32_t DirectoryFD) {
+                 ProcessResult &Result, uint32_t DirectoryFD,
+                 std::optional<uint32_t> Resolve) {
   const bool ARM64 = CPU.architecture() == GuestArchitecture::AArch64;
   const uint32_t LargeFile = ARM64 ? OpenLargeFileARM64 : OpenLargeFileX64;
   const uint32_t Directory = ARM64 ? OpenDirectoryARM64 : OpenDirectoryX64;
@@ -320,11 +321,19 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
+  // openat2 imports the entire pathname before reserving a descriptor.
+  if (Resolve && nextDescriptor() == Options->DescriptorLimit)
+    return std::optional<uint64_t>(uint64_t(0) - TooManyFiles);
+  const auto &Name = std::get<std::string>(*Imported);
   auto [Path, Error] =
-      walkPath(std::get<std::string>(*Imported), DirectoryFD, Result);
+      Resolve ? walkOpenAt2(Name, DirectoryFD, Flags, *Resolve, Result)
+              : walkPath(Name, DirectoryFD, Result);
   if (!Path)
     return Error;
-  Path->Name = procPath(Path->Name);
+  // The openat2 walk already expanded proc aliases when following them.
+  // Preserve a final O_NOFOLLOW link for a subsequent empty-path readlinkat.
+  if (!Resolve)
+    Path->Name = procPath(Path->Name);
   uint32_t FD = nextDescriptor();
   if (FD == Options->DescriptorLimit)
     return std::optional<uint64_t>(uint64_t(0) - TooManyFiles);
@@ -347,7 +356,9 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     if (Flags & NoFollow) {
       if (!PathOnly)
         return std::optional<uint64_t>(uint64_t(0) - TooManySymbolicLinks);
-      if (Options->SymbolicLinks.contains(Path->Name))
+      if (Options->SymbolicLinks.contains(Path->Name) ||
+          (Resolve &&
+           (Path->Name == "/proc/self" || Path->Name == "/proc/thread-self")))
         return KeepPath();
     }
     return unsupported(Result, FileLinkTraversal);

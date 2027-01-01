@@ -475,7 +475,14 @@ private:
                                                      ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
   open(uint64_t Address, uint32_t Flags, uint32_t Mode, ProcessResult &Result,
-       uint32_t Directory = AtCurrentDirectory);
+       uint32_t Directory = AtCurrentDirectory,
+       std::optional<uint32_t> Resolve = std::nullopt);
+  llvm::Expected<std::optional<uint64_t>>
+  openAt2(uint32_t Directory, uint64_t Address, uint64_t How, uint64_t Size,
+          const std::optional<LinuxKernelOptions> &Kernel,
+          ProcessResult &Result);
+  PathWalk walkOpenAt2(llvm::StringRef Name, uint32_t Directory, uint32_t Flags,
+                       uint32_t Resolve, ProcessResult &Result) const;
   llvm::Expected<std::optional<uint64_t>>
   getWorkingDirectory(uint64_t Address, uint64_t Size, ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>> unlinkPath(uint32_t DirectoryFD,
