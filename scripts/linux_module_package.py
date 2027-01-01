@@ -210,7 +210,7 @@ class ModulePackage:
         return modules
 
     def stage_kernel(self, source):
-        """Keep a ZIP's selected kernel under the catalogue's byte and rollback policy."""
+        """Keep a ZIP or OTA kernel under the catalogue's byte and rollback policy."""
         if self.stage is None:
             raise ValueError("staging a kernel requires a staging directory")
         path = self.stage / "linux.core.img"

@@ -4310,7 +4310,7 @@ python3 scripts/prepare_linux_modules.py --package target-files.zip \
   --load-index 0 --stage-dir selected-modules --check-symbols
 ```
 
-`--list-images` 仅读取 ZIP 目录，返回名称、原始大小、压缩大小、压缩方法和记录的 CRC32。
+对于普通镜像，`--list-images` 读取 ZIP 目录，返回名称、原始大小、压缩大小、压缩方法和记录的 CRC32。
 列清单时只选一个镜像。生成模块目录时，第一个 `--image` 提供目标模块，后续镜像和
 `--provider-package` 一样从 `lib/modules` 提供依赖。选择 `super.img` 中的模块时仍需指定
 `--partition`，`vendor_boot` 仍可用 `--ramdisk-index` 指定片段。
@@ -4320,7 +4320,32 @@ python3 scripts/prepare_linux_modules.py --package target-files.zip \
 
 仅展开选中的普通文件，支持存储和 Deflate，解压时核对 CRC32，不将包内名称用作宿主路径。
 ZIP 目录读取上限为 16 MiB，最多列出 256 个镜像，所选镜像解压后合计不超过 1 GiB。
-保留的内核与模块共用原有的 512 MiB 上限。此处不验证签名，`payload.bin` 更新包与嵌套 ZIP 需另行处理。
+保留的内核与模块共用原有的 512 MiB 上限。此处不验证签名，不支持嵌套 ZIP。
+
+### 从 Android 完整 OTA 中选择分区
+
+支持 [update_engine 第 2 版载荷](https://android.googlesource.com/platform/system/update_engine/+/refs/heads/main/update_metadata.proto)。
+先运行 `--list-images`。直接读取 `payload.bin` 时，镜像名为 `<分区名>.img`。
+如果 OTA ZIP 根目录以存储方式包含 `payload.bin`，清单会加上 `payload.bin/` 前缀。选择时保留完整名称。
+
+```sh
+python3 scripts/prepare_linux_modules.py --package payload.bin --list-images
+python3 scripts/prepare_linux_modules.py --package payload.bin \
+  --image system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package ota.zip --list-images
+python3 scripts/prepare_linux_modules.py --package ota.zip \
+  --image payload.bin/system_dlkm.img --kernel-image payload.bin/boot.img \
+  --stage-dir ota-modules --load-index 0 --check-symbols
+```
+
+清单显示分区大小、块大小、次版本、操作数量和记录的 SHA-256。列出时仅读元数据。
+选择镜像要求次版本为零的完整载荷、分区散列和无重叠的完整目标区间。读取器按操作中的区间顺序处理
+`REPLACE`、`REPLACE_BZ`、`REPLACE_XZ` 和 `ZERO`，核对已声明的操作散列及最终分区散列。
+增量更新、`DISCARD`、需要旧分区内容的操作和缺块的分区会被拒绝。
+
+读取器直接定位到选中的数据，未核验整个 OTA ZIP 成员的 CRC，也不认证签名。
+清单上限为 16 MiB 和 65,536 条操作。每个选中分区最多包含 262,144 个目标区间。
+沿用前文的镜像大小和暂存额度。处理过程只写本地临时文件和指定的输出目录，不运行更新器或安装脚本。
 
 ### 查看 Android 的 modules.load 清单
 

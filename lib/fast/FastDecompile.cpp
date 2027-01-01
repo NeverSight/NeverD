@@ -6162,10 +6162,10 @@ llvm::Error run(const BinaryImage &Image,
                                     Names, NeverReturns, Budget, &Walks, View);
   };
   const auto KeepWorker = [&](std::unique_ptr<Worker> W) {
-    // A single-body page has the same model, template table and instruction
-    // budget for its summary and listing. Keep buffers only within the request.
-    if ((!Only || singleBodyPage(Image.Arch, View)) && OnCaller() &&
-        !W->outgrown())
+    // A local x64 read and a single-body page share one model and template
+    // table across passes. Keep small buffers only within this request.
+    if ((!Only || (Image.Arch == Arch::X64 && !CalledFunctions)) &&
+        OnCaller() && !W->outgrown())
       Resident = std::move(W);
   };
   // The walks alone say which functions no path returns from, but for what

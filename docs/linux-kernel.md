@@ -1095,7 +1095,7 @@ python3 scripts/prepare_linux_modules.py --package target-files.zip \
   --load-index 0 --stage-dir selected-modules --check-symbols
 ```
 
-`--list-images` reads the ZIP directory without expanding members. It reports
+For ordinary images, `--list-images` reads the ZIP directory and reports
 names, sizes, compressed sizes, ZIP methods and recorded CRC32 values.
 For a catalogue, the first `--image` is the primary package. Further images
 supply dependencies from `lib/modules` like `--provider-package`. Use one
@@ -1112,7 +1112,39 @@ during expansion and never turns member names into host paths. The ZIP
 directory read is limited to 16 MiB, the index to 256 images and the
 selected images together to 1 GiB after expansion. The kernel and modules
 share the existing 512 MiB staging budget. ZIP signatures are outside
-this check. A `payload.bin` update or nested ZIP needs a separate reader.
+this check. Nested ZIPs are unsupported.
+
+### Select full Android OTA partitions
+
+The same commands accept [update_engine version 2 payloads](https://android.googlesource.com/platform/system/update_engine/+/refs/heads/main/update_metadata.proto).
+List the package first. A raw `payload.bin` exposes `<partition>.img`.
+A stored `payload.bin` at the root of an OTA ZIP adds the prefix
+`payload.bin/`. Pass the exact listed name, including that prefix.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package payload.bin --list-images
+python3 scripts/prepare_linux_modules.py --package payload.bin \
+  --image system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package ota.zip --list-images
+python3 scripts/prepare_linux_modules.py --package ota.zip \
+  --image payload.bin/system_dlkm.img --kernel-image payload.bin/boot.img \
+  --stage-dir ota-modules --load-index 0 --check-symbols
+```
+
+The index reports the partition size, block size, minor version, number of
+operations and recorded SHA-256. Listing reads the manifest without applying
+operations. Selecting an image requires a full payload (minor version zero),
+a partition hash and complete nonoverlapping destination ranges. Supported
+operations are `REPLACE`, `REPLACE_BZ`, `REPLACE_XZ` and `ZERO`. The reader
+follows each operation's extent order and verifies any recorded operation
+hash and the final partition hash. It rejects delta updates, `DISCARD`,
+source-dependent operations and incomplete partitions.
+
+The reader seeks directly to selected data. It does not verify the full
+OTA ZIP member's CRC or authenticate the package. The manifest is limited
+to 16 MiB and 65,536 operations. Each selected partition can describe up to
+262,144 destination extents. The image and staging limits above still apply.
+Only local temporary files are created. No updater or post-install code runs.
 
 ### Inspect an Android modules.load file
 
