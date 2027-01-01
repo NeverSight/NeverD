@@ -1,0 +1,8 @@
+// NEVERD_OBJECT_TABLE(Option, ID, Help) names an objdump switch and
+// its table. Expand in this order before the explicit --table values.
+NEVERD_OBJECT_TABLE(HeaderRows, "headers", "Show the file headers")
+NEVERD_OBJECT_TABLE(SectionRows, "sections", "Show the section table")
+NEVERD_OBJECT_TABLE(SegmentRows, "segments", "Show segments or program headers")
+NEVERD_OBJECT_TABLE(SymbolRows, "symbols", "Show the symbol tables")
+NEVERD_OBJECT_TABLE(RelocationRows, "relocations", "Show relocation records")
+#undef NEVERD_OBJECT_TABLE

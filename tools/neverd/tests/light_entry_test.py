@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The light entry says what the whole command line says.
 
-`neverd` reads a plain input for `fast-decompile` by itself and becomes
-`neverd-cli` for everything else (entry/NeverDEntry.cpp). Both programs run
+`neverd` handles plain fast decompilation and native object queries locally.
+Other arguments go to `neverd-cli` (entry/NeverDEntry.cpp). Both programs run
 the same arguments here, started under one name, and give the same text, the
 same messages and the same exit status."""
 
@@ -81,6 +81,62 @@ class LightEntry(unittest.TestCase):
             self.assertIn(str(copy.with_name("neverd-cli")).encode(), errors)
             return False
         return True
+
+    def test_plain_native_tables(self):
+        for args in [
+            (X64,),
+            ("--headers", X64),
+            (X64, "--json", "--sections", "--headers", "--table=sections"),
+            ("--table=symbols", "--headers", X64, "--relocations", "--json"),
+            ("--table=no_such_table", X64, "--json"),
+        ]:
+            with self.subTest(args=args):
+                self.both("objdump", *args)
+                self.assertTrue(self.alone("objdump", *args))
+
+        rom = self.root / "homebrew.bin"
+        data = bytearray(0xd8)
+        data[0:4] = (0xea000032).to_bytes(4, "little")
+        data[0xb2] = 0x96
+        data[0xbd] = 0x51
+        data[0xd0:0xd4] = (0xe12fff1e).to_bytes(4, "little")
+        rom.write_bytes(data + b"SRAM_V110")
+        args = ("objdump", "--json", "--table=save_libraries",
+                "--segments", rom, "--headers")
+        status, text, _, _ = self.both(*args)
+        self.assertEqual(status, 0)
+        self.assertIn(b"SRAM_V110", text)
+        self.assertTrue(self.alone(*args))
+
+    def test_plain_object_diagnostics(self):
+        empty = self.root / "empty"
+        empty.touch()
+        for image in (self.root / "missing", empty):
+            for flags in ((), ("--json",)):
+                with self.subTest(image=image, flags=flags):
+                    status, _, _, _ = self.both("objdump", image, "--headers", *flags)
+                    self.assertNotEqual(status, 0)
+                    self.assertTrue(self.alone("objdump", image, "--headers", *flags))
+
+    def test_object_options_that_need_the_whole_cli(self):
+        renamed = self.root / "model.gguf"
+        renamed.write_bytes(X64.read_bytes())
+        model = self.root / "model.bin"
+        model.write_bytes(b"GGUF")
+        for args in [
+            ("--headers", X64, "--limit=1"),
+            ("--segments", X64, "--filter=text"),
+            (X64, "--headers", "--headers"),
+            ("--headers", X64, "--json", "--json"),
+            ("--table", "headers", X64),
+            ("--bytes=0:4", X64),
+            (X64, "--extract"),
+            (renamed, "--json"),
+            (model, "--json"),
+        ]:
+            with self.subTest(args=args):
+                self.both("objdump", *args)
+                self.assertFalse(self.alone("objdump", *args))
 
     def test_plain_inputs(self):
         for name in PLAIN:
