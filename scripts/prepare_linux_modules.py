@@ -2,8 +2,8 @@
 """Write a Linux module catalogue for NeverD execution to standard output.
 
 Select a primary file, a .ko basename inside --package, a modules.load request
-or one driver using --modules-alias or --package-alias with --modalias
-or --dtb and --node. Extra directories
+or one driver using --modules-alias or --package-alias with --modalias,
+--request-name or --dtb and --node. Extra directories
 and --provider-package images supply possible providers. The helper reads
 module headers only for names reached through .modinfo.
 The catalogue uses linux.target, optional linux.core and normalized provider IDs.
@@ -29,7 +29,8 @@ if __package__:
     from .linux_image import image_headers, kernel_exports, module_imports, module_records
     from .linux_image_zip import image_manifest, package_images, package_sources
     from .linux_initramfs import vendor_manifest
-    from .linux_module_catalogue import MAX_INDEX, catalogue, select_driver, select_modalias
+    from .linux_module_catalogue import (MAX_INDEX, catalogue, index_providers, select_driver,
+                                         select_modalias, select_request)
     from .linux_module_load import load_lists, load_target
     from .linux_module_package import (MAX_PACKAGES, add_package_options, check_package_options,
                                        module_package, package_bootconfig)
@@ -40,7 +41,8 @@ else:
     from linux_image import image_headers, kernel_exports, module_imports, module_records
     from linux_image_zip import image_manifest, package_images, package_sources
     from linux_initramfs import vendor_manifest
-    from linux_module_catalogue import MAX_INDEX, catalogue, select_driver, select_modalias
+    from linux_module_catalogue import (MAX_INDEX, catalogue, index_providers, select_driver,
+                                        select_modalias, select_request)
     from linux_module_load import load_lists, load_target
     from linux_module_package import (MAX_PACKAGES, add_package_options, check_package_options,
                                       module_package, package_bootconfig)
@@ -87,13 +89,16 @@ def main():
     alias_args.add_argument("--modules-alias", type=Path, help="matching local text modules.alias from depmod")
     alias_args.add_argument("--package-alias", nargs="?", default=argparse.SUPPRESS, metavar="PATH",
                             help="read the primary package's modules.alias, optionally by exact relative path")
-    parser.add_argument("--modalias", help="select a driver by literal device alias")
+    query = parser.add_mutually_exclusive_group()
+    query.add_argument("--modalias", help="select a driver by literal device alias")
+    query.add_argument("--request-name", help="select a module by name or alias without a bus prefix")
     parser.add_argument("primary", nargs="?", type=Path, help="primary .ko, optionally compressed")
     args = parser.parse_args()
     packaged_alias = hasattr(args, "package_alias")
     if packaged_alias and not args.package:
         parser.error("--package-alias requires --package")
     has_alias = packaged_alias or args.modules_alias is not None
+    literal = args.modalias is not None or args.request_name is not None
     by_load = args.list_loads or args.load_index is not None
     inspecting = args.list_ramdisks or args.list_partitions or args.list_bootconfig or args.list_images
     if args.dtb_image is not None and (args.dtb or not args.image or inspecting or by_load):
@@ -117,7 +122,7 @@ def main():
         if not args.package or any((args.primary, args.stage_dir, args.package_root, args.kernel,
                                     args.module_dir, args.provider_package, args.ramdisk_index,
                                     args.dtb, args.dtb_index is not None, args.overlays, args.node, has_alias,
-                                    args.modalias is not None, args.partition)):
+                                    literal, args.partition)):
             parser.error("list a --package without staging or module selection")
         try:
             if args.list_images:
@@ -146,20 +151,19 @@ def main():
     has_tree = args.dtb is not None or args.dtb_image is not None
     tree_selection = has_tree or args.dtb_index is not None or args.node is not None or bool(args.overlays)
     if by_load:
-        if (not args.package or args.primary or tree_selection or has_alias or
-                args.modalias is not None):
+        if not args.package or args.primary or tree_selection or has_alias or literal:
             parser.error("select a module load list in --package without other driver selection")
         if args.list_loads and (args.kernel or args.stage_dir or args.provider_package or
                                 args.module_dir or len(args.partition) > 1):
             parser.error("list loads from a single source without staging, providers or kernel")
     elif args.primary is None:
-        if args.modalias is not None and tree_selection:
-            parser.error("--modalias cannot be combined with a device tree")
-        if not has_alias or not (args.modalias or (has_tree and args.node)):
-            parser.error("provide a primary .ko or an alias index with --modalias or a tree and --node")
+        if literal and tree_selection:
+            parser.error("--modalias and --request-name cannot be combined with a device tree")
+        if not has_alias or not (literal or (has_tree and args.node)):
+            parser.error("provide a primary .ko or an index with --modalias, --request-name or a tree and --node")
         if not args.package and not args.module_dir:
             parser.error("select a driver from --module-dir or --package")
-    elif tree_selection or has_alias or args.modalias is not None:
+    elif tree_selection or has_alias or literal:
         parser.error("choose an explicit primary .ko or driver selection")
     cli = shutil.which(args.neverd)
     if (not cli and not args.list_loads) or args.timeout < 1:
@@ -197,14 +201,21 @@ def main():
                     args.ramdisk_index, headers if cli else None,
                     providers=[*providers, *args.provider_package], partitions=args.partition,
                     metadata_slot=args.metadata_slot, backup_metadata=args.backup_metadata))
-            driver = None
+            driver = provider_index = None
             if has_alias:
                 if packaged_alias:
                     _, aliases = stack.enter_context(package.alias_index(args.package_alias, MAX_INDEX))
                 else:
                     aliases = stack.enter_context(args.modules_alias.open("rb"))
-                if args.modalias:
+                if args.modalias is not None:
                     driver = select_modalias(args.modalias, aliases)
+                elif args.request_name is not None:
+                    if packaged:
+                        names = package.primary
+                    else:
+                        provider_index = index_providers(args.module_dir)
+                        names = provider_index
+                    driver = select_request(args.request_name, aliases, names)
                 else:
                     tree = selected_tree(args, files=images)
                     driver = select_driver(tree, args.node, aliases)
@@ -216,7 +227,7 @@ def main():
                 primary = (load_target(package, args.load_list, args.load_index)
                            if args.load_index is not None else args.primary)
                 result = catalogue(primary, kernel, args.module_dir, headers, package,
-                                   driver=driver, records=records,
+                                   driver=driver, records=records, provider_index=provider_index,
                                    verify=verify if args.check_symbols else None)
     except (OSError, EOFError, tarfile.TarError, zlib.error, ValueError, KeyError,
             subprocess.TimeoutExpired) as error:

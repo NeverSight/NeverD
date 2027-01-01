@@ -726,6 +726,72 @@ class LinuxModulePackageTests(unittest.TestCase):
         self.assertEqual(missing["candidates"], [])
         self.assertEqual(list(self.root.iterdir()), [self.source])
 
+    def test_request_names_prefer_real_modules_and_verify_alias_only_selections(self):
+        aliases = b"alias char-major-108-* ppp-generic\nalias demo_net other\nalias tty-ldisc-? absent\n"
+        self.archive([("lib/modules/modules.alias", aliases),
+                      ("lib/modules/demo-net.ko", module("demo_net")),
+                      ("lib/modules/other.ko", module("other")),
+                      ("lib/modules/ppp_generic.ko", module("ppp_generic", "core")),
+                      ("lib/modules/core.ko", module("core"))])
+        names = ["char-major-108-0", "demo_net", "demo-net", "tty-ldisc-7", "core", "missing"]
+        result = self.match_package(*(arg for name in names for arg in ("--request-name", name)))
+        self.assertEqual([row["name"] for row in result["requests"]], names)
+        self.assertEqual([[(c["name"], c["package_matches"], c.get("by_name", False))
+                           for c in row["candidates"]] for row in result["requests"]],
+                         [[("ppp_generic", 1, False)], [("demo_net", 1, True)], [("demo_net", 1, True)],
+                          [("absent", 0, False)], [("core", 1, True)], []])
+        args = ["--package-alias", "--request-name", "char-major-108-0", "--stage-dir", self.stage]
+        for pattern, failure in (("char-major-107-*", "expected REQUEST alias"), ("char_major_108_*", None)):
+            rows = [{"key": "name", "value": "ppp_generic"}, {"key": "alias", "value": pattern}]
+            with patch.object(cli, "module_records", return_value=rows):
+                chosen = self.load_command(*args, failure=failure)
+        self.assertEqual([r["id"] for r in chosen["modules"]], ["linux.target", "core"])
+
+    def test_request_name_conflicts_and_literal_limits(self):
+        index = ("lib/modules/modules.alias", b"alias rtnl-link-* generic\nalias rtnl-link-can other\n")
+        args = ["--stage-dir", self.stage, "--package-alias", "--request-name"]
+        self.archive([index, ("lib/modules/net-demo.ko", module("wrong"))])
+        self.load_command(*args, "net_demo", failure="provides wrong")
+        self.load_command(*args, "rtnl-link-can", failure="ambiguous REQUEST")
+        self.load_command(*args, "other", failure="no REQUEST module")
+        for name in ("", "   ", "too\nlong", "x" * 60, "pci:demo", "net*", "a?", "demo[0]", "a/b", "a\\b", "é"):
+            self.match_package("--request-name", name, failure="literal module request")
+        self.assertEqual(self.match_package("--request-name", "x" * 59)["requests"][0]["candidates"], [])
+        self.archive([index, ("lib/modules/v1/net-demo.ko", module("net_demo")),
+                      ("lib/modules/v2/net_demo.ko", module("net_demo"))])
+        self.assertEqual(self.match_package("--request-name", "net-demo")["requests"][0]
+                         ["candidates"][0]["package_matches"], 2)
+        self.load_command(*args, "net-demo", failure="ambiguous files")
+
+    def test_request_name_uses_only_explicit_directories_and_module_records(self):
+        local = self.root / "demo-net.ko"
+        local.write_bytes(module("demo_net"))
+        alias = self.root / "modules.alias"
+        alias.write_text("alias demo-net alternate\n")
+        base = ["--modules-alias", str(alias)]
+        directory = ["--module-dir", str(self.root)]
+        for flags, expected in ((base, "alternate"), (base + directory, "demo_net"),
+                                (["--module", str(local)], "demo_net")):
+            argv = ["program", "--neverd", sys.executable, "--request-name", "demo-net", *flags]
+            rows = [{"key": "name", "value": "demo-net"}, {"key": "firmware", "value": "demo.bin"}]
+            out = io.StringIO()
+            with (patch.object(sys, "argv", argv), redirect_stdout(out),
+                  patch.object(match, "module_records", return_value=rows)):
+                self.assertEqual(match.main(), 0)
+            candidate, = json.loads(out.getvalue())["requests"][0]["candidates"]
+            self.assertEqual(candidate["name"], expected)
+            if "--module-dir" in flags:
+                self.assertEqual(candidate["directory_matches"], 1)
+            if "--module" in flags:
+                self.assertEqual(candidate["firmware"], ["demo.bin"])
+        argv = ["program", "--neverd", sys.executable, "--request-name", "demo-net", *base, *directory]
+        out = io.StringIO()
+        with (patch.object(sys, "argv", argv), redirect_stdout(out),
+              patch.object(cli, "image_headers", side_effect=lambda _, path, t: self.headers(path)),
+              patch.object(cli, "module_records", side_effect=AssertionError("direct record lookup"))):
+            self.assertEqual(cli.main(), 0)
+        self.assertEqual(json.loads(out.getvalue())["modules"][0]["image"], str(local))
+
     def test_modalias_requires_one_match_and_one_mode(self):
         for text, reason in ((b"alias spi:demo other\n", "no I2C module"),
                              (b"alias i2c:demo first\nalias i2c:d* second\n", "ambiguous I2C")):
@@ -733,6 +799,12 @@ class LinuxModulePackageTests(unittest.TestCase):
                 select_modalias("i2c:demo", io.BytesIO(text))
         for entry, args in ((match, ["--modalias", "pci:v00", "--modules-alias", "index", "board.dtb"]),
                             (match, ["--node", "/soc", "--modules-alias", "index"]),
+                            (match, ["--node", "/soc", "--modules-alias", "index", "--request-name", "foo"]),
+                            (match, ["--request-name", "foo", "--module-dir", ".", "--package", "a"]),
+                            (match, ["--request-name", "foo", "--modules-alias", "index", "board.dtb"]),
+                            (cli, ["--request-name", "foo", "--modalias", "spi:bar"]),
+                            (cli, ["--request-name", "foo", "--dtb", "board.dtb", "--node", "/"]),
+                            (cli, ["--request-name", "foo", "--package", "a", "--list-loads"]),
                             (match, ["--modalias", "spi:x", "--modules-alias", "a", "--package", "b"]),
                             (match, ["--modalias", "spi:x", "--module", "a.ko", "--package-alias", "x"]),
                             (match, ["--modalias", "spi:x", "--package", "x", "--image", "a", "--image", "b"]),

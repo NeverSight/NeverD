@@ -202,6 +202,22 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 
 第二条命令要求唯一的模块名。它会先复核模块自身的 `.modinfo` 别名，再跟踪依赖。可以用 `--package` 和 `--stage-dir` 代替 `--module-dir`。需要检查节点是否启用时，单独用设备树和 `--node`。这两种方式均不探测设备、不应用宿主的 modprobe 规则，也不选择内建驱动。
 
+### 检查已记录的模块请求
+
+从[来宾的模块请求记录](#回放模块请求)中取出不带总线前缀的名称，可以在 GKI 系统模块分区中查询。
+
+```sh
+python3 scripts/match_linux_drivers.py --package /images/system_dlkm.img \
+  --request-name rtnl-link-can --request-name char-major-108-0
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/system_dlkm.img --package-alias --request-name rtnl-link-can \
+  --stage-dir selected > modules.json
+```
+
+`requests` 按输入顺序输出。每个 `name` 最多 59 个可打印 ASCII 字节，不能是路径或包含冒号、通配符。来宾 ABI 的限制可能更短。优先匹配同名模块，命中时 `by_name` 为真。`package_matches` 是包内匹配的文件数。第二条命令要求唯一的文件，会核对真实模块名，按别名命中时还会核对模块自身的 `.modinfo`。
+
+查询时只给 `--modules-alias` 只能看到声明的别名。加上 `--module-dir` 可以查询同名文件并查看 `directory_matches`。也可改用 `--module` 直接检查指定文件。查询不会应用宿主配置、选择内建驱动、加载模块或改变回放结果。带 `pci:` 等总线前缀的设备请求使用 `--modalias`。
+
 ### 从 Android super 镜像读取 DLKM 分区
 
 先列出[逻辑分区](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h)，再按列表中的准确名称选择。列出分区只需 Python 标准库。

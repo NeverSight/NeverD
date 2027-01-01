@@ -463,6 +463,32 @@ Use `--node` with a device tree separately to check node availability.
 Neither mode probes a device, applies host modprobe rules or selects
 built-in drivers.
 
+### Resolve a saved module request
+
+To check a [guest module request](#replay-module-requests) against a GKI
+system DLKM image, pass the recorded name without a bus prefix.
+
+```sh
+python3 scripts/match_linux_drivers.py --package /images/system_dlkm.img \
+  --request-name rtnl-link-can --request-name char-major-108-0
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/system_dlkm.img --package-alias --request-name rtnl-link-can \
+  --stage-dir selected > modules.json
+```
+
+The `requests` array preserves input order. Each `name` can contain up to
+59 printable ASCII bytes, with no path, colon or wildcard. The guest ABI
+may impose a shorter limit. A direct name takes priority over matching
+aliases and sets `by_name` to true. The preview counts matching files
+under `package_matches`. The second command requires a single file,
+verifies its module name and, for an alias, checks its own `.modinfo`.
+
+With `--modules-alias` alone, the query can see only declared aliases.
+Add `--module-dir` to include direct names and `directory_matches`, or use
+`--module` to check specific files instead of an index. The query does not
+apply host configuration, resolve built-ins, load code or change a replay
+result. Use `--modalias` for device requests such as `pci:…`.
+
 ### Read DLKM partitions from an Android super image
 
 List the [logical partitions](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h)

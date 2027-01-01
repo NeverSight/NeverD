@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find candidate Linux modules for explicit device aliases or device-tree nodes.
+"""Find candidate Linux modules for a device, a tree node or a module request.
 
 Read a text modules.alias directly or from a module package. Alternatively,
 query .modinfo in selected files through NeverD. A match identifies a
@@ -22,13 +22,13 @@ if __package__:
     from .linux_device_tree import add_overlay_arguments, selected_tree, tree_image_names
     from .linux_image import image_headers, module_records
     from .linux_image_zip import package_sources
-    from .linux_module_catalogue import MAX_INDEX, DriverAliases, device_bus, of_node
+    from .linux_module_catalogue import MAX_INDEX, DriverAliases, device_bus, index_providers, of_node
     from .linux_module_package import add_package_options, check_package_options, module_package
 else:
     from linux_device_tree import add_overlay_arguments, selected_tree, tree_image_names
     from linux_image import image_headers, module_records
     from linux_image_zip import package_sources
-    from linux_module_catalogue import MAX_INDEX, DriverAliases, device_bus, of_node
+    from linux_module_catalogue import MAX_INDEX, DriverAliases, device_bus, index_providers, of_node
     from linux_module_package import add_package_options, check_package_options, module_package
 
 MAX_NODES = 256
@@ -42,18 +42,23 @@ def main():
     query = parser.add_mutually_exclusive_group(required=True)
     query.add_argument("--node", action="append", help="absolute device tree path, repeatable")
     query.add_argument("--modalias", action="append", help="literal device alias, repeatable")
+    query.add_argument("--request-name", action="append", help="literal module request without a bus prefix, repeatable")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--modules-alias", type=Path, help="text modules.alias from depmod")
     source.add_argument("--module", type=Path, action="append", help="a .ko file, repeatable")
     add_package_options(parser, source)
+    parser.add_argument("--module-dir", action="append", type=Path, default=[],
+                        help="search these roots for direct names with --request-name and --modules-alias")
     parser.add_argument("--package-alias", metavar="PATH", help="exact modules.alias path under --package-root")
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI for --module or a UKI package")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per module")
     args = parser.parse_args()
-    values = args.node or args.modalias
+    values = args.node or args.modalias or args.request_name
     if len(values) > MAX_NODES or len(set(values)) != len(values):
         parser.error(f"choose at most {MAX_NODES} distinct paths or aliases")
     check_package_options(parser, args)
+    if args.module_dir and not (args.request_name and args.modules_alias):
+        parser.error("--module-dir requires --request-name and --modules-alias")
     if (args.image or args.package_alias is not None) and not args.package:
         parser.error("--image and --package-alias require --package")
     if len(args.image) > 1 or len(args.partition) > 1:
@@ -63,8 +68,8 @@ def main():
     shared = bool(args.package and args.dtb_image is not None and args.dtb in (None, args.package))
     if args.node and not (args.dtb or shared):
         parser.error("--node requires a device tree")
-    if args.modalias and (args.dtb or args.dtb_index is not None or args.dtb_image is not None or args.overlays):
-        parser.error("--modalias cannot be combined with a device tree")
+    if not args.node and (args.dtb or args.dtb_index is not None or args.dtb_image is not None or args.overlays):
+        parser.error("only --node can be combined with a device tree")
     cli = shutil.which(args.neverd)
     if args.module and (not cli or args.timeout < 1 or len(args.module) > 64):
         parser.error("provide an executable CLI, positive timeout and at most 64 modules")
@@ -90,13 +95,19 @@ def match(args, cli, shared):
                 path, args.package_root or "lib/modules", None, args.timeout, args.ramdisk_index,
                 (lambda p: image_headers(cli, p, args.timeout)) if cli else None, partitions=args.partition,
                 metadata_slot=args.metadata_slot, backup_metadata=args.backup_metadata))
-        if args.modalias:
+        if args.request_name:
+            index = DriverAliases((), requests=True)
+            rows = [{"name": value} for value in args.request_name]
+            result["requests"] = rows
+        elif args.modalias:
             index = DriverAliases(device_bus(value) for value in args.modalias)
             rows = [{"modalias": value} for value in args.modalias]
+            result["aliases"] = rows
         else:
             tree = selected_tree(args, files=images if shared else None)
             rows = [of_node(tree, path) for path in args.node]
             index = DriverAliases()
+            result["nodes"] = rows
         if package:
             with package.alias_index(args.package_alias, MAX_INDEX) as (relative, stream):
                 result["package_alias"] = relative
@@ -108,12 +119,16 @@ def match(args, cli, shared):
             for path in args.module:
                 path = path.resolve(strict=True)
                 index.load_module(str(path), module_records(cli, path, args.timeout))
+        files = package.primary if package else index_providers(args.module_dir)
         for row in rows:
-            row["candidates"] = index.match(row["modalias"])
-            if package:
+            if args.request_name:
+                row["candidates"] = index.match_request(row["name"], files)
+            else:
+                row["candidates"] = index.match(row["modalias"])
+            if package or args.module_dir:
+                count = "package_matches" if package else "directory_matches"
                 for candidate in row["candidates"]:
-                    candidate["package_matches"] = len(package.primary.get(candidate["name"], ()))
-        result["aliases" if args.modalias else "nodes"] = rows
+                    candidate[count] = len(files.get(candidate["name"], ()))
         return result
 
 
