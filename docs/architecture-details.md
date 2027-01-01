@@ -33552,6 +33552,14 @@ filter call. For an access through the pointer, check bounds and
 record the bytes at both possible targets because a fault can occur
 on either side of the store.
 
+A conditional argument can keep the original target. Follow the saved
+EAX to a conditional move with a fresh comparison, or require both
+predecessors of a join to store a complete address in the same private
+word. Allow one reload for the outgoing argument and exclude overlap
+with any other access or outgoing slot. Check the callee with each
+argument list and record the union of their reads and writes. Both
+calls must replace the same pointer with the selected argument.
+
 For an equality test, the other arguments may name one or both distinct
 targets. The leaf can access the object through the compared pointer
 or reload the slot for the access. Track the defining load through

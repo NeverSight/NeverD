@@ -27624,9 +27624,14 @@ overwrite, including a possible two-word return.
 direct comparison after the protected call. It accepts equality with
 either target and checks that only the pointer word is read. It rejects
 an escaping difference and addresses still live on either return path.
-The final run in `SEHSourceRuns.AHandlerFollowsTheReplacedPointer`
+A run in `SEHSourceRuns.AHandlerFollowsTheReplacedPointer`
 returns this decision in the low word and the first object's value
-after the handler in the high word.
+after the handler in the high word. Four more runs select the original
+or second address and cover both normal return and a fault after the
+call. `X86SEHDisplay.AReplacementMayKeepTheOriginalTarget` checks a
+conditional move and a common spill with either predecessor order. It
+requires both sets of byte writes and rejects stale flags, a missing or
+partial definition, an overlapping access and an escaping address.
 
 `X86SEHDisplay.AParentComparisonCanReadTheWordInMemory` covers either
 operand order of a memory comparison and a subtraction into ECX. A branch
