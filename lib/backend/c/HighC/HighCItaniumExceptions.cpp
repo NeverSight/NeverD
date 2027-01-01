@@ -793,6 +793,8 @@ void HighCWriter::collectItaniumRunTargets() {
     bool Copies = false;
     size_t Actions = 0;
     bool TerminalOnly = false;
+    const HighExpr *Saved = nullptr;
+    bool SavedSelector = false;
     for (size_t J = I; J < Body.size(); ++J) {
       const auto &S = Body[J];
       if (!Ordinary(S) || ItaniumInvokes.count(&S) ||
@@ -819,6 +821,39 @@ void HighCWriter::collectItaniumRunTargets() {
       }
       if (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))
         break;
+      // A private cleanup can save its incoming exception before a
+      // destructor and reload it afterwards. Keep the actual store and
+      // load: the destructor can alias the slot. Matching addresses
+      // limit the shape, not the value the load will see.
+      if (!Actions && S.Kind == StmtKind::Store && S.StoreAddr && S.StoreVal &&
+          S.MemoryOrdering == NdMemoryOrdering::None &&
+          S.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          !highCExpressionHasEffect(*S.StoreAddr)) {
+        const auto *Value = unwrapIntegerView(S.StoreVal.get());
+        if (!Value || Value->Kind != ExprKind::Var)
+          break;
+        if (!Saved && Value->Var.Kind == MedVar::EHException)
+          Saved = S.StoreAddr.get();
+        else if (Saved && !SavedSelector &&
+                 Value->Var.Kind == MedVar::EHSelector)
+          SavedSelector = true;
+        else
+          break;
+        TerminalOnly = true;
+        continue;
+      }
+      if (Saved && Actions && S.Kind == StmtKind::Assign && S.Dst &&
+          S.Dst->Kind == ExprKind::Var && S.Val) {
+        const auto *Load = unwrapIntegerView(S.Val.get());
+        if (Load && Load->Kind == ExprKind::Load &&
+            Load->MemoryOrdering == NdMemoryOrdering::None &&
+            Load->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            Load->Operands.size() == 1 && Load->Operands[0] &&
+            Saved->structuralEq(*Load->Operands[0])) {
+          Saved = nullptr;
+          continue;
+        }
+      }
       // A landing PHI can extend the selector or clear availability.
       // Unlike a forwarded value, the visible assignment still prints
       // before the relay's outgoing jump, including its known bit.
@@ -857,6 +892,8 @@ void HighCWriter::collectItaniumRunTargets() {
                  (J + 1 < Body.size() && Body[J + 1].Addr == S.GotoTarget)) {
         break;
       }
+      if (Saved)
+        break;
       if (J + 1 == Body.size() ||
           (Body[J + 1].Addr != Start.Addr && isLabelAddress(Body[J + 1].Addr)))
         ItaniumRelays[Start.Addr] = {
@@ -895,6 +932,7 @@ bool HighCWriter::tryWriteItaniumRelay(va_t Target, size_t Calls, int Indent) {
   llvm::SaveAndRestore<va_t> Origin(EmittingAddr, 0);
   for (const auto &T : Relay.Body)
     if (T.Kind == StmtKind::Goto || T.Kind == StmtKind::Call ||
+        T.Kind == StmtKind::Store ||
         (T.Kind == StmtKind::Assign && !stmtHiddenFromC(T)))
       writeStmt(T, Indent);
   Relay.Printed = true;

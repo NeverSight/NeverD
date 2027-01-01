@@ -3071,6 +3071,82 @@ TEST(ItaniumHandlerBodies, APrivateCleanupKeepsItsLandingCopiesInOrder) {
   }
 }
 
+TEST(ItaniumHandlerBodies, APrivateCleanupReloadsItsSpillAfterTheCall) {
+  constexpr va_t Other = kPad + 0x20;
+  enum class Path { Own, Different, Replaced, Ordinary };
+  for (auto P : {Path::Own, Path::Different, Path::Replaced, Path::Ordinary}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    auto Arg = [] {
+      MedVar V = var(0);
+      V.Kind = MedVar::Param;
+      return HighExpr::makeVar(V, NdType::makeInt(8, false));
+    };
+    auto Slot = [&](unsigned Offset) {
+      return HighExpr::makeBinop(NdOp::INT_ADD, Arg(), constant(Offset));
+    };
+    auto First = statement(callAt("open", kRisky, kCall, true), kCall);
+    auto Last = statement(callAt("read", kRisky2, kOther, true), kOther);
+    auto Handle = branch(call("needed", kDtor + 64, {}), {First});
+    Handle.Kind = StmtKind::IfElse;
+    Handle.ElseBody = {statement(call("skip", kDtor + 48, {}, true))};
+    HighStmt Spill;
+    Spill.Kind = StmtKind::Store;
+    Spill.Addr = kPad + 4;
+    Spill.StoreAddr = Slot(16);
+    Spill.StoreVal = P == Path::Replaced ? constant(7) : exception();
+    auto Kind = Spill;
+    Kind.Addr = kPad + 8;
+    Kind.StoreAddr = Slot(24);
+    Kind.StoreVal = selector();
+    auto Release =
+        statement(call("release", kDtor, {Slot(16)}, true), kPad + 12);
+    auto Read = HighExpr::makeLoad(Slot(P == Path::Different ? 32 : 16),
+                                   NdType::makeInt(8, false));
+    auto Reload = assign(6, Read, kPad + 16);
+    auto F = cleanupFunction(cleanupSites({{kCall, kPad}, {kOther, Other}}),
+                             {Handle, Last, ret(constant(4))},
+                             {Spill, Kind, Release, Reload, resume(use(6)),
+                              anchor(Other), resume(exception())});
+    F.Params = {{"arg0", NdType::makeInt(8, false)}};
+    if (P == Path::Ordinary) {
+      auto Jump = anchor(kLater);
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = Spill.Addr;
+      F.Body.insert(F.Body.begin(), branch(Arg(), {Jump}));
+    }
+    F = located(F);
+    const auto Full = emit(F, false);
+    const auto Begin = Full.find("guarded(uint64_t arg0) {");
+    ASSERT_NE(Begin, std::string::npos) << Full;
+    const auto C = Full.substr(Begin);
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 2u) << C;
+    EXPECT_EQ(Text.count("release("), 1u) << C;
+    EXPECT_EQ(Text.count("_Unwind_Resume("), 2u) << C;
+    if (P != Path::Own) {
+      EXPECT_NE(C.find("goto L_401040;"), std::string::npos) << C;
+      continue;
+    }
+    EXPECT_EQ(Text.count("L_401040"), 0u) << C;
+    EXPECT_EQ(Text.count("no recovered semantics"), 0u) << C;
+    auto Save = C.find("*(uint64_t *)(arg0 + 0x10) = eh_exception;");
+    auto Select = C.find("*(int32_t *)(arg0 + 0x18) = eh_selector;");
+    auto Call = C.find("release(arg0 + 0x10);");
+    auto Load = C.find("t6 = *(uint64_t *)(arg0 + 0x10);", Call);
+    auto Exit = C.find("_Unwind_Resume((void *)t6);");
+    EXPECT_LT(Save, Select) << C;
+    EXPECT_LT(Select, Call) << C;
+    EXPECT_LT(Call, Load) << C;
+    EXPECT_LT(Load, Exit) << C;
+    EXPECT_NE(C.find("skip("), std::string::npos);
+    EXPECT_LT(Exit, C.find("skip(")) << C;
+    const HighSourceMap Locations{
+        observeHighStatement(F.Entry, {Spill.Addr, 0}, F.Body[4]),
+        observeHighStatement(F.Entry, {Reload.Addr, 0}, F.Body[7])};
+    checkLandingSpans(F, Locations, Full, "eh_exception", "t6 =");
+  }
+}
+
 TEST(ItaniumHandlerBodies, APrivateExitCanResumeAtTheFailingBridge) {
   constexpr va_t Other = kPad + 0x10;
   enum class Path {
