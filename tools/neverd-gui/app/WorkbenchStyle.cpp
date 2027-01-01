@@ -614,7 +614,8 @@ bool compactIconTool(const QToolButton &button) {
   const QSize icon = button.iconSize();
   return button.toolButtonStyle() == Qt::ToolButtonIconOnly &&
          button.popupMode() != QToolButton::MenuButtonPopup &&
-         !button.icon().isNull() && icon.width() < side && icon.height() < side;
+         !button.property("menuChevron").toBool() && !button.icon().isNull() &&
+         icon.width() < side && icon.height() < side;
 }
 
 /// Hover and selection use fills. A pointer click can also give a button
@@ -1511,9 +1512,8 @@ void WorkbenchStyle::drawControl(ControlElement element,
                         room.width(), line),
         upright ? Qt::Vertical : Qt::Horizontal, chrome("DockSeparator"),
         config::kDockingSeparatorHighlightWidth,
-        option->state & (State_MouseOver | State_Sunken)
-            ? chrome("DockSeparatorHover")
-            : QColor());
+        option->state & (State_MouseOver | State_Sunken) ? chrome("ResizeTrack")
+                                                         : QColor());
     return;
   }
   // The style paints a menu's items, so a shortcut can read quieter than its

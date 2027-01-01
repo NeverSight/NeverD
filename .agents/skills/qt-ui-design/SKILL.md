@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.166"
+  version: "1.167"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Distinguish a focused pane from a selected page, check F5 during language changes, and keep navigation feedback clear while dragging."
+  changelog: "Highlight the entire active workbench divider. Separate focus from selection and keep each command group with its feedback."
 ---
 # Qt UI Design
 
@@ -159,8 +159,9 @@ actions. Compare the folder with a warning and with a directory list.
 Compare Quick Start with a full history, an empty one and a missing file.
 Sweep the three actions, stop halfway and press. Does the shortcut
 identify the action without flashing? Compare a full toolbar with an
-idle one. Check a splitter in Jump and drag the Harness sidebar by its
-ends, not only over the short grip. Check reduced motion separately.
+idle one. Check that a workbench divider lights from end to end. Drag
+near the ends of both a splitter and the Harness sidebar; the latter
+keeps its short grip. Check reduced motion separately.
 Read the folder and date on the selected row in both high-contrast themes.
 Match the same file in the File menu and picker without opening it to
 choose an icon. Check About and Quick Start on both sides of a theme change.

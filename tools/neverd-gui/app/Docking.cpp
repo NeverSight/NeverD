@@ -159,7 +159,7 @@ protected:
   }
 };
 
-/// Hover reveals a short grip on the hairline. Dragging shows it immediately.
+/// A resting pointer lights the entire divider. A drag lights it immediately.
 class DockSeparator final : public KDDockWidgets::QtWidgets::Separator {
 public:
   DockSeparator(KDDockWidgets::Core::Separator *controller,
@@ -167,8 +167,7 @@ public:
       : Separator(controller, parent) {
     hoverDelay_.setSingleShot(true);
     hoverDelay_.setInterval(SeparatorHoverDelayMs);
-    connect(&hoverDelay_, &QTimer::timeout, this,
-            [this] { grip_.setActive(true); });
+    connect(&hoverDelay_, &QTimer::timeout, this, [this] { lightUp(); });
     connect(&Theme::instance(), &Theme::changed, this, [this] { update(); });
   }
 
@@ -180,7 +179,7 @@ protected:
     const int line = config.layoutSpacing();
     const int inset = (config.separatorThickness() - line) / 2;
     QPainter painter(this);
-    QColor accent = theme.chrome(QStringLiteral("DockSeparatorHover"));
+    QColor accent = theme.chrome(QStringLiteral("ResizeTrack"));
     accent.setAlphaF(accent.alphaF() * grip_.amount());
     // On whole device pixels, so the hairline stays one pixel at any scale.
     paintDeviceSeparator(
@@ -197,7 +196,7 @@ protected:
     // The cursors of Qt's own splitters and of GTK's panes.
     setCursor(horizontal() ? Qt::SplitVCursor : Qt::SplitHCursor);
     if (pressed_)
-      grip_.setActive(true, true);
+      lightUp(true);
     else
       hoverDelay_.start();
   }
@@ -215,14 +214,21 @@ protected:
       return;
     pressed_ = true;
     hoverDelay_.stop();
-    grip_.setActive(true, true);
+    lightUp(true);
   }
 
   void mouseMoveEvent(QMouseEvent *event) override {
     Separator::mouseMoveEvent(event);
+    if (!pressed_)
+      return;
     // The layout ends a drag whose release it never saw.
-    if (pressed_ && !KDDockWidgets::Core::Separator::isResizing())
+    if (!KDDockWidgets::Core::Separator::isResizing()) {
       release(event->position().toPoint());
+      return;
+    }
+    // KDDockWidgets raises the dividers again as it moves them. Keep
+    // the one being dragged above the perpendicular hairline.
+    QWidget::raise();
   }
 
   void mouseReleaseEvent(QMouseEvent *event) override {
@@ -233,6 +239,13 @@ protected:
 
 private:
   bool horizontal() const { return width() > height(); }
+
+  void lightUp(bool immediate = false) {
+    // Hit areas overlap at a T-junction. The active edge should draw
+    // over the end of the other divider, not underneath its hairline.
+    QWidget::raise();
+    grip_.setActive(true, immediate);
+  }
 
   void release(QPoint position) {
     pressed_ = false;

@@ -14,12 +14,15 @@
 #include <QFont>
 #include <QTextCharFormat>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QTextFormat>
 
 namespace neverd::gui {
 
 RecordDetails::RecordDetails(QWidget *Parent) : QPlainTextEdit(Parent) {
   setReadOnly(true);
+  setProperty("readPanel", true);
+  document()->setDocumentMargin(0);
   connect(&Theme::instance(), &Theme::changed, this,
           [this] { styleMetadata(extraSelections()); });
 }
@@ -38,7 +41,10 @@ void RecordDetails::setRecord(const QString &Title, const QString &Lead,
   Heading.setProperty(QTextFormat::FontSizeAdjustment, 1);
   Cursor.insertText(Title, Heading);
   const int Start = Cursor.position();
-  Cursor.insertText(Lead, QTextCharFormat{});
+  // An ID-only record has no lead. Reset the type here rather than
+  // relying on an insertion that may be empty to end the heading.
+  Cursor.setCharFormat(QTextCharFormat{});
+  Cursor.insertText(Lead);
   const int End = Cursor.position();
   Cursor.insertText(Body);
   const int Tail = Cursor.position();

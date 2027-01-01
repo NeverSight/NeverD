@@ -20,6 +20,7 @@ class QPushButton;
 class QTreeWidget;
 
 namespace neverd::gui {
+class IconLabel;
 class PluginServices;
 class RecordDetails;
 class SecondaryTextDelegate;
@@ -31,6 +32,8 @@ public:
                                QWidget *Parent = nullptr);
 
 private:
+  enum class Notice { Hint, Success, Error };
+  void showStatus(Notice Kind, const QString &Text);
   void refresh();
   void selectPlugin();
   void filterPlugins();
@@ -47,6 +50,7 @@ private:
   QLabel *Empty;
   QString LastVisibleId;
   RecordDetails *Details;
+  IconLabel *StatusIcon;
   QLabel *Status;
   QPushButton *Toggle, *Retry, *Uninstall, *Location;
 };

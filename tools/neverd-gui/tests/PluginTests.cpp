@@ -35,6 +35,7 @@
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QGraphicsView>
@@ -56,6 +57,8 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
+#include <QTextFormat>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
@@ -491,7 +494,22 @@ raise SystemExit(run(handler))
     QVERIFY(!details->toPlainText().isEmpty());
   }
 
+  void managerBrowsesFilteredInstallationsWithoutLeavingTheQuery_data() {
+    QTest::addColumn<int>("choice");
+    for (auto choice :
+         {Theme::Choice::Dark, Theme::Choice::Light,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+          Theme::Choice::System})
+      QTest::newRow(qPrintable(Theme::choiceName(choice))) << int(choice);
+  }
+
   void managerBrowsesFilteredInstallationsWithoutLeavingTheQuery() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore =
+        qScopeGuard([&theme, old = theme.choice()] { theme.setChoice(old); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
     // Missing manifests are still actionable saved registrations. No provider
     // or persisted settings are needed for this list.
     QTemporaryDir directory;
@@ -502,8 +520,8 @@ raise SystemExit(run(handler))
       const auto prefix =
           i == 1 ? QStringLiteral("nested-").repeated(10) : QString();
       QFile file(directory.filePath(prefix + "reports-" + suffix + ".json"));
-      records.push_back(
-          {("tools-" + suffix).toStdString(), file.filesystemFileName()});
+      records.push_back({("tools-" + suffix).toStdString(),
+                         file.filesystemFileName(), i != 1});
     }
     Session session(QStringLiteral(TEST_WORKER));
     auto &services = session.pluginServices();
@@ -521,13 +539,45 @@ raise SystemExit(run(handler))
     QCOMPARE(list->topLevelItemCount(), 12);
     filter->setFocus();
     QTRY_VERIFY(filter->hasFocus());
+    auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
+    auto *retry = manager.findChild<QPushButton *>("pluginManagerRetry");
+    QVERIFY(toggle && retry);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    const auto capture = [&](const QString &state) {
+      if (!captures.isEmpty()) {
+        QVERIFY(QDir().mkpath(captures));
+        QVERIFY(manager.grab().save(captures + "/manager-" + state + "-" +
+                                    QTest::currentDataTag() + ".png"));
+      }
+    };
+    capture("catalog");
     filter->setText("REPORTS");
     filter->setCursorPosition(2);
+    QCoreApplication::processEvents();
+    const auto verb = toggle->text();
+    const auto next = retry->geometry();
+    const auto field = filter->geometry();
     QTest::keyClick(filter, Qt::Key_Down);
+    QCoreApplication::processEvents();
+    capture("filtered");
+    QVERIFY(verb != toggle->text());
+    // The action now reads Enable, but neither its neighbour nor the filter
+    // should move as the selection changes.
+    QCOMPARE(retry->geometry(), next);
+    QCOMPARE(filter->geometry(), field);
     QCOMPARE(list->currentItem(), list->topLevelItem(1));
     QCOMPARE(list->currentItem()->text(0), QStringLiteral("tools-01"));
     const auto text = details->toPlainText();
     QVERIFY(text.contains("reports-01.json"));
+    // This missing registration has no version or display name after
+    // the heading. The diagnostic must still use regular body type.
+    auto cursor = details->textCursor();
+    cursor.movePosition(QTextCursor::Start);
+    const auto heading = cursor.charFormat().fontWeight();
+    QVERIFY(cursor.movePosition(QTextCursor::NextBlock));
+    QVERIFY(cursor.movePosition(QTextCursor::NextCharacter));
+    QVERIFY(cursor.charFormat().fontWeight() < heading);
+    QVERIFY(!cursor.charFormat().hasProperty(QTextFormat::FontSizeAdjustment));
     // A path can match beyond the end of the visible name column.
     // Removing its alias must change the actual painted row.
     auto *row = list->currentItem();
@@ -566,8 +616,28 @@ raise SystemExit(run(handler))
     QTest::keyClick(filter, Qt::Key_Down);
     QVERIFY(!list->currentItem());
     QVERIFY(details->toPlainText().isEmpty());
+    QCoreApplication::processEvents();
+    capture("empty");
+    QCOMPARE(filter->geometry(), field);
     filter->clear();
     QCOMPARE(list->currentItem(), last);
+
+    // Retrying a missing manifest reports the failure. An explicit
+    // disable succeeds and must not inherit the previous error mark.
+    auto *status = manager.findChild<QLabel *>("pluginManagerStatus");
+    auto *mark = manager.findChild<QLabel *>("pluginManagerStatusIcon");
+    QVERIFY(status && mark && retry->isEnabled());
+    retry->click();
+    QCOMPARE(status->property("statusTone").toString(),
+             QStringLiteral("error"));
+    const auto errorImage = mark->pixmap().toImage();
+    QVERIFY(!errorImage.isNull());
+    capture("error");
+    toggle->click();
+    QVERIFY(status->property("statusTone").toString().isEmpty());
+    QVERIFY(!mark->pixmap().isNull());
+    QVERIFY(mark->pixmap().toImage() != errorImage);
+    capture("disabled");
   }
 
   void managerProjectsTheSharedCatalog() {

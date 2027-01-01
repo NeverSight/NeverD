@@ -237,12 +237,12 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   const auto secondary = key ? QString() : value.toString();
   const bool hasHint = key ? !labels.isEmpty() : !secondary.isEmpty();
   QString alias = index.data(SearchAliasRole).toString();
-  // The command Return will run can differ from the one under the mouse.
-  // High contrast already outlines the selected row.
-  const bool markCommand = hint_ == Hint::Shortcut &&
-                           (option.state & QStyle::State_Selected) &&
-                           !Theme::instance().highContrast();
-  if (!markCommand && !hasHint && alias.isEmpty() && words_.isEmpty()) {
+  // Return follows the selection, not the pointer, in both the command
+  // palette and Jump. High contrast already outlines the selected row.
+  const bool markSelection = (key || hint_ == Hint::Address) &&
+                             (option.state & QStyle::State_Selected) &&
+                             !Theme::instance().highContrast();
+  if (!markSelection && !hasHint && alias.isEmpty() && words_.isEmpty()) {
     QStyledItemDelegate::paint(painter, option, index);
     return;
   }
@@ -328,7 +328,7 @@ void SecondaryTextDelegate::paint(QPainter *painter,
           item.direction);
     }
   }
-  if (markCommand) {
+  if (markSelection) {
     // Stay inside the six-pixel leading padding, even on a command
     // with no icon or key. Don't shift text as the selection moves.
     const int height = item.fontMetrics.height();
