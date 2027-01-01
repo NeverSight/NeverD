@@ -23,6 +23,11 @@ SetCompressorDictSize 32
 !include x64.nsh
 !insertmacro GetParameters
 !insertmacro GetOptions
+!insertmacro un.GetParameters
+
+; Per-user installs and updates run without UAC. Per-machine operations elevate
+; only when required.
+RequestExecutionLevel user
 
 Name "NeverD"
 OutFile "${OUTPUT}"
@@ -58,6 +63,116 @@ ShowUninstDetails show
 Var Scope
 Var HelperResult
 Var HelperOutput
+Var Privilege
+Var TokenType
+Var CommandFlags
+Var RequestedDirectory
+Var HasRequestedDirectory
+Var AutoUpdate
+Var NeedElevation
+Var RelaunchTarget
+
+!macro NEVERD_ELEVATION PREFIX
+Function ${PREFIX}CheckPrivileges
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  UserInfo::GetAccountType
+  Pop $Privilege
+  StrCpy $TokenType 0
+  System::Call 'kernel32::GetCurrentProcess() p .r0'
+  System::Call 'advapi32::OpenProcessToken(p r0, i 8, *p .r1) i .r2'
+  ${If} $2 != 0
+    ; TokenElevationType is 3 for an administrator with a filtered UAC token.
+    System::Call 'advapi32::GetTokenInformation(p r1, i 18, *i .r3, i 4, *i .r2) i .r0'
+    ${If} $0 != 0
+      StrCpy $TokenType $3
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r1)'
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+Function ${PREFIX}Elevate
+  Push $0
+  Push $1
+  Push $2
+  !if "${PREFIX}" == ""
+    ${GetParameters} $0
+    StrCpy $1 "$EXEPATH"
+    StrCpy $0 "/NeverDElevated $0"
+  !else
+    ; The uninstaller may be running from a temporary copy.
+    StrCpy $1 "$INSTDIR\Uninstall.exe"
+    StrCpy $0 "/NeverDElevated"
+    IfSilent 0 +2
+    StrCpy $0 "/S /NeverDElevated"
+  !endif
+  System::Call 'kernel32::SetEnvironmentVariableW(w "NEVERD_SETUP_EXE", w r1) i .r2'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "NEVERD_SETUP_ARGS", w r0) i .r2'
+  ; Encoded PowerShell starts NEVERD_SETUP_EXE elevated and returns its exit code.
+  nsExec::Exec '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand dAByAHkAIAB7ACAAJABpACAAPQAgAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABEAGkAYQBnAG4AbwBzAHQAaQBjAHMALgBQAHIAbwBjAGUAcwBzAFMAdABhAHIAdABJAG4AZgBvADsAIAAkAGkALgBGAGkAbABlAE4AYQBtAGUAIAA9ACAAJABlAG4AdgA6AE4ARQBWAEUAUgBEAF8AUwBFAFQAVQBQAF8ARQBYAEUAOwAgACQAaQAuAEEAcgBnAHUAbQBlAG4AdABzACAAPQAgACQAZQBuAHYAOgBOAEUAVgBFAFIARABfAFMARQBUAFUAUABfAEEAUgBHAFMAOwAgACQAaQAuAFUAcwBlAFMAaABlAGwAbABFAHgAZQBjAHUAdABlACAAPQAgACQAdAByAHUAZQA7ACAAJABpAC4AVgBlAHIAYgAgAD0AIAAnAHIAdQBuAGEAcwAnADsAIAAkAHAAIAA9ACAAWwBEAGkAYQBnAG4AbwBzAHQAaQBjAHMALgBQAHIAbwBjAGUAcwBzAF0AOgA6AFMAdABhAHIAdAAoACQAaQApADsAIAAkAHAALgBXAGEAaQB0AEYAbwByAEUAeABpAHQAKAApADsAIABlAHgAaQB0ACAAJABwAC4ARQB4AGkAdABDAG8AZABlACAAfQAgAGMAYQB0AGMAaAAgAHsAIABlAHgAaQB0ACAAMQAyADIAMwAgAH0A'
+  Pop $0
+  ${If} $0 == "1223"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Administrator permission was declined. NeverD was not changed." /SD IDOK
+  ${ElseIf} $0 == "error"
+    StrCpy $0 1
+    MessageBox MB_OK|MB_ICONSTOP "NeverD could not start an administrator process. NeverD was not changed." /SD IDOK
+  ${EndIf}
+  SetErrorLevel $0
+  Quit
+FunctionEnd
+!macroend
+!insertmacro NEVERD_ELEVATION ""
+!insertmacro NEVERD_ELEVATION "un."
+
+Function ReadCommandOptions
+  ${GetParameters} $CommandFlags
+  StrCpy $HasRequestedDirectory 0
+  StrCpy $RequestedDirectory ""
+  StrLen $9 $CommandFlags
+  StrCpy $8 0
+  option_loop:
+    ${If} $8 >= $9
+      Goto option_done
+    ${EndIf}
+    StrCpy $7 $CommandFlags 3 $8
+    ${If} $7 == "/D="
+      StrCpy $6 " "
+      ${If} $8 > 0
+        IntOp $5 $8 - 1
+        StrCpy $6 $CommandFlags 1 $5
+      ${EndIf}
+      ${If} $6 == " "
+        IntOp $5 $8 + 3
+        StrCpy $RequestedDirectory $CommandFlags "" $5
+        StrCpy $HasRequestedDirectory 1
+        StrCpy $CommandFlags $CommandFlags $8
+        Goto option_done
+      ${EndIf}
+    ${EndIf}
+    IntOp $8 $8 + 1
+    Goto option_loop
+  option_done:
+FunctionEnd
+
+!macro NEVERD_HAS_FLAG OPTION TARGET
+  StrCpy ${TARGET} 0
+  ClearErrors
+  ${GetOptions} $CommandFlags "${OPTION}" $1
+  ${IfNot} ${Errors}
+    StrCpy ${TARGET} 1
+  ${EndIf}
+  ClearErrors
+!macroend
+
+Var FlagCurrentUser
+Var FlagAllUsers
+Var FlagElevated
 
 !macro NEVERD_HELPER PREFIX
 Function ${PREFIX}RunHelper
@@ -77,6 +192,12 @@ FunctionEnd
 !macroend
 !insertmacro NEVERD_HELPER ""
 !insertmacro NEVERD_HELPER "un."
+
+!macro NEVERD_ABORT MESSAGE CODE
+  SetErrorLevel ${CODE}
+  MessageBox MB_OK|MB_ICONSTOP "${MESSAGE}" /SD IDOK
+  Abort "${MESSAGE}"
+!macroend
 
 Section "NeverD" SEC_MAIN
   SectionIn RO
@@ -100,6 +221,23 @@ Section "NeverD" SEC_MAIN
     ${EndIf}
   ${EndIf}
 
+  ${If} $AutoUpdate == 1
+    ${If} $1 == ""
+      !insertmacro NEVERD_ABORT "NeverD is not registered in the selected installation scope. The current installation was not changed." 1
+    ${EndIf}
+    ${If} $HasRequestedDirectory != 1
+    ${OrIf} $RequestedDirectory != $INSTDIR
+      !insertmacro NEVERD_ABORT "The requested update directory does not match the registered NeverD installation. The current installation was not changed." 1
+    ${EndIf}
+  ${EndIf}
+
+  ${If} $Scope == "Machine"
+    Call CheckPrivileges
+    ${If} $Privilege != "Admin"
+      !insertmacro NEVERD_ABORT "Administrator permission is required to install NeverD for all users. The current installation was not changed." 1
+    ${EndIf}
+  ${EndIf}
+
   ${If} $2 != ""
     SetErrorLevel 1
     MessageBox MB_OK|MB_ICONSTOP "NeverD is already installed for a different installation scope in $2.$\r$\nUninstall that copy first, or run this installer with the same scope to upgrade it." /SD IDOK
@@ -117,6 +255,8 @@ Section "NeverD" SEC_MAIN
 
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteINIStr "$INSTDIR\neverd-installer.ini" "NeverD" "InstallMode" "WindowsInstaller"
+  WriteINIStr "$INSTDIR\neverd-installer.ini" "NeverD" "Scope" "$Scope"
   WriteRegStr SHCTX "${UNINST_KEY}" "DisplayName" "NeverD"
   WriteRegStr SHCTX "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr SHCTX "${UNINST_KEY}" "Publisher" "NeverSight"
@@ -191,20 +331,92 @@ Function .onInit
       Abort
     ${EndIf}
   SetRegView 64
+  Call ReadCommandOptions
+  !insertmacro NEVERD_HAS_FLAG "/AutoUpdate" $AutoUpdate
+  !insertmacro NEVERD_HAS_FLAG "/CurrentUser" $FlagCurrentUser
+  !insertmacro NEVERD_HAS_FLAG "/AllUsers" $FlagAllUsers
+  !insertmacro NEVERD_HAS_FLAG "/NeverDElevated" $FlagElevated
+
+  ${If} $AutoUpdate == 1
+    IntOp $3 $FlagCurrentUser + $FlagAllUsers
+    ${If} $3 != 1
+      !insertmacro NEVERD_ABORT "A NeverD update must specify exactly one installation scope." 1
+    ${EndIf}
+  ${EndIf}
+
+  Call CheckPrivileges
+  ${If} $Privilege != "Admin"
+    StrCpy $NeedElevation 0
+    ${If} $FlagAllUsers == 1
+      StrCpy $NeedElevation 1
+    ${ElseIf} $FlagCurrentUser == 0
+      ReadRegStr $3 HKLM "${UNINST_KEY}" "InstallLocation"
+      ReadRegStr $4 HKCU "${UNINST_KEY}" "InstallLocation"
+      ${If} $3 != ""
+      ${OrIf} $4 == ""
+        ; Preserve the default per-machine interactive installation for admins.
+        ${If} $TokenType == 3
+          StrCpy $NeedElevation 1
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    ${If} $NeedElevation == 1
+      ${If} $FlagElevated == 1
+        !insertmacro NEVERD_ABORT "NeverD setup did not receive administrator permission." 1
+      ${EndIf}
+      Call Elevate
+    ${EndIf}
+  ${EndIf}
+
   !insertmacro MULTIUSER_INIT
   SectionSetFlags ${SEC_MAIN} 17
-  ${GetParameters} $0
+
+  ; Upgrades retain the choices recorded by the previous installation.
+  ReadRegDWORD $3 SHCTX "${UNINST_KEY}" "DesktopShortcuts"
+  ${If} $3 == "0"
+    !insertmacro UnselectSection ${SEC_DESKTOP}
+  ${EndIf}
+  ReadRegDWORD $3 SHCTX "${UNINST_KEY}" "AddToPath"
+  ${If} $3 == "0"
+    !insertmacro UnselectSection ${SEC_PATH}
+  ${EndIf}
+
   ClearErrors
-  ${GetOptions} $0 "/NoDesktopShortcuts" $1
+  ${GetOptions} $CommandFlags "/NoDesktopShortcuts" $1
   ${IfNot} ${Errors}
     !insertmacro UnselectSection ${SEC_DESKTOP}
   ${EndIf}
   ClearErrors
-  ${GetOptions} $0 "/NoModifyPath" $1
+  ${GetOptions} $CommandFlags "/NoModifyPath" $1
   ${IfNot} ${Errors}
     !insertmacro UnselectSection ${SEC_PATH}
   ${EndIf}
   ClearErrors
+FunctionEnd
+
+Function .onInstSuccess
+  StrCpy $RelaunchTarget ""
+  ClearErrors
+  ${GetOptions} $CommandFlags "/RelaunchGUI" $1
+  ${IfNot} ${Errors}
+    StrCpy $RelaunchTarget "$INSTDIR\bin\neverd-gui.exe"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $CommandFlags "/RelaunchHarness" $1
+  ${IfNot} ${Errors}
+    StrCpy $RelaunchTarget "$INSTDIR\bin\neverd-harness-gui.exe"
+  ${EndIf}
+  ClearErrors
+  ${If} $RelaunchTarget != ""
+    SetOutPath "$TEMP"
+    Call CheckPrivileges
+    ${If} $Privilege == "Admin"
+      ; Hand the application to the desktop shell so it does not inherit elevation.
+      Exec '"$WINDIR\explorer.exe" "$RelaunchTarget"'
+    ${Else}
+      Exec '"$RelaunchTarget"'
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit
@@ -213,6 +425,15 @@ Function un.onInit
   ${If} $0 == $INSTDIR
   ${AndIf} $0 != ""
     StrCpy $Scope "Machine"
+    Call un.CheckPrivileges
+    ${If} $Privilege != "Admin"
+      ${un.GetParameters} $CommandFlags
+      ${If} $CommandFlags == "/NeverDElevated"
+      ${OrIf} $CommandFlags == "/S /NeverDElevated"
+        !insertmacro NEVERD_ABORT "Administrator permission is required to uninstall NeverD for all users." 1
+      ${EndIf}
+      Call un.Elevate
+    ${EndIf}
     SetShellVarContext all
     Return
   ${EndIf}
@@ -249,6 +470,7 @@ Section "Uninstall"
 
   Delete "$INSTDIR\NeverD.ico"
   Delete "$INSTDIR\neverd-installed-files.txt"
+  Delete "$INSTDIR\neverd-installer.ini"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey SHCTX "${UNINST_KEY}"

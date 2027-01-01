@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 import zipfile
@@ -20,6 +21,7 @@ INSTALL_MODES = (
     "MacOSCliTar",
     "WindowsPortableZip",
     "WindowsCliZip",
+    "WindowsInstaller",
     "LinuxPortableTar",
     "LinuxCliTar",
     "LinuxDeb",
@@ -46,6 +48,11 @@ def infer_modes(name: str) -> list[str]:
         return ["MacOSSignedPkg"]
     if "macos" in lower or lower.endswith(".tar.xz") and "darwin" in lower:
         return ["MacOSCliTar"] if cli else ["MacOSPortableTar"]
+    if re.fullmatch(
+        r"neverd-.+-windows-(?:x64|x86_64|amd64|arm64|aarch64)-setup\.exe",
+        lower,
+    ) and "-cli-" not in lower:
+        return ["WindowsInstaller"]
     if lower.endswith(".zip"):
         return ["WindowsCliZip"] if cli else ["WindowsPortableZip"]
     if lower.endswith(".deb"):

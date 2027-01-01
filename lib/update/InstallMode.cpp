@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <string>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -160,6 +161,8 @@ std::string_view installModeName(InstallMode Mode) {
     return "WindowsPortableZip";
   case InstallMode::WindowsCliZip:
     return "WindowsCliZip";
+  case InstallMode::WindowsInstaller:
+    return "WindowsInstaller";
   case InstallMode::LinuxPortableTar:
     return "LinuxPortableTar";
   case InstallMode::LinuxCliTar:
@@ -175,7 +178,12 @@ std::string_view installModeName(InstallMode Mode) {
 }
 
 bool installModeCanApply(InstallMode Mode) {
-  return Mode == InstallMode::MacOSSignedPkg || installModeIsPortable(Mode);
+  return Mode == InstallMode::MacOSSignedPkg ||
+         installModeUsesUpdateHelper(Mode);
+}
+
+bool installModeUsesUpdateHelper(InstallMode Mode) {
+  return Mode == InstallMode::WindowsInstaller || installModeIsPortable(Mode);
 }
 
 bool installModeCanDownload(InstallMode Mode) {
@@ -217,6 +225,39 @@ InstallProbe currentInstallProbe() {
   return Probe;
 }
 
+InstallMode detectWindowsInstallMode(const InstallProbe &Probe) {
+  const auto Exists = Probe.Exists ? Probe.Exists : defaultExists;
+  std::string Exe = Probe.ExecutablePath;
+  if (Exe.empty())
+    return InstallMode::Unknown;
+  for (char &Char : Exe)
+    if (Char == '\\')
+      Char = '/';
+  const auto Slash = Exe.rfind('/');
+  if (Slash == std::string::npos)
+    return InstallMode::WindowsCliZip;
+  const std::string Dir = Exe.substr(0, Slash);
+  if (Probe.BundlePath.empty() && !Exists(Dir + "/neverd-gui.exe"))
+    return InstallMode::WindowsCliZip;
+  const auto ParentSlash = Dir.rfind('/');
+  if (ParentSlash != std::string::npos) {
+    std::string Leaf = Dir.substr(ParentSlash + 1);
+    for (char &Char : Leaf)
+      if (Char >= 'A' && Char <= 'Z')
+        Char = static_cast<char>(Char - 'A' + 'a');
+    if (Leaf == "bin") {
+      const std::string Root = Dir.substr(0, ParentSlash);
+      // The marker belongs to this copy only. A portable ZIP remains portable
+      // even when another copy of NeverD is installed on the same computer.
+      if (Exists(Root + "/neverd-installer.ini") ||
+          (Exists(Root + "/Uninstall.exe") &&
+           Exists(Root + "/neverd-installed-files.txt")))
+        return InstallMode::WindowsInstaller;
+    }
+  }
+  return InstallMode::WindowsPortableZip;
+}
+
 InstallMode detectInstallMode(const InstallProbe &Probe) {
   const auto Exists = Probe.Exists ? Probe.Exists : defaultExists;
   const auto Run = Probe.Run ? Probe.Run : defaultRun;
@@ -245,12 +286,9 @@ InstallMode detectInstallMode(const InstallProbe &Probe) {
     return InstallMode::MacOSCliTar;
   return InstallMode::Unknown;
 #elif defined(_WIN32)
+  (void)Exists;
   (void)Run;
-  if (Exe.empty())
-    return InstallMode::Unknown;
-  if (hasDesktopGui(Probe, Exe))
-    return InstallMode::WindowsPortableZip;
-  return InstallMode::WindowsCliZip;
+  return detectWindowsInstallMode(Probe);
 #else
   if (!Exe.empty()) {
     const auto Deb = Run({"dpkg", "-S", Exe});

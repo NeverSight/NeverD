@@ -22,7 +22,7 @@ from release_digest import sha256_file
 ARCHES = {"x64": "x64", "x86_64": "x64", "amd64": "x64",
           "arm64": "arm64", "aarch64": "arm64"}
 ARCHIVE_NAME = re.compile(r"neverd-(?P<version>.+)-windows-(?P<arch>x64|x86_64|amd64|arm64|aarch64)\.zip")
-RESERVED = {"uninstall.exe", "neverd.ico", "neverd-installed-files.txt"}
+RESERVED = {"uninstall.exe", "neverd.ico", "neverd-installed-files.txt", "neverd-installer.ini"}
 NSIS_URL = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip"
 NSIS_SHA256 = "c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1"
 NSIS_LIMIT = 2 ** 31

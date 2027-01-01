@@ -436,7 +436,7 @@ void HarnessUpdate::applyVerified() {
                   .arg(packagePath_, installCommand_));
     return;
   }
-  if (update::installModeIsPortable(mode_) && !packagePath_.isEmpty()) {
+  if (update::installModeUsesUpdateHelper(mode_) && !packagePath_.isEmpty()) {
     update::PortableApplyRequest request;
     request.Mode = mode_;
     request.ArchivePath = packagePath_.toStdString();
@@ -467,8 +467,14 @@ void HarnessUpdate::applyVerified() {
     QStringList arguments;
     for (std::size_t i = 1; i < plan->LaunchCommand.size(); ++i)
       arguments.append(QString::fromStdString(plan->LaunchCommand[i]));
-    QProcess::startDetached(QString::fromStdString(plan->LaunchCommand.front()),
-                            arguments);
+    const bool started = QProcess::startDetached(
+        QString::fromStdString(plan->LaunchCommand.front()), arguments);
+    if (!started && mode_ == update::InstallMode::WindowsInstaller) {
+      setStatus(tr("Could not start the NeverD update. The current "
+                   "installation was not changed."),
+                State::Failed);
+      return;
+    }
     QCoreApplication::quit();
     return;
   }

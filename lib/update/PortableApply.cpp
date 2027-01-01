@@ -8,6 +8,7 @@
 #include "neverd/support/FilePath.h"
 #include "neverd/update/Update.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -426,9 +427,244 @@ bool updatePathIsSafe(std::string_view Path, std::string *Error) {
   return true;
 }
 
+/// Windows NSIS upgrade.
+std::optional<std::string>
+windowsInstallerArguments(const PortableApplyRequest &Request,
+                          WindowsInstallScope Scope, std::string *Error) {
+  auto normalize = [](std::string Text) {
+    std::replace(Text.begin(), Text.end(), '/', '\\');
+    return Text;
+  };
+  auto lower = [](std::string Text) {
+    for (char &Char : Text)
+      if (Char >= 'A' && Char <= 'Z')
+        Char = static_cast<char>(Char - 'A' + 'a');
+    return Text;
+  };
+  const auto Archive = normalize(Request.ArchivePath);
+  const auto Slash = Archive.rfind('\\');
+  const auto Name =
+      lower(Slash == std::string::npos ? Archive : Archive.substr(Slash + 1));
+  constexpr std::string_view Suffix = "-setup.exe";
+  if (Name.size() < Suffix.size() ||
+      Name.compare(Name.size() - Suffix.size(), Suffix.size(), Suffix) != 0) {
+    setError(Error, "the update package is not a NeverD Windows installer");
+    return std::nullopt;
+  }
+
+  std::string Dir = normalize(Request.InstallRoot);
+  for (unsigned char Char : Dir) {
+    if (Char < 32 || Char == '"' || Char == '<' || Char == '>' || Char == '|' ||
+        Char == '*' || Char == '?') {
+      setError(Error,
+               "invalid characters in the Windows installation directory");
+      return std::nullopt;
+    }
+  }
+  while (Dir.size() > 3 && Dir.back() == '\\')
+    Dir.pop_back();
+  if (Dir.empty() || Dir.size() > 900) {
+    setError(Error, "invalid Windows installation directory");
+    return std::nullopt;
+  }
+
+  std::string Args = "/S ";
+  Args += Scope == WindowsInstallScope::Machine ? "/AllUsers" : "/CurrentUser";
+  Args += " /AutoUpdate";
+  if (Request.Relaunch) {
+    const auto Target = lower(normalize(Request.RelaunchPath));
+    if (Target == lower(Dir + "\\bin\\neverd-gui.exe"))
+      Args += " /RelaunchGUI";
+    else if (Target == lower(Dir + "\\bin\\neverd-harness-gui.exe"))
+      Args += " /RelaunchHarness";
+    else {
+      setError(Error,
+               "invalid application to relaunch after the Windows update");
+      return std::nullopt;
+    }
+  }
+  // NSIS requires /D to be the final argument and does not accept quotes.
+  Args += " /D=" + Dir;
+  return Args;
+}
+std::optional<std::string>
+windowsInstallerUpdateScript(const PortableApplyRequest &Request,
+                             std::string *Error) {
+  if (Request.Mode != InstallMode::WindowsInstaller) {
+    setError(Error, "install mode is not the Windows installer");
+    return std::nullopt;
+  }
+  if (!portableApplyRequestIsSafe(Request, Error))
+    return std::nullopt;
+  const auto Machine =
+      windowsInstallerArguments(Request, WindowsInstallScope::Machine, Error);
+  const auto User =
+      windowsInstallerArguments(Request, WindowsInstallScope::User, Error);
+  if (!Machine || !User)
+    return std::nullopt;
+
+  auto quote = [](std::string_view Text) {
+    std::string Out = powershellQuote(Text);
+    for (const char *Quote :
+         {"\xE2\x80\x98", "\xE2\x80\x99", "\xE2\x80\x9A", "\xE2\x80\x9B"}) {
+      std::size_t At = 0;
+      while ((At = Out.find(Quote, At)) != std::string::npos) {
+        Out.insert(At, Quote);
+        At += 6;
+      }
+    }
+    return Out;
+  };
+
+  std::ostringstream Out;
+  Out << "$GuiPid = " << Request.GuiPid << "\n"
+      << "$WorkerPid = " << Request.WorkerPid << "\n"
+      << "$Archive = " << quote(Request.ArchivePath) << "\n"
+      << "$InstallRoot = " << quote(Request.InstallRoot) << "\n"
+      << "$Relaunch = "
+      << quote(Request.Relaunch ? Request.RelaunchPath : std::string()) << "\n"
+      << "$Expected = " << quote(Request.ArchiveSha256) << "\n"
+      << "$HelperDir = " << quote(Request.HelperDirectory) << "\n"
+      << "$MachineArguments = " << quote(*Machine) << "\n"
+      << "$UserArguments = " << quote(*User) << "\n";
+
+  Out << R"NEVERD_PS($ErrorActionPreference = 'Stop'
+$Lock = $null
+$Started = $false
+$Message = $null
+try {
+  [Environment]::CurrentDirectory = $HelperDir
+  Set-Location -LiteralPath $HelperDir
+  $InstallRoot = $InstallRoot.Replace('/', '\').TrimEnd('\')
+  $Deadline = [DateTime]::UtcNow.AddSeconds(120)
+  while ($true) {
+    $Busy = $false
+    foreach ($Id in @($GuiPid, $WorkerPid)) {
+      if ($Id -gt 0) {
+        $Waiting = Get-Process -Id $Id -ErrorAction SilentlyContinue
+        if ($null -ne $Waiting) { $Busy = $true }
+      }
+    }
+    foreach ($Worker in @(Get-Process -Name 'neverd-worker' -ErrorAction SilentlyContinue)) {
+      try {
+        if ($Worker.Path -and $Worker.Path.StartsWith($InstallRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+          $Busy = $true
+        }
+      } catch {}
+    }
+    if (-not $Busy) { break }
+    if ([DateTime]::UtcNow -ge $Deadline) {
+      throw 'Timed out waiting for NeverD to close. Close all NeverD processes and try again.'
+    }
+    Start-Sleep -Milliseconds 250
+  }
+
+  # Keep the verified installer readable but prevent modification or deletion.
+  $Lock = [IO.File]::Open($Archive, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+  $Sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $Actual = ([BitConverter]::ToString($Sha.ComputeHash($Lock))).Replace('-', '').ToLowerInvariant()
+  } finally {
+    $Sha.Dispose()
+  }
+  if ($Actual -ne $Expected.ToLowerInvariant()) {
+    throw 'The downloaded installer does not match the expected SHA-256. The installer was not run.'
+  }
+
+  $Scopes = @()
+  foreach ($ScopeName in @('Machine', 'User')) {
+    $Hive = if ($ScopeName -eq 'Machine') { [Microsoft.Win32.RegistryHive]::LocalMachine } else { [Microsoft.Win32.RegistryHive]::CurrentUser }
+    $Base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($Hive, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+      $Key = $Base.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\NeverD')
+      if ($null -ne $Key) {
+        try {
+          $Location = [string]$Key.GetValue('InstallLocation', '')
+          if ($Location) {
+            $Registered = [IO.Path]::GetFullPath($Location.Replace('/', '\')).TrimEnd('\')
+            if ([string]::Equals($Registered, [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+              $Scopes += $ScopeName
+            }
+          }
+        } finally { $Key.Dispose() }
+      }
+    } finally { $Base.Dispose() }
+  }
+  if ($Scopes.Count -ne 1) {
+    throw 'This NeverD directory is not registered as a single installed copy. Install the newer setup package manually or use the portable ZIP.'
+  }
+
+  $Info = New-Object System.Diagnostics.ProcessStartInfo
+  $Info.FileName = $Archive
+  $Info.WorkingDirectory = $HelperDir
+  $Info.UseShellExecute = $true
+  if ($Scopes[0] -eq 'Machine') {
+    $Info.Arguments = $MachineArguments
+    $Info.Verb = 'runas'
+  } else {
+    $Info.Arguments = $UserArguments
+  }
+
+  try {
+    $Process = [System.Diagnostics.Process]::Start($Info)
+    if ($null -eq $Process) { throw 'Windows did not start the installer.' }
+  } catch {
+    $Cancelled = $false
+    $Cause = $_.Exception
+    while ($null -ne $Cause) {
+      if ($Cause -is [System.ComponentModel.Win32Exception] -and $Cause.NativeErrorCode -eq 1223) {
+        $Cancelled = $true
+      }
+      $Cause = $Cause.InnerException
+    }
+    if ($Cancelled) {
+      throw 'Administrator permission was declined. The update was cancelled.'
+    }
+    throw
+  }
+  $Started = $true
+  # Wait only for the installer, not for the NeverD process it relaunches.
+  $Process.WaitForExit()
+  $ExitCode = $Process.ExitCode
+  $Process.Dispose()
+  if ($ExitCode -eq 1223) {
+    $Started = $false
+    throw 'Administrator permission was declined. The update was cancelled.'
+  }
+  if ($ExitCode -ne 0) {
+    throw "The NeverD installer exited with code $ExitCode."
+  }
+} catch {
+  $Message = 'NeverD update failed: ' + $_.Exception.Message
+  if (-not $Started) {
+    $Message += [Environment]::NewLine + 'The current installation was not changed.'
+  }
+} finally {
+  if ($null -ne $Lock) { $Lock.Dispose() }
+}
+
+if ($null -ne $Message) {
+  [Console]::Error.WriteLine($Message)
+  try {
+    [IO.File]::WriteAllText((Join-Path $HelperDir 'windows-installer-update.log'), $Message)
+  } catch {}
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show($Message, 'NeverD Update', 'OK', 'Error')
+  } catch {}
+  if (-not [string]::IsNullOrWhiteSpace($Relaunch) -and [IO.File]::Exists($Relaunch)) {
+    try { Start-Process -FilePath $Relaunch } catch {}
+  }
+  exit 1
+}
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+exit 0
+)NEVERD_PS";
+  return Out.str();
+}
 bool portableApplyRequestIsSafe(const PortableApplyRequest &Request,
                                 std::string *Error) {
-  if (!installModeIsPortable(Request.Mode)) {
+  if (!installModeUsesUpdateHelper(Request.Mode)) {
     setError(Error, "install mode is not a portable archive");
     return false;
   }
@@ -463,6 +699,9 @@ bool portableApplyRequestIsSafe(const PortableApplyRequest &Request,
     setError(Error, "archive digest is missing");
     return false;
   }
+  if (Request.Mode == InstallMode::WindowsInstaller &&
+      !windowsInstallerArguments(Request, WindowsInstallScope::Machine, Error))
+    return false;
   return true;
 }
 
@@ -475,7 +714,9 @@ planPortableApply(const PortableApplyRequest &Request, std::string *Error) {
   Plan.BackupDirectory = Request.InstallRoot + ".neverd-update-backup";
 #ifdef _WIN32
   Plan.HelperPath = pathToUTF8(pathFromUTF8(Request.HelperDirectory) /
-                               "apply-portable-update.ps1");
+                               (Request.Mode == InstallMode::WindowsInstaller
+                                    ? "apply-windows-installer-update.ps1"
+                                    : "apply-portable-update.ps1"));
   Plan.LaunchCommand = {"powershell.exe", "-NoProfile", "-ExecutionPolicy",
                         "Bypass",         "-File",      Plan.HelperPath};
 #else
@@ -498,11 +739,19 @@ writePortableApplyHelper(const PortableApplyRequest &Request,
     setError(Error, "cannot create helper directory");
     return std::nullopt;
   }
+  std::string Script;
+  if (Request.Mode == InstallMode::WindowsInstaller) {
+    auto Generated = windowsInstallerUpdateScript(Request, Error);
+    if (!Generated)
+      return std::nullopt;
+    Script = std::move(*Generated);
+  } else {
 #ifdef _WIN32
-  const auto Script = windowsHelperScript(Request, *Plan);
+    Script = windowsHelperScript(Request, *Plan);
 #else
-  const auto Script = unixHelperScript(Request, *Plan);
+    Script = unixHelperScript(Request, *Plan);
 #endif
+  }
   std::ofstream Out(pathFromUTF8(Plan->HelperPath), std::ios::binary);
   if (!Out) {
     setError(Error, "cannot write helper script");
@@ -594,6 +843,10 @@ bool swapPortableDirectories(std::string_view InstallRoot,
 
 bool applyPortableArchive(const PortableApplyRequest &Request,
                           std::string *Error) {
+  if (!installModeIsPortable(Request.Mode)) {
+    setError(Error, "install mode is not a portable archive");
+    return false;
+  }
   auto Plan = planPortableApply(Request, Error);
   if (!Plan)
     return false;
