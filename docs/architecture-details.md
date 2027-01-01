@@ -26485,6 +26485,13 @@ entry, operation or transfer between them keeps separate statements. A
 comparison of two names is short even when an integer cast is needed.
 Keep the casts in the output.
 
+In a retry loop a sentinel test can also guard a predicate call. When
+both failures reach the same break, HighC keeps the argument read, the
+call and the second comparison in order on the right of `&&`. A visible
+integer capture stays an assignment there, with its own source span.
+An intervening store, a nonlocal entry or a protected call keeps the
+nested branches. HighIR never evaluates the guarded operand eagerly.
+
 HighC can put a short exit before nested work instead of enclosing the
 work in an `else`. A write on the exit path stays before the transfer.
 Compare the exit with the work and its immediate children, not just

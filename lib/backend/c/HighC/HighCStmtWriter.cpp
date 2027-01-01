@@ -1363,6 +1363,99 @@ allowedTagTests(const HighStmt &First) {
   return Tests;
 }
 
+// A plain integer carrier needs neither a storage projection nor a second
+// write for availability. It can participate in an expression at the same
+// point on the same path.
+static bool plainIntegerCarrier(HighCWriter &W, const HighExpr &E,
+                                unsigned Bytes) {
+  if (E.Kind != ExprKind::Var ||
+      (E.Var.Kind != MedVar::Temp && E.Var.Kind != MedVar::Reg))
+    return false;
+  const auto Word = [Bytes](const TypeRef &T) {
+    return T && T->Kind == NdTypeKind::Int && !T->IsEnum && T->Size == Bytes;
+  };
+  const auto Name = W.varName(E.Var);
+  return Word(E.Type) && Word(W.declaredTypeNamed(Name)) &&
+         !W.AddressTakenNames.count(Name) && !W.statedVariableTypeNamed(Name) &&
+         !W.UnknownOnlyNames.count(Name) &&
+         !W.DeferredUnknownFlags.count(Name) && !W.CopyForward.count(Name) &&
+         !W.FieldForward.count(Name) && !W.ValueForward.count(Name) &&
+         !W.placeVarText(E, 0) && !W.frameSlotVarText(E);
+}
+
+// A sentinel check and a predicate guard the same retry. Keep the argument
+// read and the call sequenced *inside* the second operand: neither may run
+// on the sentinel path. In particular this is not an eager HighIR BOOL_AND.
+static bool writeGuardedRetry(HighCWriter &W, const HighStmt &Guard,
+                              int Indent) {
+  const auto *Loop = W.ContinuedLoop;
+  if (!Loop || Loop->Body.size() < 2 ||
+      &Loop->Body[Loop->Body.size() - 2] != &Guard ||
+      Loop->Body.back().Kind != StmtKind::Break || Guard.Kind != StmtKind::If ||
+      Guard.Body.size() < 2 || Guard.Cond->Kind != ExprKind::BinOp ||
+      Guard.Cond->Op != NdOp::INT_NOTEQUAL ||
+      Guard.Cond->Operands[1]->Kind != ExprKind::Const || W.GoLowered ||
+      W.FinallyTest || !W.GotoTargets.empty() || !W.GotoTargetUses.empty() ||
+      !W.SEHLandings.empty() || !W.SEHLandingsBehind.empty() ||
+      !W.ItaniumInvokes.empty() || !W.MsvcInvokes.empty())
+    return false;
+  const auto &Test = Guard.Body.back();
+  if (Test.Kind != StmtKind::If || !Test.Cond || Test.Body.empty() ||
+      Test.Cond->Kind != ExprKind::BinOp ||
+      (Test.Cond->Op != NdOp::INT_EQUAL &&
+       Test.Cond->Op != NdOp::INT_NOTEQUAL) ||
+      Test.Cond->Operands[1]->Kind != ExprKind::Const ||
+      Test.Body.back().Kind != StmtKind::Continue || W.stmtHiddenFromC(Test) ||
+      W.stmtSuppressedAsDead(Test) || W.BitFieldStatements.count(&Test))
+    return false;
+  const auto Captures = llvm::ArrayRef(Guard.Body).drop_back();
+  llvm::SmallVector<const HighStmt *, 2> Visible;
+  for (const auto &S : Captures) {
+    if (S.Kind != StmtKind::Assign || !S.Val || S.IsPhiCopy || S.KeepsName ||
+        S.LeavesTry || S.AbnormalExit || W.BitFieldStatements.count(&S))
+      return false;
+    if (&S == &Captures.back()) {
+      const auto *Call = returnedCall(*S.Val);
+      if (!Call || W.knownVoidCall(*Call) || isNoreturnCallExpr(*Call) ||
+          Call->IntrinsicId != Intrinsic::None)
+        return false;
+    } else if (S.Val->Kind != ExprKind::Load) {
+      return false;
+    }
+    if (W.stmtHiddenFromC(S))
+      continue;
+    if ((!Visible.empty() && &S != &Captures.back()) ||
+        W.stmtSuppressedAsDead(S) || !S.Val->Type ||
+        S.Val->Type->Kind != NdTypeKind::Int || !S.Dst ||
+        !plainIntegerCarrier(W, *S.Dst, S.Val->Type->Size))
+      return false;
+    Visible.push_back(&S);
+  }
+  auto &OS = W.OS;
+  OS << "if (" << W.exprStr(*Guard.Cond) << " && ";
+  if (!Visible.empty()) {
+    OS << "(";
+    for (const HighStmt *S : Visible)
+      W.writeMappedStmt(*S, [&] {
+        const auto Name = W.varName(S->Dst->Var);
+        OS << Name << " = "
+           << W.assignedText(W.declaredTypeNamed(Name), *S->Val,
+                             W.exprStr(*S->Val))
+           << ", ";
+      });
+  }
+  W.writeMappedStmt(Test, [&] {
+    OS << logicalConditionOperand(W.condStr(*Test.Cond), /*IsAnd=*/true);
+  });
+  if (!Visible.empty())
+    OS << ")";
+  OS << ") {\n";
+  W.writeBracedBody(Test.Body, Indent + 1);
+  W.emitIndent(Indent);
+  OS << "}\n";
+  return true;
+}
+
 void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   // A call that may unwind into a landing pad calls through the support
   // routine, which says when the pad receives its exception.
@@ -2588,6 +2681,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         break;
       }
     }
+    if (ElseIf != &Stmt && writeGuardedRetry(*this, Stmt, Indent))
+      break;
     if (!HasElse && CanJoin(Stmt.Body) && Simple(Stmt.Cond)) {
       const HighStmt &Inner = Stmt.Body.front();
       if (Inner.Kind == StmtKind::If && Simple(Inner.Cond) &&
@@ -3491,19 +3586,12 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
   // A real object, a partial value or an intervening conversion must
   // retain its assignment. A full integer local is just a result carrier.
   const auto &Read = *Ret.RetVal;
-  const auto Name = varName(Read.Var);
+  if (!plainIntegerCarrier(*this, Read, FuncReturnType->Size))
+    return false;
   const auto Word = [&](const TypeRef &T) {
     return T && T->Kind == NdTypeKind::Int && !T->IsEnum &&
            T->Size == FuncReturnType->Size;
   };
-  if ((Read.Var.Kind != MedVar::Temp && Read.Var.Kind != MedVar::Reg) ||
-      !Word(Read.Type) || !Word(declaredTypeNamed(Name)) ||
-      AddressTakenNames.count(Name) || statedVariableTypeNamed(Name) ||
-      UnknownOnlyNames.count(Name) || DeferredUnknownFlags.count(Name) ||
-      CopyForward.count(Name) || FieldForward.count(Name) ||
-      ValueForward.count(Name) || placeVarText(Read, 0) ||
-      frameSlotVarText(Read))
-    return false;
 
   // Check the entire tree before printing. An arm that inherits the
   // result from an earlier definition still needs the join.
