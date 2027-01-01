@@ -23565,6 +23565,16 @@ section in the same symbol table. Recompute only the comparison operand
 as a word-sized sum in the linked address space. Comparing just the
 offset with the section size would change the result on wraparound.
 
+An amd64 instruction lookup may retry at a different position in the
+linked text. Two unsigned tests must reject the same loop-carried
+position below the section start and at or above its end. On the
+in-range path, subtracting that start and shifting right gives the
+index. Require all three relocation fields, including the same start
+symbol in the lower test and subtraction. When the retry adds a
+selected callback minus a loaded base to the position, use the linked
+values of the two in-section callbacks only for the subtraction.
+Storing the selected callback still stores a relocatable address.
+
 A different i386 loop uses only segment-relative offsets. Its first
 and one-past values stay numeric if a real FS/GS load, the induction
 step, the bound and every use agree. A flat pointer with the same bits

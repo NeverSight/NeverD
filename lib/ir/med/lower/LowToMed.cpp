@@ -1651,8 +1651,8 @@ void preserveSectionComparison(MedBlock &B, const LowFunc &Low,
       Sub.Opcode != NdOp::INT_SUB || !Sub.Output.isTemp() ||
       Sub.Inputs[0] != Copy.Output || !Sub.Inputs[1].isConst() ||
       Sub.Inputs[1].Offset != Limit.ConstVal ||
-      !Sites->isSectionExtent(Image, Lea.Address, Lea.Size, Base.ConstVal,
-                              Cmp.Address, Cmp.Size, Limit.ConstVal))
+      !Sites->isSectionExtent(Image, {Lea.Address, Lea.Size, Base.ConstVal},
+                              {Cmp.Address, Cmp.Size, Limit.ConstVal}))
     return;
 
   MedOp Numeric;
@@ -1666,6 +1666,159 @@ void preserveSectionComparison(MedBlock &B, const LowFunc &Low,
                                      ConstantAddressProvenance::Scalar));
   Test.Inputs[K] = Numeric.Output;
   B.Ops.insert(B.Ops.begin() + (&Test - B.Ops.data()), std::move(Numeric));
+}
+
+// An IP lookup can retry with (selected function - runtime base) + IP.
+// The selected function can also escape as a callback. Keep that use
+// relocatable, and use its link-time bits only for the coordinate delta.
+void bindTextRetry(MedFunc &F, MedBlock &Header, const LowFunc &Low,
+                   const BinaryImage &Image, const X86LinuxPatchSites &Sites,
+                   size_t &Remaining, llvm::function_ref<int()> NewId) {
+  // The two unsigned rejection edges must test the same loop-carried
+  // position and lead to the same slow path. Only fallthrough can index.
+  using Field = X86LinuxPatchSites::ExtentField;
+  MedVar Position;
+  va_t Miss = InvalidVA;
+  const auto Guard = [&](MedBlock &B, bool Lower, Field &Limit) -> MedBlock * {
+    if (B.Succs.size() != 2 || B.Ops.empty() || B.isRuntimeEntry() ||
+        size_t(B.Id) >= Low.Blocks.size())
+      return nullptr;
+    const auto &Br = B.Ops.back();
+    if (Br.Opcode != NdOp::COND_BR || !Br.Inputs[0].isConst())
+      return nullptr;
+    const auto *Test = localDefinition(B, Br.Inputs[1]);
+    if (!Test || Test->Opcode != (Lower ? NdOp::INT_LESS : NdOp::INT_LESSEQUAL))
+      return nullptr;
+    const auto &V = Test->Inputs[Lower ? 0 : 1];
+    const auto &K = Test->Inputs[Lower ? 1 : 0];
+    if (V.Kind != MedVar::Reg || V.Size != 8 || !K.isConst() || K.Size != 8 ||
+        K.Provenance != ConstantAddressProvenance::Scalar)
+      return nullptr;
+    if (Lower) {
+      Position = V;
+      Miss = Br.Inputs[0].ConstVal;
+    } else if (V != Position || Br.Inputs[0].ConstVal != Miss) {
+      return nullptr;
+    }
+    const auto &Block = Low.Blocks[B.Id];
+    const auto &Insts = Block.InstructionBoundaries;
+    if (Block.StartAddr != B.StartAddr || Insts.size() < 2 ||
+        Insts.back().Address != Br.Addr)
+      return nullptr;
+    const auto &Cmp = Insts[Insts.size() - 2];
+    if (!Cmp.OpCount || Cmp.Address + Cmp.Size != Br.Addr)
+      return nullptr;
+    const auto &Sub = Block.Ops[Cmp.FirstOp];
+    if (Sub.Opcode != NdOp::INT_SUB || !Sub.Output.isTemp() ||
+        Sub.Inputs[0] != NdVar::reg(V.RegOff, 8) || !Sub.Inputs[1].isConst() ||
+        Sub.Inputs[1].Offset != K.ConstVal)
+      return nullptr;
+    Limit = {Cmp.Address, Cmp.Size, K.ConstVal};
+    for (int Id : B.Succs) {
+      auto &Next = F.Blocks[Id];
+      if (Next.StartAddr == B.EndAddr && Next.StartAddr != Miss &&
+          Next.Preds.size() == 1 && !Next.isRuntimeEntry())
+        return &Next;
+    }
+    return nullptr;
+  };
+  Field Begin, End;
+  auto *Upper = Guard(Header, true, Begin);
+  auto *Index = Upper ? Guard(*Upper, false, End) : nullptr;
+  if (!Index || size_t(Index->Id) >= Low.Blocks.size())
+    return;
+  auto Phi = llvm::find_if(Header.Phis, [&](const PhiNode &P) {
+    return P.Output == Position && !P.ExceptionalEntry && P.Args.size() == 2;
+  });
+  if (Phi == Header.Phis.end())
+    return;
+  const auto &Block = Low.Blocks[Index->Id];
+  if (Block.StartAddr != Index->StartAddr)
+    return;
+  // The same base must be subtracted to form the unsigned bucket number.
+  const MedOp *Offset = nullptr;
+  bool Indexed = false;
+  for (const auto &Op : Index->Ops) {
+    if (Op.Dead)
+      continue;
+    if (Op.Opcode == NdOp::INT_SUB && Op.Output.Size == 8 &&
+        Op.Inputs[0] == Position && Op.Inputs[1].Size == 8 &&
+        Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == Begin.Target &&
+        Op.Inputs[1].Provenance == ConstantAddressProvenance::Scalar)
+      Offset = &Op;
+    if (Offset && Op.Opcode == NdOp::INT_RIGHT &&
+        Op.Inputs[0] == Offset->Output && Op.Inputs[1].isConst() &&
+        Op.Inputs[1].ConstVal && Op.Inputs[1].ConstVal < 64) {
+      Indexed = true;
+      break;
+    }
+  }
+  if (!Indexed)
+    return;
+  const auto &Insts = Block.InstructionBoundaries;
+  auto Sub = llvm::find_if(Insts, [&](const LowInstructionBoundary &I) {
+    return I.Address == Offset->Addr;
+  });
+  if (Sub == Insts.end() ||
+      !Sites.isSectionExtent(Image, Begin, End,
+                             Field{Sub->Address, Sub->Size, Begin.Target}))
+    return;
+
+  // A COPY on the retry edge can be separated from the sum by tests.
+  // Follow only single-predecessor blocks. Charge empty blocks too.
+  for (auto [Id, Value] : Phi->Args) {
+    while (size_t(Id) < F.Blocks.size() && Id != Header.Id &&
+           !Value.isConst() && Value.Size == 8) {
+      auto &B = F.Blocks[Id];
+      if (B.isRuntimeEntry() || Remaining <= B.Ops.size())
+        return;
+      Remaining -= B.Ops.size() + 1;
+      auto *Add = localDefinition(B, Value);
+      if (Add && Add->Opcode == NdOp::COPY) {
+        Value = Add->Inputs[0];
+        Add = localDefinition(B, Value);
+      }
+      if (!Add) {
+        if (B.Preds.size() != 1)
+          break;
+        Id = B.Preds.front();
+        continue;
+      }
+      if (Add->Opcode != NdOp::INT_ADD || Add->Inputs[1] != Position ||
+          Add->Inputs[0].Size != 8)
+        break;
+      auto *Delta = localDefinition(B, Add->Inputs[0]);
+      if (!Delta || Delta->Opcode != NdOp::INT_SUB)
+        break;
+      const auto *Base = localDefinition(B, Delta->Inputs[1]);
+      const auto *Choice = localDefinition(B, Delta->Inputs[0]);
+      if (!Base || Base->Opcode != NdOp::LOAD || Base->Output.Size != 8 ||
+          !Choice || Choice->Opcode != NdOp::SELECT)
+        break;
+      const auto InText = [&](const MedVar &V) {
+        return V.isConst() && V.Size == 8 &&
+               V.Provenance == ConstantAddressProvenance::CodeAddress &&
+               Begin.Target <= V.ConstVal && V.ConstVal < End.Target &&
+               Sites.CallbackEntries.contains(V.ConstVal);
+      };
+      if (!InText(Choice->Inputs[1]) || !InText(Choice->Inputs[2]))
+        break;
+      MedOp Numeric;
+      Numeric.Opcode = NdOp::SELECT;
+      Numeric.Addr = Choice->Addr;
+      Numeric.Output.Id = NewId();
+      Numeric.Output.TheArch = Image.Arch;
+      Numeric.Output.Size = 8;
+      Numeric.addInput(Choice->Inputs[0]);
+      for (unsigned I : {1u, 2u})
+        Numeric.addInput(MedVar::makeConst(Choice->Inputs[I].ConstVal, 8,
+                                           ConstantAddressProvenance::Scalar));
+      Delta->Inputs[0] = Numeric.Output;
+      B.Ops.insert(B.Ops.begin() + (Choice - B.Ops.data()) + 1,
+                   std::move(Numeric));
+      return;
+    }
+  }
 }
 
 void bindComparedHead(MedFunc &F, MedBlock &B, const LowFunc &Low,
@@ -2200,6 +2353,7 @@ void bindLinkedLiteralSlices(MedFunc &Func, const LowFunc &Low,
 // No other occurrence of the number acquires this provenance.
 void bindLinkedCursors(MedFunc &Func, const LowFunc &Low,
                        const BinaryImage &Image, PerCpuCursors &Segments,
+                       const X86LinuxPatchSites *TextSites,
                        llvm::function_ref<int()> NewId) {
   if (Image.functionHasBytePatch(Func.Entry))
     return;
@@ -2225,11 +2379,14 @@ void bindLinkedCursors(MedFunc &Func, const LowFunc &Low,
     bool Loaded = false;
   };
   llvm::SmallDenseMap<Key, Head, 4> Candidates;
+  size_t TextWork = limits::kMaxSSAFunctionOps;
   for (auto &B : Func.Blocks) {
     bindComparedHead(Func, B, Low, Image, Word, NewId);
     bindRetainedCursorBounds(Func, B, Low, Image, Word, ByAddress, Remaining);
     if (B.Preds.size() != 2)
       continue;
+    if (TextSites && !B.Phis.empty() && TextWork)
+      bindTextRetry(Func, B, Low, Image, *TextSites, TextWork, NewId);
     for (auto &Phi : B.Phis) {
       if (Phi.Output.Size != 8 || Phi.ExceptionalEntry || Phi.Args.size() != 2)
         continue;
@@ -7620,7 +7777,10 @@ LowToMedConverter::convertFunction(const LowFunc &SourceLow, Arch TheArch,
         PerCpuCursors Segments;
         if (PerCpu && HasTable && HasSegmentAccess)
           Segments.Objects = LinuxCalls->PerCpuObjects;
+        // Callback operands may already have code provenance. A retry
+        // does not require an unclassified register seed.
         bindLinkedCursors(Func, Low, *Image, Segments,
+                          CheckAddressSeeds ? AddressSites : nullptr,
                           [this] { return allocVarId(); });
         if (PerCpu && HasSegmentAccess)
           bindPerCpuOffsets(Func, *Image, Segments);

@@ -23921,6 +23921,123 @@ TEST(X86LinuxKernelSource, LinkedSectionLimitKeepsTheMachineComparison) {
     }
 }
 
+TEST(X86LinuxKernelSource, TextIndexAndStoredCallbackUseSeparateAddresses) {
+  // Both consumers see the same CMOV result. The store needs a relocatable
+  // callback. The retry computes a position in the original instruction map.
+  constexpr va_t Left = Entry + 96, Right = Entry + 112, End = Entry + 128;
+  enum class Proof {
+    Exact,
+    MissingLower,
+    OtherTable,
+    WrongSection,
+    NoSubtractionField,
+    ShiftedBase,
+    OtherPosition,
+    Signed,
+    Patched,
+  };
+  for (auto Kind :
+       {Proof::Exact, Proof::MissingLower, Proof::OtherTable,
+        Proof::WrongSection, Proof::NoSubtractionField, Proof::ShiftedBase,
+        Proof::OtherPosition, Proof::Signed, Proof::Patched}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x49, 0x89, 0xf8,              // mov r8,rdi
+        0x49, 0x81, 0xf8, 0, 0, 0, 0, // loop: cmp r8,begin
+        0x72, 23,                      // jb outside
+        0x49, 0x81, 0xf8, 0, 0, 0, 0, // cmp r8,end
+        0x73, 14,                      // jae outside
+        0x4c, 0x89, 0xc0,              // mov rax,r8
+        0x48, 0x2d, 0, 0, 0, 0,       // sub rax,begin
+        0x48, 0xc1, 0xe8, 3,           // shr rax,3
+        0xc3,                          // ret
+        0x85, 0xd2,                    // outside: test edx,edx
+        0x48, 0xc7, 0xc1, 0, 0, 0, 0, // mov rcx,left
+        0x48, 0xc7, 0xc0, 0, 0, 0, 0, // mov rax,right
+        0x48, 0x0f, 0x45, 0xc1,        // cmovne rax,rcx
+        0x48, 0x89, 0x46, 8,           // mov [rsi+8],rax
+        0x48, 0x2b, 0x06,              // sub rax,[rsi]
+        0x4c, 0x01, 0xc0,              // add rax,r8
+        0x4c, 0x39, 0xc0,              // cmp rax,r8
+        0x74, 10,                      // je done
+        0x48, 0x85, 0xc0,              // test rax,rax
+        0x74, 5,                       // je done
+        0x49, 0x89, 0xc0,              // mov r8,rax
+        0xeb, 0xb3,                    // jmp loop
+        0xc3};                         // done: ret
+    // clang-format on
+    const auto Size = Code.size();
+    Code.resize(End - Entry, 0xc3);
+    if (Kind == Proof::Signed)
+      Code[10] = 0x7c;
+    if (Kind == Proof::OtherPosition) {
+      Code[62] = 0x48;
+      Code[64] = 0xf0; // add rax,rsi
+    }
+    auto I = linkedSiteImage(Arch::X64, std::move(Code), ".records", 16);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Size = Size;
+    const auto Add = [&](unsigned Offset, va_t Target, const char *Name,
+                         unsigned Index, bool Function = false) {
+      llvm::support::endian::write32le(I.Segments.front().Data.data() + Offset,
+                                       Target);
+      if ((Offset == 6 && Kind == Proof::MissingLower) ||
+          (Offset == 26 && Kind == Proof::NoSubtractionField))
+        return;
+      auto R = linkedAssemblyReference(true, Entry + Offset, Target,
+                                       Function ? 1 : 0, Name);
+      R.SymbolIndex = Index;
+      R.ELF->Ordinal = I.Relocations.size();
+      auto &S = *R.ELF->Symbol;
+      S.TableSectionIndex = Offset == 26 && Kind == Proof::OtherTable ? 6 : 5;
+      if (Offset == 15 && Kind == Proof::WrongSection)
+        S.SectionIndex = 2;
+      if (Function) {
+        S.Type = llvm::ELF::STT_FUNC;
+        I.addSymbol(Name, Target, 1, true).Origin = NameOrigin::Stated;
+      }
+      I.Relocations.push_back(std::move(R));
+    };
+    Add(6, Entry, "text_first", 1);
+    Add(15, End, "text_past", 2);
+    Add(26, Entry + (Kind == Proof::ShiftedBase), "text_first", 1);
+    Add(40, Left, "handler_left", 3, true);
+    Add(47, Right, "handler_right", 4, true);
+    if (Kind == Proof::Patched)
+      I.BytePatchRanges.emplace_back(Entry + 26, 1);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const MedOp *Store = nullptr, *Sub = nullptr;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops) {
+          if (!Op.Dead && Op.Opcode == NdOp::STORE && Op.Addr == Entry + 55)
+            Store = &Op;
+          if (!Op.Dead && Op.Opcode == NdOp::INT_SUB && Op.Addr == Entry + 59)
+            Sub = &Op;
+        }
+      ASSERT_TRUE(Store && Sub) << C.str();
+      const auto Check = [&](const MedVar &V, ConstantAddressProvenance P) {
+        const MedOp *Select = nullptr;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.Opcode == NdOp::SELECT && Op.Output == V)
+              Select = &Op;
+        ASSERT_TRUE(Select) << C.str();
+        EXPECT_EQ(Select->Inputs[1].ConstVal, Left);
+        EXPECT_EQ(Select->Inputs[2].ConstVal, Right);
+        EXPECT_EQ(Select->Inputs[1].Provenance, P);
+        EXPECT_EQ(Select->Inputs[2].Provenance, P);
+      };
+      Check(Store->Inputs[1], ConstantAddressProvenance::CodeAddress);
+      Check(Sub->Inputs[0], Kind == Proof::Exact
+                                ? ConstantAddressProvenance::Scalar
+                                : ConstantAddressProvenance::CodeAddress);
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RepeatedTransferRelocatesOnlyItsAddresses) {
   // Copy a linked member address through a register before a REP with a
   // variable count. Identical bits in the count or fill word are not proof.

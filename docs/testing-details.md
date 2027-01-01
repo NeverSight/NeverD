@@ -10134,6 +10134,14 @@ and wraparound. A missing or local end label, an interior bound, a
 different section or symbol table, an addend, changed bytes or a signed
 comparison must not establish that pair.
 
+Run `X86LinuxKernelSource.TextIndexAndStoredCallbackUseSeparateAddresses`
+for a text lookup with a retry edge. Trace the store and the retry
+subtraction independently through the same conditional choice. Moving
+both callbacks must change their stored addresses but not the numeric
+positions used for indexing. Repeat with incomplete relocation evidence,
+a different section or symbol table, a displaced start, a signed guard,
+a different position in the retry sum and patched input.
+
 For a linked callback, move code and data and check the actual bytes
 stored, including the field in a mixed mutable record. Exercise the
 comparison before and after replacing the initial callback. Cover
