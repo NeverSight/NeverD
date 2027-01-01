@@ -3753,6 +3753,49 @@ TEST(MedLLVMDirectData, MaskedBodiesDoNotDemandTheirPointerDependencies) {
   EXPECT_FALSE(Module->getFunction("probe")->isDeclaration());
 }
 
+TEST(MedLLVMDirectData, ARelocatedPointerAlreadyAddressesTheWritableTable) {
+  constexpr va_t Holder = 0x5000;
+  constexpr va_t Slot = DataVA + 8;
+  BinaryImage Image = image(Arch::MIPS64EL, BinaryFormat::ELF);
+  Image.MIPS.emplace();
+  Image.MIPS->ABI = MIPSABI::N64;
+  Image.addSymbol("visit", 0x1888, 4, /*IsFunc=*/true);
+  Segment Storage;
+  Storage.VA = Holder;
+  Storage.Flags = SegmentFlags::Readable;
+  Storage.Size = Storage.FileSz = Image.getPointerSize();
+  for (unsigned I = 0; I < Storage.Size; ++I)
+    Storage.Data.push_back(static_cast<uint8_t>(Slot >> (8 * I)));
+  Image.Segments.push_back(std::move(Storage));
+  Image.DataPtrRelocSlots.insert(Holder);
+  Image.DataPtrRelocTargetOwners.emplace(Holder, DataVA);
+  MedFunc F = function(Image);
+  F.CC = CallingConv::MIPS_N64;
+  load(F, Image, Holder, 8);
+  load(F, Image, Slot, 8);
+  auto &Ops = F.Blocks.front().Ops;
+  Ops[1].Inputs[0] = Ops[0].Output;
+  finish(F, Image);
+  llvm::LLVMContext Context;
+  auto Module = emit(Image, {F}, Context);
+  ASSERT_NE(Module, nullptr);
+  auto *Probe = Module->getFunction("probe");
+  ASSERT_NE(Probe, nullptr);
+  promoteRegisters(*Probe);
+  std::vector<llvm::LoadInst *> Loads;
+  for (auto &B : *Probe)
+    for (auto &I : B)
+      if (auto *L = llvm::dyn_cast<llvm::LoadInst>(&I); L && L->isVolatile())
+        Loads.push_back(L);
+  ASSERT_EQ(Loads.size(), 2u);
+  // The first load gets the relocated address. Subtracting the original
+  // table base and adding the new base again would relocate it twice.
+  const auto *Address =
+      llvm::dyn_cast<llvm::IntToPtrInst>(Loads[1]->getPointerOperand());
+  ASSERT_NE(Address, nullptr);
+  EXPECT_EQ(Address->getOperand(0), Loads[0]);
+}
+
 TEST(MedLLVMDirectData, LinkedMIPSGOTPreservesPointerAlignmentInSource) {
   for (auto [A, ABI, CC] :
        {std::tuple{Arch::MIPS32EL, MIPSABI::O32, CallingConv::MIPS_O32},
