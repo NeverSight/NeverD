@@ -11,6 +11,7 @@
 #include "BodyBlockIndex.h"
 #include "CallArgumentSlots.h"
 #include "NumberResult.h"
+#include "PrologueStackAllocation.h"
 #include "StackAddressFlow.h"
 #include "X86/X64AddressWalk.h"
 #include "X86/X64ArgumentBytes.h"
@@ -221,6 +222,71 @@ struct Spill {
   int64_t Displacement = 0;
 };
 
+/// A page-probe loop can split the variadic prologue before its test of AL.
+/// Only cross the simple entry -> loop -> exit chain. The ordinary body
+/// scan still sees all the loop's operations.
+std::optional<std::pair<size_t, NdVar>>
+probedPrologue(CallRegisterBodyView F, const BodyBlockIndex &Blocks,
+               const NdVar &SP) {
+  const LowBlock &Entry = F.Blocks.front();
+  if (Entry.Succs.size() != 1)
+    return std::nullopt;
+  const auto Next = Blocks.indexOf(Entry.Succs.front());
+  if (!Next || !*Next)
+    return std::nullopt;
+  const LowBlock &Loop = F.Blocks[*Next];
+  if (Loop.Preds.size() != 2 || Loop.Succs.size() != 2 ||
+      !Loop.hasSucc(Loop.Id) || !Loop.ExceptionalPreds.empty() ||
+      !Loop.ExceptionalSuccs.empty())
+    return std::nullopt;
+  const int ExitId =
+      Loop.Succs.front() == Loop.Id ? Loop.Succs.back() : Loop.Succs.front();
+  const auto Exit = Blocks.indexOf(ExitId);
+  if (!Exit || !*Exit || *Exit == *Next || F.Blocks[*Exit].Preds.size() != 1 ||
+      F.Blocks[*Exit].Preds.front() != Loop.Id ||
+      !F.Blocks[*Exit].ExceptionalPreds.empty())
+    return std::nullopt;
+  const auto Limit = stackProbeExitRegister(Loop, SP);
+  if (!Limit)
+    return std::nullopt;
+  auto Interrupts = [](const LowOp &Op) {
+    return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+           Op.Opcode == NdOp::INTRINSIC;
+  };
+  if (llvm::any_of(Entry.Ops, Interrupts))
+    return std::nullopt;
+  bool Stepped = false, Touched = false;
+  const LowOp *Previous = nullptr;
+  for (const LowOp &Op : Loop.Ops) {
+    if (Interrupts(Op))
+      return std::nullopt;
+    if (Op.Output == SP) {
+      if (Stepped || Op.Opcode != NdOp::INT_SUB || Op.NumInputs != 2 ||
+          Op.Inputs[0] != SP || !Op.Inputs[1].isConst() ||
+          !llvm::isPowerOf2_64(Op.Inputs[1].Offset))
+        return std::nullopt;
+      Stepped = true;
+    } else if (Op.Output.isReg() &&
+               registerFamilyOf(Arch::X64, Op.Output.Offset))
+      return std::nullopt;
+    if (Op.Opcode == NdOp::STORE) {
+      if (!Stepped || Touched || Op.NumInputs != 2)
+        return std::nullopt;
+      // Effective addresses can be copied to an instruction temporary.
+      if (Op.Inputs[0] != SP &&
+          !(Previous && Previous->Opcode == NdOp::COPY &&
+            Previous->Output.isTemp() && Previous->Output == Op.Inputs[0] &&
+            Previous->NumInputs == 1 && Previous->Inputs[0] == SP))
+        return std::nullopt;
+      Touched = true;
+    }
+    Previous = &Op;
+  }
+  if (!Touched)
+    return std::nullopt;
+  return std::pair{*Exit, *Limit};
+}
+
 /// The stores of \p F, a System V function, that spill the incoming argument
 /// registers to the register save area of a variadic prologue, as (block,
 /// op) indices.  The prologue reads AL, the count of vector registers the
@@ -254,9 +320,14 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
   };
   // Visit the entry, the optional vector stores and their join in order.
   // The skipped block leaves every integer register unchanged.
-  llvm::SmallVector<size_t, 3> Prologue{0};
+  llvm::SmallVector<size_t, 4> Prologue{0};
+  const NdVar Stack = NdVar::reg(TRI.StackPointer, TRI.PointerSize);
+  const auto Probe = probedPrologue(F, Blocks, Stack);
+  if (Probe)
+    Prologue.push_back(Probe->first);
+  const size_t Test = Prologue.back();
   std::optional<size_t> VectorSpillBlock;
-  const LowBlock &Entry = F.Blocks.front();
+  const LowBlock &Entry = F.Blocks[Test];
   if (Entry.Succs.size() == 2)
     if (auto A = Blocks.indexOf(Entry.Succs[0]),
         B = Blocks.indexOf(Entry.Succs[1]);
@@ -264,7 +335,8 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
       for (const auto &[Around, Join] :
            {std::pair{*A, *B}, std::pair{*B, *A}}) {
         const LowBlock &Skipped = F.Blocks[Around];
-        if (Around != 0 && Join != 0 && Skipped.Succs.size() == 1 &&
+        if (Around != 0 && Join != 0 && Around != Test && Join != Test &&
+            Skipped.Succs.size() == 1 &&
             Blocks.indexOf(Skipped.Succs.front()) == Join &&
             Skipped.Preds.size() == 1 && F.Blocks[Join].Preds.size() == 2 &&
             !WritesGPR(Skipped)) {
@@ -327,6 +399,17 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
       gprFamilyOf(Img.Arch, x86reg::RAX);
   for (const size_t BI : Prologue) {
     const LowBlock &Block = F.Blocks[BI];
+    if (Probe && BI == Test) {
+      const auto Base = SlotOf(Probe->second), Before = SlotOf(Stack);
+      if (!Base || !Before || *Base >= *Before)
+        return {};
+      // The loop may have touched old stack slots. Only use the stores
+      // after it and restart with the stack offset proved on its exit.
+      EntryValueSlots.clear();
+      std::fill(Stored.begin(), Stored.end(), std::nullopt);
+      ReadsVectorCount = false;
+      Flow.set(Frame, Stack, StackValue::at(*Base));
+    }
     EntryValueTemps.clear();
     std::erase_if(Frame, [](const auto &It) { return It.first.first; });
     if (BI == VectorSpillBlock && !TestsAL)
@@ -355,7 +438,7 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
             gprFamilyOf(Img.Arch, Op.Inputs[In].Offset) == VectorCount &&
             !((Written >> *VectorCount) & 1)) {
           ReadsVectorCount = true;
-          TestsAL |= BI == 0 && Op.Inputs[In].Offset == x86reg::RAX &&
+          TestsAL |= BI == Test && Op.Inputs[In].Offset == x86reg::RAX &&
                      Op.Inputs[In].Size == 1;
         }
       if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&

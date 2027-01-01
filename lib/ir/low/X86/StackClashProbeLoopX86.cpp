@@ -38,13 +38,16 @@ std::optional<size_t> lastDefinition(const LowBlock &Block, size_t End,
   return std::nullopt;
 }
 
+} // namespace
+
 /// The register a probe loop \p Loop leaves the stack pointer \p SP equal to
 /// when it falls out: its last operation branches back to its start unless
 /// SP minus that register is zero, and nothing after the comparison writes
 /// either.  GCC's -fstack-clash-protection allocates a large frame so:
 /// `lea -SIZE(%rsp), %r11; L: sub $PAGE, %rsp; orq $0, (%rsp); cmp %r11,
 /// %rsp; jne L`.
-std::optional<NdVar> probeLoopRegister(const LowBlock &Loop, const NdVar &SP) {
+std::optional<NdVar> stackProbeExitRegister(const LowBlock &Loop,
+                                            const NdVar &SP) {
   if (Loop.Ops.empty())
     return std::nullopt;
   const size_t BranchAt = Loop.Ops.size() - 1;
@@ -84,8 +87,6 @@ std::optional<NdVar> probeLoopRegister(const LowBlock &Loop, const NdVar &SP) {
   return Other;
 }
 
-} // namespace
-
 void canonicalizeStackClashProbeLoops(const BinaryImage &Image,
                                       LowFunc &Function) {
   if (Image.Arch != Arch::X64 && Image.Arch != Arch::X86)
@@ -98,7 +99,7 @@ void canonicalizeStackClashProbeLoops(const BinaryImage &Image,
   for (const LowBlock &Loop : Function.Blocks) {
     if (Loop.Succs.size() != 2 || !Loop.hasSucc(Loop.Id))
       continue;
-    const std::optional<NdVar> Equal = probeLoopRegister(Loop, SP);
+    const std::optional<NdVar> Equal = stackProbeExitRegister(Loop, SP);
     if (!Equal)
       continue;
     const int ExitId = Loop.Succs[0] == Loop.Id ? Loop.Succs[1] : Loop.Succs[0];
