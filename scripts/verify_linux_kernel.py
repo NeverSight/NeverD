@@ -79,11 +79,13 @@ def check_parameters(request, arch):
     return {"entries": entries, "boolean_inputs": accepted}
 
 
-def invoke_words(request, arch, entry, *numbers, u64=False, return_u64=False):
+def invoke_words(request, arch, entry, *numbers, u64=False, return_u64=False, limits=None):
     """Pass unsigned native words or explicit 64-bit integers."""
     kind = "u64" if u64 else "value"
     invocation = {"entry": entry, "abi": KERNEL_ABI[arch],
                   "arguments": [{kind: hex(n)} for n in numbers]}
+    if limits is not None:
+        invocation["limits"] = limits
     if return_u64:
         invocation["return_u64"] = True
     request("invoke", invocation=invocation)
@@ -582,6 +584,91 @@ def check_ticks(request, arch, configured):
     return result
 
 
+def sleep_task(request, arch):
+    """Locate the task used by this isolated guest's signal_pending(current)."""
+    report = request("inspect")["environment_report"]
+    if arch == "aarch64":
+        require(int(report.get("current_task_size", "0"), 16) >= 8,
+                "interruptible sleep needs an arm64 current_task")
+        return int(report["current_task_base"], 16), "sp_el0"
+
+    def symbol(name):
+        result = request("lookup", instance_id="core", symbol=name)
+        return int(result["address"], 16) if result["found"] else None
+
+    # On x86 the first field of pcpu_hot is the current task pointer.
+    # Accept a linked address or an offset into the reported per-CPU area.
+    # A standalone image without a separate area must use a linked address.
+    width = 4 if arch == "x86" else 8
+    base, size = int(report["base"], 16), int(report["size"], 16)
+    task = symbol("init_task")
+    require(task and base <= task <= base + size - width and task % width == 0,
+            "missing or out-of-image init_task")
+    per_cpu = "per_cpu_base" in report
+    if per_cpu:
+        base, size = int(report["per_cpu_base"], 16), int(report["per_cpu_size"], 16)
+    for name in ("current_task", "pcpu_hot"):
+        address = symbol(name)
+        if address is None:
+            continue
+        if per_cpu and address < size:
+            address += base
+        if base <= address <= base + size - width and address % width == 0:
+            data = request("read", address=hex(address), size=width)
+            if bytes.fromhex(data["bytes_hex"]) == task.to_bytes(width, "little"):
+                return task, name
+    raise ValueError("cannot confirm that the x86 current task is init_task")
+
+
+def check_interruptible_sleep(request, arch, ticks):
+    """Measure the image's msleep_interruptible rounding with no actual wait."""
+    found = request("lookup", instance_id="core", symbol="msleep_interruptible")
+    require(found["found"], "missing msleep_interruptible")
+    entry = found["address"]
+    hz = ticks["tick_hz"]
+    convert = request("lookup", instance_id="core", symbol="jiffies_to_msecs")
+    require(convert["found"] or 1000 % hz == 0,
+            "missing jiffies_to_msecs for fractional milliseconds per tick")
+
+    def milliseconds(count):
+        if convert["found"]:
+            return invoke_words(request, arch, convert["address"], count) & 0xffffffff
+        return count * (1000 // hz) & 0xffffffff
+
+    task, source = sleep_task(request, arch)
+    address = hex(task)
+
+    def flags():
+        return bytes.fromhex(request("read", address=address, size=1)["bytes_hex"])
+
+    # Only touch the low byte of thread_info.flags. Bit 2 on x86 is
+    # TIF_SIGPENDING or, on newer kernels, TIF_NOTIFY_SIGNAL. Either makes
+    # signal_pending() true. On arm64 TIF_SIGPENDING is bit 0.
+    saved = flags()
+    pending = bytes([saved[0] | (1 if arch == "aarch64" else 4)])
+    inputs = (0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 32, 40, 100, 327, 999, 1000,
+              1001, 65535, 123457, 1010101, 0x7fffffff)
+    try:
+        request("write", address=address, bytes_hex=pending.hex())
+        require(flags() == pending, "guest task flags did not retain the pending bit")
+        for ms in inputs:
+            count = invoke_words(request, arch, ticks["entries"]["__msecs_to_jiffies"], ms)
+            actual = invoke_words(request, arch, entry, ms,
+                                  limits={"instructions": 5000, "events": 2000})
+            # Older kernels add one tick, even for msleep_interruptible(0).
+            if ms == 0:
+                extra = actual != 0
+            expected = milliseconds(count + int(extra))
+            require(actual == expected, f"msleep_interruptible({ms}) returned {actual}, "
+                    f"expected {expected} at {hz} Hz")
+        require(flags() == pending, "interruptible sleep changed guest task flags")
+    finally:
+        request("write", address=address, bytes_hex=saved.hex())
+        require(flags() == saved, "failed to restore guest task flags")
+    return {"entry": entry, "cases": len(inputs), "task_source": source,
+            "msleep_extra_tick": extra, "jiffies_to_msecs": convert.get("address")}
+
+
 def use_shadow_call_stack(arch, kernel_config, requested):
     # Some arm64 builds use X18 as scratch. Only enforce a balanced X18
     # when the image or its caller identifies a shadow call stack build.
@@ -607,12 +694,13 @@ def call(cli, directory, options, arch, kernel_config):
         config["environment"]["shadow_call_stack"] = True
     if options.mount_options:
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
-    paused = (options.parameters or options.ticks or options.edge_cases or
+    measure_ticks = options.ticks or options.interruptible_sleep
+    paused = (options.parameters or measure_ticks or options.edge_cases or
               options.bit_counts or options.mount_options or options.memory_ops or
               options.seq_file or options.tty_baud or options.calendar or options.decimal)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
-        if arch == "aarch64" and (options.parameters or options.ticks or options.mount_options or
+        if arch == "aarch64" and (options.parameters or measure_ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
                                   options.calendar or options.decimal):
             config["environment"]["current_task"] = {"size": 16384}
@@ -674,8 +762,13 @@ def call(cli, directory, options, arch, kernel_config):
                     checks["parameters"] = check_parameters(request, arch)
                 if options.mount_options:
                     checks["mount_options"] = check_mount_options(request, arch)
-                if options.ticks:
+                if measure_ticks:
                     checks["ticks"] = check_ticks(request, arch, kernel_config.get("CONFIG_HZ"))
+                if options.interruptible_sleep:
+                    require(kernel_config.get("CONFIG_THREAD_INFO_IN_TASK") != "n",
+                            "interruptible sleep requires thread_info in task_struct")
+                    checks["interruptible_sleep"] = check_interruptible_sleep(
+                        request, arch, checks["ticks"])
                 request("resume")
                 event = request("run")
             require(event.get("state") == "completed", event)
@@ -867,6 +960,9 @@ def main():
                              "On arm64 supply a 16 KiB zero task")
     parser.add_argument("--mount-options", action="store_true",
                         help="check guest match_token captures and match_int substring bounds")
+    parser.add_argument("--interruptible-sleep", action="store_true",
+                        help="include --ticks and measure msleep_interruptible with a "
+                             "pending guest task flag")
     parser.add_argument("--ticks", action="store_true",
                         help="measure guest tick frequency and check millisecond, "
                              "microsecond and available 64-bit nanosecond conversions")
@@ -893,6 +989,8 @@ def main():
         parser.error("--parameters requires --backend")
     if args.mount_options and not args.backend:
         parser.error("--mount-options requires --backend")
+    if args.interruptible_sleep and not args.backend:
+        parser.error("--interruptible-sleep requires --backend")
     if args.ticks and not args.backend:
         parser.error("--ticks requires --backend")
     cli = shutil.which(args.neverd)

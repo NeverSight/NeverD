@@ -143,9 +143,104 @@ class PackagedKernelTests(unittest.TestCase):
         self.assertFalse(selected[0].exists())
 
 
+class KernelSleepTests(unittest.TestCase):
+    def guest(self, arch, *, extra=False, offset=False, hz=250, corrupt=False):
+        width = 4 if arch == "x86" else 8
+        task = 0x3200
+        symbols = {"msleep_interruptible": 0x1000, "init_task": task,
+                   "current_task": 0x3100}
+        report = {"base": "0x3000", "size": "0x1000"}
+        if offset:
+            report.update(per_cpu_base="0x5000", per_cpu_size="0x20")
+            symbols["pcpu_hot"] = 0x20 - width
+            symbols["current_task"] = 0x21 - width
+        if arch == "aarch64":
+            report.update(current_task_base=hex(task), current_task_size="0x4000")
+        ticks = {"tick_hz": hz, "entries": {"__msecs_to_jiffies": "0x1010"}}
+        flag = 1 if arch == "aarch64" else 4
+        self.flags = [b"\x80"]
+        self.inputs = []
+
+        def request(op, **kw):
+            if op == "lookup":
+                address = symbols.get(kw["symbol"])
+                return {"found": True, "address": hex(address)} if address else {"found": False}
+            if op == "inspect":
+                return {"environment_report": report}
+            if op == "read":
+                if kw["size"] == width:
+                    self.assertEqual(kw["address"], hex(0x5020 - width if offset else 0x3100))
+                    return {"bytes_hex": task.to_bytes(width, "little").hex()}
+                self.assertEqual(kw, {"address": hex(task), "size": 1})
+                return {"bytes_hex": self.flags[-1].hex()}
+            if op == "write":
+                self.assertEqual(kw["address"], hex(task))
+                self.flags.append(bytes.fromhex(kw["bytes_hex"]))
+                return {}
+            if op == "invoke":
+                self.invocation = kw["invocation"]
+                self.assertEqual(self.invocation["abi"], verify_cli.KERNEL_ABI[arch])
+                return {}
+            self.assertEqual(op, "run")
+            entry = self.invocation["entry"]
+            number = int(self.invocation["arguments"][0]["value"], 16)
+            if entry == "0x1010":
+                value = (number * hz + 999) // 1000
+            elif entry == "0x1020":
+                value = (number * 1000 + hz - 1) // hz
+            else:
+                self.assertEqual(entry, "0x1000")
+                self.assertEqual(self.flags[-1], bytes([0x80 | flag]))
+                self.inputs.append(number)
+                value = (((number * hz + 999) // 1000 + extra) * 1000 + hz - 1) // hz
+                if corrupt and number == 7:
+                    value += 1
+            return {"reason": "invocation_complete", "invocation": {"value": hex(value)}}
+
+        return request, ticks, symbols, report
+
+    def test_measure_extra_tick_and_restore_guest_flags(self):
+        for arch, source, hz in (("x86", "current_task", 250),
+                                 ("x86_64", "pcpu_hot", 1000),
+                                 ("aarch64", "sp_el0", 300)):
+            for extra in (True, False):
+                request, ticks, symbols, _ = self.guest(arch, extra=extra, hz=hz,
+                                                        offset=source == "pcpu_hot")
+                if hz == 300:
+                    symbols["jiffies_to_msecs"] = 0x1020
+                result = verify_cli.check_interruptible_sleep(request, arch, ticks)
+                self.assertEqual(result["cases"], len(self.inputs))
+                self.assertEqual((self.inputs[0], self.inputs[-1]), (0, 0x7fffffff))
+                self.assertEqual(result["task_source"], source)
+                self.assertIs(result["msleep_extra_tick"], extra)
+                self.assertEqual(self.flags[-1], self.flags[0])
+
+    def test_restore_flags_on_different_guest_result(self):
+        request, ticks, _, _ = self.guest("x86", corrupt=True)
+        with self.assertRaisesRegex(ValueError, r"msleep_interruptible\(7\)"):
+            verify_cli.check_interruptible_sleep(request, "x86", ticks)
+        self.assertEqual(self.flags, [b"\x80", b"\x84", b"\x80"])
+
+    def test_no_writes_without_confirmed_task_and_helpers(self):
+        for error in ("msleep_interruptible", "jiffies_to_msecs", "init_task",
+                      "current task", "current_task"):
+            arch = "aarch64" if error == "current_task" else "x86_64"
+            request, ticks, symbols, report = self.guest(
+                arch, hz=300 if error == "jiffies_to_msecs" else 250)
+            if error == "current task":
+                symbols["init_task"] += 8
+            elif error == "current_task":
+                report["current_task_size"] = "0x7"
+            else:
+                symbols.pop(error, None)
+            with self.assertRaisesRegex(ValueError, error):
+                verify_cli.check_interruptible_sleep(request, arch, ticks)
+            self.assertEqual(self.flags, [b"\x80"])
+
+
 class KernelDecimalTests(unittest.TestCase):
     def test_requires_a_backend_and_the_kernel_formatter(self):
-        for flag in ("--decimal", "--shadow-call-stack"):
+        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep"):
             with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
                   mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
                   self.assertRaises(SystemExit) as exit_code):

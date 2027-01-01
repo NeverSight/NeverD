@@ -8951,3 +8951,26 @@ When [`jiffies64_to_nsecs`](https://github.com/torvalds/linux/blob/v6.12/kernel/
 is available, `ticks.nsec_cases` counts seven conversions including inputs
 above 32 bits. The last case checks unsigned wraparound for whole nanoseconds
 per tick. For fractional rates it keeps the product in range before division.
+
+Use `--interruptible-sleep` with `--backend` to include `--ticks` and
+measure the image's `msleep_interruptible`. The check compares 21 requests
+from zero to `INT_MAX` against the guest's conversions. It determines whether
+the kernel adds a tick from the zero request, then checks the same rule on
+all other inputs. A missing `jiffies_to_msecs` is allowed only when each
+tick is a whole number of milliseconds. Use the reported
+`interruptible_sleep.msleep_extra_tick` for a standalone module without
+a `gki` selection.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --interruptible-sleep /images/kernel
+```
+
+The verifier temporarily sets one pending bit in the guest's
+`thread_info.flags` to return immediately. It restores the original byte
+before resuming `int_sqrt`. This requires `thread_info` at the start of
+the task. On arm64 the verifier supplies a task through `SP_EL0`. On x86
+it requires `current_task` or the first word of `pcpu_hot` to point to
+`init_task` in the image. The result records the source in `task_source`.
+This checks rounding for an immediate interruption. It does not advance
+a scheduler or send a host signal.
