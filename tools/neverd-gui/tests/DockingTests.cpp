@@ -707,7 +707,9 @@ private slots:
     QVERIFY(arrows[1]->isEnabled());
     QVERIFY(enabledArrow != arrows[0]->grab().toImage());
     capture("scrolled");
-    bar->resize(fullSize);
+    // The replacement title ends in B, not A. Fit the current titles so
+    // a different glyph advance cannot leave a spare pixel to distribute.
+    bar->resize(bar->sizeHint());
     QCOMPARE(bar->tabRect(0).width(), shortWidth);
     QCOMPARE(bar->tabText(1), desktop.Source.title());
 
