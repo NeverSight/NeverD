@@ -1164,9 +1164,10 @@ TEST(NeverDSemanticCAPI, ConstraintListsSayWhetherOthersExist) {
 }
 
 TEST(NeverDSemanticCAPI, LegacySimplificationRemainsMBAOnly) {
-  // For b = x & 1, both 0 >> 0 and 1 >> 1 equal zero. The variable
-  // shift gives synthesis a one-node candidate outside the MBA rules.
-  constexpr const char *Expression = "(x & 1) >> (x & 1)";
+  // The MBA rules can now reduce b >> b for b = x & 1. Use a distinct
+  // shift count: for b = x & 15, b >> (b + 1) is zero and the count stays
+  // within the word. Only synthesis finds the one-node candidate here.
+  constexpr const char *Expression = "(x & 15) >> ((x & 15) + 1)";
   neverd_simplify_options Options{};
   Options.struct_size = sizeof(Options);
   neverd_simplify_result Result{};
