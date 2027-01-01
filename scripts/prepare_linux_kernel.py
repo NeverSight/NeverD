@@ -1367,6 +1367,40 @@ def i386_character(record, key):
             (not major and isinstance(record["devt"], str) and bool(record["devt"])))
 
 
+def i386_usb_serial(record, infer):
+    error = i386_word(record.get("errno"))
+    if error is None or error > 4095:
+        return False
+    if "usb_serial" in record:
+        drivers = record.get("drivers")
+        return (record.keys() == {"usb_serial", "driver_name", "ids", "drivers", "errno"} and
+                all(kernel_name(record[k]) for k in ("usb_serial", "driver_name", "ids")) and
+                isinstance(drivers, list) and 1 <= len(drivers) <= 64 and
+                all(map(kernel_name, drivers)) and len(set(drivers)) == len(drivers))
+    if "usb_heap" in record:
+        allowed = {"usb_heap", "module_name", "attach_empty", "size", "driver_offset", "errno"}
+        if (record.keys() - allowed or record.get("attach_empty") is not True or
+                not all(kernel_name(record.get(k)) for k in ("usb_heap", "module_name"))):
+            return False
+        end = "size"
+    else:
+        allowed = {"usb_serial_driver", "bus_type", "remove_file", "driver_offset", "usb_driver_offset", "errno"}
+        if (record.keys() - allowed or
+                not all(kernel_name(record.get(k)) for k in ("usb_serial_driver", "bus_type")) or
+                ("remove_file" in record and not kernel_name(record["remove_file"]))):
+            return False
+        end = "usb_driver_offset"
+    for key in ("driver_offset", end):
+        if infer and key not in record:
+            continue
+        value = i386_word(record.get(key))
+        if not value or value > 64 << 20 or value % 4:
+            return False
+    # The embedded device_driver starts with the name, bus and owner pointers.
+    return (end not in record or "driver_offset" not in record or
+            i386_word(record["driver_offset"]) + 12 <= i386_word(record[end]))
+
+
 def i386_tty(record, infer):
     error = i386_word(record.get("errno"))
     if error is None or error > 4095:
@@ -1395,6 +1429,8 @@ def i386_tty(record, infer):
 def i386_registration(record, *, infer=False):
     if not isinstance(record, dict):
         return False
+    if record.keys() & {"usb_serial", "usb_heap", "usb_serial_driver"}:
+        return i386_usb_serial(record, infer)
     if "tty_alloc" in record or "tty" in record:
         return i386_tty(record, infer)
     if "trace_array" in record:
@@ -1738,6 +1774,10 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
     requested = list(MUTEX_TYPES) if "mutex" in names else []
     if "urb" in names:
         requested.extend(URB_TYPES)
+    if "usb_driver" in names:
+        requested.extend(("usb_driver", "device_driver"))
+        if "usb_serial_driver" in names:
+            requested.append("usb_serial_driver")
     if "tty_driver" in names:
         requested.extend(("tty_driver", "kref", "ktermios"))
         if "idr" in names:
@@ -2639,29 +2679,30 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         layouts["class_create"] = {"class_size": size}
 
     if "usb_driver" in names:
-        usb, device = struct("usb_driver"), struct("device_driver")
-        require_field(usb["members"], "name", 0, 8, "const char *")
-        require_field(device["members"], "name", 0, 8, "const char *")
+        word = 4 if i386 else 8
+        usb, device = struct("usb_driver", word), struct("device_driver", word)
+        require_field(usb["members"], "name", 0, word, "const char *")
+        require_field(device["members"], "name", 0, word, "const char *")
         bus_type = ("const struct bus_type *" if any(
             m["name"] == "bus" and m["type"] == "const struct bus_type *"
             for m in device["members"]) else "struct bus_type *")
-        require_field(device["members"], "bus", 8, 8, bus_type)
-        require_field(device["members"], "owner", 16, 8, "struct module *")
+        require_field(device["members"], "bus", word, word, bus_type)
+        require_field(device["members"], "owner", 2 * word, word, "struct module *")
         if any(m["name"] == "drvwrap" for m in usb["members"]):
             if "usbdrv_wrap" not in records:
                 raise ValueError("missing usbdrv_wrap in kernel BTF")
-            wrap = struct("usbdrv_wrap")
-            start = offset(usb, "drvwrap", wrap["size"], "struct usbdrv_wrap")
-            start += offset(wrap, "driver", device["size"], "struct device_driver")
+            wrap = struct("usbdrv_wrap", word)
+            start = offset(usb, "drvwrap", wrap["size"], "struct usbdrv_wrap", word)
+            start += offset(wrap, "driver", device["size"], "struct device_driver", word)
         else:
-            start = offset(usb, "driver", device["size"], "struct device_driver")
-        if start < 8 or device["size"] < 24:
+            start = offset(usb, "driver", device["size"], "struct device_driver", word)
+        if start < word or device["size"] < 3 * word:
             raise ValueError("unsupported USB device_driver prefix in kernel BTF")
         layouts["usb_heap"] = {"size": usb["size"], "driver_offset": start}
         if "usb_serial_driver" in names:
-            child = struct("usb_serial_driver")
-            embedded = offset(child, "driver", device["size"], "struct device_driver")
-            parent = offset(child, "usb_driver", 8, "struct usb_driver *")
+            child = struct("usb_serial_driver", word)
+            embedded = offset(child, "driver", device["size"], "struct device_driver", word)
+            parent = offset(child, "usb_driver", word, "struct usb_driver *", word)
             if not embedded or parent < embedded + device["size"]:
                 raise ValueError("unsupported USB serial driver links in kernel BTF")
             layouts["usb_serial_driver"] = {"driver_offset": embedded,

@@ -290,6 +290,12 @@ protected:
   void checkTTYDriverLifetime();
   void checkTTYDriverFailures();
   void checkTTYDriverBaud();
+  std::string serialCore(unsigned Mode, unsigned Fail = 0);
+  void checkUSBSerialArray();
+  void checkUSBSerialMemberCannotRegisterTwice();
+  void checkUSBSerialCore();
+  void checkUSBSerialDetach();
+  void checkUSBSerialOwnership();
   void checkPlatformDelete();
   void checkCPUID();
   void checkX86CPUIds();
@@ -2225,6 +2231,14 @@ std::string serialArray(unsigned Mode) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialArray) {
+  checkUSBSerialArray();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationUSBSerialArray) {
+  checkUSBSerialArray();
+}
+
+void LinuxKernelExecution::checkUSBSerialArray() {
   for (unsigned Mode = 0; Mode <= 11; ++Mode) {
     SCOPED_TRACE(Mode);
     auto Scene = create("drivers-O2.ko", serialArray(Mode));
@@ -2275,23 +2289,35 @@ TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialArray) {
   }
 }
 
-std::string serialCore(unsigned Mode, unsigned Fail = 0) {
+std::string LinuxKernelExecution::serialCore(unsigned Mode, unsigned Fail) {
+  const bool ILP32 = GetParam().ISA == GuestArchitecture::X86;
   std::string Fields = R"(,"symbol":"guest_serial_core","arguments":[)";
   Fields += std::to_string(Mode) + R"(],"heap":{"size":4096,"fill":165},)";
   Fields += R"("driver_registrations":[{"bus_type":"serial_bus","errno":0},)";
   Fields +=
       R"({"usb_heap":"guest_usb","module_name":"guest_drivers","size":64,)";
-  Fields += R"("driver_offset":16,"attach_empty":true,"errno":)";
+  Fields += ILP32 ? R"("driver_offset":8,"attach_empty":true,"errno":)"
+                  : R"("driver_offset":16,"attach_empty":true,"errno":)";
   Fields += Fail == 2 ? "19}," : "0},";
   Fields += R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus",)";
-  Fields +=
-      R"("driver_offset":16,"usb_driver_offset":64,"remove_file":"child_file","errno":)";
+  Fields += ILP32 ? R"("driver_offset":12,"usb_driver_offset":44,)"
+                  : R"("driver_offset":16,"usb_driver_offset":64,)";
+  Fields += R"("remove_file":"child_file","errno":)";
   Fields += Fail == 3 ? "16}]" : "0}]";
   return Fields;
 }
 
 TEST_P(LinuxKernelExecution,
        DriverRegistrationUSBSerialMemberCannotRegisterTwice) {
+  checkUSBSerialMemberCannotRegisterTwice();
+}
+
+TEST_P(LinuxI386Execution,
+       DriverRegistrationUSBSerialMemberCannotRegisterTwice) {
+  checkUSBSerialMemberCannotRegisterTwice();
+}
+
+void LinuxKernelExecution::checkUSBSerialMemberCannotRegisterTwice() {
   for (unsigned Mode : {13, 14}) {
     SCOPED_TRACE(Mode);
     auto Scene = create("drivers-O2.ko", serialArray(Mode));
@@ -2309,6 +2335,14 @@ TEST_P(LinuxKernelExecution,
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialCore) {
+  checkUSBSerialCore();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationUSBSerialCore) {
+  checkUSBSerialCore();
+}
+
+void LinuxKernelExecution::checkUSBSerialCore() {
   for (auto Fixture : {"drivers-O0.ko", "drivers-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     for (unsigned Fail : {0, 2, 3}) {
@@ -2350,6 +2384,14 @@ TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialCore) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialDetach) {
+  checkUSBSerialDetach();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationUSBSerialDetach) {
+  checkUSBSerialDetach();
+}
+
+void LinuxKernelExecution::checkUSBSerialDetach() {
   for (unsigned Mode : {13, 14}) {
     SCOPED_TRACE(Mode);
     auto Scene = create("drivers-O2.ko", serialCore(Mode));
@@ -2389,6 +2431,14 @@ TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialDetach) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialOwnership) {
+  checkUSBSerialOwnership();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationUSBSerialOwnership) {
+  checkUSBSerialOwnership();
+}
+
+void LinuxKernelExecution::checkUSBSerialOwnership() {
   const char *Why[] = {"",
                        "declared guest allocation",
                        "or allocator",
@@ -2417,8 +2467,11 @@ TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialOwnership) {
       auto Bad :
       {R"({"usb_serial":"usb_group","driver_name":"x","ids":"usb_ids","drivers":[],"errno":0})",
        R"({"usb_heap":"x","module_name":"guest_drivers","size":64,"driver_offset":16,"errno":0})",
-       R"({"usb_heap":"x","module_name":"guest_drivers","size":64,"driver_offset":48,"attach_empty":true,"errno":0})",
-       R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus","driver_offset":16,"usb_driver_offset":32,"errno":0})",
+       R"({"usb_heap":"x","module_name":"guest_drivers","size":64,"driver_offset":56,"attach_empty":true,"errno":0})",
+       R"({"usb_heap":"x","module_name":"guest_drivers","size":63,"driver_offset":8,"attach_empty":true,"errno":0})",
+       R"({"usb_heap":"x","module_name":"guest_drivers","size":64,"driver_offset":6,"attach_empty":true,"errno":0})",
+       R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus","driver_offset":16,"usb_driver_offset":24,"errno":0})",
+       R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus","driver_offset":16,"usb_driver_offset":42,"errno":0})",
        R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus","driver_offset":16,"usb_driver_offset":96,"errno":0})"}) {
     SCOPED_TRACE(Bad);
     auto Scene = create(

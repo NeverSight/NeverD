@@ -1361,7 +1361,7 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" \
 }
 ```
 
-[USB 串口包装函数](https://github.com/torvalds/linux/blob/v6.12/include/linux/usb/serial.h)传入驱动指针数组、名称和 USB 设备 ID 表。`usb_serial` 填数组符号，`drivers` 按来宾顺序填写各个可写的驱动对象符号，省略末尾空指针。执行器支持旧版三个参数的调用和带 `__this_module` 的四个参数调用，报告列出重定位后的地址。模块用同一个数组注销后返回 `0x2A`。参数改成 1 可测试旧版调用。
+[USB 串口包装函数](https://github.com/torvalds/linux/blob/v6.12/include/linux/usb/serial.h)传入驱动指针数组、名称和 USB 设备 ID 表。`usb_serial` 填数组符号，`drivers` 按来宾顺序填写各个可写的驱动对象符号，省略末尾空指针。执行器支持旧版三个参数的调用和带 `__this_module` 的四个参数调用，报告列出重定位后的地址。i386 的第四个参数从栈中读取，设备 ID 表每项为 24 字节。x86-64 和 arm64 每项为 32 字节。模块用同一个数组注销后返回 `0x2A`。参数改成 1 可测试旧版调用。
 
 ### 跟踪来宾堆上的 USB 父驱动
 
@@ -1387,7 +1387,7 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" \
 }
 ```
 
-示例覆盖 [USB 串口核心](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/serial/usb-serial.c#L1382-L1444)的嵌套注册。`usb_heap` 填堆上 `usb_driver` 首字段指向的名称。`size` 填申请的字节数，即使实际使用的 kmalloc 缓存更大。`driver_offset` 相对于各自的外层对象，子驱动在 `usb_driver_offset` 处保存父驱动指针。内嵌 `device_driver` 的前三个 LP64 指针依次指向名称、总线和所有者。可用 `remove_file` 指定来宾移除的属性对象，执行器记录调用，不操作宿主 sysfs。
+示例覆盖 [USB 串口核心](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/serial/usb-serial.c#L1382-L1444)的嵌套注册。`usb_heap` 填堆上 `usb_driver` 首字段指向的名称。`size` 填申请的字节数，即使实际使用的 kmalloc 缓存更大。`driver_offset` 相对于各自的外层对象，子驱动在 `usb_driver_offset` 处保存父驱动指针。内嵌 `device_driver` 的前三个指针依次指向名称、总线和所有者，宽度由来宾架构决定。i386 测试模块仍申请 64 字节，父对象的 `driver_offset` 填 8，子对象的 `driver_offset` 填 12，`usb_driver_offset` 填 44，父指针恰好占据子对象的最后 4 字节。真实驱动可用 `--driver-layouts` 配合匹配的 BTF 提取大小和偏移。可用 `remove_file` 指定来宾移除的属性对象，执行器记录调用，不操作宿主 sysfs。
 
 `attach_empty: true` 表示总线上没有匹配设备，成功调用 `driver_attach` 后报告中的 `attached` 为真。子驱动必须在注销总线之前注销。来宾若已移除声明的属性，可以先注销父驱动。父、子驱动都注销后才能释放父对象。示例返回 `0x2A`，没有剩余分配。实际模块须使用自己的符号、对象大小和字段偏移，并按需提供缓存槽位和互斥锁所有者。`--driver-layouts` 会从 BTF 获取父对象的申请大小和两个内嵌驱动的偏移，兼容旧版 `usbdrv_wrap`，并检查子驱动的 `usb_driver_offset`。类型在模块的拆分类型表中时加上 `--module-btf`。
 

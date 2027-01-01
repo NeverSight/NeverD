@@ -992,7 +992,8 @@ extern void usb_serial_deregister_drivers(void *const *);
 static void *const usb_group[] = {sensor, bridge, 0};
 static void *changed_group[] = {sensor, bridge, 0};
 static void *const unterminated_group[] = {sensor, bridge, controller};
-static const Word usb_ids[8] = {0x1234};
+// Two usb_device_id entries, including the terminator.
+static const Word usb_ids[sizeof(Word) == 4 ? 12 : 8] = {0x1234};
 
 Word guest_serial_array(Word mode) {
   void *const *table = mode == 4    ? unterminated_group
@@ -1044,11 +1045,14 @@ Word guest_serial_core(Word mode) {
     kfree(parent);
   if (mode == 3)
     driver_attach(parent + 2);
-  Word *child = serial_child + 2;
+  // Put the i386 parent pointer in the final word and require only
+  // four-byte alignment for the embedded driver.
+  Word *child = serial_child + (sizeof(Word) == 4 ? 3 : 2);
   child[0] = (Word) "child";
   child[1] = (Word)(mode == 4 ? serial_ops : serial_bus);
   child[2] = (Word)(mode == 5 ? controller : &__this_module);
-  serial_child[8] = (Word)(mode == 6 ? controller : parent);
+  serial_child[sizeof(Word) == 4 ? 11 : 8] =
+      (Word)(mode == 6 ? controller : parent);
   error = driver_register(child);
   if (error)
     goto release_parent;

@@ -768,15 +768,15 @@ j::Object KernelDriverPolicy::report() const {
 bool KernelDrivers::supportsI386Helper(llvm::StringRef Name) {
   if (ioRegionHelper(Name) || directoryHelper(Name) || platformHelper(Name) ||
       traceHelper(Name) || irqDomainHelper(Name) || irqActionHelper(Name) ||
-      ttyHelper(Name) || KernelDriverPolicy::deletesTimer(Name) ||
-      waitsForQueue(Name) || Name == "alloc_workqueue" ||
-      Name == "alloc_workqueue_noprof" || Name == "destroy_workqueue" ||
-      Name == "__register_blkdev" || Name == "unregister_blkdev" ||
-      Name == "device_create" || Name == "device_destroy" ||
-      Name == "__register_chrdev" || Name == "__unregister_chrdev" ||
-      Name == "register_chrdev_region" || Name == "unregister_chrdev_region" ||
-      Name == "alloc_chrdev_region" || Name == "__class_register" ||
-      Name == "driver_for_each_device")
+      ttyHelper(Name) || usbHelper(Name) ||
+      KernelDriverPolicy::deletesTimer(Name) || waitsForQueue(Name) ||
+      Name == "alloc_workqueue" || Name == "alloc_workqueue_noprof" ||
+      Name == "destroy_workqueue" || Name == "__register_blkdev" ||
+      Name == "unregister_blkdev" || Name == "device_create" ||
+      Name == "device_destroy" || Name == "__register_chrdev" ||
+      Name == "__unregister_chrdev" || Name == "register_chrdev_region" ||
+      Name == "unregister_chrdev_region" || Name == "alloc_chrdev_region" ||
+      Name == "__class_register" || Name == "driver_for_each_device")
     return true;
   return llvm::any_of(Registrations, [&](const RegistrationAPI &API) {
     return API.supportsI386() && API.matches(Name);
@@ -1162,7 +1162,7 @@ llvm::Error KernelDrivers::bind(const KernelDriverModules &Modules,
             std::holds_alternative<Workqueue>(R.Resource) ||
             std::holds_alternative<TraceInstance>(R.Resource) ||
             std::holds_alternative<IRQController>(R.Resource) ||
-            std::holds_alternative<IRQAction>(R.Resource) ||
+            std::holds_alternative<IRQAction>(R.Resource) || R.usbResource() ||
             std::holds_alternative<TTYAllocation>(R.Resource) ||
             std::holds_alternative<TTYRegistration>(R.Resource) ||
             std::holds_alternative<PlatformDevice>(R.Resource) ||
@@ -1472,8 +1472,12 @@ llvm::Error KernelDrivers::bind(const KernelDriverModules &Modules,
     }
     if (R.namedResource() && !R.usbResource())
       continue;
-    if (std::holds_alternative<USBHeap>(R.Resource))
+    if (std::holds_alternative<USBHeap>(R.Resource)) {
+      if (R.DriverOffset % WordSize || R.Size % WordSize ||
+          R.DriverOffset + 3 * WordSize > R.Size)
+        return failure("invalid USB driver size or embedded device_driver");
       continue;
+    }
     auto Driver = resolve(Source->Image, Source->Layout, R.Symbol, WordSize);
     if (!Driver)
       return Driver.takeError();
@@ -1651,17 +1655,19 @@ llvm::Error KernelDrivers::bind(const KernelDriverModules &Modules,
       N.Function = *Function;
     }
     if (auto *G = std::get_if<USBGroup>(&R.Resource)) {
-      if (Driver->Size != 8 * (G->Drivers.size() + 1))
+      if (Driver->Size != WordSize * (G->Drivers.size() + 1))
         return failure("unexpected USB serial driver array size");
-      auto Table = resolve(Image, Layout, G->IDs);
+      auto Table = resolve(Image, Layout, G->IDs, WordSize);
       if (!Table)
         return Table.takeError();
-      if (Table->Size < 32 || Table->Size % 32 ||
-          Table->Address == Driver->Address || Table->Address == Owner)
-        return failure("expected a separate LP64 USB ID table");
+      const unsigned IDSize = I386 ? 24 : 32;
+      if (Table->Size % IDSize || objectsOverlap(*Table, *Driver) ||
+          objectsOverlap(*Table, RegistrationModule))
+        return failure(
+            "expected a separate USB ID table with guest-width entries");
       G->Table = Table->Address;
       for (auto &M : G->Drivers) {
-        auto Item = resolve(Image, Layout, M.Symbol);
+        auto Item = resolve(Image, Layout, M.Symbol, WordSize);
         if (!Item)
           return Item.takeError();
         if ((Item->Address < Owner + Module->Size &&
@@ -1680,14 +1686,17 @@ llvm::Error KernelDrivers::bind(const KernelDriverModules &Modules,
       }
     }
     if (auto *C = std::get_if<USBChild>(&R.Resource)) {
-      if (C->ParentOffset > Driver->Size - 8)
+      if (R.DriverOffset % WordSize || C->ParentOffset % WordSize ||
+          R.DriverOffset + 3 * WordSize > C->ParentOffset)
+        return failure("invalid USB driver link offset");
+      if (C->ParentOffset > Driver->Size - WordSize)
         return failure("USB parent pointer outside serial driver");
-      auto Bus = resolve(Image, Layout, C->Bus);
+      auto Bus = resolve(Image, Layout, C->Bus, WordSize);
       if (!Bus)
         return Bus.takeError();
       C->BusAddress = Bus->Address;
       if (!C->Attribute.empty()) {
-        auto A = resolve(Image, Layout, C->Attribute);
+        auto A = resolve(Image, Layout, C->Attribute, WordSize);
         if (!A)
           return A.takeError();
         if (A->Address == Driver->Address || A->Address == Owner ||
@@ -2131,12 +2140,7 @@ llvm::Expected<bool> KernelDrivers::handle(KernelServices &Services,
   if (PendingCall &&
       (PendingCall->Action == DriverCall::IDSetup || PendingCall->perNet()))
     return false;
-  if (Name == "usb_serial_register_drivers" ||
-      Name == "__usb_serial_register_drivers" ||
-      Name == "usb_serial_deregister_drivers" || Name == "driver_register" ||
-      Name == "driver_attach" || Name == "driver_remove_file" ||
-      Name == "driver_unregister" || Name == "usb_register_driver" ||
-      Name == "usb_deregister") {
+  if (usbHelper(Name)) {
     auto Handled = handleUSB(Services, CPU, ABI, Name, Args);
     if (!Handled || *Handled)
       return Handled;

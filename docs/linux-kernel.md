@@ -3051,7 +3051,9 @@ passes an array of driver pointers, a name and a USB ID table. Use the
 array symbol for `usb_serial`. List the individual writable driver
 symbols in guest order without the null terminator. Both the three-argument
 legacy import and the four-argument import with `__this_module` are
-checked. The report records each relocated address. The fixture returns
+checked. On i386 the fourth argument is read from the stack. ID table
+entries occupy 24 bytes on i386 and 32 bytes on x86-64 and arm64.
+The report records each relocated address. The fixture returns
 `0x2A` after deregistering the same array. Argument 1 selects the legacy call.
 
 ### Track a heap-allocated USB parent
@@ -3083,7 +3085,12 @@ This example exercises the [USB serial core](https://github.com/torvalds/linux/b
 Use the allocation request size even if a larger kmalloc cache serves it.
 `driver_offset` is relative to each containing object. The serial child
 stores a pointer to the parent at `usb_driver_offset`. Its
-`device_driver` starts with the LP64 name, bus and owner pointers.
+`device_driver` starts with name, bus and owner pointers of guest width.
+For the i386 fixture, keep the 64-byte allocation, set the parent's
+`driver_offset` to 8, and set the child's `driver_offset` to 12 and
+`usb_driver_offset` to 44. The parent pointer ends at the last byte of
+the child object. For a real driver, use `--driver-layouts` with matching
+BTF to obtain the sizes and offsets.
 `remove_file` optionally names an attribute object whose removal the
 guest can report. No host sysfs file is touched.
 

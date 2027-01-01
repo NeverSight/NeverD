@@ -1616,6 +1616,48 @@ class ModuleImageTests(unittest.TestCase):
 
         required = names(calls)
         self.assertEqual(required, ["usb_driver", "device_driver", "usb_serial_driver"])
+        imports = dict(arch="x86", versions=[], imports=[
+            dict(name=name, kind="function", branches=1, addresses=0, other=0)
+            for name in ("usb_register_driver", "driver_register", "bus_register")])
+        self.assertEqual(driver_types(env, "x86", lambda: imports), required)
+        self.assertEqual(driver_btf_types(required, "x86", module_btf=True), required)
+        device32 = record("device_driver", 76, ("name", "const char *", 0, 4),
+                          ("bus", "struct bus_type *", 4, 4), ("owner", "struct module *", 8, 4))
+        usb32 = record("usb_driver", 140, ("name", "const char *", 0, 4),
+                       ("drvwrap", "struct usbdrv_wrap", 56, 80))
+        wrapper = record("usbdrv_wrap", 80, ("driver", "struct device_driver", 0, 76))
+        child32 = record("usb_serial_driver", 272, ("driver", "struct device_driver", 16, 76),
+                         ("usb_driver", "struct usb_driver *", 92, 4))
+        records32 = [device32, usb32, wrapper, child32]
+        expected32 = {"usb_heap": {"size": 140, "driver_offset": 56},
+                      "usb_serial_driver": {"driver_offset": 16, "usb_driver_offset": 92}}
+        self.assertEqual(driver_layouts(records32, required, i386=True), expected32)
+        with self.assertRaises(ValueError):
+            driver_layouts(records32, required)
+        for target in records32:
+            for field in target["members"]:
+                with self.subTest(i386=target["name"], field=field["name"]):
+                    field["size"] += 4
+                    with self.assertRaises(ValueError):
+                        driver_layouts(records32, required, i386=True)
+                    field["size"] -= 4
+
+        def prepare32(*registrations):
+            options = dict(environment=dict(driver_registrations=list(registrations)))
+            return module_options(dict(self.kernel, arch="x86"), dict(self.module, arch="x86"), options,
+                                  driver_reader=lambda: expected32, driver_objects=lambda group: None,
+                                  import_reader=lambda: imports)["environment"]["driver_registrations"]
+
+        sized = [dict(parent, **expected32["usb_heap"]), dict(child, **expected32["usb_serial_driver"])]
+        self.assertEqual(prepare32(parent, child), sized)
+        self.assertEqual(prepare32(*sized), sized)
+        group = dict(usb_serial="combo", drivers=["alpha", "beta"], ids="ids", driver_name="guest", errno=0)
+        self.assertEqual(prepare32(group), [group])
+        for bad in (dict(group, drivers=["alpha", "alpha"]), dict(group, drivers=[]), dict(group, ids=""),
+                    dict(parent, driver_offset=0), dict(parent, attach_empty=False), dict(child, remove_file=""),
+                    dict(child, driver_offset=16, usb_driver_offset=24), dict(child, usb_driver_offset=94)):
+            with self.assertRaises(ValueError):
+                prepare32(bad)
         with self.assertRaisesRegex(ValueError, "driver_register"):
             names(calls[:1])
         with self.assertRaisesRegex(ValueError, "usb_heap"):

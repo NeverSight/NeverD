@@ -669,6 +669,7 @@ private:
 
   static bool irqActionHelper(llvm::StringRef Name);
   static bool ttyHelper(llvm::StringRef Name);
+  static bool usbHelper(llvm::StringRef Name);
   llvm::Error decodeIRQAction(const llvm::json::Object &O);
   llvm::Expected<bool> handleIRQAction(KernelServices &Services,
                                        ExecutionBackend &CPU,
