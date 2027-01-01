@@ -34,7 +34,7 @@
 
 ### Windows 交接时的文件样例
 
-`70969727ea` 的 [Windows 交接](https://github.com/NeverSight/NeverD/actions/runs/53105787047/job/164448547655)中，`NeverDMCP` 的五个文件测试都找不到同一个 ELF 样例。MSVC 的 `/d1trimfile` 把 `__FILE__` 变成相对路径；同一测试从仓库根目录启动反而通过。用 Clang 的 `-fmacro-prefix-map=<仓库绝对路径>/=` 和独立构建目录可复现。现在仅给真实引擎的测试目标传入 `SYMBOLIC_FIXTURE_ROOT`，不改发布选项。验证时从构建目录运行 `ctest -C Release -R '^NeverDMCP$' --output-on-failure`，再核对新提交的三平台交接，不能用仅含协议测试的结果替代。
+`70969727ea` 的 [Windows 交接](https://github.com/NeverSight/NeverD/actions/runs/53105787047/job/164448547655)中，`NeverDMCP` 的五个文件测试都找不到同一个 ELF 样例。MSVC 的 `/d1trimfile` 把 `__FILE__` 变成相对路径；同一测试从仓库根目录启动反而通过。用 Clang 的 `-fmacro-prefix-map=<仓库绝对路径>/=` 和独立构建目录可复现。专题版曾用 `SYMBOLIC_FIXTURE_ROOT` 指向样例目录；集成版保留 `dev` 的 `a5ff279ffd`，由 CMake 将样例的绝对路径作为 `TEST_ENTRY_FIXTURE` 传给真实引擎测试，不改发布选项。验证时从构建目录运行 `ctest -C Release -R '^NeverDMCP$' --output-on-failure`，再核对新提交的三平台交接，不能用仅含协议测试的结果替代。
 
 ### 待办：Win64 标量浮点形参（独立于栈修复）
 

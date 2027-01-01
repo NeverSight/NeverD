@@ -508,7 +508,7 @@ ctest --test-dir build-mcp-tests --output-on-failure
 backend, the reading view, and attachment to a stand-in workbench (credential
 privacy, handshake, idle events, load progress, fatal messages and timeouts).
 With a real engine it also checks on-demand discovery against the symbolic
-ELF entry fixture. The test target gets its fixture directory from CMake,
+ELF entry fixture. CMake passes the absolute fixture path to the test target,
 so it works outside the checkout even when the compiler shortens `__FILE__`.
 `NeverDMCPProcess` (POSIX) launches the executable on the test's own binary with the
 real engine and reads it as a client does. `NeverDMCPSharedFile` checks
