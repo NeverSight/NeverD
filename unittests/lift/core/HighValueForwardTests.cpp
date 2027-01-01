@@ -1724,6 +1724,125 @@ TEST(HighValueForward, ACallbackTableUsesItsVerifiedEntry) {
   EXPECT_EQ(Source().find(" ? "), std::string::npos);
 }
 
+TEST(HighValueForward, LoopCountIsReloadedOnlyOnTheEmptyExit) {
+  auto Word = NdType::makeInt(4, false), Wide = NdType::makeInt(8, false);
+  auto K = [](unsigned N) { return HighExpr::makeConst(N, 4); };
+  auto Var = [&](int Id) {
+    auto V = local(Id, Word);
+    V->Var.Size = 4;
+    return V;
+  };
+  auto Low = [&](ExprPtr Source) {
+    auto E = op(NdOp::SUBBYTES, Source, K(0));
+    E->Type = Word;
+    return E;
+  };
+  auto Extend = [&](ExprPtr Source) {
+    auto E = HighExpr::makeUnary(NdOp::INT_ZEXT, Source);
+    E->Type = Wide;
+    return E;
+  };
+  auto Load = [&] { return HighExpr::makeLoad(input(), Word); };
+  auto Ne = [&](ExprPtr Value, uint32_t N = 0) {
+    return op(NdOp::INT_NOTEQUAL, Value, K(N), true);
+  };
+  auto Step = HighExpr::makeCall("read_count", 0x1800, {input(), Var(3)});
+  Step->Type = NdType::makeInt(8, true);
+  auto Fail = HighExpr::makeCall("no_count", 0x1900, {});
+  Fail->DoesNotReturn = true;
+  Fail->Type = NdType::makeVoid();
+  HighStmt Stop, Again, Bad;
+  Stop.Kind = StmtKind::Break;
+  Again.Kind = StmtKind::Continue;
+  Bad.Kind = StmtKind::Call;
+  Bad.CallExpr = Fail;
+  auto Status = Var(1), Live = local(2, Wide), Saved = Var(3);
+  auto Joined = local(4, Wide), Reload = local(5, Wide);
+  auto Sum = op(NdOp::INT_ADD, Status, Load());
+  Sum->Type = Word;
+  auto More = when(op(NdOp::INT_LESSEQUAL, Low(Live), K(8), true), {Again});
+  auto Record = store(op(NdOp::INT_ADD, input(), constant(8)), Joined);
+  auto Finish = result(Joined);
+  auto Success = when(Ne(Status, UINT32_MAX),
+                      {assign(Live, Extend(Sum)), store(input(), Low(Live)),
+                       assign(Saved, Low(Live)), More, assign(Joined, Live),
+                       Record, Finish});
+  auto Read = loop(constant(1), {assign(Status, Low(Step)),
+                                 when(Ne(Status), {Success, Bad}), Stop});
+  auto Empty = when(Ne(Low(Reload)), {assign(Joined, Reload), Record, Finish});
+  auto F = function("read_words",
+                    {assign(Saved, K(0)), Read, assign(Reload, Extend(Load())),
+                     Empty,
+                     when(op(NdOp::INT_NOTEQUAL, input(), constant(0), true),
+                          {result(constant(0))}),
+                     Bad});
+  HighSourceMap Sources;
+  auto &Filled = F.Body[1].Body[1].Body[0].Body;
+  va_t Site = 0x1080;
+  for (auto *S :
+       {&Filled[5], &F.Body[3].Body[1], &Filled[6], &F.Body[3].Body[2]}) {
+    S->Addr = Site;
+    Sources.push_back(observeHighStatement(F.Entry, {Site, 1}, *S));
+    Site += 4;
+  }
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  for (va_t At = 0x1080; At < Site; At += 4) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Mapped) << At;
+  }
+  ASSERT_NE(C.find("count_source"), std::string::npos) << C;
+  compileAndRun(C + R"(
+static unsigned trips, step, on_empty;
+int64_t read_count(uint64_t p, uint32_t last) {
+  if (trips && last != *(uint32_t *)(uintptr_t)p) __builtin_trap();
+  if (!trips++) return step;
+  *(uint32_t *)(uintptr_t)p = on_empty;
+  return 0;
+}
+int no_count(void) { __builtin_trap(); }
+int main(void) {
+  struct { uint32_t count, pad; uint64_t value; } s = {4, 0, 0};
+  step = 5;
+  if (read_words((uintptr_t)&s) != 9 || trips != 1 || s.value != 9) return 1;
+  trips = 0; s.count = 4; step = 1; on_empty = 7;
+  if (read_words((uintptr_t)&s) != 7 || trips != 2 || s.value != 7) return 2;
+  trips = 0; step = 0; s.count = 0;
+  if (read_words((uintptr_t)&s) || trips != 1 || s.value != 7) return 3;
+  trips = 0; step = 0x80000000;
+  return read_words((uintptr_t)&s) != 0x80000000 || trips != 1 || s.value != 0x80000000;
+}
+)");
+  auto Reject = [&](auto Edit) {
+    auto G = F;
+    Edit(G.Body);
+    EXPECT_EQ(emit({G}).find("count_source"), std::string::npos);
+  };
+  Reject([&](auto &Body) { Body[3].Body.back() = result(constant(1)); });
+  Reject([&](auto &Body) {
+    Body[1].Body[1].Body[0].Body[3].Cond = Ne(Low(Live));
+  });
+  Reject([&](auto &Body) { Body[1].Body[1].Body[0].Body[2].Val = K(1); });
+  Reject([&](auto &Body) { Body.back() = result(constant(2)); });
+  Reject([&](auto &Body) {
+    Body[1].Body[1].Body[0].Body[1].ObservedStore = true;
+  });
+  Reject([&](auto &Body) {
+    auto &Arm = Body[1].Body[1].Body[0].Body;
+    Arm[5].StoreVal = Body[3].Body[1].StoreVal = Reload;
+  });
+  auto Named = F;
+  Named.Params.front().Name = "count_source";
+  EXPECT_EQ(emit({Named}).find("const uint32_t *count_source;"),
+            std::string::npos);
+  F.Body[2].Val->Operands.front()->SourceObservedLoad = true;
+  EXPECT_EQ(emit({F}).find("count_source"), std::string::npos);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});

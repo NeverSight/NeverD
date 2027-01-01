@@ -26429,6 +26429,14 @@ a descriptor. Publish, invoke and mark the registration ready in order;
 retain all three paths' source mappings. Leave mutable or relocated
 descriptors and differing continuations in their individual arms.
 
+A count-limited loop may finish with either its published word or a
+reload after an empty read. Join the completion paths only if the
+published value is a private zero-extended word, the unsigned bound
+proves it nonzero and the remaining actions match. Choose the word's
+address, not its value: another trip can change the backing count
+even when the call returns zero. The full path must not read storage
+again. Keep the empty-count failure path and both source mappings.
+
 HighC can return the value on each edge of a final if/else tree when
 every leaf assigns the same full-width integer result carrier. Check the
 whole tree first: an inherited value still needs the join. Keep each RHS

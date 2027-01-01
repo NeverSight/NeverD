@@ -4224,6 +4224,211 @@ static bool writeCallbackSelection(HighCWriter &W, const HighStmt &Guard,
   return true;
 }
 
+// A filling loop leaves by reaching its bound or by a read returning
+// zero. Only the latter must reload the count: even an unsuccessful
+// call may have changed it. Share a cloned completion without speculating
+// that load, by selecting the existing local or the published count.
+static bool writeJoinedCount(HighCWriter &W, llvm::ArrayRef<HighStmt> Tail,
+                             int Indent) {
+  const auto &Loop = Tail.front();
+  if (Tail.size() < 4 || Loop.Body.size() < 3 ||
+      (Loop.Cond &&
+       (Loop.Cond->Kind != ExprKind::Const || !Loop.Cond->ConstVal)) ||
+      W.FinallyTest || !W.StackCheckHelper.empty() ||
+      !W.SEHLandingsBehind.empty() || !W.LeaveTargets.empty() ||
+      !W.DeferredUnknownFlags.empty())
+    return false;
+  auto Plain = [&](const HighStmt &S) {
+    return !S.KeepsName && !S.LeavesTry && !S.AbnormalExit &&
+           S.CxxContinuationReturnTargets.empty() &&
+           !W.BitFieldStatements.count(&S);
+  };
+  auto Marker = [&](const HighStmt &S) {
+    return Plain(S) && (S.Kind == StmtKind::Nop ||
+                        (S.Kind == StmtKind::Block && S.Body.empty()));
+  };
+  auto Branch = [&](const HighStmt &S) {
+    return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() && Plain(S);
+  };
+  auto Sequence = [&](const HighStmt &S) {
+    return Marker(S) ||
+           ((S.Kind == StmtKind::Assign || S.Kind == StmtKind::Store ||
+             S.Kind == StmtKind::Call || S.Kind == StmtKind::ExprStmt) &&
+            Plain(S) && !isNoReturnCallStmt(S));
+  };
+  auto Word = [&](const ExprPtr &E, unsigned Size) {
+    return E && E->Type && E->Type->Kind == NdTypeKind::Int &&
+           !E->Type->IsEnum && E->Type->Size == Size;
+  };
+  auto Visible = [&](const HighStmt &S) {
+    return Plain(S) && !W.stmtHiddenFromC(S) && !W.stmtSuppressedAsDead(S);
+  };
+  // On the other arm only a non-returning call follows the update.
+  const auto &Outer = Loop.Body[Loop.Body.size() - 2];
+  auto Setup = llvm::ArrayRef(Loop.Body).drop_back(2);
+  if (!Plain(Loop) || Loop.Body.back().Kind != StmtKind::Break ||
+      !Plain(Loop.Body.back()) || !llvm::all_of(Setup, Sequence) ||
+      !Branch(Outer) || highEvaluationActs(*Outer.Cond) ||
+      Outer.Body.size() < 2 || !Visible(Outer.Body.back()) ||
+      !isNoReturnCallStmt(Outer.Body.back()) ||
+      !llvm::all_of(llvm::ArrayRef(Outer.Body).drop_back(2), Marker))
+    return false;
+  const auto &Update = Outer.Body[Outer.Body.size() - 2], &Reload = Tail[1],
+             &Check = Tail[2];
+  if (!Branch(Update) || !Branch(Check) || Check.Body.size() < 2 ||
+      Update.Body.size() < 4 + Check.Body.size() ||
+      Reload.Kind != StmtKind::Assign || !Visible(Reload) || !Reload.Dst ||
+      !plainScalarCarrier(W, *Reload.Dst, 8))
+    return false;
+  const auto Prefix = llvm::ArrayRef(Update.Body).drop_back(Check.Body.size());
+  const auto &More = Prefix.back(), &Save = Prefix[Prefix.size() - 2],
+             &Store = Prefix[Prefix.size() - 3],
+             &Live = Prefix[Prefix.size() - 4];
+  if (!Branch(More) || More.Body.empty() ||
+      More.Body.back().Kind != StmtKind::Continue || !Plain(More.Body.back()) ||
+      !llvm::all_of(llvm::ArrayRef(More.Body).drop_back(), Marker) ||
+      !llvm::all_of(Prefix.drop_back(), Sequence) ||
+      Live.Kind != StmtKind::Assign || !Live.Dst ||
+      !plainScalarCarrier(W, *Live.Dst, 8) || Save.Kind != StmtKind::Assign ||
+      !Save.Dst || !plainScalarCarrier(W, *Save.Dst, 4) || !Visible(Save) ||
+      !Visible(Store) || !Visible(Live) ||
+      W.declaredTypeNamed(W.varName(Save.Dst->Var))->IsSigned ||
+      Store.Kind != StmtKind::Store || !Store.StoreAddr ||
+      Store.ObservedStore ||
+      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Store.MemoryOrdering != NdMemoryOrdering::None)
+    return false;
+  auto Wide = [&](const ExprPtr &E) {
+    return Word(E, 8) && E->Kind == ExprKind::UnaryOp &&
+           E->Op == NdOp::INT_ZEXT && Word(E->Operands.front(), 4);
+  };
+  auto Low = [&](const ExprPtr &E, const ExprPtr &Wide) {
+    return Word(E, 4) && E->Kind == ExprKind::BinOp &&
+           E->Op == NdOp::SUBBYTES && E->Operands[1]->Kind == ExprKind::Const &&
+           !E->Operands[1]->ConstVal && E->Operands[0]->structuralEq(*Wide);
+  };
+  // The carried value is exactly the zero-extended stored word. Falling
+  // through the unsigned upper-bound test proves it cannot be zero.
+  if (!Wide(Reload.Val) || !Wide(Live.Val) || !Low(Store.StoreVal, Live.Dst) ||
+      !Low(Save.Val, Live.Dst) || More.Cond->Kind != ExprKind::BinOp ||
+      More.Cond->Op != NdOp::INT_LESSEQUAL ||
+      !Low(More.Cond->Operands[0], Live.Dst) ||
+      More.Cond->Operands[1]->Kind != ExprKind::Const ||
+      Check.Cond->Kind != ExprKind::BinOp ||
+      Check.Cond->Op != NdOp::INT_NOTEQUAL ||
+      !Low(Check.Cond->Operands[0], Reload.Dst) ||
+      Check.Cond->Operands[1]->Kind != ExprKind::Const ||
+      Check.Cond->Operands[1]->ConstVal)
+    return false;
+  const auto &Load = *Reload.Val->Operands.front();
+  const auto &Address = *Store.StoreAddr;
+  if (Load.Kind != ExprKind::Load || Load.SourceObservedLoad ||
+      Load.MemoryOrdering != NdMemoryOrdering::None ||
+      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      !Address.structuralEq(*Load.Operands.front()) ||
+      (Address.Kind != ExprKind::Const &&
+       !(Address.Kind == ExprKind::Var && Address.Var.Kind == MedVar::Param &&
+         !W.AddressTakenNames.count(W.varName(Address.Var)))))
+    return false;
+  auto Full = llvm::ArrayRef(Update.Body).take_back(Check.Body.size());
+  auto Copy = [&](const HighStmt &S, const ExprPtr &V) {
+    return S.Kind == StmtKind::Assign && S.Dst && S.Val && Visible(S) &&
+           plainScalarCarrier(W, *S.Dst, 8) && S.Val->structuralEq(*V);
+  };
+  const auto &Join = Check.Body.front();
+  if (!Copy(Full.front(), Live.Dst) || !Copy(Join, Reload.Dst) ||
+      !Full.front().Dst->structuralEq(*Join.Dst) ||
+      Check.Body.back().Kind != StmtKind::Return)
+    return false;
+  const auto Name = W.varName(Reload.Dst->Var);
+  // The shared sequence must not read the new definition of the
+  // reloaded count on the path where it had no definition before.
+  auto Same = [&](const ExprPtr &A, const ExprPtr &B) {
+    return A && B && A->structuralEq(*B) &&
+           equalSourceTypes(A->Type, B->Type) && !highEvaluationActs(*A) &&
+           !highEvaluationActs(*B) && !W.readsThroughForwards(*A, Name) &&
+           !W.readsThroughForwards(*B, Name);
+  };
+  for (size_t I = 1; I < Full.size(); ++I) {
+    const auto &A = Full[I], &B = Check.Body[I];
+    if (A.Kind != B.Kind || !Visible(A) || !Visible(B))
+      return false;
+    switch (A.Kind) {
+    case StmtKind::Store:
+      if (A.ObservedStore || B.ObservedStore ||
+          A.MemoryOrdering != B.MemoryOrdering ||
+          A.MemoryAddressSpace != B.MemoryAddressSpace ||
+          !Same(A.StoreAddr, B.StoreAddr) || !Same(A.StoreVal, B.StoreVal))
+        return false;
+      break;
+    case StmtKind::Assign:
+      if (!Same(A.Dst, B.Dst) || !Same(A.Val, B.Val))
+        return false;
+      break;
+    case StmtKind::Return:
+      if (I + 1 != Full.size() || !Same(A.RetVal, B.RetVal))
+        return false;
+      break;
+    default:
+      return false;
+    }
+  }
+  const auto *Failure =
+      llvm::find_if(Tail.drop_front(3),
+                    [](const HighStmt &S) { return isNoReturnCallStmt(S); });
+  if (Failure == Tail.end() || !Visible(*Failure) ||
+      W.declaredTypeNamed("count_source") || W.namesFileScope("count_source") ||
+      W.isEmittedParamName("count_source"))
+    return false;
+  auto Line = [&](int Depth, llvm::StringRef Text) {
+    W.emitIndent(Depth);
+    W.OS << Text << "\n";
+  };
+  auto Open = [&](const HighStmt &S, int Depth) {
+    W.writeMappedStmt(S, [&] {
+      W.emitIndent(Depth);
+      W.OS << "if (" << W.condStr(*S.Cond) << ") {\n";
+    });
+  };
+  Line(Indent, "const uint32_t *count_source;");
+  W.writeMappedStmt(Loop, [&] {
+    llvm::SaveAndRestore<const HighStmt *> Continued(W.ContinuedLoop, &Loop);
+    Line(Indent, "while (1) {");
+    W.writeStmts(Loop.Body, Indent + 1, Setup.size());
+    W.emitIndent(Indent + 1);
+    W.OS << "count_source = (const uint32_t *)(uintptr_t)("
+         << W.memoryAddress(Address) << ");\n";
+    Open(Outer, Indent + 1);
+    Open(Update, Indent + 2);
+    W.writeStmts(Update.Body, Indent + 3, Prefix.size() - 1);
+    W.emitIndent(Indent + 3);
+    W.OS << "count_source = &" << W.varName(Save.Dst->Var) << ";\n";
+    W.writeStmt(More, Indent + 3);
+    Line(Indent + 3, "break;");
+    Line(Indent + 2, "}");
+    W.writeStmts(Outer.Body, Indent + 2, Outer.Body.size(),
+                 Outer.Body.size() - 1);
+    Line(Indent + 1, "}");
+    W.writeStmt(Loop.Body.back(), Indent + 1);
+    Line(Indent, "}");
+  });
+  W.writeMappedStmt(Reload, [&] {
+    W.emitIndent(Indent);
+    W.OS << Name << " = *count_source;\n";
+  });
+  W.writeMappedStmt(Check, [&] {
+    W.emitIndent(Indent);
+    W.OS << "if (" << W.invertCondStr(*Check.Cond) << ") {\n";
+  });
+  const size_t Start = W.CurrentFunc->Body.size() - Tail.size();
+  W.writeStmts(W.CurrentFunc->Body, Indent + 1,
+               Start + (Failure - Tail.begin()) + 1, Start + 3);
+  Line(Indent, "}");
+  for (size_t I = 0; I < Full.size(); ++I)
+    W.writeObserved(Full[I], [&] { W.writeStmt(Check.Body[I], Indent); });
+  return true;
+}
+
 static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
   while (!Body.empty()) {
     const auto &S = Body.back();
@@ -5294,6 +5499,10 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     }
     if (CanCloseFunction && !EmittedLabel && I + 2 == End &&
         writeCallbackSelection(*this, S, Stmts.back(), Indent))
+      return nullptr;
+    if (CanCloseFunction && !EmittedLabel && S.Kind == StmtKind::While &&
+        writeJoinedCount(*this, llvm::ArrayRef(Stmts).slice(I, End - I),
+                         Indent))
       return nullptr;
     if (!EmittedLabel && I + 1 < End &&
         writeGuardedFlag(*this, S, Stmts[I + 1], Indent)) {
