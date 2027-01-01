@@ -28648,7 +28648,9 @@ static void checkIfCallReturn(NdMemoryAddressSpace Space) {
   EXPECT_NE(Source.find("arg2"), std::string::npos) << Source;
   EXPECT_NE(Source.find("arg3"), std::string::npos) << Source;
   EXPECT_EQ(Source.find(") {\n    }"), std::string::npos) << Source;
-  EXPECT_EQ(Source.find("return t4"), std::string::npos) << Source;
+  // The call arm can return its own temporary after folding the join.
+  if (const size_t Use = Source.find("return t4;"); Use != std::string::npos)
+    EXPECT_LT(Source.find("t4 = CxxFrameHandler3("), Use) << Source;
   // Return folding may eliminate the explicit join. Both source paths still
   // have to return their own defined value, and only one path calls out.
   std::string Program = Source;
@@ -38970,8 +38972,18 @@ TEST(HighCPointerAddresses, OverwrittenCopyForwardDestIsDeclared) {
   Ret.RetVal = HighExpr::makeVar(Join, NdType::makeInt(4));
   Func.Body.push_back(std::move(Ret));
   const std::string Source = emitFunctions({Func});
-  EXPECT_NE(Source.find("t0;"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("t0 = 1"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("int32_t t0;"), std::string::npos) << Source;
+  // Folding the join can put the replacement value directly in the return.
+  compileAndRunCallOrdering(Source + R"(
+int main(void) {
+    const int32_t inputs[] = {INT32_MIN, -7, 0, 1, INT32_MAX};
+    for (unsigned i = 0; i != sizeof(inputs) / sizeof(inputs[0]); ++i) {
+        const int32_t value = inputs[i];
+        if (join_overwrite(value) != (value ? value : 1)) return 1;
+    }
+    return 0;
+}
+)");
 }
 
 TEST(HighCPointerAddresses, FrameAliasPointerTempIsNotDeclared) {
@@ -41076,6 +41088,22 @@ constexpr const char *FH4Probe =
     "corpus/windows-eh/msvc/x86_64/fh4/no-gs/o2/abi-probe/"
     "cxx_eh_probe-msvc-x86_64-fh4-no-gs-o2.exe";
 
+// A handler can select any of these continuations. Check each value in
+// its own block so swapping two destinations cannot pass the test.
+void expectCatchReturn(std::string_view Source, const char *Label,
+                       std::string_view Expected) {
+  SCOPED_TRACE(Label);
+  const size_t Start = Source.find(
+      std::string(Label) + ": /* catch continuation: the runtime resumes "
+                           "here */");
+  ASSERT_NE(Start, std::string_view::npos) << Source;
+  const auto Tail = Source.substr(Start);
+  const auto Block = Tail.substr(0, Tail.find("\nL_"));
+  const size_t Return = Block.find("return ");
+  ASSERT_NE(Return, std::string_view::npos) << Block;
+  EXPECT_EQ(Block.substr(Return, Expected.size()), Expected) << Block;
+}
+
 TEST(HighCPointerAddresses, EveryFH3ContinuationKeepsItsCode) {
   // Two catches resume at three continuations, each returning its own value:
   // 0x1400011B2 and 0x1400011C2 (the inner catch returns which) and
@@ -41086,16 +41114,10 @@ TEST(HighCPointerAddresses, EveryFH3ContinuationKeepsItsCode) {
   const std::string Source = cxxProbeFunction(FH3Probe, 0x140001170);
   if (Source.empty())
     GTEST_SKIP() << "windows-eh corpus is not configured";
-  for (const char *Label : {"L_1400011B2", "L_1400011C2", "L_1400011EF"})
-    EXPECT_NE(Source.find(std::string(Label) +
-                          ": /* catch continuation: the runtime resumes "
-                          "here */"),
-              std::string::npos)
-        << Label << "\n"
-        << Source;
-  for (const char *Value :
-       {"v4 = stack_storage.var_10;", "v4 = 0xFFFFFF38;", "v4 = 0xFFFFFED4;"})
-    EXPECT_NE(Source.find(Value), std::string::npos) << Value << "\n" << Source;
+  expectCatchReturn(Source, "L_1400011B2",
+                    "return (int64_t)stack_storage.var_10;");
+  expectCatchReturn(Source, "L_1400011C2", "return 0xFFFFFF38;");
+  expectCatchReturn(Source, "L_1400011EF", "return 0xFFFFFED4;");
   const size_t Throw = Source.rfind(CxxThrowCall);
   ASSERT_NE(Throw, std::string::npos) << Source;
   EXPECT_EQ(Source.find("return", Throw), std::string::npos) << Source;
@@ -41129,16 +41151,10 @@ TEST(HighCPointerAddresses, EveryFH4ContinuationKeepsItsCode) {
   const std::string Source = cxxProbeFunction(FH4Probe, 0x140001170);
   if (Source.empty())
     GTEST_SKIP() << "windows-eh corpus is not configured";
-  for (const char *Label : {"L_1400011A9", "L_1400011B9", "L_1400011E6"})
-    EXPECT_NE(Source.find(std::string(Label) +
-                          ": /* catch continuation: the runtime resumes "
-                          "here */"),
-              std::string::npos)
-        << Label << "\n"
-        << Source;
-  for (const char *Value :
-       {"v4 = stack_storage.var_10;", "v4 = 0xFFFFFF38;", "v4 = 0xFFFFFED4;"})
-    EXPECT_NE(Source.find(Value), std::string::npos) << Value << "\n" << Source;
+  expectCatchReturn(Source, "L_1400011A9",
+                    "return (int64_t)stack_storage.var_10;");
+  expectCatchReturn(Source, "L_1400011B9", "return 0xFFFFFF38;");
+  expectCatchReturn(Source, "L_1400011E6", "return 0xFFFFFED4;");
   const size_t Throw = Source.rfind(CxxThrowCall);
   ASSERT_NE(Throw, std::string::npos) << Source;
   EXPECT_EQ(Source.find("return", Throw), std::string::npos) << Source;
@@ -41162,8 +41178,8 @@ TEST(HighCPointerAddresses, AContinuationAfterAThrowKeepsItsValue) {
       << Source;
   const size_t Throw = Source.find(CxxThrowCall);
   ASSERT_NE(Throw, std::string::npos) << Source;
-  const size_t Zero = Source.find("v2 = 0;", Throw);
-  const size_t One = Source.find("v2 = 1;");
+  const size_t Zero = Source.find("return 0;", Throw);
+  const size_t One = Source.find("return 1;");
   ASSERT_NE(Zero, std::string::npos) << Source;
   ASSERT_NE(One, std::string::npos) << Source;
   EXPECT_LT(Zero, One) << Source;
@@ -41634,7 +41650,12 @@ TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
       << Check;
   EXPECT_EQ(Check.find("return sub_4018FE"), std::string::npos) << Check;
   // Its tail call into the failure target ends its path: no `return` follows.
-  EXPECT_NE(Check.find("    sub_4018FE();\n}"), std::string::npos) << Check;
+  constexpr std::string_view Failure = "sub_4018FE();";
+  const size_t Call = Check.find(Failure);
+  ASSERT_NE(Call, std::string::npos) << Check;
+  EXPECT_EQ(Check.find_first_not_of(" \t\r\n}", Call + Failure.size()),
+            std::string::npos)
+      << Check;
   // The frame's handler thunk checks both cookies and hands the dispatcher's
   // four arguments on to `__CxxFrameHandler3`, not the registers the checks
   // keep.
@@ -51934,10 +51955,10 @@ TEST(HighCPointerAddresses, ColdFragmentScopeStructuresItsTry) {
       << HighC;
   EXPECT_EQ(HighC.substr(Try, Except - Try).find("return"), std::string::npos)
       << HighC;
-  EXPECT_NE(
-      HighC.substr(Except, HighC.find('}', Except + 1) - Except).find(" = 3;"),
-      std::string::npos)
-      << HighC;
+  const size_t End = HighC.find('}', Except + 1);
+  ASSERT_NE(End, std::string::npos) << HighC;
+  EXPECT_LT(HighC.find("return 3;", Except), End) << HighC;
+  EXPECT_NE(HighC.find("return 2;", End), std::string::npos) << HighC;
 
   const std::string Unchained = highcOnlyFunction(Build(false), Entry);
   EXPECT_NE(Unchained.find("unstructured SEH region"), std::string::npos)
@@ -52166,10 +52187,10 @@ TEST(HighCPointerAddresses, SplitScopeRangesFormOneTry) {
   const std::string Protected = HighC.substr(Try, Except - Try);
   EXPECT_NE(Protected.find("arg0"), std::string::npos) << HighC;
   EXPECT_NE(Protected.find("arg2"), std::string::npos) << HighC;
-  EXPECT_NE(
-      HighC.substr(Except, HighC.find('}', Except + 1) - Except).find(" = 3;"),
-      std::string::npos)
-      << HighC;
+  const size_t End = HighC.find('}', Except + 1);
+  ASSERT_NE(End, std::string::npos) << HighC;
+  EXPECT_LT(HighC.find("return 3;", Except), End) << HighC;
+  EXPECT_NE(HighC.find("return 0;", End), std::string::npos) << HighC;
 }
 
 TEST(HighCPointerAddresses, ContextCaptureTakesOnlyItsRecord) {
