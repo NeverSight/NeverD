@@ -313,13 +313,13 @@ void WorkspaceScreen::buildSections() {
     common.prepend("approvals");
   section(TerminalText::tr("Quick access"), common, true);
   section(guiText("SidePanel", "Chat"),
-          {"resume",  "new",          "next",      "previous", "back",
-           "forward", "find",         "messages",  "outline",  "links",
-           "copy",    "edit",         "rewind",    "branch",   "fork",
-           "side",    "main",         "inherited", "history",  "prompts",
-           "stash",   "progress",     "queue",     "",         "stop",
-           "pin",     "rename",       "export",    "archived", "archive",
-           "delete",  "coordination", "collab"});
+          {"resume",  "new",    "next",     "previous",     "back",
+           "forward", "find",   "messages", "map",          "outline",
+           "links",   "copy",   "edit",     "rewind",       "branch",
+           "fork",    "side",   "main",     "inherited",    "history",
+           "prompts", "stash",  "progress", "queue",        "",
+           "stop",    "pin",    "rename",   "export",       "archived",
+           "archive", "delete", "related",  "coordination", "collab"});
   section(guiText("ContextMeter", "Context"),
           {"evidence", "context", "image", "attachments", "detach", "preview",
            "compact", "transfer", "usage", "execution"});

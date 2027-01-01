@@ -269,7 +269,7 @@ private:
   struct PassageSource {
     QString Title;
     Action Reopen;
-    QString Message = {};
+    QVariantMap Message = {};
     qsizetype Offset = 0;
   };
   using Cell = std::pair<qsizetype, qsizetype>;
@@ -492,6 +492,10 @@ private:
   void archive();
   void deleteSession(QVariantMap project, QVariantMap session);
   void openSession(const QString &project, const QString &id);
+  void relatedChats(QString query);
+  void conversationMap(QString query);
+  void mapReply(const QJsonObject &message, const QString &turn,
+                const QHash<QString, QStringList> &steps);
   void togglePin();
   void exportChat(QString fileName = {});
   void sideChats();
@@ -557,6 +561,9 @@ private:
   void copyText(const QString &text, Action back = {});
   void copyReply(QString index);
   void quoteSelection(QVariantMap message);
+  void attachQuote(const QVariantMap &message, const QString &title,
+                   const QString &text, qsizetype start);
+  void locateQuote(QVariantMap anchor, const QString &title, Action back);
   void quoteMatches(QVariantMap message, QString quote, qsizetype from = 0);
 
   // Tool execution and turn usage.

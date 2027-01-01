@@ -194,7 +194,7 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
         const auto title = guiText("ReplyPicker", "Code") + " " +
                            QString::number(++index) + "  " + block.Language;
         choose(title + "  ·  " + block.Text.simplified().left(70),
-               [this, block, title, row, id] {
+               [this, block, title, row] {
                  picker(title);
                  Back = [this, row] { messageActions(row); };
                  choose(guiText("ExecutionView", "Details"), [this, block,
@@ -205,12 +205,9 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
                  choose(guiText("MarkdownView", "Copy code block"),
                         [this, block] { copyText(block.Text); });
                  choose(guiText("MarkdownView", "Attach as reference"),
-                        [this, block, title, id] {
-                          confirm(title, block.Text, [this, block, title, id] {
-                            Client.attachPassage(block.Text, title, isSide(),
-                                                 id,
-                                                 static_cast<int>(block.Start));
-                            chat();
+                        [this, block, title, row] {
+                          confirm(title, block.Text, [this, block, title, row] {
+                            attachQuote(row, title, block.Text, block.Start);
                           });
                         });
                  choose(guiText("ChatTranscript", "Add to draft"),
@@ -556,9 +553,7 @@ void WorkspaceScreen::quoteMatches(QVariantMap row, QString quote,
     confirm(
         guiText("SelectionActions", "Quote"), quote,
         [this, row, quote, start, title] {
-          Client.attachPassage(quote, title, isSide(), field(row, "id"),
-                               static_cast<int>(start));
-          chat();
+          attachQuote(row, title, quote, start);
         },
         [this, row, quote, from, multiple] {
           if (multiple)
@@ -608,7 +603,7 @@ void WorkspaceScreen::showMessageText(const QVariantMap &row,
                       [this, row, title, text, language, offset] {
                         showMessageText(row, title, text, language, offset);
                       },
-                      field(row, "id"), offset};
+                      row, offset};
   }
 }
 

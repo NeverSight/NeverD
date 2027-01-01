@@ -2039,7 +2039,13 @@ starts with `{"command":"initialize","protocol":1,"mode":"workspace"}` or
 include a `project` path. The CLI publishes a versioned `ready` event and
 session state. Both modes use `invoke` with a positive `id`, a `method`,
 and an `arguments` array. Workspace methods are in
-`client/WorkspaceProtocol.def`. Workbench methods include `prepare` with an
+`client/WorkspaceProtocol.def`. A workspace `ready` event with `relatedChats`
+allows a local lookup of conversations with matching references. With
+`passageThreads`, clients can save versioned selections with
+`attachAnchoredPassage` and open, save, send or cancel an independent
+follow-up with `passageThread`. An older CLI can still accept `attachPassage`.
+
+Workbench methods include `prepare` with an
 attachment credential, `send` with text and the captured context, and `stop`.
 A workbench `ready` event advertising `modelControls` enables `modelOptions`
 (display model, effort and levels), `refreshModel` (reload the profile for

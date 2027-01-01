@@ -77,6 +77,9 @@ void WorkspaceScreen::sessionCommands() {
   command("export", guiText("Main", "Export conversation…") + "  ·  Markdown",
           [this] { exportChat(Argument); });
   if (!isSide()) {
+    if (Client.supportsRelatedChats())
+      command("related", guiText("ChatTranscript", "Related chats"),
+              [this] { relatedChats(Argument); });
     command("pin",
             Client.activeProject().value("sessionPinned").toBool()
                 ? guiText("Main", "Unpin conversation")
@@ -167,6 +170,8 @@ void WorkspaceScreen::sessionCommands() {
           [this] { messagePicker("fork", Argument); });
   command("outline", guiText("ChatTranscript", "Reply outline"),
           [this] { messagePicker("outline", Argument); });
+  command("map", guiText("ChatTranscript", "Conversation map"),
+          [this] { conversationMap(Argument); });
   command("edit", guiText("ChatTranscript", "Edit message"),
           [this] { messagePicker("edit", Argument); });
 }
@@ -176,6 +181,36 @@ void WorkspaceScreen::openSession(const QString &project, const QString &id) {
     if (ProjectId != project || SessionId != id || isSide())
       saveLocation();
     switchChat(false);
+  }
+}
+
+void WorkspaceScreen::relatedChats(QString query) {
+  picker(guiText("ChatTranscript", "Related chats"));
+  Filter = std::move(query);
+  const auto project = ProjectId;
+  const auto hits = Client.relatedChats();
+  if (hits.isEmpty())
+    Feedback =
+        guiText("ChatTranscript", "No other chats share these references");
+  for (const auto &hit : hits) {
+    const auto item = hit.toMap();
+    const auto session = field(item, "id");
+    const auto question = field(item, "question");
+    auto reason = field(item, "detail");
+    const auto count = item.value("count").toInt();
+    if (count > 1)
+      reason += "  +" + QString::number(count - 1);
+    choose(conversationName(item), [this, project, session, question] {
+      // The original conversation has an empty session ID. Only navigate
+      // after the runtime has actually selected the intended conversation.
+      if (ProjectId != project || isSide())
+        return;
+      openSession(project, session);
+      if (ProjectId == project && SessionId == session)
+        jumpTo({{"id", question}});
+    });
+    Choices.back().Summary = reason;
+    Choices.back().Aliases = reason;
   }
 }
 

@@ -177,12 +177,13 @@ void WorkspaceScreen::passageAction(const Event &event) {
     confirm(
         guiText("SelectionActions", "Quote"), quote,
         [this, source, quote, start] {
-          if (source.Message.isEmpty())
+          if (source.Message.isEmpty()) {
             Client.attachSelection(quote, source.Title, isSide());
-          else
-            Client.attachPassage(quote, source.Title, isSide(), source.Message,
-                                 static_cast<int>(source.Offset + start));
-          chat();
+            chat();
+          } else {
+            attachQuote(source.Message, source.Title, quote,
+                        source.Offset + start);
+          }
         },
         resume);
   }

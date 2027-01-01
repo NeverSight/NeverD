@@ -214,7 +214,10 @@ bool HarnessWorkspace::initialize(const QJsonObject &request, QString &error) {
 #include "client/WorkspaceProtocol.def"
 #undef HARNESS_STATE_SIGNAL
   publishPending();
-  Publish({{"type", "ready"}, {"protocol", wire::kVersion}});
+  Publish({{"type", "ready"},
+           {"protocol", wire::kVersion},
+           {"relatedChats", true},
+           {"passageThreads", true}});
   return true;
 }
 
