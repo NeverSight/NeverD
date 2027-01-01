@@ -1159,10 +1159,10 @@ bool perCpuField(const MedOp &Field, const MedVar &Base, uint64_t Remaining) {
 // A flat load/store can use the template's address, the address of one
 // member, or a separate field displacement. Check the whole access against
 // the same unambiguous object; a segment-relative offset is not a flat VA.
-bool accessesPerCpuObject(const MedBlock &B, size_t I, const MedVar &Base,
-                          uint64_t Remaining) {
+std::optional<size_t> perCpuAccess(const MedBlock &B, size_t I,
+                                   const MedVar &Base, uint64_t Remaining) {
   if (I + 1 >= B.Ops.size())
-    return false;
+    return std::nullopt;
   const auto *Address = &Base;
   const auto &Field = B.Ops[I];
   if (perCpuField(Field, Base, Remaining)) {
@@ -1171,7 +1171,7 @@ bool accessesPerCpuObject(const MedBlock &B, size_t I, const MedVar &Base,
     ++I;
   }
   if (I + 1 >= B.Ops.size())
-    return false;
+    return std::nullopt;
   const auto &Ext = B.Ops[I];
   size_t Next = I + 1;
   // A narrow store can extract its data register after forming the address.
@@ -1179,7 +1179,7 @@ bool accessesPerCpuObject(const MedBlock &B, size_t I, const MedVar &Base,
   if (!Lane.Dead && Lane.Opcode == NdOp::SUBBYTES) {
     if (++Next == B.Ops.size() || B.Ops[Next].Opcode != NdOp::STORE ||
         B.Ops[Next].Addr != Lane.Addr || B.Ops[Next].Inputs[1] != Lane.Output)
-      return false;
+      return std::nullopt;
   }
   const auto &Access = B.Ops[Next];
   if (Ext.Dead || Ext.Opcode != NdOp::INT_ZEXT || Ext.Inputs[0] != *Address ||
@@ -1187,10 +1187,12 @@ bool accessesPerCpuObject(const MedBlock &B, size_t I, const MedVar &Base,
       (Access.Opcode != NdOp::LOAD && Access.Opcode != NdOp::STORE) ||
       Access.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
       Access.Inputs[0] != Ext.Output)
-    return false;
+    return std::nullopt;
   const auto Size =
       Access.Opcode == NdOp::LOAD ? Access.Output.Size : Access.Inputs[1].Size;
-  return Size && Size <= Remaining;
+  if (!Size || Size > Remaining)
+    return std::nullopt;
+  return Next;
 }
 
 bool lowWordOfLea(const MedBlock &B, size_t I) {
@@ -1245,6 +1247,55 @@ bool loadsPerCpuOffset(const MedBlock &B, size_t I, va_t Table) {
   return Base.isConst() && Base.Size == 4 &&
          Base.Provenance == ConstantAddressProvenance::DataAddress &&
          Base.ConstVal == Table;
+}
+
+// ADD reg,fs:[this_cpu_off] computes a flat address from the linked
+// template on i386. Unlike an indexed CPU lookup, the FS delta already
+// accounts for the linked coordinates. Keep the arithmetic numeric and
+// observe only flat stores proven to fit in that same object.
+void observeCurrentCpuStores(MedFunc &Func, const X86LinuxCalls &Calls) {
+  const auto &Ranges = Calls.PerCpuObjects;
+  for (auto &B : Func.Blocks) {
+    llvm::SmallDenseMap<MedValueKey, uint64_t, 4, MedValueKeyInfo> Sizes;
+    for (size_t I = 1; I < B.Ops.size(); ++I) {
+      const auto &Op = B.Ops[I];
+      if (Op.Dead ||
+          (Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_ZEXT))
+        continue;
+      const auto &Base = Op.Inputs[0];
+      if (Base.Size != 4)
+        continue;
+      if (!Base.isConst()) {
+        if (Sizes.empty())
+          continue;
+        auto It = Sizes.find(medValueKey(Base));
+        if (It == Sizes.end())
+          continue;
+        if (auto J = perCpuAccess(B, I, Base, It->second)) {
+          auto &Access = B.Ops[*J];
+          if (Access.Opcode == NdOp::STORE && !Access.PrologueSave &&
+              Access.MemoryOrdering == NdMemoryOrdering::None)
+            Access.SourceObserved = true;
+        }
+        continue;
+      }
+      const auto &Load = B.Ops[I - 1];
+      if (Op.Opcode != NdOp::INT_ADD || Op.Output.Kind != MedVar::Reg ||
+          Op.Output.Size != 4 ||
+          Base.Provenance != ConstantAddressProvenance::Scalar || Load.Dead ||
+          Load.Opcode != NdOp::LOAD || Load.Addr != Op.Addr ||
+          Load.Output.Size != 4 || Load.Output != Op.Inputs[1] ||
+          Load.MemoryAddressSpace != NdMemoryAddressSpace::X86FS ||
+          !Load.Inputs[0].isConst() ||
+          Load.Inputs[0].ConstVal != Calls.ThisCpuOffset)
+        continue;
+      const auto It =
+          llvm::lower_bound(Ranges, Base.ConstVal,
+                            [](const auto &R, va_t A) { return R.first < A; });
+      if (It != Ranges.end() && It->first == Base.ConstVal)
+        Sizes.try_emplace(medValueKey(Op.Output), It->second - It->first);
+    }
+  }
 }
 
 // A MOV, another lookup or a branch can separate the load from its use.
@@ -1373,12 +1424,11 @@ void bindIndexedPerCpuBase(MedFunc &Func, const X86LinuxCalls &Calls) {
       if (Stride) {
         // Prove an element access. The runtime index is left untouched.
         if (Base->ConstVal != Begin || (End - Begin) % Stride ||
-            !accessesPerCpuObject(B, I + 1, Op.Output, Stride))
+            !perCpuAccess(B, I + 1, Op.Output, Stride))
           continue;
       } else if (!(Base->ConstVal == Begin &&
                    materializesPerCpuObject(B, I, End - Begin)) &&
-                 !accessesPerCpuObject(B, I + 1, Op.Output,
-                                       End - Base->ConstVal)) {
+                 !perCpuAccess(B, I + 1, Op.Output, End - Base->ConstVal)) {
         // LEA may form a member address once for several flat accesses
         // (e.g. the halves of a 64-bit load). The address alone is not
         // evidence. Require every use below to fit in the same object.
@@ -1413,8 +1463,7 @@ void bindIndexedPerCpuBase(MedFunc &Func, const X86LinuxCalls &Calls) {
         auto It = Members.find(Id(V));
         if (It == Members.end())
           continue;
-        if (J || V.Size != 4 ||
-            !accessesPerCpuObject(B, I, V, It->second.Remaining))
+        if (J || V.Size != 4 || !perCpuAccess(B, I, V, It->second.Remaining))
           Members.erase(It);
         else
           It->second.Accessed = true;
@@ -7563,6 +7612,8 @@ LowToMedConverter::convertFunction(const LowFunc &SourceLow, Arch TheArch,
                           !Image->functionHasBytePatch(Func.Entry);
       if (PerCpu && HasTable)
         bindIndexedPerCpuBase(Func, *LinuxCalls);
+      if (PerCpu && HasSegmentAccess && LinuxCalls->ThisCpuOffset != InvalidVA)
+        observeCurrentCpuStores(Func, *LinuxCalls);
       if (RepeatedCopies >= 2)
         bindLinkedFieldCopies(Func, *Image);
       if (!Func.SkippedSSA) {

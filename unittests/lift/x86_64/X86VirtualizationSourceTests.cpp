@@ -21334,6 +21334,83 @@ TEST(X86LinuxKernelSource, IndexedCpuTemplateNeedsTheRightSsaOffsetAndExtent) {
   }
 }
 
+TEST(X86LinuxKernelSource, CurrentCpuStoresKeepTheirWidthsAndOrder) {
+  enum Case {
+    Exact,
+    NoIndexTable,
+    WrongSegment,
+    OtherWord,
+    WrongWidth,
+    Ambiguous,
+    Overlap,
+    ShortObject,
+    Reassigned,
+    Indexed,
+    Patched,
+    PatchedOffset,
+    Unlinked
+  };
+  for (auto K : {Exact, NoIndexTable, WrongSegment, OtherWord, WrongWidth,
+                 Ambiguous, Overlap, ShortObject, Reassigned, Indexed, Patched,
+                 PatchedOffset, Unlinked}) {
+    SCOPED_TRACE(K);
+    // mov eax,cpu_state; add eax,fs:[this_cpu_off]. The offset and
+    // template together already give a flat address on the current CPU.
+    constexpr va_t Offset = SiteTable + 0x40;
+    std::vector<uint8_t> Code{0xb8, 0, 0, 0, 0, 0x64, 0x03, 0x05, 0, 0, 0, 0};
+    if (K == WrongSegment)
+      Code[5] = 0x65;
+    llvm::support::endian::write32le(Code.data() + 1, SiteTable);
+    llvm::support::endian::write32le(Code.data() + 8,
+                                     K == OtherWord ? Offset + 4 : Offset);
+    if (K == Reassigned)
+      Code.insert(Code.end(), {0x83, 0xc8, 1}); // or eax,1
+    if (K == Indexed)
+      Code.insert(Code.end(), {0x89, 0x14, 0x88}); // mov [eax+ecx*4],edx
+    else
+      Code.insert(Code.end(), {0x89, 0x10}); // mov [eax],edx
+    Code.insert(Code.end(), {0x89, 0x50, 4, 0x88, 0x50, 8, 0x31, 0xc0, 0xc3});
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".data..percpu", 0x50);
+    I.LoadsAtLinkAddress = K != Unlinked;
+    I.addSymbol("cpu_state", SiteTable, K == ShortObject ? 7 : 9, false)
+        .Origin = NameOrigin::Stated;
+    I.addSymbol("this_cpu_off", Offset, K == WrongWidth ? 2 : 4, false).Origin =
+        NameOrigin::Stated;
+    if (K != NoIndexTable)
+      I.addSymbol("__per_cpu_offset", SiteData, 8, false).Origin =
+          NameOrigin::Stated;
+    if (K == Ambiguous)
+      I.addSymbol("this_cpu_off", Offset + 4, 4, false).Origin =
+          NameOrigin::Stated;
+    if (K == Overlap)
+      I.addSymbol("other", SiteTable + 8, 2, false).Origin = NameOrigin::Stated;
+    if (K == Patched || K == PatchedOffset)
+      I.BytePatchRanges.emplace_back(K == Patched ? Entry + 9 : Offset + 1, 1);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      unsigned Stores = 0, Observed = 0;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::STORE) {
+            ASSERT_LT(Stores, 3u);
+            EXPECT_EQ(Op.Inputs[1].Size, Stores == 2 ? 1 : 4);
+            if (Op.SourceObserved)
+              Observed |= 1u << Stores;
+            ++Stores;
+          }
+      EXPECT_EQ(Stores, 3u);
+      EXPECT_EQ(Observed, K == ShortObject                  ? 1u
+                          : K == Indexed                    ? 6u
+                          : K == Exact || K == NoIndexTable ? 7u
+                                                            : 0u)
+          << C.str();
+      if (Observed)
+        EXPECT_TRUE(C.contains("volatile")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, TwoIndexedCpuOffsetsKeepBothTemplateReferences) {
   // Keep two offset loads live at once. Read the second CPU first.
   std::vector<uint8_t> Code{

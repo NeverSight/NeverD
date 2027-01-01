@@ -248,6 +248,8 @@ struct X86LinuxCalls {
   // different objects. Retain only unambiguous, half-open template ranges.
   va_t PerCpuOffsetTable = InvalidVA;
   std::vector<std::pair<va_t, va_t>> PerCpuObjects;
+  // FS:[this_cpu_off] supplies the current CPU's delta, not a flat pointer.
+  va_t ThisCpuOffset = InvalidVA;
 };
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);

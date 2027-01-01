@@ -8344,8 +8344,8 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
       !PerCpu->VA || !PerCpu->isWritable() ||
       i386DataOwner(Image, PerCpu->VA, PerCpu->Size) != PerCpu)
     PerCpu = nullptr;
-  const Symbol *Offsets = nullptr;
-  bool AmbiguousOffsets = false;
+  const Symbol *Offsets = nullptr, *CurrentOffset = nullptr;
+  bool AmbiguousOffsets = false, AmbiguousCurrent = false;
   I386Scheduler Scheduler;
   I386PerformanceDrivers Performance;
   I386EventChannels Events;
@@ -8360,6 +8360,10 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
       continue;
     if (PerCpu && !S.IsFunc && !S.Name.empty()) {
+      if (S.Name == "this_cpu_off") {
+        AmbiguousCurrent |= CurrentOffset != nullptr;
+        CurrentOffset = &S;
+      }
       if (S.Name == "__per_cpu_offset") {
         AmbiguousOffsets |= Offsets != nullptr;
         Offsets = &S;
@@ -8445,9 +8449,15 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     if (Pair)
       Calls->Pairs.insert(S.Addr);
   }
-  if (Offsets && !AmbiguousOffsets && Offsets->Size >= 4 &&
-      Offsets->Size % 4 == 0 && !PerCpu->contains(Offsets->Addr) &&
-      i386DataOwner(Image, Offsets->Addr, Offsets->Size)) {
+  const bool HasTable = Offsets && !AmbiguousOffsets && Offsets->Size >= 4 &&
+                        Offsets->Size % 4 == 0 &&
+                        !PerCpu->contains(Offsets->Addr) &&
+                        i386DataOwner(Image, Offsets->Addr, Offsets->Size);
+  const bool HasCurrent = CurrentOffset && !AmbiguousCurrent &&
+                          CurrentOffset->Size == 4 &&
+                          PerCpu->contains(CurrentOffset->Addr) &&
+                          !Image.hasBytePatchIn(CurrentOffset->Addr, 4);
+  if (HasTable || HasCurrent) {
     auto &Ranges = Calls->PerCpuObjects;
     llvm::sort(Ranges);
     // A nearest preceding symbol alone cannot exclude a second owner.
@@ -8459,11 +8469,14 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
         Overlap = true;
         End = std::max(End, It++->second);
       }
-      if (!Overlap)
+      if (!Overlap) {
         *Out++ = {Begin, End};
+        if (HasCurrent && Begin == CurrentOffset->Addr && End - Begin == 4)
+          Calls->ThisCpuOffset = Begin;
+      }
     }
     Ranges.erase(Out, Ranges.end());
-    if (!Ranges.empty())
+    if (HasTable && !Ranges.empty())
       Calls->PerCpuOffsetTable = Offsets->Addr;
   }
   Scheduler.publish(Image, *Calls);

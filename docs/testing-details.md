@@ -10306,6 +10306,13 @@ Do not map the old image at its original address in the relinked run to
 make a bad flat reference succeed. A failed canary check or a transfer
 to an unmodeled handler is not a normal return.
 
+For i386 current-CPU stores compare ordered address, width and value
+triples, not just the final buffer. Recompile all three C projections
+with and without optimization. Include adjacent word stores, a byte
+field and a field that straddles the end of the object. Change the
+segment, offset symbol, ownership and base register independently;
+none of those lookalikes should publish the store.
+
 When the backing image moves, account for absolute pointers **inside**
 its data too. Check the loadable bytes against the matching decompressed
 kernel before using its relocation trailer. Follow the table order and

@@ -23542,6 +23542,14 @@ a member, require at least one flat access and check every use against
 the remaining bytes of that same object. Reject escapes, merged member
 addresses and segmented uses, even if an earlier load fits.
 
+For a current-CPU write on i386, adding `FS:[this_cpu_off]` to the
+linked template already yields the flat address. Do not relocate that
+sum as if it used the indexed table. Require the unique four-byte offset
+object and an exact template object start. Track that register version
+within the block and retain the width and order of each plain store
+whose entire field fits. This does not publish later uses of a reassigned
+register or imply atomicity.
+
 When a caller supplies an array and its one-past end, check both retained
 fields and the exact named object before reading the callee. Require an
 unsigned guard, a cursor PHI, a load within the stride and an unsigned
