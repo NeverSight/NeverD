@@ -584,7 +584,10 @@ static std::vector<TypeRef> inferPointerParameters(
           if (const auto Declared =
                   CalleeParameters->find(Op.Inputs[0].ConstVal);
               Declared != CalleeParameters->end() &&
-              Op.NumInputs == Declared->second.size() + 1) {
+              Op.NumInputs == Declared->second.size() + 1 &&
+              (!Declared->second.empty() ||
+               (Op.Opcode == NdOp::CALL && Op.DoesNotReturn &&
+                !Op.IntegerCallSignature && !Op.ScalarCallSignature))) {
             Seed(Op.Inputs[0], Scalar);
             for (size_t I = 0; I < Declared->second.size(); ++I) {
               const auto &Type = Declared->second[I];
