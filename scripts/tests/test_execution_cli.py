@@ -841,6 +841,33 @@ class ExecutionCLI(unittest.TestCase):
                             self.assertEqual(report["return_value"], "0x2A")
                             self.assertEqual(report["helper_bytes"], transferred)
 
+    def test_i386_waits_and_completions_match_public_sdk(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        abi = {"priority_flag": 16, "wake_returns_count": True, "separate_exclusive": True}
+        for kind, symbol, fields, fn, count in (
+                ("wait", "guest_wait_round_trip", {"arguments": [16, 1], "waitqueue_abi": abi},
+                 "remove_wait_queue", "0x5"),
+                ("completion", "guest_completion_round_trip", {}, "try_wait_for_completion", "0x3"),
+                ("completion", "guest_completion_timeout",
+                 {"arguments": [0], "driver_policy": {"completion_timeouts": "expire"}},
+                 "wait_for_completion_timeout", "0x2")):
+            with self.subTest(symbol=symbol):
+                path = directory / f"I386-{kind}-O2.ko"
+                modules = {"modules": [{"id": "core", "image": str(path)}]}
+                env = {"kind": "linux-kernel", "module_id": "core", "cpu": {"backend": "unicorn"},
+                       "symbol": symbol, "spinlock_layout": "qspinlock", **fields}
+                cfg = {"environment": env, "run": {"instruction_quantum": 1}}
+                with Execution(cfg, modules=modules, host=self.api) as guest:
+                    event = guest.command("run")
+                    self.assertEqual(event["state"], "completed", event)
+                    report = guest.command("inspect")["environment_report"]
+                    self.assertEqual(report["return_value"], "0x2A")
+                    self.assertEqual(report["kernel_calls"][fn], count)
+                    if "driver_policy" in fields:
+                        self.assertEqual(report["driver_policy"]["expired_completions"], "0x2")
+
     def test_module_calendar_imports_match_the_kernel_calendar_checks(self):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")

@@ -365,7 +365,7 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 
 模块链接支持 `R_386_32`、`R_386_PC32` 和 `R_386_PLT32`。按 [Linux 模块加载器](https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/module.c#L52-L67)的方式，把符号地址加到字段原值上，PC 相对字段再减去重定位位置，写回低 32 位。独立模块支持函数入口与返回、寄存器跳板、`memcpy`、`memcmp` 等内存和字符串操作，以及固定签名的堆分配函数。请为 `__kmalloc`、`kfree`、`kmemdup`、`kmemdup_nul`、`kstrdup` 等配置私有 `heap`。i386 的 `kmalloc_caches` 每个槽位保存 4 字节来宾指针。来宾调用 `printk`、`_printk`、`sprintf`、`snprintf`、`scnprintf`、`alloc_workqueue`、`alloc_workqueue_noprof` 或 [`__request_module`](#回放模块请求) 时，变参助手从[栈上读取全部参数](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/x86-Function-Attributes.html)，包括固定前缀。`long`、`size_t`、`ptrdiff_t` 各占一个 32 位字，`long long` 占连续两个字，低字在前。驱动注册支持[下表列出的总线接口](#重放驱动注册和卸载)、[文本搜索算法](#注册文本搜索算法)和[网络设备通知器](#注册网络设备通知器)。偏移须取自对应的 32 位模块。
 
-i386 按来宾字长支持总线和 ACPI 注册、总线通知器、同步固件请求、DMI、私有 slab 缓存、[工作队列和块设备主设备号](#跟踪工作队列和块设备主设备号)、qspinlock 和排队读写锁（含 IRQ 变体）、内联 IDA，以及清理空的 IDR 和 XArray。启动策略可声明 USB 和固件驱动开关、空的 PCI、ACPI 和网络设备清单、32 位 DRM 掩码、禁用 debugfs、无需重新调度，以及空闲的外部队列。64 位结构布局和用户进程适配器不适用于 i386。
+i386 按来宾字长支持总线和 ACPI 注册、总线通知器、同步固件请求、DMI、私有 slab 缓存、[工作队列和块设备主设备号](#跟踪工作队列和块设备主设备号)、qspinlock 和排队读写锁（含 IRQ 变体）、等待队列、完成量、内联 IDA，以及清理空的 IDR 和 XArray。启动策略可声明 USB 和固件驱动开关、空的 PCI、ACPI 和网络设备清单、32 位 DRM 掩码、禁用 debugfs、无需重新调度，以及空闲的外部队列。64 位结构布局和用户进程适配器不适用于 i386。
 
 ### 用 Python 调用内核函数
 
@@ -2952,7 +2952,7 @@ USB 请求，检查两条空链表，增加并释放第二个引用，最后释�
 `data` 可为数据符号名或数字 0。名字最多 15 字节，不含百分号。错误号 4 或 12
 会返回错误指针，此时不能配置 `task`、`wake_queue`、`stop_check`、`bind_cpu` 或 `nice`。
 第一次 `wake_up_process` 运行工作线程。若指定 `wake_queue`，线程先进入就绪态，
-等调用者成功对指定的空 LP64 队列执行 `__wake_up` 再启动。这需要 `qspinlock` 和匹配的
+等调用者成功对指定的空队列执行 `__wake_up` 再启动。这需要 `qspinlock` 和匹配的
 `waitqueue_abi` 或 GKI 配置。`stop_check` 从 1 起计数。当工作线程执行到指定的
 `kthread_should_stop` 时，调用者恢复执行。调用者对该句柄执行 `kthread_stop` 后，
 暂停的检查返回真，工作线程继续执行，其有符号返回值交还给调用者。首次唤醒前停止会返回
@@ -3594,9 +3594,11 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 }
 ```
 
-给[配置脚本](../../scripts/prepare_linux_kernel.py)加上 `--wait-queue`，可从配套内核的 BTF 核对两种队列头、等待项、链表和锁类型。可与 `--sk-buff`、`--skb-queue` 一次查询。独立模块的 `__init_waitqueue_head` 和 `__init_swait_queue_head` 都将 24 字节队列头起始处的四字节 qspinlock 清零，在偏移 8 处建立自环。简单等待队列还可用于下文的完成量。调试锁和 RT 锁不适用。
+使用 `I386-wait-O2.ko` 时，把示例里的 `gki` 字段换成 `"waitqueue_abi":{"priority_flag":16,"wake_returns_count":true,"separate_exclusive":true}`。i386 的分支差异需要显式指定。
 
-[普通等待项](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L7-L66)占 40 字节，起始处为 32 位标志，偏移 24 处为两个链表指针。首次插入时链接可以全零或指向自身，也可以复用 `remove_wait_queue` 移除的节点。移除时保留标志，写入 [Linux 链表的失效标记](https://github.com/torvalds/linux/blob/v6.12/include/linux/poison.h#L15-L22)。更新前先核对节点归属、双向链接和所有写入目标。锁忙或链表异常会停止执行。
+给[配置脚本](../../scripts/prepare_linux_kernel.py)加上 `--wait-queue`，可从配套内核的 BTF 核对两种队列头、等待项、链表和锁类型。LP64 可与 `--sk-buff`、`--skb-queue` 一次查询。独立模块的 `__init_waitqueue_head` 和 `__init_swait_queue_head` 都将队列头起始处的四字节 qspinlock 清零，再建立自环。i386 队列头占 12 字节，链表偏移 4。LP64 队列头占 24 字节，链表偏移 8。简单等待队列还可用于下文的完成量。调试锁和 RT 锁不适用。
+
+[普通等待项](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L7-L66)起始处为 32 位标志。i386 等待项占 20 字节，两个链表指针从偏移 12 开始。LP64 等待项占 40 字节，指针从偏移 24 开始。首次插入时链接可以全零或指向自身，也可以复用 `remove_wait_queue` 移除的节点。移除时保留标志，写入 [Linux 链表的失效标记](https://github.com/torvalds/linux/blob/v6.12/include/linux/poison.h#L15-L22)。[i386](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig#L1540-L1543) 对应的值为 `0x100` 和 `0x122`。更新前先核对节点归属、双向链接和所有写入目标。锁忙或链表异常会停止执行。
 
 - `add_wait_queue` 清除独占位，插到队首连续的优先等待项之后。`add_wait_queue_exclusive` 设置独占位并追加到队尾。
 - `add_wait_queue_priority` 的行为由[所选分支](android-gki-kernels.md#等待队列助手)决定。[分设入口的版本](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/wait.c#L36-L62)中，`add_wait_queue_priority_exclusive` 同时设置优先和独占两位。若队首已有优先等待项，返回 `-EBUSY`，保留设置后的标志，链接不变。
@@ -3622,12 +3624,12 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 }
 ```
 
-独立 LP64 模块可用[配置脚本](../../scripts/prepare_linux_kernel.py)的 `--completion` 从内核 BTF 核对 32 字节的 `struct completion`。起始处是四字节 `done` 计数器，偏移 8 处是 24 字节的 `swait_queue_head`。先将 `done` 清零，再调用 `__init_swait_queue_head` 初始化队列头，也可以由模块内联完成。
+使用 `I386-completion-O2.ko` 时省略 `gki`。独立模块可用[配置脚本](../../scripts/prepare_linux_kernel.py)的 `--completion` 从 BTF 核对 `struct completion`。起始处是四字节 `done` 计数器。i386 的完成量占 16 字节，`swait_queue_head` 位于偏移 4。LP64 的完成量占 32 字节，队列头位于偏移 8。先将 `done` 清零，再调用 `__init_swait_queue_head` 初始化队列头，也可以由模块内联完成。
 
 - `complete` 将计数加一，最多加到 `UINT_MAX`。`complete_all` 直接设为 `UINT_MAX`，此后每次等待都能成功且计数保持不变。发送通知要求等待链表为空。
 - `completion_done` 只查询，`try_wait_for_completion` 尝试领取一次。计数为零时两者都返回假。
 - 有可用通知时，`wait_for_completion` 和 `_io` 无返回值，`_interruptible`、`_killable` 和 `_state` 返回 0。所支持的 GKI 分支从 6.1 开始提供 `wait_for_completion_state`。四种 `_timeout` 入口返回完整的超时参数，参数为零则返回 1，不推进来宾时间。
-- 等待成功后打开来宾中断。发送、查询和非阻塞尝试保留原中断屏蔽状态。没有通知时默认停止。在 LP64 且 `spinlock_layout` 为 `qspinlock` 时，可将 `driver_policy.completion_timeouts` 设为 `"expire"`，为 `wait_for_completion_timeout` 和 `wait_for_completion_io_timeout` 提供超时结果。要求超时值小于 `LONG_MAX` 且等待链表为空。此时返回 0，并增加 `expired_completions`，不修改完成量、不推进来宾时钟，也不调度其他任务。
+- 等待成功后打开来宾中断。发送、查询和非阻塞尝试保留原中断屏蔽状态。没有通知时默认停止。在 `spinlock_layout` 为 `qspinlock` 时，可将 `driver_policy.completion_timeouts` 设为 `"expire"`，为 `wait_for_completion_timeout` 和 `wait_for_completion_io_timeout` 提供超时结果。要求超时值小于来宾 `LONG_MAX`（i386 为 `0x7fffffff`）且等待链表为空。此时返回 0，并增加 `expired_completions`，不修改完成量、不推进来宾时钟，也不调度其他任务。
 
 计数和返回约定见 [Linux 完成量实现](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/completion.c)。
 

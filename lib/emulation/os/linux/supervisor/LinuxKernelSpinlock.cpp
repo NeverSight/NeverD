@@ -112,8 +112,6 @@ KernelGateCode arm64Gate(uint8_t *Gate, const uint32_t (&Code)[N],
 
 std::optional<KernelGateCode> emitSpinGate(Arch ISA, llvm::StringRef Name,
                                            uint8_t *Gate) {
-  if (ISA == Arch::X86 && isCompletionWait(Name))
-    return std::nullopt;
   // Encodings are guest text. Every instruction, including RET, goes
   // through ordinary admission, memory checks and instruction accounting.
   // Linux wait_for_common() uses raw_spin_unlock_irq() even on the

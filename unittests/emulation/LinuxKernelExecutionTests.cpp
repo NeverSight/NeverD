@@ -181,6 +181,12 @@ protected:
     EXPECT_TRUE(Sym->has_value()) << Name;
     return Sym->value_or(0);
   }
+  void writeGuestWord(uint8_t *At, uint64_t Value) const {
+    if (GetParam().ISA == GuestArchitecture::X86)
+      write32le(At, uint32_t(Value));
+    else
+      write64le(At, Value);
+  }
   uint64_t word(ExecutionRun &R, uint64_t Address) const {
     const bool I386 = GetParam().ISA == GuestArchitecture::X86;
     auto Data = R.readMemory(Address, I386 ? 4 : 8);
@@ -221,6 +227,10 @@ protected:
   void checkDriverFieldWidth();
   void checkFirmwarePolicy();
   void checkAccessories();
+  void checkWaitQueueRefusals();
+  void checkCompletionCounts();
+  void checkCompletionTimeouts();
+  void checkCompletionRefusals();
   void checkPlainSpinlocks();
   void checkSpinlockIRQs();
   void checkSpinlockEntry();
@@ -7521,8 +7531,6 @@ void LinuxKernelExecution::checkKernelThread() {
   for (const char *File : {"thread-O0.ko", "thread-O2.ko"}) {
     SCOPED_TRACE(File);
     for (unsigned Mode : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
-      if (Mode == 3 && Small)
-        continue;
       SCOPED_TRACE(Mode);
       const auto Fields = Entry(Mode) + (Mode == 7   ? Thread + "12}"
                                          : Mode == 2 ? Thread + "0" + Task + "}"
@@ -9144,6 +9152,34 @@ TEST_P(LinuxKernelExecution, WaitQueuesFollowBranchFlagsAndReturnTypes) {
   }
 }
 
+TEST_P(LinuxI386Execution, WaitQueueUsesGuestPointersAndExplicitABI) {
+  for (auto Fixture : {"wait-O0.ko", "wait-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (auto Flag : {0, 16, 32}) {
+      SCOPED_TRACE(Flag);
+      bool Separate = Flag == 16;
+      auto Fields =
+          R"(,"spinlock_layout":"qspinlock","waitqueue_abi":{"priority_flag":)" +
+          std::to_string(Flag) +
+          R"(,"wake_returns_count":true,"separate_exclusive":)" +
+          (Separate ? "true}" : "false}");
+      for (auto Entry : {R"(,"symbol":"guest_wait_round_trip","arguments":[)" +
+                             std::to_string(Flag) + (Separate ? ",1]" : ",0]"),
+                         std::string(R"(,"symbol":"guest_wake_count")")}) {
+        auto Scene = create(Fixture, Fields + Entry);
+        ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+        auto Stop = llvm::cantFail(Scene->Run->run());
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+        auto Snapshot = report(*Scene);
+        auto &O = *Snapshot.getAsObject();
+        EXPECT_EQ(O.getString("return_value"), "0x2A");
+        EXPECT_EQ(O.getObject("waitqueue_abi")->getInteger("priority_flag"),
+                  Flag);
+      }
+    }
+  }
+}
+
 TEST_P(LinuxKernelExecution, WaitQueueRequiresKnownABIForVariantOperations) {
   using Problem = std::pair<const char *, const char *>;
   for (
@@ -9184,19 +9220,29 @@ TEST_P(LinuxKernelExecution, WaitQueueRequiresKnownABIForVariantOperations) {
 }
 
 TEST_P(LinuxKernelExecution, WaitQueueRejectsInvalidUpdatesBeforeAnyStore) {
-  constexpr auto Head = HeapBase + 8, A = HeapBase + 64, B = HeapBase + 128;
-  constexpr auto Other = HeapBase + 192;
+  checkWaitQueueRefusals();
+}
+
+TEST_P(LinuxI386Execution, WaitQueueRejectsInvalidUpdatesBeforeAnyStore) {
+  checkWaitQueueRefusals();
+}
+
+void LinuxKernelExecution::checkWaitQueueRefusals() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const unsigned Width = Small ? 4 : 8, Links = 3 * Width;
+  constexpr auto A = HeapBase + 64, B = HeapBase + 128, Other = HeapBase + 192;
+  const auto Head = HeapBase + Width;
   std::vector<uint8_t> Good(4096, 0xa5);
+  auto List = [&](unsigned Offset, uint64_t Next, uint64_t Prev) {
+    writeGuestWord(Good.data() + Offset, Next);
+    writeGuestWord(Good.data() + Offset + Width, Prev);
+  };
   write32le(Good.data(), 0);
-  write64le(Good.data() + 8, A + 24);
-  write64le(Good.data() + 16, B + 24);
   write32le(Good.data() + 64, 0);
-  write64le(Good.data() + 88, B + 24);
-  write64le(Good.data() + 96, Head);
-  write64le(Good.data() + 152, Head);
-  write64le(Good.data() + 160, A + 24);
-  write64le(Good.data() + 216, 0);
-  write64le(Good.data() + 224, 0);
+  List(Width, A + Links, B + Links);
+  List(64 + Links, B + Links, Head);
+  List(128 + Links, Head, A + Links);
+  List(192 + Links, 0, 0);
   auto Reject = [&](unsigned Op, uint64_t Entry, unsigned Offset,
                     uint64_t Value, const char *Why, uint64_t Q = HeapBase) {
     SCOPED_TRACE(Why);
@@ -9208,7 +9254,7 @@ TEST_P(LinuxKernelExecution, WaitQueueRejectsInvalidUpdatesBeforeAnyStore) {
     auto &R = *Scene->Run;
     ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
     auto Bytes = Good;
-    write64le(Bytes.data() + Offset, Value);
+    writeGuestWord(Bytes.data() + Offset, Value);
     ASSERT_EQ(llvm::toString(R.writeMemory(HeapBase, Bytes)), "");
     GuestInvocationRequest Call;
     Call.ABI = ABI;
@@ -9222,33 +9268,43 @@ TEST_P(LinuxKernelExecution, WaitQueueRejectsInvalidUpdatesBeforeAnyStore) {
     EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
     EXPECT_EQ(llvm::cantFail(R.readMemory(HeapBase, Bytes.size())), Bytes);
   };
-  Reject(0, Other, 0, 0, "not writable", HeapBase + 4080);
-  Reject(1, Other, 0, 0, "head address", UINT64_MAX - 7);
+  Reject(0, Other, 0, 0, "not writable", HeapBase + 4096 - 2 * Width);
+  Reject(1, Other, 0, 0, "head address", (Small ? UINT32_MAX : UINT64_MAX) - 7);
   for (auto Op : {2u, 3u, 4u})
     Reject(Op, Other, 0, 0, "callbacks");
   Reject(5, Other, 0, 1, "uncontended");
   Reject(5, Other, 64, 0x20, "ambiguous priority");
   Reject(5, A, 0, 0, "detached");
-  Reject(5, Other, 216, Head, "detached");
-  Reject(5, Other, 16, Head, "empty");
-  Reject(5, Other, 16, A + 24, "tail");
-  Reject(5, Other, 88, A + 24, "backlinks");
-  Reject(5, Other, 88, B + 25, "link");
-  Reject(5, A + 8, 0, 0, "overlapping");
+  Reject(5, Other, 192 + Links, Head, "detached");
+  Reject(5, Other, 2 * Width, Head, "empty");
+  Reject(5, Other, 2 * Width, A + Links, "tail");
+  Reject(5, Other, 64 + Links, A + Links, "backlinks");
+  Reject(5, Other, 64 + Links, B + Links + 1, "link");
+  Reject(5, A + Width, 0, 0, "overlapping");
   Reject(6, Head, 0, 0, "entry address");
   Reject(6, 0, 0, 0, "not writable");
   Reject(7, Other, 0, 0, "compatible");
   Reject(8, Other, 0, 0, "not in the queue");
-  Reject(8, A, 160, Head, "backlinks");
+  Reject(8, A, 128 + Links + Width, Head, "backlinks");
   Reject(9, Other, 0, 0, "compatible");
 }
 
 TEST_P(LinuxKernelExecution, CompletionCountsAndReadyWaits) {
+  checkCompletionCounts();
+}
+
+TEST_P(LinuxI386Execution, CompletionCountsAndReadyWaits) {
+  checkCompletionCounts();
+}
+
+void LinuxKernelExecution::checkCompletionCounts() {
   for (auto Fixture : {"completion-O0.ko", "completion-O2.ko"}) {
     SCOPED_TRACE(Fixture);
-    auto Scene = create(
-        Fixture,
-        R"(,"spinlock_layout":"qspinlock","gki":"android16-6.12","symbol":"guest_completion_round_trip")");
+    std::string Fields =
+        R"(,"spinlock_layout":"qspinlock","symbol":"guest_completion_round_trip")";
+    if (GetParam().ISA != GuestArchitecture::X86)
+      Fields += R"(,"gki":"android16-6.12")";
+    auto Scene = create(Fixture, Fields);
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto Stop = llvm::cantFail(Scene->Run->run());
     ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
@@ -9273,6 +9329,14 @@ TEST_P(LinuxKernelExecution, CompletionCountsAndReadyWaits) {
 }
 
 TEST_P(LinuxKernelExecution, CompletionOnlyExpiresDeclaredFiniteWaits) {
+  checkCompletionTimeouts();
+}
+
+TEST_P(LinuxI386Execution, CompletionOnlyExpiresDeclaredFiniteWaits) {
+  checkCompletionTimeouts();
+}
+
+void LinuxKernelExecution::checkCompletionTimeouts() {
   for (auto File : {"completion-O0.ko", "completion-O2.ko"}) {
     SCOPED_TRACE(File);
     for (unsigned Mode = 0; Mode < 5; ++Mode) {
@@ -9314,6 +9378,17 @@ TEST_P(LinuxKernelExecution, CompletionOnlyExpiresDeclaredFiniteWaits) {
 }
 
 TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
+  checkCompletionRefusals();
+}
+
+TEST_P(LinuxI386Execution, CompletionRejectsSchedulingBeforeMutation) {
+  checkCompletionRefusals();
+}
+
+void LinuxKernelExecution::checkCompletionRefusals() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const unsigned Width = Small ? 4 : 8;
+  const auto End = HeapBase + 2 * Width;
   auto Reject = [&](unsigned Op, uint32_t Done, uint32_t Lock, uint64_t Next,
                     const char *Why, const char *Config, unsigned Delta = 0) {
     SCOPED_TRACE(Op);
@@ -9326,9 +9401,9 @@ TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
     ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
     std::vector<uint8_t> Bytes(48, 0x55);
     write32le(Bytes.data(), Done);
-    write32le(Bytes.data() + 8, Lock);
-    write64le(Bytes.data() + 16, Next);
-    write64le(Bytes.data() + 24, HeapBase + 16);
+    write32le(Bytes.data() + Width, Lock);
+    writeGuestWord(Bytes.data() + 2 * Width, Next);
+    writeGuestWord(Bytes.data() + 3 * Width, End);
     ASSERT_EQ(llvm::toString(R.writeMemory(HeapBase, Bytes)), "");
     GuestInvocationRequest Call;
     Call.ABI = ABI;
@@ -9341,7 +9416,6 @@ TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
     EXPECT_EQ(llvm::cantFail(R.readMemory(HeapBase, Bytes.size())), Bytes);
   };
   constexpr char Spin[] = R"(,"spinlock_layout":"qspinlock")";
-  constexpr auto End = HeapBase + 16;
   Reject(1, 0, 0, End, "spinlock_layout", "");
   Reject(1, 0, 0, End, "address", Spin, 1);
   for (unsigned Op : {1u, 2u}) {
@@ -9352,8 +9426,9 @@ TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
     Reject(Op, 1, 1, End, "uncontended", Spin);
   for (unsigned Op = 5; Op <= 13; ++Op)
     Reject(Op, 0, 0, End, "scheduling", Spin);
-  Reject(13, 1, 0, End, "unavailable",
-         R"(,"spinlock_layout":"qspinlock","gki":"android14-5.15")");
+  if (!Small)
+    Reject(13, 1, 0, End, "unavailable",
+           R"(,"spinlock_layout":"qspinlock","gki":"android14-5.15")");
 }
 
 void LinuxKernelExecution::checkSpinlockIRQs() {

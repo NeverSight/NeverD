@@ -3711,9 +3711,8 @@ class ModuleImageTests(unittest.TestCase):
             args = dict(environment=dict(driver_policy=dict(completion_timeouts="expire")))
             with self.assertRaisesRegex(ValueError, "completion_timeouts"):
                 module_options(kernel, module, args)
-            if arch != "x86":
-                args["environment"]["spinlock_layout"] = "qspinlock"
-                module_options(kernel, module, args)
+            args["environment"]["spinlock_layout"] = "qspinlock"
+            module_options(kernel, module, args)
 
     def test_trace_array_checks_both_signatures_and_handle_lifetime(self):
         first = dict(system="guest", enable=True, errno=0)
@@ -4316,6 +4315,44 @@ class ModuleImageTests(unittest.TestCase):
                                   queue_reader=lambda: queue_layout(types[2:] + wait, wait=True))
         self.assertEqual(prepared["environment"]["waitqueue_abi"], abi)
         self.assertEqual(prepared["environment"]["spinlock_layout"], "qspinlock")
+
+        small = types[2:] + [alias("raw_spinlock_t", "raw_spinlock"),
+                             record("list_head", 8, field("next", "struct list_head *", 0, 4),
+                                    field("prev", "struct list_head *", 4, 4)),
+                             record("wait_queue_head", 12, field("lock", "spinlock_t", 0, 4),
+                                    field("head", "struct list_head", 4, 8)),
+                             record("wait_queue_entry", 20, field("flags", "uint32_t", 0, 4),
+                                    field("private", "void *", 4, 4), field("func", "wait_queue_func_t", 8, 4),
+                                    field("entry", "struct list_head", 12, 8)),
+                             record("swait_queue_head", 12, field("lock", "raw_spinlock_t", 0, 4),
+                                    field("task_list", "struct list_head", 4, 8)),
+                             record("completion", 16, field("done", "uint32_t", 0, 4),
+                                    field("wait", "struct swait_queue_head", 4, 12))]
+
+        def read_small():
+            return queue_layout(small, wait=True, completion=True, arch="x86")
+
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        env = dict(waitqueue_abi=abi, driver_policy=dict(completion_timeouts="expire"),
+                   kernel_thread=dict(function="threadfn", data=0, node=-1, errno=0,
+                                      name="worker", wake_queue="ready", stop_check=2))
+        out = module_options(kernel, module, {"environment": env}, queue_reader=read_small)
+        self.assertEqual(out["environment"]["spinlock_layout"], "qspinlock")
+        for key, value in env.items():
+            self.assertEqual(out["environment"][key], value)
+        with self.assertRaisesRegex(ValueError, "wait_queue_head"):
+            queue_layout(small, wait=True)
+        with self.assertRaisesRegex(ValueError, "completion"):
+            queue_layout(swait + [completion], completion=True, arch="x86")
+        with self.assertRaisesRegex(ValueError, "LP64"):
+            queue_layout(types, skb=True, arch="x86")
+        for bad in (None, {}, dict(abi, wake_returns_count=0), dict(abi, priority_flag=17),
+                    dict(abi, more=True), dict(abi, separate_exclusive=True),
+                    dict(abi, priority_flag=16, separate_exclusive=True)):
+            with self.subTest(abi=bad), self.assertRaisesRegex(ValueError, "waitqueue_abi"):
+                module_options(kernel, module, {"environment": dict(env, waitqueue_abi=bad)},
+                               queue_reader=read_small)
 
     def test_softirqs_require_an_aligned_x64_preemption_counter(self):
         kernel, _ = images("x86_64")

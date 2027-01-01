@@ -33,14 +33,12 @@ static Word task(void) {
   return p;
 }
 
-#if !defined(__i386__)
 struct head {
   Word lock;
   void *next, *prev;
 };
 struct head ready = {0, &ready.next, &ready.next};
 extern void __wake_up(struct head *, unsigned, int, void *);
-#endif
 
 int guest_threadfn(void *arg) {
   volatile Word canary = 0xa195u;
@@ -79,12 +77,12 @@ int guest_thread(Word which) {
     return -4;
   if (which == 2)
     return steps;
-#if !defined(__i386__)
   if (which == 3) {
     if (steps || wake_up_process(p))
       return -5;
     __wake_up(&ready, 3, 1, (void *)0);
   }
+#if !defined(__i386__)
   if (seen_task != (Word)p || initial == seen_task || task() != initial)
     return -6;
 #endif

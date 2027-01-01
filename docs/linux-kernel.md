@@ -894,7 +894,8 @@ listed below, [text search](#register-a-text-search-algorithm) and
 [network notifiers](#register-a-network-device-notifier). Supply offsets
 for the 32-bit module. Bus and ACPI registration, bus notifiers, firmware
 requests, DMI, private slab caches, [workqueues and block majors](#track-a-workqueue-and-a-block-device-major),
-qspinlocks and queued read/write locks (including IRQ variants), inline
+qspinlocks and queued read/write locks (including IRQ variants), wait
+queues, completions, inline
 IDAs and empty IDR and XArray cleanup use the guest word size. Startup policy can declare
 USB and firmware driver settings, empty PCI, ACPI and network device
 inventories, a 32-bit DRM mask, disabled debugfs, no rescheduling and idle external queues.
@@ -5171,7 +5172,7 @@ literal name of at most 15 bytes without percent signs. Error 4 or 12 returns
 an error pointer and excludes `task`, `wake_queue`, `stop_check`, `bind_cpu` and `nice`.
 The first `wake_up_process` runs the worker. With `wake_queue` it instead
 makes the worker ready until the caller successfully calls `__wake_up` on
-that named empty LP64 queue. This requires `qspinlock` and a matching
+that named empty queue. This requires `qspinlock` and a matching
 `waitqueue_abi` or GKI profile. At the selected one-based `kthread_should_stop`
 check the caller resumes. A matching `kthread_stop` answers the suspended
 check with true, runs the worker to its return and receives its signed result.
@@ -6185,19 +6186,27 @@ a busy priority insertion and returns `0x2A` on success.
 }
 ```
 
-For an independent LP64 module, `--wait-queue` on
+For `I386-wait-O2.ko`, replace `gki` in the example with
+`"waitqueue_abi":{"priority_flag":16,"wake_returns_count":true,"separate_exclusive":true}`.
+i386 uses an explicit ABI for branch-dependent behavior.
+
+For a standalone module, `--wait-queue` on
 [the preparation script](../scripts/prepare_linux_kernel.py) verifies the
 following layout in kernel BTF. Both `__init_waitqueue_head` and
 `__init_swait_queue_head` clear a four-byte qspinlock at offset 0 and
-initialize a circular list at offset 8 in a 24-byte head. Simple wait queues also support the
+initialize a circular list at offset 4 in a 12-byte head on i386, or at
+offset 8 in a 24-byte head on LP64. Simple wait queues also support the
 [completion helpers](#signal-and-consume-a-completion) below. Debug locks and RT locks require a
 different layout.
 
 For regular [wait queues](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L7-L66),
-each 40-byte entry has 32-bit flags at offset 0 and two links at offset 24.
+each entry starts with 32-bit flags. The two links start at offset 12 in
+a 20-byte i386 entry or offset 24 in a 40-byte LP64 entry.
 To insert, use zero links, a self-linked node or a node detached by
 `remove_wait_queue`. Removal preserves the flags and writes
 [Linux list poison values](https://github.com/torvalds/linux/blob/v6.12/include/linux/poison.h#L15-L22).
+On [i386](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig#L1540-L1543)
+these are `0x100` and `0x122`.
 The helper checks membership, reciprocal links and all write targets
 before updating the list. A held lock or invalid chain stops execution.
 
@@ -6240,10 +6249,11 @@ and saturation. Success returns `0x2A`.
 }
 ```
 
-For a standalone LP64 module, `--completion` on the
-[preparation script](../scripts/prepare_linux_kernel.py) verifies a 32-byte
-`struct completion` against the kernel BTF. The four-byte `done` counter
-is at offset 0. A 24-byte `swait_queue_head` starts at offset 8. Clear
+For `I386-completion-O2.ko`, omit `gki`. For a standalone module,
+`--completion` on the [preparation script](../scripts/prepare_linux_kernel.py)
+checks `struct completion` against BTF. The four-byte `done` counter starts
+at offset 0. The `swait_queue_head` starts at offset 4 in a 16-byte i386
+completion or offset 8 in a 32-byte LP64 completion. Clear
 `done` and initialize the embedded head with `__init_swait_queue_head`
 or the equivalent inlined guest code.
 
@@ -6258,10 +6268,11 @@ or the equivalent inlined guest code.
   for a zero timeout. They consume no guest time.
 - Successful waits leave guest interrupts enabled. Signals, queries and
   nonblocking attempts preserve the incoming mask. With no signal, execution
-  stops by default. For LP64 with `spinlock_layout` set to `qspinlock`,
+  stops by default. With `spinlock_layout` set to `qspinlock`,
   set `driver_policy.completion_timeouts` to `"expire"` to supply a timeout
   for `wait_for_completion_timeout` or `wait_for_completion_io_timeout`.
-  This requires a timeout below `LONG_MAX` and an empty wait list. It returns
+  This requires a timeout below guest `LONG_MAX` (`0x7fffffff` on i386) and
+  an empty wait list. It returns
   zero, increments `expired_completions` and leaves the completion and guest
   clock untouched. It runs no other task.
 

@@ -587,6 +587,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "x86_cpuid",
                            "spinlock_layout",
                            "rwlock_layout",
+                           "waitqueue_abi",
                            "xarray_mark_shift",
                            "driver_registrations",
                            "kernel_thread",
@@ -597,8 +598,6 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "kernel_warnings",
                            "driver_policy"}))
       return std::move(E);
-    if (C.DriverPolicy && C.DriverPolicy->ExpireCompletionTimeouts)
-      return failure("completion_timeouts requires LP64");
     if (C.DriverPolicy && C.DriverPolicy->DRMDebug.value_or(0) > UINT32_MAX)
       return failure("driver_policy.drm_debug exceeds i386 unsigned long");
     if (C.Entry.value_or(0) > UINT32_MAX ||
@@ -1992,7 +1991,7 @@ public:
           return dispatchThread(CPU, *Action);
         return llvm::Error::success();
       }
-      // __wake_up can replace argument zero with its result on arm64.
+      // __wake_up can replace argument zero with its result on arm64 or i386.
       std::optional<uint64_t> Wake;
       if (T && T->waitingForWake() && Name == "__wake_up") {
         auto Queue = CPU.readRegister(ABI.info().Arguments[0]);

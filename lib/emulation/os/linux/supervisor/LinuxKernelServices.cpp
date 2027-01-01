@@ -142,8 +142,18 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool Large = Ordered || LargeNode || Name == "kmalloc_large" ||
                      Name == "__kmalloc_large_noprof";
   const bool Spin = Name.starts_with("_raw_spin_") || isRWSpin(Name);
+  const bool Completion = Name == "complete" || Name == "complete_all" ||
+                          Name == "try_wait_for_completion" ||
+                          Name == "completion_done" || isCompletionWait(Name);
+  const bool Queue =
+      Name == "__init_waitqueue_head" || Name == "__init_swait_queue_head" ||
+      Name == "__wake_up" || Name == "__wake_up_sync" ||
+      Name == "__wake_up_sync_key" || Name == "add_wait_queue" ||
+      Name == "add_wait_queue_exclusive" || Name == "add_wait_queue_priority" ||
+      Name == "add_wait_queue_priority_exclusive" ||
+      Name == "remove_wait_queue";
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
-      !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      !Completion && !Queue && !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
@@ -632,16 +642,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return socketQueueCall(CPU, Name, Args[1], Args[0]).takeError();
   if (Name == "skb_dequeue" || Name == "skb_dequeue_tail")
     return Return(socketQueueCall(CPU, Name, Args[0], 0));
-  if (Name == "complete" || Name == "complete_all" ||
-      Name == "try_wait_for_completion" || Name == "completion_done" ||
-      isCompletionWait(Name))
+  if (Completion)
     return completionCall(CPU, ABI, Name, Args[0], Args[1]);
-  if (Name == "__init_waitqueue_head" || Name == "__init_swait_queue_head" ||
-      Name == "__wake_up" || Name == "__wake_up_sync" ||
-      Name == "__wake_up_sync_key" || Name == "add_wait_queue" ||
-      Name == "add_wait_queue_exclusive" || Name == "add_wait_queue_priority" ||
-      Name == "add_wait_queue_priority_exclusive" ||
-      Name == "remove_wait_queue") {
+  if (Queue) {
     auto Result = waitQueueCall(CPU, Name, Args[0], Args[1]);
     if (Name == "add_wait_queue_priority_exclusive" ||
         (Name == "__wake_up" && WaitQueue && WaitQueue->WakeReturnsCount))

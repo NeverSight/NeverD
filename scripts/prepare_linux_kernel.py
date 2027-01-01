@@ -228,10 +228,10 @@ def check_kernel_thread(env, arch, task_types):
     if "stop_check" in thread and not 1 <= (guest_unsigned(thread["stop_check"]) or 0) <= 1 << 20:
         raise ValueError("invalid kernel_thread.stop_check")
     if "wake_queue" in thread and (
-            arch == "x86" or not kernel_name(thread["wake_queue"]) or
+            not kernel_name(thread["wake_queue"]) or
             env.get("spinlock_layout") != "qspinlock" or
             not ("waitqueue_abi" in env or "gki" in env)):
-        raise ValueError("kernel_thread.wake_queue requires an LP64 wait queue ABI")
+        raise ValueError("kernel_thread.wake_queue requires a wait queue ABI")
     if task_types is not None:
         task = thread.setdefault("task", {})
         if not isinstance(task, dict):
@@ -2569,8 +2569,11 @@ def check_qrwlock(records):
     check_qspinlock(records)
 
 
-def queue_layout(types, *, skb=False, wait=False, completion=False):
-    """Validate the requested LP64 list layouts and their lock typedef chains."""
+def queue_layout(types, *, skb=False, wait=False, completion=False, arch="x86_64"):
+    """Validate guest list layouts and the lock typedef chains in BTF."""
+    word = 4 if arch == "x86" else 8
+    if skb and word == 4:
+        raise ValueError("sk_buff_head requires LP64")
     records = btf_records(types, queue_types(skb, wait, completion))
 
     def check(name, size, expected):
@@ -2586,21 +2589,21 @@ def queue_layout(types, *, skb=False, wait=False, completion=False):
         check("sk_buff_head", 24, links + [("qlen", 16, 4, "uint32_t"),
                                           ("lock", 20, 4, "spinlock_t")])
     if wait:
-        check("wait_queue_head", 24, [("lock", 0, 4, "spinlock_t"),
-                                      ("head", 8, 16, "struct list_head")])
-        check("wait_queue_entry", 40, [("flags", 0, 4, "uint32_t"),
-                                       ("private", 8, 8, "void *"),
-                                       ("func", 16, 8, "wait_queue_func_t"),
-                                       ("entry", 24, 16, "struct list_head")])
+        check("wait_queue_head", 3 * word, [
+            ("lock", 0, 4, "spinlock_t"), ("head", word, 2 * word, "struct list_head")])
+        check("wait_queue_entry", 5 * word, [
+            ("flags", 0, 4, "uint32_t"), ("private", word, word, "void *"),
+            ("func", 2 * word, word, "wait_queue_func_t"),
+            ("entry", 3 * word, 2 * word, "struct list_head")])
     if completion:
-        check("completion", 32, [("done", 0, 4, "uint32_t"),
-                                 ("wait", 8, 24, "struct swait_queue_head")])
+        check("completion", 4 * word, [
+            ("done", 0, 4, "uint32_t"), ("wait", word, 3 * word, "struct swait_queue_head")])
     if wait or completion:
         aliases.append(("raw_spinlock_t", "raw_spinlock"))
-        check("swait_queue_head", 24, [("lock", 0, 4, "raw_spinlock_t"),
-                                       ("task_list", 8, 16, "struct list_head")])
-        check("list_head", 16, [("next", 0, 8, "struct list_head *"),
-                                ("prev", 8, 8, "struct list_head *")])
+        check("swait_queue_head", 3 * word, [
+            ("lock", 0, 4, "raw_spinlock_t"), ("task_list", word, 2 * word, "struct list_head")])
+        check("list_head", 2 * word, [
+            ("next", 0, word, "struct list_head *"), ("prev", word, word, "struct list_head *")])
     for name, target in aliases:
         check_lock_alias(records[name], target, 4)
     check("spinlock", 4, [("rlock", 0, 4, "struct raw_spinlock")])
@@ -2920,9 +2923,9 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             if "pointer_ids" in policy and policy["pointer_ids"] != "pending":
                 raise ValueError("driver_policy.pointer_ids expects pending")
             if "completion_timeouts" in policy and (
-                    policy["completion_timeouts"] != "expire" or arch == "x86" or
-                    env.get("spinlock_layout") != "qspinlock"):
-                raise ValueError("completion_timeouts requires expire and LP64 qspinlock")
+                    policy["completion_timeouts"] != "expire" or
+                    (env.get("spinlock_layout") != "qspinlock" and queue_reader is None)):
+                raise ValueError("completion_timeouts requires expire and qspinlock")
             if "taint" in policy:
                 taint = policy["taint"]
                 if (not isinstance(taint, dict) or taint.keys() != {"initial", "panic_on_taint"} or
@@ -2974,7 +2977,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             page = 4096
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
-            if (gki_from_image or layout_reader or queue_reader or termios_reader or
+            if (gki_from_image or layout_reader or termios_reader or
                     per_cpu_reader or (driver_reader and
                                        (not driver_objects or
                                         not registrations and "xarray_mark_shift" not in env and
@@ -3002,7 +3005,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 policy = env["driver_policy"]
                 required = {"network_devices": "none", "pci_devices": "none",
                             "acpi_devices": "none", "acpi_resource_checks": "off", "debugfs": "off", "need_resched": False,
-                            "cxl_einj": "off",
+                            "cxl_einj": "off", "completion_timeouts": "expire",
                             "pointer_ids": "pending",
                             **dict.fromkeys(idle_subsystems, "none")}
                 if not isinstance(policy, dict) or not policy:
@@ -3028,7 +3031,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
                        "deferred_work", "kernel_thread", "module_timers", "kernel_warnings", "jiffies",
-                       "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "xarray_mark_shift", "share_imports",
+                       "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "waitqueue_abi",
+                       "xarray_mark_shift", "share_imports",
                        "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control", "i2c", "regmap", "smbus"}
             extra = env.keys() - allowed
@@ -3263,8 +3267,17 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             declare("spinlock_layout", queue_reader())
         if "xarray_mark_shift" in env and env.get("spinlock_layout") != "qspinlock":
             raise ValueError("xarray_mark_shift requires spinlock_layout, use --driver-layouts")
-        if "waitqueue_abi" in env and env.get("spinlock_layout") != "qspinlock":
-            raise ValueError("waitqueue_abi requires spinlock_layout, use --wait-queue")
+        if "waitqueue_abi" in env:
+            if env.get("spinlock_layout") != "qspinlock":
+                raise ValueError("waitqueue_abi requires spinlock_layout, use --wait-queue")
+            abi = env["waitqueue_abi"]
+            if (not isinstance(abi, dict) or
+                    abi.keys() != {"priority_flag", "wake_returns_count", "separate_exclusive"} or
+                    guest_unsigned(abi["priority_flag"]) not in (0, 16, 32) or
+                    type(abi["wake_returns_count"]) is not bool or type(abi["separate_exclusive"]) is not bool or
+                    (abi["separate_exclusive"] and
+                     (guest_unsigned(abi["priority_flag"]) != 16 or not abi["wake_returns_count"]))):
+                raise ValueError("invalid waitqueue_abi")
     task_types = task_reader() if task_reader is not None else None
     if task_reader is not None:
         env["current_task"] = arm64_task(task_types, env.get("current_task", {}))
@@ -3304,9 +3317,9 @@ def main():
     parser.add_argument("--skb-queue", action="store_true",
                         help="require an LP64 sk_buff_head with a four-byte qspinlock in BTF")
     parser.add_argument("--wait-queue", action="store_true",
-                        help="require LP64 wait and swait queues with a four-byte qspinlock in BTF")
+                        help="require wait and swait queues with a four-byte qspinlock in BTF")
     parser.add_argument("--completion", action="store_true",
-                        help="verify LP64 completion and simple wait queue layouts in BTF")
+                        help="verify completion and simple wait queue layouts in BTF")
     parser.add_argument("--per-cpu", action="store_true",
                         help="copy the kernel's BTF per-CPU template and match module imports")
     parser.add_argument("--bitmap-abi", action="store_true",
@@ -3355,6 +3368,8 @@ def main():
             env = base["environment"]
             if env.setdefault("xarray_mark_shift", shift) != shift:
                 raise ValueError("module initializer conflicts with xarray_mark_shift")
+        if kernel["arch"] == "x86" and args.skb_queue:
+            raise ValueError("--skb-queue requires LP64")
         queues = args.skb_queue or args.wait_queue or args.completion
 
         @cache
@@ -3414,7 +3429,7 @@ def main():
 
         def queue():
             return queue_layout(types(), skb=args.skb_queue, wait=args.wait_queue,
-                                completion=args.completion)
+                                completion=args.completion, arch=kernel["arch"])
 
         @cache
         def exports():
