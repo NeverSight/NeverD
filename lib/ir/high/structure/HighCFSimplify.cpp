@@ -39,6 +39,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -3038,6 +3039,105 @@ static bool recoverRetryCountdown(HighFunc &Function,
   return true;
 }
 
+// An initially unavailable last value need not cross the loop header
+// when the first test is provably false and the body overwrites it before
+// any use. Keep the original test at the latch: later trips need no
+// induction or overflow assumption.
+static bool recoverFirstTrip(std::vector<HighStmt> &List,
+                             const MovingBranchObserver &BeforeMove) {
+  if (List.size() < 3 || List.back().Kind != StmtKind::While)
+    return false;
+  auto &Loop = List.back();
+  auto &Empty = List[List.size() - 2];
+  const auto &Init = List[List.size() - 3];
+  auto Local = [](const ExprPtr &E) {
+    return E && E->Kind == ExprKind::Var &&
+           (E->Var.Kind == MedVar::Reg || E->Var.Kind == MedVar::Temp) &&
+           E->Type && E->Type->Kind == NdTypeKind::Int && E->Var.Size &&
+           E->Var.Size == E->Type->Size;
+  };
+  if (Empty.Kind != StmtKind::Assign || Empty.KeepsName || !Empty.Val ||
+      Empty.Val->Kind != ExprKind::Undef || !Local(Empty.Dst) ||
+      Init.Kind != StmtKind::Assign || !Init.Val ||
+      Init.Val->Kind != ExprKind::Const || Init.Val->ConstVal ||
+      !Local(Init.Dst) || !Init.Val->Type ||
+      Init.Val->Type->Size != Init.Dst->Var.Size ||
+      (Loop.Cond &&
+       (Loop.Cond->Kind != ExprKind::Const || !Loop.Cond->ConstVal)) ||
+      Loop.Body.size() < 2 || Loop.Body.back().Kind != StmtKind::Break)
+    return false;
+  auto &Test = Loop.Body[Loop.Body.size() - 2];
+  if (Test.Kind != StmtKind::IfElse || !Test.Cond ||
+      Test.Cond->Kind != ExprKind::BinOp ||
+      (Test.Cond->Op != NdOp::INT_SLESS && Test.Cond->Op != NdOp::INT_LESS) ||
+      Test.Body.size() != 1 || Test.ElseBody.size() < 2 ||
+      Test.ElseBody.back().Kind != StmtKind::Continue ||
+      !llvm::all_of(llvm::ArrayRef(Loop.Body).drop_back(2), isEmptyAnchor))
+    return false;
+  const auto &Bound = *Test.Cond->Operands[0];
+  const auto &Index = *Test.Cond->Operands[1];
+  const unsigned Width = Init.Dst->Var.Size;
+  if (Bound.Kind != ExprKind::Const || !Bound.Type ||
+      Bound.Type->Kind != NdTypeKind::Int || Bound.Type->Size != Width ||
+      Width > sizeof(uint64_t) || !Index.structuralEq(*Init.Dst) ||
+      (Test.Cond->Op == NdOp::INT_SLESS &&
+       !llvm::isUIntN(Width * 8 - 1, Bound.ConstVal)))
+    return false;
+  const auto Last = highSourceLocalIdentity(Empty.Dst->Var);
+  const auto &Copy = Test.Body.front();
+  if (Last == highSourceLocalIdentity(Init.Dst->Var) ||
+      Copy.Kind != StmtKind::Assign || !Copy.Val || !Local(Copy.Dst) ||
+      !Copy.Val->structuralEq(*Empty.Dst))
+    return false;
+
+  bool Written = false;
+  llvm::SmallPtrSet<const HighExpr *, 16> Seen;
+  for (const auto &S : llvm::ArrayRef(Test.ElseBody).drop_back()) {
+    if (isEmptyAnchor(S))
+      continue;
+    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val ||
+        S.Dst->Kind != ExprKind::Var)
+      return false;
+    if (Written)
+      continue;
+    llvm::SmallVector<const HighExpr *, 8> Work{S.Val.get()};
+    while (!Work.empty()) {
+      auto *E = Work.pop_back_val();
+      if (!Seen.insert(E).second)
+        continue;
+      if (((E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) &&
+           highSourceLocalIdentity(E->Var) == Last) ||
+          !E->IntrinsicOutputs.empty())
+        return false;
+      E->forEachChildExpr([&](const ExprPtr &Op) { Work.push_back(Op.get()); });
+    }
+    if (highSourceLocalIdentity(S.Dst->Var) == Last) {
+      if (!S.Dst->structuralEq(*Empty.Dst) || S.Val->Kind == ExprKind::Undef)
+        return false;
+      Written = true;
+    }
+  }
+  if (!Written)
+    return false;
+  Empty.Kind = StmtKind::Nop;
+  Empty.Val.reset();
+  Empty.Dst.reset();
+  Empty.IsPhiCopy = false;
+  Loop.Kind = StmtKind::DoWhile;
+  Loop.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Test.Cond);
+  if (Test.sourceAddress() && Test.sourceAddress() != InvalidVA) {
+    Loop.NonEntryInstruction = Test.sourceAddress();
+    if (BeforeMove)
+      BeforeMove(Test, Loop);
+  }
+  Test.ElseBody.pop_back();
+  auto Result = std::move(Test.Body.front());
+  auto Steps = std::move(Test.ElseBody);
+  Loop.Body = std::move(Steps);
+  List.push_back(std::move(Result));
+  return true;
+}
+
 // At the end of structuring a jump over the next iteration may already
 // have become a break. This no longer needs a post-loop goto. A continue
 // would skip that test in a while, but reach it in a do-while.
@@ -3174,6 +3274,7 @@ bool recoverHighLoopTests(HighFunc &Function,
   // the appended statements too: successive loops may have been nested
   // inside one another's exit arms.
   auto Visit = [&](std::vector<HighStmt> &List) {
+    Changed |= recoverFirstTrip(List, BeforeMove);
     for (size_t I = 0; I < List.size(); ++I) {
       if (List[I].Kind != StmtKind::While)
         continue;

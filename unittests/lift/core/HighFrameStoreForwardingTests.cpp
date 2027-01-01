@@ -3168,6 +3168,101 @@ TEST(HighSourceExpressions, LoopAndNestedGuardsReuseClonedReturns) {
   EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
 }
 
+TEST(HighSourceExpressions, FirstTripEstablishesTheLastValue) {
+  const auto T = NdType::makeInt(4, false);
+  auto Index = temporary(7, T, Arch::ARM);
+  auto Last = temporary(8, T, Arch::ARM);
+  auto Out = temporary(9, T, Arch::ARM);
+  auto Word = [](uint64_t N) { return HighExpr::makeConst(N, 4); };
+  auto Example = [&] {
+    auto Init = assign(Index, Word(0));
+    auto Empty = assign(Last, HighExpr::makeUndef(4));
+    Empty.Addr = 0x1010;
+    Init.IsPhiCopy = Empty.IsPhiCopy = true;
+    auto Call = HighExpr::makeCall("next_element", 0x2000, {Index});
+    Call->Type = T;
+    auto Step = HighExpr::makeBinop(NdOp::INT_ADD, Index, Word(1));
+    Step->Type = T;
+    HighStmt Limit;
+    Limit.Kind = StmtKind::IfElse;
+    Limit.Cond = HighExpr::makeBinop(NdOp::INT_SLESS, Word(3), Index);
+    Limit.Addr = 0x1020;
+    Limit.Body = {assign(Out, Last)};
+    Limit.ElseBody = {assign(Last, Call), assign(Index, Step)};
+    Limit.ElseBody.emplace_back().Kind = StmtKind::Continue;
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    Loop.Body = {Limit};
+    Loop.Body.emplace_back().Kind = StmtKind::Break;
+    HighFunc F;
+    F.Body = {Init, Empty, Loop};
+    return F;
+  };
+  auto F = Example();
+  ASSERT_TRUE(recoverHighLoopTests(F, {}));
+  ASSERT_EQ(F.Body.size(), 4u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::Nop);
+  EXPECT_EQ(F.Body[1].Addr, 0x1010u);
+  auto &Loop = F.Body[2];
+  ASSERT_EQ(Loop.Kind, StmtKind::DoWhile);
+  EXPECT_EQ(Loop.sourceAddress(), 0x1020u);
+  ASSERT_EQ(Loop.Body.size(), 2u);
+  EXPECT_EQ(Loop.Body[0].Val->CallTarget, "next_element");
+  EXPECT_EQ(Loop.Body[1].Val->Op, NdOp::INT_ADD);
+  EXPECT_EQ(Loop.Cond->Op, NdOp::BOOL_NOT);
+  EXPECT_TRUE(F.Body.back().Val->structuralEq(*Last));
+  EXPECT_FALSE(recoverHighLoopTests(F, {}));
+
+  F.Name = "last_element";
+  F.Entry = 0x1000;
+  F.ReturnType = T;
+  F.Body.push_back(returning(Out));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::ARM;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  const auto At = Source.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  const auto C = Source.substr(At);
+  EXPECT_EQ(C.find("_known"), std::string::npos);
+  EXPECT_EQ(C.find("__builtin_trap"), std::string::npos);
+  compileAndRun(R"(
+#include <stdint.h>
+static uint32_t calls;
+static uint32_t next_element(uint32_t i) {
+  if (calls++ != i) __builtin_trap();
+  return 16 + i;
+}
+)" + C + R"(
+int main(void) {
+  return last_element() != 19 || calls != 4;
+}
+)");
+
+  for (int Variant : {0, 1, 2, 3, 4, 5, 6}) {
+    auto G = Example();
+    auto &Test = G.Body.back().Body[0];
+    auto &Work = Test.ElseBody;
+    if (Variant == 0)
+      Test.Cond->Operands[0] = Word(UINT32_MAX);
+    if (Variant == 1)
+      G.Body[0].Val = Word(4);
+    if (Variant == 2)
+      Work[0].Val->Operands[0] = Last;
+    if (Variant == 3)
+      Work[0].Dst = Out;
+    if (Variant == 4)
+      Work[0].Kind = StmtKind::Continue;
+    if (Variant == 5)
+      Test.Cond->Operands[1] = Out;
+    if (Variant == 6)
+      G.Body[1].KeepsName = true;
+    EXPECT_FALSE(recoverHighLoopTests(G, {})) << Variant;
+    EXPECT_EQ(G.Body[1].Val->Kind, ExprKind::Undef);
+  }
+}
+
 TEST(HighSourceExpressions, SeparateVoidReturnsKeepTheirInstructionSites) {
   const auto T = NdType::makeInt(8);
   HighStmt Guard;
