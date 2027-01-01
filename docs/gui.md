@@ -287,11 +287,10 @@ worker never links the test engine.
 
 ## Layout
 
-Open **Review tools** above **Display at startup** in the Quick Start
-sidebar, or choose **View → Review tools** in the workbench. These tools
-are independent of the selected recent file. Each opens a dockable tab
-without replacing the current program. Close the tab to hide it and use
-the same menu to return.
+Choose **View → Review tools** in the workbench. From Quick Start, choose
+**Go** or press **Esc** to enter the workbench without opening a file.
+Each tool opens a dockable tab without replacing the current program.
+Close the tab to hide it and use the same menu to return.
 
 By default, local drops on Quick Start or the workbench open these tabs:
 
@@ -610,11 +609,12 @@ resizing the main window:
 Use **Save layout as…** to keep a named arrangement across launches. **Save**
 becomes available when the name contains more than spaces. **Rename layout**
 keeps the old name in view while you edit. Spaces at either end do not count
-as a change. Select a saved name to apply it.
-The check marks the last choice or save; dragging a pane
-does not update that saved copy. Save under the same name to replace it after
-confirmation. Renaming keeps the saved arrangement; deleting it leaves the
-visible panes alone. Layouts do not store a file, cursor or generated text.
+as a change. Select a saved name to apply it. Hover over a shortened name
+to see it in full, including in the rename and delete menus.
+The check marks the last choice or save; dragging a pane does not update
+that saved copy. Saving under the same name asks you to confirm replacement.
+Both replacement and deletion default to **Cancel**. Renaming keeps the
+saved arrangement; deleting it leaves the visible panes alone. Layouts do not store a file, cursor or generated text.
 In focus mode, saving captures the panes from before focus mode. Switching
 layouts leaves focus mode.
 
