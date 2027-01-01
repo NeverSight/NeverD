@@ -124,6 +124,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool SupplyAccess =
       !Supplies.Transactions.empty() && !Name.contains("regulator_bulk_") &&
       (Name.starts_with("regulator_") || Name.starts_with("devm_regulator_"));
+  const bool ResetAccess =
+      !Resets.Transactions.empty() &&
+      (Name == "__reset_control_get" || Name == "__devm_reset_control_get" ||
+       Name.starts_with("reset_control_"));
   const bool ClockAccess =
       !Clocks.Transactions.empty() &&
       (Name.starts_with("clk_") || Name.starts_with("devm_clk_"));
@@ -181,8 +185,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
       Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
-      !SupplyAccess && !ClockAccess && !GPIOAccess && !RegisterAccess &&
-      !I2CAccess && !SMBusAccess &&
+      !SupplyAccess && !ResetAccess && !ClockAccess && !GPIOAccess &&
+      !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
@@ -736,6 +740,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return supplyCall(CPU, ABI, Name, Args);
   if (RegulatorAccess)
     return regulatorCall(CPU, ABI, Name, Args);
+  if (ResetAccess)
+    return resetCall(CPU, ABI, Name, Args);
   if (ClockAccess)
     return clockCall(CPU, ABI, Name, Args);
   if (GPIOAccess)

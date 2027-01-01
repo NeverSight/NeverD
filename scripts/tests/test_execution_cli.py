@@ -2378,6 +2378,16 @@ class ExecutionCLI(unittest.TestCase):
 
         self.check_driver_example("Replay bulk regulator calls", "regulators", "0x2C", verify=verify)
 
+    def test_documented_reset_pulse_failure_restores_shared_count(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["reset_controls"], dict(
+                transactions="0x7", consumed="0x7", live="0x1", acquired="0x0",
+                deassert_count="0x0", triggered_count="0x0"))
+            self.assertEqual(report["kernel_calls"]["reset_control_assert"], "0x2")
+            self.assertNotIn("reset_control_rearm", report["kernel_calls"])
+
+        self.check_driver_example("Replay reset control calls", "resets", "0x2D", verify=verify)
+
     def test_documented_clock_enable_failure_releases_preparation(self):
         def verify(isa, env, report):
             self.assertEqual(report["clocks"], dict(transactions="0x8", consumed="0x8",
@@ -2531,7 +2541,7 @@ class ExecutionCLI(unittest.TestCase):
         i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "fwbuf", "fwasync", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
                            "timers", "time", "delay", "delayed_work", "device", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
-                           "user_buffer", "scan", "seq", "numbers", "tokens", "clocks", "regulators", "supplies") or heading in (
+                           "user_buffer", "scan", "seq", "numbers", "tokens", "clocks", "resets", "regulators", "supplies") or heading in (
             "Track guest kernel taint", "Unwind a misc device and LED triggers",
             "Walk an empty driver device list", "Register two SCSI target fabrics",
             "Search an empty XArray",

@@ -1858,6 +1858,7 @@ functions never service a call.
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
 | Regulator lookup, voltage, current, load and enable counts | [Replay a regulator consumer](#replay-a-regulator-consumer) |
 | `regulator_bulk_*` and `devm_regulator_bulk_get*` | [Replay bulk regulator calls](#replay-bulk-regulator-calls) |
+| `reset_control_*`, `__reset_control_get` and `__devm_reset_control_get` | [Replay reset control calls](#replay-reset-control-calls) |
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
@@ -4830,6 +4831,66 @@ to zero and is only accepted for the four-field forms.
   the sum of their outstanding enables. Managed handles remain bound for
   the session. No regulator hardware or asynchronous work is run.
 
+### Replay reset control calls
+
+Load `I386-resets-O2.ko`, `X64-resets-O2.ko` or `AArch64-resets-O2.ko` as
+`demo`. The driver takes two references on the shared reset line and drops
+both before issuing a pulse. A provider error of `-EIO` restores the pulse
+count. The entry returns `0x2D` and leaves one managed handle live.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_resets",
+    "arguments": ["0x1230"],
+    "reset_controls": {
+      "get_abi": "booleans",
+      "transactions": [
+        {"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,"reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_status","reset":33,"status":0},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_reset","reset":33,"errno":5}
+      ]
+    }
+  }
+}
+```
+
+- For a standalone module, supply 1–4096 ordered `transactions` and up to
+  4096 borrowed `initial` handles. Each nonzero handle identifies one live
+  line. The model covers single consumers. Bulk calls, multiple acquisitions
+  of the same live handle, automatic device teardown and hardware are outside
+  its scope.
+- For `__reset_control_get` and `__devm_reset_control_get` choose `get_abi`
+  from the module's actual declaration. [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/include/linux/reset.h)
+  uses `booleans` for shared, optional and acquired. [Linux 6.13](https://github.com/torvalds/linux/blob/v6.13/include/linux/reset.h)
+  uses `flags`. On i386 the trailing arguments follow the first three register
+  arguments on the stack. Both forms take a `device`, optional `connection`
+  (up to 256 bytes, omitted for NULL), `index` (default 0) and a `flags`
+  value. Use 0 for released exclusive, 4 for acquired exclusive or 1 for
+  shared. Add 2 for optional and, with the managed flags ABI, 8 to deassert
+  a shared or acquired line on success. Return a `reset` handle, 0 for an
+  absent optional line, or a positive `errno` (1–4095) for failure.
+- An initial record such as `{"reset":7,"flags":1,"deassert_count":2}`
+  accepts flags 0, 1 or 4. Only shared lines can start with a nonzero
+  `deassert_count` or `triggered_count` (at most 4096 each, mutually exclusive).
+  `reset_control_deassert` increments the first count and `reset_control_assert`
+  decrements it. `reset_control_reset` and `reset_control_rearm` use the second.
+  Only the first deassert or pulse and the last assert can report a provider
+  error. A failed pulse rolls back its increment.
+- Use `reset_control_acquire` and `reset_control_release` on exclusive lines.
+  A busy acquire takes `errno:16`. Operations driving a released line require
+  `errno:1`. `reset_control_status` takes a nonnegative `status` or an error.
+  `reset_control_put` drops an idle unmanaged acquisition. Null handles use
+  successful no-op calls. The report tracks `consumed`, `live`, `acquired` and
+  shared counts through the last call whose name and arguments matched.
+
 ### Replay clock consumer calls
 
 A standalone module can use `clocks` to replay a driver’s
@@ -4934,7 +4995,10 @@ a new `descriptor`. For failure give a positive `errno` up to 4095 and
 omit the descriptor. Only optional calls convert error 2 to null. Devices
 and descriptors are opaque nonzero guest pointers outside the error range.
 
-Later calls require a live `descriptor`. `gpiod_direction_input` and
+Later calls require a live `descriptor` except for
+[`gpiod_put(NULL)`](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib.c).
+Record that cleanup as `{"op":"gpiod_put","descriptor":0}`. It consumes
+one call and leaves the live count unchanged. `gpiod_direction_input` and
 `gpiod_direction_output` require `errno` (0 on success). Give the output
 `value` for the latter. `gpiod_get_value`, `gpiod_set_value` and their
 `_cansleep` forms use logical values 0 and 1. Omit `value` on a failed read.

@@ -113,6 +113,7 @@ struct Configuration {
   std::vector<KernelDelay> Delays;
   KernelSupplies Supplies;
   KernelRegulators Regulators;
+  KernelResets Resets;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
   std::vector<RegmapTransaction> Regmap;
@@ -258,6 +259,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "tick_hz",
                          "regulators",
                          "regulator_bulk",
+                         "reset_controls",
                          "clocks",
                          "gpio",
                          "regmap",
@@ -589,6 +591,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "device_tree",
                            "regulators",
                            "regulator_bulk",
+                           "reset_controls",
                            "clocks",
                            "gpio",
                            "regmap",
@@ -645,6 +648,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     if (!Plan)
       return Plan.takeError();
     C.Regulators = std::move(*Plan);
+  }
+  if (const auto *Records = O->get("reset_controls")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("reset_controls requires a module without kernel_id");
+    auto Resets = decodeResets(*Records, I386);
+    if (!Resets)
+      return Resets.takeError();
+    C.Resets = std::move(*Resets);
   }
   if (const auto *Records = O->get("clocks")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -1370,6 +1381,16 @@ struct Observation {
                     {"live", hex(Last ? Last->Live : 0)},
                     {"enabled", hex(Last ? Last->Enabled : 0)}};
     }
+    if (!Services.Resets.Transactions.empty()) {
+      const auto &R = Services.Resets;
+      O["reset_controls"] =
+          j::Object{{"transactions", hex(R.Transactions.size())},
+                    {"consumed", hex(R.Next)},
+                    {"live", hex(R.Current.Live)},
+                    {"acquired", hex(R.Current.Acquired)},
+                    {"deassert_count", hex(R.Current.DeassertCount)},
+                    {"triggered_count", hex(R.Current.TriggeredCount)}};
+    }
     if (!Services.Clocks.Transactions.empty()) {
       const auto &C = Services.Clocks;
       O["clocks"] = j::Object{{"transactions", hex(C.Transactions.size())},
@@ -1665,6 +1686,7 @@ public:
           (State->Provider ? State->Provider : State->Layout)->KernelPageSize;
     State->Services.Supplies = std::move(Config.Supplies);
     State->Services.Regulators = std::move(Config.Regulators);
+    State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
     State->Services.GPIO = std::move(Config.GPIO);
     State->Services.Regmap = std::move(Config.Regmap);

@@ -3799,6 +3799,51 @@ class ModuleImageTests(unittest.TestCase):
                 with self.subTest(arch=arch, rows=bad), self.assertRaisesRegex(ValueError, "regulator_bulk"):
                     prepare(bad)
 
+    def test_reset_control_getter_abis_and_shared_counts(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            limit = (1 << (32 if arch == "x86" else 64)) - 4096
+
+            def prepare(rows, abi="booleans", initial=None, **kwargs):
+                spec = dict(get_abi=abi, transactions=rows, initial=initial or [])
+                env = {"reset_controls": spec}
+                ready = module_options(kernel, module, {"environment": env}, **kwargs)
+                self.assertEqual(ready["environment"]["reset_controls"], spec)
+
+            get = dict(op="__devm_reset_control_get", device=hex(limit), flags=3,
+                       connection="bus", reset=limit)
+            pulse = dict(op="reset_control_reset", reset=hex(limit))
+            rearm = dict(op="reset_control_rearm", reset=limit)
+            deassert = dict(op="reset_control_deassert", reset=limit)
+            undo = dict(op="reset_control_assert", reset=limit)
+            put = dict(op="reset_control_put", reset=limit)
+            exclusive = dict(op="__reset_control_get", device=7, flags=0, reset=limit)
+            acquire = dict(op="reset_control_acquire", reset=limit)
+            prepare([get, deassert, deassert, undo, undo, dict(pulse, errno=5),
+                     pulse, pulse, rearm, rearm])
+            prepare([dict(get, flags=9), undo], "flags")
+            prepare([exclusive, dict(acquire, errno=16), acquire, deassert, undo, put], "flags")
+            prepare([undo], initial=[dict(reset=limit, flags=1, deassert_count=2)])
+            prepare([dict(get, reset=0), dict(pulse, reset=0)])
+            with self.assertRaisesRegex(ValueError, "reset_controls"):
+                prepare([get], kernel_id="vmlinux")
+            for rows in ([], [get, get], [dict(get, device=limit + 1)], [dict(get, flags=9)],
+                         [dict(get, connection="a\0b")], [dict(get, index=-1)],
+                         [dict(get, flags=4, reset=0)], [dict(get, flags=5)], [dict(get, errno=5)],
+                         [pulse], [exclusive, pulse], [get, put], [get, undo], [get, rearm],
+                         [get, pulse, dict(pulse, errno=5)], [get, deassert, pulse],
+                         [get, deassert, dict(deassert, errno=5)], [get, acquire],
+                         [get, dict(pulse, status=1)], [dict(pulse, reset=0, errno=1)],
+                         [exclusive, put, acquire], [dict(get, op="reset_control_bulk_get")]):
+                with self.subTest(arch=arch, rows=rows), self.assertRaisesRegex(ValueError, "reset_controls"):
+                    prepare(rows)
+            for abi in (None, "unknown", []):
+                with self.assertRaisesRegex(ValueError, "reset_controls"):
+                    prepare([get], abi)
+            with self.assertRaisesRegex(ValueError, "reset_controls"):
+                prepare([undo], initial=[dict(reset=limit, flags=4, deassert_count=1)])
+
     def test_clock_observations_match_lifetime_and_guest_word_size(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)
@@ -3852,12 +3897,13 @@ class ModuleImageTests(unittest.TestCase):
             put = dict(op="devm_gpiod_put", device="0x7", descriptor=limit - 1)
             value = dict(op="gpiod_get_value", descriptor=limit - 1, value=1)
             optional = dict(op="gpiod_get_optional", device=7, flags=0, errno=2)
-            rows = [optional, get, value, put, get, put]
+            rows = [optional, dict(op="gpiod_put", descriptor=0), get, value, put, get, put]
             env = {"gpio": rows}
             ready = module_options(kernel, module, {"environment": env})
             self.assertEqual(ready["environment"]["gpio"], rows)
             for invalid in (None, [], [optional] * 4097, [False], [get, get], [put],
                             [get, put, value], [get, dict(put, device=8)],
+                            [dict(put, descriptor=0)], [dict(op="gpiod_put", descriptor=0, errno=0)],
                             [get, dict(op="gpiod_put", descriptor=limit - 1)],
                             [get, dict(value, value=2)], [get, dict(value, errno=5)],
                             [get, dict(value, op="gpiod_direction_output")],

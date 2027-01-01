@@ -2573,6 +2573,39 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 - 申请失败时填入 1 至 4095 的 `errno`。`failed_index` 从零计数，默认零。只为此前成功的位置填写句柄。回滚后这些指针值仍可见，整组无有效引用。成功申请后，后续操作必须使用原数组和原消费者指针。
 - `regulator_bulk_enable` 的 `errors` 按顺序记录每路的非负错误码，默认全零。只有全部成功才增加整组的启用计数。`regulator_bulk_disable` 返回错误时计数不变。`regulator_bulk_free` 只接受已停用的非托管组。报告中的 `regulator_bulk.live` 是有效组数，`enabled` 是各组尚未配对的启用次数之和。托管句柄保留至会话结束。回放不操作真实电源，也不启动异步工作。
 
+### 回放复位控制调用
+
+把 `I386-resets-O2.ko`、`X64-resets-O2.ko` 或 `AArch64-resets-O2.ko` 加载为 `demo`。驱动两次解除共享复位，再两次请求复位，随后发出复位脉冲。提供方返回 `-EIO`，脉冲计数回到零。入口返回 `0x2D`，一个托管句柄仍然有效。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_resets",
+    "arguments": ["0x1230"],
+    "reset_controls": {
+      "get_abi": "booleans",
+      "transactions": [
+        {"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,"reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_status","reset":33,"status":0},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_reset","reset":33,"errno":5}
+      ]
+    }
+  }
+}
+```
+
+- 独立模块可以指定 1 到 4096 条有序的 `transactions`，以及最多 4096 个调用者借入的 `initial` 句柄。一个非零句柄对应一条有效复位线。范围限于单个消费者，不覆盖批量调用、重复获取同一有效句柄、设备自动清理或真实硬件。
+- `__reset_control_get` 和 `__devm_reset_control_get` 根据模块的实际声明选择 `get_abi`。[Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/include/linux/reset.h) 的 `booleans` 依次传递共享、可选、已取得控制权三个布尔值。[Linux 6.13](https://github.com/torvalds/linux/blob/v6.13/include/linux/reset.h) 使用 `flags`。i386 的前三个参数走寄存器，其余参数走栈。两种声明都按 `device`、`connection`（最多 256 字节，省略表示空指针）、`index`（默认 0）和 `flags` 校验。`flags` 取 0 表示已释放的独占线，4 表示已取得控制权的独占线，1 表示共享线。可选时加 2。使用 `flags` 参数的托管接口还可加 8，获取共享线或取得独占线控制权时自动解除复位。成功时给出 `reset` 句柄，可选线缺失时给 0，失败时提供 1 到 4095 的正 `errno`。
+- 初始记录如 `{"reset":7,"flags":1,"deassert_count":2}`。标志只能取 0、1 或 4。只有共享线允许非零的 `deassert_count` 或 `triggered_count`，两者上限均为 4096，不能同时非零。`reset_control_deassert` 和 `reset_control_assert` 对第一项做加减，`reset_control_reset` 和 `reset_control_rearm` 对第二项做加减。仅首次解除复位、最后一次请求复位或首次脉冲能返回提供方错误。脉冲失败时回退计数。
+- 独占线使用 `reset_control_acquire` 和 `reset_control_release`。获取时遇忙填 `errno:16`，驱动已释放的线填 `errno:1`。`reset_control_status` 返回非负 `status` 或错误。`reset_control_put` 可归还空闲的非托管句柄。空指针调用成功且不改变状态。报告的 `consumed`、`live`、`acquired` 和两个共享计数只推进到实际名称和参数都匹配的调用。
+
 ### 回放时钟消费者调用
 
 独立模块可用 `clocks` 按顺序回放驱动调用的[时钟接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/clk.h)。把 `I386-clocks-O2.ko`、`X64-clocks-O2.ko` 或 `AArch64-clocks-O2.ko` 作为模块 `demo`。下例让 `clk_enable` 返回 `-EIO`，驱动随后撤销准备操作并释放句柄。函数返回 `0x2E`，8 条记录全部消费，存活句柄和引用计数均为零。
@@ -2638,7 +2671,7 @@ i386、x86-64 和 arm64 上的独立模块可以按顺序核对 1 至 4096 次 G
 
 `op` 填写[消费者接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/gpio/consumer.h)的实际函数名。`gpiod_get` 及其 `_index`、`_optional`、`_index_optional` 变体都可使用 [`devm_` 托管版本](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib-devres.c)。每次指定 `device` 和数字 `flags`（0、1、3、7、11 或 15）。连接名为空指针时省略 `connection`，否则填入完全相同的名称，长度为 1 至 256 个 UTF-8 字节。只有带索引的调用需要无符号 32 位 `index`。成功时指定新的 `descriptor`。失败时省略描述符，填写 1 至 4095 的 `errno`。仅可选接口将错误 2 转成空指针。设备和描述符都使用非零、避开错误指针区间的来宾指针作为标识。
 
-后续操作必须指定仍然有效的 `descriptor`。`gpiod_direction_input` 和 `gpiod_direction_output` 要求填写 `errno`，成功时为 0。输出方向还要填写 `value`。`gpiod_get_value`、`gpiod_set_value` 及其 `_cansleep` 变体使用逻辑值 0 或 1。读取失败时省略 `value`。写入时按函数原型决定是否填写 `errno`，[返回 void](https://github.com/torvalds/linux/blob/v6.1/include/linux/gpio/consumer.h#L87-L114) 时省略，[返回 int](https://github.com/torvalds/linux/blob/v6.18/include/linux/gpio/consumer.h#L90-L115) 时填写。`gpiod_to_irq` 成功时填写有符号 32 位正整数 `value`，失败时填写正数 `errno`。普通描述符用 `gpiod_put` 释放，托管描述符用 `devm_gpiod_put` 并核对原 `device`。
+除 [`gpiod_put(NULL)`](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib.c) 外，后续操作必须指定仍然有效的 `descriptor`。空指针清理写成 `{"op":"gpiod_put","descriptor":0}`，消耗一次调用，存活计数不变。`gpiod_direction_input` 和 `gpiod_direction_output` 要求填写 `errno`，成功时为 0。输出方向还要填写 `value`。`gpiod_get_value`、`gpiod_set_value` 及其 `_cansleep` 变体使用逻辑值 0 或 1。读取失败时省略 `value`。写入时按函数原型决定是否填写 `errno`，[返回 void](https://github.com/torvalds/linux/blob/v6.1/include/linux/gpio/consumer.h#L87-L114) 时省略，[返回 int](https://github.com/torvalds/linux/blob/v6.18/include/linux/gpio/consumer.h#L90-L115) 时填写。`gpiod_to_irq` 成功时填写有符号 32 位正整数 `value`，失败时填写正数 `errno`。普通描述符用 `gpiod_put` 释放，托管描述符用 `devm_gpiod_put` 并核对原 `device`。
 
 报告中的 `gpio` 给出记录总数 `transactions`、已消费数 `consumed` 和仍然有效的描述符数 `live`。调用不符时停止，保留未匹配的记录。该模型不自动拆除设备，不模拟电气状态，也不访问宿主 GPIO 线路。
 

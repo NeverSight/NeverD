@@ -416,6 +416,28 @@ struct KernelRegulators {
 llvm::Expected<KernelRegulators>
 decodeRegulators(const llvm::json::Value &Input, bool I386);
 
+/// Single reset lines. Only consume a transition after matching the
+/// actual helper call, including the getter ABI and connection string.
+struct KernelResets {
+  struct Counts {
+    size_t Live = 0, Acquired = 0, DeassertCount = 0, TriggeredCount = 0;
+  } Current;
+  struct Transaction {
+    std::string Function;
+    std::optional<std::string> Connection;
+    uint64_t Handle = 0;
+    uint32_t Index = 0, Flags = 0;
+    bool Get = false;
+    std::optional<uint64_t> Result;
+    Counts After;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+  bool FlagsABI = false;
+};
+llvm::Expected<KernelResets> decodeResets(const llvm::json::Value &Input,
+                                          bool I386);
+
 /// Clock calls carry validated argument words and the reference counts
 /// that become visible only after a successful replay of each call.
 struct KernelClocks {
@@ -689,6 +711,7 @@ struct KernelServices {
   std::optional<uint32_t> KernelPageSize;
   KernelSupplies Supplies;
   KernelRegulators Regulators;
+  KernelResets Resets;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
   size_t NextGPIO = 0, LiveGPIO = 0;
@@ -782,6 +805,8 @@ struct KernelServices {
                             llvm::ArrayRef<uint64_t> Args);
   llvm::Error supplyCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                          llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Error resetCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                        llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error gpioCall(ExecutionBackend &CPU, const IntegerABI &ABI,

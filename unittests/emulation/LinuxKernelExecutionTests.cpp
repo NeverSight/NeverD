@@ -271,6 +271,7 @@ protected:
   void checkNetworkLogs();
   void checkSupplies();
   void checkRegulators();
+  void checkResets();
   void checkClocks();
   void checkGPIO();
   void checkTreeCells();
@@ -6089,6 +6090,141 @@ void LinuxKernelExecution::checkRegulators() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, ResetControlsCheckSharedCountsAndGetterABIs) {
+  checkResets();
+}
+TEST_P(LinuxI386Execution, ResetControlsCheckSharedCountsAndGetterABIs) {
+  checkResets();
+}
+
+void LinuxKernelExecution::checkResets() {
+  auto Create = [&](const char *File, const std::string &Rows,
+                    const std::string &Symbol = "guest_resets",
+                    const std::string &ABI = "booleans",
+                    const std::string &Initial = "[]") {
+    return create(
+        File, R"(,"symbol":")" + Symbol +
+                  R"(","arguments":["0x1230"],"reset_controls":{"get_abi":")" +
+                  ABI + R"(","initial":)" + Initial + R"(,"transactions":[)" +
+                  Rows + "]}");
+  };
+  const std::string Get =
+      R"({"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,)";
+  const std::string Shared = Get + R"("reset":33})";
+  const std::string Start = Shared + R"(,
+    {"op":"reset_control_deassert","reset":33},
+    {"op":"reset_control_deassert","reset":33},
+    {"op":"reset_control_status","reset":33,"status":0},
+    {"op":"reset_control_assert","reset":33},
+    {"op":"reset_control_assert","reset":33},)";
+  const std::string Reset = R"({"op":"reset_control_reset","reset":33})";
+  const std::string Rearm = R"({"op":"reset_control_rearm","reset":33})";
+  const std::string Put = R"({"op":"reset_control_put","reset":33})";
+  const std::string Exclusive =
+      R"({"op":"__reset_control_get","device":"0x1230","index":7,"flags":2,"reset":33},)";
+  for (auto File : {"resets-O0.ko", "resets-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value, bool Managed, bool Live) {
+      auto Scene = Managed
+                       ? Create(File, Rows)
+                       : Create(File, Rows, "guest_reset_exclusive", "flags");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("reset_controls");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"), Live ? "0x1" : "0x0");
+      EXPECT_EQ(State->getString("acquired"), "0x0");
+      EXPECT_EQ(State->getString("deassert_count"), "0x0");
+      EXPECT_EQ(State->getString("triggered_count"), "0x0");
+    };
+    Check(Start + Reset + "," + Reset + "," + Rearm + "," + Rearm, "0xA",
+          "0x2A", true, true);
+    Check(Get + R"("errno":517})", "0x1", "0x2B", true, false);
+    Check(Get + R"("reset":0},{"op":"reset_control_reset","reset":0})", "0x2",
+          "0x2C", true, false);
+    Check(Start + R"({"op":"reset_control_reset","reset":33,"errno":5})", "0x7",
+          "0x2D", true, true);
+    Check(Exclusive + R"({"op":"reset_control_acquire","reset":33},
+       {"op":"reset_control_deassert","reset":33},
+       {"op":"reset_control_assert","reset":33},
+       {"op":"reset_control_release","reset":33},
+       {"op":"reset_control_reset","reset":33,"errno":1},)" +
+              Put,
+          "0x7", "0x2A", false, false);
+    Check(Exclusive +
+              R"({"op":"reset_control_acquire","reset":33,"errno":16},)" + Put,
+          "0x3", "0x2E", false, false);
+    auto Scene =
+        Create(File, R"({"op":"reset_control_reset","reset":"0x1230"})",
+               "guest_reset_pulse", "flags",
+               R"([{"reset":"0x1230","flags":1,"triggered_count":2}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("reset_controls");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("triggered_count"), "0x3");
+    auto Cleanup =
+        create(File, R"(,"symbol":"guest_reset_unwind","arguments":["0x1230"],
+      "gpio":[{"op":"gpiod_get_optional","device":"0x1230","connection":"reset","flags":3,"errno":2},
+              {"op":"gpiod_put","descriptor":0}],
+      "reset_controls":{"get_abi":"flags","transactions":[
+        {"op":"__reset_control_get","device":"0x1230","connection":"phy","flags":6,"errno":517}]})");
+    ASSERT_TRUE(bool(Cleanup)) << llvm::toString(Cleanup.takeError());
+    auto End = llvm::cantFail(Cleanup->Run->run());
+    ASSERT_EQ(End.Reason, Reason::Completed) << End.Diagnostic;
+    auto Unwind = report(*Cleanup);
+    EXPECT_EQ(Unwind.getAsObject()->getString("return_value"), "0x2A");
+    auto *GPIO = Unwind.getAsObject()->getObject("gpio");
+    ASSERT_NE(GPIO, nullptr);
+    EXPECT_EQ(GPIO->getString("consumed"), "0x2");
+    EXPECT_EQ(GPIO->getString("live"), "0x0");
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          "", Shared + "," + Shared, Put, Shared + "," + Put,
+          Shared + "," + Rearm,
+          Shared + R"(,{"op":"reset_control_assert","reset":33})",
+          Shared + R"(,{"op":"reset_control_deassert","reset":33},)" + Reset,
+          Shared + "," + Reset +
+              R"(,{"op":"reset_control_reset","reset":33,"errno":5})",
+          R"({"op":"__reset_control_get","device":1,"flags":4,"reset":0})",
+          R"({"op":"__devm_reset_control_get","device":1,"flags":13,"reset":1})",
+          Get + R"("reset":33,"errno":517})", Exclusive + Reset}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("resets-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          Shared, Shared + "," + Reset,
+          R"({"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":6,"errno":517})",
+          R"({"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,"index":1,"errno":517})",
+          R"({"op":"__devm_reset_control_get","device":"0x1230","connection":"aux","flags":3,"errno":517})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("resets-O2.ko", Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("reset"))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("reset_controls");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"),
+              Rows.starts_with(Shared) ? "0x1" : "0x0");
   }
 }
 

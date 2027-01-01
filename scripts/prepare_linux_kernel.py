@@ -878,6 +878,113 @@ def check_regulators(arch, spec):
         require(row.keys() <= allowed)
 
 
+def check_reset_controls(arch, spec):
+    address = (1 << (32 if arch == "x86" else 64)) - 4096
+    if not isinstance(spec, dict) or spec.keys() - {"initial", "transactions", "get_abi"}:
+        raise ValueError("invalid reset_controls object")
+    abi = spec.get("get_abi")
+    if "get_abi" in spec and abi not in ("flags", "booleans"):
+        raise ValueError("invalid reset_controls.get_abi")
+    initial, rows = spec.get("initial", []), spec.get("transactions")
+    if not isinstance(initial, list) or len(initial) > 4096:
+        raise ValueError("reset_controls.initial accepts up to 4096 handles")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("reset_controls requires 1 to 4096 transactions")
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid reset_controls.{section}[{i}] operation or handle lifetime")
+
+    def number(key, high=address, low=0):
+        value = guest_unsigned(row.get(key))
+        require(value is not None and low <= value <= high)
+        return value
+
+    # Shared and acquired are mutually exclusive. Only a plain get can be put.
+    live = {}
+    section = "initial"
+    for i, row in enumerate(initial):
+        require(isinstance(row, dict) and
+                row.keys() <= {"reset", "flags", "deassert_count", "triggered_count"})
+        reset, flags = number("reset", low=1), number("flags", 4)
+        deassert = number("deassert_count", 4096) if "deassert_count" in row else 0
+        triggered = number("triggered_count", 4096) if "triggered_count" in row else 0
+        require(reset not in live and flags in (0, 1, 4) and not (deassert and triggered)
+                and (flags == 1 or not (deassert or triggered)))
+        live[reset] = flags == 1, flags == 4, False, deassert, triggered
+
+    section = "transactions"
+    for i, row in enumerate(rows):
+        require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        op = row["op"]
+        error = number("errno", 4095) if "errno" in row else 0
+        if op in ("__reset_control_get", "__devm_reset_control_get"):
+            require(abi and row.keys() <= {"op", "device", "connection", "index", "flags",
+                                           "reset", "errno"})
+            number("device", low=1)
+            if "index" in row:
+                number("index", 0x7fffffff)
+            if "connection" in row:
+                label = row["connection"]
+                require(isinstance(label, str) and "\0" not in label and
+                        len(label.encode("utf-8")) <= 256)
+            managed = op == "__devm_reset_control_get"
+            flags = number("flags", 15)
+            shared, acquired = bool(flags & 1), bool(flags & 4)
+            require(not (shared and acquired) and
+                    (not flags & 8 or (abi == "flags" and managed and (shared or acquired))))
+            if error:
+                require("reset" not in row)
+            else:
+                reset = number("reset")
+                require(reset not in live and (reset or flags & 2))
+                if reset:
+                    live[reset] = shared, acquired, not managed, int(shared and bool(flags & 8)), 0
+            continue
+
+        require(row.keys() <= {"op", "reset", "errno", "status"} and op.startswith("reset_control_"))
+        op = op[len("reset_control_"):]
+        reset = number("reset")
+        require(reset in live or (not reset and not error))
+        if op == "status" and not error:
+            require(not number("status", 0x7fffffff) or reset)
+            continue
+        require("status" not in row)
+        if op == "status":
+            continue
+        require(op in ("acquire", "release", "put", "assert", "deassert", "reset", "rearm"))
+        if op in ("put", "release"):
+            require("errno" not in row)
+        if not reset:
+            continue
+        shared, owned, can_put, deassert, triggered = live[reset]
+        if op == "put":
+            require(can_put and not deassert and not triggered)
+            del live[reset]
+            continue
+        if op == "release":
+            require(not shared)
+            owned = False
+        elif op == "acquire":
+            require(not shared and (not error or (not owned and error == 16)))
+            owned = not error
+        elif not shared:
+            require((not owned and error == 1) or (owned and (op != "rearm" or not error)))
+        elif op == "reset":
+            require(not deassert and not (triggered and error))
+            triggered += int(not error)
+        elif op == "rearm":
+            require(triggered and not deassert and not error)
+            triggered -= 1
+        elif op == "deassert":
+            require(not triggered and not (deassert and error))
+            deassert += 1
+        else:
+            require(not triggered and deassert and (not error or deassert == 1))
+            deassert -= 1
+        live[reset] = shared, owned, can_put, deassert, triggered
+
+
 def check_clocks(arch, spec):
     maximum = (1 << (32 if arch == "x86" else 64)) - 1
     address = maximum - 4095
@@ -1028,7 +1135,10 @@ def check_gpio(arch, rows):
                 require(desc not in owners)
                 owners[desc] = device if managed else None
             continue
-        desc = number("descriptor")
+        desc = number("descriptor", low=0)
+        if not desc and not managed and op == "gpiod_put":
+            require(row.keys() == {"op", "descriptor"})
+            continue
         require(desc in owners)
         if op == "gpiod_put":
             require(row.keys() == ({"op", "device", "descriptor"} if managed else
@@ -3503,7 +3613,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "clocks", "regulators", "regulator_bulk", "gpio",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -3621,7 +3731,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
+                     "usb_control", "i2c", "smbus", "regmap", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -3769,7 +3879,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -3785,6 +3895,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                            firmware_dir=firmware_dir)
         if "regulators" in env:
             check_regulators(arch, env["regulators"])
+        if "reset_controls" in env:
+            check_reset_controls(arch, env["reset_controls"])
         if "clocks" in env:
             check_clocks(arch, env["clocks"])
         if "gpio" in env:
