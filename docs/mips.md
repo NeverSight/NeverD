@@ -1585,6 +1585,10 @@ remains the default for r19 and r20 inputs.
   the selected function list unchanged. This establishes
   only the stored value's origin. A callee's write boundary remains a
   separate check, and a retried caller supplies no facts to other callers.
+  `LowToMedConverter::tryConvert` returns a diagnostic when this proof
+  fails. The pipeline can retry after collecting direct callee facts
+  without publishing a partial body. Direct `convert` calls still raise
+  `LowToMedConversionError` on the same failure.
   On 32-bit o32, n32 and n64, a leaf may spill an argument in its own
   frame and reload it into `v0`. All memory accesses must stay within
   the active frame, and every return must restore the stack pointer.

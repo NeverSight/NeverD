@@ -4173,6 +4173,10 @@ TEST(MIPSN32Calls, PointerSpillsPreserveTheIncomingLinkAcrossCalls) {
           *Overwritten, Decode, Overwritten->Entry, Caller.Name);
       ASSERT_TRUE(InvalidLow.hasCompleteLiftCoverage());
       Convert.setBinaryImage(&*Overwritten);
+      auto Failed =
+          Convert.tryConvert(InvalidLow, Target, BinaryFormat::ELF, nullptr);
+      ASSERT_FALSE(bool(Failed));
+      const auto Reason = llvm::toString(Failed.takeError());
       try {
         (void)Convert.convert(InvalidLow, Target, BinaryFormat::ELF);
         FAIL() << "An overwritten link must not qualify as a source return";
@@ -4180,7 +4184,15 @@ TEST(MIPSN32Calls, PointerSpillsPreserveTheIncomingLinkAcrossCalls) {
         EXPECT_NE(std::string(Error.what()).find("MIPS source return target"),
                   std::string::npos)
             << Error.what();
+        EXPECT_EQ(Reason, Error.what());
       }
+      // A worker can immediately convert an independent body after a
+      // refusal. The previous attempt must not supply a partial result.
+      Convert.setBinaryImage(&*Image);
+      auto Valid = Convert.tryConvert(Low, Target, BinaryFormat::ELF, nullptr);
+      ASSERT_TRUE(bool(Valid)) << llvm::toString(Valid.takeError());
+      EXPECT_EQ(Valid->Entry, Low.Entry);
+      EXPECT_FALSE(Valid->Blocks.empty());
       class NativeDebug final : public NullDebugContext {
       public:
         FunctionSym Function;

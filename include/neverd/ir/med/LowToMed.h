@@ -27,6 +27,8 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/ObjC/ObjCBlockCallHints.h"
 
+#include "llvm/Support/Error.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -59,6 +61,11 @@ public:
   /// the caller. Ordinary machine conversion uses the three-argument form.
   MedFunc convert(const LowFunc &Low, Arch TheArch, BinaryFormat Fmt,
                   const FixedIntegerCallArguments *BoundEntry);
+  /// Report an unsupported semantic contract to the pipeline without
+  /// publishing a partial body. MIPS return proofs may need a second pass.
+  llvm::Expected<MedFunc>
+  tryConvert(const LowFunc &Low, Arch TheArch, BinaryFormat Fmt,
+             const FixedIntegerCallArguments *BoundEntry);
   /// Inspect a callee omitted from the unit. The temporary body is used
   /// only to infer its signature and must never be emitted.
   MedFunc convertCallSignature(const LowFunc &Low, Arch TheArch,
@@ -649,14 +656,13 @@ private:
   /// jumps leaves them runtime calls: the conversion runs again without them.
   bool SEHLocalUnwindExitsEnabled = true;
   bool ModeledSEHLocalUnwindExits = false;
-  MedFunc convertWithUnwindFallback(const LowFunc &SourceLow, Arch TheArch,
-                                    BinaryFormat Fmt,
-                                    const FixedIntegerCallArguments *BoundEntry,
-                                    bool ForCallSignature);
-  MedFunc convertFunction(const LowFunc &SourceLow, Arch TheArch,
-                          BinaryFormat Fmt,
-                          const FixedIntegerCallArguments *BoundEntry,
-                          bool ForCallSignature);
+  llvm::Expected<MedFunc> convertWithUnwindFallback(
+      const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
+      const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature);
+  llvm::Expected<MedFunc>
+  convertFunction(const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
+                  const FixedIntegerCallArguments *BoundEntry,
+                  bool ForCallSignature);
   const LowSEHRuntimeMemory *SEHRuntimeMemory = nullptr;
   const std::map<va_t, ObjCBlockCaptureCallFields> *ObjCBlockCaptureFields =
       nullptr;
