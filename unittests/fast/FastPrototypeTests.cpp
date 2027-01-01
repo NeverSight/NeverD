@@ -2037,6 +2037,57 @@ TEST(FastPrototype, DiscardedMixedKernelExitsPreserveBothCallees) {
   EXPECT_EQ(Output.find("Declared result"), std::string::npos) << Output;
 }
 
+TEST(FastPrototype, X64OverwrittenBranchKeepsShortCircuitCalls) {
+  // The join overwrites EAX on both paths. The first check must still
+  // run exactly once, and the second only if the first was nonzero.
+  constexpr va_t Entry = 0x401000;
+  for (bool Joined : {false, true}) {
+    for (bool Indirect : {false, true}) {
+      uint8_t Code[] = {0xe8, 0x1b, 0,    0,    0, // call first_check
+                        0x85, 0xc0, 0x74, 14,      // test eax, eax / je done
+                        0xe8, 0x1a, 0,    0,    0, // call second_check
+                        0x85, 0xc0, 0x74, 5,       // test eax, eax / je done
+                        0xb8, 7,    0,    0,    0, // mov eax, 7
+                        0x31, 0xc0, 0xc3,          // done: xor eax, eax / ret
+                        0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xb8,
+                        1,    0,    0,    0,    0xc3, 0x90, 0x90, // first_check
+                        0xb8, 2,    0,    0,    0,    0xc3}; // second_check
+      if (!Joined)
+        std::fill(Code + 9, Code + 18, 0x90);
+      if (Indirect) {
+        // call qword ptr [rdi + 24]
+        constexpr uint8_t ViaSlot[] = {0xff, 0x57, 0x18, 0x90, 0x90};
+        std::copy(std::begin(ViaSlot), std::end(ViaSlot), Code);
+      }
+      BinaryImage Image;
+      Image.Arch = Arch::X64;
+      Image.Bits = Bitness::Bits64;
+      Image.Format = BinaryFormat::ELF;
+      Image.Base = Image.Entry = Entry;
+      fasttest::mapBytes(Image, ".text", Entry,
+                         SegmentFlags::Readable | SegmentFlags::Executable,
+                         std::begin(Code), std::end(Code));
+      const auto Body = functionText(
+          fasttest::decompile(Image, {{Entry, "run_checks"},
+                                      {Entry + 32, "first_check"},
+                                      {Entry + 40, "second_check"}}),
+          "run_checks");
+      SCOPED_TRACE(Body);
+      const llvm::StringRef Text(Body);
+      const llvm::StringRef First = Indirect ? ")()" : "first_check(";
+      EXPECT_EQ(Text.count(First), 1u);
+      EXPECT_EQ(Text.count("second_check("), Joined ? 1u : 0u);
+      if (Joined) {
+        const size_t Test =
+            std::min(Text.find("== 0 || "), Text.find("!= 0 && "));
+        EXPECT_LT(Text.find(First), Test);
+        EXPECT_LT(Test, Text.find("second_check("));
+      }
+      EXPECT_TRUE(Text.contains("return 0;"));
+    }
+  }
+}
+
 TEST(FastPrototype, DiscardedBranchKeepsEachCallInItsCondition) {
   constexpr va_t Entry = 0x500000, First = Entry + 32, Second = First + 8;
   const std::vector<std::pair<va_t, std::string>> Functions{
