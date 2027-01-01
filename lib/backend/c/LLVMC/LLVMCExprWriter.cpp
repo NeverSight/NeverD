@@ -2956,6 +2956,10 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
 
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::addressedRecordMember(const llvm::Value *Ptr) const {
+  // A pointer parameter names the record itself. Taking the address of
+  // its first member would require a valid object even in a null test.
+  if (llvm::isa<llvm::Argument>(Ptr) && Ptr->getType()->isPointerTy())
+    return std::nullopt;
   // Match the wider view first, keeping a nested record at its own start.
   if (auto Member = typedRecordAccess(Ptr, sizeof(uint64_t),
                                       /*EnterNestedAtZero=*/false))

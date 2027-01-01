@@ -700,6 +700,59 @@ TEST(LLVMCSourcePointers, ASelectedMemberBodyOwnsItsDeclaration) {
   }
 }
 
+TEST(LLVMCSourcePointers, TestTheRecordPointerBeforeReadingItsFirstMember) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @score(ptr %candidate) {
+      %absent = icmp eq ptr %candidate, null
+      br i1 %absent, label %skip, label %read
+    skip:
+      ret i64 17
+    read:
+      %value = load i64, ptr %candidate
+      ret i64 %value
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Read = Module->getFunction("score");
+  rewrite_source::setOriginalVA(*Read, 0x1000);
+  PointerContext Debug;
+  const auto Word = NdType::makeInt(8, false);
+  auto Record = NdType::makeNamedRecord("Result", 16);
+  Record->FieldDisplayNames = {"points", "round"};
+  Record->FieldDisplayOffsets = {0, 8};
+  Record->FieldDisplayTypes = {Word, Word};
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "score";
+  Signature.Params = {{"candidate", NdType::makePtr(Record)}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Types;
+    Types.Tags["Result"] = Types.Records["Result"] = false;
+    Types.Text = "struct Result { uint64_t points, round; };\n";
+    return Types;
+  };
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr, Read));
+  EXPECT_NE(Text.find("candidate->points"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("&candidate->points"), std::string::npos) << Text;
+  source_call_execution_test::compileAndRun(
+      Text + R"(
+    int main(void) {
+      Result present = {51, 6};
+      return score(0) != 17 || score(&present) != 51;
+    }
+  )",
+      {"-O2", "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
