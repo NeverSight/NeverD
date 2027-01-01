@@ -32,6 +32,10 @@
 - **两项测试修正**：[Win64 调用测试](unittests/lift/x86_64/Win64CallContractTests.cpp)初跑时，标量解包样例在 Apple Silicon 上把 x86 头文件交给了 ARM64 编译器。改为复用现有的 x86-64 编译目标。另一项的 `checked` 有一条路径不写 RAX。把 `void` 函数当作有返回值来调用会使 Clang 删除后续断言，改测回调参数、次数和应跳过的分支。保留两路和原始指令。上面的调用测试总数以重建后的 188 项 Win64 结果替换原结果，没有重复计算。另跑变参套件 16 项全部通过。
 - **未做**：驱动只做静态分析和编译到对象文件，未链接、加载或运行。下一步若继续压缩 Windows ARM64 的三个仅分析样例，先补上异常路径改写索引的反例，证明处理器和别名均不改变其取值范围。未证明时保留空间。
 
+### Windows 交接时的文件样例
+
+`70969727ea` 的 [Windows 交接](https://github.com/NeverSight/NeverD/actions/runs/53105787047/job/164448547655)中，`NeverDMCP` 的五个文件测试都找不到同一个 ELF 样例。MSVC 的 `/d1trimfile` 把 `__FILE__` 变成相对路径；同一测试从仓库根目录启动反而通过。用 Clang 的 `-fmacro-prefix-map=<仓库绝对路径>/=` 和独立构建目录可复现。现在仅给真实引擎的测试目标传入 `SYMBOLIC_FIXTURE_ROOT`，不改发布选项。验证时从构建目录运行 `ctest -C Release -R '^NeverDMCP$' --output-on-failure`，再核对新提交的三平台交接，不能用仅含协议测试的结果替代。
+
 ### 待办：Win64 标量浮点形参（独立于栈修复）
 
 LLVMC 在 `e343049152` 和 `ebeb23f490` 上都把本例的标量形参声明为 16 字节向量。Clang 按 Win64 向量传参规则把入口改成经指针传入。区别在**入参**，不是栈对象大小，也不是读取返回值的位置。
