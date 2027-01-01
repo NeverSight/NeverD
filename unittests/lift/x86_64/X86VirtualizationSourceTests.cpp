@@ -6941,6 +6941,41 @@ TEST(X86LinuxKernelSource, I386PredicateDoesNotAcquireAnEBXParameter) {
   });
 }
 
+TEST(X86LinuxKernelSource, SetccMaskedByAZeroedWordReturnsAnInteger) {
+  // The call leaves the high bytes of EDX unknown. With EAX cleared before
+  // SETE the final AND defines the full result. Clearing AX is not enough.
+  enum Clear { NoClear, ClearAX, ClearEAX, MoveZero };
+  for (auto K : {NoClear, ClearAX, ClearEAX, MoveZero}) {
+    SCOPED_TRACE(K);
+    std::vector<uint8_t> B{
+        0x53, 0x89, 0xc3,              // push ebx; mov ebx,eax
+        0xe8, 24,   0,    0,    0,     // call query
+        0x85, 0xc0, 0x0f, 0x95, 0xc2}; // test eax,eax; setne dl
+    if (K == ClearAX)
+      B.push_back(0x66);
+    if (K == ClearAX || K == ClearEAX)
+      B.insert(B.end(), {0x31, 0xc0});
+    if (K == MoveZero)
+      B.insert(B.end(), {0xb8, 0, 0, 0, 0});
+    B.insert(B.end(), {0x85, 0xdb, 0x5b,   // test ebx,ebx; pop ebx
+                       0x0f, 0x94, 0xc0,   // sete al
+                       0x21, 0xd0, 0xc3}); // and eax,edx; ret
+    const auto Size = B.size();
+    B.resize(32, 0x90);
+    B.insert(B.end(), {0xb8, 1, 0, 0, 0, 0xc3}); // mov eax,1; ret
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(B));
+    I.Symbols.front().Size = Size;
+    I.addSymbol("query", Entry + 32, 6, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_TRUE(F.ReturnType);
+      const unsigned Width = K == NoClear ? 1 : K == ClearAX ? 2 : 4;
+      EXPECT_EQ(F.ReturnType->Size, Width) << C.str();
+      EXPECT_TRUE(C.contains("query(")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, ShiftAfterCallOnlyReadsTheReloadedCountByte) {
   // Save the buffer across a call, scan bytes in CL until CL <= 57. The call
   // clobbers the rest of RCX, which is not an input to the shift.

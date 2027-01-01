@@ -1064,8 +1064,9 @@ class DefinedLowBytes {
         return nullptr;
       const Key K{Part.Id, Part.SSAVer};
       const auto D = Defs.find(K);
-      if (D == Defs.end() || D->second->Output.Size != Part.Size ||
-          Clobbers.count(K) || Phis.count(K))
+      if (D == Defs.end() || D->second->Dead ||
+          D->second->Output.Size != Part.Size || Clobbers.count(K) ||
+          Phis.count(K))
         return nullptr;
       return D->second;
     };
@@ -1074,6 +1075,27 @@ class DefinedLowBytes {
         Op->Inputs[1].isConst() && !Op->Inputs[1].ConstVal &&
         Op->Inputs[0].Size > V.Size)
       Op = Definition(Op->Inputs[0]);
+    // After `xor eax, eax; ...; sete al` the kept high bytes can fold to
+    // COPY 0, leaving OR(0, zext(byte)). Only a full-width scalar zero is
+    // transparent: a write to AX alone does not clear the rest of EAX.
+    if (Op && Op->Opcode == NdOp::INT_OR && Op->NumInputs == 2 &&
+        Op->Inputs[0].Size == Op->Output.Size &&
+        Op->Inputs[1].Size == Op->Output.Size) {
+      const auto Zero = [&](const MedVar &Part) {
+        const MedVar *C = &Part;
+        if (const MedOp *D = Definition(Part); D && D->Opcode == NdOp::COPY &&
+                                               D->NumInputs == 1 &&
+                                               D->Inputs[0].Size == Part.Size)
+          C = &D->Inputs[0];
+        return C->isConst() &&
+               C->Provenance == ConstantAddressProvenance::Scalar &&
+               C->ConstVal == 0;
+      };
+      if (Zero(Op->Inputs[0]))
+        Op = Definition(Op->Inputs[1]);
+      else if (Zero(Op->Inputs[1]))
+        Op = Definition(Op->Inputs[0]);
+    }
     while (Op && Op->Opcode == NdOp::INT_ZEXT && Op->NumInputs == 1 &&
            Op->Inputs[0].Size && Op->Inputs[0].Size < Op->Output.Size) {
       if (Op->Inputs[0].Size <= Low)
