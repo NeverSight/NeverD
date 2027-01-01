@@ -26367,6 +26367,11 @@ An unconditional retry loop can end in the same choice if its only
 break is the synthetic exit after the choice. Retain every retry and
 evaluate both conditions of a nested 1/0/0 result as a short-circuit
 conjunction only when neither test has a separate visible action.
+For a protected result with a nonzero default and a computed fallback,
+keep the default only if it is a private copy and the fallback cannot
+observe the old result. Each exit must finish computing its value before
+reloading the thread guard, checking it once and returning. Do not move
+a load into the return expression past that check.
 For a void function, an empty final return after structured control can
 fall through to the closing brace. The brace retains the return address.
 This does not remove early returns or returns with work to do, and does

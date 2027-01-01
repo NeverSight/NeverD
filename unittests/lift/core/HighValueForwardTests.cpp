@@ -1302,6 +1302,110 @@ int main(void) {
   Reject([&](HighStmt &S) { S.Body.front().StoreAddr = local(3); });
 }
 
+TEST(HighValueForward, ProtectedResultsKeepTheTestAfterEveryLastValue) {
+  auto Read = [](ExprPtr P) {
+    return HighExpr::makeLoad(P, NdType::makeInt(8, false));
+  };
+  auto Cookie = Read(constant(0x28));
+  Cookie->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  auto Different = op(NdOp::INT_NOTEQUAL, input(), Cookie, true);
+  HighStmt Fail;
+  Fail.Kind = StmtKind::Call;
+  Fail.CallExpr = HighExpr::makeCall("__stack_chk_fail", 0x2400, {});
+  Fail.Addr = 0x10F0;
+  auto Protection = when(Different, {Fail});
+  Protection.Addr = 0x1060;
+  auto Set = [](ExprPtr E) { return assign(local(4), E); };
+  auto Choice = [](ExprPtr Condition, std::vector<HighStmt> Yes,
+                   std::vector<HighStmt> No) {
+    auto Test = when(Condition, std::move(Yes));
+    Test.Kind = StmtKind::IfElse;
+    Test.ElseBody = std::move(No);
+    return Test;
+  };
+  auto Nonzero = [&](int Id) {
+    return op(NdOp::INT_NOTEQUAL, local(Id), constant(0), true);
+  };
+  auto Fallback = Choice(Nonzero(3), {Set(local(3))}, {Set(Read(input()))});
+  Fallback.Addr = 0x1040;
+  Fallback.Body.front().Addr = 0x1044;
+  Fallback.ElseBody.front().Addr = 0x1048;
+  auto Test = Choice(
+      op(NdOp::INT_EQUAL, input(), constant(9), true), {Set(constant(5))},
+      {assign(local(3), op(NdOp::INT_AND, input(), constant(1))), Fallback});
+  auto Exit = result(local(4));
+  Exit.Addr = 0x1068;
+  auto F = function("checked_value", {Test, Protection, Exit});
+  auto Print = [&](const HighFunc &Body, CSourceMap *Map = nullptr) {
+    CEmitterOptions O;
+    O.TheArch = Arch::X64;
+    O.Format = BinaryFormat::ELF;
+    O.SourceMap = Map;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({Body}, OS, O));
+    const auto Entry = C.find("/* neverd.entry:");
+    EXPECT_NE(Entry, std::string::npos);
+    return Entry == std::string::npos ? std::string() : C.substr(Entry);
+  };
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1040, 1}, Fallback),
+      observeHighStatement(F.Entry, {0x1044, 1}, Fallback.Body.front()),
+      observeHighStatement(F.Entry, {0x1048, 1}, Fallback.ElseBody.front()),
+      observeHighStatement(F.Entry, {0x1060, 1}, Protection),
+      observeHighStatement(F.Entry, {0x10F0, 1}, Fail),
+      observeHighStatement(F.Entry, {0x1068, 1}, Exit)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = Print(F, &Map);
+  SCOPED_TRACE(C);
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_check_stack_guard("), 2u);
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_mem_load_fs_"), 2u);
+  EXPECT_EQ(llvm::StringRef(C).count("return "), 2u);
+  EXPECT_LT(C.find("neverd_check_stack_guard("), C.find("return "));
+  EXPECT_LT(C.rfind("*(uint64_t *)"), C.rfind("neverd_check_stack_guard("));
+  EXPECT_LT(C.rfind("neverd_check_stack_guard("), C.rfind("return "));
+  EXPECT_EQ(llvm::StringRef(C).count("else"), 1u);
+  // Supply a synthetic thread word so even a host without x86 FS can
+  // check the number and order of the reads on each exit.
+  compileAndRun(R"(
+#include <stdint.h>
+static uint64_t saved;
+static unsigned reads, checks;
+static uint64_t neverd_mem_load_fs_u64(uintptr_t offset) {
+  if (offset != 0x28 || reads != checks) __builtin_trap();
+  ++reads;
+  return saved;
+}
+static void neverd_check_stack_guard(int intact) {
+  if (!intact || ++checks != reads) __builtin_trap();
+}
+)" + C + R"(
+int main(void) {
+  uint64_t cell = 15;
+  saved = 9;
+  if (checked_value(saved) != 5 || checks != 1) return 1;
+  saved = 3;
+  if (checked_value(saved) != 1 || checks != 2) return 2;
+  saved = (uintptr_t)&cell;
+  return checked_value(saved) != 15 || checks != 3 || reads != 3;
+}
+)");
+  for (va_t At : {0x1040, 0x1044, 0x1048, 0x1060, 0x10F0, 0x1068}) {
+    bool Found = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Found |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Found) << At;
+  }
+  auto Depends = F;
+  Depends.Body[0].ElseBody.back().ElseBody.front() = Set(local(4));
+  EXPECT_EQ(llvm::StringRef(Print(Depends)).count("neverd_check_stack_guard("),
+            1u);
+  Cookie->Operands[0] = constant(0x30);
+  EXPECT_EQ(llvm::StringRef(Print(F)).count("neverd_check_stack_guard("), 0u);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});
