@@ -293,7 +293,24 @@ std::vector<uint8_t> makeMachOStabFixture(bool Is64) {
 std::vector<uint8_t> makeMachOFunctionStartsFixture() {
   using namespace llvm::MachO;
   std::vector<uint8_t> Binary = makeMachOFunctionFixture(true);
-  constexpr uint32_t StartsOff = kLinkeditOff + 0x100;
+  // The base fixture ends at kFileSize == kLinkeditOff + 0x100, so the starts
+  // go into bytes appended after it.
+  constexpr uint32_t StartsOff = kFileSize;
+  Binary.resize(kFileSize + 0x10, 0);
+  const size_t CommandsEnd =
+      sizeof(mach_header_64) +
+      reinterpret_cast<const mach_header_64 *>(Binary.data())->sizeofcmds;
+  for (size_t Off = sizeof(mach_header_64); Off < CommandsEnd;) {
+    auto *Cmd = reinterpret_cast<llvm::MachO::load_command *>(Binary.data() + Off);
+    if (Cmd->cmd == llvm::MachO::LC_SEGMENT_64) {
+      auto *Seg = reinterpret_cast<llvm::MachO::segment_command_64 *>(Cmd);
+      if (Seg->fileoff == kLinkeditOff) {
+        Seg->filesize += 0x10;
+        Seg->vmsize += 0x10;
+      }
+    }
+    Off += Cmd->cmdsize;
+  }
   constexpr uint32_t CStringOff = 0x520;
   const char Literal[] = "hello %s";
 

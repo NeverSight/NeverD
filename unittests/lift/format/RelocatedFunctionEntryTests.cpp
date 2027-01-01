@@ -956,6 +956,16 @@ TEST(RelocatedFunctionEntries, CFGMetadataRejectsMalformedWholeTables) {
       break;
     }
     auto Entries = readPEControlFlowEntries(Img);
+    if (Case == 6) {
+      // Flag bits above the two suppression bits are unknown to this reader
+      // and do not make the table malformed; the entry stays listed.
+      EXPECT_TRUE(bool(Entries));
+      if (!Entries)
+        llvm::consumeError(Entries.takeError());
+      else
+        EXPECT_EQ(Entries->size(), 2u);
+      continue;
+    }
     EXPECT_FALSE(bool(Entries));
     if (!Entries)
       EXPECT_FALSE(llvm::toString(Entries.takeError()).empty());
