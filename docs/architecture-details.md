@@ -23614,12 +23614,18 @@ Require the same SSA definition in the same block: other arguments may be
 set up in between, but a partial register rewrite, an integer conversion,
 a join or an overlapping relocation supplies no such evidence.
 
-Some writable i386 tables pair flags with string pointers but have no
-callbacks. Check the entire named extent, each REL field and the bounded
+Writable i386 tables can hold only string pointers or pair them with
+flags. Check the entire named extent, each REL field and the bounded
 literal it names. An iterator can add the relocated table base to an index;
 only an isolated code relocation naming that exact base moves. Neither
 the spacing of the fields nor an equal integer establishes another pointer.
 The fields remain writable and are loaded at run time.
+
+An isolated interior string reference in a writable object proves only
+its own initializer. Likewise, a complete run of string pointers followed
+by one verified null word in read-only storage can supply the initializers
+for the linked fields, not a pointer relocation for the terminator or a
+bound for an indexed load.
 
 Without an explicit field, a branch may compare the first link directly
 with the head (no intervening memory effects), or a safe iterator may

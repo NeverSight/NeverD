@@ -336,25 +336,22 @@ bool intactDataRecord(const BinaryImage &Image, const LinkedRecordIndex &Index,
          Index.objectSize(Start) == Size;
 }
 
-// A writable table may pair flags or counters with a literal, without
-// containing any callback. Its stated extent, not a guessed array length,
-// must contain a complete series of independently proved REL fields. The
-// spacing is only a rejection test; it never supplies a missing relocation.
-// Publish the initializers, not a read-only table or a constant load.
-bool linkedStringInitializers(const BinaryImage &Image,
-                              const X86LinuxPatchSites &Sites,
-                              const Section &Rodata,
-                              const LinkedRecordIndex &Index, va_t Start,
-                              uint64_t Size,
-                              llvm::ArrayRef<RelocationEntry> Fields,
-                              llvm::ArrayRef<AbsolutePointerRelocation> Slots) {
+// A table may consist entirely of string pointers or pair each one
+// with flags or counters. Require a complete series of independently
+// proved REL fields. Spacing never supplies a missing relocation.
+bool linkedStringSequence(const BinaryImage &Image,
+                          const X86LinuxPatchSites &Sites,
+                          const Section &Rodata, const LinkedRecordIndex &Index,
+                          va_t Start, uint64_t Size,
+                          llvm::ArrayRef<RelocationEntry> Fields,
+                          llvm::ArrayRef<AbsolutePointerRelocation> Slots) {
   const unsigned Word = Image.getPointerSize();
   if (Slots.size() < 2 || Slots.size() != Fields.size() ||
-      Index.RodataFields.empty() || Slots.front().SlotVA - Start < Word ||
-      Slots.back().SlotVA - Start != Size - Word ||
-      !intactDataRecord(Image, Index, Start, Size))
+      Index.RodataFields.empty() || Slots.back().SlotVA - Start != Size - Word)
     return false;
   const auto Step = Slots.front().SlotVA - Start + Word;
+  if (Step != Word && Step < 2 * Word)
+    return false;
   const auto SectionIndex = Fields.front().ELF->Symbol->SectionIndex;
   va_t Previous = Start;
   for (const auto &[R, Slot] : llvm::zip(Fields, Slots)) {
@@ -459,6 +456,16 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
   llvm::SmallVector<AbsolutePointerRelocation, 0> Literals;
   llvm::SmallVector<AbsolutePointerRelocation, 0> NamedChildren;
   llvm::SmallVector<std::pair<const RelocationEntry *, va_t>, 4> MemberFields;
+  // The initializer alone gives neither an immutable slot nor a bound
+  // for indexed loads. Keep it separate from complete pointer arrays.
+  const auto NoteString = [&](const AbsolutePointerRelocation &Slot) {
+    if (Image.CodePtrRelocSlots.count(Slot.SlotVA))
+      return;
+    const auto Effect = decideAbsolutePointerRelocation(
+        Image, Slot.SlotVA, Slot.TargetVA, Rodata->VA);
+    if (Effect.What == AbsolutePointerRelocationEffect::Kind::DataSlotToData)
+      Sites.StringInitializers.insert(Slot.SlotVA);
+  };
   const auto CallbackSize = [&](va_t Child) -> uint64_t {
     const auto Size = Sites.CallbackRecords.lookup(Child);
     if (Size <= Word || Index.objectSize(Child) != Size ||
@@ -482,7 +489,7 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
     const auto Begin = It;
     // A leading scalar distinguishes a mixed record from an incomplete
     // pointer array. A record starting with a pointer needs a callback
-    // in the record or in an independently proved operations object.
+    // or a complete sequence of strings followed by one verified NULL.
     const auto FirstText = Literals.size();
     const auto FirstNamed = NamedChildren.size();
     MemberFields.clear();
@@ -630,18 +637,21 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
       // A table may start with a name but supply an indirect call through
       // a different field. Rebase only the actual initializer, without
       // turning that table base into a data-only load contract.
-      if (Sparse && Mixed)
-        for (const auto &Slot :
-             llvm::ArrayRef(Literals).drop_front(FirstText)) {
-          if (Image.CodePtrRelocSlots.count(Slot.SlotVA) ||
-              !linkedStringBytes(Image, Sites, *Rodata, Index, Slot.TargetVA))
-            continue;
-          const auto Effect = decideAbsolutePointerRelocation(
-              Image, Slot.SlotVA, Slot.TargetVA, Rodata->VA);
-          if (Effect.What ==
-              AbsolutePointerRelocationEffect::Kind::DataSlotToData)
-            Sites.StringInitializers.insert(Slot.SlotVA);
-        }
+      const auto Text = llvm::ArrayRef(Literals).drop_front(FirstText);
+      if (Sparse && Mixed) {
+        for (const auto &Slot : Text)
+          if (linkedStringBytes(Image, Sites, *Rodata, Index, Slot.TargetVA))
+            NoteString(Slot);
+      } else if (Sparse && Text.size() >= 2 &&
+                 Size == (Text.size() + 1) * Word &&
+                 fileBackedRecord(Image, *Rodata, Start, Size) &&
+                 linkedStringSequence(Image, Sites, *Rodata, Index, Start,
+                                      Size - Word, {Begin, It}, Text)) {
+        const auto *End = Image.readVA(Start + Size - Word, Word);
+        if (End && !readPtr(End, Word == 8))
+          for (const auto &Slot : Text)
+            NoteString(Slot);
+      }
       if (Sparse && !Mixed && DataSlots.size() != First)
         Pending.push_back({First, DataSlots.size() - First, FirstText,
                            Literals.size() - FirstText});
@@ -660,13 +670,23 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
     }
     if (DataSlots.size() != First) {
       const auto Slots = llvm::ArrayRef(DataSlots).drop_front(First);
-      if (!Isolated ||
-          !linkedStringInitializers(Image, Sites, *Rodata, Index, Start, Size,
-                                    {Begin, It}, Slots))
-        DataSlots.resize(First);
-      else
+      const bool Intact =
+          Isolated && intactDataRecord(Image, Index, Start, Size);
+      if (Intact && linkedStringSequence(Image, Sites, *Rodata, Index, Start,
+                                         Size, {Begin, It}, Slots)) {
         Index.StringTableTargets.try_emplace(Start,
                                              Begin->ELF->Symbol->SectionIndex);
+      } else {
+        // A single interior reference in writable storage proves only
+        // its own initializer, not the layout of the surrounding bytes.
+        if (Intact && It - Begin == 1 && !Index.RodataFields.empty() &&
+            !Begin->ELF->Symbol->Size && Begin->Address - Start >= Word &&
+            Begin->Address - Start < Size - Word &&
+            linkedStringBytes(Image, Sites, *Rodata, Index,
+                              Slots.front().TargetVA))
+          NoteString(Slots.front());
+        DataSlots.resize(First);
+      }
     }
     // Only the initial pointer is known. Never infer a method on the
     // enclosing record or replace its live load by that initial value.

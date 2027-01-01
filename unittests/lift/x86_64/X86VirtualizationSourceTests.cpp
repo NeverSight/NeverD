@@ -27205,6 +27205,10 @@ TEST(X86LinuxKernelSource, CallbackMemberInitializersKeepTheirObjectBase) {
 TEST(X86LinuxKernelSource, MutableStringFieldsNeedTheirOwnRelocations) {
   enum Case {
     Valid,
+    Dense,
+    InteriorOnly,
+    InteriorPatched,
+    InteriorNonText,
     RepeatedLiteral,
     EqualAlias,
     ShortAlias,
@@ -27230,15 +27234,18 @@ TEST(X86LinuxKernelSource, MutableStringFieldsNeedTheirOwnRelocations) {
     ShortLoad
   };
   for (auto K :
-       {Valid,          RepeatedLiteral, EqualAlias,      ShortAlias,
-        InteriorAlias,  NoName,          NoLeadingScalar, NoTail,
-        MissingField,   Irregular,       Duplicate,       DifferentSection,
-        WrongKind,      WrongOwner,      SizedSection,    IncompleteRun,
-        OverlapLiteral, NamedLiteral,    NonText,         PatchedScalar,
-        PatchedString,  WritableLiteral, ShortSection,    ShortLoad}) {
+       {Valid,           Dense,           InteriorOnly,    InteriorPatched,
+        InteriorNonText, RepeatedLiteral, EqualAlias,      ShortAlias,
+        InteriorAlias,   NoName,          NoLeadingScalar, NoTail,
+        MissingField,    Irregular,       Duplicate,       DifferentSection,
+        WrongKind,       WrongOwner,      SizedSection,    IncompleteRun,
+        OverlapLiteral,  NamedLiteral,    NonText,         PatchedScalar,
+        PatchedString,   WritableLiteral, ShortSection,    ShortLoad}) {
     SCOPED_TRACE(K);
-    // The first value coincides with a string pointer, but only the
-    // three trailing fields are relocated. The records remain writable.
+    const bool Interior =
+        K == InteriorOnly || K == InteriorPatched || K == InteriorNonText;
+    // In the sparse layouts the first value coincides with a string
+    // pointer, but that scalar has no relocation. All remain writable.
     auto I =
         linkedSiteImage(Arch::X86, {0xa1, 4, 0x21, 0, 0, 0xc3}, ".rodata", 48);
     I.LoadsAtLinkAddress = true;
@@ -27247,8 +27254,11 @@ TEST(X86LinuxKernelSource, MutableStringFieldsNeedTheirOwnRelocations) {
     Storage.Size = 32;
     Storage.FileSz = K == ShortSection ? 23 : Storage.Size;
     if (K != NoName)
-      I.addSymbol("choices", SiteData, K == NoTail ? 28 : 24).Origin =
-          NameOrigin::Stated;
+      I.addSymbol("choices", SiteData,
+                  K == Dense    ? 12
+                  : K == NoTail ? 28
+                                : 24)
+          .Origin = NameOrigin::Stated;
     if (K == EqualAlias || K == ShortAlias || K == InteriorAlias)
       I.addSymbol("alias", SiteData + (K == InteriorAlias),
                   K == EqualAlias ? 24 : 1)
@@ -27258,12 +27268,14 @@ TEST(X86LinuxKernelSource, MutableStringFieldsNeedTheirOwnRelocations) {
     if (K == PatchedScalar || K == PatchedString)
       I.BytePatchRanges.emplace_back(
           K == PatchedScalar ? SiteData : SiteTable + 23, 1);
+    if (K == InteriorPatched)
+      I.BytePatchRanges.emplace_back(SiteData + 12, 1);
     auto &Table = I.Segments.back();
     Table.Data.resize(SiteData - SiteTable + Storage.Size);
     auto *Bytes = Table.Data.data();
     llvm::copy(llvm::StringRef("first"), Bytes + 9);
     llvm::copy(llvm::StringRef("last"), Bytes + 19);
-    if (K == NonText)
+    if (K == NonText || K == InteriorNonText)
       Bytes[20] = 1;
     llvm::support::endian::write32le(Bytes + (SiteData - SiteTable),
                                      SiteTable + 9);
@@ -27286,7 +27298,9 @@ TEST(X86LinuxKernelSource, MutableStringFieldsNeedTheirOwnRelocations) {
     I.Relocations.push_back(Site);
     unsigned Ordinal = 0;
     for (unsigned Off : {4u, 12u, 20u}) {
-      unsigned At = Off;
+      if (Interior && Off != 12)
+        continue;
+      unsigned At = K == Dense ? (Off - 4) / 2 : Off;
       if (K == NoLeadingScalar && Off == 4)
         At = 0;
       if (K == Irregular && Off == 12)
@@ -27331,11 +27345,13 @@ TEST(X86LinuxKernelSource, MutableStringFieldsNeedTheirOwnRelocations) {
     EXPECT_FALSE(I.X86LinuxSites->CallbackRecords.count(SiteData));
     EXPECT_FALSE(I.readOnlyAfterRelocations(SiteData + 4, 4));
     const bool Accept = K == Valid || K == RepeatedLiteral || K == EqualAlias;
-    for (unsigned Off : {0u, 8u, 16u}) {
-      EXPECT_FALSE(I.DataPtrRelocSlots.count(SiteData + Off));
-      EXPECT_EQ(I.DataPtrRelocSlots.count(SiteData + Off + 4), Accept);
+    for (unsigned Off = 0; Off < 24; Off += 4) {
+      EXPECT_EQ(I.DataPtrRelocSlots.count(SiteData + Off),
+                (Accept && Off % 8 == 4) || (K == Dense && Off < 12));
+      EXPECT_EQ(I.X86LinuxSites->StringInitializers.count(SiteData + Off),
+                K == InteriorOnly && Off == 12);
     }
-    if (K == Valid)
+    if (K == Valid || K == Dense || K == InteriorOnly)
       checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
         EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
         bool Read = false;
@@ -27343,6 +27359,57 @@ TEST(X86LinuxKernelSource, MutableStringFieldsNeedTheirOwnRelocations) {
           for (const auto &Op : B.Ops)
             Read |= !Op.Dead && Op.Opcode == NdOp::LOAD && Op.Addr == Entry;
         EXPECT_TRUE(Read) << C.str();
+      });
+  }
+}
+
+TEST(X86LinuxKernelSource, TerminatedStringsKeepOnlyTheirLinkedInitializers) {
+  enum Case { Valid, Missing, NonzeroTail, Patched, Mixed, Duplicate, Mutable };
+  for (auto K :
+       {Valid, Missing, NonzeroTail, Patched, Mixed, Duplicate, Mutable}) {
+    SCOPED_TRACE(K);
+    // mov eax,[names + 4*eax]; ret. The third slot is a literal zero,
+    // not an implicitly relocated pointer or an inferred array bound.
+    auto I = linkedSiteImage(Arch::X86, {0x8b, 0x04, 0x85, 0, 0x20, 0, 0, 0xc3},
+                             ".rodata", 96);
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("names", SiteTable, 12).Origin = NameOrigin::Stated;
+    if (K != Mutable) {
+      I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
+      I.Segments.back().Flags = SegmentFlags::Readable;
+    }
+    auto *Bytes = I.Segments.back().Data.data();
+    llvm::copy(llvm::StringRef("first"), Bytes + 32);
+    llvm::copy(llvm::StringRef("next"), Bytes + 48);
+    if (K == NonzeroTail)
+      Bytes[8] = 1;
+    if (K == Mixed)
+      Bytes[49] = 1;
+    if (K == Patched)
+      I.BytePatchRanges.emplace_back(SiteTable + 8, 1);
+    auto Site = linkedRodataSlot(I, 0, 0, 32);
+    Site.SectionName = ".rel.text";
+    Site.ELF->TableFileOffset = 64;
+    Site.Address = Entry + 3;
+    I.Relocations.push_back(Site);
+    I.Relocations.push_back(linkedRodataSlot(I, 0, 0, 32));
+    if (K != Missing)
+      I.Relocations.push_back(linkedRodataSlot(I, 1, 1, 48));
+    if (K == Duplicate)
+      I.Relocations.push_back(linkedRodataSlot(I, 1, 2, 48));
+    readX86LinuxPatchSites(I);
+    ASSERT_TRUE(I.X86LinuxSites);
+    EXPECT_FALSE(I.X86LinuxSites->PointerArrays.count(SiteTable));
+    for (unsigned Off : {0u, 4u, 8u}) {
+      EXPECT_FALSE(I.DataPtrRelocSlots.count(SiteTable + Off));
+      EXPECT_EQ(I.X86LinuxSites->StringInitializers.count(SiteTable + Off),
+                K == Valid && Off < 8);
+    }
+    if (K == Valid)
+      checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        if (C.contains("neverd.entry:"))
+          EXPECT_TRUE(C.contains("names_words")) << C.str();
       });
   }
 }
