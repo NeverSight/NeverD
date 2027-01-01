@@ -33555,6 +33555,9 @@ declaration supplies no CFI group evidence. When the header fills a missing
 declaration, Fast can use the narrow argument widths at that loop's
 verified indirect call. The same W-register copies at an unrelated
 indirect call still require all 32 bits.
+For an exported iterator, retain the versioned declaration and its
+identity. The callback can use narrow inputs only when the header
+agrees on every scalar and the loop and descriptor also match.
 
 When an Android 12 module or header supplies a missing declaration,
 a local `.cfi_jt` slot can share it without a type group. Require an
