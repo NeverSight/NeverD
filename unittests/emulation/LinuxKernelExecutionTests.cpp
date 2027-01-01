@@ -235,6 +235,7 @@ protected:
   void checkNestedMutex();
   void checkMutexRefusals();
   void checkPacketCursors();
+  void checkPacketCopy();
   void checkPacketCursorRefusals();
   void checkPacketQueues();
   void checkPacketQueueRefusals();
@@ -10042,6 +10043,35 @@ void LinuxKernelExecution::checkPacketCursors() {
   }
 }
 
+TEST_P(LinuxKernelExecution, PacketCopyUsesHeadroomAndTheLinearPrefix) {
+  checkPacketCopy();
+}
+
+TEST_P(LinuxI386Execution, PacketCopyUsesHeadroomAndTheLinearPrefix) {
+  checkPacketCopy();
+}
+
+void LinuxKernelExecution::checkPacketCopy() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  for (auto Fixture : {"skb-O0.ko", "skb-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene =
+        create(Fixture, std::string(Small ? PacketLayoutI386 : PacketLayout) +
+                            R"(,"symbol":"guest_packet","arguments":[9])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    // Three full headers, three length-only checks and 11 bytes each way.
+    EXPECT_EQ(O.getString("helper_bytes"), Small ? "0x6A" : "0x82");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("skb_copy_bits"), "0x6");
+  }
+}
+
 TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
   checkPacketCursorRefusals();
 }
@@ -10059,7 +10089,12 @@ void LinuxKernelExecution::checkPacketCursorRefusals() {
                            {"5", "linear sk_buff"},
                            {"6", "length overflow"},
                            {"7", "invalid sk_buff address"},
-                           {"8", "data_len exceeds len"}}) {
+                           {"8", "data_len exceeds len"},
+                           {"10", "headroom"},
+                           {"11", "fragmented data"},
+                           {"12", "nonnegative int lengths"},
+                           {"13", "overlapping skb_copy_bits"},
+                           {"14", "destination is not writable"}}) {
     SCOPED_TRACE(Mode);
     auto Scene =
         create("skb-O2.ko",

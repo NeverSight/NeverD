@@ -1885,7 +1885,7 @@ functions never service a call.
 | `ns_to_timespec64` | Signed conversion with a normalized, nonnegative subsecond part |
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
-| `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
+| `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
@@ -7079,10 +7079,22 @@ module, check the layout against its own build.
 * `skb_trim` shortens a linear buffer. A length at least as large as
   the current length leaves the buffer unchanged.
 
+To check [`skb_copy_bits`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2776-L2866)
+with the same fixture, change `arguments` to `[9]`. This copies from the
+linear prefix and from headroom into a separate guest buffer. The signed
+offset is relative to `data`. Negative offsets may reach `head`. A nonempty
+copy must end by `tail`, even when the packet has fragments. A range
+beyond the total length returns `-EFAULT` without touching the destination.
+An in-range zero-length call returns zero without accessing the payload.
+A successful copy returns zero and preserves both cursors.
+
 The report includes the supplied layout, call counts and charged header
-bytes. Invalid geometry, insufficient room, length overflow and shrinking
-a fragmented buffer stop the call. These helpers move cursors only. They
-do not copy payloads, manage fragment storage or send network traffic.
+bytes. Each copied payload byte costs one read and one write. Invalid
+geometry, insufficient cursor space, length overflow and shrinking a
+fragmented buffer stop the call. Copying fragment bytes, overlapping
+source and destination ranges, reading before `head` and lengths outside
+the nonnegative signed 32-bit range also stop execution. These helpers
+operate only on guest RAM.
 
 ### Queue packet buffers
 

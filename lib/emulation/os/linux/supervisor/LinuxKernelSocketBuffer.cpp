@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Linux stores tail and end as pointers on i386 and as unsigned offsets
-/// from head on LP64. These operations adjust metadata only.
+/// from head on LP64. Packet reads stay inside the linear allocation.
 
 #include "../../../runtime/ExecutionJSONParsing.h"
 #include "LinuxKernelImage.h"
@@ -65,10 +65,12 @@ llvm::json::Object KernelSocketBufferLayout::report() const {
   return O;
 }
 
-llvm::Expected<uint64_t> KernelServices::socketBufferCall(ExecutionBackend &CPU,
-                                                          llvm::StringRef Name,
-                                                          uint64_t Address,
-                                                          uint32_t Count) {
+llvm::Expected<uint64_t>
+KernelServices::socketBufferCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                                 llvm::StringRef Name,
+                                 llvm::ArrayRef<uint64_t> Args) {
+  const uint64_t Address = Args[0];
+  const uint32_t Count = uint32_t(Args[1]);
   if (!SocketBuffer)
     return failure(Name + " requires sk_buff_layout");
   const auto &L = *SocketBuffer;
@@ -81,6 +83,25 @@ llvm::Expected<uint64_t> KernelServices::socketBufferCall(ExecutionBackend &CPU,
                                          "sk_buff.len");
   if (!Length)
     return Length.takeError();
+  const bool Copy = Name == "skb_copy_bits";
+  const int64_t Offset = int32_t(Args[1]);
+  uint32_t Bytes = 0;
+  if (Copy) {
+    // The fourth fixed argument is on the stack with i386 regparm(3).
+    auto SP = CPU.readRegister(ABI.info().StackPointer);
+    if (!SP)
+      return SP.takeError();
+    auto Size = ABI.readArgument(CPU, (*SP)[0], 3);
+    if (!Size)
+      return Size.takeError();
+    Bytes = uint32_t(*Size);
+    if (Bytes > INT32_MAX || *Length > INT32_MAX)
+      return failure("skb_copy_bits requires nonnegative int lengths");
+    if (Offset + Bytes > *Length)
+      return uint32_t(-14); // -EFAULT, even if the destination is unmapped.
+    if (!Bytes)
+      return 0;
+  }
   const bool Trim = Name == "skb_trim", Pull = Name == "skb_pull";
   // These paths need only len. In particular an overlong pull returns
   // NULL without modifying the buffer or inspecting its fragments.
@@ -118,6 +139,28 @@ llvm::Expected<uint64_t> KernelServices::socketBufferCall(ExecutionBackend &CPU,
   if (!*Head || Base > Max - *End || *Tail > *End || *Data < *Head ||
       *Data > Base + *Tail || Base + *Tail - *Data != Linear)
     return failure("inconsistent sk_buff head, data, tail, end or length");
+
+  if (Copy) {
+    // Negative offsets address headroom. Reject unsupported ranges before
+    // writing a prefix to the destination.
+    if (Offset < 0 && uint64_t(-Offset) > *Data - *Head)
+      return failure("skb_copy_bits exceeds headroom");
+    if (Offset + Bytes > Linear)
+      return failure("skb_copy_bits would enter fragmented data");
+    const uint64_t From = *Data + Offset, To = Args[2];
+    if ((From < To ? To - From : From - To) < Bytes)
+      return failure("overlapping skb_copy_bits arguments");
+    if (Bytes >
+        (limits::emulation::kLinuxKernelMaxServiceBytes - Transferred) / 2)
+      return failure("kernel memory helper budget exhausted");
+    std::vector<uint8_t> Payload(Bytes);
+    if (auto E =
+            readKernelBytes(CPU, From, Payload, Transferred, "sk_buff payload"))
+      return std::move(E);
+    if (auto E = store(CPU, To, Payload))
+      return std::move(E);
+    return 0;
+  }
 
   const bool Put = Name == "skb_put";
   const bool Push = Name == "skb_push";

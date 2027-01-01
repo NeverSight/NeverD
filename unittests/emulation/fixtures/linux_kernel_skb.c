@@ -43,6 +43,11 @@ extern Byte *skb_put(struct Packet *, unsigned);
 extern Byte *skb_push(struct Packet *, unsigned);
 extern Byte *skb_pull(struct Packet *, unsigned);
 extern void skb_trim(struct Packet *, unsigned);
+extern int skb_copy_bits(const struct Packet *, int, void *, int);
+
+int guest_packet_read(const struct Packet *pkt, int offset, void *dest, int n) {
+  return skb_copy_bits(pkt, offset, dest, n);
+}
 
 Word guest_packet(Word mode) {
   struct Packet pkt;
@@ -82,6 +87,48 @@ Word guest_packet(Word mode) {
   case 8:
     pkt.data_len = 6;
     return (Word)skb_pull(&pkt, 1);
+  case 9: {
+    Byte out[7] = {0x39, 0, 0, 0, 0, 0, 0xaf};
+    frame[0] = 0x61;
+    frame[1] = 0;
+    frame[2] = 0x81;
+    frame[7] = 0xd3;
+    frame[9] = 0;
+    frame[10] = 0xfc;
+    frame[11] = 0x31;
+    frame[12] = 0xe5;
+    if (skb_copy_bits(&pkt, 0, out + 1, 5) || out[1] != 0x59 || out[2] ||
+        out[3] != 0xfc || out[4] != 0x31 || out[5] != 0xe5)
+      return 1;
+    if (skb_copy_bits(&pkt, -8, out + 1, 3) || out[1] != 0x61 || out[2] ||
+        out[3] != 0x81 || skb_copy_bits(&pkt, 5, (void *)0, 0) ||
+        skb_copy_bits(&pkt, 4, (void *)0, 2) != -14)
+      return 2;
+    pkt.len += 9;
+    pkt.data_len = 9;
+    if (skb_copy_bits(&pkt, -1, out + 2, 3) ||
+        skb_copy_bits(&pkt, 3, out, 12) != -14)
+      return 3;
+    if (out[0] != 0x39 || out[1] != 0x61 || out[2] != 0xd3 || out[3] != 0x59 ||
+        out[4] || out[5] != 0xe5 || out[6] != 0xaf)
+      return 4;
+    if (pkt.len != 14 || pkt.data_len != 9 || pkt.data != frame + 8 ||
+        pkt.head != frame || pkt.tail != CURSOR(13) || frame[8] != 0x59)
+      return 5;
+    return 42;
+  }
+  case 10:
+    return skb_copy_bits(&pkt, -9, frame + 20, 1);
+  case 11:
+    pkt.len += 9;
+    pkt.data_len = 9;
+    return skb_copy_bits(&pkt, 4, frame + 20, 2);
+  case 12:
+    return skb_copy_bits(&pkt, 0, frame + 20, -1);
+  case 13:
+    return skb_copy_bits(&pkt, 0, frame + 9, 2);
+  case 14:
+    return skb_copy_bits(&pkt, 0, (void *)0, 1);
   }
   Byte *at = skb_put(&pkt, 7);
   if (at != frame + 13 || pkt.len != 12 || pkt.tail != CURSOR(20))
