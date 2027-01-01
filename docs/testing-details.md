@@ -19891,7 +19891,11 @@ for paired Image/ELF and three-backend checks.
 
 The same guard suite checks repeated field extraction, a W copy reached
 through two unsigned guards, conditional compare fallback flags and a
-private dispatch bounded by its callers. Run
+private dispatch bounded by its callers. For `RepeatedField*`, compare
+an actual source overwrite with a data-only alternative on a join arm,
+before a register copy and in an out-of-line block. Neither may justify
+the four-slot table. Check the ordered targets with a dead write after
+the extract or an update confined to a case. Run
 `JumpTableJoinedGuard.RotatedLoopAndFallthroughCasesNeedAllInputs` as well.
 Exercise the shifted X reload and scaled-store cases with a final slot that
 just fits, then one that intersects the high word. Compare a branch to the

@@ -15159,6 +15159,12 @@ defined before a join. The X register holding the index can also differ
 from the comparison register, for either a mask or an extract. Keep the
 guard for the control-flow proof in these cases. Matching bit positions
 alone cannot establish that the values agree on every incoming path.
+On arm64 Linux, a data-only alternative can change the source without
+adding a control-flow edge. Before reusing a W comparison for a repeated
+X extract, check the instructions through the extract and the blocks
+that can reach it, including out-of-line predecessors. A change confined
+to a case that cannot return to the selector does not invalidate it.
+After extraction the masked-dispatch check tracks the live index.
 The extract is not the whole source register.
 A different field, a signed extract, or a write of the source between the
 extracts is a different value. A logical right shift of a proved mask is that

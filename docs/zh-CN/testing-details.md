@@ -1751,6 +1751,11 @@ MainActor 测试数据检查完整的固定元数据与静态表流程，拒绝�
 参数个数、传输方向和版本。加载 P0 后若实际执行 `WRFFR P1`，不得赋予来宾恢复
 接口；HighC 和 LLVMC（含 O0）须保留原分支和 P1 操作数，Fast 也不能改用 P0。
 
+`NeverDAArch64DecodeValidityTests` 的 `AArch64GuardCoverage.RepeatedField*`
+对照直接改写和只改数据的替换指令。在汇合前的一条路径、寄存器复制前或
+绕行块中改写来源时，不能沿用原比较推出四项跳转表。只改写已不使用的寄存器
+或只改动不会回到分派处的分支时，四个目标及其顺序应保持不变。
+
 ## 已发布 Android GKI 内核契约
 
 `AndroidTestExecution.def` 为 `FiniteRegistryRejectsBeforeSuccessAndCanBeReused` 设置 120 秒的整项 CTest 预算与 `RUN_SERIAL`。其中两次工作负载各自保留 30 秒的有限运行预算，串行约束避免容量压力用例相互争抢资源。六种 O0/O2 与重定位配置均采用此规则。
