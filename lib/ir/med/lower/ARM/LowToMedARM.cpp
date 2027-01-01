@@ -17,6 +17,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
+#include "neverd/ir/low/ARM7Address.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -850,13 +851,10 @@ llvm::KnownBits arm7AddressBits(const BinaryImage &Image, const MedVar &Value,
                                 const ARMDefinitions &Defs,
                                 unsigned &Remaining) {
   const llvm::KnownBits Unknown(32);
-  const auto Constant = [](uint32_t Bits) {
-    return llvm::KnownBits::makeConstant(llvm::APInt(32, Bits));
-  };
   if (Value.Size != sizeof(uint32_t))
     return Unknown;
   if (Value.isConst())
-    return Constant(Value.ConstVal);
+    return arm7::constantAddress(Value.ConstVal);
   if (!Remaining || Value.Id < 0 ||
       (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp))
     return Unknown;
@@ -877,21 +875,13 @@ llvm::KnownBits arm7AddressBits(const BinaryImage &Image, const MedVar &Value,
       const uint32_t Addr = At.getConstant().getZExtValue();
       if (Addr % sizeof(uint32_t) == 0)
         if (const auto Bits = Image.readImmutableARMLiteral(Addr, Value.Size))
-          return Constant(*Bits);
+          return arm7::constantAddress(*Bits);
     }
     return Unknown;
   }
   if (Op->NumInputs == 2 && Op->Inputs[0].Size == Value.Size &&
-      Op->Inputs[1].Size == Value.Size &&
-      (Op->Opcode == NdOp::INT_ADD || Op->Opcode == NdOp::INT_SUB ||
-       Op->Opcode == NdOp::INT_AND)) {
-    const auto LHS = Follow(0);
-    const auto RHS = Follow(1);
-    if (Op->Opcode == NdOp::INT_AND)
-      return LHS & RHS;
-    return llvm::KnownBits::computeForAddSub(
-        Op->Opcode == NdOp::INT_ADD, /*NSW=*/false, /*NUW=*/false, LHS, RHS);
-  }
+      Op->Inputs[1].Size == Value.Size)
+    return arm7::addressOperation(Op->Opcode, Follow);
   return Unknown;
 }
 
@@ -915,9 +905,12 @@ void LowToMedConverter::resolveARM7Memory(MedFunc &Func) {
     for (const auto &Op : Block.Ops)
       Define(Op.Output, &Op);
   }
+  const auto Bounds = [&](const MedVar &V) {
+    unsigned Remaining = limits::ir::kARM7DeviceAddressDepth;
+    return arm7AddressBits(*Image, V, Defs, Remaining);
+  };
   const auto Address = [&](const MedVar &V) -> std::optional<uint32_t> {
-    unsigned Remaining = limits::ir::kMedDeviceAddressDepth;
-    const auto Bits = arm7AddressBits(*Image, V, Defs, Remaining);
+    const auto Bits = Bounds(V);
     if (!Bits.isConstant())
       return std::nullopt;
     return static_cast<uint32_t>(Bits.getConstant().getZExtValue());
@@ -955,16 +948,20 @@ void LowToMedConverter::resolveARM7Memory(MedFunc &Func) {
       const bool Store = Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
       if (!Load && !Store)
         continue;
-      const auto At = Address(Op.Inputs[0]);
-      if (!At)
-        continue;
       const auto Size = Load ? Op.Output.Size : Op.Inputs[1].Size;
-      if (Image->mayAccessDeviceMemory(*At, Size)) {
+      const auto Range = Bounds(Op.Inputs[0]);
+      if (arm7::mayTouchDevice(*Image, Range, Size)) {
         Op.SourceObserved = true;
-        Op.Inputs[0] = MedVar::makeConst(*At, sizeof(uint32_t));
-      } else if (Load && Size && Size <= sizeof(uint32_t) && !(*At % Size) &&
-                 Op.MemoryOrdering == NdMemoryOrdering::None) {
-        if (const auto Bits = Image->readImmutableARMLiteral(*At, Size)) {
+        if (Range.isConstant())
+          Op.Inputs[0] = MedVar::makeConst(Range.getConstant().getZExtValue(),
+                                           sizeof(uint32_t));
+      } else if (Load && Size && Size <= sizeof(uint32_t) &&
+                 Op.MemoryOrdering == NdMemoryOrdering::None &&
+                 Range.isConstant()) {
+        const uint32_t At = Range.getConstant().getZExtValue();
+        if (At % Size)
+          continue;
+        if (const auto Bits = Image->readImmutableARMLiteral(At, Size)) {
           Op.Opcode = NdOp::COPY;
           Op.Inputs[0] = MedVar::makeConst(*Bits, Size);
         }

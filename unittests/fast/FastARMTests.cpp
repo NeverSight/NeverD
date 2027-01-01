@@ -467,6 +467,23 @@ TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
   EXPECT_NE(GBA.find("volatile uint32_t"), std::string::npos) << GBA;
 }
 
+TEST(FastARM, AVariableDeviceAddressKeepsTheIndexAndBothReads) {
+  // r0 & 7 can select either word in the register pair. Both reads also
+  // use the low two bits for rotation. The difference is not always zero.
+  const auto Read = [](uint32_t Base) {
+    auto Image = armWordsImage({0xe59f3010, 0xe2001007, 0xe7930001, 0xe7933001,
+                                0xe0400003, 0xe12fff1e, Base},
+                               BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = true;
+    return fasttest::decompile(Image, {{Image.Entry, "difference"}});
+  };
+  const auto Text = Read(0x040000a0);
+  EXPECT_EQ(llvm::StringRef(Text).count("volatile uint32_t"), 2u) << Text;
+  EXPECT_NE(Text.find("r0 & 7"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("return 0;"), std::string::npos) << Text;
+  EXPECT_EQ(Read(0x02000088).find("volatile"), std::string::npos);
+}
+
 TEST(FastARM, AVariableLaneKeepsEachDeviceRead) {
   // r1 = r0 & 1. Both r3+0 and r3+1 lie in the word at 0x040000a0.
   auto Image = armWordsImage({0xe59f3010, 0xe2001001, 0xe7930001, 0xe7933001,

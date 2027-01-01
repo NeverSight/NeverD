@@ -69,12 +69,14 @@ RAM, cartridge GPIO in all three ROM windows, and the 64 KiB save window
 at `0x0e000000`. These ranges follow the
 [GBATEK memory map and register descriptions](https://rust-console.github.io/gbatek-gbaonly/).
 
-The check follows a single chain of 32-bit constants, copies, constant
-offsets and aligned reads from immutable literal pools. An unknown pointer
-or a load from writable RAM alone cannot identify a device. The fast listing
-uses constant addresses from its own evaluator. Each read is a separate
-statement, even if its result is unused. The target environment supplies the
-device behavior.
+The check follows constants, copies, masked offsets, shifts and aligned reads
+from immutable literal pools. When the high address byte is known and the
+possible byte range overlaps a device, the access remains observable. For
+example, a word load at `0x040000a0 + (r0 & 7)` can select either of two
+registers. Its address stays dynamic. An unknown pointer or a load from
+writable RAM alone cannot identify a device. Each read is a separate statement,
+even if its result is unused. The target environment supplies the device
+behavior.
 
 ## Multiboot programs in work RAM
 

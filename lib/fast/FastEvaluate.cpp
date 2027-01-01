@@ -21,9 +21,11 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/ARM7Address.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
@@ -40,6 +42,7 @@
 #include "llvm/ADT/bit.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/KnownBits.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -3518,6 +3521,23 @@ bool BlockEvaluator::divisionFits(llvm::ArrayRef<Value> Operands) const {
          (!Zeros || Half < Bytes || *By != 1);
 }
 
+static llvm::KnownBits arm7AddressBits(const ValueGraph &Values, Value V,
+                                       unsigned &Remaining) {
+  const llvm::KnownBits Unknown(32);
+  if (V == NoValue || Values.node(V).Size != sizeof(uint32_t))
+    return Unknown;
+  if (const auto At = Values.asConstant(V))
+    return arm7::constantAddress(*At);
+  const auto &N = Values.node(V);
+  if (!Remaining || N.Kind != ValueKind::Operation || N.A == NoValue ||
+      N.B == NoValue)
+    return Unknown;
+  --Remaining;
+  return arm7::addressOperation(N.Opcode, [&](unsigned Index) {
+    return arm7AddressBits(Values, Index ? N.B : N.A, Remaining);
+  });
+}
+
 bool BlockEvaluator::evaluateInstruction(
     const ExploredInstruction &Insn, llvm::SmallVectorImpl<uint8_t> &Releases) {
   Temps.clear();
@@ -3565,18 +3585,20 @@ bool BlockEvaluator::evaluateInstruction(
       if (!FixedImage || !FixedImage->ARMGameBoyAdvance ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
         return std::nullopt;
-      const auto At = Values.asConstant(Address);
-      if (!At || !FixedImage->mayAccessDeviceMemory(*At, Bytes))
+      unsigned Remaining = neverd::limits::ir::kARM7DeviceAddressDepth;
+      const auto Range = arm7AddressBits(Values, Address, Remaining);
+      if (!arm7::mayTouchDevice(*FixedImage, Range, Bytes))
         return std::nullopt;
       const uint32_t Id =
           addStatement(StatementKind::DeviceAccess, Insn.Address);
       Statement &S = Body->Statements[Id];
       S.Opcode = Stored == NoValue ? NdOp::LOAD : NdOp::STORE;
-      S.Target = *At;
       S.Size = static_cast<uint8_t>(Bytes);
+      Body->Operands.push_back(Address);
+      S.OperandCount = 1;
       if (Stored != NoValue) {
         Body->Operands.push_back(Stored);
-        S.OperandCount = 1;
+        ++S.OperandCount;
       }
       S.ChangesMemory = true;
       memoryChanged(false);
