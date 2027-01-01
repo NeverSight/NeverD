@@ -1474,6 +1474,38 @@ BinaryImage msvcrtImports() {
   return Img;
 }
 
+TEST(CSymbolNames, StdioImportSlotKeepsItsLinkName) {
+  // MinGW's stdio.h can already declare the import slot of _iob as a
+  // pointer to an array of FILE. Our own data declaration needs a different
+  // C name but still links to that exact slot, including the i386 underscore.
+  for (Arch Target : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(Target));
+    BinaryImage Img;
+    Img.Arch = Target;
+    Img.Bits = Target == Arch::X86 ? Bitness::Bits32 : Bitness::Bits64;
+    Img.Format = BinaryFormat::COFF;
+    const uint16_t Bytes = Img.getPointerSize();
+    for (auto [Name, Slot] :
+         {std::pair{"_iob", 0x2000}, std::pair{"puts", 0x2010}}) {
+      Import I;
+      I.Module = "msvcrt.dll";
+      I.Name = Name;
+      I.IATAddr = Slot;
+      Img.Imports.push_back(std::move(I));
+    }
+    HighFunc F = function(
+        "streams", 0x1000,
+        {callStatement("puts", 0x2010, {HighExpr::makeConst(0x3000, Bytes)})});
+    F.ReturnType = NdType::makeInt(Bytes, false);
+    F.Body.back().RetVal =
+        HighExpr::makeLoad(HighExpr::makeConst(0x2000, Bytes), F.ReturnType);
+    const std::string C = emitFor({F}, Img.Format, Target, &Img);
+    EXPECT_NE(C.find("#include <stdio.h>"), NotFound) << C;
+    const char *Link = Target == Arch::X86 ? "__imp___iob" : "__imp__iob";
+    EXPECT_NE(C.find(std::string("__asm__(\"") + Link + "\")"), NotFound) << C;
+  }
+}
+
 TEST(CSymbolNames, ImportsKeepTheirCNamesOn32BitWindows) {
   // An import directory lists export names, which are C names: msvcrt's
   // `_initterm` is not `initterm`, and its `_exit` is not `exit`.  A COFF

@@ -1415,6 +1415,51 @@ int main(void) {
     source_call_execution_test::compileAndRun(Source, {Level});
 }
 
+TEST(LLVMCSourcePointers, IntegerCallTargetsUseThePointerWidth) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64-p1:32:32"
+define i64 @from_narrow(i32 %code, i64 %arg) {
+  %callee = inttoptr i32 %code to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define i64 @from_constant() {
+  %result = call i64 inttoptr (i16 -1 to ptr)()
+  ret i64 %result
+}
+define i64 @from_wide(i64 %code, i64 %arg) {
+  %low = zext i64 %code to i128
+  %wide = or i128 %low, 18446744073709551616
+  %callee = inttoptr i128 %wide to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define ptr addrspace(1) @as_word(i64 %code) {
+  %ptr = inttoptr i64 %code to ptr addrspace(1)
+  ret ptr addrspace(1) %ptr
+}
+)",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  // The negative literal denotes the low sixteen bits only.
+  EXPECT_NE(Source.find("(uint16_t)(-1)"), std::string::npos) << Source;
+  Source += R"c(
+static uint64_t triple(uint64_t x) { return x * 3; }
+int main(void) {
+    if ((uintptr_t)as_word(UINT64_C(0x100000007)) != 7) return 1;
+    return from_wide((uintptr_t)triple, 7) != 21;
+}
+)c";
+  for (auto Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Source, {Level, "-Werror=int-to-pointer-cast"});
+}
+
 TEST(LLVMCSourcePointers, ARM64ImageBackedImportLoadBelongsToItsCalleeUse) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

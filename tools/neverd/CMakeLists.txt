@@ -162,6 +162,12 @@ if(APPLE)
     target_link_libraries(${_neverd_cli} PRIVATE "$<TARGET_FILE:${_component}>")
     add_dependencies(${_neverd_cli} ${_component})
   endforeach()
+  # Direct archive references also omit the loader's dispatch runtime.
+  # Keep Highway local to the link, without importing its compile flags.
+  if(NEVERD_ENABLE_HIGHWAY)
+    target_link_libraries(${_neverd_cli} PRIVATE "$<TARGET_FILE:hwy>")
+    add_dependencies(${_neverd_cli} hwy)
+  endif()
 else()
   target_link_libraries(${_neverd_cli} PRIVATE NeverDPipeline NeverDSigs
     NeverDBytecodeAnalysis NeverDSymbolic NeverDSolver)

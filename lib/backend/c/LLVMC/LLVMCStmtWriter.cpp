@@ -7800,6 +7800,28 @@ LLVMCWriter::printfArguments(const llvm::CallBase &Call, llvm::StringRef Name,
       });
 }
 
+/// The two stack words can be projections of one recorded i64 call
+/// result. Do not combine independent reads or remove the conditions
+/// imposed by an exact shift or a no-wrap truncation.
+static const llvm::CallInst *printfPairResult(const llvm::Value *Low,
+                                              const llvm::Value *High) {
+  const auto *Lo = llvm::dyn_cast<llvm::TruncInst>(Low);
+  const auto *Hi = llvm::dyn_cast<llvm::TruncInst>(High);
+  if (!Lo || !Hi || Lo->hasPoisonGeneratingFlags() ||
+      Hi->hasPoisonGeneratingFlags())
+    return nullptr;
+  const auto *Result = llvm::dyn_cast<llvm::CallInst>(Lo->getOperand(0));
+  const auto *Shift = llvm::dyn_cast<llvm::BinaryOperator>(Hi->getOperand(0));
+  if (!Result || !Result->getType()->isIntegerTy(64) ||
+      !Result->getCalledFunction() ||
+      Result->getCalledFunction()->isIntrinsic() || !Shift ||
+      Shift->getOpcode() != llvm::Instruction::LShr ||
+      Shift->hasPoisonGeneratingFlags() || Shift->getOperand(0) != Result)
+    return nullptr;
+  const auto *Amount = llvm::dyn_cast<llvm::ConstantInt>(Shift->getOperand(1));
+  return Amount && Amount->equalsInt(32) ? Result : nullptr;
+}
+
 static const llvm::Value *
 printfValue(const llvm::Value *Operand,
             const libc::WindowsPrintfArgument &Expected) {
@@ -8117,8 +8139,13 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       std::string Target = indirectCalleeStr(Call.getCalledOperand());
       if (Target.empty()) {
         const llvm::Value *Callee = Call.getCalledOperand();
+        // An integer of a different width needs the conversion even when
+        // the C call supplies its own function pointer type.
         if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Callee);
-            Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr)
+            Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr &&
+            llvm::CastInst::isNoopCast(
+                llvm::Instruction::IntToPtr, Cast->getOperand(0)->getType(),
+                Callee->getType(), CurMod->getDataLayout()))
           Callee = Cast->getOperand(0);
         Target = "(" + valueStr(Callee) + ")";
       }
@@ -8295,9 +8322,15 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     }
     if (const auto *Expected = Printf.argument(ArgIdx)) {
       if (Expected->Split) {
+        const auto *Upper = Call.getArgOperand(ArgIdx + 1);
+        if (const auto *Result = printfPairResult(Operand, Upper)) {
+          Expr += c_detail::printfArgument(*Expected, valueStr(Result), false);
+          ++ArgIdx;
+          continue;
+        }
         const auto Low = callArgStr(Operand, Call, ArgIdx);
         ++ArgIdx;
-        const auto High = callArgStr(Call.getArgOperand(ArgIdx), Call, ArgIdx);
+        const auto High = callArgStr(Upper, Call, ArgIdx);
         Expr += c_detail::printfWordPair(*Expected, Low, High);
         continue;
       }

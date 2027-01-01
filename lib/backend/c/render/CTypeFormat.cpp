@@ -1521,6 +1521,18 @@ llvm::SmallVector<const char *, 3> getArchIntrinsicHeaders(Arch TheArch) {
 
 void emitTargetCHeader(llvm::raw_ostream &OS, Arch TheArch,
                        llvm::StringRef Header) {
+  // Before mingw-w64 13, corecrt_startup.h relies on corecrt.h for _CRTIMP
+  // and wchar_t and omits the UCRT startup enums. Keep the same tagged
+  // parameter types as the SDK instead of redeclaring the calls with int.
+  if (Header == "corecrt_startup.h")
+    OS << "#include <corecrt.h>\n"
+          "#if defined(__MINGW64_VERSION_MAJOR) && __MINGW64_VERSION_MAJOR < "
+          "13\n"
+          "enum _crt_app_type { _crt_unknown_app, _crt_console_app, "
+          "_crt_gui_app };\n"
+          "enum _crt_argv_mode { _crt_argv_no_arguments, "
+          "_crt_argv_unexpanded_arguments, _crt_argv_expanded_arguments };\n"
+          "#endif\n";
   // The ARM header set also serves scalar ACLE calls on Cortex-M. GCC
   // rejects even an unused NEON include on a soft-float target.
   const bool Neon = TheArch == Arch::ARM && Header == "arm_neon.h";

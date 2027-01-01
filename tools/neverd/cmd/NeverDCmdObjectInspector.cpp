@@ -325,25 +325,17 @@ int runObjdump() {
       Request["table"] = Selected.front();
     return emitReport(inspect(Request), JsonOutput);
   }
-  json::Array Pages;
-  json::Object Combined;
-  for (const auto &Table : Selected) {
-    Request["table"] = Table;
-    auto Page = inspect(Request);
-    if (!Page || !succeeded(*Page))
-      return emitReport(std::move(Page), JsonOutput);
-    if (Combined.empty()) {
-      Combined = json::Object{{"schema_version", 1},
-                              {"status", "ok"},
-                              {"summary", *Page->get("summary")},
-                              {"tables", *Page->get("tables")}};
-    }
-    Page->erase("summary");
-    Page->erase("tables");
-    Pages.push_back(std::move(*Page));
-  }
-  Combined["pages"] = std::move(Pages);
-  return emitReport(std::move(Combined), JsonOutput);
+  json::Array Names;
+  for (const auto &Table : Selected)
+    Names.push_back(Table);
+  Request["tables"] = std::move(Names);
+  auto Report = inspect(Request);
+  if (Report && succeeded(*Report) && !Report->getArray("pages"))
+    return emitReport(
+        createStringError(inconvertibleErrorCode(),
+                          "Object inspector returned no table pages"),
+        JsonOutput);
+  return emitReport(std::move(Report), JsonOutput);
 }
 
 int runObjedit() {

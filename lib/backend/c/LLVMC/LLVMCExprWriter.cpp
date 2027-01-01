@@ -4759,10 +4759,15 @@ std::string LLVMCWriter::castStr(unsigned Opcode, const std::string &Src,
   const unsigned PointerWidth = CurMod->getDataLayout().getPointerSizeInBits(0);
   if (Opcode == llvm::Instruction::PtrToInt && DstWidth != PointerWidth)
     return Normalize(Cast("uintptr_t", Src), DstTy);
-  if (Opcode == llvm::Instruction::IntToPtr && SrcWidth < PointerWidth)
-    // LLVM zero-extends a narrow integer address. Preserve its unsigned
-    // bit pattern before converting to the host's pointer-sized carrier.
-    return Cast(Dst, Cast("uintptr_t", Normalize(Src, SrcTy)));
+  if (Opcode == llvm::Instruction::IntToPtr && SrcTy->isIntegerTy()) {
+    // Zero-extend a narrow address or keep just the low bits of a wide
+    // one. The target address space sets the width before the C cast.
+    auto *Word = CurMod->getDataLayout().getIntPtrType(DstTy);
+    if (SrcTy != Word) {
+      auto *Bits = SrcWidth < Word->getIntegerBitWidth() ? SrcTy : Word;
+      return Cast(Dst, Cast("uintptr_t", Normalize(Src, Bits)));
+    }
+  }
   // LLVM integer values have no signed type; their C storage is unsigned.
   // Interpret the source bits before a numeric floating conversion, and
   // convert a signed floating result before normalizing its integer bits.

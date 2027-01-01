@@ -2190,6 +2190,13 @@ requesting duplicate local definitions.
 the complete runtime-linked output at O0/O2. Regenerate its header-name inventory
 with `scripts/generate_mingw_header_functions.py`; the corresponding Python
 unit test checks macro expansion locations and subsequent elided file names.
+`AReturnConvertsToTheTypeItsSignatureSpells` and
+`AnI386X87ValueConvertsAtEitherSize` also compile HighC with the x86-64 and
+i686 MinGW headers. Test with mingw-w64 11 as well as current headers: the
+older startup header needs the core CRT declarations and lacks the UCRT
+argument and application enums. `CSymbolNames.StdioImportSlotKeepsItsLinkName`
+checks that a data declaration does not take the name of the header's
+`_iob` import pointer and still links to the correct slot on both targets.
 
 `*LookupFailures*` and `ProcessReport.AndroidLoaderFailures*` cover strict
 binary names and literal `exact_query` strings, whitespace preservation,
@@ -8986,9 +8993,10 @@ retained text.
 one second apart, interruption by another key or focus change, timeout,
 auto-repeat, ordinary text input, reopening a closed assembly pane, and
 immediate single-Q operand formatting.
-`fileReviewWindowsOfferWindowControls` checks the offline
-package and binary-comparison dialogs; the title-bar unit cases exercise
-minimize, maximize and restore with default and customized dialog flags.
+`reviewActionsOpenReusableWorkbenchTabs` checks that Object Inspector,
+offline package review, binary comparison and the version graph reopen in
+the same workbench tabs. The title-bar unit cases exercise minimize,
+maximize and restore with default and customized dialog flags.
 
 `closedFloatingDocksReopenInWorkbench` closes floating panes through their
 native window and dock action, then reopens them in the main window. It covers
@@ -19012,6 +19020,10 @@ cmake --build build-release --target NeverDFastDecompileTests
 ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|M68K|MIPS|PowerPC|RISCV|SPARC|SPU|X86|X86Windows|Xtensa)\.' --output-on-failure
 ```
 
+`FastM68K.ArithmeticFlagsKeepTheWidthOfALiteralFirstOperand` checks that
+adding one carries at the byte or word maximum after narrowing the input.
+Signed overflow still uses width-specific operands in the flag helpers.
+
 `FastM68K` compares ELF with raw System V code. Check both ends of a
 big-endian stack argument, a partial result write, a direct call with a
 frame and a tail jump. A word read at an odd stack offset keeps its
@@ -20716,14 +20728,17 @@ a load overwrites the link, or an indexed reload carries a spilled frame or
 local-code address. The last case has a sized function symbol but no FDE,
 and its local target lies beyond the decoded block span.
 `IndexedVirtualTailMatchesNativeReceiverAndIndex` executes HighC, LLVM-C and
-unoptimized LLVM-C at O0/O2 on native AArch64 alongside the original assembly.
+unoptimized LLVM-C at O0/O2 alongside the original AArch64 assembly.
 Across 16 indexed objects and seven payload rounds it checks the selected
 virtual slot, receiver, forwarded index, return value, call count and memory
-mutation. Native execution is explicitly skipped on other host architectures.
+mutation.
 `FirstVirtualSlotKeepsTheReceiverAcrossABranch` performs the same three-route,
-O0/O2 native comparison for slot zero after a null check, including null and
+O0/O2 comparison for slot zero after a null check, including null and
 nonnull objects loaded directly or through an index. Direct loads exercise
-copy propagation of the receiver into a temporary.
+copy propagation of the receiver into a temporary. Both tests use the host
+compiler and ABI on AArch64. On other hosts, put `qemu-aarch64` and `ld.lld`
+on `PATH` for Clang to link and run the freestanding Linux fixtures without
+a target libc. Missing QEMU produces an explicit skip.
 `MedCallABI.VirtualSlotKeepsItsPhysicalReceiverIncludingSlotZero`
 checks zero and nonzero slots across x64, ARM and AArch64 with ELF, Mach-O and
 COFF argument layouts, before and after receiver copy propagation.
@@ -28611,6 +28626,11 @@ also checks a dynamic width, a second pair, a pointer-sized integer and
 a pointer, along with an intact 64-bit operand and a surplus argument.
 Truncate a pair, pass a pointer in its upper half or use a writable
 format and verify that neither C writer applies a partial mapping.
+`CSourcePresentation.Win32PrintfCanUseTheWholeReturnValue` checks the
+signed and unsigned projections of one saved result in both writers.
+Check that a different call, a different SSA version, a changed shift
+or swapped halves keep both expressions. On the LLVM path also check
+an exact shift and each truncation with a no-wrap flag.
 `CSourcePresentation.WindowsPrintfCanAlsoPrintTheFormatAddress` uses
 one address twice. Check the format literal and the pointer to the full
 array separately. Run `SEHSourceRuns.ACallbackCanReplaceThePointerInItsCallersFrame`

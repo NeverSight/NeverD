@@ -237,6 +237,7 @@ private slots:
     qputenv("NEVERD_SIGNATURE_SUMS_URL", base + "/SHA256SUMS");
     for (const bool totalKnown : {false, true}) {
       library.offerDownload(dest);
+      QCOMPARE(library.size(), promptSize);
       QTest::mouseClick(start, Qt::LeftButton);
       QTRY_COMPARE(hold.pending.size(), 1);
       const auto checksum = hold.pending.takeFirst();

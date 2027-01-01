@@ -33,6 +33,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Object/Archive.h"
@@ -918,8 +919,61 @@ json::Object inspectNative(const std::filesystem::path &Path,
   return inspectNativeBuffer((*Bytes)->getMemBufferRef(), Request, Stop);
 }
 
-json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
-                                 const json::Object &Request, StopProbe Stop) {
+json::Object
+inspectTables(const json::Object &Request, StopProbe Stop,
+              function_ref<json::Object(const json::Object &)> InspectPage) {
+  if (!Request.get("tables"))
+    return InspectPage(Request);
+  const auto *IDs = Request.getArray("tables");
+  if (Request.get("table"))
+    return failure("invalid_request", "Select either table or tables");
+  if (!IDs || IDs->empty() || IDs->size() > object::limits::kMaxTablePages)
+    return failure("invalid_request",
+                   "Expected a nonempty array of up to " +
+                       std::to_string(object::limits::kMaxTablePages) +
+                       " table names");
+  SmallVector<StringRef> Names;
+  for (const auto &ID : *IDs) {
+    const auto Name = ID.getAsString();
+    if (!Name || Name->empty() || llvm::is_contained(Names, *Name))
+      return failure("invalid_request",
+                     "Expected distinct non-empty table names");
+    Names.push_back(*Name);
+  }
+  auto Selection = Request;
+  Selection.erase("tables");
+  json::Object Combined;
+  json::Array Pages;
+  for (const auto Name : Names) {
+    if (Stop && Stop())
+      return failure("cancelled", "Object inspection cancelled");
+    Selection["table"] = Name;
+    auto Page = InspectPage(Selection);
+    if (Page.getString("status") != "ok")
+      return Page;
+    if (Pages.empty()) {
+      auto *Summary = Page.get("summary");
+      auto *Tables = Page.get("tables");
+      if (!Summary || !Tables)
+        return failure("invalid_report",
+                       "The inspector returned an incomplete table");
+      Combined["schema_version"] = 1;
+      Combined["status"] = "ok";
+      Combined["summary"] = std::move(*Summary);
+      Combined["tables"] = std::move(*Tables);
+    }
+    Page.erase("summary");
+    Page.erase("tables");
+    Pages.push_back(std::move(Page));
+  }
+  Combined["pages"] = std::move(Pages);
+  return Combined;
+}
+
+static json::Object inspectNativePage(MemoryBufferRef Buffer,
+                                      const json::Object &Request,
+                                      StopProbe Stop,
+                                      GameBoyAdvanceInspector &Cartridge) {
   const auto File = Buffer.getBuffer();
   auto Filter = readQuery(Request);
   if (!Filter)
@@ -950,9 +1004,9 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
   // The low half of the reset branch displacement can look like a COFF
   // machine number. Check the complete header as the loader does.
   if ((!InputKind || InputKind == "native") &&
-      (Magic == file_magic::unknown || Magic == file_magic::coff_object) &&
-      inspectGameBoyAdvance(File, Out))
-    return Out.finish();
+      (Magic == file_magic::unknown || Magic == file_magic::coff_object))
+    if (auto Report = Cartridge.inspect(Out))
+      return std::move(*Report);
   if (InputKind == "dyld-cache" ||
       macho_loader::DyldSharedCache::hasMagic(File)) {
     const auto ID = Buffer.getBufferIdentifier();
@@ -1086,6 +1140,14 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
   return Out.finish();
 }
 
+json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
+                                 const json::Object &Request, StopProbe Stop) {
+  GameBoyAdvanceInspector Cartridge(Buffer.getBuffer());
+  return inspectTables(Request, Stop, [&](const json::Object &Page) {
+    return inspectNativePage(Buffer, Page, Stop, Cartridge);
+  });
+}
+
 json::Object inspect(const std::filesystem::path &Path,
                      const json::Object &Request, StopProbe Stop) {
   if (Stop && Stop())
@@ -1097,6 +1159,9 @@ json::Object inspect(const std::filesystem::path &Path,
   const auto Action = Request.getString("action");
   if (Request.get("action") && !Action)
     return failure("invalid_request", "Expected a string action");
+  if (Request.get("tables") && Action && Action != "inspect")
+    return failure("invalid_request",
+                   "Only inspection accepts a list of tables");
   if (Action == "capabilities")
     return capabilities();
   if (Path.empty())

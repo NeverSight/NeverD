@@ -3000,6 +3000,33 @@ c_detail::WindowsPrintfCall HighCWriter::printfArguments(const HighExpr &E,
       });
 }
 
+/// Win32 can pass a saved EDX:EAX result as two argument words.
+/// Compare the temporary and its SSA version, never the printed text.
+/// In particular, two calls or two loads are separate evaluations.
+static const HighExpr *printfPairResult(const HighExpr &Low,
+                                        const HighExpr &High) {
+  const auto Part = [](const HighExpr &Word, unsigned At) -> const HighExpr * {
+    if (Word.Kind != ExprKind::BinOp || Word.Op != NdOp::SUBBYTES ||
+        Word.Operands.size() != 2 || !Word.Operands[0] || !Word.Operands[1] ||
+        Word.Operands[1]->Kind != ExprKind::Const ||
+        Word.Operands[1]->ConstVal != At)
+      return nullptr;
+    const auto &Value = *Word.Operands[0];
+    if (Value.Kind != ExprKind::Var || Value.Var.Kind != MedVar::Temp ||
+        Value.Var.Size != sizeof(uint64_t) || !isPlainInteger(Value.Type) ||
+        Value.Type->Size != sizeof(uint64_t) || !Value.Type->SourceName.empty())
+      return nullptr;
+    return &Value;
+  };
+  const auto *First = Part(Low, 0);
+  const auto *Second = Part(High, sizeof(uint32_t));
+  if (!First || !Second || First->Var != Second->Var ||
+      First->Var.RenameTag != Second->Var.RenameTag ||
+      First->Var.TheArch != Second->Var.TheArch)
+    return nullptr;
+  return First;
+}
+
 // The register extension above a promoted int is not part of its value.
 static const HighExpr *
 printfValue(const HighExpr *Op, const libc::WindowsPrintfArgument &Expected) {
@@ -4377,10 +4404,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     Note = stringArgumentNote(*Op, External, I, Count);
     if (const auto *Expected = Printf.argument(I)) {
       if (Expected->Split) {
+        const auto &Upper = *E.Operands[++I];
+        if (const auto *Result = printfPairResult(*Op, Upper);
+            Result && !SubstitutedVarNames.count(Result->Var.Id) &&
+            !isUnknownCallOperand(Result) &&
+            !ValueForward.count(copyForwardName(varName(Result->Var)))) {
+          S += c_detail::printfArgument(*Expected, exprStr(*Result), false);
+          continue;
+        }
         const auto Low = exprStr(*Op);
-        ++I;
-        const auto High = exprStr(*E.Operands[I]);
-        S += c_detail::printfWordPair(*Expected, Low, High);
+        S += c_detail::printfWordPair(*Expected, Low, exprStr(Upper));
         continue;
       }
       const auto *Value = printfValue(Op, *Expected);

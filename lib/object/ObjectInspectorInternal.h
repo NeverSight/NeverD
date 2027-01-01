@@ -153,6 +153,13 @@ private:
   bool HasTable = false;
 };
 
+/// Batch selections share their input, but each page applies the
+/// original query's range, sort and paging independently.
+llvm::json::Object
+inspectTables(const llvm::json::Object &Request, StopProbe Stop,
+              llvm::function_ref<llvm::json::Object(const llvm::json::Object &)>
+                  InspectPage);
+
 llvm::Expected<Query> readQuery(const llvm::json::Object &Request);
 std::string hex(uint64_t Value);
 llvm::json::Object spanJSON(const Span &);
@@ -216,11 +223,26 @@ decodeXAChannel(llvm::StringRef File, const llvm::json::Value &Member);
 llvm::Error inspectRPX(llvm::StringRef File, Report &);
 llvm::Expected<std::vector<uint8_t>>
 extractRPXSection(llvm::StringRef File, const llvm::json::Value &Member);
+/// The bytes and the save library evidence belong to one open input.
+class GameBoyAdvanceInspector {
+public:
+  explicit GameBoyAdvanceInspector(llvm::StringRef File) : File(File) {}
+  std::optional<llvm::json::Object> inspect(Report &);
+
+private:
+  struct Marker {
+    std::size_t Index, Offset, Size;
+  };
+  bool scanLibraries(const Report &);
+  llvm::StringRef File;
+  llvm::StringRef SaveType;
+  std::vector<Marker> Markers;
+};
+
 /// A PlayStation Vita module: its headers, segments, imports, exports and
 /// relocations, or the headers and segments of an encrypted one; and the bytes
 /// of the segment \p Member names by its index, expanded where the file
 /// compresses them.
-bool inspectGameBoyAdvance(llvm::StringRef File, Report &);
 llvm::Error inspectVita(llvm::StringRef File, Report &);
 llvm::Expected<std::vector<uint8_t>>
 extractVitaSegment(llvm::StringRef File, const llvm::json::Value &Member);

@@ -1275,6 +1275,9 @@ inspectDomainArtifact(const std::filesystem::path &Path,
     return failure("invalid_request", "Expected a string action");
   if (Request.get("input_kind") && !Request.getString("input_kind"))
     return failure("invalid_request", "Expected a string input kind");
+  if (Request.get("tables") && Action != "inspect")
+    return failure("invalid_request",
+                   "Only inspection accepts a list of tables");
   if (Path.empty() || Action == "capabilities")
     return std::nullopt;
   const auto Selected = family(Path, Request);
@@ -1331,28 +1334,31 @@ inspectDomainArtifact(const std::filesystem::path &Path,
 #endif
     return failure("read_only", "The selected artifact profile is read-only");
   }
-  auto Filter = readQuery(Request);
-  if (!Filter)
-    return failure("invalid_request", toString(Filter.takeError()));
-  switch (*Selected) {
-  case Family::Model:
-    return inspectModel(Path, Request, *Filter, Stop);
-  case Family::Web:
+  return inspectTables(
+      Request, Stop, [&](const json::Object &Page) -> json::Object {
+        auto Filter = readQuery(Page);
+        if (!Filter)
+          return failure("invalid_request", toString(Filter.takeError()));
+        switch (*Selected) {
+        case Family::Model:
+          return inspectModel(Path, Page, *Filter, Stop);
+        case Family::Web:
 #ifdef NEVERD_ENABLE_WEB_ANALYSIS
-    return inspectWeb(Path, Request, *Filter, Stop);
+          return inspectWeb(Path, Page, *Filter, Stop);
 #else
     return failure("unsupported_profile",
                    "Offline Web support is disabled in this build");
 #endif
-  case Family::JVM:
-  case Family::Python:
-  case Family::Lua:
-    return inspectManaged(*Selected, Path, Request, *Filter, Stop);
-  case Family::Android:
-  case Family::IOS:
-    return inspectMobile(*Selected, Path, Request, *Filter, Stop);
-  }
-  llvm_unreachable("unknown artifact reader");
+        case Family::JVM:
+        case Family::Python:
+        case Family::Lua:
+          return inspectManaged(*Selected, Path, Page, *Filter, Stop);
+        case Family::Android:
+        case Family::IOS:
+          return inspectMobile(*Selected, Path, Page, *Filter, Stop);
+        }
+        llvm_unreachable("unknown artifact reader");
+      });
 }
 
 } // namespace neverd::sdk

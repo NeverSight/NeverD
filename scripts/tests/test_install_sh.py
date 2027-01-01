@@ -212,6 +212,108 @@ class InstallShTests(unittest.TestCase):
                 self.assertEqual((install_dir / name).read_bytes(), b"old", name)
 
 
+    def test_path_setup_detects_shell_and_is_idempotent(self):
+        release_id = "3389.9.7"
+        asset = host_asset(release_id)
+        with tempfile.TemporaryDirectory(prefix="neverd-install-shell-") as directory:
+            root = Path(directory)
+            release = root / f"v{release_id}"
+            release.mkdir()
+            archive = release / asset
+            make_cli_archive(archive, release_id)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            sums = f"{digest}  {asset}\n"
+            mac = f"neverd-{release_id}-cli-macos-arm64.tar.xz"
+            if mac != asset:
+                (release / mac).write_bytes(archive.read_bytes())
+                sums += f"{digest}  {mac}\n"
+            (release / "SHA256SUMS").write_text(sums, encoding="utf-8")
+
+            cases = [
+                ("unset-bash", None, "bash", "Linux", None, [".bashrc", ".profile"]),
+                ("empty-bash", "", "bash", "Linux", ".bash_profile", [".bashrc", ".bash_profile"]),
+                ("bash-login", None, "bash", "Linux", ".bash_login", [".bashrc", ".bash_login"]),
+                ("zsh", None, "zsh", "Linux", None, [".zshrc"]),
+                ("fish", "", "fish", "Linux", None, [".config/fish/config.fish"]),
+                ("mac-zsh", None, "zsh", "Darwin", None, [".zshrc"]),
+                ("mac-bash", None, "bash", "Darwin", None, [".bashrc", ".bash_profile"]),
+                ("explicit", "/bin/zsh", "bash", "Linux", None, [".zshrc"]),
+                ("parent", None, "", "Linux", None, [".bashrc", ".profile"]),
+            ]
+            for name, shell_env, login, system, existing, expected in cases:
+                with self.subTest(case=name):
+                    home = root / name
+                    home.mkdir()
+                    fake = home / "fake-bin"
+                    fake.mkdir()
+                    if existing:
+                        (home / existing).write_text("# existing profile\n", encoding="utf-8")
+
+                    def command(filename, body):
+                        path = fake / filename
+                        path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+                        path.chmod(0o755)
+
+                    if login:
+                        command("getent", f'echo "$2:x:1000:1000::{home}:/usr/bin/{login}"')
+                    else:
+                        command("getent", "exit 2")
+                    command("dscl", f'echo "UserShell: /bin/{login}"')
+                    command("uname", f'case "$1" in -s) echo {system};; -m) '
+                                     + ('echo arm64' if system == "Darwin" else 'echo x86_64')
+                                     + ';; esac')
+                    if not login:
+                        # Hide the account database fallback by pointing at a
+                        # user that is absent from /etc/passwd.
+                        command("id", "echo neverd-no-such-user")
+                        command("ps", 'echo "1 -bash"')
+                    install = home / "NeverD CLI"
+                    env = dict(os.environ, HOME=str(home), NEVERD_VERSION=release_id,
+                               NEVERD_CHANNEL="stable", NEVERD_DOWNLOAD_BASE=root.as_uri(),
+                               NEVERD_INSTALL_DIR=str(install),
+                               PATH=f"{fake}:/usr/bin:/bin")
+                    env.pop("NEVERD_NO_MODIFY_PATH", None)
+                    env.pop("XDG_CONFIG_HOME", None)
+                    if shell_env is None:
+                        env.pop("SHELL", None)
+                    else:
+                        env["SHELL"] = shell_env
+
+                    snapshots = []
+                    for _ in range(2):
+                        result = subprocess.run(["sh", str(INSTALLER)], env=env,
+                                                capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertIn("Restart your shell or run:", result.stdout)
+                        written = {}
+                        for candidate in (".bashrc", ".bash_profile", ".bash_login", ".profile",
+                                          ".zshrc", ".config/fish/config.fish"):
+                            path = home / candidate
+                            if path.exists():
+                                content = path.read_text(encoding="utf-8")
+                                if str(install / "bin") in content:
+                                    written[candidate] = content
+                                    self.assertEqual(content.count("# NeverD\n"), 1)
+                        self.assertEqual(sorted(written), sorted(expected))
+                        snapshots.append(written)
+                    self.assertEqual(snapshots[0], snapshots[1])
+
+                    if ".bashrc" in expected:
+                        for args in (
+                            ["bash", "--noprofile", "--rcfile", str(home / ".bashrc"), "-ic", "command -v neverd"],
+                            ["bash", "-lic", "command -v neverd"],
+                        ):
+                            check = subprocess.run(args, env=dict(env, PATH=f"{fake}:/usr/bin:/bin"),
+                                                   capture_output=True, text=True,
+                                                   stdin=subprocess.DEVNULL)
+                            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+                            self.assertIn(str(install / "bin/neverd"), check.stdout)
+                    if expected == [".config/fish/config.fish"]:
+                        self.assertIn("set -gx PATH", snapshots[0][expected[0]])
+                    if existing:
+                        self.assertTrue((home / existing).read_text(encoding="utf-8").startswith(
+                            "# existing profile\n"))
+
 
 
 class InstallTerminalTests(unittest.TestCase):
@@ -244,6 +346,7 @@ class InstallTerminalTests(unittest.TestCase):
                 output = subprocess.check_output(["sh", "-c", command], env=run_env, text=True)
                 self.assertEqual(output.strip(), "neverd-harness-tui")
             self.assertEqual(os.readlink(installed / "bin/ndh-tui"), "neverd-harness-tui")
+
 
 if __name__ == "__main__":
     unittest.main()

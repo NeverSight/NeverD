@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "JumpTableSourceExecution.h"
+#include "LinuxSourceExecution.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
@@ -17,7 +17,7 @@
 
 namespace {
 
-class JumpTableFiniteSelector : public JumpTableSourceExecution {
+class JumpTableFiniteSelector : public LinuxSourceExecution {
 protected:
   void SetUp() override {
     NeverDLiftTest::SetUp();

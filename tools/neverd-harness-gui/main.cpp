@@ -9,6 +9,7 @@
 /// running.
 //===----------------------------------------------------------------------===//
 
+#include "../../neverd-gui/app/DesktopShutdown.h"
 #include "Config.h"
 #include "DesktopFonts.h"
 #include "app/ComposerImages.h"
@@ -21,6 +22,7 @@
 #include "platform/AppPaths.h"
 #include "platform/HarnessAppearance.h"
 #include "platform/HarnessWindowFrame.h"
+#include "platform/HarnessWindowPlacement.h"
 #include "platform/OfflineQml.h"
 
 #include <QCommandLineParser>
@@ -43,6 +45,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QStyleHints>
 #include <QTextStream>
 #include <QTimer>
@@ -205,6 +208,7 @@ int main(int argc, char **argv) {
   }
   QLocalServer instances;
   instances.setSocketOptions(QLocalServer::UserAccessOption);
+  neverd::gui::DesktopShutdown shutdown;
   if (!parser.isSet("capture") && !instances.listen(instanceName)) {
     QLocalServer::removeServer(instanceName);
     instances.listen(instanceName);
@@ -253,6 +257,8 @@ int main(int argc, char **argv) {
   if (!window)
     return 1;
   frame.attach(*window);
+  neverd::harness::HarnessWindowPlacement placement(*window,
+                                                    !parser.isSet("capture"));
   QObject::connect(
       &instances, &QLocalServer::newConnection, window, [&instances, window] {
         while (auto *peer = instances.nextPendingConnection()) {
@@ -290,7 +296,12 @@ int main(int argc, char **argv) {
                      mirror();
                      controller.setLanguage(appearance.language());
                    });
-  window->show();
+  placement.show();
+  QTimer::singleShot(0, &app, [] {
+    neverd::gui::removeStaleDesktopFiles(
+        QDir::tempPath(),
+        QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation));
+  });
   updater.maybeCheckAtStartup();
   openSettingsFrom(*window, action);
 
@@ -331,5 +342,7 @@ int main(int argc, char **argv) {
         Qt::QueuedConnection);
     window->update();
   }
-  return app.exec();
+  const int result = app.exec();
+  placement.save();
+  return result;
 }

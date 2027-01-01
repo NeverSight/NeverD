@@ -87,9 +87,11 @@ bool mightContainID(const char *Data) {
   return Found != 0;
 }
 
+} // namespace
+
 /// Retain only the first complete ID for each prefix. A second copy of
 /// an SDK string contributes no more evidence for the backing device.
-void inspectSaveLibraries(StringRef File, Report &Out) {
+bool GameBoyAdvanceInspector::scanLibraries(const Report &Out) {
   std::array<bool, std::size(Libraries)> Seen{};
   StringRef Inferred;
   auto Remaining = LibraryStarts;
@@ -110,22 +112,14 @@ void inspectSaveLibraries(StringRef File, Report &Out) {
         Inferred = Library.Type;
       else if (Inferred != Library.Type)
         Inferred = "conflicting";
-      if (Out.wants("save_libraries")) {
-        Field Row{"gba.save." + Library.Prefix.str(), "Library ID",
-                  Tail.take_front(Size).str(),
-                  "Aligned save library marker in the cartridge"};
-        Row.Evidence["save_type"] = Library.Type;
-        Out.storage(Row, At, Size);
-        Out.target(Row, Coordinate::VA, gba::kBase + At, Size);
-        Out.add(std::move(Row));
-      }
+      Markers.push_back({Index, At, Size});
       break;
     }
   };
   for (size_t At = gba::kHeaderBytes; At < File.size();) {
     if ((At - gba::kHeaderBytes) % gba::kSaveScanPollBytes == 0 &&
         Out.stopped())
-      return;
+      return false;
     const size_t Left = File.size() - At;
     // Filter on bytes 1..4, so the final block needs one more byte
     // than its length. Check the tail directly, including any ID
@@ -140,15 +134,14 @@ void inspectSaveLibraries(StringRef File, Report &Out) {
     }
     At += sizeof(SaveBlock);
   }
-  Out.Summary["save_type"] = Inferred.empty() ? StringRef("unknown") : Inferred;
+  SaveType = Inferred.empty() ? StringRef("unknown") : Inferred;
+  return true;
 }
 
-} // namespace
-
-bool inspectGameBoyAdvance(StringRef File, Report &Out) {
+std::optional<json::Object> GameBoyAdvanceInspector::inspect(Report &Out) {
   const auto Target = gba::resetTarget(arrayRefFromStringRef(File));
   if (!Target)
-    return false;
+    return std::nullopt;
   const auto Text = [&](unsigned Begin, unsigned End) {
     return File.slice(Begin, End).rtrim(StringRef("\0 ", 2));
   };
@@ -170,7 +163,21 @@ bool inspectGameBoyAdvance(StringRef File, Report &Out) {
   Out.tables({{"headers", "Cartridge Header"},
               {"segments", "ROM Mapping"},
               {"save_libraries", "Save Library Evidence"}});
-  inspectSaveLibraries(File, Out);
+  if (SaveType.empty() && !scanLibraries(Out))
+    return failure("cancelled", "Object inspection cancelled");
+  Out.Summary["save_type"] = SaveType;
+  if (Out.wants("save_libraries")) {
+    for (const auto &[Index, At, Size] : Markers) {
+      const auto &Library = Libraries[Index];
+      Field Row{"gba.save." + Library.Prefix.str(), "Library ID",
+                File.substr(At, Size).str(),
+                "Aligned save library marker in the cartridge"};
+      Row.Evidence["save_type"] = Library.Type;
+      Out.storage(Row, At, Size);
+      Out.target(Row, Coordinate::VA, gba::kBase + At, Size);
+      Out.add(std::move(Row));
+    }
+  }
   constexpr auto ResetSize = branch::ArmInstructionBytes;
   if (Out.wants("headers")) {
     Field Entry{"gba.reset", "Reset branch", hex(*Target),
@@ -207,7 +214,7 @@ bool inspectGameBoyAdvance(StringRef File, Report &Out) {
       Out.add(std::move(Row));
     }
   }
-  return true;
+  return Out.finish();
 }
 
 } // namespace neverd::object
