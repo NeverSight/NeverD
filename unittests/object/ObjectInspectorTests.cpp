@@ -152,6 +152,39 @@ TEST_F(ObjectInspector, CertificateAndRvaHaveDifferentAddressSpaces) {
             "0x140001002");
 }
 
+TEST_F(ObjectInspector, BuildManifestDoesNotDependOnJSONWhitespace) {
+  constexpr StringLiteral Manifest =
+      R"({"MajorVersion":5,"MinorVersion":3,"PatchVersion":4,"Changelist":21,"BranchName":"sample"})";
+  for (StringRef Prefix : {"", " \n", "\xef\xbb\xbf"}) {
+    write("Build.version", (Prefix + Manifest).str());
+    const auto Report = query("Build.version", json::Object{});
+    const auto *Summary = Report.getObject("summary");
+    ASSERT_NE(Summary, nullptr);
+    EXPECT_EQ(Summary->getString("format"), "unreal");
+    const auto *Version = Summary->getObject("unreal_build");
+    ASSERT_NE(Version, nullptr);
+    EXPECT_EQ(Version->getString("version"), "5.3.4");
+    EXPECT_EQ(Version->getInteger("changelist"), 21);
+  }
+
+  write("other.version", Manifest);
+  EXPECT_FALSE(query("other.version", json::Object{}).getObject("summary"));
+  write(
+      "Build.version",
+      R"({"BranchName":"sample","MajorVersion":5,"MinorVersion":3,"PatchVersion":4,"Changelist":-1})");
+  EXPECT_EQ(code(query("Build.version", json::Object{})), "malformed");
+}
+
+TEST_F(ObjectInspector, NativeStubKeepsItsReaderUnderAManifestName) {
+  constexpr StringLiteral Stub =
+      R"({"tapi_tbd_version":5,"main_library":{"target_info":[{"target":"x86_64-macos","min_deployment":"13.0"}],"install_names":[{"name":"/usr/lib/libSample.dylib"}]}})";
+  write("sample.tbd", Stub);
+  write("Build.version", Stub);
+  const auto Original = query("sample.tbd", json::Object{});
+  const auto Renamed = query("Build.version", json::Object{});
+  EXPECT_EQ(Original, Renamed);
+}
+
 TEST_F(ObjectInspector, UnrealModuleRequiresConsistentVersionEvidence) {
   if (tool("llvm-rc").empty() || tool("lld-link").empty())
     GTEST_SKIP() << "llvm-rc or lld-link is unavailable";
@@ -187,8 +220,9 @@ TEST_F(ObjectInspector, UnrealModuleRequiresConsistentVersionEvidence) {
 }
 
 TEST_F(ObjectInspector, UnrealImportSymbolEvidenceIsRowEvidence) {
-  write("Build.version",
-        R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
+  write(
+      "Build.version",
+      R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
   const auto Manifest = query("Build.version", json::Object{});
   const auto *Summary = Manifest.getObject("summary");
   ASSERT_NE(Summary, nullptr);
@@ -215,8 +249,9 @@ TEST_F(ObjectInspector, UnrealImportSymbolEvidenceIsRowEvidence) {
 }
 
 TEST_F(ObjectInspector, UnrealExportSymbolEvidenceIsRowEvidence) {
-  write("Build.version",
-        R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
+  write(
+      "Build.version",
+      R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
   const auto Manifest = query("Build.version", json::Object{});
   const auto *Summary = Manifest.getObject("summary");
   ASSERT_NE(Summary, nullptr);
