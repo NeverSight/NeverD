@@ -1,6 +1,6 @@
 **言語**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← ドキュメント索引](README.md)
 
@@ -73,6 +73,8 @@ Qt ワークベンチはプロジェクトの書き込みと閲覧を 1 つの `
 - `lift`、`decompile --llvm`、`patch` は `MedIR -> LLVM IR` を使い、HighIR を飛ばす。`lib/backend/c/LLVMC` は LLVM IR から C を出力する。
 - `neverd fast-decompile` は `lib/fast` の別経路である。ローダ、デコーダ、リフターは再利用するが、MedIR も HighIR も作らない。出力は読むためだけにある。
 - 実験的な[インタプリタのソース復元](interpreter-recovery.md)段階は、MedIR の前に厳密リフト済み LowIR を特化する。その証拠はネイティブ命令およびパッチ証明書から分離したままにする。
+
+翻訳の検索処理は、受け取った文字列を可変長引数呼び出しの書式文字列として渡すことがあります。ソースの仮引数を復元する際は、インポートした関数でメッセージを表す引数の役割をその文字列に適用します。置換用引数の型を別に推論するのは、直接の呼び出し元が渡す読み取り専用の書式が一致し、矛盾する使い方がない場合に、該当する呼び出し箇所に限られます。専用のスタックスロットに退避した値の用途は元の引数に帰属しますが、記憶領域の所有権は移りません。これらの観測でネイティブ ABI が確定したり、可変長引数の宣言が変わったりすることはありません。
 
 `PipelineOptions::allowsAnalysisRecovery` は表示用の復元とバイナリ出力を分ける。表示経路は暫定本体を残してよく、LowIR、MedIR、HighIR はそれを `AnalysisOnly` として印を付ける。パッチ、LLVM リフト、インタプリタ特化は厳密のままなので、表示が成功してもパッチやネイティブ例外処理の対象にはならない。
 

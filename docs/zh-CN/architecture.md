@@ -1,6 +1,6 @@
 **语言**: [English](../architecture.md) | [简体中文](architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← 文档索引](README.md)
 
@@ -73,6 +73,8 @@ Qt 工作台将项目写入与浏览交给一个 `neverd-worker`，源码、IR �
 - `lift`、`decompile --llvm` 与 `patch` 使用 `MedIR -> LLVM IR` 并跳过 HighIR。`lib/backend/c/LLVMC` 从 LLVM IR 打印 C。
 - `neverd fast-decompile` 是 `lib/fast` 中的独立路径。它复用加载器、解码器与提升器，但不构建 MedIR 或 HighIR。其输出仅供阅读。
 - 实验性的[解释器源码恢复](interpreter-recovery.md)阶段在进入 MedIR 之前特化严格提升的 LowIR。其证据与原生指令及补丁证书保持分离。
+
+查询译文时，传入的字符串可能被转交给变参调用，充当格式字符串。恢复源码参数时，系统依据导入函数的消息参数角色识别该字符串。只有在对应的调用点，且各直接调用方提供的只读格式字符串一致、没有冲突用法时，才会单独推断替换参数的类型。若参数暂存于私有栈槽，槽中值的用法会归到原参数，但栈槽的所有权不会转移。这些观察既不能证实原生 ABI，也不会改变变参声明。
 
 `PipelineOptions::allowsAnalysisRecovery` 将显示恢复与二进制输出分开。显示路径可以保留暂定函数体，LowIR、MedIR 与 HighIR 将其标记为 `AnalysisOnly`。补丁、LLVM 提升与解释器特化保持严格，因此显示成功并不表示该函数可用于补丁或原生异常处理。
 
