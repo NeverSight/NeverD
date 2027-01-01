@@ -2560,6 +2560,8 @@ public:
     for (MedFunc &Func : Result.MedFuncs) {
       const State &S = States[IndexOf.find(Func.Entry)->second];
       Func.ReturnsNoValue = S.NoValue;
+      if (S.Func == &Func && S.TailImport != InvalidVA)
+        bindImportedTail(Func, S);
       if (S.PreservesInput && !S.NoValue && S.Func == &Func) {
         Func.Params.front().Size = TRI.FullRegWidth;
         Func.TypedParams.front().Type =
@@ -2591,6 +2593,8 @@ private:
     bool Settles = false;
     /// A return phi carries the full first argument on an unwritten path.
     bool PreservesInput = false;
+    /// The one unselected import every return directly forwards.
+    va_t TailImport = InvalidVA;
     /// Whether what it returns may be what the integer return register
     /// holds (returnsInIntegerRegister).
     bool IntegerResult = true;
@@ -2649,6 +2653,31 @@ private:
     const auto Body = LowBodies.find(Entry);
     return Body == LowBodies.end() ? nullptr : Body->second;
   }
+
+  // A direct jump to a routine returning int passes on its EAX result,
+  // not an eight-byte C value. All exits must forward the same declared
+  // import. Leave selected callers and their byte demands undisturbed.
+  void bindImportedTail(MedFunc &Func, const State &S) const {
+    if (!Dbg || S.NoValue || !S.Callers.empty() || !S.PathCallers.empty() ||
+        !Func.ReturnType || Func.ReturnType->Size != TRI.FullRegWidth ||
+        Func.DefinedReturnBytes || !Func.UnsafeIndirectBranchAddresses.empty())
+      return;
+    const auto Target = S.TailImport;
+    const auto *Stub = Img.findImportStubAt(Target);
+    if (!Stub || importOwnRoutine(Img, &Result.callArgumentSources(), Target))
+      return;
+    auto Declared = Dbg->resolveFunction(Target);
+    if (!Declared || Declared->Addr != Target || !Declared->ReturnType)
+      Declared = Dbg->resolvePrototype(
+          cNameOfStatedName(Stub->Name, Img.Format, Img.Arch).str());
+    if (!Declared || !Declared->ReturnType ||
+        Declared->ReturnType->Kind != NdTypeKind::Int ||
+        Declared->ReturnType->Size != 4)
+      return;
+    Func.ReturnType = Declared->ReturnType;
+    Func.DefinedReturnBytes = Func.ReturnType->Size;
+  }
+
   // A signature summary can already account for all the arguments. It
   // says nothing about the word in the result register. Look at the
   // definition only for a direct tail that hands that word straight back.
@@ -2656,11 +2685,13 @@ private:
   void checkTailReturns() {
     std::map<va_t, llvm::SmallVector<const MedOp *, 1>> Calls;
     std::set<va_t> Targets;
-    for (const auto &S : States) {
+    for (auto &S : States) {
       if (!S.Settles || !S.IntegerResult || S.Func->SkippedSSA ||
           !S.Func->CompleteLiftCoverage ||
           Img.functionHasBytePatch(S.Func->Entry))
         continue;
+      size_t Imports = 0;
+      va_t Stub = InvalidVA;
       for (const auto &Ret : S.Facts.Returns) {
         if (!Ret.Value || Ret.Value->isConst())
           continue;
@@ -2674,12 +2705,20 @@ private:
             Call.RegisterContract != CallRegisterContract::Platform)
           continue;
         const auto Target = Call.Inputs[0].ConstVal;
-        if (IndexOf.contains(Target) || importAt(Target) ||
-            Img.functionHasBytePatch(Target))
+        if (IndexOf.contains(Target) || Img.functionHasBytePatch(Target))
           continue;
+        if (importAt(Target)) {
+          if (!Imports || Stub == Target) {
+            Stub = Target;
+            ++Imports;
+          }
+          continue;
+        }
         Targets.insert(Target);
         Calls[Target].push_back(&Call);
       }
+      if (Imports && Imports == S.Facts.Returns.size())
+        S.TailImport = Stub;
     }
     visitOmittedReturnBodies(
         Img, Result, std::move(Targets), [&](const MedFunc &Body) {

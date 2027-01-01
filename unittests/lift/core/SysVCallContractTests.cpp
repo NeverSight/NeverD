@@ -3462,6 +3462,71 @@ TEST(SysVCallContract, AVariadicPrologueSpillReadsNoParameter) {
   }
 }
 
+TEST(SysVCallContract, AProbedStackStillHasARegisterSaveArea) {
+  enum class Case { Probe, ClobberAL, OtherStore };
+  for (auto Kind : {Case::Probe, Case::ClobberAL, Case::OtherStore}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    const bool Clobber = Kind == Case::ClobberAL;
+    std::vector<uint8_t> Code = {
+        0x4C, 0x8D, 0x9C, 0x24, 0x00, 0xE0, 0xFF, 0xFF, // lea r11, [rsp-0x2000]
+        0x48, 0x81, 0xEC, 0,    0x10, 0,    0,          // page: sub rsp, 0x1000
+        0x48, 0x83, 0x0C, 0x24, 0};                     // or qword [rsp], 0
+    if (Kind == Case::OtherStore)
+      Code[Code.size() - 2] = 0x27; // or qword [rdi], 0 (SIB base rdi)
+    if (Clobber) {
+      Code.push_back(0x31);
+      Code.push_back(0xC0); // xor eax, eax
+    }
+    const std::vector<uint8_t> Tail = {
+        0x4C, 0x39,
+        0xDC,                                 // cmp rsp, r11
+        0x75, uint8_t(Clobber ? 0xED : 0xEF), // jne page
+        0x48, 0x81,
+        0xEC, 0xD8,
+        0,    0,
+        0, // sub rsp, 0xd8
+        0x4C, 0x89,
+        0x44, 0x24,
+        0x40, // mov [rsp+0x40], r8
+        0x4C, 0x89,
+        0x4C, 0x24,
+        0x48,       // mov [rsp+0x48], r9
+        0x84, 0xC0, // test al, al
+        0x74, 0x05, // je done
+        0x0F, 0x29,
+        0x44, 0x24,
+        0x50, // movaps [rsp+0x50], xmm0
+        0x48, 0x89,
+        0xC8, // done: mov rax, rcx
+        0x48, 0x81,
+        0xC4, 0xD8,
+        0x20, 0,
+        0,    0xC3}; // add rsp, 0x20d8; ret
+    llvm::append_range(Code, Tail);
+    const auto Img = makeImportImage(std::move(Code), {{Text, "record"}}, {});
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.OnlyFunctionEntries = {Text};
+    const auto Result = Pipeline().run(Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Reads = Result.CallEntryReadGPRs.find(Text);
+    ASSERT_NE(Reads, Result.CallEntryReadGPRs.end());
+    EXPECT_EQ(Reads->second[x86reg::RCX / 8], 8);
+    if (Kind != Case::Probe) {
+      EXPECT_FALSE(Result.CallVariadicFrom.count(Text));
+      EXPECT_EQ(Reads->second[x86reg::R9 / 8], 8);
+      continue;
+    }
+    EXPECT_EQ(Reads->second[x86reg::R8 / 8], 0);
+    EXPECT_EQ(Reads->second[x86reg::R9 / 8], 0);
+    EXPECT_EQ(Reads->second[kX64VectorFamilyBase], 0);
+    const auto First = Result.CallVariadicFrom.find(Text);
+    ASSERT_NE(First, Result.CallVariadicFrom.end());
+    EXPECT_EQ(First->second, 4);
+  }
+}
+
 TEST(SysVCallContract, StoresThroughAnArgumentAreNoRegisterSaveArea) {
   // Adjacent integer words and a conditional vector go to the caller's
   // buffer. These stores consume the incoming registers even if an AL

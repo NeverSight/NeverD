@@ -27,6 +27,24 @@ std::string renderX86ReturnSlotAddress(const std::string &IntrinsicName) {
          IntrinsicName + "(); })";
 }
 
+// An addq sign extends a 32-bit immediate. Emit only literals whose
+// numeric value the instruction represents without truncation or extension.
+bool fitsX86AtomicAddImmediate(const X86AtomicRmwPlan &Plan, uint64_t Value) {
+  return Plan.Opcode == NdOp::ATOMIC_ADD &&
+         Plan.AddressSpace == NdMemoryAddressSpace::Default &&
+         Value < (uint64_t{1} << (Plan.Bytes == 8 ? 31 : Plan.Bytes * 8));
+}
+
+std::string renderX86AtomicAddImmediate(const X86AtomicRmwPlan &Plan,
+                                        const std::string &Address,
+                                        uint64_t Value) {
+  const auto Pointer = "uint" + std::to_string(Plan.addressBytes() * 8) + "_t";
+  return std::string("__asm__ __volatile__(\"lock add") +
+         Plan.mnemonic().back() + " %1, (%0)\" : : \"r\"((" + Pointer +
+         ")(uintptr_t)(" + Address + ")), \"i\"(" + std::to_string(Value) +
+         ") : \"memory\", \"cc\")";
+}
+
 std::string renderX86AtomicRmw(const X86AtomicRmwPlan &Plan,
                                const std::string &Address,
                                const std::string &Value) {
