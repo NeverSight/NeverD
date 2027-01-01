@@ -133,7 +133,7 @@ The archive target writes `dist/neverd-<version>-windows-<arch>.zip` on Windows
 and `dist/neverd-<version>-linux-<arch>.tar.xz` on Linux. Extract the whole
 directory. Run `bin/neverd` or `bin/neverd-harness` in a terminal, or open
 `bin/neverd-gui` or `bin/neverd-harness-gui` for the corresponding window.
-A standalone CLI archive without Qt, Harness GUI or `signature/` is
+A standalone CLI archive without the GUI applications or `signature/` is
 `python3 scripts/package_cli.py --source build-release --release-id <version> --output dist`,
 or the `neverd-cli-archive` target. Those archives are named
 `neverd-<release_id>-cli-<platform>.tar.xz` or `.zip`.
@@ -141,6 +141,9 @@ The archive target builds `neverd` (`neverd.exe` on Windows), with the optional
 `nd` shortcut. If the input already contains `neverd-worker`, `neverd-mcp`,
 `neverd-web-mcp` or `neverd-plugin-host`, the packager keeps those independent
 programs and their dependencies. It does not require them in a CLI-only build.
+
+The CLI archive includes `bin/neverd-harness-tui` and `bin/ndh-tui` (a relative symlink on Linux and macOS; `ndh-tui.cmd` on Windows), together with `neverd-harness`, the Monty runtime `neverd-harness-python`, and the Qt libraries and plugins they need. Shared libraries and the existing Python runtime are reused. The `neverd-cli-archive` target builds these programs when Harness is enabled. For release packages, pass `--require-tui` to `scripts/package_cli.py`; use `--tui-source <build-or-prefix>` if the terminal workspace was built separately from the engine CLI.
+
 Both distributions include `bin/skills/neverd-cli/SKILL.md` and its local
 references. The `wasm`, `cil`, `bytecode`, `bytecode-observe`, `sigmaker` and
 `bench` commands are part of `neverd`. Use `emulate --options-file` for a
@@ -350,9 +353,37 @@ the platform's signing and release qualification process.
 
 ## macOS installer package
 
-Before signing and notarizing the macOS installer, create it from the staged root with
-`python3 tools/neverd-gui/package_macos_pkg.py --root "$PKGROOT" --version <version> unsigned.pkg`.
-All bundles in the installer are non-relocatable, so `NeverD.app` and `NeverD Harness.app` always install to `/Applications`.
+Create the installer root directly from the unsigned desktop distribution: either
+the extracted `neverd-<version>-macos-arm64.tar.xz` directory or the CMake
+`NeverDDesktop` install prefix.
+
+```sh
+python3 tools/neverd-gui/package_macos_pkg.py --desktop "$DESKTOP" --stage-root "$PKGROOT"
+# Sign the applications and command-line binaries in $PKGROOT with Developer ID here.
+python3 tools/neverd-gui/package_macos_pkg.py --root "$PKGROOT" --version <version> unsigned.pkg
+```
+
+`--stage-root` must name a new directory. To build the installer in one step,
+pass `--desktop "$DESKTOP" --version <version> unsigned.pkg` without `--stage-root`.
+The source distribution is not modified.
+
+| Desktop distribution | Installed location |
+| --- | --- |
+| `NeverD.app`, `NeverD Harness.app` | `/Applications/NeverD.app`, `/Applications/NeverD Harness.app` |
+| `bin/`, including `bin/skills/neverd-cli/` | `/usr/local/bin/`, with the skill at `/usr/local/bin/skills/neverd-cli/`, beside the `neverd` executable where it looks for it |
+| `include/`, including `include/neverd/gui/GuiPluginUi.h` | `/usr/local/include/` |
+| `share/`, including the licenses and notices in `share/neverd`, `share/neverd-harness` and `share/neverd-harness-gui` | `/usr/local/share/` |
+
+Staging rewrites command-line library paths and GUI launchers to use
+`/Applications`. It omits the `signature` database and its links; the signed
+application downloads that database on demand. Unknown top-level entries stop
+staging so that no files are silently omitted. All bundles in the installer are
+non-relocatable, so `NeverD.app` and `NeverD Harness.app` always install to
+`/Applications`. Sign and notarize the resulting package afterwards.
+
+```sh
+python3 tools/neverd-gui/tests/test_package_macos_pkg.py -v
+```
 
 ## macOS development bundle
 

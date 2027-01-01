@@ -160,6 +160,8 @@ Windows 的獨立 CLI 套件和完整桌面套件都將 `bin/` 放在 ZIP 根目
 
 預設通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已發佈標籤。安裝後，`neverd update` 會下載適用於此安裝的 CLI 封存。
 
+CLI 套件也包含 Harness 終端機工作區及其所需的執行階段程式庫。執行 `neverd-harness-tui` 或其簡短別名 `ndh-tui` 即可開啟。
+
 從 nightly `v3389.0.1-nightly.20270101` 開始，macOS 獨立 CLI 已使用 Developer ID 簽署並經過 Apple 公證。`curl ... | sh` 安裝程式使用 `neverd-<version>-cli-macos-arm64.tar.xz`，也可以手動下載 `neverd-<version>-cli-macos-arm64.zip`。透過 `curl ... | sh` 安裝後即可直接使用。如果透過瀏覽器手動下載 ZIP，則無須再執行 `xattr`：macOS 會在首次執行時連線驗證公證。
 
 所有平台的 CLI 套件均不內建簽章資料庫，需要時會依需求下載。

@@ -160,6 +160,8 @@ Windows の CLI 版とデスクトップ版の ZIP では、直下に `bin/` が
 
 既定のチャネルは nightly です。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` でチャネルや公開タグを固定できます。インストール後は `neverd update` がこのインストール向けの CLI アーカイブを取得します。
 
+CLI パッケージには、Harness のターミナルワークスペースと必要なランタイムも含まれています。`neverd-harness-tui` または短縮名の `ndh-tui` で起動できます。
+
 nightly `v3389.0.1-nightly.20270101` 以降、macOS 用のスタンドアロン CLI は Developer ID で署名され、Apple の公証を受けています。`curl ... | sh` インストーラーは `neverd-<version>-cli-macos-arm64.tar.xz` を使用し、`neverd-<version>-cli-macos-arm64.zip` は手動でダウンロードできます。`curl ... | sh` でインストールした場合は、そのまま使用できます。ブラウザーで ZIP を手動ダウンロードした場合も、`xattr` を実行する必要はありません。初回実行時に macOS がオンラインで公証を確認します。
 
 CLI パッケージには、どのプラットフォームでもシグネチャデータベースは含まれておらず、必要に応じてダウンロードされます。

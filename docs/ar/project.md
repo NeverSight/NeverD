@@ -160,6 +160,8 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 القناة الافتراضية هي nightly. ثبّت القناة أو وسمًا منشورًا عبر `NEVERD_CHANNEL=stable` أو `NEVERD_VERSION=v3389.0.1`. بعد التثبيت ينزّل `neverd update` أرشيف CLI المطابق لهذا التثبيت.
 
+تتضمن حزمة CLI أيضًا مساحة عمل Harness في الطرفية وبيئة التشغيل اللازمة لها. افتحها بتشغيل `neverd-harness-tui` أو اسمها المختصر `ndh-tui`.
+
 بدءًا من الإصدار الليلي `v3389.0.1-nightly.20270101`، أصبحت واجهة CLI المستقلة لنظام macOS موقّعة باستخدام Developer ID وموثّقة من Apple. يستخدم المثبّت `curl ... | sh` الحزمة `neverd-<version>-cli-macos-arm64.tar.xz`، ويمكن تنزيل `neverd-<version>-cli-macos-arm64.zip` يدويًا. تعمل عمليات التثبيت باستخدام `curl ... | sh` مباشرةً. إذا نزّلت ملف ZIP يدويًا عبر متصفح، فلم تعد بحاجة إلى تشغيل `xattr`، لأن macOS يتحقق من التوثيق عبر الإنترنت عند التشغيل الأول.
 
 لا تتضمن حزم CLI قاعدة بيانات التوقيعات على أي منصة؛ بل تُنزّل عند الحاجة.
