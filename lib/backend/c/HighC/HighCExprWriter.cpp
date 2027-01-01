@@ -10846,8 +10846,15 @@ std::string HighCWriter::callStatementText(const HighExpr &Call) {
   // noreturn proof. Keep the stop in the same statement as the call so it
   // cannot close the other path of a conditional or an exception handler.
   if (Call.IsIndirectCall && Call.DoesNotReturn &&
-      Call.IntrinsicId == Intrinsic::None)
-    Text = "(" + Text + ", __builtin_unreachable())";
+      Call.IntrinsicId == Intrinsic::None) {
+    // A bound Darwin import is printed as a named runtime call even
+    // through a slot. Its emitted declaration already states this effect.
+    const auto *Hint = Call.SourceCallHint.get();
+    if (!Hint ||
+        Hint->CallKind != SourceCallTypeHint::Kind::DarwinRuntimeCall ||
+        !Hint->DoesNotReturn)
+      Text = "(" + Text + ", __builtin_unreachable())";
+  }
   if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
       aarch64PointerCRequiresDiscard(Call.IntrinsicId))
     Text = llvm::formatv(kAArch64PointerCDiscardExpression, Text).str();

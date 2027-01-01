@@ -3935,15 +3935,14 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       }
     }
     const HighExpr *Call = stmtCallExpr(S);
-    // A function pointer cast cannot carry _Noreturn. A direct call can
-    // also have stronger termination evidence than its source declaration
+    // callStatementText handles indirect calls inside the statement.
+    // A direct call can have stronger evidence than its source declaration
     // (e.g. a kernel's fatal vs. permissive CFI handler). State the proved
     // effect at this site only; other calls may still return.
-    if (Call && Call->DoesNotReturn && Call->IntrinsicId == Intrinsic::None &&
-        (Call->IsIndirectCall ||
-         (Call->SourceCallHint &&
-          Call->SourceCallHint->CallKind == SourceCallTypeHint::Kind::Native &&
-          !Call->SourceCallHint->DoesNotReturn))) {
+    if (Call && !Call->IsIndirectCall && Call->DoesNotReturn &&
+        Call->IntrinsicId == Intrinsic::None && Call->SourceCallHint &&
+        Call->SourceCallHint->CallKind == SourceCallTypeHint::Kind::Native &&
+        !Call->SourceCallHint->DoesNotReturn) {
       emitIndent(Indent);
       OS << "__builtin_unreachable();\n";
     }

@@ -13186,6 +13186,9 @@ TEST(HighControlFlowSemantics, IndirectNoReturnEndsOnlyItsOwnPath) {
       if (NoReturn) {
         EXPECT_LT(Argument, Stop) << Source;
         EXPECT_LT(Stop, End) << Source;
+        EXPECT_EQ(Source.find("__builtin_unreachable()", Stop + 1),
+                  std::string::npos)
+            << Source;
       }
       EXPECT_NE(Source.find("return ", End), std::string::npos) << Source;
     }

@@ -5579,6 +5579,8 @@ TEST(ObjCCallHints, StackFailureRetainsItsTerminalRuntimeCall) {
       EXPECT_NE(Source.find("__stack_chk_fail();"), std::string::npos)
           << Source;
       EXPECT_NE(Source.find("__attribute__((noreturn))"), std::string::npos);
+      EXPECT_EQ(Source.find("__builtin_unreachable()"), std::string::npos)
+          << Source;
       EXPECT_EQ(Source.find("unknown"), std::string::npos) << Source;
       auto Forged = *Call;
       auto ChangedHint = std::make_shared<SourceCallTypeHint>(Hint);
