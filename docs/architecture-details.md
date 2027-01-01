@@ -26167,6 +26167,11 @@ transfers stay on their backedges. A leading exit without transfers
 can test the loop itself: the first entry and every retry still evaluate
 the condition. A computation before the test stays inside the loop.
 A trailing branch can become the latch only if no continue bypasses it.
+HighIR checks these boundaries again after a complete ordinary plan consumes
+the jumps. Empty label anchors are not computations. When the last loop in a
+sequence has a terminal exit arm and no break of its own, the arm can follow
+the loop. A continue bound to that loop keeps the arm inside. This also lets
+successive loops appear in sequence instead of inside one another's exits.
 A copy on the retry edge or a saved condition local to the body keeps
 the test inside the braces.
 A final conditional continue followed by a break can instead test the

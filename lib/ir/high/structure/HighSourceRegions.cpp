@@ -701,12 +701,20 @@ bool recoverHighSourceRegions(HighFunc &Function,
     }
     return Recover({Function.Body, End});
   }
+  auto Rewrite = [&](unsigned Depth) {
+    auto Graph = buildHighRegionGraph(Function);
+    if (!HighRegions(Graph, BeforeMove).rewrite(Function, Depth))
+      return false;
+    // A complete ordinary plan has consumed the jumps. Both a jump and
+    // a deep choice can leave a new exit at the head of a loop.
+    recoverHighLoopTests(Function, BeforeMove);
+    return true;
+  };
   auto Layout = [&] {
     if (HasJump) {
       if (Count >= limits::ir::kHighSourceFlowMaxNodes)
         return false;
-      auto Graph = buildHighRegionGraph(Function);
-      return HighRegions(Graph, BeforeMove).rewrite(Function);
+      return Rewrite(0);
     }
     // Local loop tests need no control graph, even for long runs
     // of independent retries.
@@ -727,8 +735,7 @@ bool recoverHighSourceRegions(HighFunc &Function,
       return Changed;
     if (Depth <= limits::ir::kSourceRegionSectionDepth)
       return Changed;
-    auto Graph = buildHighRegionGraph(Function);
-    return HighRegions(Graph, BeforeMove).rewrite(Function, Depth) || Changed;
+    return Rewrite(Depth) || Changed;
   };
   bool Changed = Layout();
   // No branch can enter between the transfer and the return. In an

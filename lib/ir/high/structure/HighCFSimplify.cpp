@@ -2772,19 +2772,21 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
 bool recoverHighLoopTests(HighFunc &Function,
                           const MovingBranchObserver &BeforeMove) {
   bool Changed = false;
-  walkStmts(Function.Body, [&](HighStmt &Loop) {
-    if (Loop.Kind != StmtKind::While)
-      return;
+  auto Recover = [&](HighStmt &Loop, std::vector<HighStmt> *Follow) {
     auto &Body = Loop.Body;
+    size_t First = 0;
+    while (First < Body.size() && isEmptyAnchor(Body[First]))
+      ++First;
     size_t End = Body.size();
-    while (End && isEmptyAnchor(Body[End - 1]))
+    while (End > First && isEmptyAnchor(Body[End - 1]))
       --End;
-    if (End < 2)
+    if (End - First < 2)
       return;
 
     auto MoveTest = [&](size_t At, bool RetryOnTrue) {
-      const auto &Test = Body[At];
-      if (At)
+      auto &Test = Body[At];
+      const bool Latch = At != First;
+      if (Latch)
         Loop.Kind = StmtKind::DoWhile;
       Loop.Cond = RetryOnTrue ? Test.Cond
                               : HighExpr::makeUnary(NdOp::BOOL_NOT, Test.Cond);
@@ -2793,21 +2795,31 @@ bool recoverHighLoopTests(HighFunc &Function,
         if (BeforeMove)
           BeforeMove(Test, Loop);
       }
-      if (At)
+      if (!RetryOnTrue && Test.Body.front().Kind != StmtKind::Break)
+        *Follow = std::move(Test.Body);
+      if (Latch)
         Body.erase(Body.begin() + At, Body.end());
       else
-        Body.erase(Body.begin());
+        Body.erase(Body.begin() + At);
       Changed = true;
     };
-    auto BreakTest = [](const HighStmt &S) {
-      return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
-             S.Body.size() == 1 && S.Body.front().Kind == StmtKind::Break;
+    auto ExitTest = [&](const HighStmt &S) {
+      if (S.Kind != StmtKind::If || !S.Cond || !S.ElseBody.empty() ||
+          S.Body.empty())
+        return false;
+      if (S.Body.size() == 1 && S.Body.front().Kind == StmtKind::Break)
+        return true;
+      // If this is the loop's only way out, its terminal arm can follow
+      // the loop. A break elsewhere would acquire the arm's actions; a
+      // continue in it would lose its enclosing loop.
+      return Follow && endsItsBlock(S.Body.back()) &&
+             !hasLooseContinue(S.Body) && !hasLooseBreak(Body);
     };
     const bool Forever = !Loop.Cond || (Loop.Cond->Kind == ExprKind::Const &&
                                         Loop.Cond->ConstVal);
-    const bool Header = Forever && BreakTest(Body.front());
+    const bool Header = Forever && ExitTest(Body[First]);
     // A continue reaches the first statement but skips the last.
-    if (Forever && !Header && BreakTest(Body[End - 1])) {
+    if (Forever && !Header && ExitTest(Body[End - 1])) {
       if (!hasLooseContinue(Body))
         MoveTest(End - 1, /*RetryOnTrue=*/false);
       return;
@@ -2820,7 +2832,7 @@ bool recoverHighLoopTests(HighFunc &Function,
     if (Body[End - 1].Kind == StmtKind::Break && Again.Kind == StmtKind::If &&
         Again.Cond && Again.ElseBody.empty() && !Again.Body.empty() &&
         Again.Body.back().Kind == StmtKind::Continue) {
-      if (Forever && !Header && End > 2 && Again.Body.size() == 1 &&
+      if (Forever && !Header && End - First > 2 && Again.Body.size() == 1 &&
           !hasLooseContinue(
               llvm::ArrayRef<HighStmt>(Body).take_front(End - 2))) {
         MoveTest(End - 2, /*RetryOnTrue=*/true);
@@ -2837,7 +2849,29 @@ bool recoverHighLoopTests(HighFunc &Function,
       Changed = true;
     }
     if (Header)
-      MoveTest(0, /*RetryOnTrue=*/false);
+      MoveTest(First, /*RetryOnTrue=*/false);
+  };
+  // A final loop can give its continuation to its enclosing list. Visit
+  // the appended statements too: successive loops may have been nested
+  // inside one another's exit arms.
+  auto Visit = [&](std::vector<HighStmt> &List) {
+    for (size_t I = 0; I < List.size(); ++I) {
+      if (List[I].Kind != StmtKind::While)
+        continue;
+      std::vector<HighStmt> Follow;
+      Recover(List[I], I + 1 == List.size() ? &Follow : nullptr);
+      if (!Follow.empty())
+        List.insert(List.end(), std::make_move_iterator(Follow.begin()),
+                    std::make_move_iterator(Follow.end()));
+    }
+  };
+  Visit(Function.Body);
+  walkStmts(Function.Body, [&](HighStmt &S) {
+    Visit(S.Body);
+    Visit(S.ElseBody);
+    for (auto &C : S.Cases)
+      Visit(C.Body);
+    Visit(S.DefaultBody);
   });
   return Changed;
 }

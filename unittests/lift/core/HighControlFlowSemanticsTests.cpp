@@ -629,6 +629,67 @@ TEST(HighControlFlowSemantics, LeadingExitStillTestsZeroTripsAndContinues) {
   EXPECT_FALSE(F.Body[1].Cond);
 }
 
+TEST(HighControlFlowSemantics, FinalLoopCanReleaseItsOnlyReturningArm) {
+  HighStmt Anchor;
+  Anchor.Kind = StmtKind::Block;
+  Anchor.Addr = 0x1c;
+  HighStmt Done;
+  Done.Kind = StmtKind::If;
+  Done.Addr = 0x20;
+  Done.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, local(1), local(0));
+  Done.Body = {assign(0x40, 2, 7), result(0x44, local(2))};
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.LoopHeaderAddr = Anchor.Addr;
+  auto Increment = assign(0x24, 1, 0);
+  Increment.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(1, 8));
+  Loop.Body = {Anchor, Done, Increment};
+  Loop.Body.emplace_back().Kind = StmtKind::Continue;
+  HighFunc F;
+  F.Body = {assign(0x10, 1, 0), Loop};
+  const auto Before = F;
+  unsigned Moves = 0;
+  ASSERT_TRUE(recoverHighSourceRegions(
+      F, [&](const HighStmt &From, const HighStmt &To) {
+        EXPECT_EQ(From.sourceAddress(), Done.Addr);
+        EXPECT_EQ(To.sourceAddress(), Done.Addr);
+        ++Moves;
+      }));
+  EXPECT_EQ(Moves, 1u);
+  ASSERT_EQ(F.Body.size(), 4u);
+  ASSERT_EQ(F.Body[1].Kind, StmtKind::While);
+  ASSERT_TRUE(F.Body[1].Cond);
+  EXPECT_EQ(F.Body[1].LoopHeaderAddr, Anchor.Addr);
+  EXPECT_EQ(F.Body[2].Addr, 0x40u);
+  EXPECT_EQ(F.Body[3].Addr, 0x44u);
+  for (unsigned I = 0; I != 32; ++I)
+    EXPECT_EQ(execute(F, I), execute(Before, I));
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  // Another break must not acquire the returning arm's actions.
+  F = Before;
+  F.Body[1].Body.back().Kind = StmtKind::Break;
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  EXPECT_FALSE(execute(F, 1));
+
+  // Moving the latch would turn a continue into another evaluation.
+  F = Before;
+  F.Body[1].Body = {Increment, Done};
+  const auto Post = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  ASSERT_EQ(F.Body[1].Kind, StmtKind::DoWhile);
+  for (unsigned I = 1; I != 32; ++I)
+    EXPECT_EQ(execute(F, I), execute(Post, I));
+  F = Post;
+  HighStmt Bypass;
+  Bypass.Kind = StmtKind::If;
+  Bypass.Cond = local(2);
+  Bypass.Body.emplace_back().Kind = StmtKind::Continue;
+  F.Body[1].Body.insert(F.Body[1].Body.begin(), Bypass);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+}
+
 TEST(HighControlFlowSemantics, RetryTestsAtTheLatchUnlessContinueBypassesIt) {
   auto Increment = assign(0x20, 1, 0);
   Increment.Val =
