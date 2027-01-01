@@ -14,6 +14,14 @@
 
 namespace neverd {
 
+/// The primary GOT's local address words, excluding the runtime resolver,
+/// module tag and symbol lookups. Each word still needs relocation evidence.
+struct MIPSLocalGOT {
+  va_t Begin, End;
+};
+
+std::optional<MIPSLocalGOT> mipsLocalGOT(const BinaryImage &Image);
+
 /// GP may lie beyond the last mapped byte. Its signed GOT displacements
 /// still address the same table after the linked image moves.
 inline std::optional<va_t> mipsPICGPAnchor(const BinaryImage &Image,

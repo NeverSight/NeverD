@@ -4881,6 +4881,135 @@ TEST(LLVMCPointerAddresses, AModuleNamesTheDataOfAMirrorItsEnvironmentHolds) {
   expectCSyntax(Source);
 }
 
+TEST(LLVMCPointerAddresses, LocalMIPSGOTWordsReachTheSameMutableCallback) {
+  // The resolver owns GOT[0]. Two local slots hold &selected and &second.
+  BinaryImage Img =
+      makeImageObjectFixture(0x3000, std::vector<uint8_t>(48), true);
+  Img.Arch = Arch::MIPS64EL;
+  Img.Format = BinaryFormat::ELF;
+  Img.LoadsAtLinkAddress = false;
+  Img.Base = 0;
+  Img.MIPS.emplace();
+  auto &Seg = Img.Segments.front();
+  Seg.FileSz = Seg.Size;
+  const auto Put = [](auto &Bytes, size_t At, uint64_t Value) {
+    for (unsigned I = 0; I != 8; ++I)
+      Bytes[At + I] = uint8_t(Value >> (8 * I));
+  };
+  Put(Seg.Data, 0, 0x1000);
+  Put(Seg.Data, 32, 0x3000);
+  Put(Seg.Data, 40, 0x1020);
+  for (bool GOT : {false, true}) {
+    Section S;
+    S.Name = GOT ? ".got" : ".data";
+    S.VA = GOT ? 0x3010 : 0x3000;
+    S.Size = S.FileSz = GOT ? 32 : 8;
+    S.Flags = Seg.Flags;
+    S.Type = llvm::ELF::SHT_PROGBITS;
+    Img.Sections.push_back(S);
+  }
+  Img.ELFMetadata.emplace().Type = llvm::ELF::ET_DYN;
+  Img.ELFMetadata->ProgramHeaders.push_back(
+      {llvm::ELF::PT_DYNAMIC, 0, 16, 0x4000, 80, 80, 8});
+  Img.Raw.resize(96);
+  Img.Raw[llvm::ELF::EI_DATA] = llvm::ELF::ELFDATA2LSB;
+  Put(Img.Raw, 16, llvm::ELF::DT_PLTGOT);
+  Put(Img.Raw, 24, 0x3010);
+  Put(Img.Raw, 32, llvm::ELF::DT_MIPS_LOCAL_GOTNO);
+  Put(Img.Raw, 40, 4);
+  Put(Img.Raw, 48, llvm::ELF::DT_MIPS_GOTSYM);
+  Put(Img.Raw, 56, 1);
+  Put(Img.Raw, 64, llvm::ELF::DT_MIPS_SYMTABNO);
+  Put(Img.Raw, 72, 1);
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      0x3010, RuntimeCallablePointerSlotKind::ELFLazyResolver));
+  Img.Symbols = {{"first", 0x1000, 1, true},
+                 {"second", 0x1020, 1, true},
+                 {"selected", 0x3000, 8}};
+  Img.ExactDataObjects = {{0x3000, 8}};
+  Img.CodePtrRelocSlots = {0x3000, 0x3028};
+  Img.DataPtrRelocSlots.insert(0x3020);
+  Img.DataPtrRelocTargetOwners[0x3020] = 0x3000;
+
+  llvm::LLVMContext Context;
+  llvm::Module Module("local-got", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *I64 = B.getInt64Ty();
+  auto *Storage = new llvm::GlobalVariable(
+      Module, llvm::ArrayType::get(I64, 6), false,
+      llvm::GlobalValue::ExternalLinkage, nullptr, "__nd_codeptr_3000");
+  auto *Type = llvm::FunctionType::get(I64, {I64}, false);
+  const auto Function = [&](const char *Name, va_t Addr) {
+    auto *F = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                     Name, Module);
+    rewrite_source::setOriginalVA(*F, Addr);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    return F;
+  };
+  auto *First = Function("first", 0x1000);
+  B.CreateRet(B.CreateAdd(First->getArg(0), B.getInt64(5)));
+  auto *Second = Function("second", 0x1020);
+  B.CreateRet(B.CreateAdd(Second->getArg(0), B.getInt64(17)));
+  auto *Run = Function("swap_call", 0x1040);
+  const auto Load = [&](unsigned Index) {
+    return B.CreateLoad(I64, B.CreateConstGEP1_64(I64, Storage, Index), true);
+  };
+  auto *Slot = B.CreateIntToPtr(Load(4), B.getPtrTy());
+  auto *Callee = B.CreateLoad(I64, Slot, true);
+  B.CreateStore(Load(5), Slot, true);
+  B.CreateRet(B.CreateCall(Type, B.CreateIntToPtr(Callee, B.getPtrTy()),
+                           {Run->getArg(0)}));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  const auto Print = [&] {
+    CEmitterOptions Opts;
+    Opts.TheArch = Img.Arch;
+    Opts.Format = Img.Format;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(LLVMCEmitter().emit(Module, OS, Opts, nullptr, &Img));
+    return Source;
+  };
+  auto Source = Print();
+  EXPECT_TRUE(Storage->isDeclaration());
+  EXPECT_EQ(Module.global_size(), 1u);
+  EXPECT_EQ(Source.find("extern uint64_t off_3020;"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  return swap_call(7) != 12 || swap_call(7) != 24;
+}
+)c");
+  // An unowned word, a different object, or a runtime global needs its
+  // provider.
+  Img.DataPtrRelocSlots.clear();
+  EXPECT_NE(Print().find("extern uint64_t off_3028;"), std::string::npos);
+  Img.DataPtrRelocSlots.insert(0x3020);
+  Img.DataPtrRelocTargetOwners[0x3020] = 0x3010;
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.DataPtrRelocTargetOwners[0x3020] = 0x3000;
+  Put(Img.Raw, 40, 3);
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Put(Img.Raw, 40, 4);
+  Img.DataPtrRelocSlots.insert(0x3028);
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.DataPtrRelocSlots.erase(0x3028);
+  Img.RuntimeFunctionAddrs.insert(0x1020);
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.RuntimeFunctionAddrs.clear();
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      0x3020, RuntimeCallablePointerSlotKind::ELFTLSDescriptor));
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.RuntimeCallablePointerSlots.pop_back();
+  EXPECT_EQ(Print().find("extern uint64_t off_3020;"), std::string::npos);
+
+  // Moving the object separately would strand the second word.
+  B.SetInsertPoint(Run->getEntryBlock().getTerminator());
+  B.CreateLoad(I64, B.CreateConstGEP1_64(I64, Slot, 1), true);
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+}
+
 TEST(LLVMCPointerAddresses, ObjectsBesideAnELFResolverKeepTheirOwnStorage) {
   // One external mirror spans the GOT, a writable callback, an initialized
   // word and a pair of words in BSS. Only the resolver needs the loader.

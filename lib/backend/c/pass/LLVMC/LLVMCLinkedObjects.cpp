@@ -29,6 +29,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DataSymbolBinding.h"
+#include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -293,6 +294,10 @@ struct ObjectDefinition {
   uint64_t Size = 0;
   std::vector<ObjectUse> Uses;
   llvm::Constant *Initializer = nullptr;
+  bool GOT = false;
+  bool Required = false;
+  ObjectDefinition *Pointee = nullptr;
+  llvm::GlobalVariable *Global = nullptr;
 };
 
 using ObjectDefinitions = std::map<va_t, ObjectDefinition>;
@@ -486,6 +491,80 @@ objectInitializer(llvm::Module &Module, const BinaryImage &Image, va_t Addr,
       It->second, Module.getDataLayout().getIntPtrType(Context));
 }
 
+// A local GOT word can name a writable object in the same mirror. Check
+// every access through the loaded address as well as direct mirror uses.
+// An alignment test observes only low bits preserved by the new definition.
+bool localAddressUsesFit(llvm::LoadInst &Load, const llvm::DataLayout &Layout,
+                         va_t Address, uint64_t Size) {
+  StorageAddresses Derived(Load, Layout, /*FollowIntToPtr=*/true);
+  const auto Alignment = llvm::commonAlignment(
+      llvm::Align(limits::kMaxEmbeddedDataAlignment), Address);
+  for (const auto &[Value, Link] : Derived.Links)
+    for (llvm::Use &Use : Value->uses()) {
+      if (Derived.Links.count(Use.getUser()))
+        continue;
+      if (Link.Offset.isNegative() || Link.Offset.uge(Size))
+        return false;
+      if (accessFits(Use, Layout, Size - Link.Offset.getZExtValue()))
+        continue;
+      const auto *Op = llvm::dyn_cast<llvm::BinaryOperator>(Use.getUser());
+      if (!Op || Op->getOpcode() != llvm::Instruction::And)
+        return false;
+      const auto *Mask = llvm::dyn_cast<llvm::ConstantInt>(
+          Op->getOperand(1 - Use.getOperandNo()));
+      if (!Mask || Mask->getValue().uge(Alignment.value()))
+        return false;
+    }
+  return true;
+}
+
+// Unlike a symbol lookup, each local entry has one image-relative
+// initializer. Keep the word itself and every load from it in the C unit.
+bool localGOTInitializer(const BinaryImage &Image, va_t Slot,
+                         ObjectDefinition &Word, ObjectDefinitions &Objects,
+                         const llvm::DataLayout &Layout,
+                         const RelocationProvenanceIndex &Relocations) {
+  const unsigned Width = Image.getPointerSize();
+  if (Image.hasBytePatchIn(Slot, Width) ||
+      Image.readOnlyAfterRelocations(Slot, Width) ||
+      overlapsRuntimeCallablePointerSlot(Image, Slot, Width, &Relocations) ||
+      Image.findImportAt(Slot))
+    return false;
+  const bool Code = Image.CodePtrRelocSlots.contains(Slot);
+  if (Code == Image.DataPtrRelocSlots.contains(Slot))
+    return false;
+  va_t Address = 0;
+  if (!Code) {
+    const auto *Bytes = Image.readVA(Slot, Width);
+    if (!Bytes || Image.RelDataPtrRelocSlots.contains(Slot) ||
+        Image.RelCodeRelocSlots.contains(Slot) ||
+        hasRelocationProvenanceIn(Image, Slot - (Width - 1), Slot,
+                                  &Relocations) ||
+        hasRelocationProvenanceIn(Image, Slot + 1, Slot + Width, &Relocations))
+      return false;
+    Address = readPtr(Bytes, Width == 8, archLittleEndian(Image.Arch));
+    const auto Target = Objects.find(Address);
+    const auto Owner = Image.DataPtrRelocTargetOwners.find(Slot);
+    const auto *Section = Image.getSectionFor(Address);
+    if (Target == Objects.end() || Target->second.GOT || !Section ||
+        Image.hasBytePatchIn(Address, Target->second.Size) ||
+        Owner == Image.DataPtrRelocTargetOwners.end() ||
+        !Section->contains(Owner->second))
+      return false;
+    Word.Pointee = &Target->second;
+    Word.Pointee->Required = true;
+  }
+  for (auto [Use, Offset, Displacement] : Word.Uses) {
+    auto *Load = llvm::dyn_cast<llvm::LoadInst>(Use->getUser());
+    if (Offset || Displacement || !Load ||
+        Load->getType() != Layout.getIntPtrType(Load->getContext()) ||
+        (Word.Pointee &&
+         !localAddressUsesFit(*Load, Layout, Address, Word.Pointee->Size)))
+      return false;
+  }
+  return true;
+}
+
 void separateObjects(llvm::GlobalVariable &Storage, va_t Base,
                      const BinaryImage &Image,
                      const RelocationProvenanceIndex &Relocations,
@@ -517,6 +596,22 @@ void separateObjects(llvm::GlobalVariable &Storage, va_t Base,
       return;
     Object.Size = Extent.Size;
   }
+  if (auto Local = mipsLocalGOT(Image);
+      Local && Local->Begin >= Base && Local->End <= End) {
+    const unsigned Width = Image.getPointerSize();
+    for (const auto *Slots :
+         {&Image.CodePtrRelocSlots, &Image.DataPtrRelocSlots})
+      for (auto It = Slots->lower_bound(Local->Begin);
+           It != Slots->end() && *It < Local->End; ++It) {
+        if (*It % Width || Width > Local->End - *It)
+          return;
+        auto [Word, Added] = Objects.try_emplace(*It);
+        if (!Added)
+          return;
+        Word->second.Size = Width;
+        Word->second.GOT = true;
+      }
+  }
   va_t PreviousEnd = Base;
   for (const auto &[Addr, Object] : Objects) {
     if (Addr < PreviousEnd)
@@ -529,25 +624,45 @@ void separateObjects(llvm::GlobalVariable &Storage, va_t Base,
   if (!collectObjectUses(Storage, Base, Bytes.getFixedValue(), Addresses,
                          Objects))
     return;
+  for (auto &[Addr, Object] : Objects)
+    if (Object.GOT && !Object.Uses.empty() &&
+        !localGOTInitializer(Image, Addr, Object, Objects, Layout, Relocations))
+      return;
   for (auto &[Addr, Object] : Objects) {
-    if (Object.Uses.empty())
+    if (Object.Uses.empty() && !Object.Required)
+      continue;
+    if (Module.getNamedValue(makeNdDataSymbol(Addr)))
+      return;
+    if (Object.Pointee)
       continue;
     Object.Initializer = objectInitializer(Module, Image, Addr, Object.Size,
                                            Relocations, Entries);
-    if (!Object.Initializer || Module.getNamedValue(makeNdDataSymbol(Addr)))
+    if (!Object.Initializer)
       return;
   }
   auto &Ctx = Module.getContext();
+  // Create all storage before taking any object's address. The GOT may
+  // precede or follow the object it names.
   for (auto &[Addr, Object] : Objects) {
-    if (!Object.Initializer)
+    if (!Object.Initializer && !Object.Pointee)
       continue;
-    auto *Global = new llvm::GlobalVariable(
-        Module, Object.Initializer->getType(), /*isConstant=*/false,
+    auto *Type = Object.Initializer ? Object.Initializer->getType()
+                                    : Layout.getIntPtrType(Ctx);
+    Object.Global = new llvm::GlobalVariable(
+        Module, Type, /*isConstant=*/false,
         Bound.count(Addr) ? llvm::GlobalValue::ExternalLinkage
                           : llvm::GlobalValue::InternalLinkage,
         Object.Initializer, makeNdDataSymbol(Addr));
-    Global->setAlignment(llvm::commonAlignment(
+    Object.Global->setAlignment(llvm::commonAlignment(
         llvm::Align(limits::kMaxEmbeddedDataAlignment), Addr));
+  }
+  for (auto &[Addr, Object] : Objects) {
+    auto *Global = Object.Global;
+    if (!Global)
+      continue;
+    if (Object.Pointee)
+      Global->setInitializer(llvm::ConstantExpr::getPtrToInt(
+          Object.Pointee->Global, Layout.getIntPtrType(Ctx)));
     for (auto [Use, Offset, Displacement] : Object.Uses) {
       llvm::Constant *Named = llvm::ConstantExpr::getGetElementPtr(
           llvm::Type::getInt8Ty(Ctx), Global,
