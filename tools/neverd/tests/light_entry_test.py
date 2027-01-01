@@ -357,6 +357,27 @@ class LightEntry(unittest.TestCase):
                         else:
                             self.assertNotRegex(text, rb"(?m)^\s*return\b")
 
+    def test_cartridge_conditional_exchange(self):
+        image = self.root / "exchange.gba"
+        # ADR of a Thumb routine. The taken edge and the original return
+        # must survive both BXEQ and a conditional branch around BX.
+        for code in ("13ff2f01 3d00a0e3 1eff2fe1 00000000",
+                     "0000001a 13ff2fe1 3d00a0e3 1eff2fe1"):
+            image.write_bytes(cartridge(bytes.fromhex(
+                "11308fe2 090050e3 " + code + " 07307047")))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(code=code, args=args):
+                    status, text, errors, _ = self.both(*args, image)
+                    self.assertEqual(status, 0, errors)
+                    self.assertIn(b"if (", text)
+                    self.assertIn(b"return 0x3d;", text.lower())
+                    self.assertIn(b"+ 7", text)
+                    self.assertNotIn(b"__builtin_trap", text)
+                    self.assertNotIn(b"not-decompiled", text)
+                    self.assertNotIn(b"left out:", text)
+
     def test_cartridge_reset_behind_veneer(self):
         # BL to an ARM stub that exchanges into Thumb. Following the call
         # would treat the non-returning callee as an address to read.

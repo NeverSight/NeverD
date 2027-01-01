@@ -30,8 +30,11 @@ The image must fit the 32 MiB ROM window.
 The reset instruction is the entry point. The target need not be the first
 word after the header. Reachable instructions select ARM or Thumb state.
 A branch exchange can select a Thumb routine using a tagged literal or an
-address computed from the PC. The CFG builder also checks the producer in
-the current block before emitting a direct tail call. A word-aligned Thumb
+address computed from the PC. For a conditional ARM exchange, discovery
+also follows unshifted register copies and the fallthrough of a direct
+conditional branch. The CFG builder checks that every incoming path proves
+the same pointer, including the state bit. A conditional tail call keeps
+its original fallthrough when the condition fails. A word-aligned Thumb
 `bx pc` resumes in ARM state after the intervening halfword.
 
 In ARM state, a comparison immediately followed by `ldrls pc, [pc, Rn, lsl #2]`

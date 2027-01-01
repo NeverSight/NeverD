@@ -101,6 +101,54 @@ TEST(GameBoyAdvancePipeline, IndexedPCNeedsEverySlotAndAnUnbrokenGuard) {
   }
 }
 
+TEST(GameBoyAdvancePipeline, ConditionalExchangeNeedsAllIncomingDefinitions) {
+  for (uint32_t Producer : {0xe28f3019u,    // adr r3,0x080000f1
+                            0xe59f3010u,    // ldr r3,[pc,#16]
+                            0xe59f3011u}) { // ldr r3,[pc,#17] rotates right
+    SCOPED_TRACE(Producer);
+    auto Bytes = exchange(Producer);
+    Bytes.resize(0xf4);
+    auto Put = [&](unsigned At, uint32_t Value) {
+      llvm::support::endian::write32le(Bytes.data() + At, Value);
+    };
+    Put(0xd4, 0xe1a02003); // mov r2,r3
+    Put(0xd8, 0xe3500009); // cmp r0,#9
+    Put(0xdc, 0x012fff12); // bxeq r2
+    Put(0xe0, 0xe3a0003d); // mov r0,#61
+    Put(0xe4, 0xe12fff1e); // bx lr
+    const uint32_t Pointer = Base + 0xf1;
+    Put(0xe8, Producer == 0xe59f3011 ? llvm::rotl(Pointer, 8) : Pointer);
+    Put(0xf0, 0x47703007); // Thumb adds r0,#7; bx lr
+    for (bool Bypass : {false, true}) {
+      SCOPED_TRACE(Bypass);
+      if (Bypass) {
+        Put(0, 0xea000031);    // b 0xcc
+        Put(0xcc, 0x0a000001); // beq 0xd8 skips both definitions
+      }
+      auto Image = loadCartridge(Bytes);
+      ASSERT_TRUE(static_cast<bool>(Image))
+          << llvm::toString(Image.takeError());
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(*Image));
+      CFGBuilder Builder;
+      const std::set<va_t> Entries{Base, Base + 0xf0};
+      Builder.setKnownFuncEntries(&Entries);
+      const auto F = Builder.build(*Image, Dec, Image->Entry);
+      bool Direct = false;
+      bool Fallthrough = false;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::COND_BR) &&
+              Op.NumInputs && Op.Inputs[0].isConst())
+            Direct |= Op.Inputs[0].Offset == Base + 0xf0;
+          Fallthrough |= Op.Addr == Base + 0xe0;
+        }
+      EXPECT_EQ(Direct, !Bypass);
+      EXPECT_TRUE(Fallthrough);
+    }
+  }
+}
+
 TEST(GameBoyAdvancePipeline, BIOSServicesUseTheServiceByteOfTheCurrentImage) {
   auto Image = loadCartridge(exchange(0xe59f3000));
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
