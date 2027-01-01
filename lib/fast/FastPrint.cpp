@@ -186,9 +186,11 @@ static constexpr uint16_t PartsNamedAfter = 16;
 FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
                                  const RegisterModel &Registers,
                                  const ValueGraph &Values,
-                                 const ImageNames &Names)
+                                 const ImageNames &Names,
+                                 const llvm::DenseSet<va_t> &NeverReturns)
     : ParameterReader(Image, Registers, Values), Image(Image),
-      Registers(Registers), Values(Values), Names(Names) {}
+      Registers(Registers), Values(Values), Names(Names),
+      NeverReturns(NeverReturns) {}
 
 std::string FunctionPrinter::spellRegister(uint32_t Cell) const {
   for (const auto &[Named, Name] : Registers.CellNames)
@@ -4521,6 +4523,13 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     break;
   case StatementKind::TailCall:
     indent();
+    // A jump to a known non-returning function has no result, even
+    // where a different path through this caller returns a value.
+    if (S.A == NoValue && !S.ThroughSlot && NeverReturns.contains(S.Target)) {
+      callExpression(S, /*AsBits=*/false);
+      Out->append(jumpNote(S.Target));
+      break;
+    }
     // A function that returns nothing hands back nothing of where it goes,
     // and the jump still ends the path.
     if (!Flow->returnsNothing()) {

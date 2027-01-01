@@ -354,6 +354,8 @@ class LightEntry(unittest.TestCase):
                         self.assertEqual(b"return 0x3d;" in text.lower(), returns, text)
                         if returns:
                             self.assertIn(b"if (", text)
+                        else:
+                            self.assertNotRegex(text, rb"(?m)^\s*return\b")
 
     def test_cartridge_bios_integer_square_root(self):
         image = self.root / "sqrt.gba"

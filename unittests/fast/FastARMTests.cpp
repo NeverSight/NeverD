@@ -438,6 +438,25 @@ TEST(FastARM, AJumpTakesTheWordsItLeavesInPlace) {
       << Out;
 }
 
+TEST(FastARM, AJumpToANonReturningTargetHasNoResult) {
+  BinaryImage Image = armWordsImage(
+      {
+          0xea000000, // 0x401000 enter: b restart
+          0xeaffffff, // 0x401004 relay: b restart
+          0xef000000, // 0x401008 restart: swi SoftReset
+      },
+      BinaryFormat::Raw);
+  Image.ARMGameBoyAdvance = true;
+  const auto Out = fasttest::decompile(
+      Image, {{0x401000, "enter"}, {0x401004, "relay"}, {0x401008, "restart"}});
+  EXPECT_NE(Out.find("__gba_swi_soft_reset();"), std::string::npos) << Out;
+  for (auto Name : {"enter", "relay"}) {
+    const auto Text = functionText(Out, Name);
+    EXPECT_NE(Text.find("restart();"), std::string::npos) << Out;
+    EXPECT_EQ(Text.find("return"), std::string::npos) << Out;
+  }
+}
+
 TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
   BinaryImage Image;
   Image.Arch = Arch::ARM;

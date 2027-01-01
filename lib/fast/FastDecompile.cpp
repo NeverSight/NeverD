@@ -704,7 +704,7 @@ public:
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values, &Image),
         ParameterReader(Image, Registers, Values),
-        Printer(Image, Registers, Values, Names) {
+        Printer(Image, Registers, Values, Names, NeverReturns) {
     Explorer.setRegisters(Model);
     // A code address held as a value may carry the low bits a jump
     // through it clears.
