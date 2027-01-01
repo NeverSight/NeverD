@@ -962,6 +962,13 @@ private:
                               const JumpFindings *Known,
                               const std::string *FloatingFailure,
                               bool CutShared);
+  void refusePageListing() {
+    *PageBudget = 0;
+    Function.Refusal =
+        "the foreground FAST instruction budget cannot cover the listing";
+    WalkFailed = true;
+  }
+
   bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
@@ -1463,10 +1470,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     // proved miss before building a graph or evaluating either pass.
     if (Guess && PageBudget && Function.Instructions.size() >= *PageBudget &&
         repeatsPageWalk(Function, Before - *PageBudget)) {
-      *PageBudget = 0;
-      Function.Refusal =
-          "the foreground FAST instruction budget cannot cover the listing";
-      WalkFailed = true;
+      refusePageListing();
       return false;
     }
     // As the walk that is not kept did.
@@ -2155,13 +2159,18 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   Walked = nullptr;
   if (Kept)
     Kept->dropWalk(I);
-  if (Read) {
+  // A direct call can make this the first point at which the listing's
+  // cost is known. Do not pack a body that the page cannot afford to read.
+  const bool Save = Read && Kept && listsAlike() &&
+                    (!PageBudget ||
+                     repeatsPageWalk(Function, Before - *PageBudget,
+                                     /*AllowDirectCalls=*/EndingCalls.empty()));
+  if (Save && PageBudget && Function.Instructions.size() >= *PageBudget) {
+    refusePageListing();
+  } else if (Read) {
     // Before the summary analyzes the body, which is the text's to do anew.
     KeptBody *Body = nullptr;
-    if (Kept && listsAlike() &&
-        (!PageBudget ||
-         repeatsPageWalk(Function, Before - *PageBudget,
-                         /*AllowDirectCalls=*/EndingCalls.empty()))) {
+    if (Save) {
       countOperations();
       Body = Kept->keepBody(I, parts(), Room);
     }
