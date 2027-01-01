@@ -206,6 +206,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "acpi_dev_get_first_match_dev",
                    "acpi_dev_get_next_match_dev"},
                   true)
+           .Cases({"__mutex_init", "mutex_init_generic", "mutex_lock",
+                   "mutex_unlock", "mutex_trylock", "mutex_is_locked",
+                   "mutex_lock_interruptible", "mutex_lock_killable"},
+                  true)
            .Cases({"__init_rwsem", "x86_match_cpu", "si_meminfo",
                    "acpi_walk_namespace", "kmem_cache_create",
                    "__kmem_cache_create", "kmem_cache_destroy",

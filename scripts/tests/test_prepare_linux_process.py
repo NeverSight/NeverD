@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from prepare_linux_process import process_options, unique_object
 from linux_driver_callbacks import pointer_symbol, prepare_driver_objects
 from linux_module_providers import provider_paths
-from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_layouts, driver_types,
+from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_btf_types, driver_layouts, driver_types,
                                   module_options, per_cpu_template, queue_layout, socket_buffer_layout,
                                   driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
 from linux_device_tree import device_tree_node, node_properties, parse_tree, read_tree
@@ -3195,6 +3195,70 @@ class ModuleImageTests(unittest.TestCase):
             self.assertNotIn("spinlock_layout", config["environment"])
             with self.assertRaisesRegex(ValueError, "requires qrwlock"):
                 module_options(kernel, module, {"environment": dict(rwlock_layout="qspinlock")})
+
+    def test_mutex_initializer_checks_guest_words_and_explicit_oem_writes(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            word = 4 if arch == "x86" else 8
+            layout = "ilp32-osq" if word == 4 else "lp64-osq"
+            env = dict(mutex_layout=layout, mutex_owner="0xff800100")
+            size = 3 * word + 8
+            lock = [("owner", 0, word, "atomic_long_t"),
+                    ("wait_lock", word, 4, "raw_spinlock_t"),
+                    ("osq", word + 4, 4, "struct optimistic_spin_queue"),
+                    ("wait_list", word + 8, 2 * word, "struct list_head")]
+            helpers = [self.table("optimistic_spin_queue", 4, [("tail", 0, 4, "struct atomic_t")]),
+                       self.table("raw_spinlock", 4, [("raw_lock", 0, 4, "arch_spinlock_t")]),
+                       self.table("list_head", 2 * word, [("next", 0, word, "struct list_head *"),
+                                                          ("prev", word, word, "struct list_head *")])]
+
+            def query(calls):
+                return driver_types(env, arch, lambda: dict(arch=arch, imports=calls))
+
+            def prepare(options, btf=None):
+                readers = {} if btf is None else dict(driver_reader=lambda: btf, driver_objects=lambda e: None)
+                return module_options(kernel, module, {"environment": options}, **readers)["environment"]
+
+            row = dict(name="__mutex_init", kind="function", branches=1)
+            generic = dict(row, name="mutex_init_generic")
+            names = query([row])
+            self.assertEqual(names, query([generic]))
+            self.assertEqual(names, query([row, generic]))
+            self.assertEqual(driver_btf_types(names, arch, module_btf=True), names)
+            if arch == "x86":
+                fixed = ["work_struct", "timer_list"]
+                self.assertEqual(driver_btf_types(fixed, arch), [])
+                self.assertEqual(driver_btf_types([*names, *fixed], arch, module_btf=True), names)
+                with self.assertRaisesRegex(ValueError, "i386 driver BTF"):
+                    driver_btf_types(fixed, arch, module_btf=True)
+                with self.assertRaisesRegex(ValueError, "i386 driver BTF"):
+                    driver_btf_types([*names, "unrecognized"], arch)
+            for bad in ([], [dict(row, branches=0)], [generic, dict(row, kind="object")]):
+                with self.assertRaisesRegex(ValueError, "direct"):
+                    query(bad)
+            record = self.table("mutex", size, lock)
+            checked = driver_layouts([record, *helpers], names, mutex_layout=layout)
+            self.assertEqual(checked["mutex"], size)
+            self.assertEqual(prepare(env, checked)["mutex_layout"], layout)
+            self.assertEqual(prepare(dict(mutex_owner=8))["mutex_owner"], 8)
+            for bad in ("lp64-osq" if word == 4 else "ilp32-osq", None, "debug"):
+                with self.assertRaisesRegex(ValueError, "mutex_layout"):
+                    prepare(dict(env, mutex_layout=bad))
+            for bad in (dict(record, size=size + 4), self.table("mutex", size, lock[:-1]),
+                        self.table("mutex", size, [("owner", 0, word, "int"), *lock[1:]])):
+                with self.assertRaises(ValueError):
+                    driver_layouts([bad, *helpers], names, mutex_layout=layout)
+            oem = dict(env, mutex_layout="lp64-osq-clear-oem")
+            with self.assertRaisesRegex(ValueError, "mutex_layout"):
+                prepare(oem, checked)
+            if word == 8:
+                android = self.table("mutex", 48, [*lock, ("android_oem_data1", 32, 16, "u64 [2]")])
+                extended = driver_layouts([android, *helpers], names, mutex_layout=layout)
+                for choice in (env, oem):
+                    self.assertEqual(prepare(choice, extended)["mutex_layout"], choice["mutex_layout"])
+                with self.assertRaises(ValueError):
+                    driver_layouts([dict(record, size=48), *helpers], names, mutex_layout=layout)
 
     def test_rwsem_operations_validate_owner_and_reader_release(self):
         for arch in ("x86", "x86_64", "aarch64"):

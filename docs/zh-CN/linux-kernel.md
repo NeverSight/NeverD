@@ -3703,9 +3703,9 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 ### 执行模块中的互斥锁操作
 
-对于已经初始化、首个 8 字节为所有者的普通非 RT、非调试 LP64 互斥锁，独立模块可以用 `mutex_owner` 指定唯一调用者。该值是非零、8 字节对齐的来宾任务地址。若 arm64 配置了 `current_task`，使用 `"mutex_owner":"current_task"` 或该区块的实际地址。配置 `kernel_id` 时由内核提供实现，不能再指定该字段。
+对于已经初始化的普通非 RT、非调试互斥锁，独立模块可以用 `mutex_owner` 指定唯一调用者。锁起始处的[所有者字段](https://github.com/torvalds/linux/blob/v6.1/include/linux/mutex.h#L59-L65)在 i386 占 4 字节，在 x86-64 和 arm64 占 8 字节。该值是非零、8 字节对齐的来宾任务地址。若 arm64 配置了 `current_task`，使用 `"mutex_owner":"current_task"` 或该区块的实际地址。配置 `kernel_id` 时由内核提供实现，不能再指定该字段。
 
-将 `NeverDLinuxKernelFixtures` 中的 `X64-mutex-O2.ko` 或 `AArch64-mutex-O2.ko` 绑定为 `demo` 后，下例检查加锁、所有者、尝试加锁失败及相邻字节，成功返回 `0x2A`。
+将 `NeverDLinuxKernelFixtures` 中的 `X64-mutex-O2.ko` 或 `AArch64-mutex-O2.ko` 绑定为 `demo` 后，下例检查加锁、所有者、尝试加锁失败及相邻字节，成功返回 `0x2A`。换成 `I386-mutex-O2.ko` 时，把参数和 `mutex_owner` 都改为 `"0xabc00100"`。此时任务地址必须能用 32 位表示，[最低三位留给锁状态](https://github.com/torvalds/linux/blob/v6.1/kernel/locking/mutex.c#L59-L76)。
 
 ```json
 {
@@ -3724,14 +3724,17 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 ### 初始化模块的互斥锁
 
-独立模块调用 [`__mutex_init`](https://github.com/torvalds/linux/blob/v6.12/kernel/locking/mutex.c) 或 [`mutex_init_generic`](https://github.com/torvalds/linux/blob/v7.0/kernel/locking/mutex.c) 时，先核对目标内核，再指定 `mutex_layout`。两种布局均要求非 RT、非调试的 LP64 内核，原始自旋锁占 4 字节，并启用 `CONFIG_MUTEX_SPIN_ON_OWNER`。模型清零所有者、等待锁和乐观自旋队列，把偏移 16 和 24 的两个指针都设为偏移 16 处的等待链表头地址。
+独立模块调用 [`__mutex_init`](https://github.com/torvalds/linux/blob/v6.12/kernel/locking/mutex.c) 或 [`mutex_init_generic`](https://github.com/torvalds/linux/blob/v7.0/kernel/locking/mutex.c) 时，先核对目标内核，再指定 `mutex_layout`。这些布局都要求非 RT、非调试的互斥锁，原始自旋锁占 4 字节，并启用 `CONFIG_MUTEX_SPIN_ON_OWNER`。初始化会清零所有者、等待锁和乐观自旋队列，让等待链表的两个指针都指向链表头。两个指针在 i386 的偏移为 12 和 16，在 x86-64 和 arm64 的偏移为 16 和 24。
 
 | `mutex_layout` | 来宾写入范围 | `helper_bytes` |
 |---|---|---|
+| `ilp32-osq` | 初始化 4 字节对齐的 i386 互斥锁 | 20 |
 | `lp64-osq` | 初始化前 32 字节，保留后面的字段 | 32 |
 | `lp64-osq-clear-oem` | 另将偏移 32 和 40 的两个 64 位 Android OEM 字段清零 | 48 |
 
-仅在启用 `CONFIG_ANDROID_VENDOR_OEM_DATA` 且初始化函数确实清零这两个字段时选第二种。对照 [Android 15 6.6](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/kernel/locking/mutex.c) 和 [Android 16 6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/kernel/locking/mutex.c) 的实现可见，仅凭 `struct mutex` 大小无法区分这两种行为。未声明布局或目标范围不可写时，调用在写入前停止。仅初始化无需 `mutex_owner`，后续加锁时再指定。绑定了 `kernel_id` 的模块使用内核自身的实现。
+选项文件指定了 `mutex_layout` 时，`--driver-layouts` 会检查初始化函数的直接调用，并通过 BTF 核对互斥锁、等待锁、乐观自旋队列和链表指针。加 `--module-btf` 可使用模块自带的类型信息。
+
+仅在启用 `CONFIG_ANDROID_VENDOR_OEM_DATA` 且初始化函数确实清零这两个字段时选 `lp64-osq-clear-oem`。对照 [Android 15 6.6](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/kernel/locking/mutex.c) 和 [Android 16 6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/kernel/locking/mutex.c) 的实现可见，仅凭 `struct mutex` 大小无法区分这两种行为。未声明布局或目标范围不可写时，调用在写入前停止。仅初始化无需 `mutex_owner`，后续加锁时再指定。绑定了 `kernel_id` 的模块使用内核自身的实现。
 
 延用上节任一模块，下例检查 OEM 字段、链表指针和相邻保护值。成功返回 `0x2A`。
 

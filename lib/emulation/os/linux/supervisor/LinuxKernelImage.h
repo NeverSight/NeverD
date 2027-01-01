@@ -427,7 +427,7 @@ decodeUSBControl(const llvm::json::Value &Input, bool I386);
 
 /// Explicit initializer writes for a non-RT, non-debug LP64 mutex.
 /// The presence of vendor fields alone does not imply they are cleared.
-enum class KernelMutexLayout { LP64OSQ, LP64OSQClearOEM };
+enum class KernelMutexLayout { ILP32OSQ, LP64OSQ, LP64OSQClearOEM };
 
 /// Non-RT rw_semaphore with an optimistic spin queue and wait_list.
 /// The initializer may clear three additional Android words on LP64.

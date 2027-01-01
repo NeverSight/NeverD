@@ -1504,6 +1504,21 @@ def scoped_driver_types(env, arch, imports, providers, *, linked=False):
     return list(dict.fromkeys(names))
 
 
+MUTEX_TYPES = ("mutex", "optimistic_spin_queue", "raw_spinlock", "list_head")
+
+
+def driver_btf_types(names, arch, *, module_btf=False):
+    """Keep fixed i386 driver layouts out of the BTF query."""
+    if arch != "x86":
+        return names
+    fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
+             "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
+    requested = list(MUTEX_TYPES) if "mutex" in names else []
+    if set(names).difference(fixed, requested) or (module_btf and not requested):
+        raise ValueError("i386 driver BTF supports mutex initialization only")
+    return requested
+
+
 def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     """Choose layouts from the actual registration imports and requested work."""
     records = env.get("driver_registrations", [])
@@ -1638,11 +1653,11 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
                 character, objects, fixed_objects, cache_args, platform_calls, transport_calls,
                 generic_netlink, pv_query, serial_driver, urb,
-                "x86_cpu" in env, "rwsem_layout" in env)):
+                "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
             raise ValueError("--driver-layouts requires deferred_work, module_timers, xarray_mark_shift, x86_cpu, "
                              "pv_cpuid, genl_family, uart_driver, usb_urb_size, "
-                             "rwsem_layout, rwlock_layout, "
+                             "rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
                              "io_region, rhashtable, net_device, "
                              "pernet_device, pernet_subsys, "
@@ -1699,6 +1714,16 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         direct(("x86_match_cpu",), "expected a direct x86_match_cpu import")
         if arch == "x86_64":
             names.append("x86_cpu_id")
+    if "mutex_layout" in env:
+        initializers = {"__mutex_init", "mutex_init_generic"}
+        used = initializers.intersection(r["name"] for r in table["imports"])
+        if not used:
+            raise ValueError("expected a direct kernel mutex initializer import")
+        for symbol in sorted(used):
+            direct((symbol,), f"expected a direct {symbol} import")
+        for tag in MUTEX_TYPES:
+            if tag not in names:
+                names.append(tag)
     if "rwsem_layout" in env:
         operations = {"__init_rwsem", "down_read", "down_write", "down_read_trylock",
                       "down_write_trylock", "down_read_killable", "down_write_killable",
@@ -1935,7 +1960,7 @@ def tty_termios(arch, imports, exports, read_bytes):
     return {"size": 4096, "bytes_hex": data.hex()}
 
 
-def driver_layouts(types, names, *, pernet_member=None, work_members=()):
+def driver_layouts(types, names, *, mutex_layout=None, pernet_member=None, work_members=()):
     """Check driver layouts, CPU hotplug enumerators and the owner offsets."""
     records = btf_records(types, names)
     layouts = {}
@@ -1955,12 +1980,12 @@ def driver_layouts(types, names, *, pernet_member=None, work_members=()):
             raise ValueError("invalid CPU hotplug state limits in kernel BTF")
         layouts["cpuhp_state"] = states
 
-    def struct(name):
+    def struct(name, alignment=8):
         record = records[name]
         size = record["size"]
         if (record["kind"] != "struct" or record.get("defined") is not True or
-                type(size) is not int or not 0 < size <= 0xffffffff or size % 8):
-            raise ValueError(f"unsupported LP64 {name} layout in kernel BTF")
+                type(size) is not int or not 0 < size <= 0xffffffff or size % alignment):
+            raise ValueError(f"unsupported {name} layout in kernel BTF")
         return record
 
     def offset(record, name, width, spelling):
@@ -2153,6 +2178,21 @@ def driver_layouts(types, names, *, pernet_member=None, work_members=()):
         check_qrwlock(btf_records(types, RWLOCK_TYPES))
         layouts["rwlock_layout"] = "qrwlock"
 
+    # An rhashtable alone only consumes the size of its embedded mutex.
+    # Require the lock fields when the caller selects an initializer.
+    if mutex_layout is not None:
+        word = 4 if mutex_layout == "ilp32-osq" else 8
+        mutex = struct("mutex", word)
+        if mutex["size"] not in ((20,) if word == 4 else (32, 48)):
+            raise ValueError("unsupported mutex layout in kernel BTF")
+        members = mutex["members"]
+        require_field(members, "owner", 0, word, "atomic_long_t")
+        require_field(members, "wait_lock", word, 4, "raw_spinlock_t")
+        require_field(members, "osq", word + 4, 4, "struct optimistic_spin_queue")
+        require_field(members, "wait_list", word + 8, 2 * word, "struct list_head")
+        if mutex["size"] == 48:
+            require_field(members, "android_oem_data1", 32, 16, "u64 [2]")
+        layouts["mutex"] = mutex["size"]
     if "rw_semaphore" in names:
         sem = struct("rw_semaphore")
         if sem["size"] not in (40, 64):
@@ -2166,14 +2206,15 @@ def driver_layouts(types, names, *, pernet_member=None, work_members=()):
         if sem["size"] == 64:
             require_field(members, "android_vendor_data1", 40, 8, "u64")
             require_field(members, "android_oem_data1", 48, 16, "u64 [2]")
+        layouts["rw_semaphore"] = sem["size"]
+    if "rw_semaphore" in names or mutex_layout is not None:
         for tag, name, spelling in (("optimistic_spin_queue", "tail", "struct atomic_t"),
                                     ("raw_spinlock", "raw_lock", "arch_spinlock_t")):
             lock = records[tag]
             if (lock["kind"] != "struct" or lock.get("defined") is not True or
                     lock["size"] != 4):
-                raise ValueError(f"unsupported {tag} in rw_semaphore")
+                raise ValueError(f"unsupported {tag} in mutex or rw_semaphore")
             require_field(lock["members"], name, 0, 4, spelling)
-        layouts["rw_semaphore"] = sem["size"]
     if "x86_cpu_id" in names:
         cpu = struct("x86_cpu_id")
         members = cpu["members"]
@@ -2437,12 +2478,13 @@ def driver_layouts(types, names, *, pernet_member=None, work_members=()):
             start = base + offset(container, leaf, timer["size"], "struct timer_list")
             layouts["pernet_timers"] = {pernet_member: start}
 
-    if "work_struct" in names or "rw_semaphore" in names or "pernet_operations" in names:
-        links = struct("list_head")
-        if links["size"] != 16:
+    if mutex_layout is not None or any(t in names for t in ("work_struct", "rw_semaphore", "pernet_operations")):
+        word = 4 if mutex_layout == "ilp32-osq" else 8
+        links = struct("list_head", word)
+        if links["size"] != 2 * word:
             raise ValueError("unsupported list_head size")
-        require_field(links["members"], "next", 0, 8, "struct list_head *")
-        require_field(links["members"], "prev", 8, 8, "struct list_head *")
+        require_field(links["members"], "next", 0, word, "struct list_head *")
+        require_field(links["members"], "prev", word, word, "struct list_head *")
     if "work_struct" in names:
         work = struct("work_struct")
         if work["size"] < 32:
@@ -2989,9 +3031,9 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                                         not registrations and "xarray_mark_shift" not in env and
                                         "deferred_work" not in env and "x86_cpu" not in env and
                                         "module_timers" not in env and "rwsem_layout" not in env and
-                                        "rwlock_layout" not in env))):
+                                        "mutex_layout" not in env and "rwlock_layout" not in env))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, x86_cpu, rwsem_layout, rwlock_layout or XArray")
+                                 "deferred work, module timers, x86_cpu, rwsem_layout, mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
                 if not isinstance(work, list) or not 1 <= len(work) <= 64:
@@ -3039,7 +3081,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "deferred_work", "kernel_thread", "module_timers", "kernel_warnings", "jiffies",
                        "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "waitqueue_abi",
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
-                       "mutex_owner", "rwsem_reader_release",
+                       "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control", "i2c", "regmap", "smbus"}
             extra = env.keys() - allowed
             if extra:
@@ -3105,9 +3147,11 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             allowed = ("list-osq",) if arch == "x86" else ("list-osq", "list-osq-clear-android")
             if env["rwsem_layout"] not in allowed:
                 raise ValueError("invalid rwsem_layout for this architecture")
+        if "mutex_layout" in env:
+            allowed = ("ilp32-osq",) if arch == "x86" else ("lp64-osq", "lp64-osq-clear-oem")
+            if env["mutex_layout"] not in allowed:
+                raise ValueError("invalid mutex_layout for this architecture")
         if "mutex_owner" in env:
-            if arch == "x86" and "rwsem_layout" not in env:
-                raise ValueError("i386 mutex_owner requires rwsem_layout")
             owner = env["mutex_owner"]
             if owner == "current_task":
                 if arch != "aarch64" or "current_task" not in env:
@@ -3131,6 +3175,11 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             if ("rwlock_layout" in env and arch != "x86" and
                     layouts.get("rwlock_layout") != env["rwlock_layout"]):
                 raise ValueError("kernel BTF conflicts with rwlock_layout")
+            if "mutex_layout" in env:
+                # A 48-byte mutex may preserve the two OEM words on initialization.
+                sizes = {"ilp32-osq": (20,), "lp64-osq": (32, 48), "lp64-osq-clear-oem": (48,)}
+                if layouts.get("mutex") not in sizes[env["mutex_layout"]]:
+                    raise ValueError("kernel BTF conflicts with mutex_layout")
             if "rwsem_layout" in env and arch != "x86":
                 # The same 64-byte type may preserve or clear the Android
                 # fields. Only the selected initializer decides which.
@@ -3402,7 +3451,7 @@ def main():
             if args.current_task:
                 names.extend(("task_struct", "thread_info"))
             if args.driver_layouts:
-                names.extend(driver_names())
+                names.extend(driver_btf_types(driver_names(), kernel["arch"], module_btf=args.module_btf))
             standalone = args.module_btf and module.get("linux_module", {}).get("btf_kind") == "standalone"
             source = args.module if standalone else args.kernel
             paired = args.module if args.module_btf and not standalone else None
@@ -3457,16 +3506,10 @@ def main():
             return per_cpu_template(kernel["arch"], table if table is not None else imports(), exports(), read)
 
         def drivers():
-            names = driver_names()
-            if kernel["arch"] == "x86":
-                fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
-                         "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
-                if set(names) - fixed or args.module_btf:
-                    raise ValueError("i386 requires explicit bus offsets or fixed textsearch, "
-                                     "work, driver attribute and notifier layouts without BTF")
-                return {}
+            names = driver_btf_types(driver_names(), kernel["arch"], module_btf=args.module_btf)
             member = pernet_timer_member(base.get("environment", {}))
             layouts = driver_layouts(types(), names, pernet_member=member,
+                                     mutex_layout=base.get("environment", {}).get("mutex_layout"),
                                      work_members=delayed_members(base.get("environment", {}))) if names else {}
             if "class_create" in layouts:
                 legacy = layouts["class_create"]["class_size"] in (120, 152)

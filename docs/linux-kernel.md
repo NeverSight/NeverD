@@ -903,8 +903,8 @@ listed below, [text search](#register-a-text-search-algorithm) and
 for the 32-bit module. Bus and ACPI registration, bus notifiers, firmware
 requests, DMI, private slab caches, [workqueues and block majors](#track-a-workqueue-and-a-block-device-major),
 qspinlocks and queued read/write locks (including IRQ variants), wait
-queues, completions, inline
-IDAs and empty IDR and XArray cleanup use the guest word size. Startup policy can declare
+queues, completions, socket buffers, mutexes, inline IDAs and cleanup of
+empty IDRs and XArrays use the guest word size. Startup policy can declare
 USB and firmware driver settings, empty PCI, ACPI and network device
 inventories, a 32-bit DRM mask, disabled debugfs, no rescheduling and idle external queues.
 64-bit layouts and user process adapters do not apply to i386.
@@ -1612,11 +1612,11 @@ functions never service a call.
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
-| `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest LP64 lists |
+| `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest lists |
 | `__mutex_init` and `mutex_init_generic` | [Initialize a module mutex](#initialize-a-module-mutex) with an explicit guest layout |
-| `_raw_read_lock`, `_raw_write_lock`, trylock and unlock helpers | [Queued reader-writer locks](#use-a-queued-reader-writer-lock) with `rwlock_layout`. IRQ variants require LP64. |
+| `_raw_read_lock`, `_raw_write_lock`, trylock and unlock helpers | [Queued reader-writer locks](#use-a-queued-reader-writer-lock) with `rwlock_layout`, including IRQ variants |
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
-| `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT LP64 mutexes |
+| `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
@@ -6480,7 +6480,9 @@ A spinlock or a sleeping `rw_semaphore` uses a different layout.
 
 A standalone module can run an uncontended critical section when the
 [Linux mutex layout](https://github.com/torvalds/linux/blob/v6.12/include/linux/mutex_types.h)
-has the ordinary non-RT, non-debug LP64 owner word at offset zero.
+has the ordinary non-RT, non-debug owner word at offset zero. The
+[owner](https://github.com/torvalds/linux/blob/v6.1/include/linux/mutex.h#L59-L65)
+occupies four bytes on i386 and eight on x86-64 and arm64.
 Set `mutex_owner` to the caller's nonzero, eight-byte-aligned task
 identity. This is a guest value. It does not allocate a task structure.
 If an arm64 `current_task` block is present, use `"mutex_owner":"current_task"`
@@ -6490,6 +6492,9 @@ its own implementation and cannot use this option.
 For example, bind `X64-mutex-O2.ko` or `AArch64-mutex-O2.ko` from
 `NeverDLinuxKernelFixtures` as `demo`. The probe returns `0x2A` after
 checking ownership, a failed trylock and bytes surrounding the owner.
+For `I386-mutex-O2.ko` change both the argument and `mutex_owner` to
+`"0xabc00100"`. The owner must fit in 32 bits. Its low three bits are
+[reserved for lock state](https://github.com/torvalds/linux/blob/v6.1/kernel/locking/mutex.c#L59-L76).
 
 ```json
 {
@@ -6519,18 +6524,24 @@ lock classes are unsupported.
 
 When a standalone driver calls [`__mutex_init`](https://github.com/torvalds/linux/blob/v6.12/kernel/locking/mutex.c)
 or [`mutex_init_generic`](https://github.com/torvalds/linux/blob/v7.0/kernel/locking/mutex.c),
-supply `mutex_layout` after checking the target build. Both layouts
-require a non-RT, non-debug LP64 mutex with a four-byte raw spinlock
-and `CONFIG_MUTEX_SPIN_ON_OWNER=y`. The eight-byte owner, wait lock
-and spin queue are cleared. The two pointers at offsets 16 and 24
-both point to the embedded list head at offset 16.
+supply `mutex_layout` after checking the target build. These layouts
+require a non-RT, non-debug mutex with a four-byte raw spinlock and
+`CONFIG_MUTEX_SPIN_ON_OWNER=y`. Initialization clears the owner, wait
+lock and spin queue. Both links of the embedded wait list point to
+the list head. On i386 the links are at offsets 12 and 16. On x86-64
+and arm64 they are at offsets 16 and 24.
 
 | `mutex_layout` | Guest writes | `helper_bytes` |
 |---|---|---|
+| `ilp32-osq` | Initialize an i386 mutex with four-byte alignment | 20 |
 | `lp64-osq` | Initialize the shared prefix and leave later fields untouched | 32 |
 | `lp64-osq-clear-oem` | Also clear the two 64-bit Android OEM words at offsets 32 and 40 | 48 |
 
-Use the second layout only if the build enables `CONFIG_ANDROID_VENDOR_OEM_DATA`
+With `mutex_layout` in the options file, `--driver-layouts` checks for
+a direct initializer call and verifies the mutex, both locks and the
+list links in BTF. Add `--module-btf` to use the module's own type data.
+
+Use `lp64-osq-clear-oem` only if the build enables `CONFIG_ANDROID_VENDOR_OEM_DATA`
 and its initializer clears both words. Compare the [Android 15 6.6 initializer](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/kernel/locking/mutex.c)
 and [Android 16 6.12 initializer](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/kernel/locking/mutex.c).
 The size of `struct mutex` alone does not distinguish these behaviours.

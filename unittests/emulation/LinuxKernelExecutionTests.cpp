@@ -227,6 +227,10 @@ protected:
   void checkDriverFieldWidth();
   void checkFirmwarePolicy();
   void checkAccessories();
+  void checkMutexInit();
+  void checkMutexOwner();
+  void checkNestedMutex();
+  void checkMutexRefusals();
   void checkPacketCursors();
   void checkPacketCursorRefusals();
   void checkPacketQueues();
@@ -9634,11 +9638,24 @@ TEST_P(LinuxI386Execution, SpinlockRejectsContentionQueuesAndBadLayouts) {
 }
 
 TEST_P(LinuxKernelExecution, MutexInitializationWritesOnlyDeclaredFields) {
+  checkMutexInit();
+}
+
+TEST_P(LinuxI386Execution, MutexInitializationWritesOnlyDeclaredFields) {
+  checkMutexInit();
+}
+
+void LinuxKernelExecution::checkMutexInit() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto Fixture : {"mutex-O0.ko", "mutex-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     for (unsigned Mode : {0u, 1u, 2u, 5u}) {
       SCOPED_TRACE(Mode);
-      const auto *Layout = Mode == 5 ? "lp64-osq-clear-oem" : "lp64-osq";
+      if (Small && Mode == 5)
+        continue;
+      const auto *Layout = Small       ? "ilp32-osq"
+                           : Mode == 5 ? "lp64-osq-clear-oem"
+                                       : "lp64-osq";
       std::string Options =
           std::string(R"(,"symbol":"guest_mutex_init","mutex_layout":")") +
           Layout + "\"";
@@ -9653,9 +9670,11 @@ TEST_P(LinuxKernelExecution, MutexInitializationWritesOnlyDeclaredFields) {
       const auto &O = *Snapshot.getAsObject();
       EXPECT_EQ(O.getString("return_value"), "0x2A");
       EXPECT_EQ(O.getString("mutex_layout"), Layout);
-      EXPECT_EQ(O.getString("helper_bytes"), Mode == 2   ? "0x40"
-                                             : Mode == 5 ? "0x30"
-                                                         : "0x20");
+      const auto *Bytes = Small ? (Mode == 2 ? "0x24" : "0x14")
+                                : (Mode == 2   ? "0x40"
+                                   : Mode == 5 ? "0x30"
+                                               : "0x20");
+      EXPECT_EQ(O.getString("helper_bytes"), Bytes);
       const auto *Calls = O.getObject("kernel_calls");
       ASSERT_TRUE(Calls);
       EXPECT_EQ(
@@ -9686,8 +9705,9 @@ TEST_P(LinuxKernelExecution,
     EXPECT_NE(E.Diagnostic.find(Why), std::string::npos) << E.Diagnostic;
     EXPECT_EQ(report(*Scene).getAsObject()->getString("helper_bytes"), "0x0");
   }
-  for (auto Field : {R"(,"mutex_layout":"rt")", R"(,"mutex_layout":true)",
-                     R"(,"mutex_layout":null)"}) {
+  for (auto Field :
+       {R"(,"mutex_layout":"ilp32-osq")", R"(,"mutex_layout":"rt")",
+        R"(,"mutex_layout":true)", R"(,"mutex_layout":null)"}) {
     auto Invalid = create("mutex-O2.ko", Field);
     ASSERT_FALSE(bool(Invalid)) << Field;
     EXPECT_NE(llvm::toString(Invalid.takeError()).find("mutex_layout"),
@@ -9698,6 +9718,45 @@ TEST_P(LinuxKernelExecution,
   ASSERT_FALSE(bool(Linked));
   EXPECT_NE(llvm::toString(Linked.takeError()).find("without kernel_id"),
             std::string::npos);
+}
+
+TEST_P(LinuxI386Execution, MutexWritesExactlyTwentyBytesOrNone) {
+  for (auto Field : {R"(,"mutex_layout":"lp64-osq")",
+                     R"(,"mutex_layout":"lp64-osq-clear-oem")",
+                     R"(,"mutex_owner":"0x100000000")"}) {
+    auto Invalid = create("mutex-O2.ko", Field);
+    ASSERT_FALSE(bool(Invalid)) << Field;
+    llvm::consumeError(Invalid.takeError());
+  }
+  // A four-byte aligned object can end at a page boundary. One word less
+  // room must leave every byte intact, including owner and wait_lock.
+  for (unsigned Space : {20u, 16u}) {
+    const uint64_t Address = 0x60001000 - Space;
+    auto Scene =
+        create("mutex-O2.ko", std::string(R"(,"symbol":"guest_mutex_init",
+        "mutex_layout":"ilp32-osq","heap":{"size":4096,"fill":90},
+        "arguments":[4,)") + std::to_string(Address) +
+                                  "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &R = *Scene->Run;
+    auto E = llvm::cantFail(R.run());
+    if (Space == 20) {
+      ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+      EXPECT_EQ(word(R, Address), 0u);
+      EXPECT_EQ(word(R, Address + 4), 0u);
+      EXPECT_EQ(word(R, Address + 8), 0u);
+      EXPECT_EQ(word(R, Address + 12), Address + 12);
+      EXPECT_EQ(word(R, Address + 16), Address + 12);
+    } else {
+      EXPECT_EQ(E.State, ExecutionRunState::Failed);
+      EXPECT_NE(E.Diagnostic.find("not writable"), std::string::npos)
+          << E.Diagnostic;
+      EXPECT_EQ(llvm::cantFail(R.readMemory(Address, Space)),
+                std::vector<uint8_t>(Space, 90));
+    }
+    EXPECT_EQ(report(*Scene).getAsObject()->getString("helper_bytes"),
+              Space == 20 ? "0x14" : "0x0");
+  }
 }
 
 TEST_P(LinuxKernelExecution, MutexOEMWordsMustFitBeforeAnyWrite) {
@@ -9717,9 +9776,20 @@ TEST_P(LinuxKernelExecution, MutexOEMWordsMustFitBeforeAnyWrite) {
 }
 
 TEST_P(LinuxKernelExecution, UncontendedMutexUsesGuestOwnerWord) {
+  checkMutexOwner();
+}
+
+TEST_P(LinuxI386Execution, UncontendedMutexUsesGuestOwnerWord) {
+  checkMutexOwner();
+}
+
+void LinuxKernelExecution::checkMutexOwner() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto Fixture : {"mutex-O0.ko", "mutex-O2.ko"}) {
     SCOPED_TRACE(Fixture);
-    auto Scene = create(Fixture, R"(,"symbol":"guest_mutex",
+    auto Scene = create(Fixture, Small ? R"(,"symbol":"guest_mutex",
+        "arguments":["0xabc00100"],"mutex_owner":"0xabc00100")"
+                                       : R"(,"symbol":"guest_mutex",
         "arguments":["0xffff8000abc00100"],"mutex_owner":"0xffff8000abc00100")");
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto E = llvm::cantFail(Scene->Run->run());
@@ -9727,9 +9797,10 @@ TEST_P(LinuxKernelExecution, UncontendedMutexUsesGuestOwnerWord) {
     auto Snapshot = report(*Scene);
     const auto &O = *Snapshot.getAsObject();
     EXPECT_EQ(O.getString("return_value"), "0x2A");
-    EXPECT_EQ(O.getString("mutex_owner"), "0xFFFF8000ABC00100");
+    EXPECT_EQ(O.getString("mutex_owner"),
+              Small ? "0xABC00100" : "0xFFFF8000ABC00100");
     // Fourteen reads, eight committed owner changes, no other bytes.
-    EXPECT_EQ(O.getString("helper_bytes"), "0xB0");
+    EXPECT_EQ(O.getString("helper_bytes"), Small ? "0x58" : "0xB0");
     ASSERT_TRUE(O.getObject("kernel_calls"));
     EXPECT_EQ(O.getObject("kernel_calls")->getString("mutex_trylock"), "0x3");
     EXPECT_EQ(O.getObject("kernel_calls")->getString("mutex_unlock"), "0x4");
@@ -9737,8 +9808,18 @@ TEST_P(LinuxKernelExecution, UncontendedMutexUsesGuestOwnerWord) {
 }
 
 TEST_P(LinuxKernelExecution, MutexStatePersistsAcrossNestedCalls) {
+  checkNestedMutex();
+}
+
+TEST_P(LinuxI386Execution, MutexStatePersistsAcrossNestedCalls) {
+  checkNestedMutex();
+}
+
+void LinuxKernelExecution::checkNestedMutex() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   auto Owner =
-      X64 ? R"(,"mutex_owner":28672)"
+      (X64 || Small)
+          ? R"(,"mutex_owner":28672)"
           : R"(,"current_task":{"size":4096},"mutex_owner":"current_task")";
   auto Scene = create(
       "mutex-O2.ko",
@@ -9752,7 +9833,7 @@ TEST_P(LinuxKernelExecution, MutexStatePersistsAcrossNestedCalls) {
   uint64_t Task = 0;
   ASSERT_FALSE(O.getString("mutex_owner").value_or("").getAsInteger(0, Task));
   ASSERT_NE(Task, 0u);
-  if (X64)
+  if (X64 || Small)
     EXPECT_EQ(Task, 28672u);
   else
     EXPECT_EQ(O.getString("mutex_owner"), O.getString("current_task_base"));
@@ -9781,11 +9862,21 @@ TEST_P(LinuxKernelExecution, MutexStatePersistsAcrossNestedCalls) {
 }
 
 TEST_P(LinuxKernelExecution, MutexRefusesContentionInvalidMemoryAndUnlocks) {
+  checkMutexRefusals();
+}
+
+TEST_P(LinuxI386Execution, MutexRefusesContentionInvalidMemoryAndUnlocks) {
+  checkMutexRefusals();
+}
+
+void LinuxKernelExecution::checkMutexRefusals() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto [Mode, Why] : {std::pair{1, "current owner"},
                            {3, "aligned nonzero"},
                            {4, "not readable"},
                            {5, "not writable"},
-                           {6, "unmodeled kernel import"},
+                           {6, Small ? "unsupported i386 kernel helper"
+                                     : "unmodeled kernel import"},
                            {7, "waiters and handoff"},
                            {8, "current owner"},
                            {9, "would block"},
@@ -9820,8 +9911,8 @@ TEST_P(LinuxKernelExecution, MutexRefusesContentionInvalidMemoryAndUnlocks) {
   auto Linked =
       create("consumer.ko", R"(,"kernel_id":"provider","mutex_owner":8)");
   ASSERT_FALSE(bool(Linked));
-  EXPECT_NE(llvm::toString(Linked.takeError()).find("without kernel_id"),
-            std::string::npos);
+  const auto Why = llvm::toString(Linked.takeError());
+  EXPECT_NE(Why.find("without kernel_id"), std::string::npos) << Why;
 }
 
 TEST_P(LinuxKernelExecution, CopiesModuleFileBuffersWithGuestOffsets) {
