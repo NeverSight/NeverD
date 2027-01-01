@@ -742,8 +742,13 @@ void RegionFinder::follow(const MedVar &V, int64_t Source) {
     if (Arguments.contains(Key))
       Walk.reaches(Disp, 0);
     if (const auto At = Joins.find(Key); At != Joins.end())
-      for (const PhiNode *Phi : At->second)
+      for (const PhiNode *Phi : At->second) {
+        // A join at the same fixed base covers its own uses. Keep walking
+        // when the address moved: the span back to Source matters then.
+        if (Disp == Source && at(Phi->Output) == Source)
+          continue;
         Walk.leadsTo(medValueKey(Phi->Output), Disp);
+      }
     const auto At = Uses.find(Key);
     if (At == Uses.end())
       continue;
@@ -1195,8 +1200,16 @@ bool RegionFinder::collectTouches() {
     Travels.insert(Word.Op);
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis) {
-      if (!derived(Phi.Output) || at(Phi.Output) || idle(Phi.Output))
+      if (!derived(Phi.Output) || idle(Phi.Output))
         continue;
+      // Even a join with a proved displacement can survive as a run-time
+      // base in the C views. A later access through that base must reach
+      // the same bytes as a direct access (including a stack guard).
+      if (const auto Base = at(Phi.Output)) {
+        if (Uses.contains(medValueKey(Phi.Output)))
+          follow(Phi.Output, *Base);
+        continue;
+      }
       const auto Arm = [&](const MedVar &V) {
         if (const auto Source = at(V)) {
           hand(*Source);

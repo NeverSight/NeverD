@@ -676,6 +676,10 @@ bool CFGBuilder::isNoReturnCall(const InsnRecord &Rec) const {
   // made, such as error(3) with a constant nonzero status: a call that ends
   // its function's own code range does not return, whatever the callee.
   const va_t Next = Rec.Addr + Rec.Size;
+  if (Rec.IsIndirect && !Rec.IsCond && CurrentImg->AArch64LinuxKernel &&
+      CurrentImg->AArch64LinuxKernel->transfersToHost(
+          *CurrentImg, CurrentFuncEntry, Rec.Addr))
+    return true;
   if (codeRangeEndsAt(Rec.Addr, Next))
     return true;
   // Older kernel Images omit the nVHE function symbols. A call into the

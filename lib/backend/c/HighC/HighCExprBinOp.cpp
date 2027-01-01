@@ -35,6 +35,13 @@ namespace {
 /// The precedence of a cast expression, above every binary operator.
 constexpr int kCastPrecedence = 11;
 
+// A linker symbol can reside at VA zero in a flat image. It must still
+// participate in the rebuilt arithmetic, unlike a literal zero.
+bool isScalarZero(const HighExpr *Value) {
+  return Value && Value->Kind == ExprKind::Const && Value->ConstVal == 0 &&
+         !isAddressProvenance(Value->ConstProvenance);
+}
+
 constexpr int getOpPrecedence(NdOp Op) {
   switch (Op) {
   case NdOp::BOOL_OR:
@@ -241,9 +248,28 @@ std::optional<std::string> HighCWriter::logicalChoiceStr(const HighExpr &E,
 }
 
 std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
-  // Integer arithmetic and bitwise operators cannot take an array operand;
-  // a string literal among the operands contributes its address.
+  // A slice of address bits is an integer use as well. Do not extend the
+  // view to aggregate results: their slices select named return fields.
+  if (E.Op == NdOp::SUBBYTES && E.Type && E.Type->Kind == NdTypeKind::Int &&
+      E.Operands[0]->Type && E.Operands[0]->Type->Kind == NdTypeKind::Ptr) {
+    const HighExpr *Source = E.Operands[0].get();
+    const bool Added = IntegerViewOperands.insert(Source).second;
+    std::string Text = renderBinOpOperands(E, ParentPrec);
+    if (Added)
+      IntegerViewOperands.erase(Source);
+    return Text;
+  }
   switch (E.Op) {
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL: {
+    const auto &Left = E.Operands[0]->Type;
+    const auto &Right = E.Operands[1]->Type;
+    if (!Left || !Right ||
+        !((Left->Kind == NdTypeKind::Ptr && Right->Kind == NdTypeKind::Int) ||
+          (Right->Kind == NdTypeKind::Ptr && Left->Kind == NdTypeKind::Int)))
+      return renderBinOpOperands(E, ParentPrec);
+    break;
+  }
   case NdOp::INT_AND:
   case NdOp::INT_OR:
   case NdOp::INT_XOR:
@@ -261,18 +287,35 @@ std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
   default:
     return renderBinOpOperands(E, ParentPrec);
   }
+  // Only arithmetic and bitwise operators require an integer address for
+  // a string literal. Comparisons keep the ordinary literal and null rules.
+  const bool Equality = E.Op == NdOp::INT_EQUAL || E.Op == NdOp::INT_NOTEQUAL;
   llvm::SmallVector<const HighExpr *, 2> Added;
-  for (const auto &Operand : E.Operands)
-    if (Operand && Operand->Kind == ExprKind::Const &&
-        LiteralAddressOperands.insert(Operand.get()).second)
-      Added.push_back(Operand.get());
+  if (!Equality)
+    for (const auto &Operand : E.Operands)
+      if (Operand && Operand->Kind == ExprKind::Const &&
+          LiteralAddressOperands.insert(Operand.get()).second)
+        Added.push_back(Operand.get());
   // C has no bitwise, shift, multiplicative or remainder operator on a
   // pointer, so a frame slot address used by one is an integer there.
   llvm::SmallVector<const HighExpr *, 2> IntegerViews;
-  if (E.Op != NdOp::INT_ADD && E.Op != NdOp::INT_SUB)
-    for (const auto &Operand : E.Operands)
-      if (Operand && IntegerViewOperands.insert(Operand.get()).second)
-        IntegerViews.push_back(Operand.get());
+  for (const auto &Operand : E.Operands) {
+    if (!Operand)
+      continue;
+    const HighExpr *Source = Operand.get();
+    if (Equality || E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_SUB) {
+      // Keep genuine addresses, but a shifted pointer supplies machine
+      // bits, not a C element offset or a pointer to an incomplete record.
+      if (!Source->Type || Source->Type->Kind != NdTypeKind::Ptr)
+        continue;
+      Source = forwardedExpr(Source);
+      if (!Source || Source->Kind != ExprKind::BinOp ||
+          (Source->Op != NdOp::INT_ASHR && Source->Op != NdOp::INT_RIGHT))
+        continue;
+    }
+    if (IntegerViewOperands.insert(Source).second)
+      IntegerViews.push_back(Source);
+  }
   std::string Rendered = renderBinOpOperands(E, ParentPrec);
   for (const HighExpr *Operand : Added)
     LiteralAddressOperands.erase(Operand);
@@ -315,8 +358,7 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
   auto IsZeroLike = [this](const ExprPtr &Op) {
     if (!Op)
       return false;
-    const HighExpr *Cur = unwrapIntegerView(Op.get());
-    return Cur && Cur->Kind == ExprKind::Const && Cur->ConstVal == 0;
+    return isScalarZero(unwrapIntegerView(Op.get()));
   };
   if (E.Operands.size() == 2 &&
       (E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_OR ||
@@ -793,14 +835,22 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       break;
     const bool Arithmetic = E.Op == NdOp::INT_ASHR;
     const auto SourceType = typeToC(NdType::makeInt(Size, Arithmetic));
+    // A pointer can reach the shift through an inferred address difference.
+    // In an integer operand it must not turn back into a pointer after the
+    // shift. Even an arithmetic shift supplies unsigned bits to a following
+    // wrapping multiplication.
+    const bool PointerBits = E.Type && E.Type->Kind == NdTypeKind::Ptr &&
+                             IntegerViewOperands.count(&E);
     const auto ResultType =
-        typeToC(E.Type ? E.Type : NdType::makeInt(Size, false));
+        typeToC(E.Type && !PointerBits ? E.Type : NdType::makeInt(Size, false));
     // A shift of at least an int keeps its source type, so a result of that
     // very type needs no conversion back.
     const bool KeepsType =
         Size >= 4 && E.Type && E.Type->Kind == NdTypeKind::Int &&
         E.Type->Size == Size && E.Type->IsSigned == Arithmetic;
     const auto RestoreType = [&](const std::string &Value) {
+      if (PointerBits)
+        return typedText(E, "(" + ResultType + ")" + Value, Size, false);
       if (KeepsType)
         return Value;
       return "(" + ResultType + ")" + Value;
@@ -1213,11 +1263,9 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
         isStringLiteralText(LHS) || printsPointer(*E.Operands[0], LHS);
     const bool RightPointer =
         isStringLiteralText(RHS) || printsPointer(*E.Operands[1], RHS);
-    if (LeftPointer && !RightPointer &&
-        !(B && B->Kind == ExprKind::Const && B->ConstVal == 0))
+    if (LeftPointer && !RightPointer && !isScalarZero(B))
       LHS = "(uintptr_t)(" + LHS + ")";
-    if (RightPointer && !LeftPointer &&
-        !(A && A->Kind == ExprKind::Const && A->ConstVal == 0))
+    if (RightPointer && !LeftPointer && !isScalarZero(A))
       RHS = "(uintptr_t)(" + RHS + ")";
     auto ApplyEnum = [&](const HighExpr *Typed, const HighExpr *Const,
                          bool ConstOnRight) {
@@ -1379,7 +1427,7 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       if (Comparison && OpSize && OpSize < CmpSize)
         return "(" + UTy + ")(" + typeToC(NdType::makeInt(OpSize, false)) +
                ")" + exprStr(*Op, 99);
-      if (Op->Kind == ExprKind::Const && Op->ConstVal == 0)
+      if (isScalarZero(Op))
         return std::string("0");
       // A signed division's literal reads as the number its word holds, as
       // source spells it: `x / -7`, not a cast of 0xFFFFFFF9.
@@ -1405,9 +1453,28 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       // What the text certainly prints as decides over the IR's type: a
       // declared local or parameter can read in the other signedness, and
       // arithmetic printed in a variable's place reads as C converts it.
-      if (Op->Kind == ExprKind::Var || Op->Kind == ExprKind::Phi) {
+      if (Op->Kind == ExprKind::Var || Op->Kind == ExprKind::Phi ||
+          (Comparison && Op->Kind == ExprKind::Call &&
+           Op->IntrinsicId == Intrinsic::None)) {
         std::string Text = exprStr(*Op, 99);
-        if (const auto Printed = printedIntegerType(*Op))
+        auto Printed = printedIntegerType(*Op);
+        // A call can print with a different signedness from its IR use.
+        // Consult its C declaration, including when forwarded through a
+        // variable. An unknown call's signed fallback cannot establish
+        // unsigned ordering, even against a negative literal.
+        if (!Printed && Comparison) {
+          const auto *Call = forwardedExpr(Op);
+          if (Call && Call->Kind == ExprKind::Call &&
+              Call->IntrinsicId == Intrinsic::None) {
+            const auto Ret = Call->SourceCallHint ? callResultType(*Call)
+                                                  : knownCallReturnType(*Call);
+            if (Ret && Ret->Kind == NdTypeKind::Int)
+              Printed.emplace(Ret->Size, Ret->IsSigned);
+            else if (!Ret && NeedsUnsignedCast)
+              return "(" + UTy + ")" + Text;
+          }
+        }
+        if (Printed)
           return Printed->first == CmpSize && Printed->second == NeedsSignedCast
                      ? Text
                      : "(" + UTy + ")" + Text;

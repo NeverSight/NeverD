@@ -16,10 +16,12 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -193,6 +195,107 @@ TEST(CallArgumentRecovery, IndirectCallsRetainEveryPhysicalSlot) {
     }
 }
 
+TEST(CallArgumentRecovery, AAPCS64RequiresEveryOutputWordByAddress) {
+  enum Case {
+    Pair,
+    Three,
+    Partial,
+    Duplicate,
+    Narrow,
+    Unaligned,
+    Full,
+    Fixed,
+    Darwin,
+    Windows,
+    RawFallback,
+    LinuxImage,
+    LinuxDarwin,
+    EFI,
+    OutsideEFI
+  };
+  constexpr Arch A = Arch::AArch64;
+  const auto &TRI = getTargetRegInfo(A);
+  for (Case C :
+       {Pair, Three, Partial, Duplicate, Narrow, Unaligned, Full, Fixed, Darwin,
+        Windows, RawFallback, LinuxImage, LinuxDarwin, EFI, OutsideEFI}) {
+    SCOPED_TRACE(C);
+    auto Image = image(A);
+    if (C == Darwin)
+      Image.Format = BinaryFormat::MachO;
+    if (C == Windows || C == EFI || C == OutsideEFI)
+      Image.Format = BinaryFormat::COFF;
+    if (C == EFI || C == OutsideEFI) {
+      auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+      Kernel->EFIStubGap = {Entry - 4, C == EFI ? Entry + 4 : Entry};
+      Image.AArch64LinuxKernel = Kernel;
+    }
+    if (C == RawFallback || C == LinuxImage || C == LinuxDarwin) {
+      Image.Format = BinaryFormat::Raw;
+      Image.ConventionFormat =
+          C == LinuxDarwin ? BinaryFormat::MachO : BinaryFormat::ELF;
+      if (C != RawFallback)
+        Image.AArch64LinuxKernel =
+            std::make_shared<AArch64LinuxKernelMetadata>();
+    }
+    const auto Layout = TRI.integerArgumentLayout(Image.abiFormat());
+    const unsigned Words = C == Three ? 3 : 2;
+    const unsigned Prefix = C == Full ? registerCount(A) : Words + 2;
+    MedFunc F;
+    F.Entry = Entry;
+    F.FrameSize = 48;
+    F.CompleteLiftCoverage = true;
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = Entry;
+    auto SP = reg(100, TRI.StackPointer, 8, A);
+    auto Incoming = SP;
+    Incoming.SSAVer = 0;
+    B.Ops.push_back(operation(NdOp::INT_SUB, SP,
+                              {Incoming, MedVar::makeConst(F.FrameSize, 8)}));
+    for (unsigned I = 0; I < Prefix; ++I) {
+      auto R = reg(I, Layout.Registers[I], 8, A);
+      if (I < 2 || I >= 2 + Words) {
+        B.Ops.push_back(
+            operation(NdOp::COPY, R, {MedVar::makeConst(41 + I, 8)}));
+        continue;
+      }
+      // Reversing the addresses must not turn separate objects into a
+      // single array. Neither a repeated address nor a nearby one suffices.
+      unsigned Offset = 8 * (Words + 1 - I);
+      if (I == 3 && (C == Partial || C == Duplicate))
+        Offset = C == Partial ? 16 : 8;
+      B.Ops.push_back(
+          operation(NdOp::INT_ADD, R, {SP, MedVar::makeConst(Offset, 8)}));
+    }
+    for (unsigned I = 0; I < Words; ++I) {
+      auto Address = reg(101 + I, 0, 8, A);
+      Address.Kind = MedVar::Temp;
+      const unsigned Offset = 8 * I + (C == Unaligned && I == 1);
+      B.Ops.push_back(operation(NdOp::INT_ADD, Address,
+                                {SP, MedVar::makeConst(Offset, 8)}));
+      const unsigned Width = C == Narrow && I == 1 ? 4 : 8;
+      B.Ops.push_back(operation(NdOp::STORE, {},
+                                {Address, MedVar::makeConst(51 + I, Width)}));
+    }
+    auto Call = operation(NdOp::INDIR_CALL, {}, {MedVar::makeConst(Slot, 8)});
+    if (C == Fixed)
+      Call.CalleeStackArgs = registerCount(A) + Words;
+    B.Ops.push_back(Call);
+    recoverCallAbi(F, A, {}, &Image);
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Info = F.CallInfos.front();
+    ASSERT_TRUE(Info.IsIndirect);
+    if (C == Pair || C == Three || C == LinuxImage || C == EFI) {
+      EXPECT_EQ(Info.Args.size(), Prefix);
+      EXPECT_TRUE(Info.StackArgumentOffsets.empty());
+    } else {
+      ASSERT_GE(Info.Args.size(), Prefix + Words);
+      EXPECT_EQ(Info.Args[Info.Args.size() - 2].ConstVal, 51u);
+      EXPECT_EQ(Info.Args.back().ConstVal, 52u);
+    }
+  }
+}
+
 TEST(CallArgumentRecovery, TailForwardersKeepTheWholeStackCarrier) {
   for (const Arch A : Architectures) {
     SCOPED_TRACE(static_cast<unsigned>(A));
@@ -251,6 +354,35 @@ TEST(CallArgumentRecovery, VariadicPointersDoNotTurnAnOpenArityIntoInputs) {
         if (A != Arch::X86)
           EXPECT_EQ(Call.VarArgFixedCount, 2);
       }
+}
+
+TEST(CallArgumentRecovery, MutablePointerSetupDoesNotDeclareNamedArguments) {
+  constexpr Arch A = Arch::AArch64;
+  for (bool Open : {false, true}) {
+    SCOPED_TRACE(Open);
+    auto Image = image(A);
+    auto F = callWithSetup(A, 0, true, false);
+    auto &Ops = F.Blocks.front().Ops;
+    Ops.erase(Ops.begin() + 4, Ops.begin() + registerCount(A));
+    std::map<va_t, int> Registers{{Callee, 2}};
+    std::map<va_t, int> Total{{Callee, Open ? limits::kMaxCallArgs : 2}};
+    std::map<va_t, bool> Variadic{{Callee, Open}};
+    const std::map<va_t, PointerVariableCallee> Pointers{{Slot, {"", Callee}}};
+    recoverCallAbi(F, A, {}, &Image, &Registers, &Total, nullptr, nullptr,
+                   nullptr, nullptr, &Variadic, nullptr, nullptr, nullptr,
+                   nullptr, &Pointers);
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Call = F.CallInfos.front();
+    EXPECT_TRUE(Call.IsIndirect);
+    EXPECT_FALSE(Call.ArgumentsFromPrototype);
+    EXPECT_FALSE(Call.SourceCalleeType);
+    EXPECT_EQ(Call.VarArgFixedCount, Open ? 2 : -1);
+    ASSERT_EQ(Call.Args.size(), 4u);
+    for (unsigned I = 0; I < 4; ++I) {
+      ASSERT_TRUE(Call.Args[I].isConst());
+      EXPECT_EQ(Call.Args[I].ConstVal, 41 + I);
+    }
+  }
 }
 
 TEST(CallArgumentRecovery, OnlyWhatTheCalleeTakesCountsAsItsStackArguments) {

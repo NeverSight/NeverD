@@ -1082,6 +1082,27 @@ std::string llvmLeafSource(const MedFunc &F,
 
 } // namespace
 
+TEST(AArch64SVEVector, ConditionalUpperResetKeepsItsLocalFFRSource) {
+  for (bool GuardFFR : {false, true}) {
+    // cbz x2, .+8; mov v9.16b,v9.16b; pfalse p3.b; pfalse p15.b
+    std::vector<uint32_t> Words{0xb4000042, 0x4ea91d29, 0x2518e403, 0x2518e40f};
+    if (GuardFFR)
+      Words.push_back(0x36000040);                       // tbz w0,#0,ret
+    Words.insert(Words.end(), {0x25289060, kCPAReturn}); // wrffr p3.b; ret
+    const auto F = liftSVELeaf(sveLeafImage(Words));
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)})
+      compileSource(Source, Words, /*ExactText=*/true);
+
+    // This edge skips the definition of P3. P15 cannot establish its value.
+    Words.front() = 0xb4000062;
+    expectStateRejected(liftSVELeaf(sveLeafImage(Words)));
+    Words.front() = 0xb4000042;
+    Words[1] = 0x94000020; // a real call, not an upper-vector reset
+    expectStateRejected(liftSVELeaf(sveLeafImage(Words)));
+  }
+}
+
 TEST(AArch64SVEVector, PhysicalPredicateAndUpperVectorClearsReachBothCSources) {
   constexpr uint32_t ClearZ9 = 0x4EA91D29; // mov v9.16b, v9.16b
   constexpr uint32_t ClearP3 = 0x2518E403;
@@ -1200,6 +1221,29 @@ TEST(AArch64SVEVector,
       Image.BaseRelocations.push_back({kEntry + 2 * sizeof(uint32_t), 0});
       EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
     }
+  }
+}
+
+TEST(AArch64SVEVector, BankTransferKeepsConditionalFirstFaultRegister) {
+  for (bool Load : {false, true}) {
+    std::vector<uint32_t> Words{0xd2800024}; // mov x4, #1
+    for (unsigned Reg = 0; Reg < 32; ++Reg)
+      Words.push_back((Load ? 0x85804000u : 0xe5804000u) | (Reg >> 3) << 16 |
+                      (Reg & 7) << 10 | (3u << 5) | Reg);
+    Words.push_back(0xb4000064); // cbz x4, .+12
+    if (Load)
+      Words.insert(Words.end(), {0x85800062, 0x25289040}); // ldr p2; wrffr
+    else
+      Words.insert(Words.end(), {0x2519f002, 0x14000002, 0x2518e402,
+                                 0xe5800062}); // rdffr or pfalse, then str
+    Words.insert(Words.end(), {0xd53b4401, kCPAReturn}); // mrs x1, fpcr; ret
+    const auto F = liftSVELeaf(sveLeafImage(Words));
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)})
+      compileSource(Source, Words, /*ExactText=*/true);
+
+    Words[0] = 0xb4000044; // cbz x4 into the bank
+    EXPECT_FALSE(liftSVELeaf(sveLeafImage(Words)).AArch64SVEContextRestore);
   }
 }
 

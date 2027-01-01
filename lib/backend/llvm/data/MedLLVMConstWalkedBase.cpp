@@ -249,6 +249,11 @@ bool MedLLVMEmitter::isInductionRodataStringBase(uint64_t Val) const {
   if (!CurMedFunc || !Img || Val == 0)
     return false;
   if (InductionBasesFor != CurMedFunc) {
+    // Every candidate below must pass this same test. Defer the whole
+    // function walk until a query can actually be a member; do not cache
+    // an empty answer for a later, different constant.
+    if (!isCleanRodataStringAddress(Val))
+      return false;
     InductionBasesFor = CurMedFunc;
     InductionBaseVAs.clear();
 

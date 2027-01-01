@@ -24,10 +24,12 @@ bool linuxKernelSignatureIsCurrent(const BinaryImage &Image, va_t Entry,
                                    AArch64LinuxRoutineABI ABI);
 
 /// Return an AAPCS64 declaration with checked argument and result carriers.
-/// Version selection belongs to the loader. Variadic and body-dependent
-/// routines have no fixed declaration here.
+/// Version selection belongs to the loader. Resolve body-dependent roles
+/// first. Only a verified physical forwarder may take the named prefix of
+/// a variadic routine as its entry signature.
 std::optional<SourceFunctionTypeHint>
-linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI);
+linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
+                            bool VariadicForwarder = false);
 
 /// Materialize only declarations needed for the requested source bodies
 /// and their direct callees. Table references cannot survive byte patches.

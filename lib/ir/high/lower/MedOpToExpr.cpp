@@ -10,6 +10,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "HighEntryStackOffsets.h"
+
 #include "neverd/ir/FloatConversion.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -23,6 +25,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 namespace neverd {
 
@@ -82,11 +85,31 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
     return Rooted;
   if (ExprPtr Member = packedRecordMember(Op))
     return Member;
+  const auto NumericInput = [&](const MedVar &V) -> ExprPtr {
+    if (Image && CurMed && x86StackFlagCandidate(Op, V) &&
+        x86LinuxStackAdjustmentFlags(*Image, *CurMed, Op, V.Size)) {
+      indexMedDefinitions();
+      if (auto Offset = EntryStackOffsets->offset(V)) {
+        auto SP = std::make_shared<HighExpr>();
+        SP->Kind = ExprKind::IncomingStack;
+        SP->Type = NdType::makeInt(V.Size, false);
+        if (!*Offset)
+          return SP;
+        auto Value = HighExpr::makeBinop(
+            NdOp::INT_ADD, SP,
+            HighExpr::makeConst(*Offset, V.Size,
+                                ConstantAddressProvenance::Scalar));
+        Value->Type = SP->Type;
+        return Value;
+      }
+    }
+    return medvarToExpr(V);
+  };
   if (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
       Op.Inputs[1].isConst() &&
       (SourceRecordValues.count(varKey(Op.Inputs[0])) ||
        SourcePhiSlices.count(varKey(Op.Inputs[0]))))
-    return sourceBitSlice(medvarToExpr(Op.Inputs[0]), Op.Inputs[1].ConstVal,
+    return sourceBitSlice(NumericInput(Op.Inputs[0]), Op.Inputs[1].ConstVal,
                           Op.Output.Size);
   if (Op.Opcode == NdOp::FLOAT_FMA) {
     if (Op.NumInputs != 3 ||
@@ -203,7 +226,7 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
       if (CurMed && CurMed->SourceTypeHint &&
           CurMed->SourceTypeHint->HasExplicitABI && Op.NumInputs == 2 &&
           Op.Inputs[1].isConst())
-        return sourceBitSlice(medvarToExpr(Op.Inputs[0]), Op.Inputs[1].ConstVal,
+        return sourceBitSlice(NumericInput(Op.Inputs[0]), Op.Inputs[1].ConstVal,
                               Op.Output.Size);
       break;
     default:
@@ -216,6 +239,16 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
       return CurMed ? lowerX86RegistrationRoot(*CurMed, Op)
                     : HighExpr::makeUndef(Op.Output.Size);
     if (Op.NumInputs >= 1) {
+      // A compact immediate can define a wider register (e.g. ORR Xd,
+      // XZR, #imm). Once the COPY is inlined, the literal supplies the
+      // width of subsequent bit operations and stores. Zero-extend its
+      // input bits here, just as setVar does for the LLVM destination.
+      const auto &Input = Op.Inputs[0];
+      if (Input.isConst() && Input.Size && Input.Size < Op.Output.Size &&
+          Op.Output.Size <= sizeof(Input.ConstVal))
+        return HighExpr::makeConst(
+            Input.ConstVal & llvm::maskTrailingOnes<uint64_t>(Input.Size * 8u),
+            Op.Output.Size, Input.Provenance, Input.AddressOwnerVA);
       auto Value = medvarToExpr(Op.Inputs[0]);
       // COPY writes only the destination's bytes. Keep its truncation in
       // the expression before inlining or copy propagation removes the
@@ -274,8 +307,8 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
           return *Side ? HighExpr::makeBinop(Op.Opcode, Arg, SP)
                        : HighExpr::makeBinop(Op.Opcode, SP, Arg);
         }
-      ExprPtr Left = medvarToExpr(Op.Inputs[0]);
-      ExprPtr Right = medvarToExpr(Op.Inputs[1]);
+      ExprPtr Left = NumericInput(Op.Inputs[0]);
+      ExprPtr Right = NumericInput(Op.Inputs[1]);
       // `setcc al` after `xor eax, eax` merges its byte into a register
       // proven zero. Like `x | x`, the merge is its other operand, which then
       // carries this occurrence: a later fold would discard it.
@@ -446,7 +479,7 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
       auto Expr = std::make_shared<HighExpr>();
       Expr->Kind = ExprKind::BinOp;
       Expr->Op = NdOp::SUBBYTES;
-      Expr->Operands.push_back(medvarToExpr(Op.Inputs[0]));
+      Expr->Operands.push_back(NumericInput(Op.Inputs[0]));
       Expr->Operands.push_back(medvarToExpr(Op.Inputs[1]));
       Expr->Type = NdType::makeInt(Op.Output.Size);
       return Expr;
@@ -474,8 +507,8 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
   case NdOp::INT_SOVF:
   case NdOp::INT_SBOR:
     if (Op.NumInputs >= 2)
-      return HighExpr::makeBinop(Op.Opcode, medvarToExpr(Op.Inputs[0]),
-                                 medvarToExpr(Op.Inputs[1]));
+      return HighExpr::makeBinop(Op.Opcode, NumericInput(Op.Inputs[0]),
+                                 NumericInput(Op.Inputs[1]));
     break;
 
   case NdOp::CALL:

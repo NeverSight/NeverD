@@ -88,6 +88,8 @@ Un doppio clic sul nome di una funzione in una vista di codice la segue nella st
 
 Nello pseudocodice, fare doppio clic sul nome di una funzione ausiliaria incorporata in NeverD, come `neverd_x86_write_mxcsr`. Nello stesso riquadro si espande la sezione delle dichiarazioni e la vista passa alla definizione. Premere **Esc** per tornare al punto esatto della chiamata e ripristinare la posizione di scorrimento e lo stato della sezione (espansa o compressa). Per rivedere la definizione, scegliere **Vai alla posizione successiva** nella barra degli strumenti o premere **Ctrl+Enter**.
 
+Nel grafo le frecce tratteggiate indicano i trasferimenti per eccezione al codice di recupero del kernel, non i salti ordinari o la prosecuzione sequenziale.
+
 ## Layout
 
 Un avvio senza file mostra solo l’avvio rapido, e **Mostra all’avvio** decide se l’avvio successivo lo mostra di nuovo; **File → Avvio rapido** lo mostra in qualsiasi momento. Ogni file recente mostra il formato (ELF, PE, Mach-O, database NeverD o binario semplice), il nome, la cartella e l’ora dell’ultima apertura. Posizione, dimensione e stato di massimizzazione della finestra vengono ripristinati una sola volta all’avvio, il tutto schermo con F11 dura per l’esecuzione corrente e **Finestre → Carica desktop** ripristina anche la geometria salvata della finestra. Il desktop predefinito contiene:

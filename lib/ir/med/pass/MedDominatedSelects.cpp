@@ -32,6 +32,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -1743,6 +1744,88 @@ public:
     return Changed;
   }
 
+  // A branch can test a tag chosen in parallel with a payload:
+  //   tag = end ? 2 : match ? 1 : 0;
+  //   val = end ? old : match ? next : old;
+  // Only tag != 0 *and* tag != 2 justify reading next. Follow the
+  // surviving arm, never constrain the condition of a skipped selection.
+  void appendTagFacts(size_t At, Fact Guard,
+                      llvm::SmallVectorImpl<Fact> &Out) const {
+    // A conditional compare may select a flag or a fixed default.
+    // Only the outcome opposite to the default proves both tests.
+    std::optional<Fact> Other;
+    if (Guard.Cond.Opcode == NdOp::NOP && !Guard.Cond.Left.Constant &&
+        Guard.Cond.Left.Size == 1) {
+      const MedOp *Flag = Defs.lookup(Guard.Cond.Left.Key);
+      if (!Flag || Flag->Opcode != NdOp::SELECT || Flag->NumInputs != 3 ||
+          Flag->Inputs[0].isConst() || Flag->Output.Size != 1)
+        return;
+      const bool Set = Guard.Value != Guard.Cond.Negated;
+      const bool Yes = Flag->Inputs[2].isConst();
+      const auto &Default = Flag->Inputs[Yes ? 2 : 1];
+      const auto &Result = Flag->Inputs[Yes ? 1 : 2];
+      if (!Default.isConst() || Default.Size != 1 || Result.Size != 1 ||
+          Result.isConst() || Default.ConstVal > 1 || Default.ConstVal == Set)
+        return;
+      Other = Fact{canonical(Result), Set, Guard.From};
+      Guard = {canonical(Flag->Inputs[0]), Yes, Guard.From};
+    }
+    const Condition &Test = Guard.Cond;
+    const Operand Tag = Test.Left;
+    if (Test.Opcode != NdOp::INT_EQUAL || Tag.Constant ||
+        !Test.Right.Constant || Test.Right.Size != Tag.Size || !Tag.Size ||
+        Tag.Size > 8)
+      return;
+    const MedOp *Def = Defs.lookup(Tag.Key);
+    uint64_t Bits = 0;
+    // A shared marker bit may be set on every tag. Apply it to
+    // candidates, not to the comparison (it can alias two tags).
+    if (Def && Def->Opcode == NdOp::INT_OR && Def->NumInputs == 2 &&
+        Def->Output.Size == Tag.Size && Def->Inputs[0].Size == Tag.Size &&
+        Def->Inputs[1].Size == Tag.Size && Def->Inputs[1].isConst()) {
+      Bits = Def->Inputs[1].ConstVal;
+      Def = definition(source(Def->Inputs[0]));
+    }
+    if (!Def || Def->Opcode != NdOp::SELECT)
+      return;
+    const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(8 * Tag.Size);
+    const auto Excluded = [&](const MedVar &V) {
+      if (!V.isConst())
+        return false;
+      const uint64_t Value = (V.ConstVal | Bits) & Mask;
+      const auto Contradicts = [&](const Fact &F) {
+        const Condition &C = F.Cond;
+        return C.Opcode == NdOp::INT_EQUAL && C.Left == Tag &&
+               C.Right.Constant && C.Right.Size == Tag.Size &&
+               (Value == (C.Right.Value & Mask)) != (F.Value != C.Negated);
+      };
+      if (Contradicts(Guard) || (Other && Contradicts(*Other)))
+        return true;
+      // Each single-entry edge contributes one original fact, first
+      // in its list. Never depend on the order of derived facts.
+      for (int I = NearestFact[At]; I >= 0; I = NearestFact[Idom[I]]) {
+        if (I != Guard.From && Contradicts(Facts.find(I)->second.front()))
+          return true;
+        if (I == Idom[I])
+          break;
+      }
+      return false;
+    };
+    for (unsigned Depth = 0; Depth < limits::ir::kMaxNestedSelections;
+         ++Depth) {
+      if (!Def || Def->Opcode != NdOp::SELECT || Def->NumInputs != 3 ||
+          Def->Inputs[0].isConst() || Def->Output.Size != Tag.Size ||
+          Def->Inputs[1].Size != Tag.Size || Def->Inputs[2].Size != Tag.Size)
+        break;
+      const MedVar Yes = source(Def->Inputs[1]), No = source(Def->Inputs[2]);
+      const bool SkipYes = Excluded(Yes);
+      if (SkipYes == Excluded(No))
+        break;
+      Out.push_back({canonical(Def->Inputs[0]), !SkipYes, Guard.From});
+      Def = definition(SkipYes ? No : Yes);
+    }
+  }
+
   /// Replace each selection that a branch above it decides by the arm it
   /// takes, and each read of one below such a branch.
   bool run() {
@@ -1751,6 +1834,10 @@ public:
     collectFacts();
     if (Facts.empty())
       return false;
+    for (auto &[At, Here] : Facts) {
+      const Fact Edge = Here.front();
+      appendTagFacts(At, Edge, Here);
+    }
     for (const MedBlock &Block : Func.Blocks)
       for (const MedOp &Op : Block.Ops)
         if (Op.Opcode == NdOp::SELECT && Op.Output.Size)
@@ -1777,14 +1864,31 @@ public:
             Known.insert(Known.begin(), &*Edge);
           Changed |= takeArm(Arg, NdOp::COPY, 0, Known);
         }
-      const llvm::SmallVector<const Fact *, 8> Known = knownAt(Index);
+      auto Known = knownAt(Index);
       if (Known.empty() && Predecessors[Index].size() < 2)
         continue;
       Again.clear();
       for (size_t At = 0; At < Block.Ops.size(); ++At) {
         MedOp &Op = Block.Ops[At];
-        for (unsigned I = 0; I < Op.NumInputs; ++I)
-          Changed |= takeArm(Op.Inputs[I], Op.Opcode, I, Known, At);
+        for (unsigned I = 0; I < Op.NumInputs; ++I) {
+          MedVar &In = Op.Inputs[I];
+          // A conditional move can replace the last branch. Its guard
+          // holds for that one operand only, not for other users.
+          if (I && Op.Opcode == NdOp::SELECT && Op.NumInputs == 3 &&
+              !Op.Inputs[0].isConst() && !In.isConst() &&
+              Selections.contains(valueKey(In))) {
+            llvm::SmallVector<Fact, 2> Local;
+            appendTagFacts(Index, {canonical(Op.Inputs[0]), I == 1}, Local);
+            if (!Local.empty()) {
+              for (const Fact &F : Local)
+                Known.push_back(&F);
+              Changed |= takeArm(In, Op.Opcode, I, Known);
+              Known.resize(Known.size() - Local.size());
+              continue;
+            }
+          }
+          Changed |= takeArm(In, Op.Opcode, I, Known, At);
+        }
         const MedVar *Taken = takenArm(Op, Known);
         // In an x86 loop, a nonzero word every edge into this block leaves in
         // the frame decides a test too.

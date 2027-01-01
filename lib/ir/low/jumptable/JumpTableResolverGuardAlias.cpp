@@ -17,14 +17,19 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "AArch64CallTable.h"
+#include "AArch64CountedTable.h"
+#include "AArch64DispatchDomain.h"
 #include "GuardExpression.h"
 #include "JumpTableResolverDetail.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/solver/BitVectorSolver.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/symbolic/SymExpr.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -679,6 +684,37 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
     return false;
   }
 
+  // A data-only alternative need not be an edge in the CFG. Only use a
+  // local flag or lane proof if the words it depends on are immutable.
+  auto fixedA64Guard = [&](va_t First, va_t Last) {
+    if (First > Last || Last > InvalidVA - 4)
+      return false;
+    const auto *Kernel = CurrentImg->AArch64LinuxKernel.get();
+    if (!Kernel)
+      return !CurrentImg->hasBytePatchIn(First, Last - First + 4);
+    if (Kernel->AlternativeSites.empty() &&
+        !consumeCandidateEvidence(Kernel->TableSize / 4))
+      return false;
+    return !Kernel->mayPatchInstructions(*CurrentImg, First, Last + 4);
+  };
+
+  auto denseAndBound = [&](const LowOp &Op) -> std::optional<uint32_t> {
+    const bool LeftConstant = Op.Inputs[0].isConst();
+    if (LeftConstant == Op.Inputs[1].isConst())
+      return std::nullopt;
+    const NdVar &Mask = Op.Inputs[LeftConstant ? 0 : 1];
+    const NdVar &Dynamic = Op.Inputs[LeftConstant ? 1 : 0];
+    if (!isGuardLiteral(Mask))
+      return std::nullopt;
+    const auto Effective = effectiveIntegerAndMask(
+        Mask.Offset, Mask.Size, Dynamic.Size, Op.Output.Size);
+    if (!Effective || *Effective >= limits::kMaxJumpTableEntries ||
+        (*Effective & (*Effective + 1)) != 0 ||
+        *Effective + 1 < limits::kMinJumpTableEntries)
+      return std::nullopt;
+    return static_cast<uint32_t>(*Effective + 1);
+  };
+  std::optional<NdVar> IncomingCopyLane;
   // `ubfx`/`and` with a dense low-bit mask bounds the index no matter what
   // the other operand is. Resolving that operand walks a chain longer than
   // the resolver depth and fails closed on a proved table. Use the mask only
@@ -753,24 +789,38 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
         if (!overlaps(Op.Output, Index))
           continue;
         Stop = true;
-        bool ReadsLane = Op.NumInputs > std::size(Op.Inputs);
+        if (!sameVar(Op.Output, Index) || It->second.IsInstructionGuard ||
+            Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+          break;
+        // A W-register AND and its immediate X-register zero-extension
+        // form one full write. Test the AND's inputs, not the temporary
+        // dependence of that extension on its own low lane.
+        const LowOp *Writer = &Op;
+        if (Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 && Index.isReg() &&
+            Index.Size == kAddressMemoryPointerBytes && Op.Inputs[0].isReg() &&
+            Op.Inputs[0].Offset == Index.Offset &&
+            Op.Inputs[0].Size == kAddressMemoryNarrowIndexBytes) {
+          const auto Prev = std::next(OpIt);
+          if (Prev != It->second.Ops.rend() && Prev->Opcode == NdOp::INT_AND &&
+              Prev->NumInputs == 2 && sameVar(Prev->Output, Op.Inputs[0]))
+            Writer = &*Prev;
+        }
+        bool ReadsLane = Writer->NumInputs > std::size(Writer->Inputs);
         if (!ReadsLane) {
-          for (int Input = 0; Input < Op.NumInputs; ++Input) {
-            if (overlaps(Op.Inputs[Input], Index))
+          for (int Input = 0; Input < Writer->NumInputs; ++Input) {
+            if (overlaps(Writer->Inputs[Input], Index))
               ReadsLane = true;
           }
         }
-        if (sameVar(Op.Output, Index) && !ReadsLane &&
-            !It->second.IsInstructionGuard && Op.Opcode != NdOp::CALL &&
-            Op.Opcode != NdOp::INDIR_CALL)
-          IndependentKill = &Op;
+        if (!ReadsLane)
+          IndependentKill = Writer;
         break;
       }
       if (Stop)
         break;
     }
 
-    auto guardReadsIndex = [&]() {
+    auto guardReadsIndex = [&](const NdVar &Lane) {
       for (size_t I = 0; I < GuardBranchAddrs.size(); ++I) {
         if (!TableConditions[I])
           continue;
@@ -992,14 +1042,50 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
             return true;
           const NdVar &Left = *Compared->Source;
           const NdVar &Right = *Killed->Source;
-          if (!Left.isReg() || !Right.isReg() || Left.Space != Right.Space ||
-              Left.Offset != Right.Offset)
+          if (!Left.isReg() || !Right.isReg() || Left.Space != Right.Space)
             return false;
+          if (Left.Offset != Right.Offset) {
+            // The dispatch block can copy the original word over the
+            // compare's temporary, then re-extract the field in an X
+            // register. Keep the tighter comparison for the reaching-value
+            // proof; this is not an equivalence or a bound by itself.
+            if (Left.Size == 4 && Right.Size == 8 && Compared->Shift < 32 &&
+                Compared->Mask <= (widthMask(4) >> Compared->Shift)) {
+              const auto *Move =
+                  findBeforeKill(Right, Killed->AndAddr, Killed->AndSeq);
+              if (Move && Move->Opcode == NdOp::INT_ZEXT &&
+                  Move->NumInputs == 1 &&
+                  Move->Inputs[0] == NdVar::reg(Right.Offset, 4))
+                Move = findBeforeKill(Move->Inputs[0], Move->Addr, Move->Seq);
+              if (BudgetMiss)
+                return true;
+              if (Move && Move->Opcode == NdOp::COPY && Move->NumInputs == 1 &&
+                  Move->Inputs[0] ==
+                      NdVar::reg(Left.Offset, Move->Output.Size) &&
+                  fixedA64Guard(Compared->AndAddr, BranchAddr) &&
+                  fixedA64Guard(*IndexBlock, Killed->AndAddr))
+                return true;
+            }
+            // The source copy feeding the second mask can be scheduled
+            // before or after the first AND in the compare block.
+            const int Copy =
+                exactAt(NdVar::reg(Right.Offset, Left.Size), CondIndex - 1);
+            if (Copy == -2)
+              return true;
+            if (Copy < 0 || Ops[Copy].Opcode != NdOp::COPY ||
+                Ops[Copy].NumInputs != 1 || Ops[Copy].Inputs[0] != Left)
+              return false;
+            // A later copy writes Right between the masks. Do not dismiss
+            // the guard as independent on that basis: let the reaching-value
+            // proof check it, including any intervening clobbers.
+            if (Copy > At)
+              return true;
+          }
           const uint16_t Narrow = std::min(Left.Size, Right.Size);
           if (Narrow == 0 || Narrow > sizeof(uint64_t) ||
               (Compared->Mask & ~widthMask(Narrow)) != 0 ||
-              overlaps(Left, Index) || overlaps(Left, Value) ||
-              overlaps(Right, Index) || overlaps(Right, Value))
+              overlaps(Left, Lane) || overlaps(Left, Value) ||
+              overlaps(Right, Lane) || overlaps(Right, Value))
             return false;
           // Only the instructions that lie between the two ANDs can write the
           // source. Walking the rest of the function spends the candidate
@@ -1036,7 +1122,7 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
             return false;
           if (!Value.isReg() && !Value.isTemp())
             return true;
-          if (Value.isReg() && overlaps(Value, Index)) {
+          if (Value.isReg() && overlaps(Value, Lane)) {
             // This read is the live index unless the use block's independent
             // definition is strictly after it and does not recompute it.
             if (IndependentKill &&
@@ -1064,10 +1150,11 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
           if (DefIndex < 0)
             return false;
           const LowOp &Def = Ops[DefIndex];
-          // A different register can carry the earlier AND or UBFX result.
-          if (Value.isReg() && Value.Size == 4 && Def.Opcode == NdOp::INT_AND &&
-              IndependentKill && IndependentKill->Output.Size == 8 &&
-              UseAddr < IndependentKill->Addr &&
+          // The guard and table can mask the same source into different
+          // registers. Keep the compare for the precise proof even when
+          // its destination dies before the table load.
+          if (Value.isReg() && Def.Opcode == NdOp::INT_AND && IndependentKill &&
+              Def.Addr < IndependentKill->Addr &&
               sameMaskRecompute(Value, DefIndex))
             return true;
           // The producer does not read a register that is absent from its
@@ -1570,7 +1657,7 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
         return std::nullopt;
       return Prefix;
     };
-    if (guardReadsIndex())
+    if (guardReadsIndex(Index))
       return correlatedMaskPrefix();
 
     NdVar Value = Index;
@@ -1599,11 +1686,41 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
             continue;
           if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
             return std::nullopt;
-          const bool SameOutput = sameVar(Op.Output, Value);
+          bool SameOutput = sameVar(Op.Output, Value);
           const bool LaneExtend =
               Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs >= 1 &&
               sameVar(Op.Inputs[0], Value) && Op.Output.isReg() &&
               Op.Output.Offset == Value.Offset && Op.Output.Size > Value.Size;
+          // UBFX Xn; MOV Wm,Wn reads a full low lane of the nearest
+          // definition, not a partial write. Only promote the query for a
+          // dense AND whose entire result fits Wn. The usual intervening
+          // clobber, merge and budget checks still apply.
+          if (Value.isReg() && Value.Size == kAddressMemoryNarrowIndexBytes &&
+              Op.Output.isReg() && Op.Output.Offset == Value.Offset &&
+              Op.Output.Size == kAddressMemoryPointerBytes &&
+              Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+              !It->second.IsInstructionGuard && !CallBeforeUse) {
+            const auto Bound = denseAndBound(Op);
+            if (!Bound || *Bound - 1 > widthMask(Value.Size) ||
+                Op.Addr > Rec.Addr ||
+                CurrentImg->hasBytePatchIn(Op.Addr, Rec.Addr - Op.Addr + 4))
+              return std::nullopt;
+            // A tighter guard can name the original field instead of the
+            // copy. Check for that, including a repeated extraction.
+            IndependentKill = &Op;
+            for (const auto &Source : It->second.Ops) {
+              if (!consumeCandidateEvidence() ||
+                  Source.NumInputs > std::size(Source.Inputs))
+                return std::nullopt;
+              for (int I = 0; I < Source.NumInputs; ++I)
+                if (overlaps(Source.Inputs[I], Value))
+                  IndependentKill = nullptr;
+            }
+            if (guardReadsIndex(Op.Output))
+              return std::nullopt;
+            Value = Op.Output;
+            SameOutput = true;
+          }
           // A partial overwrite is not this value. Skipping it would prove
           // the mask through a clobber.
           if (overlaps(Op.Output, Value) && !SameOutput && !LaneExtend)
@@ -1619,8 +1736,16 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
         if (Producer || It->first == *IndexBlock)
           break;
       }
-      if (!Producer)
+      if (!Producer) {
+        // A W-to-W copy can join definitions from separate predecessors.
+        // It only selects occurrences to query below, never a local proof.
+        if (Index.isReg() && Value.isReg() && Index.Size == 4 &&
+            Value.Size == 4 && Index.Offset != Value.Offset &&
+            !Info.PreScaledIndex && Info.Stride == 1 && Info.NormBase == 0 &&
+            Info.NormShift == 0 && !Info.RelocAbsolute && !AllowSparseDomain)
+          IncomingCopyLane = Value;
         return std::nullopt;
+      }
       if (Producer->Opcode == NdOp::INT_AND && Producer->NumInputs >= 2 &&
           sameVar(Producer->Output, Value)) {
         // A SELECT in this instruction can put another arm in the register.
@@ -1640,27 +1765,7 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
                 });
         if (ConditionalMerge)
           return std::nullopt;
-        const bool LeftConstant = Producer->Inputs[0].isConst();
-        const bool RightConstant = Producer->Inputs[1].isConst();
-        if (LeftConstant == RightConstant)
-          return std::nullopt;
-        const NdVar &Mask = Producer->Inputs[LeftConstant ? 0 : 1];
-        const NdVar &Dynamic = Producer->Inputs[LeftConstant ? 1 : 0];
-        if (Mask.AddressOwnerVA != InvalidVA ||
-            (Mask.Provenance != ConstantAddressProvenance::Unknown &&
-             Mask.Provenance != ConstantAddressProvenance::Scalar))
-          return std::nullopt;
-        const std::optional<uint64_t> Effective = effectiveIntegerAndMask(
-            Mask.Offset, Mask.Size, Dynamic.Size, Producer->Output.Size);
-        if (!Effective || *Effective == 0 ||
-            *Effective == std::numeric_limits<uint64_t>::max() ||
-            (*Effective & (*Effective + 1)) != 0)
-          return std::nullopt;
-        const uint64_t Bound = *Effective + 1;
-        if (Bound < limits::kMinJumpTableEntries ||
-            Bound > limits::kMaxJumpTableEntries)
-          return std::nullopt;
-        return static_cast<uint32_t>(Bound);
+        return denseAndBound(*Producer);
       }
       if (Producer->NumInputs < 1 ||
           (Producer->Opcode != NdOp::COPY &&
@@ -2199,9 +2304,10 @@ alias_done:
   std::set<va_t> IndexPredecessors;
   va_t IndexGuardBlock = InvalidVA;
   va_t IndexGuardBranch = InvalidVA;
+  va_t IndexTakenGuardBranch = InvalidVA;
   // Every block whose terminator enters the index block, and the conditional
-  // branch whose fallthrough does. Scanned once per candidate; a terminator
-  // whose entry cannot be decided, or an exhausted account, declines.
+  // branches whose fallthrough or target does. Scanned once per candidate;
+  // an undecidable entry or exhausted account declines.
   auto scanIndexPredecessors = [&](va_t IndexBlock) -> bool {
     if (IndexPredecessorsScanned)
       return true;
@@ -2219,10 +2325,14 @@ alias_done:
       if (!Entry->Falls && !Entry->Named)
         return;
       IndexPredecessors.insert(Block);
-      if (Entry->Falls && !Entry->Named && Term.IsCond && Term.IsBranch &&
-          !Term.IsCall && !Term.IsIndirect && !Term.IsRet) {
+      if (Entry->Falls == Entry->Named || !Term.IsCond || !Term.IsBranch ||
+          Term.IsCall || Term.IsIndirect || Term.IsRet)
+        return;
+      if (Entry->Falls) {
         IndexGuardBlock = Block;
         IndexGuardBranch = Term.Addr;
+      } else {
+        IndexTakenGuardBranch = Term.Addr;
       }
     };
     for (const auto &[Addr, Insn] : Insns) {
@@ -2346,10 +2456,46 @@ alias_done:
     if (!scanIndexPredecessors(*IndexBlock))
       return false;
     if (IndexPredecessors.size() != 1 ||
-        *IndexPredecessors.begin() != *CompareBlock ||
-        IndexGuardBlock != *CompareBlock ||
-        IndexGuardBranch != GuardBranchAddr || IndexGuardBranch < CompareAddr)
+        *IndexPredecessors.begin() != *CompareBlock)
       return false;
+
+    // A narrow guard can bound a full-width indexed load even when the X
+    // value is reloaded from a private spill after a call. The guard may
+    // use a separate reload on the taken edge, or a join of several reloads
+    // on the fallthrough. Prove the exact X occurrence equals the zero
+    // extension of this W occurrence; a shared register or slot alone is
+    // insufficient. The guard still supplies polarity and the case bound.
+    auto privateLaneMatches = [&] {
+      if (CurrentImg->Arch != Arch::AArch64 ||
+          Index.Size != kAddressMemoryPointerBytes ||
+          Compared.Size != kAddressMemoryNarrowIndexBytes ||
+          Info.IndexUseAddr != Info.TableLoadAddr ||
+          Info.IndexUseSeq != Info.TableLoadSeq ||
+          !Info.IndexValueAlternatives.empty() ||
+          UseDefinedAlternativesAsRoots ||
+          (CertifiedEdgeOverrides && !CertifiedEdgeOverrides->empty()))
+        return false;
+      JumpTableValueQuery Q{Index,
+                            Info.IndexUseAddr,
+                            Info.IndexUseSeq,
+                            {{Compared, CompareAddr, CompareSeq, false}},
+                            /*AllowZeroExtension=*/true};
+      Q.AllowPrivateFrameMemoryAcrossCalls = true;
+      bool Complete = false;
+      const auto Results = tableValuesMatchAtUses(
+          {Q}, &Complete, nullptr, InvalidVA, nullptr, CandidateEvidenceBudget,
+          GuardQueryMatchEvidenceBudgetForTesting.value_or(
+              limits::kMaxJumpTableRoleMatchEvidenceWork),
+          nullptr, nullptr, GuardValueDepth, CertifiedEdgeOverrides,
+          /*UseGroupContext=*/true, &QueryScope);
+      if (!Complete)
+        GuardBuildExhausted = true;
+      return Complete && Results.size() == 1 && Results.front();
+    };
+    if (IndexGuardBlock != *CompareBlock ||
+        IndexGuardBranch != GuardBranchAddr || IndexGuardBranch < CompareAddr)
+      return IndexTakenGuardBranch == GuardBranchAddr &&
+             GuardBranchAddr >= CompareAddr && privateLaneMatches();
 
     const bool SameOffset =
         Index.Space == Compared.Space && Index.Offset == Compared.Offset;
@@ -2475,6 +2621,48 @@ alias_done:
         }
       }
       SawWideIdentity = *IndexIsZeroExtended;
+      // A short logical shift alone does not clear an X register's high
+      // word. The exact occurrence may still have that property if every
+      // reaching input is narrow, including a private reload across calls.
+      // This is not a domain bound: the W comparison and the span check
+      // below still have to prove polarity, size and lane identity.
+      if (!SawWideIdentity && LaneExtend && !LaneExtendGuarded &&
+          LaneExtend->Opcode == NdOp::INT_RIGHT && LaneExtend->NumInputs == 2 &&
+          LaneExtend->Output == Index && LaneExtend->Inputs[0].isReg() &&
+          isGuardLiteral(LaneExtend->Inputs[1]) &&
+          LaneExtend->Inputs[1].Offset > 0 &&
+          LaneExtend->Inputs[1].Offset < 32 &&
+          Info.IndexUseAddr == Info.TableLoadAddr &&
+          Info.IndexUseSeq == Info.TableLoadSeq &&
+          Info.IndexValueAlternatives.empty() &&
+          JumpTableProofContextComplete && !GuardedGroupProofContext &&
+          fixedA64Guard(Insns.begin()->first, Insns.rbegin()->first)) {
+        JumpTableValueQuery Q;
+        Q.Candidate = Index;
+        Q.UseAddr = Info.IndexUseAddr;
+        Q.UseSeq = Info.IndexUseSeq;
+        Q.Relation = JumpTableValueRelation::UnsignedLessThan;
+        Q.UnsignedUpperBound = uint64_t{1} << 32;
+        Q.AllowPrivateFrameMemoryAcrossCalls = true;
+        bool Complete = false;
+        const auto Matches = tableValuesMatchAtUses(
+            {Q}, &Complete, nullptr, InvalidVA, nullptr,
+            CandidateEvidenceBudget,
+            GuardQueryMatchEvidenceBudgetForTesting.value_or(
+                limits::kMaxJumpTableRoleMatchEvidenceWork),
+            nullptr, nullptr, GuardValueDepth, CertifiedEdgeOverrides,
+            /*UseGroupContext=*/true, &QueryScope);
+        if (!Complete) {
+          GuardBuildExhausted = true;
+          return false;
+        }
+        if (Matches.size() == 1 && Matches.front()) {
+          IndexIsZeroExtended = true;
+          SawWideIdentity = true;
+        }
+      }
+      if (!SawWideIdentity && privateLaneMatches())
+        return true;
     }
     // `and xIndex, xLane, #0xffffffff` keeps every bit of a W compare and
     // clears the rest. A mask that drops a bit inside the lane (`#0xff`,
@@ -3077,6 +3265,80 @@ alias_done:
              Op.Inputs[0].Offset == Compared.Offset &&
              Op.Inputs[0].Size == Compared.Size;
     };
+    // An earlier dispatch can fan out through several short arms before
+    // this compare. An unchanged, zero-extended W copy on every incoming
+    // path is still an exact identity; reusing just one arm is unsound.
+    auto incomingLaneCopy = [&] {
+      if (!TrackCopiedRegister || CurrentImg->Arch != Arch::AArch64 ||
+          Compared.Size != 4 || Index.Size != 8 ||
+          Info.IndexUseAddr != Info.TableLoadAddr ||
+          !JumpTableProofContextComplete || GuardedGroupProofContext ||
+          UseDefinedAlternativesAsRoots ||
+          (CertifiedEdgeOverrides && !CertifiedEdgeOverrides->empty()))
+        return false;
+      if (!WalkRoots) {
+        if (!consumeCandidateProduct(Insns.size(), 4, 16))
+          return false;
+        WalkRoots = jumpTableProofRoots(Info);
+      }
+      unsigned Left = limits::kMaxPathEmulationOps;
+      // Visit in decreasing PC order. Every predecessor must be earlier:
+      // a cycle cannot serve as its own witness, and each block runs once.
+      std::set<va_t> Pending{*CompareBlock};
+      bool SawCopy = false;
+      while (!Pending.empty()) {
+        const auto Block = *Pending.rbegin();
+        Pending.erase(std::prev(Pending.end()));
+        const auto End = BlockStarts.upper_bound(Block);
+        if (End == BlockStarts.end())
+          return false;
+        bool Reached = false;
+        for (auto It = Insns.lower_bound(*End); It != Insns.begin();) {
+          --It;
+          if (It->first < Block)
+            break;
+          if (It->first >= CompareAddr)
+            continue;
+          const auto &Insn = It->second;
+          if (!Left || !consumeCandidateProduct(Insn.Ops.size(), 2, 4) ||
+              Insn.IsCall || Insn.IsInstructionGuard)
+            return false;
+          --Left;
+          if (Insn.Ops.size() == 2 && copyOfCompared(Insn.Ops[0]) &&
+              Insn.Ops[1].Opcode == NdOp::INT_ZEXT &&
+              Insn.Ops[1].Output == Index &&
+              Insn.Ops[1].Inputs[0] == Insn.Ops[0].Output) {
+            SawCopy = Reached = true;
+            break;
+          }
+          if (WalkRoots->count(It->first) ||
+              DiscoveredCodeRefSources.count(It->first))
+            return false;
+          for (const auto &Op : Insn.Ops)
+            if (regOverlaps(Op.Output, Index) || overlapsCompared(Op.Output) ||
+                Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+              return false;
+        }
+        if (Reached)
+          continue;
+        if (WalkRoots->count(Block) || Block == CurrentFuncEntry)
+          return false;
+        const auto Incoming = blocksEntering(Block);
+        if (!Incoming || Incoming->empty() ||
+            !consumeCandidateProduct(Incoming->size(), 32))
+          return false;
+        for (auto P : *Incoming) {
+          if (P >= Block)
+            return false;
+          Pending.insert(P);
+        }
+      }
+      return SawCopy;
+    };
+    if (incomingLaneCopy()) {
+      CopiedBeforeCompare = true;
+      CopiedLaneZeroExtended = true;
+    }
     bool LaneAndAccepted = false;
     // GCC also copies the compared register into the index after the guard
     // (`cmp $0x1c, %r11d; ja; mov %r11d, %eax` before an RAX index).  Nothing
@@ -3238,7 +3500,10 @@ alias_done:
     if (CopiedAfterCompare && !CopyAfterInvalid &&
         (Index.Size == Compared.Size || CopiedLaneZeroExtended))
       SawWideIdentity = true;
-    return SawWideIdentity;
+    // The guard can keep its narrow value across calls while the full
+    // index is reloaded in another register, possibly only on backedges.
+    // Try the occurrence proof only after cheaper local identities fail.
+    return SawWideIdentity || (TrackCopiedRegister && privateLaneMatches());
   };
 
   // A compared memory operand is the index when the index reloads it: a load
@@ -3454,6 +3719,47 @@ alias_done:
     }
     if (CondIndex < 0)
       continue;
+
+    // CCMP sets both Z and C from the same predicate. When the fallback
+    // is HI (C=1,Z=0), only an executed comparison can reach the LS edge.
+    // Project the two flags in this guard's private syntax only. Preserve
+    // the actual branch, SELECTs, and all reaching-definition queries.
+    if (CurrentImg && CurrentImg->Arch == Arch::AArch64 && CondIndex >= 6 &&
+        Ops[CondIndex - 4].Opcode == NdOp::SELECT) {
+      auto &Z = Ops[CondIndex - 5];
+      auto &C = Ops[CondIndex - 4];
+      const auto &V = Ops[CondIndex - 3];
+      const auto &Not = Ops[CondIndex - 2];
+      const auto &Test = Ops[CondIndex - 1];
+      const auto &Branch = Ops[CondIndex];
+      const bool Taken = *TableCondition;
+      const auto Start = blockContaining(Info.IndexUseAddr);
+      if (Z.Opcode == NdOp::SELECT && Z.NumInputs == 3 && C.NumInputs == 3 &&
+          V.Opcode == NdOp::SELECT && Z.Addr == C.Addr && C.Addr == V.Addr &&
+          BranchAddr >= 4 && C.Addr == BranchAddr - 4 &&
+          Z.Output == NdVar::reg(a64reg::ZFLAG, 1) &&
+          C.Output == NdVar::reg(a64reg::CFLAG, 1) &&
+          V.Output == NdVar::reg(a64reg::VFLAG, 1) && Z.Inputs[0].isTemp() &&
+          Z.Inputs[0] == C.Inputs[0] && Z.Inputs[2] == NdVar::cst(0, 1) &&
+          C.Inputs[2] == NdVar::cst(1, 1) && Not.Addr == BranchAddr &&
+          Test.Addr == BranchAddr && Not.Opcode == NdOp::BOOL_NOT &&
+          Not.NumInputs == 1 &&
+          Not.Inputs[0] == (Taken ? C.Output : Z.Output) &&
+          Test.Opcode == (Taken ? NdOp::BOOL_OR : NdOp::BOOL_AND) &&
+          Test.NumInputs == 2 &&
+          Test.Inputs[0] == (Taken ? Z.Output : C.Output) &&
+          Test.Inputs[1] == Not.Output && Branch.Inputs[1] == Test.Output &&
+          Branch.Inputs[0].isConst() && Start &&
+          *Start == (Taken ? Branch.Inputs[0].Offset : BranchAddr + 4) &&
+          fixedA64Guard(C.Addr, BranchAddr) &&
+          fixedA64Guard(*Start, Rec.Addr)) {
+        for (auto *Flag : {&Z, &C}) {
+          Flag->Opcode = NdOp::COPY;
+          Flag->NumInputs = 1;
+          Flag->Inputs[0] = Flag->Inputs[1];
+        }
+      }
+    }
 
     // GCC threads `cmp $7, %edx; jle L` into `L: ...; ja default`, so the
     // branch at L reads the flags its predecessor's compare set.  A flag is
@@ -4781,6 +5087,8 @@ alias_done:
   auto tryJoinedPredecessorDomain = [&]() -> JoinedPrefix {
     if (GuardedGroupProofContext || Info.IndexValueDefinedAtUse)
       return JoinedPrefix::Skipped;
+    std::vector<JumpTableValueOccurrence> MaskDefs;
+    uint32_t MaskEnd = 0;
     // A machine that compares registers only (RISC-V) sets the number of a
     // check in an instruction of its own.
     std::map<uint64_t, uint64_t> NumbersSet;
@@ -4792,6 +5100,30 @@ alias_done:
         const LowOp &Op = Insn.Ops[At];
         if (!consumeCandidateEvidence())
           return JoinedPrefix::BudgetExhausted;
+        if (IncomingCopyLane && IndexGuards.empty() &&
+            Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+            sameVar(Op.Output, *IncomingCopyLane) && !Insn.IsInstructionGuard &&
+            Op.Addr == Addr && Op.Seq >= 0 && Op.Inputs[0].Size == 4 &&
+            Op.Inputs[1].Size == 4) {
+          if (const auto Bound = denseAndBound(Op);
+              Bound && (!MaskEnd || MaskEnd == *Bound)) {
+            if (!consumeCandidateEvidence(32))
+              return JoinedPrefix::BudgetExhausted;
+            MaskEnd = *Bound;
+            MaskDefs.push_back(
+                {Op.Output, Op.Addr, Op.Seq, /*DefinedAtPoint=*/true});
+          }
+        }
+        // A selector assembled from flags need not be compared with its
+        // maximum. A register OR proposes the ordinary finite envelope,
+        // not a table size. The all-path query below must still prove
+        // each coordinate at the actual index use.
+        if (Op.Opcode == NdOp::INT_OR && Op.NumInputs == 2 &&
+            ProposedJoinedBound < limits::kMaxJumpTableFeasibleSetValues &&
+            !Op.Inputs[0].isConst() && !Op.Inputs[1].isConst() &&
+            Op.Output.isReg() && Info.IndexValueAtUse.isReg() &&
+            Op.Output.Offset == Info.IndexValueAtUse.Offset)
+          ProposedJoinedBound = limits::kMaxJumpTableFeasibleSetValues;
         if (const auto Number = numberSetInRegister(Insn.Ops, At);
             Number && *Number < limits::kMaxJumpTableJoinedDomainValues) {
           if (!consumeCandidateEvidence())
@@ -4820,6 +5152,235 @@ alias_done:
           else if (Value.isReg())
             ComparedRegisters.insert(Value.Offset);
         }
+      }
+    }
+    if (CurrentImg && CurrentImg->Arch == Arch::AArch64 && !AllowSparseDomain &&
+        (!CertifiedEdgeOverrides || CertifiedEdgeOverrides->empty())) {
+      auto Values = [&](const LowOp &Op) {
+        JumpTableValueQuery Q;
+        Q.Candidate = Op.Inputs[0];
+        Q.UseAddr = Op.Addr;
+        Q.UseSeq = Op.Seq;
+        Q.Relation = JumpTableValueRelation::UnsignedFeasibleSet;
+        // A three-bit source suffices for a byte-sized power-of-two
+        // trip count. This is a query envelope, never a table capacity.
+        Q.UnsignedUpperBound = 8;
+        std::vector<bool> Complete;
+        std::vector<JumpTableFeasibleSet> Masks;
+        const auto Matched = tableValuesMatchAtUses(
+            {Q}, nullptr, &Complete, InvalidVA, nullptr,
+            CandidateEvidenceBudget, 0, nullptr, &Masks, GuardValueDepth,
+            CertifiedEdgeOverrides, true, &QueryScope);
+        if (Complete.size() != 1 || !Complete[0])
+          SawIncompleteProofQuery = true;
+        return Matched.size() == 1 && Matched[0] && Complete.size() == 1 &&
+                       Complete[0] && Masks.size() == 1
+                   ? Masks[0]
+                   : JumpTableFeasibleSet{};
+      };
+      auto Root = [&](va_t PC) {
+        return PC <= CurrentFuncEntry ||
+               (KnownFuncEntries && KnownFuncEntries->count(PC)) ||
+               CurrentExceptionalEntries.count(PC) ||
+               (CurrentFuncRange && PC >= CurrentFuncRange->second) ||
+               OrdinaryCFGRoots.count(PC) || PersistentCFGRoots.count(PC) ||
+               DurableCFGRoots.count(PC) ||
+               (ActiveJumpTableProofRoots &&
+                ActiveJumpTableProofRoots->count(PC));
+      };
+      auto Slots = [&](uint32_t Bound) {
+        JumpTableInfo Probe;
+        Probe.BaseAddr = Info.BaseAddr;
+        Probe.HasBaseAddr = true;
+        Probe.TargetBase = Info.TargetBase;
+        Probe.HasTargetBase = true;
+        Probe.IsRelative = true;
+        Probe.IsSigned = true;
+        Probe.EntrySize = 4;
+        Probe.MaxEntries = Bound;
+        return readTableEntries(
+            *CurrentImg, Probe, nullptr,
+            JumpTableTargetReadPolicy::PhysicalBranchIdentity);
+      };
+      auto Charge = [&](size_t N, size_t Cost = 1) {
+        return consumeCandidateProduct(N, Cost);
+      };
+      // The join itself must be a W copy. Two complementary transfer
+      // directions can both mean <= N: B.LS taken and B.HI fallthrough.
+      // An extra predecessor, even a direct branch, voids that proof.
+      auto joinedCopyPrefix = [&]() -> std::optional<uint32_t> {
+        const va_t Join = Info.IndexUseAddr;
+        if (!IndexGuards.empty() || !IncomingCopyLane ||
+            !JumpTableProofContextComplete || UseDefinedAlternativesAsRoots ||
+            Info.IndexValueAlternatives.size() > 1 || !Info.IsRelative ||
+            !Info.HasBaseAddr || Info.EntrySize != 1 ||
+            Join >= Info.TableLoadAddr || Info.TableLoadAddr >= Rec.Addr ||
+            Rec.Addr - Join > limits::kMaxPathEmulationOps * 4 ||
+            Rec.Addr > InvalidVA - 4 || blockContaining(Join) != Join ||
+            blockContaining(Rec.Addr) != Join || !scanIndexPredecessors(Join) ||
+            IndexPredecessors.size() != 2 || IndexGuardBranch == InvalidVA ||
+            IndexTakenGuardBranch == InvalidVA)
+          return {};
+        const auto Copy = Insns.find(Join);
+        if (Copy == Insns.end() || Copy->second.IsInstructionGuard ||
+            Copy->second.Ops.size() != 2 ||
+            Copy->second.Ops[0].Opcode != NdOp::COPY ||
+            Copy->second.Ops[0].Output != Info.IndexValueAtUse ||
+            Copy->second.Ops[0].Inputs[0] != *IncomingCopyLane ||
+            Copy->second.Ops[1].Opcode != NdOp::INT_ZEXT ||
+            Copy->second.Ops[1].Inputs[0] != Info.IndexValueAtUse)
+          return {};
+        const auto &Img = *CurrentImg;
+        const bool Indexed = ExecutableCodeOwners &&
+                             ExecutableCodeOwners->fragmentLookupWork(Img);
+        auto Fixed = [&](va_t First, va_t End) {
+          const auto *K = Img.AArch64LinuxKernel.get();
+          return Charge(Img.Segments.size(), 32) &&
+                 Charge(Img.Sections.size(), 32) &&
+                 Charge(Img.BytePatchRanges.size(), 2) &&
+                 (!K || !K->AlternativeSites.empty() ||
+                  Charge(K->TableSize / 4)) &&
+                 (Indexed || Charge(Img.Symbols.size(), 2)) &&
+                 guard_detail::fixedDispatchInstructions(Img, First, End,
+                                                         Indexed);
+        };
+        if (!Fixed(Join, Rec.Addr + 4))
+          return {};
+        for (va_t PC = Join; PC <= Rec.Addr; PC += 4)
+          if (!Charge(32) || Root(PC) || DiscoveredCodeRefSources.count(PC))
+            return {};
+        auto Upper = [&](va_t Branch,
+                         unsigned Condition) -> std::optional<uint32_t> {
+          if (Branch < 4 || Branch >= Join || Root(Branch) ||
+              !Insns.count(Branch - 4) ||
+              DiscoveredCodeRefSources.count(Branch) ||
+              blockContaining(Branch - 4) != blockContaining(Branch) ||
+              !Fixed(Branch - 4, Branch + 4))
+            return {};
+          const auto *Bytes = Img.readVA(Branch - 4, 8);
+          if (!Bytes)
+            return {};
+          const uint32_t Compare = readLE<uint32_t>(Bytes);
+          const uint32_t Edge = readLE<uint32_t>(Bytes + 4);
+          // CMP Wn, #imm12 followed immediately by B.<cond>. No shifted
+          // operand, signed test, flag overwrite or alternative can qualify.
+          const unsigned N = (Compare >> 5) & 31;
+          if ((Compare & 0xffc0001f) != 0x7100001f || N == 31 ||
+              N * 8 != IncomingCopyLane->Offset ||
+              (Edge & 0xff00001f) != (0x54000000u | Condition))
+            return {};
+          return ((Compare >> 10) & 4095) + 1;
+        };
+        const auto Fall = Upper(IndexGuardBranch, /*HI=*/8);
+        if (!Fall || *Fall < limits::kMinJumpTableEntries ||
+            *Fall > limits::kMaxJumpTableEntries ||
+            (Info.MaxEntries && Info.MaxEntries != *Fall) ||
+            Fall != Upper(IndexTakenGuardBranch, /*LS=*/9))
+          return {};
+        return Fall;
+      };
+      if (auto Bound = joinedCopyPrefix()) {
+        Info.MaxEntries = *Bound;
+        Info.HasControllingGuard = true;
+        return JoinedPrefix::Proved;
+      }
+      if (IndexGuards.empty() && !SkipCalleeRegisterProofs &&
+          !NoReturnCalleeDepth && CurrentImg->AArch64LinuxKernel &&
+          Info.IndexUseAddr == CurrentFuncEntry) {
+        const auto CallerRoot = [&](va_t PC) {
+          return PC == CurrentFuncEntry || PersistentCFGRoots.count(PC) ||
+                 DiscoveredCodeRefs.count(PC) || isKnownFunctionEntry(PC);
+        };
+        const auto LiftCaller = [&](va_t Entry) -> LowFunc {
+          const auto &Img = *CurrentImg;
+          va_t End = InvalidVA;
+          if (Img.isELF())
+            End = Img.getFunctionMetadataEnd(Entry, ExecutableCodeOwners);
+          else {
+            const auto &Starts = Img.AArch64LinuxKernel->EmbeddedTextStarts;
+            const auto Next = llvm::upper_bound(Starts, Entry);
+            if (Next != Starts.end())
+              End = *Next;
+          }
+          if (End == InvalidVA || End <= Entry ||
+              End - Entry > limits::kMaxCFGCallRegisterProofBytes ||
+              !Charge(End - Entry, 64))
+            return {};
+          Decoder Dec;
+          if (!Dec.init(Img))
+            return {};
+          Dec.setStrict(true);
+          CFGBuilder Other;
+          Other.SkipCalleeRegisterProofs = true;
+          Other.setKnownFuncEntries(KnownFuncEntries);
+          Other.setAbsoluteRelocationRootIndex(AbsoluteRelocationRoots);
+          Other.setExecutableCodeOwnerIndex(ExecutableCodeOwners);
+          auto Body = Other.buildIntegerFrameProof(Img, Dec, Entry, "");
+          if (!Body.UnsafeIndirectBranchAddresses.empty())
+            return {};
+          return Body;
+        };
+        if (auto Bound = guard_detail::privateCallPrefix(
+                *CurrentImg, CurrentFuncEntry, Rec.Addr, Info, Insns,
+                ExecutableCodeOwners, Root, CallerRoot, LiftCaller, Charge,
+                Slots)) {
+          Info.MaxEntries = *Bound;
+          Info.HasControllingGuard = true;
+          return JoinedPrefix::Proved;
+        }
+      }
+      if (IndexGuards.empty()) {
+        if (auto Bound = guard_detail::fallthroughSuffixBound(
+                *CurrentImg, Rec.Addr, Info, Insns, ResolvedTableInfo,
+                ExecutableCodeOwners, Root, Charge)) {
+          Info.MaxEntries = *Bound;
+          Info.HasControllingGuard = true;
+          return JoinedPrefix::Proved;
+        }
+      }
+      // A dominating equality exit can exclude one value without proving
+      // the bound. Require an independently closed loop with that limit.
+      if (auto Bound = guard_detail::countedPrefix(
+              *CurrentImg, Rec.Addr, Info, Insns, ExecutableCodeOwners, Root,
+              Values, Charge, Slots, !IndexGuards.empty())) {
+        Info.MaxEntries = *Bound;
+        Info.HasControllingGuard = true;
+        return JoinedPrefix::Proved;
+      }
+      if (GuardBuildExhausted || !*CandidateEvidenceBudget)
+        return JoinedPrefix::BudgetExhausted;
+    }
+    // A loop's first iteration may expose only index zero. The masked
+    // domain is independent of that value only when every path into the
+    // exact copy reaches one of these equal-width definitions. Keep this
+    // as a normal guard so graph growth replays the proof.
+    if (ProposedJoinedBound < limits::kMinJumpTableEntries &&
+        MaskDefs.size() >= 2) {
+      if (!consumeCandidateProduct(MaskDefs.size(), 32, 16))
+        return JoinedPrefix::BudgetExhausted;
+      JumpTableValueQuery Query;
+      Query.Candidate = Info.IndexValueAtUse;
+      Query.UseAddr = Info.IndexUseAddr;
+      Query.UseSeq = Info.IndexUseSeq;
+      Query.Relation = JumpTableValueRelation::MustEqual;
+      Query.Alternatives = std::move(MaskDefs);
+      Query.UseDefinedAlternativesAsOccurrenceRoots = true;
+      bool Complete = false;
+      std::vector<bool> QueryComplete;
+      const auto Matches = tableValuesMatchAtUses(
+          {Query}, &Complete, &QueryComplete, Rec.Addr, nullptr,
+          CandidateEvidenceBudget, limits::kMaxJumpTableMaskMatchEvidenceWork,
+          nullptr, nullptr, GuardValueDepth, CertifiedEdgeOverrides,
+          /*UseGroupContext=*/true, &QueryScope);
+      if (!Complete || QueryComplete.size() != 1 || !QueryComplete[0] ||
+          Matches.size() != 1) {
+        SawIncompleteProofQuery = true;
+        return JoinedPrefix::QueryIncomplete;
+      }
+      if (Matches[0]) {
+        if (!Info.MaxEntries || MaskEnd < Info.MaxEntries)
+          Info.MaxEntries = MaskEnd;
+        return JoinedPrefix::Proved;
       }
     }
     for (const uint64_t Register : ComparedRegisters) {

@@ -6,6 +6,7 @@
 
 #include "AArch64LinuxBranchScan.h"
 #include "AArch64LinuxKallsyms.h"
+#include "AArch64LinuxKernelInternal.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
@@ -4029,7 +4030,7 @@ public:
   void apply(BinaryImage &Image, const ExtentEvidence &E,
              const DefinitionIndex &Definitions, size_t OriginalCount,
              const llvm::DenseMap<va_t, size_t> &Published,
-             std::optional<size_t> FirstAlternativeSymbol,
+             AlternativeSymbolRange AlternativeSymbols,
              llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches) {
     if (Pending.empty())
       return;
@@ -4100,7 +4101,7 @@ public:
       // a direct global definition at the sole preceding text label,
       // extending to the next label or a checked preamble. The same
       // independent walk must still prove every word and both arms.
-      if (!FirstAlternativeSymbol)
+      if (AlternativeSymbols.Begin == AlternativeSymbols.End)
         return nullptr;
       const auto &Starts = Kernel.EmbeddedTextStarts;
       const auto After = llvm::upper_bound(Starts, Site);
@@ -4112,7 +4113,8 @@ public:
           Kernel.EmbeddedTextNames->limit(I) != *After)
         return nullptr;
       const auto Prior = Published.find(Starts[I]);
-      if (Prior == Published.end() || Prior->second < *FirstAlternativeSymbol)
+      if (Prior == Published.end() ||
+          !AlternativeSymbols.contains(Prior->second))
         return nullptr;
       const auto &S = Image.Symbols[Prior->second];
       if (S.Name != D.Name || S.Size > *After - S.Addr)
@@ -6317,7 +6319,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                               const AlternativeExclusions &Excluded,
                               GuestSVE GuestABI,
                               [[maybe_unused]] llvm::StringRef ReleaseName,
-                              std::optional<size_t> FirstAlternativeSymbol) {
+                              AlternativeSymbolRange AlternativeSymbols) {
   const auto &DataPatches = Excluded.Data;
   const auto &Starts = Kernel.EmbeddedTextStarts;
   // An EFI stub can send the same Linux Image through the PE loader.
@@ -6507,8 +6509,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       const bool PublishedOwner = *Previous < OriginalCount;
       if (Definitions.Types &&
           (!PublishedOwner ||
-           (FlatImage && FirstAlternativeSymbol &&
-            *Previous >= *FirstAlternativeSymbol &&
+           (FlatImage && AlternativeSymbols.contains(*Previous) &&
             Kernel.LocalTextStarts[I - 1] && !Region.Patches.empty() &&
             Region.Storage.empty() && !Table.Size &&
             Prior.Size == Entry - Prior.Addr - (HasPreamble ? 4 : 0) &&
@@ -6577,8 +6578,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
           KCFI.Locals.push_back({ID, I, Image.Symbols.size()});
         } else if (FlatImage &&
                    (Existing == Published.end() ||
-                    (FirstAlternativeSymbol &&
-                     Existing->second >= *FirstAlternativeSymbol)) &&
+                    AlternativeSymbols.contains(Existing->second)) &&
                    (Remaining.Patches.empty() ||
                     Remaining.Patches.front().Site != Entry) &&
                    !dataPatchIn(DataPatches, Entry - 4, Entry + 4) &&
@@ -6660,7 +6660,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   KCFI.bind(Evidence, Kernel, Definitions, Symbols.BTF.first, DataPatches);
   bindReceiverCalls(Image, Kernel, Definitions, OriginalCount, Receivers);
   Gaps.apply(Image, Evidence, Definitions, OriginalCount, Published,
-             FirstAlternativeSymbol, DataPatches);
+             AlternativeSymbols, DataPatches);
   // Argument proofs above require direct edges only. Keep a newly sized
   // switch out of those proofs, even if it precedes the local it calls.
   for (const auto &[Index, Size] : TableSizes)
@@ -6790,9 +6790,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
     const auto It = Published.find(Entry);
     if (It == Published.end())
       return false;
-    return !FlatImage || !FirstAlternativeSymbol ||
-           It->second < *FirstAlternativeSymbol || Image.IsRelocatable ||
-           !Image.BytePatchRanges.empty() ||
+    return !FlatImage || !AlternativeSymbols.contains(It->second) ||
+           Image.IsRelocatable || !Image.BytePatchRanges.empty() ||
            !stableAlternativeOwner(Evidence, Image.Symbols[It->second], Index,
                                    DataPatches);
   };
@@ -6808,9 +6807,9 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   std::vector<SourceMatch> Matches;
   if (UseHeaders) {
     auto Reserved = Published;
-    if (MatchesConfig && FirstAlternativeSymbol)
-      allowAlternativeOwners(Evidence, *FirstAlternativeSymbol, OriginalCount,
-                             DataPatches, Reserved);
+    if (MatchesConfig)
+      allowAlternativeOwners(Evidence, AlternativeSymbols.Begin,
+                             AlternativeSymbols.End, DataPatches, Reserved);
     // Header CRCs bind single exports. Their ABI encodings must never
     // supply independent XML type identities to the group proof above.
     collectModuleTypes(Image, Kernel, CFI, Reserved, Exports, Entries,

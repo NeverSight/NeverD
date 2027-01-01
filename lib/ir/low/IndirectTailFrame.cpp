@@ -12,6 +12,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/loader/BinaryImage.h"
@@ -437,6 +438,16 @@ class TailFrameGuard {
       case NdOp::ATOMIC_ADD:
       case NdOp::ATOMIC_CMPXCHG:
       case NdOp::INTRINSIC: {
+        // A KCFI warning resumes with the same GPRs. The handler is not
+        // pure: keep only the private frame facts a foreign write cannot
+        // reach. The BR still needs the normal all-path SP/LR proof.
+        if (isLinuxCFIBreak(Op)) {
+          FrameWord Exposed;
+          Exposed.MayBeStack = Inputs[2].MayBeStack || Inputs[3].MayBeStack;
+          if (!storeUntracked(State, Exposed, Exposed))
+            return false;
+          break;
+        }
         // Checked arithmetic writes only its explicit result. Retain all
         // operand taint without assuming checking controls or an exact value.
         if (lowAArch64CPAShapeIsValid(Op) || lowAArch64SVECPAShapeIsValid(Op) ||

@@ -214,4 +214,101 @@ foreign_split_dispatch:
 	.word	0x40000000
 	.word	0x40000000
 	.word	0x40000000
+
+// Both successors restore a saved loop-invariant base. A cached full-width
+// COPY must still refer to the original lane on the second restore.
+	.macro two_restores name, restore
+	.text
+	.globl \name
+	.p2align 2
+	.type \name,@function
+\name:
+	and x22, x0, #0xffffffff
+	adrp x20, .Ltable\@
+	add x20, x20, :lo12:.Ltable\@
+.Lloop\@:
+	cmp w22, #2
+	b.hi .Lout\@
+	ldrsw x8, [x20, x22, lsl #2]
+	add x8, x8, x20
+	br x8
+.Lsave\@:
+	mov x19, x20
+	mov x20, x1
+	cbz w2, .Lother\@
+	mov x20, x19
+	b .Lloop\@
+.Lother\@:
+	mov x20, \restore
+	b .Lloop\@
+.Ldone\@:
+	mov w0, #11
+	ret
+.Lout\@:
+	mov w0, wzr
+	ret
+	.size \name, .-\name
+	.section .rodata
+	.p2align 2
+.Ltable\@:
+	.word .Lsave\@-.Ltable\@
+	.word .Ldone\@-.Ltable\@
+	.word .Lout\@-.Ltable\@
+	.word 0x40000000
+	.endm
+	two_restores same_restores_dispatch, x19
+	two_restores mixed_restores_dispatch, x21
+
+// The saved register has a cycle of its own. Its only external input
+// must be the original table base; an inner update is not transparent.
+	.macro nested_restores name, restore, mutate=0
+	.text
+	.globl \name
+	.p2align 2
+	.type \name,@function
+\name:
+	adrp x20, .Ltable\@
+	add x20, x20, :lo12:.Ltable\@
+.Lloop\@:
+	and x22, x0, #0xffffffff
+	cmp w22, #2
+	b.hi .Lout\@
+	ldrsw x8, [x20, x22, lsl #2]
+	add x8, x8, x20
+	br x8
+.Lsave\@:
+	mov x19, x20
+	mov x20, x1
+	subs w2, w2, #1
+	b.eq .Lother\@
+	.if \mutate
+	add x20, \restore, #4
+	.else
+	mov x20, \restore
+	.endif
+	b .Lsave\@
+.Lother\@:
+	mov x20, x19
+	b .Lnext\@
+.Lreset\@:
+	adrp x20, .Ltable\@
+	add x20, x20, :lo12:.Ltable\@
+.Lnext\@:
+	mov x0, x3
+	b .Lloop\@
+.Lout\@:
+	mov w0, wzr
+	ret
+	.size \name, .-\name
+	.section .rodata
+	.p2align 2
+.Ltable\@:
+	.word .Lsave\@-.Ltable\@
+	.word .Lreset\@-.Ltable\@
+	.word .Lout\@-.Ltable\@
+	.word 0x40000000
+	.endm
+	nested_restores nested_saved_dispatch, x19
+	nested_restores nested_foreign_dispatch, x21
+	nested_restores nested_update_dispatch, x19, 1
 	.section	.note.GNU-stack,"",@progbits

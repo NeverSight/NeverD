@@ -39,6 +39,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -47,6 +48,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -741,6 +743,73 @@ static bool phiHoldsUnwrittenRegister(const MedFunc &Func, uint64_t Register) {
   return false;
 }
 
+/// A tracepoint can leave an unwritten X0 input on a join even though the
+/// common continuation replaces X0 before its first use.  Visit only paths
+/// still carrying the incoming value. A call's synthetic result is not a
+/// write: a known void(void) helper can preserve the register, and any
+/// other callee might take it as an implicit argument.
+static bool overwritesIncomingX0(const MedFunc &Func, const TargetRegInfo &TRI,
+                                 const AArch64LinuxKernelMetadata &Kernel) {
+  if (!Func.CompleteLiftCoverage || Func.SkippedSSA)
+    return false;
+  const auto IsX0 = [](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == a64reg::X0;
+  };
+  llvm::SmallBitVector Seen(Func.Blocks.size());
+  llvm::SmallVector<int, 8> Pending{0};
+  Seen.set(0);
+  bool FoundWrite = false;
+  while (!Pending.empty()) {
+    const MedBlock &Block = Func.Blocks[Pending.pop_back_val()];
+    if (!Block.ExceptionalSuccs.empty() || Block.isRuntimeEntry())
+      return false;
+    bool Written = false;
+    for (const MedOp &Op : Block.Ops) {
+      if (Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INDIR_BR ||
+          Op.Opcode == NdOp::INDIR_CALL || Op.IsTailCall)
+        return false;
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (IsX0(Op.Inputs[I]))
+          return false;
+      if (Op.Opcode == NdOp::CALL) {
+        if (Op.NumInputs != 1 || !Op.Inputs[0].isConst() ||
+            Op.PreservesCallerSaved ||
+            (Op.SourceCallHint &&
+             !Op.SourceCallHint->Signature.Parameters.empty()))
+          return false;
+        const auto It = Kernel.RoutineABIs.find(Op.Inputs[0].ConstVal);
+        if (It == Kernel.RoutineABIs.end() ||
+            It->second != AArch64LinuxRoutineABI::VoidFunction)
+          return false;
+        continue;
+      }
+      // The ZEXT after a W0 write reads the new word, not incoming X0.
+      if (!Op.Dead && IsX0(Op.Output) &&
+          (Op.Output.Size == TRI.FullRegWidth ||
+           TRI.writeZeroExtends(Op.Output.RegOff, Op.Output.Size))) {
+        Written = true;
+        break;
+      }
+    }
+    if (Written) {
+      FoundWrite = true;
+      continue;
+    }
+    if (Block.Succs.empty())
+      return false;
+    for (int Succ : Block.Succs) {
+      if (Succ < 0 || static_cast<size_t>(Succ) >= Func.Blocks.size() ||
+          Func.Blocks[Succ].Id != Succ)
+        return false;
+      if (!Seen.test(Succ)) {
+        Seen.set(Succ);
+        Pending.push_back(Succ);
+      }
+    }
+  }
+  return FoundWrite;
+}
+
 /// Whether \p Reads lists a read of \p Register.  The table has a row for
 /// each register a summary tracks; one past them, as arm64's X24 and up,
 /// is listed by none.
@@ -757,7 +826,8 @@ void detectRegisterParams(
     llvm::ArrayRef<uint64_t> IntegerRegs, std::set<uint64_t> UsedParamRegs,
     Arch TargetArch, const CallArgumentConvention *Convention,
     const GPRReadWidths *EntryReadSummary, bool GoRegisterArguments,
-    std::optional<size_t> ProtoArgs, bool FixedOperands, bool KernelRegparm) {
+    std::optional<size_t> ProtoArgs, bool FixedOperands, bool KernelRegparm,
+    const AArch64LinuxKernelMetadata *Kernel) {
   // A routine with a platform prototype (a documented WDK routine) takes
   // exactly its declared parameters, however its body forwards registers to
   // other calls.
@@ -814,10 +884,12 @@ void detectRegisterParams(
   // is not left empty and the return has nothing to name.
   uint64_t IncomingReturnReg = 0;
   // Exact parameters (a Go function's spills) name every argument already.
-  const bool IncomingReturn = !ProtoArgs && TargetArch == Arch::AArch64 &&
-                              !(FromSummary && GoRegisterArguments) &&
-                              !ParamRegs.empty() &&
-                              phiHoldsUnwrittenRegister(Func, ParamRegs[0]);
+  const bool IncomingReturn =
+      !ProtoArgs && TargetArch == Arch::AArch64 &&
+      !(FromSummary && GoRegisterArguments) && !ParamRegs.empty() &&
+      phiHoldsUnwrittenRegister(Func, ParamRegs[0]) &&
+      !(Kernel && UsedParamRegs.empty() && ParamRegs[0] == a64reg::X0 &&
+        overwritesIncomingX0(Func, TRI, *Kernel));
   if (IncomingReturn) {
     IncomingReturnReg = ParamRegs[0];
     UsedParamRegs.insert(IncomingReturnReg);
@@ -1462,6 +1534,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
             Offsets.insert(slotOf(*Off + LoadSz - 1).first);
         }
     }
+  const size_t ReadSlots = Offsets.size();
   // A tail call at the entry stack pointer hands its callee this function's
   // incoming stack arguments: the slots of the positions the callee is known
   // to read (MedOp::CalleeStackArgs, counting the registers' too) are
@@ -1524,6 +1597,17 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // exactly [entry_sp + Base + k*Slot], which is what a memory load reads) and
   // the emitter re-seeds it at entry, so memory access is correct.
   std::set<int64_t> MutableSlots;
+  // The cold entry receives a snapshot of the parent's saved guard.
+  // Preserve the physical home so the exit can check that same word,
+  // without reconstructing a displacement from a C parameter number.
+  if (auto Guard = Func.InheritedGuard;
+      Guard && !Guard->FramePointer && Offsets.contains(Guard->Offset))
+    MutableSlots.insert(Guard->Offset);
+  std::set<int64_t> PassedHomes;
+  const bool CheckPassedHomes = LinuxCalls && TargetArch == Arch::X64 &&
+                                !Func.IsVariadic && !BoundStackWords &&
+                                !Func.StackArgumentsOnly && Base == Slot &&
+                                ReadSlots == Offsets.size();
   if (LinuxCalls && Func.Entry == LinuxCalls->ExceptionSave &&
       BoundStackWords) {
     // The saved frame can escape to sync_regs. Seed even orig_ax, which
@@ -1580,10 +1664,37 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
             (med_calling_conv_detail::stackMemoryRead(Op) &&
              K == med_calling_conv_detail::stackMemoryRead(Op)->AddressInput))
           continue;
-        if (auto Off = rawStackOff(Op.Inputs[K]))
-          MutableSlots.insert(slotOf(*Off).first); // escaped address
+        if (auto Off = rawStackOff(Op.Inputs[K])) {
+          // PACIASP and AUTIASP consume the numerical value of entry SP,
+          // not a pointer to the first stacked argument. This also applies
+          // to the modifier of a register form. A pointer being signed
+          // (input 1), a real store, or an escaping use still needs a home.
+          if (K >= 2 && TargetArch == Arch::AArch64 &&
+              aarch64PAuthMedShapeIsValid(Op))
+            continue;
+          const auto [Home, Byte] = slotOf(*Off);
+          MutableSlots.insert(Home);
+          if (CheckPassedHomes && !Byte && K && !Op.Dead &&
+              (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+              Op.Inputs[K].Size == Slot && Offsets.contains(Home + Slot) &&
+              EntryOffsets.query(Op.Inputs[K]) == Home)
+            PassedHomes.insert(Home);
+        }
       }
     }
+
+  // A SysV MEMORY argument can reach a callee by its first word's
+  // address. Keep the following independently read parameters in their
+  // physical homes, without inferring a record type, crossing a gap or
+  // adding parameters. Overlapping calls need only one pass.
+  if (!PassedHomes.empty()) {
+    std::optional<int64_t> Next;
+    for (int64_t Off : Offsets)
+      if (Off == Next || PassedHomes.contains(Off - Slot)) {
+        MutableSlots.insert(Off);
+        Next = Off + Slot;
+      }
+  }
 
   // Where a handler is out of sight, it may write any of them.
   if (HandlersGetFrame) {
@@ -1985,6 +2096,9 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     med_calling_conv_detail::dropReservingPushes(Func, Image, ForCallSignature,
                                                  SourceCalleeFunctions);
 
+  if (LinuxCalls && !ForCallSignature)
+    bindX86LinuxColdGuard(*Image, Func, *LinuxCalls);
+
   // --- Build the ordered parameter register list ---
   std::vector<uint64_t> ParamRegs;
   llvm::ArrayRef<uint64_t> IntegerRegs =
@@ -2129,7 +2243,10 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // platform register order. In particular a store through CX takes
   // AX and CX, not the first four SysV parameters up to CX.
   const bool BoundLinuxEntry = LinuxEntry != nullptr;
-  if (LinuxEntry && LinuxEntry->UserStore != X86LinuxCall::Store::None) {
+  // A fixed single ECX argument likewise does not consume EAX or EDX.
+  if (LinuxEntry && (LinuxEntry->UserStore != X86LinuxCall::Store::None ||
+                     (TheArch == Arch::X86 && LinuxEntry->BindDefinition &&
+                      i386LinuxECXArgument(LinuxEntry->Arguments)))) {
     Func.IntegerArgumentRegisters.clear();
     for (const auto &P : LinuxEntry->Arguments.Parameters)
       Func.IntegerArgumentRegisters.push_back(P.Register);
@@ -2237,7 +2354,10 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
         })) {
       BoundRegisters = Parameters.size();
       BoundStackWords = BoundEntry->Parameters.size() - Parameters.size();
-      if (KernelRegparm && BoundLinuxEntry && BoundStackWords &&
+      // A stacked pair can leave ECX unused. A larger verified record
+      // can exhaust the register bank earlier, even before the first
+      // register. Keep the same prefix when flattening the definition.
+      if (KernelRegparm && BoundStackWords &&
           Parameters.size() < IntegerRegs.size())
         Func.I386Regparm = Parameters.size();
       Func.ExactRegisterParameters = true;
@@ -2253,8 +2373,12 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                 med_calling_conv_detail::i386NonstandardArgumentRegisters(),
                 Reg))
           return false;
+        const bool IncludeReturnedWord =
+            SourceReturnProjectionEnabled && !Func.SkippedSSA &&
+            (Reg == x86reg::RDX || Reg == x86reg::RCX);
         return med_calling_conv_detail::liveInOnlyFeedsScratch(Func, Reg) ||
-               !med_calling_conv_detail::liveInReachesNonPushUse(Func, Reg);
+               !med_calling_conv_detail::liveInReachesNonPushUse(
+                   Func, Reg, IncludeReturnedWord);
       });
     // A register an ARM function only saves takes no argument.
     if (TargetArch == Arch::ARM)
@@ -2389,7 +2513,18 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                          GoRegisterArguments || BufferBarrier ||
                              BoundsRoutine || GrowthRoutine ||
                              Func.StackArgumentsOnly || GoFixedOperands,
-                         BoundRegisters, GoFixedOperands, KernelRegparm);
+                         BoundRegisters, GoFixedOperands, KernelRegparm,
+                         Image ? Image->AArch64LinuxKernel.get() : nullptr);
+    // In the x86 kernel C ABI a subword argument still travels in a
+    // word. Reading only AL or DI does not tell us whether the caller
+    // sign- or zero-extended it. Keep the carrier in an inferred prototype;
+    // the reads in the body retain their original widths.
+    if (SourceReturnProjectionEnabled && LinuxCalls && !BoundEntry &&
+        !Func.ExactRegisterParameters && !Func.SourceTypeHint &&
+        !Func.SourceParametersBound)
+      for (auto &P : Func.Params)
+        if (P.Id >= 0 && (P.Size == 1 || P.Size == 2))
+          P.Size = 4;
 
     // Detect a variadic prologue (register save area + va_start) so the FP save
     // area is not mistaken for FP parameters and the overflow area is recovered

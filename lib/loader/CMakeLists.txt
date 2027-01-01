@@ -147,9 +147,21 @@ add_neverd_component_library(NeverDLoader
   LinuxKallsyms.cpp
   AArch64LinuxFunctions.cpp
   AArch64LinuxKallsyms.cpp
+  AArch64LinuxEL1Vectors.cpp
+  AArch64LinuxExceptions.cpp
+  AArch64LinuxEntry.cpp
+  AArch64LinuxEFI.cpp
+  AArch64LinuxEFICallbacks.cpp
+  AArch64LinuxFrames.cpp
+  AArch64LinuxDebugSwitch.cpp
+  AArch64LinuxGuest.cpp
+  AArch64LinuxHypInit.cpp
   ${_neverd_gki_abi}
   ${_neverd_gki_headers}
   AArch64LinuxKernel.cpp
+  AArch64LinuxPGD.cpp
+  AArch64LinuxTrace.cpp
+  AArch64LinuxVectors.cpp
   LinuxBoot.cpp
   LinuxBootCompression.cpp
   LinuxBootEFI.cpp

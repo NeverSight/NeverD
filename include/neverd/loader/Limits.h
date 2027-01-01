@@ -20,6 +20,11 @@
 
 namespace neverd::limits::loader {
 
+// lib/loader/AArch64LinuxKernel.cpp
+/// Bound the entry-block proof for nVHE host arguments: the frame setup,
+/// seven saved argument registers and an optional address conversion.
+inline constexpr unsigned kMaxKVMHostInputInstructions = 32;
+
 #define NEVERD_DWARF_A64_LIMIT(Type, Name, Value)                              \
   inline constexpr Type Name = Value;
 #include "neverd/loader/DWARF/AArch64ReturnAddressState.def"

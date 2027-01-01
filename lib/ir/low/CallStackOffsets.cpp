@@ -14,6 +14,7 @@
 #include "LowScalarTargets.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
 
 #include <algorithm>
 #include <bit>
@@ -21,6 +22,22 @@
 #include <cstdint>
 
 namespace neverd {
+
+std::optional<StackRepTransfer> stackRepTransfer(const LowOp &Op) {
+  if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs || !Op.Inputs[0].isConst())
+    return std::nullopt;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+  if (Id != Intrinsic::X86RepMovsState && Id != Intrinsic::X86RepStosState)
+    return std::nullopt;
+  const auto Shape = x86RepLowShape(Op, Arch::X64);
+  if (!x86RepShapeIsValid(Id, Shape))
+    return std::nullopt;
+  const auto Control = x86RepControl(Id, Arch::X64, *Shape.Descriptor);
+  if (Control->AddressBytes != Op.Output.Size)
+    return std::nullopt;
+  return StackRepTransfer{Id == Intrinsic::X86RepMovsState ? 3u : 2u,
+                          Control->ElementBytes};
+}
 
 CallStackOffsets finiteCallStackOffsets(CallRegisterBodyView Function,
                                         const std::set<va_t> &StackProbes) {
@@ -31,6 +48,12 @@ CallStackOffsets finiteCallStackOffsets(CallRegisterBodyView Function,
       return {};
     Remaining -= Block.Ops.size();
     for (const auto &Op : Block.Ops) {
+      if (Op.Opcode == NdOp::INTRINSIC) {
+        if (const auto Copy = stackRepTransfer(Op);
+            Copy && !Op.Inputs[Copy->CountInput].isConst())
+          Queries[&Op].push_back(Copy->CountInput);
+        continue;
+      }
       if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB) ||
           Op.NumInputs != 2 || Op.Output.Size != sizeof(uint64_t))
         continue;

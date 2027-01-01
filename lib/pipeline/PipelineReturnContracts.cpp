@@ -88,9 +88,11 @@
 #include "neverd/ir/med/MedGoResults.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedNoReturn.h"
+#include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
+#include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
@@ -156,6 +158,9 @@ enum class ReturnedValue : uint8_t {
   Nothing,
   /// The parameter in a return register the function never writes.
   Incoming,
+  /// X0 holds local storage, a list head, or scratch accompanying an X8
+  /// result. Preserve it if a caller actually observes the register.
+  Scratch,
   /// An ARM stack check can leave its operands in r0 alongside a result
   /// in another register. Retain any result a caller observes.
   ARMGuard,
@@ -241,6 +246,7 @@ struct ReturnRegister {
   const MedVar *Value = nullptr;
   /// The call whose clobber leaves the register (VoidCall, and an
   /// Unresolved found on one path): its declared result decides what that is.
+  /// For a Definition, a direct call that took and preserved that definition.
   const MedOp *Call = nullptr;
 
   bool operator==(const ReturnRegister &Other) const {
@@ -281,12 +287,14 @@ struct FunctionFacts {
   std::map<va_t, ResultUse> CallResults;
   /// The block and the value found by the shared return-register lookup.
   struct ReturnSite {
-    const MedBlock *Block;
+    MedBlock *Block;
     const MedVar *Value;
     ReturnRegister::Origin Origin;
     const MedOp *Call;
   };
   std::vector<ReturnSite> Returns;
+  std::optional<ReturnedValue> ScratchResult;
+  bool RepeatedDefinition = false;
   bool SelectsReturnValue = false;
   /// Whether an instruction computes the return register for a return alone
   /// (computesResultForReturn), asked only where it decides the answer.
@@ -311,6 +319,20 @@ struct FunctionFacts {
   /// pointer it restores, at no offset from its entry that names the word
   /// (`runtime.asmcgocall`, `runtime.callCgoMmap`).
   bool LeavesItsStack = false;
+
+  void define(const MedBlock &Block, const PhiNode &Phi) {
+    if (!Phis.try_emplace(keyOf(Phi.Output), Join{&Phi, &Block}).second)
+      RepeatedDefinition = true;
+  }
+
+  void define(const MedOp &Op) {
+    if (Op.Output.Size && !Op.Output.isConst() &&
+        !Defs.try_emplace(keyOf(Op.Output), &Op).second)
+      RepeatedDefinition = true;
+    for (const MedVar &Out : Op.IntrinsicOutputs)
+      if (!Out.isConst())
+        IntrinsicOutputDefs.try_emplace(keyOf(Out), &Op);
+  }
 };
 
 /// A live-in self-copy names the value the register already holds.
@@ -396,20 +418,35 @@ public:
   ReturnRegisterLookup(const MedFunc &Func, const TargetRegInfo &TRI,
                        const BinaryImage &Img)
       : Func(Func), TRI(TRI), Image(Img) {
-    // A typed void slot can clobber AX even though the call has no
-    // output. Identify the occurrence, not every call to its initializer.
-    if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64)
+    // Identify the occurrence, not every call to a slot's initializer.
+    const bool X86 = Img.Arch == Arch::X86 || Img.Arch == Arch::X64;
+    if (X86 || Img.AArch64LinuxKernel)
       for (const MedCallInfo &CI : Func.CallInfos) {
-        if (!CI.ArgumentsFromPrototype || !CI.SourceCalleeType ||
-            !CI.SourceCalleeType->RetType ||
+        if (!CI.SourceCalleeType || !CI.SourceCalleeType->RetType ||
             CI.SourceCalleeType->RetType->Kind != NdTypeKind::Void)
+          continue;
+        // A kernel logger has a declared prefix even when the format,
+        // not a prototype, supplies the rest of the arguments.
+        if (X86 ? !CI.ArgumentsFromPrototype
+                : CI.IsIndirect || !CI.SourceCalleeType->FunctionVariadic ||
+                      CI.VarArgFixedCount <= 0)
           continue;
         const auto *Block = blockById(CI.BlockId);
         if (!Block || CI.OpIdx < 0 || size_t(CI.OpIdx) >= Block->Ops.size())
           continue;
         const auto &Op = Block->Ops[CI.OpIdx];
-        if (Op.IntegerCallSignature && !Op.Output.Size && !Op.DoesNotReturn)
-          BoundVoidCalls.insert(&Op);
+        if (Op.DoesNotReturn)
+          continue;
+        if (X86) {
+          // A typed void slot can clobber AX without a result output.
+          if (!Op.IntegerCallSignature || Op.Output.Size)
+            continue;
+        } else if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+                   !Op.Inputs[0].isConst() ||
+                   Op.Inputs[0].ConstVal != CI.TargetAddr) {
+          continue;
+        }
+        BoundVoidCalls.insert(&Op);
       }
     if (Img.AArch64LinuxKernel && Func.CompleteLiftCoverage &&
         Func.UnsafeIndirectBranchAddresses.empty()) {
@@ -422,14 +459,20 @@ public:
     }
   }
 
-  bool canJoinEntryWithVoid() const {
-    return (TRI.TheArch == Arch::AArch64 || isMIPS(TRI.TheArch)) &&
-           Func.CompleteLiftCoverage && !Func.SkippedSSA &&
+  bool hasCompleteSSA() const {
+    return Func.CompleteLiftCoverage && !Func.SkippedSSA &&
            Func.UnsafeIndirectBranchAddresses.empty();
   }
 
+  bool canJoinEntryWithVoid() const {
+    return (TRI.TheArch == Arch::AArch64 || isMIPS(TRI.TheArch)) &&
+           hasCompleteSSA();
+  }
+
+  bool boundVoid(const MedOp &Op) const { return BoundVoidCalls.contains(&Op); }
+
   bool leavesVoid(const MedOp &Op) const {
-    return BoundVoidCalls.contains(&Op) || leavesVoidCallClobber(Image, Op) ||
+    return boundVoid(Op) || leavesVoidCallClobber(Image, Op) ||
            returnsFloatElsewhere(Op, TRI);
   }
 
@@ -518,6 +561,357 @@ public:
     return *Common;
   }
 
+  /// The caller-provided output area in X8 does not also return a scalar in
+  /// X0. X8 can be an ordinary scratch input in assembly. Require a write
+  /// through its entry value on every normal return, with no later X0/W0
+  /// definition, and defer to callers that actually consume the register.
+  bool returnsInStorage(const FunctionFacts *Selected,
+                        const MedByteDemand *Demand = nullptr) {
+    if (TRI.TheArch != Arch::AArch64 || !Image.AArch64LinuxKernel ||
+        Func.CC != CallingConv::ARM_AAPCS || Func.Params.empty())
+      return false;
+    const MedVar &Param = Func.Params.back();
+    if (Param.Kind != MedVar::Param ||
+        Param.RegOff != TRI.indirectResultReg() ||
+        Param.Size != TRI.PointerSize || Param.Id < 0 ||
+        Func.ExactRegisterParameters || !hasCompleteSSA() ||
+        !Func.MultiReturn.empty() || Func.IsVariadic ||
+        Func.CallersReadIntegerResult ||
+        (Func.ReturnValueEvidence != MedReturnValueEvidence::Unknown &&
+         Func.ReturnValueEvidence !=
+             MedReturnValueEvidence::ReturnsAggregate) ||
+        Image.functionHasBytePatch(Func.Entry))
+      return false;
+    llvm::SmallVector<const MedBlock *, 8> Work;
+    if (Selected) {
+      for (const auto &Site : Selected->Returns)
+        Work.push_back(Site.Block);
+      return writesStorage(*Selected, Work, Demand);
+    }
+
+    // An omitted conversion is shared and immutable. Only index its SSA
+    // definitions and exits, not a copy or another full return analysis.
+    FunctionFacts Facts;
+    for (const MedBlock &B : Func.Blocks) {
+      if (B.isRuntimeEntry() || !B.ExceptionalPreds.empty())
+        return false;
+      for (const auto &Phi : B.Phis)
+        Facts.define(B, Phi);
+      for (const auto &Op : B.Ops) {
+        Facts.define(Op);
+        if (Op.Opcode == NdOp::RETURN)
+          Work.push_back(&B);
+      }
+    }
+    return writesStorage(Facts, Work, nullptr);
+  }
+
+  bool writesStorage(const FunctionFacts &F,
+                     llvm::SmallVectorImpl<const MedBlock *> &Work,
+                     const MedByteDemand *Demand) {
+    if (Work.empty() || F.RepeatedDefinition)
+      return false;
+    const MedVar &Param = Func.Params.back();
+    // Follow full-width addresses, not the contents read through them. A
+    // saved pointer may reach a later store via a join. Every incoming
+    // definition must reach the same byte of the caller's object.
+    llvm::SmallDenseMap<ValueKey, std::optional<uint64_t>, 8, MedValueKeyInfo>
+        Offsets;
+    const auto Offset = [&](auto &&Self, const MedVar &V,
+                            unsigned Depth) -> std::optional<uint64_t> {
+      if ((V.Kind != MedVar::Reg && V.Kind != MedVar::Temp) ||
+          V.Size != Param.Size || Depth >= ReturnClassification::MaxDepth)
+        return std::nullopt;
+      const auto Key = keyOf(V);
+      const auto *Def = F.Defs.lookup(Key);
+      const auto Join = F.Phis.find(Key);
+      const auto Matches = [&](const MedVar &Out) {
+        return Out.Size == V.Size &&
+               (V.Kind != MedVar::Reg || Out.RegOff == V.RegOff);
+      };
+      if (F.IntrinsicOutputDefs.contains(Key) ||
+          (Def && !Matches(Def->Output)) ||
+          (Join != F.Phis.end() && (Def || !Matches(Join->second.Phi->Output))))
+        return std::nullopt;
+      if (V.Kind == MedVar::Reg && V.RegOff == Param.RegOff &&
+          V.Id == Param.Id && V.SSAVer == 0 && Join == F.Phis.end() &&
+          (!Def || isIncomingRegisterCopy(*Def)))
+        return 0;
+      if (Join == F.Phis.end() &&
+          (!Def || (Def->Opcode != NdOp::COPY && Def->Opcode != NdOp::INT_ADD)))
+        return std::nullopt;
+      // An unfinished visit is not a proof. A cycle cannot invent a base.
+      if (auto [It, Fresh] = Offsets.try_emplace(Key, std::nullopt); !Fresh)
+        return It->second;
+      std::optional<uint64_t> At;
+      if (Def) {
+        if (Def->Opcode == NdOp::COPY && Def->NumInputs == 1)
+          At = Self(Self, Def->Inputs[0], Depth + 1);
+        else if (Def->Opcode == NdOp::INT_ADD && Def->NumInputs == 2) {
+          const unsigned I = Def->Inputs[0].isConst() ? 0 : 1;
+          const auto &Addend = Def->Inputs[I];
+          // ADD Xd, Xn, #imm can carry a 32-bit scalar immediate;
+          // the address itself must keep all its bytes.
+          if (!isScalarLiteral(Addend) || !Addend.Size ||
+              Addend.Size > Param.Size ||
+              !llvm::isUIntN(8 * Addend.Size - 1, Addend.ConstVal))
+            return std::nullopt;
+          At = Self(Self, Def->Inputs[1 - I], Depth + 1);
+          if (!At || Addend.ConstVal > INT64_MAX - *At)
+            return std::nullopt;
+          *At += Addend.ConstVal;
+        }
+      } else {
+        const auto &[Phi, Block] = Join->second;
+        if (Block->isRuntimeEntry() || !Block->ExceptionalPreds.empty() ||
+            Block->isFunctionEntry(Func.Entry) ||
+            !hasCompleteOrdinaryPhiInputs(
+                *Block, *Phi, {Block->Preds.begin(), Block->Preds.end()}))
+          return std::nullopt;
+        for (const auto &[Id, Input] : Phi->Args) {
+          const auto *Pred = blockById(Id);
+          if (!Pred || Pred->isRuntimeEntry() ||
+              !Pred->ExceptionalSuccs.empty() ||
+              !llvm::is_contained(Pred->Succs, Block->Id))
+            return std::nullopt;
+          const auto Arm = Self(Self, Input, Depth + 1);
+          if (!Arm || (At && Arm != At))
+            return std::nullopt;
+          At = Arm;
+        }
+      }
+      if (At)
+        Offsets[Key] = At;
+      return At;
+    };
+    // A lookup may initialize a large empty record, then only populate
+    // it on success. Without a corroborating declaration require an all-
+    // zero prefix. A declared record may already contain real fields.
+    // In either case it must exceed two GPRs before any call.
+    const bool Record =
+        Func.ReturnValueEvidence == MedReturnValueEvidence::ReturnsAggregate;
+    std::optional<bool> Initialized;
+    const auto LargeWrite = [&] {
+      if (Initialized)
+        return *Initialized;
+      Initialized = false;
+      const auto &Entry = Func.Blocks.front();
+      if (!Entry.isFunctionEntry(Func.Entry) || !Entry.Preds.empty() ||
+          !Entry.ExceptionalPreds.empty())
+        return false;
+      const unsigned Required = 2 * TRI.FullRegWidth + 1;
+      const auto Prefix = llvm::maskTrailingOnes<uint64_t>(Required);
+      uint64_t BytesWritten = 0;
+      for (const auto &Op : Entry.Ops) {
+        if (Op.Dead)
+          continue;
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+          break;
+        if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+            (!Record &&
+             (!isScalarLiteral(Op.Inputs[1]) || Op.Inputs[1].ConstVal)))
+          continue;
+        const auto At = Offset(Offset, Op.Inputs[0], 0);
+        if (!At || *At >= Required)
+          continue;
+        const auto Bytes =
+            std::min<unsigned>(Op.Inputs[1].Size, Required - *At);
+        BytesWritten |= llvm::maskTrailingOnes<uint64_t>(Bytes) << *At;
+        if (BytesWritten == Prefix) {
+          Initialized = true;
+          break;
+        }
+      }
+      return *Initialized;
+    };
+    // A comparison in a lookup loop can borrow X0 and put back the
+    // running length. Follow its predecessors, not the comparison result,
+    // only for a full-width save and restore of the identical SSA value.
+    const auto RestoresLookup = [&](const MedBlock &B, const MedOp &Restore) {
+      if (!Demand || Restore.Opcode != NdOp::COPY || Restore.NumInputs != 1 ||
+          Restore.Output.Kind != MedVar::Reg ||
+          Restore.Output.RegOff != TRI.IntReturnReg ||
+          Restore.Output.Size != TRI.FullRegWidth)
+        return false;
+      const auto &V = Restore.Inputs[0];
+      if (V.Kind != MedVar::Reg || V.RegOff != TRI.IntReturnReg ||
+          V.Size != TRI.FullRegWidth || !V.SSAVer || !Demand->reads(V) ||
+          !LargeWrite())
+        return false;
+      const auto &Save = B.Ops.front();
+      if (Save.Opcode != NdOp::COPY || Save.NumInputs != 1 || Save.Dead ||
+          Save.Inputs[0].Kind != V.Kind || Save.Inputs[0].Size != V.Size ||
+          Save.Inputs[0].RegOff != V.RegOff ||
+          keyOf(Save.Inputs[0]) != keyOf(V) ||
+          Save.Output.Kind != MedVar::Reg || Save.Output.Size != V.Size ||
+          !TRI.isCallPreserved(Save.Output.RegOff, V.Size, F.Format))
+        return false;
+      bool Consumed = false;
+      for (const auto &Step : llvm::ArrayRef(B.Ops).drop_front()) {
+        if (&Step == &Restore)
+          return Consumed;
+        if (Step.Dead)
+          continue;
+        if ((Step.Output.Kind == MedVar::Reg &&
+             Step.Output.RegOff == Save.Output.RegOff) ||
+            Step.Opcode == NdOp::INDIR_CALL || Step.Opcode == NdOp::INTRINSIC)
+          return false;
+        if (Step.Opcode == NdOp::CALL) {
+          if (Consumed || !Step.NumInputs || !Step.Inputs[0].isConst() ||
+              Step.DoesNotReturn ||
+              !writesReturnRegister(Step, Step.Output, TRI) ||
+              !Demand->reads(Step.Output))
+            return false;
+          Consumed = true;
+        }
+      }
+      return false;
+    };
+    // A terminal memcpy or memset can fill the area instead. Match the
+    // particular call and a proven nonzero byte count. The pointer those
+    // routines also return in X0 is not a second result of this function.
+    llvm::SmallPtrSet<const MedOp *, 4> Fills;
+    for (const auto &Call : Func.CallInfos) {
+      if (Call.IsIndirect || Call.Args.empty())
+        continue;
+      const auto *B = blockById(Call.BlockId);
+      if (!B || Call.OpIdx < 0 || size_t(Call.OpIdx) >= B->Ops.size())
+        continue;
+      const auto &Op = B->Ops[Call.OpIdx];
+      if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst() ||
+          Op.Inputs[0].ConstVal != Call.TargetAddr || Op.DoesNotReturn)
+        continue;
+      // A nested constructor can build the declared record in place.
+      // If the call has a dedicated result slot, only that slot proves
+      // forwarding; other arguments may point to private temporaries.
+      // Without the declaration require both an initialized object and
+      // an ordinary helper with no recovered result carrier.
+      const auto Base = [&](const MedVar &Arg) {
+        return Offset(Offset, Arg, 0) == 0;
+      };
+      if (!Call.SourceCallHint && !Call.SourceCalleeType &&
+          (Call.IndirectResultArgument
+               ? Record && Base(Call.Args.back())
+               : (Record || !Op.Output.Size) && llvm::any_of(Call.Args, Base) &&
+                     (Record || LargeWrite()))) {
+        Fills.insert(&Op);
+        continue;
+      }
+      if (Call.Args.size() != 3 || !(libc::isMemSetName(Call.TargetName) ||
+                                     libc::isMemCopyName(Call.TargetName)))
+        continue;
+      const MedVar *Bytes = &Call.Args.back();
+      if (!Bytes->isConst()) {
+        const auto *Def = F.Defs.lookup(keyOf(*Bytes));
+        if (!Def || Def->NumInputs != 1 ||
+            (Def->Opcode != NdOp::COPY && Def->Opcode != NdOp::INT_ZEXT))
+          continue;
+        Bytes = &Def->Inputs[0];
+      }
+      const auto At = Offset(Offset, Call.Args.front(), 0);
+      if (!At || !isScalarLiteral(*Bytes) || !Bytes->ConstVal ||
+          Bytes->ConstVal > INT64_MAX - *At)
+        continue;
+      Fills.insert(&Op);
+    }
+    llvm::SmallPtrSet<const MedBlock *, 8> Seen;
+    bool Written = false;
+    while (!Work.empty()) {
+      const auto *B = Work.pop_back_val();
+      if (!Seen.insert(B).second)
+        continue;
+      if (B->isRuntimeEntry() || !B->ExceptionalPreds.empty())
+        return false;
+      bool Filled = false;
+      for (const auto &Op : llvm::reverse(B->Ops)) {
+        if (Op.Dead)
+          continue;
+        // Only a base store anchors a direct write. A later field store
+        // must not hide an intervening W0 status. A proven memory helper
+        // instead leaves the destination pointer, including a field address.
+        if ((Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+             Op.Inputs[1].Size && Offset(Offset, Op.Inputs[0], 0) == 0) ||
+            (Op.Opcode == NdOp::CALL && Fills.contains(&Op))) {
+          Written = true;
+          Filled = true;
+          break;
+        }
+        // A declared record can be initialized before a final call
+        // that leaves unrelated data (or a clobber) in X0.
+        if (Record && Op.Opcode == NdOp::CALL && Op.NumInputs &&
+            Op.Inputs[0].isConst() && !Op.DoesNotReturn && LargeWrite()) {
+          Written = true;
+          Filled = true;
+          break;
+        }
+        // A length or comparison used by the lookup may remain in X0
+        // on the empty arm. This alone does not prove the return: another
+        // arm must finish with a real output write (Written below).
+        if (Demand && Op.Opcode == NdOp::CALL && Op.NumInputs &&
+            Op.Inputs[0].isConst() && !Op.DoesNotReturn &&
+            writesReturnRegister(Op, Op.Output, TRI) &&
+            Demand->reads(Op.Output) && LargeWrite()) {
+          Filled = true;
+          break;
+        }
+        if (RestoresLookup(*B, Op))
+          break;
+        // The lift can extract W0 to store another field after writing
+        // through X8. This view reads X0; a new W0 definition still wins.
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+            (writesReturnRegister(Op, Op.Output, TRI) &&
+             !(isRegisterLowView(Op) && Op.Inputs[0].Size == TRI.FullRegWidth &&
+               Op.Output.Size < TRI.FullRegWidth)) ||
+            llvm::any_of(Op.IntrinsicOutputs, [&](const MedVar &Out) {
+              return writesReturnRegister(Op, Out, TRI);
+            }))
+          return false;
+      }
+      if (Filled)
+        continue;
+      if (B->Preds.empty() || B->isFunctionEntry(Func.Entry))
+        return false;
+      for (int Id : B->Preds) {
+        const auto *Pred = blockById(Id);
+        if (!Pred || !llvm::is_contained(Pred->Succs, B->Id))
+          return false;
+        Work.push_back(Pred);
+      }
+    }
+    return Written;
+  }
+
+  // A disabled idle tracepoint can leave a frame address after rcu_idle_exit.
+  // Other routines pass a temporary to a helper or finish walking a list
+  // when X0 reaches its local head. Require a proof on every returning edge.
+  std::optional<ReturnedValue> frameResult(const FunctionFacts &F) {
+    if (!Image.AArch64LinuxKernel || F.Returns.empty() || Func.FrameSize <= 0 ||
+        !Func.CompleteLiftCoverage ||
+        !Func.UnsafeIndirectBranchAddresses.empty())
+      return std::nullopt;
+    if (!Poll && (Func.SkippedSSA || Func.CallersReadIntegerResult ||
+                  Func.ReturnValueEvidence != MedReturnValueEvidence::Unknown))
+      return std::nullopt;
+    EntryStackOffsetProof Stack(Func, Image.Arch, F.Format, Func.EntryKind);
+    for (const auto &Site : F.Returns) {
+      if (Site.Origin != Origin::Definition ||
+          Site.Value->Size != TRI.FullRegWidth)
+        return std::nullopt;
+      if (Poll || Site.Call) {
+        if (!isLocalAddress(Stack, *Site.Value))
+          return std::nullopt;
+        continue;
+      }
+      const auto It = F.Phis.find(keyOf(*Site.Value));
+      if (It == F.Phis.end() || &It->second.Phi->Output != Site.Value ||
+          !joinsFrameAddresses(F, It->second, Stack))
+        return std::nullopt;
+    }
+    if (Image.functionHasBytePatch(Func.Entry))
+      return std::nullopt;
+    return Poll ? ReturnedValue::Nothing : ReturnedValue::Scratch;
+  }
+
 private:
   using Origin = ReturnRegister::Origin;
   const MedFunc &Func;
@@ -539,6 +933,72 @@ private:
       for (const MedBlock &Block : Func.Blocks)
         SparseBlocks.try_emplace(Block.Id, &Block);
     return SparseBlocks.lookup(Id);
+  }
+
+  bool isLocalAddress(EntryStackOffsetProof &Stack, const MedVar &V) const {
+    const auto At = Stack.offset(V);
+    return At && *At < 0 && *At >= -Func.FrameSize;
+  }
+
+  // On the exit of a local-list traversal the cursor is a load, not a
+  // stack expression. Only the edge proving full-width equality identifies
+  // it with the head. Do not replace the cursor on the loop's other edge.
+  bool reachesLocalHead(const FunctionFacts &F, const MedBlock &Pred,
+                        const MedBlock &Join, const MedVar &Arm,
+                        EntryStackOffsetProof &Stack) {
+    if (Pred.Succs.size() != 2 || Pred.Succs.front() == Pred.Succs.back() ||
+        Pred.Ops.empty())
+      return false;
+    const auto &Branch = Pred.Ops.back();
+    if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+        !Branch.Inputs[0].isConst() || Branch.Inputs[1].isConst())
+      return false;
+    const auto *Cmp = F.Defs.lookup(keyOf(Branch.Inputs[1]));
+    if (!Cmp || Cmp->NumInputs != 2 || Cmp->Output != Branch.Inputs[1] ||
+        Cmp->Output.Size != 1 || Branch.Inputs[1].Size != 1 ||
+        (Cmp->Opcode != NdOp::INT_EQUAL && Cmp->Opcode != NdOp::INT_NOTEQUAL))
+      return false;
+    const auto *Other = blockById(
+        Pred.Succs.front() == Join.Id ? Pred.Succs.back() : Pred.Succs.front());
+    if (!Other || Other->StartAddr == Join.StartAddr ||
+        Branch.Inputs[0].ConstVal != (Cmp->Opcode == NdOp::INT_EQUAL
+                                          ? Join.StartAddr
+                                          : Other->StartAddr))
+      return false;
+    const auto *Move = F.Defs.lookup(keyOf(Arm));
+    if (!Move || Move->Opcode != NdOp::COPY || Move->NumInputs != 1 ||
+        Move->Output != Arm || Move->Inputs[0].Size != TRI.FullRegWidth ||
+        Cmp->Inputs[0].Size != TRI.FullRegWidth ||
+        Cmp->Inputs[1].Size != TRI.FullRegWidth)
+      return false;
+    for (unsigned I : {0u, 1u})
+      if (Cmp->Inputs[I] == Move->Inputs[0] || Cmp->Inputs[I] == Arm)
+        return isLocalAddress(Stack, Cmp->Inputs[1 - I]);
+    return false;
+  }
+
+  bool joinsFrameAddresses(const FunctionFacts &F, FunctionFacts::Join J,
+                           EntryStackOffsetProof &Stack) {
+    const auto &Join = *J.Block;
+    if (Join.isRuntimeEntry() || Join.isFunctionEntry(Func.Entry) ||
+        !hasCompleteOrdinaryPhiInputs(Join, *J.Phi,
+                                      {Join.Preds.begin(), Join.Preds.end()}))
+      return false;
+    for (const auto &[Id, Arm] : J.Phi->Args) {
+      const auto *Pred = blockById(Id);
+      if (!Pred || Pred->isRuntimeEntry() || !Pred->ExceptionalSuccs.empty() ||
+          !llvm::is_contained(Pred->Succs, Join.Id) ||
+          Arm.Kind != MedVar::Reg || Arm.RegOff != TRI.IntReturnReg ||
+          Arm.Size != TRI.FullRegWidth)
+        return false;
+      const auto End = definitionIn(*Pred, Pred->Ops.size());
+      if (!End || End->From != Origin::Definition || *End->Value != Arm)
+        return false;
+      if (End->Call ? !isLocalAddress(Stack, Arm)
+                    : !reachesLocalHead(F, *Pred, Join, Arm, Stack))
+        return false;
+    }
+    return true;
   }
 
   /// How much of \p Value, what an x86 return hands back, is the result
@@ -720,14 +1180,31 @@ private:
 
   std::optional<ReturnRegister> definitionIn(const MedBlock &Block,
                                              size_t End) const {
+    size_t PreservingCall = End;
     for (size_t I = End; I-- > 0;) {
       const MedOp &Op = Block.Ops[I];
       const auto Writes = [&](const MedVar &Value) {
         return Value.Size == TRI.FullRegWidth &&
                writesReturnRegister(Op, Value, TRI);
       };
-      if (Writes(Op.Output))
-        return ReturnRegister{Origin::Definition, &Op.Output};
+      if (Writes(Op.Output)) {
+        // A BL can leave a pointer to a temporary in X0 rather than
+        // produce a result. Require a use of this very definition, not
+        // just an earlier call passing some address in the same frame.
+        const MedOp *Use = nullptr;
+        if (PreservingCall != End &&
+            (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB ||
+             Op.Opcode == NdOp::COPY)) {
+          const auto *CI = Func.findCall(Block.Id, PreservingCall);
+          if (CI && !CI->Args.empty() && !CI->IsIndirect &&
+              CI->Args.front().Size == TRI.FullRegWidth &&
+              (CI->Args.front() == Op.Output ||
+               (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+                CI->Args.front() == Op.Inputs[0])))
+            Use = &Block.Ops[PreservingCall];
+        }
+        return ReturnRegister{Origin::Definition, &Op.Output, Use};
+      }
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (Writes(Output))
           return ReturnRegister{Origin::Definition, &Output};
@@ -752,6 +1229,10 @@ private:
                                Image.abiFormat()))
         return ReturnRegister{Void ? Origin::VoidCall : Origin::Unresolved,
                               nullptr, &Op};
+      if (Image.AArch64LinuxKernel && (Op.CallPreservedGPRs & 1) &&
+          Op.Opcode == NdOp::CALL && !Op.DoesNotReturn && !Op.IsTailCall &&
+          Block.ExceptionalSuccs.empty())
+        PreservingCall = I;
     }
     for (const PhiNode &Phi : Block.Phis)
       if (Phi.Output.Kind == MedVar::Reg &&
@@ -796,10 +1277,13 @@ std::optional<va_t> ownRoutineOf(const BinaryImage &Img,
                           Address.Target ? *Address.Target : *Address.Slot);
 }
 
-FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
+static void refineGuardedReturnInputs(const FunctionFacts &F);
+
+FunctionFacts collectFacts(MedFunc &Func, const TargetRegInfo &TRI,
                            const BinaryImage &Img,
                            const std::map<va_t, va_t> &ArgumentSources,
-                           MedByteDemand *OmittedBodyDemand) {
+                           MedByteDemand *OmittedBodyDemand,
+                           MedStackProjection Projection) {
   FunctionFacts Facts;
   Facts.Format = Img.Format;
   Facts.Func = &Func;
@@ -812,14 +1296,13 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   ReturnRegisterLookup ReturnRegisters(Func, TRI, Img);
   bool JoinsReturnRegister = false;
   const bool HasRegistration = Img.Arch == Arch::X86 && Img.isCOFF() &&
-                         Func.ExceptionMetadata &&
-                         Func.ExceptionMetadata->Registration;
-  for (const MedBlock &Block : Func.Blocks) {
+                               Func.ExceptionMetadata &&
+                               Func.ExceptionMetadata->Registration;
+  for (MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis) {
       JoinsReturnRegister |= Phi.Output.Kind == MedVar::Reg &&
                              Phi.Output.RegOff == TRI.IntReturnReg;
-      Facts.Phis.try_emplace(keyOf(Phi.Output),
-                             FunctionFacts::Join{&Phi, &Block});
+      Facts.define(Block, Phi);
       Demand.define(Phi);
     }
     for (const MedOp &Op : Block.Ops) {
@@ -827,7 +1310,9 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Block.Role == MedBlockRole::HandlerResume) {
         if (writesReturnRegister(Op, Op.Output, TRI))
           Facts.RuntimeResults.insert(keyOf(Op.Output));
-        Facts.Defs.try_emplace(keyOf(Op.Output), &Op);
+        if (!Facts.Defs.try_emplace(keyOf(Op.Output), &Op).second &&
+            Op.Output.Size)
+          Facts.RepeatedDefinition = true;
         Demand.define(Op);
         continue;
       }
@@ -836,15 +1321,11 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
           llvm::any_of(Op.IntrinsicOutputs, [&](const MedVar &Output) {
             return writesReturnRegister(Op, Output, TRI);
           });
-      if (Op.Output.Size && !Op.Output.isConst())
-        Facts.Defs.try_emplace(keyOf(Op.Output), &Op);
+      Facts.define(Op);
       if (HasRegistration)
         if (const MedVar *Link = x86RegistrationLink(Op);
             Link && !Link->isConst() && Link->Id >= 0)
           Facts.RuntimeResults.insert(keyOf(*Link));
-      for (const MedVar &Output : Op.IntrinsicOutputs)
-        if (!Output.isConst())
-          Facts.IntrinsicOutputDefs.try_emplace(keyOf(Output), &Op);
       if (Op.Opcode == NdOp::RETURN) {
         if (isRegistrationDisplayRuntimeReturn(Func, Op.Addr))
           continue;
@@ -861,8 +1342,14 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         if (!OmittedBodyDemand && Op.Output.Size && !Op.Output.isConst())
           Calls.push_back(&Op);
-        if (Op.CallSiteId && ReturnRegisters.leavesVoid(Op))
+        if (Op.CallSiteId && ReturnRegisters.leavesVoid(Op)) {
           VoidSites.insert(Op.CallSiteId);
+          // X0 may already have an SSA definition before the variadic
+          // declaration is recovered. It is the clobber, not a result.
+          if (Op.Output.Size && writesReturnRegister(Op, Op.Output, TRI) &&
+              ReturnRegisters.boundVoid(Op))
+            Facts.VoidCallClobbers.insert(keyOf(Op.Output));
+        }
       }
     }
   }
@@ -876,7 +1363,16 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   // classify inspect the incoming edges. A real write still counts above.
   if (!ReturnRegisters.canJoinEntryWithVoid() || Facts.VoidCallClobbers.empty())
     Facts.WritesReturnRegister |= JoinsReturnRegister;
+  // Byte demand follows the collected PHIs when it settles. Give it and
+  // both source projections the same operand on the proven edge.
+  if (Projection == MedStackProjection::Source && !OmittedBodyDemand &&
+      !Facts.Phis.empty())
+    refineGuardedReturnInputs(Facts);
+  Facts.ScratchResult = ReturnRegisters.frameResult(Facts);
   Demand.settle();
+  if (!Facts.ScratchResult && Projection == MedStackProjection::Source &&
+      !OmittedBodyDemand && ReturnRegisters.returnsInStorage(&Facts, &Demand))
+    Facts.ScratchResult = ReturnedValue::Scratch;
   // A call's callee is known once every definition is: an indirect call may
   // load its slot in a later block.
   for (const MedOp *Call : Calls) {
@@ -1690,6 +2186,211 @@ static bool selectsLiteralReturns(const FunctionFacts &F,
   return false;
 }
 
+/// A return edge guarded by (status & mask) != 0 can use a result whose
+/// other definitions are scratch. Pair the two PHIs by predecessor: on one
+/// edge the status literal fails the test; on the other, the very same bit
+/// selects a replacement for the scratch value. SSA keeps the pair together
+/// even across an intervening call or a loop. Refine only this use of it.
+static const MedVar *guardedReturnInput(const FunctionFacts &F,
+                                        const FunctionFacts::Join &Exit,
+                                        int From, const MedVar &Arm,
+                                        bool RequireAvailable) {
+  const auto &Func = *F.Func;
+  if (Arm.Kind != MedVar::Reg || (Arm.Size != 4 && Arm.Size != 8) ||
+      Exit.Phi->Args.size() != 2 || !Func.CompleteLiftCoverage ||
+      Func.SkippedSSA || Func.AnalysisOnly ||
+      static_cast<unsigned>(From) >= Func.Blocks.size())
+    return nullptr;
+  const auto &Guard = Func.Blocks[From];
+  if (Guard.Id != From || Guard.Succs.size() != 2 || Guard.Ops.empty() ||
+      Guard.isRuntimeEntry() || !Guard.ExceptionalSuccs.empty())
+    return nullptr;
+  const auto &Branch = Guard.Ops.back();
+  const int Other = Guard.Succs.front() == Exit.Block->Id ? Guard.Succs.back()
+                                                          : Guard.Succs.front();
+  if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+      !Branch.Inputs[0].isConst() ||
+      Branch.Inputs[0].ConstVal != Exit.Block->StartAddr ||
+      !llvm::is_contained(Guard.Succs, Exit.Block->Id) ||
+      static_cast<unsigned>(Other) >= Func.Blocks.size() ||
+      Func.Blocks[Other].StartAddr == Exit.Block->StartAddr)
+    return nullptr;
+
+  const auto Same = [](const MedVar &A, const MedVar &B) {
+    return A == B && A.Size == B.Size &&
+           (A.Kind != MedVar::Reg || A.RegOff == B.RegOff);
+  };
+  const auto Def = [&](const MedVar &V, NdOp Opcode, unsigned N) {
+    const auto *D = V.isConst() ? nullptr : F.Defs.lookup(keyOf(V));
+    return D && D->Opcode == Opcode && D->NumInputs == N && Same(D->Output, V)
+               ? D
+               : nullptr;
+  };
+  // A word write can supply two distinct low-word views of its zero
+  // extension (one for flags, the other for the status PHI).
+  const auto Word = [&](const MedVar &V) -> const MedVar & {
+    const auto *Low = Def(V, NdOp::SUBBYTES, 2);
+    if (Low && isScalarLiteral(Low->Inputs[1]) && !Low->Inputs[1].ConstVal &&
+        Low->Inputs[0].Size > V.Size)
+      if (const auto *Wide = Def(Low->Inputs[0], NdOp::INT_ZEXT, 1);
+          Wide && Wide->Inputs[0].Size == V.Size)
+        return Wide->Inputs[0];
+    return V;
+  };
+  const auto Unequal = [&](const MedVar &V) -> const MedOp * {
+    if (V.Size != 1)
+      return nullptr;
+    const auto *Not = Def(V, NdOp::BOOL_NOT, 1);
+    const auto *Test = Not ? Def(Not->Inputs[0], NdOp::INT_EQUAL, 2)
+                           : Def(V, NdOp::INT_NOTEQUAL, 2);
+    if (!Test || Test->Output.Size != 1 || !isScalarLiteral(Test->Inputs[1]) ||
+        Test->Inputs[0].Size != Arm.Size || Test->Inputs[1].Size != Arm.Size)
+      return nullptr;
+    return Test;
+  };
+  const auto *Test = Unequal(Branch.Inputs[1]);
+  if (!Test)
+    return nullptr;
+  // (status | C) != C tests exactly the bits of status outside C. An
+  // unrelated compare literal does not establish the same predicate.
+  const auto &Checked = Word(Test->Inputs[0]);
+  const auto *Mask = Def(Checked, NdOp::INT_AND, 2);
+  if (!Mask)
+    Mask = Def(Checked, NdOp::INT_OR, 2);
+  if (!Mask || Mask->Inputs[0].Kind != MedVar::Reg ||
+      !isScalarLiteral(Mask->Inputs[1]) || Mask->Inputs[1].Size != Arm.Size ||
+      !llvm::isUIntN(8 * Arm.Size, Mask->Inputs[1].ConstVal))
+    return nullptr;
+  const bool Or = Mask->Opcode == NdOp::INT_OR;
+  const uint64_t Bits = Mask->Inputs[1].ConstVal;
+  if (Test->Inputs[1].ConstVal != (Or ? Bits : 0))
+    return nullptr;
+  const uint64_t Tested = Or ? ~Bits : Bits;
+  const auto Result = F.Phis.find(keyOf(Arm));
+  const auto Status = F.Phis.find(keyOf(Mask->Inputs[0]));
+  if (Result == F.Phis.end() || Status == F.Phis.end() ||
+      Result->second.Block != Status->second.Block ||
+      Result->second.Block == Exit.Block ||
+      !Same(Result->second.Phi->Output, Arm) ||
+      !Same(Status->second.Phi->Output, Mask->Inputs[0]) ||
+      Mask->Inputs[0].Size != Arm.Size)
+    return nullptr;
+  const auto Complete = [](const FunctionFacts::Join &J) {
+    const auto &B = *J.Block;
+    return B.Preds.size() == 2 && !B.isRuntimeEntry() &&
+           hasCompleteOrdinaryPhiInputs(B, *J.Phi,
+                                        {B.Preds.begin(), B.Preds.end()});
+  };
+  if (!Complete(Exit) || !Complete(Result->second) || !Complete(Status->second))
+    return nullptr;
+
+  const auto &Tags = Status->second.Phi->Args;
+  const auto &Values = Result->second.Phi->Args;
+  const unsigned Skip = Tags.front().second.isConst() ? 0 : 1;
+  const auto &[Pred, Tag] = Tags[1 - Skip];
+  const auto &Literal = Tags[Skip].second;
+  if (!isScalarLiteral(Literal) ||
+      !llvm::isUIntN(8 * Arm.Size, Literal.ConstVal) ||
+      (Literal.ConstVal & Tested))
+    return nullptr;
+  const auto &Value = Values.front().first == Pred ? Values.front().second
+                                                   : Values.back().second;
+  const auto *Select = Def(Value, NdOp::SELECT, 3);
+  if (!Select || Select->Inputs[1].Size != Arm.Size ||
+      Select->Inputs[2].Size != Arm.Size)
+    return nullptr;
+  const auto *Condition = Unequal(Select->Inputs[0]);
+  const auto &Input = Word(Tag);
+  if (!Condition || Condition->Inputs[1].ConstVal ||
+      !Same(Word(Condition->Inputs[0]), Input))
+    return nullptr;
+  const auto *Bit = Def(Input, NdOp::INT_AND, 2);
+  if (!Bit || Bit->Inputs[0].Size != Arm.Size || Bit->Inputs[0].isConst() ||
+      Bit->Inputs[0].Kind == MedVar::Unspecified ||
+      !isScalarLiteral(Bit->Inputs[1]) || Bit->Inputs[1].Size != Arm.Size ||
+      !llvm::isUIntN(8 * Arm.Size, Bit->Inputs[1].ConstVal) ||
+      !llvm::isPowerOf2_64(Bit->Inputs[1].ConstVal) ||
+      !(Bit->Inputs[1].ConstVal & Tested))
+    return nullptr;
+
+  const MedVar &Chosen = Select->Inputs[1];
+  if (!RequireAvailable || isScalarLiteral(Chosen) ||
+      Chosen.Kind == MedVar::Param)
+    return &Chosen;
+  // Equality on this path alone does not make a value defined on just the
+  // SELECT arm dominate the guard. An incoming argument or the exact value
+  // an existing ordinary PHI takes on this same edge is available there.
+  if (Chosen.Kind != MedVar::Reg)
+    return nullptr;
+  const auto Definition = F.Phis.find(keyOf(Chosen));
+  if (!Chosen.SSAVer && Definition == F.Phis.end() &&
+      llvm::any_of(Func.Params, [&](const MedVar &P) {
+        return P.RegOff == Chosen.RegOff && P.Size >= Chosen.Size;
+      })) {
+    const auto *Seed = Def(Chosen, NdOp::COPY, 1);
+    if (Seed && Same(Seed->Inputs[0], Chosen))
+      return &Chosen;
+  }
+  for (const auto &Peer : Exit.Block->Phis)
+    if (Peer.Args.size() == 2 &&
+        llvm::any_of(Peer.Args,
+                     [&](const auto &A) {
+                       return A.first == From && Same(A.second, Chosen);
+                     }) &&
+        Complete({&Peer, Exit.Block}))
+      return &Chosen;
+  // A dead peer PHI may already have been dropped. A loop header PHI
+  // still dominates this use if both incoming arms of the status join
+  // can only be entered from that header. The status itself is live at
+  // the guard, so we need not walk the path from the join to the guard.
+  if (Definition == F.Phis.end() ||
+      !Same(Definition->second.Phi->Output, Chosen) ||
+      !Complete(Definition->second))
+    return nullptr;
+  const auto &Header = *Definition->second.Block;
+  const auto &Join = *Status->second.Block;
+  if (&Header == &Join || Header.Succs.size() != 2 ||
+      !Header.ExceptionalSuccs.empty() || Header.isFunctionEntry(Func.Entry) ||
+      Join.isFunctionEntry(Func.Entry))
+    return nullptr;
+  for (int Id : Join.Preds) {
+    if (static_cast<unsigned>(Id) >= Func.Blocks.size() ||
+        !llvm::is_contained(Header.Succs, Id))
+      return nullptr;
+    const auto &Path = Func.Blocks[Id];
+    if (Path.isRuntimeEntry() || Path.isFunctionEntry(Func.Entry) ||
+        Path.Preds.size() != 1 || Path.Preds.front() != Header.Id)
+      return nullptr;
+  }
+  return &Chosen;
+}
+
+/// Project just the returned PHI operand. The scratch register can be live
+/// around a loop or read elsewhere, where its original value must survive.
+static void refineGuardedReturnInputs(const FunctionFacts &F) {
+  if (!F.Func->UnsafeIndirectBranchAddresses.empty())
+    return;
+  for (const auto &Site : F.Returns) {
+    if (!Site.Value || Site.Origin != ReturnRegister::Origin::Definition ||
+        Site.Block->Preds.size() != 2 || Site.Block->Phis.empty() ||
+        !Site.Block->Succs.empty() || !Site.Block->ExceptionalSuccs.empty())
+      continue;
+    const MedVar *Value = Site.Value;
+    if (const auto *Op = F.Defs.lookup(keyOf(*Value));
+        Op && Op->NumInputs == 1 &&
+        (Op->Opcode == NdOp::COPY || Op->Opcode == NdOp::INT_ZEXT))
+      Value = &Op->Inputs[0];
+    const auto At = F.Phis.find(keyOf(*Value));
+    if (At == F.Phis.end() || At->second.Block != Site.Block)
+      continue;
+    auto &Phi = Site.Block->Phis[At->second.Phi - Site.Block->Phis.data()];
+    for (auto &[From, Arm] : Phi.Args)
+      if (const auto *Input = guardedReturnInput(F, At->second, From, Arm,
+                                                 /*RequireAvailable=*/true))
+        Arm = *Input;
+  }
+}
+
 class ReturnContracts {
 public:
   ReturnContracts(const BinaryImage &Img, PipelineResult &Result,
@@ -1739,15 +2440,19 @@ public:
     const std::map<va_t, va_t> &ArgumentSources = Result.callArgumentSources();
     parallelForEach(States.size(), [&](auto Claim, size_t Total) {
       for (size_t I; (I = Claim()) < Total;)
-        States[I].Facts = collectFacts(*States[I].Func, TRI, Img,
-                                       ArgumentSources, OmittedBodyDemand);
+        States[I].Facts =
+            collectFacts(Result.MedFuncs[States[I].Function], TRI, Img,
+                         ArgumentSources, OmittedBodyDemand, Projection);
     });
     if (!OmittedBodyDemand && Img.Arch == Arch::X64 &&
         Img.abiFormat() == BinaryFormat::COFF)
-      keepObservedCallBytes(ArgumentSources);
-    if (Projection == MedStackProjection::Source)
+      keepObservedCallBytes(ArgumentSources, Projection);
+    const size_t Selected = States.size();
+    if (Projection == MedStackProjection::Source) {
       bindEmbeddedReturns();
-    for (size_t I = 0; I < States.size(); ++I) {
+      bindOmittedStorage();
+    }
+    for (size_t I = 0; I < Selected; ++I) {
       if (Projection == MedStackProjection::Source && States[I].Settles)
         States[I].PreservesInput = returnsIncomingX0(States[I].Facts);
       summarize(States[I], OmittedBodyDemand);
@@ -1869,8 +2574,8 @@ private:
   /// One function, by its entry.
   struct State {
     const MedFunc *Func = nullptr;
-    /// Its place in the pipeline result.
-    size_t Function = 0;
+    /// Its place in the pipeline result, or no body for a summary only.
+    size_t Function = SIZE_MAX;
     FunctionFacts Facts;
     bool Scrubbed = false;
     /// What its declaration says: true for none.
@@ -1952,7 +2657,8 @@ private:
   /// MOV AL after a call normally establishes a byte result. A wider
   /// use outside the wrapper also needs the bytes the call supplied.
   /// Check both boundaries before discounting any such call as unread.
-  void keepObservedCallBytes(const std::map<va_t, va_t> &ArgumentSources) {
+  void keepObservedCallBytes(const std::map<va_t, va_t> &ArgumentSources,
+                             MedStackProjection Projection) {
     std::map<va_t, MedByteMask> Observed;
     for (const auto &S : States)
       for (const auto &[Target, Use] : S.Facts.CallResults)
@@ -2015,7 +2721,7 @@ private:
       auto &F = Result.MedFuncs[S.Function];
       F.DefinedReturnBytes = Width == TRI.FullRegWidth ? 0 : Width;
       F.ReturnType = NdType::makeInt(Width);
-      S.Facts = collectFacts(F, TRI, Img, ArgumentSources, nullptr);
+      S.Facts = collectFacts(F, TRI, Img, ArgumentSources, nullptr, Projection);
     }
   }
 
@@ -2039,6 +2745,12 @@ private:
       }
       if (!S.Settles)
         continue;
+      // A specialized void definition can consist entirely of tail exits.
+      // There need not be a return site to nominate it for the DWARF check.
+      if (!constantPropagationParent(S.Func->Name).empty()) {
+        Entries.push_back(Entry);
+        continue;
+      }
       // An i386 callee can overwrite its first argument with a literal
       // used for a machine side effect. That final EAX is not necessarily
       // a result. Ask the same embedded definition that proved the inputs.
@@ -2048,11 +2760,24 @@ private:
         continue;
       }
       if (llvm::any_of(S.Facts.Returns, [&](const auto &Site) {
-            return Site.Origin == ReturnRegister::Origin::Entry ||
-                   Site.Origin == ReturnRegister::Origin::Unresolved ||
-                   (Site.Value && !Site.Value->isConst() &&
-                    (Site.Value->Kind == MedVar::Reg ||
-                     S.Facts.Phis.count(keyOf(*Site.Value))));
+            if (Site.Origin == ReturnRegister::Origin::Entry ||
+                Site.Origin == ReturnRegister::Origin::Unresolved)
+              return true;
+            if (!Site.Value || Site.Value->isConst())
+              return false;
+            const auto Key = keyOf(*Site.Value);
+            if (Site.Value->Kind == MedVar::Reg || S.Facts.Phis.count(Key))
+              return true;
+            // Copy propagation can leave the LOAD temporary of a cleanup
+            // POP in place of RAX. A caller may also pop a real result:
+            // this nominates a definition, it does not decide its type.
+            if (Img.Arch != Arch::X64 || Site.Value->Size != TRI.PointerSize)
+              return false;
+            const MedOp *Load = S.Facts.Defs.lookup(Key);
+            return Load && Load->Opcode == NdOp::LOAD && Load->NumInputs == 1 &&
+                   Load->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+                   Load->Inputs[0].Kind == MedVar::Reg &&
+                   Load->Inputs[0].RegOff == TRI.StackPointer;
           }))
         Entries.push_back(Entry);
     }
@@ -2074,30 +2799,6 @@ private:
         S.Settles = false;
       }
     }
-  }
-
-  // A disabled idle tracepoint can leave the poll's own frame address in
-  // x0 after rcu_idle_exit. That address dies at RET and is not the poll's
-  // integer result. Require the same proof on every exit, including when
-  // only the caller is selected. Do not discard a real w0 on another path.
-  bool idlePollLeavesFrame(const FunctionFacts &F) const {
-    if (!Img.AArch64LinuxKernel || F.Returns.empty() ||
-        F.Func->FrameSize <= 0 || !F.Func->CompleteLiftCoverage ||
-        !F.Func->UnsafeIndirectBranchAddresses.empty())
-      return false;
-    const auto &ABIs = Img.AArch64LinuxKernel->RoutineABIs;
-    const auto It = ABIs.find(F.Func->Entry);
-    if (It == ABIs.end() || It->second != AArch64LinuxRoutineABI::CPUIdlePoll ||
-        Img.functionHasBytePatch(F.Func->Entry))
-      return false;
-    EntryStackOffsetProof Stack(*F.Func, Img.Arch, F.Format, F.Func->EntryKind);
-    return llvm::all_of(F.Returns, [&](const auto &Site) {
-      if (Site.Origin != ReturnRegister::Origin::Definition ||
-          Site.Value->Size != TRI.FullRegWidth)
-        return false;
-      const auto At = Stack.offset(*Site.Value);
-      return At && *At < 0 && *At >= -F.Func->FrameSize;
-    });
   }
 
   // In a leaf with a normal and an SEH entry into a shared epilogue,
@@ -2162,8 +2863,9 @@ private:
   /// can leave an equally undefined SSA input without preserving X0.
   bool returnsIncomingX0(const FunctionFacts &F) {
     const MedFunc &Func = *F.Func;
-    if (Img.Arch != Arch::AArch64 || Img.abiFormat() != BinaryFormat::COFF ||
-        F.Returns.size() != 1 || Func.Params.empty() ||
+    if (Img.Arch != Arch::AArch64 ||
+        (Img.abiFormat() != BinaryFormat::COFF && !Img.AArch64LinuxKernel) ||
+        F.Returns.empty() || F.Phis.empty() || Func.Params.empty() ||
         Func.Params.front().Kind != MedVar::Param ||
         Func.Params.front().RegOff != TRI.IntReturnReg ||
         !Func.Params.front().Size ||
@@ -2175,17 +2877,34 @@ private:
         Func.TypedParams.front().Type->Kind != NdTypeKind::Int ||
         Img.functionHasBytePatch(Func.Entry))
       return false;
-    const auto &Exit = F.Returns.front();
-    if (Exit.Origin != ReturnRegister::Origin::Definition || !Exit.Value ||
-        Exit.Value->Kind != MedVar::Reg ||
-        Exit.Value->RegOff != TRI.IntReturnReg ||
-        Exit.Value->Size != TRI.FullRegWidth)
+    // A separate out-of-range return can set W0 directly. That does not
+    // narrow the input needed on the bypass of the joined return. Only
+    // the join itself may accept an incoming register, and only after
+    // checking its physical predecessors below.
+    const FunctionFacts::Join *ReturnJoin = nullptr;
+    for (const auto &Exit : F.Returns) {
+      if (Exit.Origin != ReturnRegister::Origin::Definition || !Exit.Value ||
+          Exit.Value->Kind != MedVar::Reg ||
+          Exit.Value->RegOff != TRI.IntReturnReg ||
+          Exit.Value->Size != TRI.FullRegWidth)
+        return false;
+      const auto Key = keyOf(*Exit.Value);
+      if (const auto Found = F.Phis.find(Key); Found != F.Phis.end()) {
+        if (ReturnJoin || Found->second.Block != Exit.Block ||
+            Found->second.Phi->ExceptionalEntry)
+          return false;
+        ReturnJoin = &Found->second;
+        continue;
+      }
+      const auto Def = F.Defs.find(Key);
+      if (Def == F.Defs.end() || Def->second->Opcode == NdOp::CALL ||
+          Def->second->Opcode == NdOp::INDIR_CALL ||
+          !writesReturnRegister(*Def->second, Def->second->Output, TRI))
+        return false;
+    }
+    if (!ReturnJoin)
       return false;
-    const auto Found = F.Phis.find(keyOf(*Exit.Value));
-    if (Found == F.Phis.end() || Found->second.Block != Exit.Block ||
-        Found->second.Phi->ExceptionalEntry)
-      return false;
-    const PhiNode &Phi = *Found->second.Phi;
+    const PhiNode &Phi = *ReturnJoin->Phi;
     const auto Incoming = [&](const MedVar &V) {
       return V.Kind == MedVar::Reg && V.RegOff == TRI.IntReturnReg &&
              V.Size == TRI.FullRegWidth && V.SSAVer == -1;
@@ -2203,13 +2922,20 @@ private:
     auto Keeps = [&](const LowBlock &B) {
       if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty())
         return false;
-      for (const LowOp &Op : B.Ops)
+      for (const LowOp &Op : B.Ops) {
         if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-            (Op.Opcode == NdOp::INTRINSIC &&
-             !lowIntrinsicHasOnlyValueEffects(Op) &&
-             !lowAArch64AddressLoadShapeIsValid(Op)) ||
             (Op.Output.isReg() && Op.Output.Offset == TRI.IntReturnReg))
           return false;
+        if (Op.Opcode != NdOp::INTRINSIC ||
+            lowIntrinsicHasOnlyValueEffects(Op) ||
+            lowAArch64AddressLoadShapeIsValid(Op))
+          continue;
+        // A shrink-wrapped return can sign or authenticate LR on only one
+        // path. This preserves X0; it does not make authentication removable.
+        if (!Op.Output.isReg() || !TRI.isLinkRegister(Op.Output.Offset) ||
+            !lowAArch64PAuthShapeIsValid(Op))
+          return false;
+      }
       return true;
     };
     // MedIR can fold a jump-only predecessor and renumber the blocks.
@@ -2217,7 +2943,7 @@ private:
     // each incoming arm.
     const auto &Low = *Body;
     const auto Join = llvm::find_if(Low.Blocks, [&](const LowBlock &B) {
-      return B.StartAddr == Exit.Block->StartAddr;
+      return B.StartAddr == ReturnJoin->Block->StartAddr;
     });
     if (Join == Low.Blocks.end() || !Keeps(*Join) ||
         Join->Preds.size() != Phi.Args.size() || !Join->Succs.empty())
@@ -2273,23 +2999,22 @@ private:
       ReturnClassification Classification(F.Paths, OmittedBodyDemand);
       const ReturnUse Use =
           OmittedBodyDemand ? ReturnUse::IdlePoll : ReturnUse::Value;
-      const bool PollFrame = idlePollLeavesFrame(F);
       const bool UnwrittenSEH = unwrittenSEHResult(F);
       for (const auto &Site : F.Returns)
         switch (Site.Origin) {
         case ReturnRegister::Origin::Definition:
-          if (PollFrame)
-            F.Paths.push_back(ReturnedValue::Nothing);
+        case ReturnRegister::Origin::Entry:
+          if (F.ScratchResult)
+            F.Paths.push_back(*F.ScratchResult);
+          else if (Site.Origin == ReturnRegister::Origin::Entry)
+            F.Paths.push_back(
+                !entersReturnRegister(*S.Func) ? ReturnedValue::Unwritten
+                : F.WritesReturnRegister       ? ReturnedValue::Other
+                                               : ReturnedValue::Incoming);
           else if (returnsColdParentWord(F, Site))
             F.Paths.push_back(ReturnedValue::Other);
           else
             classify(F, *Site.Value, Classification, Use, 0);
-          break;
-        case ReturnRegister::Origin::Entry:
-          F.Paths.push_back(!entersReturnRegister(*S.Func)
-                                ? ReturnedValue::Unwritten
-                            : F.WritesReturnRegister ? ReturnedValue::Other
-                                                     : ReturnedValue::Incoming);
           break;
         case ReturnRegister::Origin::RestoredPrefix:
           F.Paths.push_back(entersReturnRegister(*S.Func)
@@ -2303,6 +3028,10 @@ private:
           F.Paths.push_back(ReturnedValue::RuntimeResult);
           break;
         case ReturnRegister::Origin::Unresolved:
+          if (F.ScratchResult) {
+            F.Paths.push_back(*F.ScratchResult);
+            break;
+          }
           if (!Site.Call && UnwrittenSEH) {
             F.Paths.push_back(ReturnedValue::Incoming);
             break;
@@ -2516,9 +3245,18 @@ private:
     if (Name == "ima_post_create_tmpfile" || Name == "ima_inode_post_setattr" ||
         Name == "pcpu_next_fit_region")
       return true;
-    return Name.consume_front("pcpu_next_fit_region.constprop.") &&
-           !Name.empty() &&
-           Name.find_first_not_of("0123456789") == llvm::StringRef::npos;
+    // arch/x86/kernel/nmi.c: the reason byte consumed by OUT is not a
+    // result. GCC can split off the body after the early handler check.
+    // The return type is stable; do not prescribe the clone's inputs.
+    const auto [Parent, Part] = Name.rsplit(".part.");
+    const auto Owner = !Part.empty() && Part.find_first_not_of("0123456789") ==
+                                            llvm::StringRef::npos
+                           ? Parent
+                           : Name;
+    if (Owner == "pci_serr_error" || Owner == "io_check_error" ||
+        Owner == "unknown_nmi_error")
+      return true;
+    return constantPropagationParent(Name) == "pcpu_next_fit_region";
   }
 
   /// Whether \p Func's declaration says it returns nothing, as the C
@@ -2608,6 +3346,37 @@ private:
     return !Func.SourceTypeHint && !Func.SourceParametersBound &&
            Func.MultiReturn.empty() && !Func.FPReturnViaX87 &&
            (!Func.ReturnType || Func.ReturnType->Kind == NdTypeKind::Int);
+  }
+
+  /// A tail forwarder can lack its own stores. Give a proven omitted
+  /// writer the same conditional answer as a selected writer: a read of
+  /// X0, including one through a chain of callers, still takes precedence.
+  void bindOmittedStorage() {
+    if (!Img.AArch64LinuxKernel || !Result.OmittedCallees)
+      return;
+    llvm::SmallDenseSet<va_t, 4> Targets;
+    for (const MedFunc &Caller : Result.MedFuncs)
+      for (const auto &Call : Caller.CallInfos)
+        if (Call.IndirectResultArgument && !Call.IsIndirect &&
+            !Call.SourceCallHint && !Call.SourceCalleeType &&
+            !Call.ArgumentsFromPrototype && !Call.Args.empty() &&
+            Call.Args.back().Kind != MedVar::Unspecified)
+          Targets.insert(Call.TargetAddr);
+    if (Targets.empty())
+      return;
+    for (const auto &Body : Result.OmittedCallees->Bodies) {
+      const MedFunc &F = *Body;
+      bool NameOnly = false;
+      if (!Targets.contains(F.Entry) || IndexOf.contains(F.Entry) ||
+          !settles(F) || declaredNoValue(F, NameOnly) ||
+          !ReturnRegisterLookup(F, TRI, Img).returnsInStorage(nullptr))
+        continue;
+      IndexOf.emplace(F.Entry, States.size());
+      State &S = States.emplace_back();
+      S.Func = &F;
+      S.Settles = true;
+      S.Facts.Paths.emplace_back(ReturnedValue::Scratch);
+    }
   }
 
   /// The import a call reaches through \p Slot or the stub at it, if any.
@@ -2892,20 +3661,33 @@ private:
       if (Arms.empty())
         return Record(ReturnedValue::Other);
       for (const auto &[Predecessor, Arm] : Arms) {
-        (void)Predecessor;
+        // Account for both PHIs and the select. Do not cache a constrained
+        // result as the classification of the inner PHI on unrelated paths.
+        if (Use == ReturnUse::Value && !Classification.OmittedBodyDemand &&
+            Depth + 3 <= ReturnClassification::MaxDepth)
+          if (const auto *Input =
+                  guardedReturnInput(F, Phi->second, Predecessor, Arm,
+                                     /*RequireAvailable=*/false)) {
+            classify(F, *Input, Classification, Use, Depth + 3);
+            continue;
+          }
         if (!classify(F, Arm, Classification, Use, Depth + 1) &&
             Use == ReturnUse::DeliberateTest)
           return false;
       }
       return true;
     }
-    // An SMC or HVC's result under the SMC Calling Convention, as a system
-    // call's, is a value where a caller reads it.
+    // A residual SMCCC status in X0/R0 needs caller demand. Returning a
+    // different bound output requires an explicit transfer to X0/R0,
+    // including MOV W0,W1 after the wrapper has tested the status.
     if (const auto Bound = F.IntrinsicOutputDefs.find(Key);
         Bound != F.IntrinsicOutputDefs.end() && Bound->second->NumInputs >= 1 &&
         Bound->second->Inputs[0].isConst() &&
         intrinsicReturnsSmcccResults(
             static_cast<Intrinsic>(Bound->second->Inputs[0].ConstVal))) {
+      const auto &Outputs = Bound->second->IntrinsicOutputs;
+      if (Outputs.size() == kSmcccResultCount && keyOf(Outputs.front()) != Key)
+        return Record(ReturnedValue::Other);
       return Record(ReturnedValue::SystemCallResult);
     }
     const auto Def = F.Defs.find(Key);
@@ -3188,6 +3970,12 @@ private:
         break;
       case ReturnedValue::Undefined:
         ++Undefined;
+        break;
+      case ReturnedValue::Scratch:
+        // A forwarding thunk alone is not a reader. An actual consumer,
+        // including one reached through such a thunk, sets ReadDown.
+        Shown = true;
+        ++UnlessRead;
         break;
       case ReturnedValue::RestoredPrefix:
         // Only callers ignoring the result justify discarding the high

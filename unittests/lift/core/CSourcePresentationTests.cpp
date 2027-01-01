@@ -3795,8 +3795,10 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
       "define void @raise() {\n"
       "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
       "i64 8256))\n"
-      // A second reference starts inside the same vtable. It reaches both
-      // methods again and must not duplicate their slot bindings.
+      // The second pointer covers the last three slots again.
+      "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
+      "i64 8264))\n"
+      // A third reference starts at the next method. Do not duplicate slots.
       "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
       "i64 8280))\n"
       "  ret void\n}\n",
@@ -3838,6 +3840,7 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
   Store(0x100002050, 0x8);
   Store(0x100002058, 0x100000900);
   Store(0x100002060, 0x100000980);
+  Store(0x100002068, 0x100000800); // Same target at a different slot.
   Store(0x100002080, 0x100000800);
   Img.Segments.push_back(std::move(Data));
   Section Const;
@@ -3846,7 +3849,8 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
   Const.Size = Const.FileSz = 0x100;
   Const.Flags = SegmentFlags::Readable;
   Img.Sections.push_back(std::move(Const));
-  Img.CodePtrRelocSlots = {0x100002040, 0x100002058, 0x100002060, 0x100002080};
+  Img.CodePtrRelocSlots = {0x100002040, 0x100002058, 0x100002060, 0x100002068,
+                           0x100002080};
   for (const auto &[Address, Name] :
        std::initializer_list<std::pair<va_t, const char *>>{
            {0x100000800, "_drop_in_place"},
@@ -3872,7 +3876,8 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
   ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options, nullptr, &Img));
   Stream.flush();
   EXPECT_NE(Source.find("/* neverd.image-code: 0x100002040=_drop_in_place "
-                        "0x100002058=_take_box 0x100002060=_get */"),
+                        "0x100002058=_take_box 0x100002060=_get "
+                        "0x100002068=_drop_in_place */"),
             std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("0x100002080="), std::string::npos) << Source;

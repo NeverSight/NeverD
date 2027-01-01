@@ -19,9 +19,11 @@
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowNoReturn.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -29,6 +31,9 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cstdint>
+#include <iterator>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -1524,6 +1529,111 @@ TEST(ResumableTrapBoundary, ResumableTrapsDoNotDefineReturnRegisters) {
                   1u); // All x86 encodings have one void contract.
     }
     EXPECT_EQ(Intrinsics, 1u);
+  }
+}
+
+TEST(ResumableTrapBoundary, AArch64InputReadPrecedesATerminalCall) {
+  enum Case {
+    Input,
+    Plain,
+    MixedFrame,
+    InterveningCall,
+    Returns,
+    Warn,
+    UserOnly,
+    Forwarded,
+    OtherStore,
+    OtherImage
+  };
+  for (auto C : {Input, Plain, MixedFrame, InterveningCall, Returns, Warn,
+                 UserOnly, Forwarded, OtherStore, OtherImage}) {
+    SCOPED_TRACE(C);
+    auto Image = image(Arch::AArch64, BinaryFormat::ELF);
+    Image.Bits = Bitness::Bits64;
+    if (C != OtherImage)
+      Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    // Both paths supply a cursor into the input. The first read guards
+    // the path; only the second would die with the call's continuation.
+    uint32_t Code[] = {
+        0xa9be7bfd, 0x910003fd, 0xf9000bf7, // frame; save x23
+        0x39400009, 0x34000129,             // ldrb w9, [x0]; cbz w9, done
+        0xaa0003e9, 0xb4000041, 0x91000409, // x9 = x1 ? x0 + 1 : x0
+        0x38401537,                         // ldrb w23, [x9], #1
+        0xaa0103e2, 0xaa1f03e3, 0xf9000fff, // x2=x1; x3=0; [sp+24]=0
+        0x94000004,                         // bl target
+        0xf9400bf7, 0xa8c27bfd, 0xd65f03c0, // done: restore; ret
+        0xd4200020, 0xd65f03c0,             // target: brk #1; ret
+        0xd65f03c0};                        // other: ret
+    if (C == Plain)
+      Code[8] = 0x39400137; // ldrb w23, [x9]
+    if (C == MixedFrame)
+      Code[7] = 0x910063e9; // add x9, sp, #24
+    if (C == InterveningCall)
+      Code[9] = 0x94000009; // bl other
+    if (C == Forwarded)
+      Code[9] = 0xaa1703e2; // mov x2, x23
+    if (C == OtherStore)
+      Code[11] = 0xf900001f; // str xzr, [x0]
+    if (C == Warn)
+      Code[16] = 0xd4210000; // brk #0x800 can resume
+    if (C == Returns || C == UserOnly)
+      Code[16] = 0xd65f03c0; // ret
+    auto &Text = Image.Segments.front();
+    Text.Size = Text.FileSz = sizeof(Code);
+    Text.Data.resize(sizeof(Code));
+    for (size_t I = 0; I < std::size(Code); ++I)
+      writeLE<uint32_t>(Text.Data.data() + 4 * I, Code[I]);
+    addSymbol(Image, Entry, 64, "consume");
+    addSymbol(Image, Entry + 64, 8, "target");
+    addSymbol(Image, Entry + 72, 4, "other");
+    if (C == UserOnly)
+      Image.UserNoReturn[Entry + 64] = true;
+
+    const bool Observe = C == Input || C == Plain;
+    for (unsigned Route = 0; Route < (Observe ? 3u : 1u); ++Route) {
+      SCOPED_TRACE(Route);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.OnlyFunctionEntries.insert(Entry);
+      Options.LiftMode = Route != 0;
+      Options.SourceProjection = true;
+      Options.NoOpt = Route == 2;
+      auto Result = Pipeline().run(Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      bool Terminal = false;
+      unsigned Observed = 0;
+      for (const auto &Block : Result.MedFuncs.front().Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode == NdOp::CALL && Op.Addr == Entry + 48)
+            Terminal = Op.DoesNotReturn;
+          if (Op.Opcode == NdOp::LOAD && Op.SourceObserved) {
+            EXPECT_EQ(Op.Addr, Entry + 32);
+            ++Observed;
+          }
+        }
+      EXPECT_EQ(Terminal, C != Warn && C != Returns);
+      EXPECT_EQ(Observed, Observe ? 1u : 0u);
+      if (!Observe)
+        continue;
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      CEmitterOptions COptions;
+      COptions.TheArch = Image.Arch;
+      COptions.Format = Image.Format;
+      if (Route) {
+        ASSERT_TRUE(Result.LlvmModule);
+        ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+        ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                        nullptr, &Image));
+      } else {
+        ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+      }
+      const auto Target = Source.find("target();");
+      EXPECT_NE(Target, std::string::npos) << Source;
+      EXPECT_LT(Source.find("volatile"), Target) << Source;
+    }
   }
 }
 

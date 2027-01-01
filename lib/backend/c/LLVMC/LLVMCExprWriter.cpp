@@ -37,6 +37,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMName.h"
+#include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/SourceABI.h"
@@ -871,10 +872,11 @@ LLVMCWriter::storageAddressesTaken(const llvm::GlobalVariable &Storage,
 std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
                                             va_t Base) const {
   // Go code calls through its own closure words (sourceGoFuncValue).
-  if (!Img || !CurMod || Img->ExceptionMetadata.GoModule)
+  if (!Img || !CurMod || Img->ExceptionMetadata.GoModule ||
+      (Img->CodePtrRelocSlots.empty() && !mayHaveAssemblyInitializers(*Img)))
     return {};
   const auto Taken = storageAddressesTaken(Storage, Base);
-  if (Taken.empty() || Img->CodePtrRelocSlots.empty())
+  if (Taken.empty())
     return {};
   // A stripped PE can name just one of several initializers reached by
   // _initterm. A definition's recorded address identifies it even without
@@ -1692,6 +1694,7 @@ void LLVMCWriter::discoverFrameAndCalls(
   SyntheticFrame = nullptr;
   FrameBaseOffset = 0;
   FramePieces.clear();
+  PartialAllocas.clear();
   NamesRegionEnds = false;
   const llvm::AllocaInst *Named = nullptr;
   const llvm::AllocaInst *Largest = nullptr;
@@ -1700,6 +1703,16 @@ void LLVMCWriter::discoverFrameAndCalls(
     for (auto &Inst : BB) {
       const auto *AI = llvm::dyn_cast<llvm::AllocaInst>(&Inst);
       if (!AI) {
+        // SROA can leave a narrow store at the base of a larger alloca.
+        // Classify the slot before forwarding, hiding stores or caching
+        // scalar names. A later full-width read also needs the other bytes.
+        if (const auto *Slot =
+                asAllocaPointer(llvm::getLoadStorePointerOperand(&Inst))) {
+          const auto *Type = llvm::getLoadStoreType(&Inst);
+          if (Type != Slot->getAllocatedType() &&
+              llvmAccessSize(Type) != llvmAccessSize(Slot->getAllocatedType()))
+            PartialAllocas.insert(Slot);
+        }
         if (ProjectCalls)
           if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
               Call && !Call->isInlineAsm() && !Call->arg_empty())
@@ -4066,6 +4079,8 @@ std::string LLVMCWriter::unknownValueText(llvm::StringRef Reason) const {
 static std::string typedUnknownValue(const llvm::Value *V, std::string Text) {
   if (V->getType()->isPointerTy())
     return "(void *)(uintptr_t)" + Text;
+  if (V->getType()->isIntegerTy(64))
+    return "(uint64_t)" + Text;
   return Text;
 }
 
@@ -4081,6 +4096,16 @@ std::string LLVMCWriter::deferredValueText(const llvm::Value *V) {
     return "((" + typeToCLLVM(V->getType()) + ")" + Missing + ")";
   return "(" + DeferredUnknownFlags.at(V) + " ? " + getName(V) + " : " +
          Missing + ")";
+}
+
+std::string LLVMCWriter::accessPointerStr(const llvm::Value *Address) {
+  // A literal null operand lets the C compiler drop even a release store
+  // or ignore the result of an acquire load. Preserve the address without
+  // changing the ordering, qualifying the target or affecting null data.
+  if (llvm::isa<llvm::ConstantPointerNull>(Address) &&
+      Address->getType()->getPointerAddressSpace() == 0)
+    return c_memory::ZeroAddress.str();
+  return valueStr(Address);
 }
 
 std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
@@ -4817,12 +4842,14 @@ bool LLVMCWriter::operandIsUnsignedWidth(const llvm::Value *V,
                                          unsigned Bits) const {
   if (!V || Bits == 0 || Bits % 8 != 0 || Bits > 128)
     return false;
-  // Without a debug signature, integer parameters use the exact unsigned
-  // carrier from typeToCLLVM. Named debug enums and pointer views need their
-  // own evidence and must not inherit this assumption.
-  if (llvm::isa<llvm::Argument>(V) && !DebugFn &&
-      V->getType()->isIntegerTy(Bits))
-    return true;
+  // A source prototype can spell even a signless LLVM argument as a
+  // signed C integer without debug information (e.g. a signed CPU index
+  // guarded by an unsigned range check). Match the definition's spelling.
+  if (const auto *Arg = llvm::dyn_cast<llvm::Argument>(V);
+      Arg && !DebugFn && Arg->getType()->isIntegerTy(Bits))
+    return Opts.PreserveLLVMFunctionTypes ||
+           !Arg->getParent()->getAttributes().hasParamAttr(
+               Arg->getArgNo(), LLVMSourceSignedParameter);
   const llvm::Value *Cur = peelIntegerView(V);
   const auto *LI = llvm::dyn_cast_or_null<llvm::LoadInst>(Cur);
   if (!LI)
@@ -5374,11 +5401,35 @@ std::string LLVMCWriter::selectExpr(const llvm::SelectInst &Select) {
     return Select.getType()->isIntegerTy() ? mergeOperandStr(Select, Value)
                                            : valueStr(Value);
   };
+  // Folding can turn an arbitrary i64 expression into an unsuffixed
+  // 32-bit literal. Establish the common type on one arm before C applies
+  // the usual conversions (-1 and 0x80000000, for example). Do not fold
+  // again or visit a dead arm to find out how its peer was spelled.
+  auto TypedArm = [&](bool Taken) {
+    auto Text = Arm(Taken);
+    if (Select.getType()->isIntegerTy(64))
+      return "(uint64_t)(" + Text + ")";
+    return Text;
+  };
   if (auto Condition = foldImmediate(Select.getCondition());
       Condition && (*Condition == "0" || *Condition == "1"))
-    return Arm(*Condition == "1");
-  return valueStr(Select.getCondition()) + " ? " + Arm(true) + " : " +
-         Arm(false);
+    return TypedArm(*Condition == "1");
+  auto Condition = valueStr(Select.getCondition());
+  auto True = TypedArm(true);
+  auto False = Arm(false);
+  if (Select.getType()->isPointerTy()) {
+    // Different subobjects of one frame can have different C types.
+    // Keep the opaque pointer type, including for dissimilar callbacks.
+    const auto *L = Select.getTrueValue(), *R = Select.getFalseValue();
+    if (llvm::isa<llvm::AllocaInst, llvm::GEPOperator>(L) ||
+        llvm::isa<llvm::AllocaInst, llvm::GEPOperator>(R))
+      True = "(void *)(" + True + ")";
+    else if (llvm::isa<llvm::Function>(L) && llvm::isa<llvm::Function>(R)) {
+      True = "(void *)(" + True + ")";
+      False = "(void *)(" + False + ")";
+    }
+  }
+  return Condition + " ? " + True + " : " + False;
 }
 
 std::string LLVMCWriter::atomicRMWText(const llvm::AtomicRMWInst &AI) {
@@ -5420,16 +5471,19 @@ std::string LLVMCWriter::atomicRMWText(const llvm::AtomicRMWInst &AI) {
   }
   const char *Ord = llvmCAtomicOrderingToken(AI.getOrdering());
   HasCIntrinsics = true;
-  std::string Ptr = valueStr(AI.getPointerOperand());
+  std::string Ptr = accessPointerStr(AI.getPointerOperand());
   bool TypedPointer = false;
   if (AI.getType()->isIntegerTy()) {
     const uint16_t Width =
         static_cast<uint16_t>(AI.getType()->getIntegerBitWidth() / 8);
+    // An RMW needs the writable integer at this offset, not the address
+    // of a same-sized wrapper. An array still needs the IR-width cast.
     if (auto Acc = typedRecordAccess(AI.getPointerOperand(), Width,
-                                     /*EnterNestedAtZero=*/false,
-                                     NdAccessClass::Integer)) {
+                                     /*EnterNestedAtZero=*/true,
+                                     NdAccessClass::Integer, /*Store=*/true)) {
       Ptr = "&" + Acc->Text;
-      TypedPointer = true;
+      TypedPointer = Acc->Type && Acc->Type->Kind == NdTypeKind::Int &&
+                     Acc->Type->Size == Width;
     }
   }
   std::string Val = integerPointerOperandStr(AI.getValOperand());

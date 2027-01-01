@@ -1592,6 +1592,104 @@ TEST(HighCStoreForwarding, KeepsNonIntegerReinterpretationInMemory) {
   }
 }
 
+TEST(HighCStoreForwarding, LowWordViewRequiresAWholePrivateScalar) {
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  HighCWriter Writer(OS, Options, nullptr);
+  HighFunc Func;
+  Func.FrameSize = 16;
+  Writer.CurrentFunc = &Func;
+  auto &Slot = Writer.FrameSlots[-16];
+  Slot.Name = "var_m10";
+  Slot.Type = NdType::makeInt(8, false);
+  Slot.UsedAsMemory = true;
+  const auto Half = NdType::makeInt(2, false);
+  const auto Load = HighExpr::makeLoad(frameSlot(16), Half);
+  // Only the emitted value expression narrows by conversion. The memory
+  // view and copy forwarding must still denote the two addressed bytes.
+  for (const auto Width : {0u, 2u, 8u}) {
+    Slot.MinStoreSize = Width;
+    for (const bool Escapes : {false, true}) {
+      Slot.AddressTaken = Escapes;
+      const std::string Read = Writer.integerView(*Load, Half, 99);
+      EXPECT_EQ(Read == "(uint16_t)var_m10", Width == 8 && !Escapes) << Read;
+      EXPECT_EQ(Writer.namedFrameSlot(*Load->Operands[0], Half),
+                std::optional<std::string>("(*(uint16_t *)&var_m10)"));
+    }
+  }
+}
+
+TEST(HighCStoreForwarding, NarrowFrameTestsIgnoreUnexaminedBytes) {
+  for (Arch Architecture : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Architecture));
+    const auto Word = NdType::makeInt(4, false);
+    HighFunc Func;
+    Func.Name = "test_spill";
+    Func.FrameSize = 16;
+    Func.ReturnType = Word;
+    Func.Params = {{"arg0", Word}};
+    // A word spill followed by cmpb/cmpw at the same address. The final
+    // full-width read must still see all four original bytes.
+    Func.Body.push_back(store(frameSlot(16, Architecture),
+                              makeParam(0, 4, Word, Architecture)));
+    for (unsigned Width : {1u, 2u, 4u}) {
+      HighStmt Test;
+      Test.Kind = StmtKind::If;
+      Test.Cond = HighExpr::makeLoad(frameSlot(16, Architecture),
+                                     NdType::makeInt(Width, false));
+      Test.Body.push_back(ret(HighExpr::makeConst(Width, 4)));
+      Func.Body.push_back(std::move(Test));
+    }
+    Func.Body.push_back(ret(HighExpr::makeConst(0, 4)));
+    const std::string Body = emitBody(Func, Architecture);
+    source_call_execution_test::compileAndRun(
+        "#include <stdint.h>\nuint32_t test_spill(uint32_t arg0) {" + Body +
+        "}\nint main(void) {"
+        " return test_spill(0) != 0 || test_spill(0xAABBCC01u) != 1 ||"
+        " test_spill(0x100) != 2 || test_spill(0xAABB0000u) != 4;"
+        "}\n");
+  }
+}
+
+TEST(HighCStoreForwarding, PartialFrameLoadsAreNotWholeParameterCopies) {
+  const auto Word = NdType::makeInt(4, false);
+  for (uint16_t Width : {1, 2, 4}) {
+    SCOPED_TRACE(Width);
+    const auto View = NdType::makeInt(Width, false);
+    HighFunc Func;
+    Func.Name = "copy_spill";
+    Func.FrameSize = 16;
+    Func.ReturnType = View;
+    Func.Params = {{"arg0", Word}};
+    MedVar Temp;
+    Temp.Kind = MedVar::Temp;
+    Temp.Id = 17;
+    Temp.Size = Width;
+    Temp.TheArch = Arch::X64;
+    HighStmt Copy;
+    Copy.Kind = StmtKind::Assign;
+    Copy.Dst = HighExpr::makeVar(Temp, View);
+    Copy.Val = HighExpr::makeLoad(frameSlot(16), View);
+    Func.Body = {store(frameSlot(16), makeParam(0, 4, Word)), Copy,
+                 ret(HighExpr::makeVar(Temp, View))};
+
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    HighCWriter Writer(OS, Options, nullptr);
+    Writer.CurrentFunc = &Func;
+    Writer.collectNamedFrameSlots(Func);
+    Writer.collectCopyForward(Func);
+    // Removing a slot alias after seeing a partial read must not leave a
+    // second, already forwarded name for the entire incoming argument.
+    const std::string Name = Writer.varName(Temp);
+    EXPECT_EQ(Writer.copyForwardName(Name), Width == 4 ? "arg0" : Name);
+  }
+}
+
 TEST(HighCStoreForwarding, EquivalentFrameAddressesKeepStoresForPartialReads) {
   const auto I32 = NdType::makeInt(4);
   for (bool PartialRead : {false, true}) {

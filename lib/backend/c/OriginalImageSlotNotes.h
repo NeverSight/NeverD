@@ -17,10 +17,12 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DataSymbolBinding.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -33,6 +35,13 @@
 
 namespace neverd {
 
+/// A named internal label can initialize a word without being callable.
+inline bool mayHaveAssemblyInitializers(const BinaryImage &Image) {
+  return Image.Arch == Arch::X86 && Image.X86LinuxSites &&
+         !Image.X86LinuxSites->AssemblyLabels.empty() &&
+         !Image.X86LinuxSites->CallbackInitializers.empty();
+}
+
 /// Complete code slots covered by the selected objects, in address order.
 inline llvm::SmallVector<std::pair<va_t, va_t>>
 originalImageCodeSlotTargets(const BinaryImage &Image, const DebugContext *Dbg,
@@ -41,10 +50,6 @@ originalImageCodeSlotTargets(const BinaryImage &Image, const DebugContext *Dbg,
   // Taken is ordered. Overlapping ranges of an object must describe each
   // slot once. A partial word at the end may still fit in the next range.
   auto Slot = Image.CodePtrRelocSlots.begin();
-  const auto Fits = [&](va_t End) {
-    return Slot != Image.CodePtrRelocSlots.end() && *Slot < End &&
-           Word <= End - *Slot;
-  };
   const va_t Reach =
       va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords;
   std::optional<std::vector<va_t>> SymbolStarts;
@@ -59,17 +64,23 @@ originalImageCodeSlotTargets(const BinaryImage &Image, const DebugContext *Dbg,
     // constants, which Mach-O names by no symbol (`l_anon`), and a payload's
     // vtable that `panic_with_hook` calls through held the storage's copy of
     // each method. A slot of what follows holds its own function too.
-    va_t End = 0;
+    // Compare distances, not exclusive ends: a final complete slot
+    // can reach the last byte of the address space.
+    const auto Fits = [&](uint64_t Bytes) {
+      return Slot != Image.CodePtrRelocSlots.end() && Bytes >= Word &&
+             *Slot - Address <= Bytes - Word;
+    };
+    uint64_t Bytes = 0;
     if (const auto Object =
             Dbg ? Dbg->resolveDataObject(Address) : std::nullopt;
         Object && Object->Addr == Address && Object->Size)
-      End = Address + Object->Size;
+      Bytes = Object->Size;
     else if (const Section *Holder = Image.getSectionFor(Address)) {
-      End = std::min<va_t>(Holder->VA + Holder->Size, Address + Reach);
+      Bytes = std::min<va_t>(Holder->Size - (Address - Holder->VA), Reach);
       // The next symbol can only shorten this range. Avoid collecting and
       // sorting every symbol when even the first code slot cannot fit.
       // A later range may still cover that same slot.
-      if (!Fits(End))
+      if (!Fits(Bytes))
         continue;
       if (!SymbolStarts) {
         // A remaining object can start no later than the last address
@@ -86,10 +97,10 @@ originalImageCodeSlotTargets(const BinaryImage &Image, const DebugContext *Dbg,
         llvm::sort(Starts);
       }
       if (const auto Next = llvm::upper_bound(*SymbolStarts, Address);
-          Next != SymbolStarts->end() && *Next < End)
-        End = *Next;
+          Next != SymbolStarts->end())
+        Bytes = std::min(Bytes, *Next - Address);
     }
-    for (; Fits(End); ++Slot)
+    for (; Fits(Bytes); ++Slot)
       if (const auto Target = normalizedRelocatedCodeTarget(Image, *Slot))
         Slots.emplace_back(*Slot, *Target);
   }
@@ -101,7 +112,8 @@ inline std::string originalImageCodeSlotsNote(
     const std::set<va_t> &Taken, unsigned Word,
     const std::map<va_t, std::string> &Definitions = {}) {
   const auto Slots = originalImageCodeSlotTargets(Image, Dbg, Taken, Word);
-  if (Slots.empty())
+  const bool HasLabels = mayHaveAssemblyInitializers(Image);
+  if (Slots.empty() && !HasLabels)
     return {};
 
   // Resolve just the targets without definitions in one pass. Preserve
@@ -129,6 +141,21 @@ inline std::string originalImageCodeSlotsNote(
   }
 
   std::string Pairs;
+  const auto Add = [&](va_t Slot, const std::string &Name) {
+    if (!Name.empty() && Name.find_first_of(" */") == std::string::npos)
+      Pairs += " 0x" + llvm::utohexstr(Slot) + "=" + Name;
+  };
+  // An i386 assembler exit label has a link identity but no independent
+  // function extent. The loader only admits these at the start of a
+  // stated object. Do not seed function discovery from the initial slot.
+  if (HasLabels)
+    for (const auto Address : Taken)
+      if (Image.X86LinuxSites->CallbackInitializers.count(Address) &&
+          !Image.CodePtrRelocSlots.count(Address))
+        if (const auto *Bytes = Image.readVA(Address, 4))
+          if (const auto *Label = Image.X86LinuxSites->assemblyLabel(
+                  Image, llvm::support::endian::read32le(Bytes)))
+            Add(Address, Label->Name);
   for (const auto &[Address, Target] : Slots) {
     const std::string *Name = nullptr;
     if (const auto It = Definitions.find(Target); It != Definitions.end())
@@ -136,10 +163,8 @@ inline std::string originalImageCodeSlotsNote(
     else if (const Symbol *Function = First.at(Target);
              Function && Function->IsFunc)
       Name = &Function->Name;
-    if (!Name || Name->empty() ||
-        Name->find_first_of(" */") != std::string::npos)
-      continue;
-    Pairs += " 0x" + llvm::utohexstr(Address) + "=" + *Name;
+    if (Name)
+      Add(Address, *Name);
   }
   return Pairs.empty() ? std::string()
                        : "/* neverd.image-code:" + Pairs + " */\n";

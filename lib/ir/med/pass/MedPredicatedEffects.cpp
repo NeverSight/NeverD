@@ -91,7 +91,7 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
     return;
 
   if (AArch64) {
-    // A guarded alternative ends its LowIR block. Skip the MedIR scan for
+    // A guarded patch or fault ends its LowIR block. Skip the MedIR scan for
     // ordinary AArch64 functions and selectors with no guarded effects.
     if (llvm::none_of(Low.Blocks, [](const LowBlock &Block) {
           return !Block.InstructionBoundaries.empty() &&
@@ -102,7 +102,7 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
       return;
     if (Func.SkippedSSA)
       throw LowToMedConversionError(
-          "AArch64 Linux alternative with guarded effects requires SSA");
+          "AArch64 Linux guarded effects require SSA");
   }
 
   // An existing PPC conditional return already has a caller-link proof.
@@ -185,22 +185,37 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
         if (Last.Addr != Guard.Addr ||
             (Last.Opcode != NdOp::CALL && Last.Opcode != NdOp::INDIR_CALL))
           continue;
-      }
-      // An event call or Linux alternative reads state and tests it
-      // immediately before the guard.
-      if (SPU || AArch64) {
         if (GuardIndex < 2)
           continue;
         const auto &Read = GuardBlock.Ops[GuardIndex - 2];
-        const auto Signal = SPU ? Intrinsic::SPUExternalEvent
-                                : Intrinsic::A64_LinuxAlternativeApplied;
         if (Read.Opcode != NdOp::INTRINSIC || !Read.NumInputs ||
             !Read.Inputs[0].isConst() ||
-            static_cast<Intrinsic>(Read.Inputs[0].ConstVal) != Signal)
+            static_cast<Intrinsic>(Read.Inputs[0].ConstVal) !=
+                Intrinsic::SPUExternalEvent)
           continue;
-        if (SPU && Func.SkippedSSA)
+        if (Func.SkippedSSA)
           throw LowToMedConversionError(
               "SPU event call with guarded effects requires SSA");
+      } else if (AArch64) {
+        // A supplied error register and W/X projections insert operations
+        // between the fault result and the branch. Match the producer in
+        // this instruction, not a particular distance from the branch.
+        bool HasProducer = false;
+        for (size_t I = GuardIndex; I != 0;) {
+          const auto &Op = GuardBlock.Ops[--I];
+          if (Op.Addr != Guard.Addr)
+            break;
+          if (Op.Opcode != NdOp::INTRINSIC)
+            continue;
+          if (Op.NumInputs && Op.Inputs[0].isConst()) {
+            const auto Kind = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+            HasProducer = Kind == Intrinsic::A64_LinuxAlternativeApplied ||
+                          Kind == Intrinsic::A64_LinuxFaultLoad;
+          }
+          break;
+        }
+        if (!HasProducer)
+          continue;
       }
       if ((Delayed && Slot == GuardedSlots.end()) ||
           (PPC && !PPCTransfers.contains(Guard.Addr)))

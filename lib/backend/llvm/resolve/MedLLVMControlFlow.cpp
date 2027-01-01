@@ -6,6 +6,8 @@
 /// \file
 /// Joint executable-edge and finite scalar propagation for native emission.
 
+#include "MedLLVMControlValue.h"
+
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 
@@ -16,7 +18,6 @@
 #include "llvm/IR/LLVMContext.h"
 
 #include <algorithm>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -486,27 +487,40 @@ void MedLLVMEmitter::refineFiniteControlEdges(
         return std::nullopt;
       Combinations *= Count;
     }
-    ControlValueBindings Bindings;
-    std::function<bool(size_t)> Enumerate = [&](size_t J) {
-      if (J == N.Inputs.size()) {
-        auto V = traceControlConst(N.Value, &Bindings);
+    // The slice has already proven each input (including the relocation
+    // check at every literal). Evaluate just this operation rather than
+    // building a recursive SSA tracer for each element of the product.
+    // SELECT and PHI were handled above, so only unary and binary transfers
+    // remain. Keep the same cover limit even for repeated operands.
+    if (N.Inputs.empty() || N.Inputs.size() > 2)
+      return std::nullopt;
+    const bool Binary = N.Inputs.size() == 2;
+    const bool Distinct = Binary && N.Inputs[0].Node != N.Inputs[1].Node;
+    const auto &Left = *value(N.Inputs[0]);
+    const auto &Right = Distinct ? *value(N.Inputs[1]) : Left;
+    Result->reserve(Distinct ? Combinations : Left.size());
+    for (uint64_t A : Left) {
+      const auto Add = [&](uint64_t B) {
+        const auto Read = [&](unsigned I) -> std::optional<uint64_t> {
+          return control_value::atWidth(I ? B : A,
+                                        control_value::width(N.Op->Inputs[I]));
+        };
+        // Scalar covers carry no object identities. In particular, never
+        // establish pointer equality from two equal original addresses.
+        auto V = control_value::evaluate(*N.Op, Read, [] { return false; });
         if (!V)
           return false;
         Result->push_back(*V);
         return true;
+      };
+      if (Distinct) {
+        for (uint64_t B : Right)
+          if (!Add(B))
+            return std::nullopt;
+      } else if (!Add(A)) {
+        return std::nullopt;
       }
-      const auto &Input = Nodes[N.Inputs[J].Node].Value;
-      for (uint64_t V : *value(N.Inputs[J])) {
-        Bindings.emplace_back(Input, V);
-        const bool Valid = Enumerate(J + 1);
-        Bindings.pop_back();
-        if (!Valid)
-          return false;
-      }
-      return true;
-    };
-    if (!Enumerate(0))
-      return std::nullopt;
+    }
     std::sort(Result->begin(), Result->end());
     Result->erase(std::unique(Result->begin(), Result->end()), Result->end());
     return Result;

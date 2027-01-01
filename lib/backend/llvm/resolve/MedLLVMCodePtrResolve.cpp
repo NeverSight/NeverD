@@ -12,7 +12,9 @@
 
 #include "../../../safety/StackSlotFlow.h"
 #include "../../AArch64OriginalMemory.h"
+#include "../../ELFLinkNames.h"
 #include "../../RelocatedCodePointer.h"
+#include "../AArch64/LinuxCallDeclaration.h"
 #include "../data/MedLLVMFailureSnapshot.h"
 
 #include "neverd/Common.h"
@@ -24,6 +26,7 @@
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMName.h"
+#include "neverd/backend/llvm/LLVMSourceCallValue.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -322,10 +325,12 @@ MedLLVMEmitter::materializeImageFunctionDeclaration(va_t Entry,
   if (llvm::Function *Existing = resolveLiftedFunctionEntry(Entry))
     return Existing;
   std::string Emitted;
-  if (!Name.empty() && !Name.starts_with(kAutoFuncPrefix))
+  if (!Name.empty() && !Name.starts_with(kAutoFuncPrefix)) {
     Emitted =
         Img ? llvm_name::fromObjectSymbol(Name, Img->Format).str() : Name.str();
-  else
+    if (Img)
+      qualifyELFLinkName(ELFLinkOwners, *Img, Entry, Emitted);
+  } else
     Emitted = (kAutoFuncPrefix + llvm::utohexstr(Entry)).str();
   if (llvm::Function *Existing = Mod->getFunction(Emitted))
     return Existing;
@@ -333,17 +338,47 @@ MedLLVMEmitter::materializeImageFunctionDeclaration(va_t Entry,
     Emitted = (kAutoFuncPrefix + llvm::utohexstr(Entry)).str();
   if (llvm::Function *Existing = Mod->getFunction(Emitted))
     return Existing;
-  llvm::Type *Word = llvm::Type::getInt64Ty(*Ctx);
+  llvm::Type *Result = llvm::Type::getInt64Ty(*Ctx);
   llvm::SmallVector<llvm::Type *, 8> Parameters;
   bool Variadic = false;
-  // A relocated ELFv1 pointer can take an omitted routine's address before
-  // its direct call is emitted. Preserve the integer call operands already
-  // recovered for that entry when declaring the initializer's target.
-  if (Img && isPowerPC64(Img->Arch) &&
-      Img->PPC64EntryContexts.contains(Entry)) {
+  const SourceFunctionTypeHint *Declaration = nullptr;
+  std::vector<SourceABIParameter> Bindings;
+  // A retained Linux callback or ELFv1 descriptor can name an omitted
+  // routine before its first direct call. The address alone does not prove
+  // a zero-argument prototype: use the unit's direct calls at this entry,
+  // not the contents of a mutable callback slot or a same-named symbol.
+  if (Img &&
+      (Img->X86LinuxSites ||
+       (PreserveUnknownSourceValues && Img->AArch64LinuxKernel) ||
+       (isPowerPC64(Img->Arch) && Img->PPC64EntryContexts.contains(Entry)))) {
     if (auto It = UnitDirectCalls->find(Entry); It != UnitDirectCalls->end()) {
-      Parameters.assign(It->second.Minimum, Word);
-      Variadic = It->second.Minimum != It->second.Maximum;
+      const auto &Shape = It->second;
+      // An address can be emitted before the first call, even in another
+      // shard. Use the same scalar ABI as the call rather than reducing a
+      // pointer to a word, or a void result to an integer.
+      const auto *ABI = Shape.LinuxDeclaration;
+      if (ABI && ABI->Architecture == Arch::AArch64 &&
+          ABI->Convention == SourceFunctionTypeHint::ConventionKind::C &&
+          !hasIndirectSourceParameters(*ABI) && ABI->ReturnComponents.empty() &&
+          ABI->ReturnLocation.Kind !=
+              SourceABICarrierKind::IndirectResultPointer &&
+          llvm::all_of(
+              ABI->Parameters,
+              [](const auto &Param) { return Param.Components.empty(); }) &&
+          sourceABIParameters(*ABI, Bindings) &&
+          Bindings.size() == ABI->Parameters.size() &&
+          Bindings.size() == Shape.Minimum && Shape.Minimum == Shape.Maximum) {
+        Declaration = ABI;
+        Result = llvmSourceCallResultType(*Ctx, *ABI);
+        for (const auto &Binding : Bindings)
+          Parameters.push_back(mapNdtype(Binding.Type));
+      } else {
+        auto *Word = sizeToType(Img->getPointerSize());
+        Parameters.assign(Shape.Minimum, Word);
+        Variadic = Shape.Minimum != Shape.Maximum;
+        if (!Shape.IntegerPair)
+          Result = Word;
+      }
     }
   }
   // An x86 code address proves identity, not a zero-argument prototype.
@@ -351,7 +386,7 @@ MedLLVMEmitter::materializeImageFunctionDeclaration(va_t Entry,
   // floating-point and variadic rules. A masked caller may never run here.
   const bool DeferName = (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
                          UnitDirectCalls && UnitDirectCalls->contains(Entry);
-  auto *FT = llvm::FunctionType::get(Word, Parameters, Variadic);
+  auto *FT = llvm::FunctionType::get(Result, Parameters, Variadic);
   auto *Function = llvm::Function::Create(
       FT, llvm::GlobalValue::ExternalLinkage,
       DeferName ? llvm::StringRef() : llvm::StringRef(Emitted), Mod);
@@ -361,6 +396,8 @@ MedLLVMEmitter::materializeImageFunctionDeclaration(va_t Entry,
     ImageFunctions->AddressOnly.emplace(
         Entry, ImageFunctionState::Pending{Function, std::move(Emitted)});
   }
+  if (Declaration)
+    setAArch64LinuxDeclarationTypes(*Function, *Declaration, Bindings);
   Function->addFnAttr(llvm::Attribute::NullPointerIsValid);
   if (mips::imagePreservesDSPControl(Img))
     mips::applyDSPSourceAttributes(*Function);
@@ -3580,6 +3617,14 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
     rejectEscapingAddressFragment(V, "an observable code-address value");
     return nullptr;
   }
+  // An address exported by assembly has a link identity even if the ELF
+  // deliberately omits STT_FUNC. Do not drop its occurrence-local owner
+  // when the generic address proof resolves a number against image storage.
+  // This is not evidence for calling into a label.
+  if (!RequireCodeRole && V.isConst() &&
+      isCodeAddressProvenance(V.Provenance) &&
+      linkedAssemblyLabel(Img, V.ConstVal, V.AddressOwnerVA))
+    return getVar(V, Builder);
   // Live image code values already use runtime addresses. They can select
   // among several actual entry points without proving that all paths name
   // one rebuilt function or block; retain that value and its normal uses.
@@ -4730,21 +4775,25 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
         if (!Add || Add->Opcode != NdOp::INT_ADD || Add->NumInputs != 2 ||
             Add->Output.Size != Width)
           return false;
-        const unsigned Index = Add->Inputs[0].isConst() ? 0 : 1;
-        const MedVar &Entry = Add->Inputs[Index];
-        MedVar Address = SlotRoles.Load->Inputs[0];
-        // Folding the address can leave its COPY immediately before LOAD.
-        // Keep the constant's provenance as well as its bits.
-        if (!Address.isConst()) {
-          const MedOp *Copy = lookupDef(Address);
-          if (!Copy || Copy->Opcode != NdOp::COPY || Copy->NumInputs != 1 ||
-              Copy->Output.Size != Width || Address.Size != Width)
-            return false;
-          Address = Copy->Inputs[0];
-        }
+        // Either folded address can retain a COPY, particularly when
+        // emitting a caller without its callee. Identify the scalar load
+        // by its SSA definition, not by whether its peer is a literal.
+        const auto &Delta = SlotRoles.Load->Output;
+        const unsigned Index = Add->Inputs[0] == Delta ? 1 : 0;
+        if (Add->Inputs[1 - Index] != Delta)
+          return false;
+        const auto addressOperand = [&](const MedVar &Input) -> const MedVar & {
+          if (!Input.isConst() && Input.Size == Width)
+            if (const auto *Copy = lookupDef(Input);
+                Copy && Copy->Opcode == NdOp::COPY && Copy->NumInputs == 1 &&
+                Copy->Output.Size == Width)
+              return Copy->Inputs[0];
+          return Input;
+        };
+        const MedVar &Entry = addressOperand(Add->Inputs[Index]);
+        const MedVar &Address = addressOperand(SlotRoles.Load->Inputs[0]);
         const va_t Slot = *SlotRoles.Slots.begin();
-        if (Add->Inputs[1 - Index] != SlotRoles.Load->Output ||
-            !Entry.isConst() || Entry.Size != Width ||
+        if (!Entry.isConst() || Entry.Size != Width ||
             Entry.ConstVal != SlotRoles.ValueAdjustment ||
             (Entry.AddressOwnerVA != InvalidVA &&
              Entry.AddressOwnerVA != Entry.ConstVal) ||

@@ -49,6 +49,11 @@ struct BTFTypeImportStats {
   std::vector<std::string> Conflicts;
 };
 
+/// Borrow the unique embedded .BTF payload of a recognized flat Image.
+/// An absent table returns an empty view, not an index into arbitrary bytes.
+llvm::Expected<llvm::ArrayRef<uint8_t>>
+embeddedBTF(llvm::ArrayRef<uint8_t> Image);
+
 /// Import a little-endian .BTF section, or locate it inside a recognized
 /// flat Image. A flat image with no BTF leaves the library unchanged. Decode
 /// IDs against this table alone; the caller supplies a fresh program library.
@@ -185,6 +190,62 @@ bool btfSamePointerPositions(const BTFIntegerCallIndex &Index,
 bool btfSameScalarTypes(const BTFIntegerCallIndex &Index, uint32_t A,
                         uint32_t B);
 
+struct BTFScalarParameter {
+  enum class Kind : uint8_t { Pointer, Signed, Unsigned };
+  Kind Type;
+  uint16_t Bytes;
+  /// Known extent of the immediately pointed-to volatile object. Zero
+  /// gives no access evidence. A volatile pointer has no such implication.
+  uint32_t VolatilePointeeBytes = 0;
+  /// Size of a directly pointed-to struct with neither const nor volatile.
+  uint32_t WritableStructBytes = 0;
+};
+
+/// A uniquely named void definition with only full-width integers and
+/// pointers. Unlike register widths alone, this preserves pointer identity
+/// and signedness; a wrapper record or a variadic tail is not a scalar.
+std::optional<llvm::SmallVector<BTFScalarParameter, 8>>
+btfVoidParameters(const BTFIntegerCallIndex &Index, llvm::StringRef Function,
+                  unsigned Limit);
+
+/// A unique definition returning a record wider than two pointer-sized
+/// registers, with a non-floating scalar member. The target must still
+/// establish the actual indirect-result register and storage use.
+bool btfWideRecordResult(const BTFIntegerCallIndex &Index,
+                         llvm::StringRef Function);
+
+struct BTFUnaryScalar {
+  BTFScalarParameter Argument;
+  BTFScalarParameter Result;
+};
+
+/// Scalar carriers common to two non-variadic declarations in this
+/// table. An absent result denotes void.
+struct BTFMatchedSignature {
+  llvm::SmallVector<BTFScalarParameter, 8> Parameters;
+  std::optional<BTFScalarParameter> Result;
+};
+
+/// Require a unique named function pointer member on the record itself.
+std::optional<BTFMatchedSignature>
+btfMethodDefinition(const BTFIntegerCallIndex &Index, llvm::StringRef Function,
+                    llvm::StringRef Record, llvm::StringRef Member,
+                    unsigned Limit);
+
+/// Require identical result and parameter IDs in two unique definitions.
+/// For an API with an explicit opaque receiver, separate copies of that
+/// one struct may supply the first pointer if their outer layouts agree.
+std::optional<BTFMatchedSignature>
+btfPairedDefinition(const BTFIntegerCallIndex &Index, llvm::StringRef Function,
+                    llvm::StringRef Peer, unsigned Limit,
+                    llvm::StringRef OpaqueReceiver = {});
+
+/// A uniquely named definition taking and returning a single scalar. The
+/// caller must check the physical input and output carriers independently.
+std::optional<BTFUnaryScalar>
+btfUnaryScalarDefinition(const BTFIntegerCallIndex &Index,
+                         llvm::StringRef Function);
+
 struct BTFIntegerCallback {
   llvm::SmallVector<uint16_t, 6> Widths;
   uint16_t ResultBytes = 0; // zero for void
@@ -238,6 +299,19 @@ btfNamedCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
 /// fit in registers, and there must be no hidden result or varargs.
 bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,
                           llvm::StringRef Function, unsigned RegisterCount);
+
+/// A scalar definition whose first parameter points to the named struct.
+/// A same-width integer or a differently named struct pointer is not enough.
+std::optional<BTFIntegerCallback>
+btfReceiverDefinition(const BTFIntegerCallIndex &Index,
+                      llvm::StringRef Function, llvm::StringRef Record,
+                      unsigned RegisterCount);
+
+/// Check record identity in addition to the scalar widths above. Each name
+/// denotes a pointer to that struct; an empty parameter denotes an integer.
+bool btfMatchesRecordPointers(const BTFIntegerCallIndex &Index,
+                              llvm::StringRef Function, llvm::StringRef Result,
+                              llvm::ArrayRef<llvm::StringRef> Parameters);
 
 /// Does argument I of this FUNC point to a named struct with a whole
 /// member at this nonzero byte offset and width? Follow embedded structs

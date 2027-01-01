@@ -36,6 +36,16 @@ original bytes on the existing vector candidates so ordinary scalar functions
 skip the scan. If that gate changes, compare MedIR output and conversion CPU
 time on the same scalar corpus. [SVE state admission](../../../lib/ir/med/AArch64/AArch64SVEState.cpp) · [Physical leaf recovery](../../../lib/ir/med/AArch64/AArch64SVEContextRestore.cpp) · [Candidate selection](../../../lib/ir/med/lower/LowToMed.cpp)
 
+For a conditional upper-vector reset, trace each guard independently. A
+branch can skip the Z clears without skipping the predicate clears. A
+second guard may go straight to RET, preserving FFR on that edge only.
+On every edge that reaches WRFFR, prove that its actual source predicate
+was cleared locally after the last join. Move the first guard past that
+clear as a negative control, leaving another predicate clear in place.
+Exercise both arms, including a nonzero even flag, with several vector
+lengths above 128 bits. Compare the untouched low lanes as well as the
+upper lanes, P registers and old or new FFR.
+
 For a preserved leaf, compile both emitted sources at `-O0` and `-O2` and
 compare every byte of the function's machine code with the input. For an
 execution check, seed the destination and upper lanes with distinct nonzero
@@ -51,8 +61,48 @@ the tied input at the limits of its W/X register view. [Count decoder](../../../
 python3 scripts/build.py "$build_dir" --target NeverDAArch64SVEPredicateTests
 ctest --test-dir "$build_dir" -C Release --no-tests=error --output-on-failure \
   -L '^NeverDAArch64SVEPredicateTests$' \
-  -R 'CompleteRegisterFileRestore|PartialRegisterTransfers|UpperVectorClears|CountsObserveLocalPredicates|SharedStateAdmissionRejectsCalls'
+  -R 'CompleteRegisterFileRestore|PartialRegisterTransfers|UpperVectorClears|ConditionalUpperReset|CountsObserveLocalPredicates|SharedStateAdmissionRejectsCalls|BankTransfer'
 ```
+
+For a full register-bank save or restore, inspect conditional FFR operations
+after the last transfer. Preserve the tested register and bit in CBZ/TBZ
+families; relocate only the branch target. A branch past the bank, an
+external target or a skipped register invalidates the complete-bank proof.
+Compare both FFR choices, including the predicate used as scratch and its
+final value, at several vector lengths. The result of reassembling the body
+is an independent check from the execution test.
+
+### Linux vector-state declarations
+
+Compare `arch/arm64/include/asm/{fpsimd,kvm_hyp}.h` with both
+`kernel/entry-fpsimd.S` and `kvm/hyp/fpsimd.S` under `arch/arm64`.
+Check the caller, not just the last write to X0:
+
+- An FPCR comparison or a writeback cursor is not an integer return.
+  Keep the real unsigned result of RDVL and RDSVL queries.
+- Distinguish a VQ value merged into ZCR from an FFR guard. Check the
+  encoded LEN mask and skip an unchanged register write. Two 5.15 builds
+  can disagree on the mask, argument count and positions.
+- For a guest helper that writes one to X2 before testing it, check the
+  caller's W2 definition and the release's prototype. Linux 6.10 added an
+  FFR argument without requiring the macro to use the incoming register.
+  Check the nVHE symbol separately. Do not strip the prefix indiscriminately.
+- Check the size in `neverd funcs --json` as well as the emitted body. In a
+  raw Image the next kallsyms entry can be a page away. Reuse the length
+  proved by the complete register-bank match, including its branch targets
+  and final RET. Do not scan for the first RET or trim a patched or
+  exception-bearing path. Compare the paired ELF's explicit function size
+  independently. A missing name in the Image is not a zero-length function.
+- For unnamed nVHE copies, verify both guest exits and the replacement
+  storage after each exit before comparing the adjacent state macros. Keep
+  the copy anonymous. A changed transfer or a patched instruction breaks
+  the chain. Round-trip each generated save with the original restore and
+  vice versa; using two generated helpers can hide a matching pair of bugs.
+
+Run `scripts/tests/test_arm64_linux_kvm.py` on the Release CLI for both
+raw and ELF fixtures. Compare the declaration and every reassembled
+physical word for HighC, LLVMC and LLVMC-O0. Count a modeled system-register
+trace separately from execution on a CPU with the required extensions.
 
 ## SME array-vector and lookup-table state
 
@@ -110,6 +160,27 @@ Use a resumed call to expose lost register state. Set W0 to 29 before
 need fresh evidence. A returning handler that changes a memory word between
 two loads tests the memory clobber. For a fatal control, compare the two
 emitted BRK words on branches with different immediates after LLVM O3. [Call argument setup](../../../include/neverd/ir/med/IntrinsicShapes.h)
+
+For a Linux KCFI break, check the comparison, skip edge and matching
+indirect branch or call, not just the immediate. A handler can consume
+both the target and the low word of the expected type. Decode their
+registers from the BRK, verify both at the generated instruction, and
+separately exercise success, a returning handler and a fatal handler.
+Do not replace the breakpoint with a call, remove the comparison, or
+classify all BRKs in that range as resumable. The two paths may share
+argument setup only if the handler arm does nothing else and there is
+no other predecessor. Run `check_cfi_breaks` and
+`check_cfi_restored_argument` in the [arm64 Linux CLI suite](../../../scripts/tests/test_arm64_linux_alternatives.py)
+against raw and ELF inputs. Include a clobbering call before an argument
+restore and a negative control using the same register only for dispatch.
+
+For a switch selector reloaded after a Linux warning, run
+`check_warning_spill` in the arm64 Linux ranges test. Require a unique
+unmodified warning record and an intact instruction, plus proof that the
+spill stays private inside the live stack frame on the resumed path. Do
+not treat the immediate alone as that proof or make the handler memory
+transparent. Check duplicate records, a changed instruction, an escaped
+slot and a spill below the interrupted SP as negative controls.
 
 When changing payload decoding or encoding, exercise all 65,536 words of
 the form `0xd4200000 | (imm16 << 5)`. Assemble the recovered BRK instructions

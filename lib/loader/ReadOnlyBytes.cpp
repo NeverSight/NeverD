@@ -253,7 +253,12 @@ bool BinaryImage::readOnlyAfterRelocations(va_t Addr, uint64_t Width) const {
       return false;
     // The raw loader has no separate write permissions for embedded kernel
     // data, including BSS already covered by a padded file.
-    if (Format == BinaryFormat::Raw && AArch64LinuxKernel->embeddedDataAt(Addr))
+    // ELF and EFI can also contain boot-time synchronization words
+    // inside executable sections. Only the doubly proved data islands
+    // are mutable there, not every data-in-code marker.
+    if (const auto Span = AArch64LinuxKernel->embeddedDataAt(Addr);
+        Span &&
+        (Format == BinaryFormat::Raw || DataInCode.contains(Span->first)))
       return false;
   }
   // The linked x86 kernel can pack boot-writable state (__ro_after_init)
@@ -672,6 +677,22 @@ std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
   if (!Owner || crossesObjectBoundary(Address, Size))
     return std::nullopt;
   return Owner;
+}
+
+bool ELFIndexedData::hasTablePrefix(va_t Begin, va_t Table,
+                                    uint64_t Size) const {
+  if (!Image.isELF() || Image.IsRelocatable || Begin >= Table || !Size ||
+      Size > InvalidVA - Table)
+    return false;
+  // A non-executable data section may share a load segment with code.
+  // Check the mapping as a whole and object boundaries on either side
+  // of the known split. Do not treat the prefix as a pointer slot.
+  const auto Prefix = Table - Begin;
+  return mappedBytes(Image, Begin, Prefix + Size, /*Immutable=*/false) &&
+         !Image.hasBytePatchIn(Begin, Prefix) &&
+         !hasConflictingFixups(Image, Begin, Prefix, /*Pointer=*/false) &&
+         !crossesObjectBoundary(Begin, Prefix) &&
+         !crossesObjectBoundary(Table, Size);
 }
 
 std::optional<va_t> ELFIndexedData::sectionAnchorOwner(va_t Anchor,

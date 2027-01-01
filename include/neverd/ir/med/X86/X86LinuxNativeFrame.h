@@ -22,6 +22,11 @@ struct BinaryImage;
 bool x86LinuxVerwSelector(const BinaryImage &Image, va_t Entry,
                           llvm::StringRef Name);
 
+/// Physical helper whose single C argument arrives in ECX, not EAX.
+/// An empty result supplies neither an entry contract nor a body.
+std::string i386LinuxECXFrame(const BinaryImage &Image, va_t Entry,
+                              llvm::StringRef Name);
+
 /// Empty for ordinary entries or an unproved physical interface.
 std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
                                 llvm::StringRef Name);

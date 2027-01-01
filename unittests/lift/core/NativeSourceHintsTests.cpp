@@ -4441,6 +4441,7 @@ TEST(NativeSourceHints, NonReturningContractsRequireTerminalFlowAndBoundCalls) {
       SCOPED_TRACE(Mutation);
       NativeFixture F(Architecture);
       F.Med.DoesNotReturn = F.High.DoesNotReturn = true;
+      F.Med.CompleteLiftCoverage = true;
       auto Binding = std::make_shared<SourceCallTypeHint>();
       Binding->CallKind = SourceCallTypeHint::Kind::DarwinRuntimeCall;
       Binding->TargetAddress = 0x3000;
@@ -8860,6 +8861,7 @@ struct NativeTerminalContextFixture : NativeFixture {
     Med.TypedParams.clear();
     High.Params.clear();
     Med.DoesNotReturn = High.DoesNotReturn = true;
+    Med.CompleteLiftCoverage = true;
     MedVar ContextValue;
     ContextValue.Kind = MedVar::Reg;
     ContextValue.Id = 200;
@@ -8957,12 +8959,16 @@ TEST(NativeSourceHints, TerminalEntryBytesRequireEffectsOnlyAndProvenExit) {
   ASSERT_TRUE(Bytes);
   ASSERT_EQ(Bytes->size(), 1U);
   EXPECT_EQ(Bytes->at(Fixture.Context), 0xffU);
-  for (unsigned Mutation = 0; Mutation < 4; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation < 6; ++Mutation) {
     auto Changed = Fixture.Med;
     if (Mutation == 0)
       Changed.DoesNotReturn = false;
     else if (Mutation == 1)
       Changed.Blocks[0].Ops.back().DoesNotReturn = false;
+    else if (Mutation == 4)
+      Changed.CompleteLiftCoverage = false;
+    else if (Mutation == 5)
+      Changed.UnsafeIndirectBranchAddresses.insert(Changed.Entry);
     else {
       Changed.Blocks[0].Ops.pop_back();
       if (Mutation == 3)

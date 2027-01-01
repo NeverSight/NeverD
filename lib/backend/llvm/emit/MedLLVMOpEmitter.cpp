@@ -54,6 +54,23 @@ namespace neverd {
 
 namespace {
 
+// A single stack adjustment fans out to all six arithmetic flags. Share
+// the native address in the entry prologue even in an unoptimized view;
+// the per-use offset computations stay at their original instructions.
+llvm::Value *stackFlagBase(llvm::Function &F) {
+  constexpr auto Id = llvm::Intrinsic::addressofreturnaddress;
+  auto &Entry = F.getEntryBlock();
+  const auto At = Entry.getFirstNonPHIOrDbgOrAlloca();
+  llvm::IRBuilder<> Setup(&Entry, At);
+  if (At != Entry.end())
+    if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&*At);
+        Call && Call->getIntrinsicID() == Id &&
+        Call->getType() == Setup.getPtrTy())
+      return Call;
+  Setup.SetCurrentDebugLocation({});
+  return Setup.CreateIntrinsic(Id, {Setup.getPtrTy()}, {});
+}
+
 unsigned llvmMemoryAddressSpace(NdMemoryAddressSpace AddressSpace) {
   return llvmX86MemoryAddressSpace(AddressSpace);
 }
@@ -159,7 +176,9 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
 
   if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
     llvm::report_fatal_error("MedIR contains an unknown memory address space");
-  if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
+  const bool IsSegmentRelative =
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default;
+  if (IsSegmentRelative) {
     if (TargetArch != Arch::X86 && TargetArch != Arch::X64)
       llvm::report_fatal_error(
           "FS/GS memory address spaces require an x86 target");
@@ -167,6 +186,14 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       llvm::report_fatal_error(
           "memory address space is attached to a non-memory operation");
   }
+
+  // ELF FS/GS offsets can name per-CPU state. An intervening reader can
+  // observe even two updates that cancel. Preserve each ordinary access
+  // through LLVM optimization, without adding a lock or changing the FS
+  // chain operations that Windows registration recovery authenticates.
+  const bool ObserveSegment = IsSegmentRelative &&
+                              TargetFormat == BinaryFormat::ELF &&
+                              Op.MemoryOrdering == NdMemoryOrdering::None;
 
   // A Darwin va_list can walk beyond all the named arguments. With no
   // materialized overflow parameters, those bytes belong to the caller.
@@ -274,6 +301,19 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       return GetInput(Idx);
     if (Idx >= Op.NumInputs)
       return llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), 0);
+    const auto &V = Op.Inputs[Idx];
+    if (PreserveUnknownSourceValues && Img && CurMedFunc &&
+        x86StackFlagCandidate(Op, V) &&
+        x86LinuxStackAdjustmentFlags(*Img, *CurMedFunc, Op, V.Size)) {
+      if (auto Slot =
+              canonicalFrameSlotKey(V, /*RequireEntryStackPointer=*/true)) {
+        CurFunc->addFnAttr(llvm::Attribute::NoInline);
+        auto *SP =
+            Builder.CreatePtrToInt(stackFlagBase(*CurFunc), sizeToType(V.Size));
+        return Builder.CreateAdd(
+            SP, llvm::ConstantInt::get(SP->getType(), Slot->second));
+      }
+    }
     if (llvm::Value *Code =
             tryResolveCodeIdentityOperand(Op.Inputs[Idx], Builder))
       return Code;
@@ -1108,8 +1148,6 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       }
     llvm::Value *Ptr = nullptr;
     const MedVar &AddrVar = Op.Inputs[0];
-    const bool IsSegmentRelative =
-        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default;
     if (!IsSegmentRelative && Op.MemoryOrdering == NdMemoryOrdering::None &&
         Img) {
       const auto VA = AddrVar.isConst()
@@ -1242,7 +1280,7 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       LI->setAlignment(llvm::Align(Op.Output.Size));
       LI->setAtomic(toLLVMAtomicOrdering(Op.MemoryOrdering));
     }
-    if (IsGlobalData || Op.SourceObserved)
+    if (IsGlobalData || Op.SourceObserved || ObserveSegment)
       LI->setVolatile(true);
     if (IsGlobalData && Op.SourceObserved)
       LI->setMetadata(llvm_value_provenance::ObservedLoadAttachment,
@@ -1301,8 +1339,6 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     llvm::Value *Ptr = nullptr;
     const MedVar &AddrVar = Op.Inputs[0];
-    const bool IsSegmentRelative =
-        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default;
     if (!IsSegmentRelative && Op.NumInputs >= 1 && Img) {
       uint16_t Hint = 0;
       if (Val->getType()->isSized()) {
@@ -1538,8 +1574,11 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       SI->setAlignment(llvm::Align(Op.Inputs[1].Size));
       SI->setAtomic(toLLVMAtomicOrdering(Op.MemoryOrdering));
     }
-    if (IsGlobalData || Op.SourceObserved)
+    if (IsGlobalData || Op.SourceObserved || ObserveSegment)
       SI->setVolatile(true);
+    if (Op.SourceObserved)
+      SI->setMetadata(llvm_value_provenance::ObservedStoreAttachment,
+                      llvm::MDNode::get(SI->getContext(), {}));
     return;
   }
   case NdOp::ATOMIC_XCHG:

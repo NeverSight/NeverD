@@ -17,9 +17,20 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <set>
 #include <vector>
 
+namespace neverd {
+struct X86LinuxCalls;
+}
+
 namespace neverd::lowtomed_detail {
+
+void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
+                            const std::set<va_t> *ForceI64Callees,
+                            const LowFunc *SourceLow,
+                            const X86LinuxCalls *LinuxCalls,
+                            bool RegisterArguments);
 
 /// Post-SSA rewrites must allocate beyond implicit definitions too. A
 /// later call may kill a register without ever reading that version back.

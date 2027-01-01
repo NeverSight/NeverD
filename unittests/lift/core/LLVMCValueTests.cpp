@@ -23,6 +23,7 @@
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/backend/llvm/X86/I386SegmentPair.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/backend/llvm/X86/LLVMX86BitTest.h"
@@ -765,6 +766,47 @@ int main(void) {
   if (publish(words, &published, 40) != 43)
     return 1;
   return words[0] != 40 || words[1] != 41 || words[2] != 42;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
+TEST(LLVMCValues, SignedSourceParametersKeepUnsignedBounds) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("signed_bounds", Context);
+  llvm::IRBuilder<> B(Context);
+  for (unsigned Width : {32u, 64u}) {
+    auto *Ty = B.getIntNTy(Width);
+    auto *F = llvm::Function::Create(
+        llvm::FunctionType::get(B.getInt32Ty(), {Ty}, false),
+        llvm::GlobalValue::ExternalLinkage, "outside" + std::to_string(Width),
+        Module);
+    F->addParamAttr(
+        0, llvm::Attribute::get(Context, neverd::LLVMSourceSignedParameter));
+    auto *Index = F->getArg(0);
+    Index->setName("index");
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    // cmp w0,#32; b.hs trap, before and after LLVM canonicalization.
+    auto *Outside = Width == 32 ? B.CreateICmpULE(B.getInt32(32), Index)
+                                : B.CreateICmpUGT(Index, B.getInt64(31));
+    B.CreateRet(B.CreateZExt(Outside, B.getInt32Ty()));
+  }
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X64;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Stream, Options));
+  ASSERT_NE(Source.find("outside32(int32_t "), std::string::npos) << Source;
+  ASSERT_NE(Source.find("outside64(int64_t "), std::string::npos) << Source;
+  Source += R"(
+int main(void) {
+  if (outside32(31) || outside64(31)) return 1;
+  if (!outside32(32) || !outside64(32)) return 2;
+  if (!outside32(-1) || !outside64(-1)) return 3;
+  if (!outside32(INT32_MIN) || !outside64(INT64_MIN)) return 4;
+  return 0;
 }
 )";
   for (llvm::StringRef Level : {"-O0", "-O2"})
@@ -3598,6 +3640,58 @@ int main(void) {
     compileAndRun(Source, Optimization);
 }
 
+TEST(LLVMCValues, PartialAccessAtTheBaseOfAScalarKeepsTheOtherBytes) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("partial-home", Context);
+  auto *Word = llvm::Type::getInt64Ty(Context);
+  auto *Half = llvm::Type::getInt32Ty(Context);
+  auto *Function = llvm::Function::Create(
+      llvm::FunctionType::get(Word, {Word, Half, Word}, false),
+      llvm::GlobalValue::ExternalLinkage, "partial_home", Module);
+  llvm::IRBuilder<llvm::NoFolder> B(
+      llvm::BasicBlock::Create(Context, "entry", Function));
+  auto *Slot = B.CreateAlloca(Word, nullptr, "home");
+  auto *Other = B.CreateAlloca(Word, nullptr, "other");
+  B.CreateStore(Function->getArg(0), Slot);
+  auto *Choice = B.CreateSelect(
+      B.CreateICmpNE(Function->getArg(2), B.getInt64(0)), Slot, Other);
+  B.CreateStore(Function->getArg(2), Choice);
+  B.CreateStore(Function->getArg(1), Slot);
+  B.CreateRet(B.CreateLoad(Word, Slot));
+
+  auto *Read = llvm::Function::Create(
+      llvm::FunctionType::get(Word, {Word}, false),
+      llvm::GlobalValue::ExternalLinkage, "partial_read", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Read));
+  auto *Storage = B.CreateAlloca(Word, nullptr, "storage");
+  B.CreateStore(Read->getArg(0), Storage);
+  auto *Base = B.CreateGEP(B.getInt8Ty(), Storage, B.getInt64(0));
+  B.CreateRet(B.CreateZExt(B.CreateLoad(Half, Base), Word));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, {}));
+  Source += R"(
+int main(void) {
+  uint64_t first = UINT64_C(0x76543210fedcba98);
+  uint64_t second = UINT64_C(0xcba9876543211234);
+  uint32_t prefix;
+  __builtin_memcpy(&prefix, &first, sizeof(prefix));
+  if (partial_read(first) != prefix) return 1;
+  for (unsigned i = 0; i < 256; ++i) {
+    uint32_t replacement = UINT32_C(0x89abcd00) | i;
+    uint64_t alias = i & 1 ? second : 0;
+    uint64_t expected = alias ? alias : first;
+    __builtin_memcpy(&expected, &replacement, sizeof(replacement));
+    if (partial_home(first, replacement, alias) != expected) return 2;
+  }
+  return 0;
+}
+)";
+  for (const char *Optimization : {"-O0", "-O2"})
+    compileAndRun(Source, Optimization);
+}
+
 TEST(LLVMCValues, PartialAliasStoresCannotForwardAWholeSlotLoad) {
   llvm::LLVMContext Context;
   llvm::Module Module("mutable-home-partial-alias", Context);
@@ -6377,6 +6471,76 @@ int main(void) { return register_exit(7) == 7 ? 0 : 1; }
   compileAndRun(Source, "-O0");
 }
 
+TEST(LLVMCValues, SelectedIntegerLiteralsKeepTheirWidthBeforeIntToPtr) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64-i64:64-n8:16:32:64-S128"
+define ptr @selected_address(i32 %which) {
+entry:
+  %one = icmp eq i32 %which, 1
+  %two = icmp eq i32 %which, 2
+  %other = select i1 %one, i64 124, i64 88
+  %size = select i1 %two, i64 104, i64 %other
+  %address = inttoptr i64 %size to ptr
+  ret ptr %address
+}
+define i64 @selected_word(i32 %which) {
+entry:
+  %set = icmp ne i32 %which, 0
+  %value = select i1 %set, i64 -1, i64 2147483648
+  ret i64 %value
+}
+define ptr @selected_folded(i32 %which) {
+entry:
+  %set = icmp ne i32 %which, 0
+  %wide = zext i32 532480 to i64
+  %next = add i64 %wide, 4096
+  %value = select i1 %set, i64 %next, i64 %wide
+  %address = inttoptr i64 %value to ptr
+  ret ptr %address
+}
+define i8 @selected_slot(i32 %which) {
+entry:
+  %frame = alloca [32 x i8], align 16
+  %slot = getelementptr i8, ptr %frame, i64 16
+  store i8 72, ptr %frame
+  store i8 31, ptr %slot
+  %set = icmp ne i32 %which, 0
+  %address = select i1 %set, ptr %slot, ptr %frame
+  %value = load i8, ptr %address
+  ret i8 %value
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  neverd::CEmitterOptions Options;
+  std::string Source = R"(
+#if defined(__clang__)
+#pragma clang diagnostic error "-Wint-to-void-pointer-cast"
+#pragma clang diagnostic error "-Wpointer-type-mismatch"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic error "-Wint-to-pointer-cast"
+#endif
+)";
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Stream, Options)) << Source;
+  Source += R"(
+int main(void) {
+  return (uintptr_t)selected_address(0) != 88 ||
+         (uintptr_t)selected_address(1) != 124 ||
+         (uintptr_t)selected_address(2) != 104 ||
+         selected_word(0) != UINT64_C(2147483648) ||
+         selected_word(1) != UINT64_MAX ||
+         (uintptr_t)selected_folded(0) != 532480 ||
+         (uintptr_t)selected_folded(1) != 536576 ||
+         selected_slot(0) != 72 || selected_slot(1) != 31;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
+}
+
 TEST(LLVMCValues, ACastBetweenAnIntegerAndAPointerConverts) {
   // A volatile read keeps its own name, which a cast of the value reads
   // through; a cast between an integer and a pointer still converts it.
@@ -6699,6 +6863,82 @@ int main(void) {
   if (settle(2, &out, 0, 1, 0, 0, 1, 0, 0, 0) != 0 || out != 0)
     return 2;
   return settle(1, &out, 0, 1, 0, 0, 0, 0, 0, 1) == 1 && out == 7 ? 0 : 3;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
+}
+
+// An edge that skips the entire region also owns a copy of the shared
+// call. Copies printed inside the braces cannot execute on that edge.
+TEST(LLVMCValues, OuterSkipStillReachesADuplicatedCallTail) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare i32 @step(i32)
+declare void @finish()
+declare i32 @unlock()
+define i32 @route(i32 %n) {
+entry:
+  %active = icmp sge i32 %n, 0
+  br i1 %active, label %guard, label %out
+out:
+  %r = call i32 @unlock()
+  ret i32 %r
+guard:
+  %empty = icmp eq i32 %n, 0
+  br i1 %empty, label %first, label %body
+body:
+  %v = call i32 @step(i32 0)
+  %again = icmp eq i32 %v, 0
+  br i1 %again, label %work, label %next
+test:
+  %w = call i32 @step(i32 1)
+  %stop = icmp eq i32 %w, 0
+  br i1 %stop, label %second, label %next
+next:
+  %x = call i32 @step(i32 2)
+  %done = icmp eq i32 %x, 0
+  br i1 %done, label %third, label %work
+work:
+  %y = call i32 @step(i32 3)
+  %check = icmp eq i32 %y, 0
+  br i1 %check, label %next, label %test
+first:
+  br label %tail
+second:
+  br label %tail
+third:
+  br label %tail
+tail:
+  call void @finish()
+  br label %out
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  Source += R"(
+static unsigned path, calls;
+uint32_t step(uint32_t site) {
+    calls = calls * 10 + site + 1;
+    return site == 3 ? path & 2 : site == 0 ? path & 1 : 0;
+}
+void finish(void) { calls = calls * 10 + 5; }
+uint32_t unlock(void) { return calls = calls * 10 + 6; }
+int main(void) {
+    if (route(-1) != 6) return 1;
+    calls = 0;
+    if (route(0) != 56) return 2;
+    for (path = 0; path < 4; ++path) {
+        calls = 0;
+        unsigned expected = path & 1 ? 1356 : path & 2 ? 14256 : 14356;
+        if (route(1) != expected || calls != expected) return 3;
+    }
+    return 0;
 }
 )";
   for (llvm::StringRef Level : {"-O0", "-O2"})
@@ -8367,6 +8607,95 @@ define i64 @numeric(i1 %flag, ptr %slot) {
     EXPECT_NE(Source.find("unk_2000 + 32"), std::string::npos) << Source;
     EXPECT_NE(Source.find("0x2010"), std::string::npos) << Source;
     EXPECT_NE(Source.find("0x2020"), std::string::npos) << Source;
+  }
+}
+
+TEST(LLVMCValues, I386LoggerStringChecksTheWholePushPrefix) {
+  using namespace neverd;
+  enum Case {
+    Match,
+    VoidCarrier,
+    WrongPush,
+    FrameRead,
+    PointerFormat,
+    AlsoNumeric
+  };
+  for (auto K :
+       {Match, VoidCarrier, WrongPush, FrameRead, PointerFormat, AlsoNumeric}) {
+    SCOPED_TRACE(K);
+    std::string IR = R"ir(
+target datalayout = "e-p:32:32"
+@__nd_data_2000 = external global [32 x i8], !neverd.source.image-storage !0
+!0 = !{}
+declare i32 @_printk(ptr, ...)
+declare void @escape(ptr)
+define i32 @show(i1 %first, i1 %second, i32 %arg, i32 %path) {
+frame_setup:
+  %frame = alloca [64 x i8], align 16
+  call void @escape(ptr %frame)
+  %inner = select i1 %first, i32 8208, i32 %path
+  br i1 %second, label %join, label %skip
+skip:
+  br label %join
+join:
+  %word = phi i32 [ %inner, %frame_setup ], [ 8216, %skip ]
+  %slot2 = getelementptr i8, ptr %frame, i32 16
+  store i32 %word, ptr %slot2
+  %field = add i32 %arg, 8
+  %wide = zext i32 %field to i64
+  %addr = inttoptr i64 %wide to ptr
+  %value = load i32, ptr %addr
+  %slot1 = getelementptr i8, ptr %frame, i32 12
+  store i32 %value, ptr %slot1
+  %slot0 = getelementptr i8, ptr %frame, i32 8
+  store i32 ptrtoint (ptr @__nd_data_2000 to i32), ptr %slot0
+  %level = inttoptr i32 %value to ptr
+  %text = inttoptr i32 %word to ptr
+  %r = call i32 (ptr, ...) @_printk(ptr @__nd_data_2000, ptr %level, ptr %text)
+  ret i32 %r
+}
+)ir";
+    if (K == WrongPush)
+      IR.replace(IR.find("%value, ptr %slot1"), 6, "%path");
+    if (K == FrameRead)
+      IR.replace(IR.find("ptr %addr"), 9, "ptr %slot2");
+    if (K == VoidCarrier)
+      IR.insert(IR.find(") {") + 1, " !neverd.function.returns-no-value !0");
+    if (K == VoidCarrier || K == AlsoNumeric)
+      IR.replace(IR.find("ret i32 %r"), 10, "ret i32 %word");
+    BinaryImage Image;
+    Image.Arch = Arch::X86;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits32;
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Data.resize(32);
+    std::copy_n(K == PointerFormat ? "%s %p" : "%s %s", 6, Data.Data.begin());
+    std::copy_n("inner", 6, Data.Data.begin() + 16);
+    std::copy_n("outer", 6, Data.Data.begin() + 24);
+    Data.Size = Data.FileSz = Data.Data.size();
+    Image.Segments.push_back(std::move(Data));
+    auto Sites = std::make_shared<X86LinuxPatchSites>();
+    Sites->Loggers.try_emplace(0x1000, X86LinuxPatchSites::Logger{1, true});
+    Image.X86LinuxSites = std::move(Sites);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto M = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(M) << Diagnostic.getMessage().str();
+    ASSERT_FALSE(llvm::verifyModule(*M));
+    rewrite_source::setOriginalVA(*M->getFunction("_printk"), 0x1000);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*M, Out, Options, nullptr, &Image));
+    for (const auto *Literal : {"\"inner\"", "\"outer\""})
+      EXPECT_EQ(Source.find(Literal) != std::string::npos,
+                K == Match || K == VoidCarrier)
+          << Literal << Source;
   }
 }
 
@@ -14099,6 +14428,87 @@ TEST(LLVMCValues, APartialMergeThatOnlyFeedsItsLoopsReadsNoMissingState) {
                                "  unsigned char bytes[] = {1, 0, 3, 4};\n"
                                "  return walk(bytes, 4) != 4;\n"
                                "}\n",
+                      Level, {}, true);
+  }
+}
+
+TEST(LLVMCValues, AByteResultWithUnobservedUpperBitsKeepsTheCall) {
+  using namespace llvm;
+  for (bool Observed : {false, true}) {
+    SCOPED_TRACE(Observed);
+    LLVMContext Context;
+    Module M("partial-call", Context);
+    M.setDataLayout("e-p:64:64");
+    auto *I8 = Type::getInt8Ty(Context);
+    auto *I64 = Type::getInt64Ty(Context);
+    auto *Byte = Function::Create(FunctionType::get(I8, false),
+                                  GlobalValue::ExternalLinkage, "read_byte", M);
+    auto *F = Function::Create(FunctionType::get(I64, {I64}, false),
+                               GlobalValue::ExternalLinkage, "read_result", M);
+    auto *Entry = BasicBlock::Create(Context, "entry", F);
+    auto *Loop = BasicBlock::Create(Context, "loop", F);
+    IRBuilder<> B(Entry);
+    // The ABI provides the low byte. SSA carries the other seven from
+    // the call clobber, but no read of the byte consumes those bits.
+    auto *Low = B.CreateCall(Byte);
+    auto *Missing = neverd::llvm_source_unknown::create(B, I64);
+    auto *High = B.CreateTrunc(B.CreateLShr(Missing, 8), B.getIntNTy(56));
+    auto *Mixed = B.CreateOr(B.CreateShl(B.CreateZExt(High, I64), 8),
+                             B.CreateZExt(Low, I64), "mixed");
+    // A second edge makes the merged word a distinct materialized
+    // value even if the eventual join is a closed copy cycle.
+    auto *Skip = BasicBlock::Create(Context, "skip", F);
+    B.CreateCondBr(B.CreateICmpEQ(F->getArg(0), B.getInt64(1)), Skip, Loop);
+    B.SetInsertPoint(Skip);
+    auto *Other = B.CreatePHI(I64, 1);
+    Other->addIncoming(Mixed, Entry);
+    B.CreateBr(Loop);
+    B.SetInsertPoint(Loop);
+    auto *Index = B.CreatePHI(I64, 3, "index");
+    auto *Reg = B.CreatePHI(I64, 3, "reg");
+    Index->addIncoming(F->getArg(0), Entry);
+    Reg->addIncoming(Mixed, Entry);
+    Index->addIncoming(B.getInt64(3), Skip);
+    Reg->addIncoming(Other, Skip);
+    // A reader beyond the bit-propagation limit must still trap.
+    Value *Last = Reg;
+    for (unsigned I = 0;
+         I < neverd::limits::backend::kLLVMCObservedMissingStateReaderDepth;
+         ++I) {
+      auto *Prev = B.GetInsertBlock();
+      auto *Next = BasicBlock::Create(Context, "next", F);
+      B.CreateBr(Next);
+      B.SetInsertPoint(Next);
+      auto *Copy = B.CreatePHI(I64, 1, "copy");
+      Copy->addIncoming(Last, Prev);
+      Last = Copy;
+    }
+    auto *NextIndex = B.CreateSub(Index, B.getInt64(1));
+    Index->addIncoming(NextIndex, B.GetInsertBlock());
+    Reg->addIncoming(Last, B.GetInsertBlock());
+    auto *Exit = BasicBlock::Create(Context, "exit", F);
+    B.CreateCondBr(B.CreateICmpEQ(NextIndex, B.getInt64(0)), Exit, Loop);
+    B.SetInsertPoint(Exit);
+    B.CreateRet(Observed ? Last : B.CreateZExt(Low, I64));
+    ASSERT_FALSE(verifyModule(M, &errs()));
+    neverd::CEmitterOptions Options;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Source;
+    raw_string_ostream OS(Source);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, OS, Options));
+    EXPECT_EQ(Source.find("no recovered machine state") != std::string::npos,
+              Observed)
+        << Source;
+    if (!Observed)
+      for (StringRef Level : {"-O0", "-O2"})
+        compileAndRun(Source + R"(
+static unsigned calls;
+uint8_t read_byte(void) { ++calls; return 0x95; }
+int main(void) {
+  if (read_result(1) != 0x95 || calls != 1) return 1;
+  return read_result(4) != 0x95 || calls != 2;
+}
+)",
                       Level, {}, true);
   }
 }

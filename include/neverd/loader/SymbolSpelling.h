@@ -85,6 +85,10 @@ bool isItaniumConstructorOrDestructor(llvm::StringRef Name);
 /// (`show.constprop.0.isra.0`).
 bool namesChangedCopy(llvm::StringRef Name);
 
+/// Strip one trailing GCC `.constprop.N` suffix, or return empty.
+/// This identifies the parent spelling, not the copy's calling convention.
+llvm::StringRef constantPropagationParent(llvm::StringRef Name);
+
 /// Simplify a type supplied by debug information using the same exact
 /// standard-library aliases as demangled symbols; custom template arguments
 /// remain visible.

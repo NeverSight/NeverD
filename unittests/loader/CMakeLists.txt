@@ -22,6 +22,7 @@ add_neverd_unittest(NeverDPEDispatchTableTests
 )
 
 add_neverd_unittest(NeverDNativeBufferTests
+  AArch64LinuxGuestTests.cpp
   NativeBufferTests.cpp
   FileBufferTests.cpp
   LinuxBootTests.cpp

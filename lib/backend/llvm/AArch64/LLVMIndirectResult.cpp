@@ -6,6 +6,7 @@
 
 #include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 
+#include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -14,6 +15,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
+#include "llvm/TargetParser/Triple.h"
 
 #include <string>
 #include <vector>
@@ -66,8 +68,15 @@ stateAArch64IndirectResults(llvm::Module &M) {
     // The register the body takes it in: the integer registers before it.
     unsigned Register = 0;
     bool Plain = true;
+    bool StackWords = !Body->isVarArg() && Index + 1 == Body->arg_size() &&
+                      !M.getTargetTriple().isOSWindows();
     for (unsigned I = 0; I < Index; ++I) {
       const llvm::Type *T = Body->getArg(I)->getType();
+      // Darwin can pack sub-word stack arguments. Neither that layout nor
+      // an aggregate, vector or split argument is a sequence of X words.
+      StackWords &= integerClass(T) && !Body->getArg(I)->hasByValAttr() &&
+                    (I < IntegerArgumentRegisters || T->isPointerTy() ||
+                     T->isIntegerTy(64));
       if (integerClass(T))
         ++Register;
       else if (T->isIntegerTy(128))
@@ -83,7 +92,7 @@ stateAArch64IndirectResults(llvm::Module &M) {
                               "registers before the storage")});
       continue;
     }
-    if (Register >= IntegerArgumentRegisters) {
+    if (Register >= IntegerArgumentRegisters && !StackWords) {
       Body->removeFnAttr(kAArch64IndirectResultParam);
       Refusals.push_back(
           {Body->getName().str(),
@@ -103,6 +112,10 @@ stateAArch64IndirectResults(llvm::Module &M) {
     Body->addFnAttr(LLVMSourceBody);
     Entry->addFnAttr(llvm::Attribute::Naked);
     Entry->addFnAttr(llvm::Attribute::NoInline);
+    // The naked entry branches to the body. They share the source return
+    // contract as well as the physical LLVM register type.
+    if (llvm_value_provenance::returnsNoValue(*Body))
+      llvm_value_provenance::markReturnsNoValue(*Entry);
     Entry->addFnAttr(kAArch64IndirectResultEntry,
                      std::to_string(Register) + ":" + Body->getName().str());
     llvm::IRBuilder<>(llvm::BasicBlock::Create(Context, "entry", Entry))

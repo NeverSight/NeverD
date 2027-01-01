@@ -6,6 +6,8 @@
 
 #include "DebugParamBinding.h"
 
+#include "CIdentifier.h"
+
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -18,6 +20,42 @@
 #include <set>
 
 using namespace neverd;
+
+bool neverd::reserveParameterTypeNames(CProjectionIdentifierAllocator &Names,
+                                       const TypeRef &Type) {
+  bool Reserved = false;
+  auto Hold = [&](llvm::StringRef Name) {
+    if (!Name.empty() && !Name.contains(' ') && !Names.holds(Name)) {
+      Names.allocateVerbatim(Name);
+      Reserved = true;
+    }
+  };
+  for (const TypeRef *Part = &Type; *Part;) {
+    const NdType &T = **Part;
+    if (!T.TypedefName.empty())
+      Hold(cNamedTypeSpelling(T.TypedefName));
+    if (T.Kind == NdTypeKind::Ptr)
+      Part = &T.Pointee;
+    else if (T.Kind == NdTypeKind::Array)
+      Part = &T.ElemType;
+    else {
+      // A tag (struct stat) is not a typedef. Use the unit's spelling.
+      if (T.Kind == NdTypeKind::Struct && !T.SourceName.empty() &&
+          T.Passing != NdRecordPassing::Complex)
+        Hold(typeToC(*Part));
+      break;
+    }
+  }
+  return Reserved;
+}
+
+bool neverd::reserveParameterTypeNames(CProjectionIdentifierAllocator &Names,
+                                       const FunctionSym &Signature) {
+  bool Reserved = reserveParameterTypeNames(Names, Signature.ReturnType);
+  for (const auto &Param : Signature.Params)
+    Reserved |= reserveParameterTypeNames(Names, Param.second);
+  return Reserved;
+}
 
 std::optional<int64_t>
 neverd::stackParamOffset(Arch A, BinaryFormat F,

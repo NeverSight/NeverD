@@ -1392,6 +1392,40 @@ finish:
     }
 }
 
+TEST(LLVMCImageRegions, InlinedGuardedJoinKeepsBothOutgoingTransfers) {
+  // The decrement folds into its outgoing PHI copy. The guard still owns
+  // both transfers, including the zero bypass from check.
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %have = icmp ne i32 %seed, 0
+  br i1 %have, label %first, label %check
+first:
+  %take = icmp ult i32 %n, 100
+  br i1 %take, label %work, label %finish
+check:
+  %ready = icmp ne i32 %n, 0
+  br i1 %ready, label %work, label %finish
+work:
+  %chosen = phi i32 [%seed, %first], [%n, %check]
+  %dec = sub i32 %chosen, 1
+  br label %finish
+finish:
+  %left = phi i32 [0, %first], [0, %check], [%dec, %work]
+  %used = phi i32 [%seed, %first], [0, %check], [1, %work]
+  call void @observe(i32 1, i32 %left)
+  ret i32 %used
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  runOracle(IR, C, harness(R"(
+      uint32_t chosen=seed?seed:n;
+      if (chosen && (!seed || n<100)) { expect(1,chosen-1); expected=1; }
+      else { expect(1,0); expected=seed; }
+)"));
+}
+
 TEST(LLVMCImageRegions, RetryCanEnterAtTheLoadOrTheFirstAttempt) {
   // The first compare reuses the incoming value on one path. A refresh or
   // any failed attempt must instead enter at the volatile read. Force 0..3

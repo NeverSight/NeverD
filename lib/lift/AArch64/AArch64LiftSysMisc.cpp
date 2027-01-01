@@ -14,10 +14,58 @@
 
 #include "AArch64LiftDetail.h"
 
+#include "neverd/decode/AArch64/AArch64NativeDecode.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 
 namespace neverd {
+
+static bool liftTagMemory(AArch64Lifter &L, AArch64Lifter::LiftState &S,
+                          const cs_insn *Insn, const cs_aarch64 &ARM64,
+                          Intrinsic Id) {
+  if (ARM64.op_count < 2 || ARM64.operands[0].type != AARCH64_OP_REG ||
+      ARM64.operands[1].type != AARCH64_OP_MEM ||
+      ARM64.operands[1].mem.base == AARCH64_REG_INVALID)
+    return false;
+  const auto &M = ARM64.operands[1];
+  const auto RI = mapCapstoneReg(static_cast<aarch64_reg>(M.mem.base));
+  const NdVar Base = NdVar::reg(RI.Offset, 8);
+  NdVar EA = Base;
+  if (!ARM64.post_index && M.mem.disp) {
+    EA = S.makeTemp(8);
+    S.emit(NdOp::INT_ADD, EA,
+           {Base, NdVar::scalar(static_cast<uint64_t>(M.mem.disp), 8)});
+  }
+
+  const auto &Rt = ARM64.operands[0];
+  // LDGM returns packed tags. Only LDG merges a single tag into Rt;
+  // the decoder marks that destination read/write, not a base update.
+  if (Id == Intrinsic::Ldgm || Id == Intrinsic::Ldg) {
+    const NdVar Dst = L.operandWrite(Rt);
+    if (Id == Intrinsic::Ldgm)
+      S.emitIntrinsic(Id, Dst, {EA});
+    else
+      S.emitIntrinsic(Id, Dst, {L.operandRead(S, Rt), EA});
+    return true;
+  }
+
+  // The tag comes from the old source even when it aliases the base.
+  // Post-indexing applies the scaled displacement only after the access.
+  S.emitVoidIntrinsic(Id, {L.operandRead(S, Rt), EA});
+  if (!Insn->detail->writeback)
+    return true;
+  if (ARM64.post_index) {
+    int64_t Delta = M.mem.disp;
+    if (ARM64.op_count >= 3 && ARM64.operands[2].type == AARCH64_OP_IMM)
+      Delta = ARM64.operands[2].imm;
+    if (Delta)
+      S.emit(NdOp::INT_ADD, Base,
+             {Base, NdVar::scalar(static_cast<uint64_t>(Delta), 8)});
+  } else {
+    S.emit(NdOp::COPY, Base, {EA});
+  }
+  return true;
+}
 
 bool liftSysMisc(AArch64Lifter &L, AArch64Lifter::LiftState &S,
                  const cs_insn *Insn, const cs_aarch64 &ARM64) {
@@ -25,28 +73,18 @@ bool liftSysMisc(AArch64Lifter &L, AArch64Lifter::LiftState &S,
   // ========================================================================
   // Memory tagging (MTE, ARMv8.5)
   // ========================================================================
-  case AARCH64_INS_STG: {
-    if (ARM64.op_count < 2)
-      break;
-    NdVar TagSource = L.operandRead(S, ARM64.operands[0]);
-    NdVar EA = L.operandEffAddr(S, ARM64.operands[1]);
-    S.emitIntrinsic(Intrinsic::Stg, {}, {TagSource, EA});
-    break;
-  }
+  case AARCH64_INS_STG:
+    return liftTagMemory(L, S, Insn, ARM64, Intrinsic::Stg);
   case AARCH64_INS_STZG:
-    S.emitIntrinsic(Intrinsic::Stzg);
-    break;
+    return liftTagMemory(L, S, Insn, ARM64, Intrinsic::Stzg);
   case AARCH64_INS_ST2G:
-    S.emitIntrinsic(Intrinsic::St2g);
-    break;
+    return liftTagMemory(L, S, Insn, ARM64, Intrinsic::St2g);
   case AARCH64_INS_STZ2G:
-    S.emitIntrinsic(Intrinsic::Stz2g);
-    break;
+    return liftTagMemory(L, S, Insn, ARM64, Intrinsic::Stz2g);
   case AARCH64_INS_STGM:
-  case AARCH64_INS_STZGM: {
-    S.emitIntrinsic(Intrinsic::Stg);
-    break;
-  }
+    return liftTagMemory(L, S, Insn, ARM64, Intrinsic::Stgm);
+  case AARCH64_INS_STZGM:
+    return liftTagMemory(L, S, Insn, ARM64, Intrinsic::Stzgm);
   case AARCH64_INS_STGP: {
     if (ARM64.op_count < 3)
       break;
@@ -59,24 +97,24 @@ bool liftSysMisc(AArch64Lifter &L, AArch64Lifter::LiftState &S,
     S.emit(NdOp::STORE, {}, {EA2, Src2});
     break;
   }
-  case AARCH64_INS_LDG: {
-    if (ARM64.op_count < 2)
-      break;
-    NdVar ResultAddress = L.operandRead(S, ARM64.operands[0]);
-    NdVar Dst = L.operandWrite(ARM64.operands[0]);
-    NdVar EA = L.operandEffAddr(S, ARM64.operands[1]);
-    S.emitIntrinsic(Intrinsic::Ldg, Dst, {ResultAddress, EA});
+  case AARCH64_INS_LDG:
+    return liftTagMemory(L, S, Insn, ARM64, Intrinsic::Ldg);
+  case AARCH64_INS_LDGM:
+    return liftTagMemory(L, S, Insn, ARM64, Intrinsic::Ldgm);
+  case AARCH64_INS_IRG: {
+    if ((ARM64.op_count != 2 && ARM64.op_count != 3) ||
+        ARM64.operands[0].type != AARCH64_OP_REG ||
+        ARM64.operands[1].type != AARCH64_OP_REG ||
+        (ARM64.op_count == 3 && ARM64.operands[2].type != AARCH64_OP_REG))
+      return false;
+    const NdVar Dst = L.operandWrite(ARM64.operands[0]);
+    const NdVar Address = L.operandRead(S, ARM64.operands[1]);
+    const NdVar Exclude = ARM64.op_count == 3
+                              ? L.operandRead(S, ARM64.operands[2])
+                              : NdVar::cst(0, 8); // omitted Xm is XZR
+    S.emitIntrinsic(Intrinsic::Irg, Dst, {Address, Exclude});
     break;
   }
-  case AARCH64_INS_LDGM: {
-    if (ARM64.op_count < 2)
-      break;
-    NdVar Dst = L.operandWrite(ARM64.operands[0]);
-    NdVar EA = L.operandEffAddr(S, ARM64.operands[1]);
-    S.emit(NdOp::COPY, Dst, {EA});
-    break;
-  }
-  case AARCH64_INS_IRG:
   case AARCH64_INS_GMI: {
     if (ARM64.op_count < 2)
       break;
@@ -174,22 +212,44 @@ bool liftSysMisc(AArch64Lifter &L, AArch64Lifter::LiftState &S,
   // ========================================================================
   // System / debug / privileged
   // ========================================================================
+  // None of these writes X0. The system field distinguishes BRB IALL from
+  // BRB INJ, and TRCIT reads the value to be traced from its register.
+  case AARCH64_INS_SB:
+    S.emitVoidIntrinsic(Intrinsic::A64_Sb,
+                        {NdVar::scalar(systemInstructionField(Insn), 2)});
+    break;
+  case AARCH64_INS_TSB:
+    S.emitVoidIntrinsic(Intrinsic::A64_Tsb,
+                        {NdVar::scalar(systemInstructionField(Insn), 2)});
+    break;
+  case AARCH64_INS_BRB:
+    S.emitVoidIntrinsic(Intrinsic::A64_Brb,
+                        {NdVar::scalar(systemInstructionField(Insn), 2)});
+    break;
+  case AARCH64_INS_TRCIT:
+    if (ARM64.op_count != 1 || ARM64.operands[0].type != AARCH64_OP_REG)
+      return false;
+    S.emitVoidIntrinsic(Intrinsic::A64_Trcit,
+                        {NdVar::scalar(systemInstructionField(Insn), 2),
+                         L.operandRead(S, ARM64.operands[0])});
+    break;
   case AARCH64_INS_DCPS1:
   case AARCH64_INS_DCPS2:
   case AARCH64_INS_DCPS3:
   case AARCH64_INS_DRPS:
-  case AARCH64_INS_SB:
   case AARCH64_INS_SDSB:
-  case AARCH64_INS_TSB:
-  case AARCH64_INS_TRCIT:
-  case AARCH64_INS_BRB:
-    S.emitIntrinsic(Intrinsic::A64_Brb);
-    break;
+    // Debug state transitions and SDSB cannot be represented as BRB.
+    return false;
   case AARCH64_INS_WFET:
-    S.emitIntrinsic(Intrinsic::A64_Wfet);
-    break;
   case AARCH64_INS_WFIT:
-    S.emitIntrinsic(Intrinsic::A64_Wfit);
+    // WFxT reads its absolute timeout from Xt (31 is XZR), without writing X0.
+    if (ARM64.op_count != 1 || ARM64.operands[0].type != AARCH64_OP_REG ||
+        ARM64.operands[0].reg != a64native::gpr(Insn->bytes[0] & 31u, true))
+      return false;
+    S.emitVoidIntrinsic(Insn->id == AARCH64_INS_WFIT ? Intrinsic::A64_Wfit
+                                                     : Intrinsic::A64_Wfet,
+                        {NdVar::scalar(systemInstructionField(Insn), 2),
+                         L.operandRead(S, ARM64.operands[0])});
     break;
   case AARCH64_INS_SYSL: {
     // A SYS operation that reads a result into its register.

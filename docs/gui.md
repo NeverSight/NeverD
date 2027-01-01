@@ -792,6 +792,8 @@ up to 262,144 detailed instructions per function. Larger bodies keep a compact
 index of all recovered instruction boundaries and fetch further details by
 page, preserving ownership and references beyond the retained prefix. These
 pages display raw operands when no retained stack-frame facts are available.
+The graph draws exceptional transfers to kernel fixups with dashed arrows.
+These are not ordinary branches or fallthroughs.
 Graph snapshots retain every node and edge in an admitted backend graph; the
 backend response, optional layout vertices and viewport pages keep their own
 budgets. An unmapped source row falls

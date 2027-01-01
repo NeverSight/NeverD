@@ -17,6 +17,7 @@
 
 #include "neverd/ir/low/CFGBuilder.h"
 
+#include "../../loader/AArch64LinuxEntry.h"
 #include "AArch64/UnsignedGuard.h"
 #include "ConstantSlotCalls.h"
 #include "InstructionConstants.h"
@@ -72,6 +73,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <capstone/aarch64.h>
 #include <capstone/arm.h>
 #include <capstone/x86.h>
 #include <cassert>
@@ -90,13 +92,15 @@
 namespace neverd {
 
 bool CFGBuilder::isKnownFunctionEntry(va_t Addr) const {
-  if (CurrentImg && !CurrentImg->isFunctionEntryCandidateAt(Addr))
+  if (CurrentImg &&
+      !CurrentImg->isFunctionEntryCandidateAt(Addr, ExecutableCodeOwners))
     return false;
   if (X87EntryReads)
     X87EntryReads->Pages |= EntryReads::bit(Addr);
   if (KnownFuncEntries && KnownFuncEntries->count(Addr) != 0)
     return true;
-  return CurrentImg && CurrentImg->hasKnownFunctionEntryAt(Addr);
+  return CurrentImg &&
+         CurrentImg->hasKnownFunctionEntryAt(Addr, ExecutableCodeOwners);
 }
 
 bool CFGBuilder::unwindsIntoCurrentLandingPadBefore(va_t Next) const {
@@ -112,6 +116,8 @@ bool CFGBuilder::unwindsIntoCurrentLandingPadBefore(va_t Next) const {
 }
 
 bool CFGBuilder::isCurrentOwnedFragment(va_t Addr) const {
+  if (CurrentLabelPart.contains(Addr))
+    return true;
   return CurrentImg &&
          isExplicitlyOwnedFunctionFragment(*CurrentImg, CurrentFuncEntry, Addr,
                                            ExecutableCodeOwners);
@@ -239,6 +245,73 @@ void detail::retireReplayedI386GOTPCAmbiguities(
 }
 
 namespace {
+
+// A direct jump to a verified register thunk can be a local computed goto.
+// Keep ordinary thunk calls intact. Demand the exact indexed MOV loading this
+// parent's linked label array, not just a value resembling its address. One
+// intervening register move may carry a copy of the selector into the arms.
+// The resolver must still prove the selector on every reaching path.
+std::optional<uint64_t> x86LabelDispatch(const BinaryImage &Image,
+                                         Decoder &Decode, va_t Parent,
+                                         const auto &Insns, const auto &Starts,
+                                         const auto &Jump,
+                                         ExceptionAddressRange &PartRange) {
+  if (!Image.X86LinuxSites || Image.X86LinuxSites->LabelTables.empty() ||
+      Jump.Ops.size() != 1 || Jump.Ops.front().Opcode != NdOp::BRANCH)
+    return std::nullopt;
+  const auto *Labels = x86LinuxLabelTable(Image, Parent);
+  if (!Labels)
+    return std::nullopt;
+  const auto Reg = x86LinuxRetpolineRegister(Image, Jump.BranchTarget);
+  if (!Reg || *Reg == x86reg::RSP)
+    return std::nullopt;
+  const auto &Part = Image.X86LinuxSites->ColdParts.find(Labels->Cold)->second;
+  if (Jump.Addr < Parent || Jump.Addr - Parent >= Part.ParentSize)
+    return std::nullopt;
+  const unsigned Word = Image.getPointerSize();
+  auto It = Insns.find(Jump.Addr);
+  for (unsigned N = 0; N != 2 && It != Insns.begin(); ++N) {
+    const auto Next = It->first;
+    if (Starts.count(Next))
+      break;
+    const auto &Prev = (--It)->second;
+    if (Prev.Addr < Parent || Next - Prev.Addr != Prev.Size ||
+        Prev.Ops.empty() || Prev.IsBranch || Prev.IsCall || Prev.IsRet)
+      break;
+    const auto *Data = Image.readVA(Prev.Addr, Prev.Size);
+    DecodedInsn D{};
+    if (!Data || !Decode.decodeOne(Data, Prev.Size, Prev.Addr, D) ||
+        D.Size != Prev.Size || D.Id != X86_INS_MOV || !D.Raw || !D.Raw->detail)
+      break;
+    const auto &X = D.Raw->detail->x86;
+    const auto &Dst = X.operands[0], &Src = X.operands[1];
+    if (X.op_count != 2 || Dst.type != X86_OP_REG ||
+        (Dst.size != Word && Dst.size != 4))
+      break;
+    const auto GPR = mapCapstoneReg(Dst.reg);
+    if (GPR.Size != Dst.size || !x86reg::isGeneralRegOffset(GPR.Offset))
+      break;
+    if (!N && Src.type == X86_OP_REG && GPR.Offset != *Reg &&
+        GPR.Offset != x86reg::RSP)
+      continue;
+    if (GPR.Offset == *Reg && Dst.size == Word && Src.type == X86_OP_MEM &&
+        Src.size == Word && X.addr_size == Word &&
+        Src.mem.base == X86_REG_INVALID && Src.mem.segment == X86_REG_INVALID &&
+        Src.mem.index != X86_REG_INVALID && Src.mem.scale == int(Word) &&
+        X.encoding.disp_size == 4 && X.encoding.disp_offset + 4 == D.Size &&
+        llvm::any_of(Prev.Ops,
+                     [Word](const LowOp &Op) {
+                       return Op.Opcode == NdOp::LOAD && Op.Output.Size == Word;
+                     }) &&
+        Image.X86LinuxSites->immediateOwner(Image, Prev.Addr, Prev.Size, 4,
+                                            Labels->Base)) {
+      PartRange = {Labels->Cold, Labels->Cold + Part.Size};
+      return Reg;
+    }
+    break;
+  }
+  return std::nullopt;
+}
 
 // A shared epilogue still executes in the branching caller's frame.
 // Admit only this complete machine shape, retaining every load and SP update
@@ -489,8 +562,15 @@ bool CFGBuilder::codeFollowsTrap(const Decoder &Dec, va_t Next, va_t *Table) {
     // rather than the heuristic padding budget, bounds this linear scan.
     if (Owned && !Nop)
       return true;
-    const bool Padding = PeekDecoder.isResumableTrap(Peek) || Nop;
-    if (!Padding)
+    const bool Breakpoint = PeekDecoder.isResumableTrap(Peek);
+    if (!Breakpoint && !Nop)
+      return true;
+    // A WARN can resume directly into BUG at the end of a flat Image
+    // routine. The indexed, unmodified BRK is code, not trap padding;
+    // decode it normally so the fatal instruction itself stays visible.
+    if (Breakpoint && Img.AArch64LinuxKernel &&
+        Img.AArch64LinuxKernel->isFatalBugAt(Next, Img) &&
+        !Img.hasBytePatchIn(Next, Size))
       return true;
     // With no size evidence, look through a bounded run for real code before
     // another function. Do not let trap/NOP alignment manufacture a tail call.
@@ -1206,6 +1286,12 @@ const ExceptionFunction *firstPrimaryRecordAt(const ExceptionInfo &Metadata,
 }
 } // namespace
 
+static bool ownsVectorSlots(const BinaryImage &Img,
+                            const std::optional<std::pair<va_t, va_t>> &Range) {
+  return Img.AArch64LinuxKernel && Range &&
+         Img.AArch64LinuxKernel->vectorEnd(Img, Range->first) == Range->second;
+}
+
 LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
                               va_t EntryAddr, const std::string &FuncName) {
   AnalysisRecoveryUsed = false;
@@ -1339,16 +1425,26 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   PendingPreviouslyPublishedJumpTableBranches.clear();
 
   CurrentFuncEntry = EntryAddr;
+  CurrentLabelPart = {};
+  const auto VectorEnd = Img.AArch64LinuxKernel
+                             ? Img.AArch64LinuxKernel->vectorEnd(Img, EntryAddr)
+                             : std::nullopt;
+  const bool Trampoline =
+      VectorEnd && Img.AArch64LinuxKernel->TrampVectors == EntryAddr;
+  constexpr auto EL0 = AArch64LinuxKernelMetadata::UserVectorOffset;
+  // Keep the VBAR symbol as the identity of the object, not an instruction
+  // at its address. KPTI's lower half is entirely .space.
+  const va_t FirstRoot = Trampoline ? EntryAddr + EL0 : EntryAddr;
   CurrentFuncRange.reset();
   AuthoritativeCurrentFuncRange.reset();
   CurrentImg = &Img;
   // The x87 TOP counter persists across functions in the shared lifter; start
   // each function with an empty stack so the entry block's lift TOP is 0.
   Dec.resetX86FpuState();
-  BlockStarts.insert(EntryAddr);
-  PersistentCFGRoots.insert(EntryAddr);
-  OrdinaryCFGRoots.insert(EntryAddr);
-  DurableCFGRoots.insert(EntryAddr);
+  BlockStarts.insert(FirstRoot);
+  PersistentCFGRoots.insert(FirstRoot);
+  OrdinaryCFGRoots.insert(FirstRoot);
+  DurableCFGRoots.insert(FirstRoot);
 
   const ExceptionFunction *Exception =
       firstPrimaryRecordAt(Img.ExceptionMetadata, EntryAddr);
@@ -1361,6 +1457,12 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   }
   std::vector<va_t> ExceptionalRoots;
   std::vector<va_t> ContinuationRoots;
+  const auto KeepExceptionalRoot = [&](va_t Address) {
+    PersistentCFGRoots.insert(Address);
+    DurableCFGRoots.insert(Address);
+    if (Address != EntryAddr)
+      ExceptionalRoots.push_back(Address);
+  };
   if (Exception) {
     // Every one of these tables spells "this field names no address" as zero,
     // so a zero has to be dropped before the range test rather than left to it.
@@ -1371,10 +1473,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     };
     auto AddExceptionalRoot = [&](va_t Address) {
       AddBoundary(Address);
-      PersistentCFGRoots.insert(Address);
-      DurableCFGRoots.insert(Address);
-      if (Address != EntryAddr)
-        ExceptionalRoots.push_back(Address);
+      KeepExceptionalRoot(Address);
     };
     auto AddContinuationRoot = [&](va_t Address) {
       if (Address != EntryAddr)
@@ -1452,15 +1551,68 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
           AddBoundary(Scope.GuardedRange.End);
       }
   }
+  if (const auto *Kernel = Img.AArch64LinuxKernel.get()) {
+    const auto Paths = Kernel->assemblyExceptions(Img, EntryAddr);
+    // An ERET does not fall through into the guest exit. Only a verified
+    // enclosing frame owns the panic and exception entry labels as well.
+    if (const auto *Guest = Paths.Guest; Guest && Guest->Owner == EntryAddr)
+      for (va_t PC : {Guest->Restore, Guest->Panic, Guest->Entry})
+        if (PC != InvalidVA) {
+          BlockStarts.insert(PC);
+          KeepExceptionalRoot(PC);
+        }
+    // A .fixup fragment can itself fault. Split the source instruction
+    // from its ordinary successor and keep shared targets exceptional.
+    for (auto Sites : {Paths.Main, Paths.Fragment})
+      for (const auto &Site : Sites) {
+        BlockStarts.insert(Site.PC);
+        BlockStarts.insert(Site.PC + 4);
+        BlockStarts.insert(Site.Fixup);
+        KeepExceptionalRoot(Site.Fixup);
+      }
+  }
   CurrentExceptionalEntries.insert(ExceptionalRoots.begin(),
                                    ExceptionalRoots.end());
   establishCurrentFuncRange(Img, Exception);
-  explore(Img, Dec, EntryAddr);
+  // VBAR supplies independent roots. They are part of one declared
+  // assembly object, not calls from slot zero or separately named functions.
+  if (VectorEnd) {
+    constexpr auto Stride = AArch64LinuxKernelMetadata::VectorStride;
+    constexpr auto Page = AArch64LinuxKernelMetadata::VectorAlignment;
+    CurrentFuncRange = AuthoritativeCurrentFuncRange =
+        std::make_pair(EntryAddr, *VectorEnd);
+    const auto addSlot = [&](va_t PC) {
+      ContinuationRoots.push_back(PC);
+      CurrentExceptionalEntries.insert(PC);
+    };
+    for (va_t PC = FirstRoot + Stride; PC < *VectorEnd; PC += Stride) {
+      const auto Offset = (PC - EntryAddr) % Page;
+      if (Trampoline && Offset < EL0)
+        continue;
+      addSlot(PC);
+      // The trampoline returns to slot+4 to undo its register save.
+      // The initial B skips this path on direct exception delivery.
+      if (Offset >= EL0 && EntryAddr == Img.AArch64LinuxKernel->EL1Vectors)
+        addSlot(PC + 4);
+    }
+  } else if (Img.AArch64LinuxKernel && AuthoritativeCurrentFuncRange) {
+    // SDEI_EVENT_COMPLETE_AND_RESUME supplies X1 to firmware. The loader
+    // proved it points to the final RET. This is not a fallthrough edge
+    // from the SMC/HVC failure loops, which must remain closed.
+    const auto &ABIs = Img.AArch64LinuxKernel->RoutineABIs;
+    if (const auto ABI = ABIs.find(EntryAddr);
+        ABI != ABIs.end() &&
+        ABI->second == AArch64LinuxRoutineABI::SDEICompleteResume &&
+        !Img.functionHasBytePatch(EntryAddr))
+      ContinuationRoots.push_back(AuthoritativeCurrentFuncRange->second - 4);
+  }
+  explore(Img, Dec, FirstRoot);
   // A relocation can take the address of a basic block that no ordinary edge
   // reaches (GNU computed-goto labels are the canonical case).  Decode those
   // roots only after the normal entry walk, so an invalid target cannot split a
   // real instruction that the entry traversal already established.
-  exploreAddressTakenRoots(Img, Dec);
+  if (!VectorEnd)
+    exploreAddressTakenRoots(Img, Dec);
   // FH4 handler maps name ordinary resume points explicitly.  They are
   // disconnected control roots in the declaring runtime-function body, but
   // they are not exceptional entries and therefore stay separate from the
@@ -1501,7 +1653,8 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // point once more.  exploreAddressTakenRoots loops over any further roots it
   // discovers and still applies the authoritative owner/instruction-boundary
   // checks to every candidate.
-  exploreAddressTakenRoots(Img, Dec);
+  if (!VectorEnd)
+    exploreAddressTakenRoots(Img, Dec);
   completeExactAArch64PageBases(Img);
   splitBlocks();
 
@@ -1578,7 +1731,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   };
   const auto ResolveBranches = [&] {
     ResolveBranchesOnce();
-    while (NamesUnreadCode()) {
+    while (!VectorEnd && NamesUnreadCode()) {
       exploreAddressTakenRoots(Img, Dec);
       splitBlocks();
       rebuildBlocks(Func);
@@ -1613,7 +1766,8 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     });
     if (Before == DeferredTrapTables.size())
       break;
-    exploreAddressTakenRoots(Img, Dec);
+    if (!VectorEnd)
+      exploreAddressTakenRoots(Img, Dec);
     splitBlocks();
     rebuildBlocks(Func);
     ResolveBranches();
@@ -1637,7 +1791,40 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // branch does, instead of a synthetic block at the callee's entry. Earlier
   // CFG changes can withdraw a proof only while it remains a branch.
   bool ScalarTailCalls = false;
-  for (auto &[Addr, Rec] : Insns)
+  bool KernelDataGuard = false;
+  const auto NeedsGuardProof = [&](va_t Target) {
+    return Img.DataInCode.contains(Target) ||
+           (AuthoritativeCurrentFuncRange &&
+            Target == AuthoritativeCurrentFuncRange->second);
+  };
+  // Inverted range checks can branch into the dispatch and fall through
+  // to a single B to the next function. That B may already have become a
+  // CALL/RETURN. A boundary only requests the register and NZCV proof;
+  // it does not establish that the default (or its other entries) is dead.
+  const auto BoundaryDefault = [&](const InsnRecord &Rec) {
+    if (Rec.IsCond || Rec.IsIndirect || Rec.IsInstructionGuard)
+      return false;
+    if (Rec.IsCall)
+      return Rec.IsRet && Rec.Immediate && NeedsGuardProof(*Rec.Immediate);
+    return Rec.IsBranch && AuthoritativeCurrentFuncRange &&
+           Rec.BranchTarget == AuthoritativeCurrentFuncRange->second;
+  };
+  for (auto I = Insns.begin(); I != Insns.end(); ++I) {
+    auto &[Addr, Rec] = *I;
+    // A default beyond the last case can land in a replacement belonging
+    // to a different patch site. Its bytes, unlike most type hashes, may
+    // form a completely decodable (but unrelated) path.
+    if (!KernelDataGuard && Rec.IsCond && Img.AArch64LinuxKernel &&
+        !Rec.IsInstructionGuard && !Rec.IsIndirect && !Rec.IsCall) {
+      // Insns is address ordered. Do not look up every fallthrough when
+      // the next record is already available.
+      const auto Next = std::next(I);
+      if ((NeedsGuardProof(Rec.BranchTarget) ||
+           (Next != Insns.end() && Next->first == Addr + Rec.Size &&
+            BoundaryDefault(Next->second))) &&
+          !Img.AArch64LinuxKernel->isReplacementStorage(Addr))
+        KernelDataGuard = true;
+    }
     if (Rec.ScalarBranchInput && Rec.IsBranch && !Rec.IsIndirect &&
         isTailCallTarget(Rec.BranchTarget) &&
         !isSharedEpilogue(Img, CurrentFuncEntry, Addr, Rec.BranchTarget,
@@ -1646,6 +1833,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
       Rec.ScalarBranchInput.reset();
       ScalarTailCalls = true;
     }
+  }
   if (ScalarTailCalls)
     rebuildBlocks(Func);
   // A transient empty target set can recover in a later stage, and the
@@ -1681,39 +1869,52 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // proven successor.
   const bool FailedLift = !DecodeFailureAddresses.empty() ||
                           !UnsupportedInstructionAddresses.empty();
-  // A sized ELF may already represent the same edge as a tail transfer,
-  // or stop the walk after a final BL. Ask for the same entry proof, not a
-  // different result based on whether the input provided symbol sizes.
+  // A sized ELF or an Image with a validated FDE may already represent
+  // the same edge as a tail transfer, or stop the walk after a final BL.
+  // A boundary requests the proof; it never establishes the result.
   const auto BoundaryTransfer = [&] {
-    if (!Img.AArch64LinuxKernel || !Img.isELF() ||
-        !AuthoritativeCurrentFuncRange)
+    if (!Img.AArch64LinuxKernel)
       return false;
-    const auto End = AuthoritativeCurrentFuncRange->second;
-    if (const auto I = Insns.find(End - 4);
-        I != Insns.end() && I->second.IsCall)
-      return true;
-    const auto I = Insns.find(EntryAddr + 4);
-    return I != Insns.end() && I->second.IsCond &&
-           I->second.BranchTarget == End;
+    if (AuthoritativeCurrentFuncRange) {
+      const auto I = Insns.find(AuthoritativeCurrentFuncRange->second - 4);
+      if (I != Insns.end() && I->second.IsCall)
+        return true;
+    }
+    // An optional BTI C precedes the CMP in branch-protected kernels.
+    if (Func.Blocks.empty() || Func.Blocks.front().Ops.empty())
+      return false;
+    const auto &Last = Func.Blocks.front().Ops.back();
+    if (Last.Opcode != NdOp::COND_BR || !Last.Inputs[0].isConst() ||
+        (Last.Addr != EntryAddr + 4 && Last.Addr != EntryAddr + 8))
+      return false;
+    const auto Target = Last.Inputs[0].Offset;
+    return (AuthoritativeCurrentFuncRange &&
+            Target == AuthoritativeCurrentFuncRange->second) ||
+           Img.AArch64LinuxKernel->hasEmbeddedTextStart(Target);
   };
-  if (Img.Arch == Arch::AArch64 && (FailedLift || BoundaryTransfer())) {
+  const bool CanLiftKernelCallees = Img.AArch64LinuxKernel &&
+                                    !SkipCalleeRegisterProofs &&
+                                    !NoReturnCalleeDepth;
+  const auto IsRoot = [&](va_t PC) {
+    return PC == CurrentFuncEntry || PersistentCFGRoots.count(PC) ||
+           DiscoveredCodeRefs.count(PC) || isKnownFunctionEntry(PC);
+  };
+  const auto LiftBody = [&](va_t Entry) {
+    CFGBuilder Other;
+    Other.SkipCalleeRegisterProofs = true;
+    Other.setKnownFuncEntries(KnownFuncEntries);
+    Other.setAbsoluteRelocationRootIndex(AbsoluteRelocationRoots);
+    Other.setExecutableCodeOwnerIndex(ExecutableCodeOwners);
+    return Other.buildIntegerFrameProof(Img, Dec, Entry, "");
+  };
+  if (Img.Arch == Arch::AArch64 &&
+      (FailedLift || KernelDataGuard || BoundaryTransfer())) {
     bool Changed = false;
-    const auto IsRoot = [&](va_t PC) {
-      return PC == CurrentFuncEntry || PersistentCFGRoots.count(PC) ||
-             DiscoveredCodeRefs.count(PC) || isKnownFunctionEntry(PC);
-    };
     std::optional<std::pair<va_t, va_t>> CallGuard;
-    if (Img.AArch64LinuxKernel && !SkipCalleeRegisterProofs &&
-        !NoReturnCalleeDepth) {
-      const auto LiftCaller = [&](va_t Entry) {
-        CFGBuilder Caller;
-        Caller.SkipCalleeRegisterProofs = true;
-        Caller.setKnownFuncEntries(KnownFuncEntries);
-        Caller.setAbsoluteRelocationRootIndex(AbsoluteRelocationRoots);
-        Caller.setExecutableCodeOwnerIndex(ExecutableCodeOwners);
-        return Caller.buildIntegerFrameProof(Img, Dec, Entry, "");
-      };
-      CallGuard = aarch64::provenKernelCallGuard(Img, Func, LiftCaller, IsRoot,
+    aarch64::CallerLift Lift;
+    if (CanLiftKernelCallees) {
+      Lift = LiftBody;
+      CallGuard = aarch64::provenKernelCallGuard(Img, Func, Lift, IsRoot,
                                                  ScalarBranchWork);
     }
     for (const LowBlock &Block : Func.Blocks) {
@@ -1722,8 +1923,18 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
       auto Successor = CallGuard && CallGuard->first == Block.Ops.back().Addr
                            ? std::optional(CallGuard->second)
                            : std::nullopt;
-      if (!Successor && FailedLift)
-        Successor = aarch64::provenGuardSuccessor(Func, Block, IsRoot,
+      const auto GuardedBoundary = [&] {
+        const auto &Target = Block.Ops.back().Inputs[0];
+        if (!KernelDataGuard || !Target.isConst())
+          return false;
+        if (NeedsGuardProof(Target.Offset))
+          return true;
+        const auto Next = Insns.find(Block.EndAddr);
+        return Next != Insns.end() && BoundaryDefault(Next->second);
+      };
+      if (!Successor && (FailedLift || GuardedBoundary()))
+        Successor = aarch64::provenGuardSuccessor(Img, Func, Block, Lift,
+                                                  ExecutableCodeOwners, IsRoot,
                                                   ScalarBranchWork);
       if (!Successor)
         continue;
@@ -1746,6 +1957,27 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     }
     if (Changed)
       rebuildBlocks(Func);
+  }
+
+  // A non-LR RET starts out as an indirect branch. Only a closed
+  // stackless body can prove the original link survives every BL.
+  if (CanLiftKernelCallees && !FailedLift && TruncatedPathAddresses.empty() &&
+      !Func.Blocks.empty() && !Func.Blocks.back().Ops.empty() &&
+      Func.Blocks.back().Ops.back().Opcode == NdOp::INDIR_BR) {
+    if (const auto Site =
+            aarch64::savedLinkReturn(Img, Func, LiftBody, ExecutableCodeOwners,
+                                     IsRoot, ScalarBranchWork)) {
+      auto &Rec = Insns.at(*Site);
+      if (Rec.IsBranch && Rec.IsIndirect && !Rec.IsCond && !Rec.IsCall &&
+          Rec.Ops.size() == 1 && Rec.JumpTableTargets.empty() &&
+          Rec.Ops.front().Opcode == NdOp::INDIR_BR) {
+        // Keep the actual target register. BL has overwritten LR.
+        Rec.Ops.front().Opcode = NdOp::RETURN;
+        Rec.IsBranch = Rec.IsIndirect = false;
+        Rec.IsRet = true;
+        rebuildBlocks(Func);
+      }
+    }
   }
 
   // Coverage is published below. Do not propagate entry facts through a
@@ -1798,6 +2030,22 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     }
   }
 
+  if (const auto &Kernel = Img.AArch64LinuxKernel) {
+    const auto &VA = Kernel->HypVAUpdateSites;
+    const auto &Offset = Kernel->PhysvirtOffsetSites;
+    if (!VA.empty() || !Offset.empty())
+      for (LowBlock &Block : Func.Blocks)
+        if ((!VA.empty() && Block.StartAddr <= VA.back().first &&
+             Block.EndAddr > VA.front().first) ||
+            (!Offset.empty() && Block.StartAddr <= Offset.back() &&
+             Block.EndAddr > Offset.front()))
+          verifyLinuxDataCallbacks(Block, [&](va_t PC) {
+            return BlockStarts.count(PC) || DiscoveredCodeRefs.count(PC) ||
+                   CallTargets.count(PC) || Img.CodeRefTargets.count(PC) ||
+                   (KnownFuncEntries && KnownFuncEntries->count(PC)) ||
+                   Img.hasFunctionSymbolAt(PC, ExecutableCodeOwners);
+          });
+  }
   // rebuildBlocks emits a boundary for every reachable instruction in
   // the address intervals [first block, InvalidVA), even with no LowOps.
   // Moving the entry block to the front leaves these intervals intact.
@@ -2658,7 +2906,8 @@ bool CFGBuilder::prepareCandidateFiniteProofScratch(
   for (va_t Target : PhysicalTargets) {
     if (Target == InvalidVA || (Alignment > 1 && Target % Alignment != 0) ||
         !Img.hasExecutableCodeOwnerAt(Target, ExecutableCodeOwners) ||
-        !Img.hasExecutableCodeOwnerRange(Target, Alignment) ||
+        !hasExecutableCodeOwnerRange(Img, Target, Alignment,
+                                     ExecutableCodeOwners) ||
         !Img.readVA(Target, 1))
       return false;
     // A physical pointer into another function, an unowned byte range, or
@@ -2696,6 +2945,7 @@ bool CFGBuilder::prepareCandidateFiniteProofScratch(
   Scratch.CurrentImg = CurrentImg;
   Scratch.ExecutableCodeOwners = ExecutableCodeOwners;
   Scratch.CurrentFuncEntry = CurrentFuncEntry;
+  Scratch.CurrentLabelPart = CurrentLabelPart;
   Scratch.CurrentFuncRange = CurrentFuncRange;
   Scratch.AuthoritativeCurrentFuncRange = AuthoritativeCurrentFuncRange;
   Scratch.CurrentFuncIsFramelessLeaf = CurrentFuncIsFramelessLeaf;
@@ -2828,6 +3078,15 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       {Addr, std::nullopt, Img.instructionModeAt(Addr, IncomingMode)});
   // Known entries reached by a conditional branch or by falling through.
   std::vector<std::pair<va_t, std::optional<InstructionMode>>> TailCallEntries;
+  // Hardened slots target the matching landing pad *after* the dispatch
+  // table's register save. Keep this transfer without importing that
+  // table's instructions or inventing a function at the interior target.
+  const bool Vector = ownsVectorSlots(Img, AuthoritativeCurrentFuncRange);
+  const auto VectorTransfer = [&](va_t Target) {
+    return Vector && Target != InvalidVA &&
+           (Target < CurrentFuncEntry ||
+            Target >= AuthoritativeCurrentFuncRange->second);
+  };
 
   // One ordered lookup covers the interior of the current AArch64 kernel
   // function. Use both inventories consulted by isKnownFunctionEntry, with
@@ -2854,6 +3113,9 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
     auto JumpLabels = Img.AArch64LinuxKernel && !Replacement
                           ? aarch64LinuxJumpLabelsFrom(Img, Cur)
                           : llvm::ArrayRef<AArch64LinuxJumpLabel>();
+    auto Faults = Img.AArch64LinuxKernel && !Replacement
+                      ? Img.AArch64LinuxKernel->exceptionSitesIn(Cur, InvalidVA)
+                      : llvm::ArrayRef<AArch64LinuxExceptionSite>();
     auto X86Labels = x86LinuxJumpLabelsFrom(Img, Cur);
     const auto replacementFor = [&](va_t Target) {
       return Replacement && Replacement->containsReplacement(Target)
@@ -2882,10 +3144,13 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       // exploring it would find no code and drop the edge.
       const bool ExternEntry = Img.ObjectExternFunctionEntries.count(Cur);
       if (!Replacement && Cur != CurrentFuncEntry &&
-          (ExternEntry ||
-           ((Cur < CurrentFuncEntry || Cur >= NextCandidate) &&
+          (ExternEntry || VectorTransfer(Cur) ||
+           (!Vector && (Cur < CurrentFuncEntry || Cur >= NextCandidate) &&
             isKnownFunctionEntry(Cur) && !isCurrentExceptionalEntry(Cur) &&
             !isCurrentOwnedFragment(Cur) &&
+            (SourceBranch ||
+             !linux_arm64::sharedPANFallthrough(Img, CurrentFuncEntry, Cur) ||
+             !isCurrentOwnedCode(Cur)) &&
             (!SourceBranch ||
              (!x86LinuxColdBranch(Img, CurrentFuncEntry, *SourceBranch, Cur) &&
               !isSharedEpilogue(Img, CurrentFuncEntry, *SourceBranch, Cur,
@@ -3199,6 +3464,38 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
           if (!JumpLabels.empty() && JumpLabels.front().Site == Cur &&
               aarch64LinuxJumpLabelIsCurrent(Img, JumpLabels.front()))
             liftLinuxJumpLabel(JumpLabels.front(), Rec.Ops);
+          else if (Img.AArch64LinuxKernel &&
+                   !Img.AArch64LinuxKernel->PhysvirtOffsetSites.empty() &&
+                   (DI.Id == AARCH64_INS_MOVZ || DI.Id == AARCH64_INS_MOV) &&
+                   Img.AArch64LinuxKernel->isPhysvirtOffsetSite(Img, Cur))
+            liftLinuxPhysvirtOffset(Cur, Rec.Ops);
+          else if (!Faults.empty()) {
+            while (!Faults.empty() && Faults.front().PC < Cur)
+              Faults = Faults.drop_front();
+            if (!Faults.empty() && Faults.front().PC == Cur) {
+              const auto &Site = Faults.front();
+              const auto OwnsContinuation = [&](va_t Dest) {
+                if (Dest == Next || isCurrentOwnedCode(Dest) ||
+                    Img.AArch64LinuxKernel->ownsSplitContinuation(
+                        CurrentFuncEntry, Dest))
+                  return true;
+                // Legacy Images may lack frame sizes. Only a verified
+                // .fixup return inside the same entry gap can rejoin it.
+                if (Site.Format != AArch64LinuxExceptionSite::Legacy ||
+                    AuthoritativeCurrentFuncRange || !KnownFuncEntries ||
+                    Dest <= Cur ||
+                    Img.getSegmentFor(Cur) != Img.getSegmentFor(Dest))
+                  return false;
+                const auto After = KnownFuncEntries->upper_bound(Cur);
+                return After != KnownFuncEntries->end() && Dest < *After &&
+                       !Img.AArch64LinuxKernel->isReplacementStorage(Dest);
+              };
+              liftLinuxFault(Img, Site, OwnsContinuation, Rec.Ops);
+            }
+          }
+          if (Img.AArch64LinuxKernel && DI.Id == AARCH64_INS_AND &&
+              !Img.AArch64LinuxKernel->HypVAUpdateSites.empty())
+            liftLinuxHypVAUpdate(Img, Cur, Rec.Ops);
         }
       }
       if (Img.X86LinuxSites) {
@@ -3208,6 +3505,16 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
           liftX86LinuxEnclsFixup(Img, Cur, Rec.Size, Rec.Ops);
         else
           liftX86LinuxXstateFixup(Img, Cur, Rec.Size, Rec.Ops);
+      }
+      // In the proved KPTI slots BL .+8 skips a parked B . and primes the
+      // return stack. Keep the lifter's X30 = PC+4, but not a call ABI,
+      // an X0 result, or a fallthrough edge into that parking loop.
+      if (Vector && CurrentFuncEntry == Img.AArch64LinuxKernel->TrampVectors &&
+          Rec.Ops.size() == 2 && Rec.Ops.back().Opcode == NdOp::CALL &&
+          Rec.Ops.back().Inputs[0].isConst() &&
+          Rec.Ops.back().Inputs[0].Offset == Cur + 8) {
+        Rec.Ops.back().Opcode = NdOp::BRANCH;
+        Rec.Ops.back().Output = {};
       }
       classifyInsn(Rec);
       foldXtensaLiteralRead(Img, Rec);
@@ -3243,10 +3550,14 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       // resuming there must not manufacture a tail call to the next function.
       if (!Rec.IsBranch && !Rec.IsRet && Dec.isFunctionTerminator(DI)) {
         Rec.IsOpaqueTerminator = true;
-        const bool Warning = Img.X86LinuxSites &&
-                             liftX86LinuxWarning(Img, Cur, Rec.Size, Rec.Ops);
-        Rec.IsResumableTerminator = Warning || (Dec.isResumableTrap(DI) &&
-                                                !Dec.isFatalARMTrap(Img, DI));
+        const bool KernelResume =
+            (Img.X86LinuxSites &&
+             liftX86LinuxWarning(Img, Cur, Rec.Size, Rec.Ops)) ||
+            (!Replacement && Img.AArch64LinuxKernel &&
+             liftLinuxCFIBreak(Img, Cur, Rec.Ops));
+        Rec.IsResumableTerminator =
+            KernelResume ||
+            (Dec.isResumableTrap(DI) && !Dec.isFatalARMTrap(Img, DI));
         if (Rec.IsResumableTerminator && !Replacement &&
             Img.AArch64LinuxKernel && Rec.Ops.size() == 1) {
           const LowOp &Trap = Rec.Ops.front();
@@ -3265,12 +3576,13 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         Rec.IsRet =
             !Rec.IsResumableTerminator || codeRangeEndsAt(Rec.Addr, Next) ||
             StoredReplacement ||
-            (Warning ? isTailCallTarget(Next, /*IncludeBoundaryGuesses=*/false)
-                     : !codeFollowsTrap(Dec, Next,
-                                        DeferTrapTables ? &Table : nullptr));
-        // WARN is positive evidence for resumption, even at another UD2.
+            (KernelResume
+                 ? isTailCallTarget(Next, /*IncludeBoundaryGuesses=*/false)
+                 : !codeFollowsTrap(Dec, Next,
+                                    DeferTrapTables ? &Table : nullptr));
+        // A WARN or a checked KCFI site has a known resumption point.
         // A conflicting hard boundary is incomplete, not a fatal BUG.
-        if (Warning && Rec.IsRet)
+        if (KernelResume && Rec.IsRet)
           TruncatedPathAddresses.insert(Cur);
         if (Table != InvalidVA) {
           Rec.HasDeferredResume = true;
@@ -3312,7 +3624,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       // exploring here.
       if (Saved.IsBranch && !Saved.IsCall && !Saved.IsCond &&
           !Saved.IsIndirect && !replacementFor(Saved.BranchTarget) &&
-          isTailCallTarget(Saved.BranchTarget)) {
+          (Vector ? VectorTransfer(Saved.BranchTarget)
+                  : isTailCallTarget(Saved.BranchTarget))) {
         if (x86LinuxColdBranch(Img, CurrentFuncEntry, Saved.Addr,
                                Saved.BranchTarget) ||
             isSharedEpilogue(Img, CurrentFuncEntry, Saved.Addr,
@@ -3323,8 +3636,17 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
                            replacementFor(Saved.BranchTarget)});
           break;
         }
-        rewriteAsTailCall(Saved);
-        break;
+        if (auto Reg = x86LabelDispatch(Img, Dec, CurrentFuncEntry, Insns,
+                                        BlockStarts, Saved, CurrentLabelPart)) {
+          Saved.IsIndirect = Saved.IsTableBranch = true;
+          Saved.BranchTarget = InvalidVA;
+          Saved.Immediate.reset();
+          Saved.Ops.front().Opcode = NdOp::INDIR_BR;
+          Saved.Ops.front().Inputs[0] = NdVar::reg(*Reg, Img.getPointerSize());
+        } else {
+          rewriteAsTailCall(Saved);
+          break;
+        }
       }
 
       if (Saved.IsBranch && !Saved.IsCall) {

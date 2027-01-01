@@ -383,12 +383,6 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
   // the argument under cdecl and is writable.  Read-only, non-escaping slots
   // keep the COPY rewrite.
   ReadOnlyOffsets.emplace();
-  // Whoever has the address of one word reaches the words above it too: a
-  // structure passed by value fills several.
-  if (AddressedFrom)
-    for (int64_t Off = *AddressedFrom; Off < 4 + 4 * int64_t(MaxIdx + 1);
-         Off += 4)
-      MutableArgOffsets.insert(Off);
   for (const auto &Blk : Func.Blocks)
     for (const auto &Op : Blk.Ops) {
       // The stack address can thread through these value-preserving operations
@@ -421,6 +415,21 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
           MutableArgOffsets.insert(*Off);
       }
     }
+
+  // A fixed prefix bounds the number of stack words, not the width reached
+  // through an escaped address. For example, passing &off for a stacked
+  // 64-bit argument exposes both halves even if neither is loaded here.
+  // Recheck address use only if a later bound word could need a home.
+  if (BoundStackWords > 1 && !Func.IsVariadic && !MutableArgOffsets.empty() &&
+      *MutableArgOffsets.begin() < int64_t(BoundStackWords) * 4) {
+    indexDefinitions();
+    AddressedFrom =
+        stackArgumentReach(Func, *Places, traceRoot).addressedFrom();
+  }
+  if (AddressedFrom)
+    for (int64_t Off = *AddressedFrom; Off < 4 + 4 * int64_t(MaxIdx + 1);
+         Off += 4)
+      MutableArgOffsets.insert(Off);
 
   med_calling_conv_detail::preserveCallStackHomes(
       Func, TargetArch, Format, Image, 4, 4, rawStackArgOffset,
@@ -1177,8 +1186,10 @@ bool liveInOnlyFeedsScratchOrReturns(const MedFunc &Func,
                                     /*IgnoreReturns=*/true);
 }
 
+enum class ReturnRead { Ignore, WholeWord, Any };
+
 static bool liveInReachesUse(const MedFunc &Func, uint64_t RegOff,
-                             bool IncludeReturns, bool IgnoreStoredValues) {
+                             ReturnRead Returns, bool IgnoreStoredValues) {
   if (Func.Blocks.empty())
     return !IgnoreStoredValues;
   llvm::SmallVector<MedVar, 2> Seeds;
@@ -1208,14 +1219,19 @@ static bool liveInReachesUse(const MedFunc &Func, uint64_t RegOff,
   };
   const ValueSet Reached = computeForwardValueClosure(
       Func, Seeds, [&](const MedOp &Op, unsigned) { return Carries(Op); });
+  llvm::SmallVector<const MedVar *, 2> Returned;
   for (const MedBlock &Block : Func.Blocks)
     for (const MedOp &Op : Block.Ops) {
       if (Carries(Op))
         continue;
-      // A return reads the integer return register whatever the function
-      // returns (a float in XMM0 leaves EAX untouched).
-      if (!IncludeReturns && Op.Opcode == NdOp::RETURN)
+      // A bare return reads EAX even in a void function. Only an explicit
+      // transfer from a different argument register can establish a use.
+      if (Returns != ReturnRead::Any && Op.Opcode == NdOp::RETURN) {
+        if (Returns == ReturnRead::WholeWord && Op.NumInputs == 1 &&
+            Op.Inputs[0].Size == 4 && containsValue(Reached, Op.Inputs[0]))
+          Returned.push_back(&Op.Inputs[0]);
         continue;
+      }
       // A synthetic continuation passing a preserved jump register
       // through unchanged does not shift the caller's regparm prefix.
       if (IgnoreStoredValues && Op.Opcode == NdOp::CALL && Op.OriginSeq < 0 &&
@@ -1238,11 +1254,25 @@ static bool liveInReachesUse(const MedFunc &Func, uint64_t RegOff,
             !(IgnoreStoredValues && Op.Opcode == NdOp::STORE && I == 1))
           return true;
     }
-  return false;
+  if (Returned.empty())
+    return false;
+  // An error path can return a call's status while a success path returns
+  // the saved incoming count. Trace whole copies and PHIs only: the wider
+  // closure above also follows unused upper bytes left by SETcc.
+  const ValueSet Words =
+      computeForwardValueClosure(Func, Seeds, [](const MedOp &Op, unsigned) {
+        return Op.Opcode == NdOp::COPY && Op.Output.Size == 4 &&
+               Op.Inputs[0].Size == 4;
+      });
+  return llvm::any_of(
+      Returned, [&](const MedVar *V) { return containsValue(Words, *V); });
 }
 
-bool liveInReachesNonPushUse(const MedFunc &Func, uint64_t RegOff) {
-  return liveInReachesUse(Func, RegOff, false, false);
+bool liveInReachesNonPushUse(const MedFunc &Func, uint64_t RegOff,
+                             bool IncludeReturnedWord) {
+  return liveInReachesUse(
+      Func, RegOff,
+      IncludeReturnedWord ? ReturnRead::WholeWord : ReturnRead::Ignore, false);
 }
 
 bool liveInReachesLiveUse(const MedFunc &Func, uint64_t RegOff) {
@@ -1365,7 +1395,7 @@ std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func,
     // An inherited frame adds live forwarded and stored inputs. It does
     // not replace ordinary uses: a push of [reg] reads the address even
     // before call recovery has bound the pushed value to an argument.
-    if ((liveInReachesUse(Func, Register, true, true) &&
+    if ((liveInReachesUse(Func, Register, ReturnRead::Any, true) &&
          !liveInOnlyFeedsScratchImpl(Func, Register, true)) ||
         (InheritedFrame && liveInReachesLiveUse(Func, Register)))
       Registers.push_back(Register);

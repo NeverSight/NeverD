@@ -211,7 +211,8 @@ bool pipeline_detail::needsOriginalImageStorage(
   }
   // Like the single-entry source view, a kernel unit references the linked
   // image, including per-CPU and zero-fill storage, not a process copy.
-  return ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) && Img.isELF() &&
+  return ((Img.Arch == Arch::AArch64 ||
+           ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) && Img.isELF())) &&
           isLinuxKernelTypeImage(Img)) ||
          llvm::any_of(Funcs, [](const MedFunc &F) { return F.AnalysisOnly; });
 }

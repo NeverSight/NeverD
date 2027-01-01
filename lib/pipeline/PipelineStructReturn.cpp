@@ -10,9 +10,11 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../ir/AArch64/AAPCS64WordPair.h"
 #include "PipelineCallAbiDetail.h"
 #include "PipelineReturnModelingDetail.h"
 
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/low/ImportCallee.h"
@@ -22,9 +24,12 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -61,6 +66,15 @@ bool returnsStructFields(const MedFunc &Function,
                          llvm::ArrayRef<MedReturnReg> Shape, Arch Architecture,
                          BinaryFormat Format, bool PreservedArguments,
                          const std::set<va_t> *RecordCallees) {
+  return returnsStructFields(Function, Shape, Architecture, Format,
+                             PreservedArguments, RecordCallees, nullptr);
+}
+
+bool returnsStructFields(const MedFunc &Function,
+                         llvm::ArrayRef<MedReturnReg> Shape, Arch Architecture,
+                         BinaryFormat Format, bool PreservedArguments,
+                         const std::set<va_t> *RecordCallees,
+                         const MedVar *ZeroInput) {
   if (Function.SkippedSSA || Function.Blocks.empty())
     return false;
   const auto &TRI = getTargetRegInfo(Architecture);
@@ -177,7 +191,8 @@ bool returnsStructFields(const MedFunc &Function,
                     Incoming.insert(Pred).second &&
                     Input.Size >= Phi.Output.Size;
         Depend(Phi.Output, Input);
-        Forward(Phi.Output, Input);
+        if (&Input != ZeroInput)
+          Forward(Phi.Output, Input);
       }
       if (!Complete)
         Unknown.insert(Identity(Phi.Output));
@@ -1264,8 +1279,76 @@ std::set<va_t> forwardedRecordCallees(const MedFunc &Function,
   return Callees;
 }
 
+// The body of a dead weak implementation can survive without a symbol or
+// any references to it. Keep the ordinary scratch-register rule: a leaf
+// alone is never evidence. Look for a caller only after both return words
+// have independent full-width definitions and there is no other work.
+static bool recoverTypedKernelPair(const BinaryImage &Image,
+                                   const PipelineResult &Result,
+                                   const LowFunc &Low, MedFunc &Med,
+                                   const TargetRegInfo &TRI,
+                                   const DebugContext *Dbg) {
+  if (Low.Blocks.size() != 1 || Med.SourceParametersBound ||
+      Med.SourceTypeHint || Med.DoesNotReturn || !Low.hasCompleteLiftCoverage())
+    return false;
+  const auto &Block = Low.Blocks.front();
+  if (Block.StartAddr != Low.Entry ||
+      Block.EndAddr != Low.Entry + Low.OriginalSize || Block.Ops.empty() ||
+      Block.Ops.back().Opcode != NdOp::RETURN)
+    return false;
+  if (Low.OriginalSize == 16) {
+    const auto *Start = Image.readVA(Low.Entry, 4);
+    if (!Start || readLE<uint32_t>(Start) != aarch64::kBTI_C)
+      return false;
+  }
+  const MedReturnReg Pair[] = {
+      {TRI.IntReturnReg, TRI.PointerSize, false},
+      {secondIntegerResultRegister(TRI), TRI.PointerSize, false}};
+  unsigned Count = 0;
+  for (const auto &Op : Block.Ops) {
+    if (Op.Addr < Block.EndAddr - 12 || Op.Opcode == NdOp::RETURN)
+      continue;
+    if (Count == 2 || Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+        !Op.Inputs[0].isConst() || !Op.Output.isReg() ||
+        Op.Output.Size != TRI.PointerSize ||
+        Op.Output.Offset != Pair[Count].RegOff)
+      return false;
+    ++Count;
+  }
+  if (Count != 2 ||
+      !returnsStructFields(Med, Pair, Image.Arch, Image.abiFormat(), false))
+    return false;
+  // DWARF can still name the discarded implementation. Its declaration
+  // must describe this exact body and the same two complete register words;
+  // display names and the size of a record do not establish that layout.
+  TypeRef Declared;
+  if (Image.isELF() && Dbg) {
+    const auto Function = Dbg->resolveFunction(Low.Entry);
+    if (Function && Function->ReturnType) {
+      if (Function->Addr != Low.Entry || Function->Size != Low.OriginalSize ||
+          !Function->PlatformConvention || Function->IsVariadic ||
+          !Function->Params.empty() || Function->NoReturn ||
+          !isAAPCS64WordPairRecord(Function->ReturnType))
+        return false;
+      const auto State = Dbg->resolveAuthenticatedReturnValueState(Low.Entry);
+      if (State.Kind != AuthenticatedReturnKind::Aggregate ||
+          State.Size != Function->ReturnType->Size)
+        return false;
+      Declared = Function->ReturnType;
+    }
+  }
+  if ((!Declared && !isSynthesizedFuncName(Low.Name)) ||
+      !observedTypedKernelPair(Image, Result, Low, Pair))
+    return false;
+  if (Declared)
+    Med.ReturnType = std::move(Declared);
+  Med.MultiReturn.assign(std::begin(Pair), std::end(Pair));
+  return true;
+}
+
 void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
-                                 StructReturnEvidence Evidence) {
+                                 StructReturnEvidence Evidence,
+                                 const DebugContext *Dbg) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
   struct RetCand {
     uint64_t RegOff;
@@ -1381,6 +1464,27 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
           returnsStructFields(MF, Shape->second, Img.Arch, Img.abiFormat(),
                               FirstWordObserved.count(MF.Entry) != 0)) {
         MF.MultiReturn = Shape->second;
+        Proved = true;
+        continue;
+      }
+      if (Img.AArch64LinuxKernel &&
+          (MF.OriginalSize == 12 || MF.OriginalSize == 16) &&
+          !CallerHFAShapes.count(MF.Entry) &&
+          !ConflictingCallerShapes.count(MF.Entry) &&
+          !Result.CallPrototypeArguments.count(MF.Entry)) {
+        if (auto It = LowByEntry.find(MF.Entry);
+            It != LowByEntry.end() &&
+            recoverTypedKernelPair(Img, Result, *It->second, MF, TRI, Dbg)) {
+          Proved = true;
+          continue;
+        }
+      }
+      if (MF.Blocks.size() >= 3 && isRustMangledName(MF.Name) &&
+          !CallerHFAShapes.count(MF.Entry) &&
+          !ConflictingCallerShapes.count(MF.Entry) &&
+          !Result.CallPrototypeArguments.count(MF.Entry) &&
+          !Result.CallUserPrototypes.count(MF.Entry) &&
+          recoverJoinedTaggedPair(MF, TRI, Img.abiFormat())) {
         Proved = true;
         continue;
       }

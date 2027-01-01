@@ -304,6 +304,13 @@ bool CDataSymbolSizes::permitsLiteral(const BinaryImage &Image, va_t Address,
   return It->Size == Size && (Next == Objects.end() || Next->Start != Address);
 }
 
+static bool hasKernelLogPrefix(const BinaryImage &Img,
+                               llvm::ArrayRef<uint8_t> Bytes) {
+  return (Img.AArch64LinuxKernel || Img.X86LinuxSites) && Bytes.size() >= 3 &&
+         Bytes[0] == 1 &&
+         ((Bytes[1] >= '0' && Bytes[1] <= '7') || Bytes[1] == 'c');
+}
+
 static std::optional<std::string>
 readImageLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
                  bool Narrow, const RelocationProvenanceIndex *Relocations,
@@ -395,9 +402,7 @@ readImageLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
   }
   // printk prefixes a log level with KERN_SOH. Three octal digits keep
   // the following level digit separate from the escape in both C views.
-  const bool LogPrefix = (Img->AArch64LinuxKernel || Img->X86LinuxSites) &&
-                         Remain >= 3 && Base[0] == 1 &&
-                         ((Base[1] >= '0' && Base[1] <= '7') || Base[1] == 'c');
+  const bool LogPrefix = hasKernelLogPrefix(*Img, {Base, Remain});
   // UTF-8 text keeps its bytes: the narrow execution character set C
   // compilers default to spells them as the source does.
   std::string Body = LogPrefix ? "\\001" : "";
@@ -718,7 +723,21 @@ std::optional<std::string> imageStringComment(const BinaryImage *Img,
                                               va_t Addr) {
   const auto Bytes = readableDataBytes(
       Img, Addr, ::neverd::limits::backend::kCTypeFormatStringWindow);
-  return Bytes ? bytesStringComment(*Bytes) : std::nullopt;
+  if (!Bytes)
+    return std::nullopt;
+  if (!hasKernelLogPrefix(*Img, *Bytes))
+    return bytesStringComment(*Bytes);
+  // An interior pointer into a shared image object must keep its address.
+  // Show the stored message beside it, escaping comment delimiters too.
+  strings::ScanOptions Options;
+  Options.Encodings = strings::encodingBit(strings::Encoding::ASCII) |
+                      strings::encodingBit(strings::Encoding::UTF8);
+  const auto Text = stringAtStart(Bytes->drop_front(), Options);
+  if (!Text || Text->Bytes + 1 >= Bytes->size() || (*Bytes)[Text->Bytes + 1])
+    return std::nullopt;
+  auto Comment = quotedStringText(Text->Kind, Text->Text);
+  Comment.insert(1, "\\001");
+  return Comment;
 }
 
 std::optional<std::string> codeFormatStringComment(const BinaryImage &Image,

@@ -23,6 +23,7 @@
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include <map>
 #include <optional>
@@ -92,6 +93,18 @@ bool provesNoReturn(const MedFunc &Func, Arch TheArch,
       hasUnmodeledRegistrationResumption(Func.ExceptionMetadata,
                                          Func.RegistrationStates))
     return false;
+  // The physical EFI handoff ends in BR to a relocated image, not a C
+  // return or a statically resolvable tail call. The loader checked both
+  // CurrentEL paths and the terminal transfer before binding this ABI.
+  if (Func.AArch64SVEContextRestore && Func.CompleteLiftCoverage && Image &&
+      Image->AArch64LinuxKernel) {
+    const auto &ABIs = Image->AArch64LinuxKernel->RoutineABIs;
+    if (const auto It = ABIs.find(Func.Entry);
+        It != ABIs.end() &&
+        It->second == AArch64LinuxRoutineABI::EFIEnterKernelMMU &&
+        !Image->functionHasBytePatch(Func.Entry))
+      return true;
+  }
   // A registration node the function links itself, as clang-cl's i386 C++
   // code does with no table naming its handler, catches its own throws.
   if (!Func.RegistrationStates || !Func.RegistrationStates->Complete)

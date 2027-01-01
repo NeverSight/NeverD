@@ -54,6 +54,7 @@
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/HostMemory.h"
 #include "neverd/support/Parallel.h"
 
@@ -214,8 +215,10 @@ OmittedCalleeMemo::readAt(const PipelineResult &Result, va_t Key,
   return Read;
 }
 
-bool OmittedCalleeMemo::Conversion::readsHold(
-    const PipelineResult &Result) const {
+bool OmittedCalleeMemo::Conversion::readsHold(const PipelineResult &Result,
+                                              bool UseKernelServices) const {
+  if (KernelServiceInputs != UseKernelServices)
+    return false;
   // readAt(Result, Read.Key) == Read, compared where the summaries hold
   // them rather than on a copy of each.
   const auto &StackArgs = omittedCalleeStackArgs(Result);
@@ -245,10 +248,12 @@ bool OmittedCalleeMemo::Conversion::readsHold(
 }
 
 const OmittedCalleeMemo::Conversion *
-OmittedCalleeMemo::Callee::conversionFor(const PipelineResult &Result) {
-  const auto Holds =
-      std::find_if(Conversions.begin(), Conversions.end(),
-                   [&](const Conversion &C) { return C.readsHold(Result); });
+OmittedCalleeMemo::Callee::conversionFor(const PipelineResult &Result,
+                                         bool UseKernelServices) {
+  const auto Holds = std::find_if(
+      Conversions.begin(), Conversions.end(), [&](const Conversion &C) {
+        return C.readsHold(Result, UseKernelServices);
+      });
   if (Holds == Conversions.end())
     return nullptr;
   std::rotate(Conversions.begin(), Holds, std::next(Holds));
@@ -847,10 +852,12 @@ public:
   };
 
   /// \p Result's memo, where it has one, has adopted \p Img.
-  CalleeReader(const BinaryImage &Img, const PipelineResult &Result)
+  CalleeReader(const BinaryImage &Img, const PipelineResult &Result,
+               bool UseKernelServices = false)
       : Img(Img), Result(Result), Memo(Result.CalleeSignatureMemo.get()),
-        ReadScope(Img), StackPops(Img), StackPopScope(StackPops),
-        LeafPrefixes(Img), LeafPrefixScope(LeafPrefixes) {
+        UseKernelServices(UseKernelServices), ReadScope(Img), StackPops(Img),
+        StackPopScope(StackPops), LeafPrefixes(Img),
+        LeafPrefixScope(LeafPrefixes) {
     if (!Memo)
       OwnEntries = calleeLiftEntries(Img, Result);
     Entries = Memo ? &Memo->functionEntries() : &OwnEntries;
@@ -872,7 +879,25 @@ public:
     return mayReadIncomingStackLeaf(Img, Target, Dec, existingCodeOwners());
   }
   /// Whether \p Target is a callee the read takes: a function of this image.
-  bool reads(va_t Target) const {
+  bool
+  reads(va_t Target,
+        OmittedCalleeOrigin Origin = OmittedCalleeOrigin::KnownEntry) const {
+    // The raw arm64 EFI stub omits private function symbols. Its call
+    // graph already supplied a register summary for this entry. Admit
+    // the same bounded body read as for a symbol, not an arity inferred
+    // from the summary and not a new boundary for ordinary fallthrough.
+    const auto *Kernel = Img.AArch64LinuxKernel.get();
+    const bool PrivateEFI = Kernel && !Img.isELF() &&
+                            Kernel->EFIStubGap.first <= Target &&
+                            Target < Kernel->EFIStubGap.second &&
+                            Result.CallEntryReadGPRs.contains(Target) &&
+                            !Kernel->isReplacementStorage(Target);
+    // The Image may also omit a local assembly leaf entirely. A verified
+    // direct BL permits reading its body, not publishing an entry or a
+    // signature. Its physical ABI is still proved from the complete lift.
+    const bool PrivateBL = Origin == OmittedCalleeOrigin::PrivateBL &&
+                           Img.Format == BinaryFormat::Raw && Kernel &&
+                           !Kernel->isReplacementStorage(Target);
     // Only actual calls enqueue these targets. Like CFGBuilder's explicit
     // transfers, they may enter a symbol initially found after padding.
     // Such guesses still never delimit ordinary fallthrough or become roots
@@ -880,8 +905,8 @@ public:
     return entersOwnCode(Target) &&
            (Entries->count(Target) ||
             Img.hasKnownFunctionEntryAt(Target, existingCodeOwners()) ||
-            (Img.AArch64LinuxKernel &&
-             Img.AArch64LinuxKernel->hasEmbeddedTextStart(Target)) ||
+            PrivateEFI || PrivateBL ||
+            (Kernel && Kernel->hasEmbeddedTextStart(Target)) ||
             Img.hasFunctionSymbolAt(Target, Memo ? &Memo->codeOwners()
                                                  : existingCodeOwners()));
   }
@@ -891,6 +916,11 @@ public:
   bool entersOwnCode(va_t Target) const {
     return Img.isFunctionEntryCandidateAt(Target, existingCodeOwners()) &&
            !Img.findImportAt(Target) && !Img.isImportStubAt(Target);
+  }
+  va_t metadataEnd(va_t Target) {
+    lendIndexes();
+    return Img.getFunctionMetadataEnd(Target,
+                                      Memo ? &Memo->codeOwners() : &*Owners);
   }
   /// Where \p Target's reading is kept: the memo's, or \p Local where the
   /// run keeps none.
@@ -945,7 +975,7 @@ public:
              std::optional<LowFunc> &Low, Ahead *Computed = nullptr) {
     // A conversion that read summaries this run states otherwise serves
     // none of its reads: the callee is converted again.
-    if (const OmittedCalleeMemo::Conversion *Held = Read.conversionFor(Result))
+    if (const auto *Held = Read.conversionFor(Result, UseKernelServices))
       return *Held;
     if (Computed && Computed->Converted)
       return keep(Read, Kept, std::move(*Computed->Converted));
@@ -981,10 +1011,11 @@ public:
             Found != Memo->Callees.end())
           Held = &Found->second;
       const bool HeldConversion =
-          Held && llvm::any_of(Held->Conversions,
-                               [&](const OmittedCalleeMemo::Conversion &Each) {
-                                 return Each.readsHold(Result);
-                               });
+          Held &&
+          llvm::any_of(Held->Conversions,
+                       [&](const OmittedCalleeMemo::Conversion &Each) {
+                         return Each.readsHold(Result, UseKernelServices);
+                       });
       if (Held && Held->Lifted && (!Held->BlockOps || HeldConversion))
         continue;
       Needs.push_back({Position, Held && Held->Lifted, HeldConversion});
@@ -1116,7 +1147,10 @@ private:
       LowToMedConverter Converter;
       Converter.setBinaryImage(&Img, nullptr, existingCodeOwners());
       Converter.setX86LinuxCalls(linuxCalls());
-      Converter.setSourceCallHintsEnabled(false);
+      // No site or prototype hints are bound here. A source-only arm64
+      // kernel probe still needs the same service proof as a selected
+      // body: a split HVC selector otherwise invents reads up to X7.
+      Converter.setSourceCallHintsEnabled(UseKernelServices);
       Converter.setCallMayWriteGPRs(&Result.CallMayWriteGPRs.get());
       Converter.setCallExitConstants(&Result.CallExitConstants.get());
       Converter.setCallEntryReadGPRs(&Result.CallEntryReadGPRs.get());
@@ -1163,6 +1197,7 @@ private:
       // An unsupported callee's body supplies no signature evidence.
     }
     OmittedCalleeMemo::Conversion Converted{std::move(Body), {}};
+    Converted.KernelServiceInputs = UseKernelServices;
     if (Converted.Body) {
       if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF &&
           Lifted.hasCompleteLiftCoverage() &&
@@ -1271,6 +1306,7 @@ private:
   const BinaryImage &Img;
   const PipelineResult &Result;
   OmittedCalleeMemo *Memo;
+  const bool UseKernelServices;
   // Every supplemental lift reads this unchanged image. Keep the same
   // immutable fixup inventory and independently charged stack answers across
   // its callees, as the ordinary LowIR worker does across its functions.
@@ -1309,16 +1345,17 @@ bool hasRegparmPrefix(const MedFunc &F, llvm::ArrayRef<uint64_t> Order,
   return true;
 }
 
-struct RegparmConsumer {
+struct ForwardedConsumer {
   va_t Target;
   size_t RequiredWords;
+  size_t SetupWords = 0;
 };
 
 /// An omitted regparm callee may forward words it never reads locally.
 /// Its initial register prefix (possibly empty) then gives only a lower
 /// bound. Request the first consumer's body, not an extra argument: normal
 /// call recovery must still prove both register demand and reaching value.
-std::optional<RegparmConsumer>
+std::optional<ForwardedConsumer>
 regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
   if (F.Params.size() >= Order.size() ||
       !hasRegparmPrefix(F, Order, F.Params.size()))
@@ -1331,7 +1368,7 @@ regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
         if (Op.PreservesCallerSaved)
           continue;
         if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst())
-          return RegparmConsumer{Op.Inputs[0].ConstVal, Words};
+          return ForwardedConsumer{Op.Inputs[0].ConstVal, Words};
         return std::nullopt;
       }
       if (Op.Output.Kind != MedVar::Reg || !Op.Output.Size ||
@@ -1347,6 +1384,93 @@ regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
           Words = I + 1;
     }
   return std::nullopt;
+}
+
+bool hasKernelIntegerPrefix(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
+  if (!F.CompleteLiftCoverage || F.SkippedSSA || F.AnalysisOnly ||
+      F.IsVariadic || F.StackArgumentsOnly || F.SourceParametersBound ||
+      F.SourceTypeHint || F.ExactRegisterParameters ||
+      !F.IntegerArgumentRegisters.empty() || F.Params.size() > Order.size())
+    return false;
+  for (size_t I = 0; I < F.Params.size(); ++I)
+    if (F.Params[I].RegOff != Order[I])
+      return false;
+  return true;
+}
+
+bool hasPaddedParameter(const MedFunc &F) {
+  return llvm::any_of(F.Params, [](const MedVar &P) { return P.Id < 0; });
+}
+
+/// A one-branch veneer (including a Linux CFI jump slot) forwards the
+/// entire register bank. The return of a void target may still account
+/// for an entry X0 copy. No setup, selector or other transfer is allowed.
+std::optional<va_t> kernelVeneerTarget(const MedFunc &F,
+                                       llvm::ArrayRef<uint64_t> Order) {
+  if (F.Blocks.size() != 1 || !hasKernelIntegerPrefix(F, Order))
+    return std::nullopt;
+  const auto &B = F.Blocks.front();
+  if (!B.Succs.empty() || !B.ExceptionalSuccs.empty() || !B.Phis.empty() ||
+      B.Ops.size() < 2 || B.Ops.back().Opcode != NdOp::RETURN)
+    return std::nullopt;
+  const MedOp &Call = B.Ops[B.Ops.size() - 2];
+  if (Call.Opcode != NdOp::CALL || !Call.IsTailCall || Call.SourceCallHint ||
+      Call.PreservesCallerSaved || Call.NumInputs != 1 ||
+      !Call.Inputs[0].isConst())
+    return std::nullopt;
+  auto Prefix = llvm::ArrayRef<MedOp>(B.Ops).drop_back(2);
+  if (!Prefix.empty() && Prefix.back().Opcode == NdOp::NOP)
+    Prefix = Prefix.drop_back();
+  for (const auto &Op : Prefix)
+    if (Op.Output.Kind != MedVar::Reg ||
+        !med_calling_conv_detail::isEntryLiveInCopy(Op, Op.Output.RegOff))
+      return std::nullopt;
+  return Call.Inputs[0].ConstVal;
+}
+
+/// A linear wrapper can forward an unread suffix, and a branch can
+/// inspect one flag without reading registers on either side. Ask for
+/// the single consumer only if the wrapper could not have supplied the
+/// missing word. This requests evidence, not an argument.
+std::optional<ForwardedConsumer>
+kernelForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
+  const bool Linear = F.Blocks.size() == 1 && F.Blocks.front().Succs.empty();
+  if (F.Params.size() >= Order.size() || (!Linear && !hasPaddedParameter(F)) ||
+      !hasKernelIntegerPrefix(F, Order))
+    return std::nullopt;
+  std::optional<ForwardedConsumer> Consumer;
+  const auto Missing = Order.drop_front(F.Params.size());
+  size_t SetupWords = 0;
+  for (const auto &B : F.Blocks) {
+    if (!B.ExceptionalSuccs.empty())
+      return std::nullopt;
+    for (const auto &Op : B.Ops) {
+      if (Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INDIR_BR)
+        return std::nullopt;
+      if (Op.Opcode == NdOp::CALL) {
+        if (Consumer || Op.SourceCallHint || Op.PreservesCallerSaved ||
+            Op.NumInputs != 1 || !Op.Inputs[0].isConst())
+          return std::nullopt;
+        Consumer = ForwardedConsumer{Op.Inputs[0].ConstVal, F.Params.size() + 1,
+                                     SetupWords};
+        continue;
+      }
+      if ((Linear && Consumer) || Op.Output.Kind != MedVar::Reg ||
+          !Op.Output.Size ||
+          med_calling_conv_detail::isEntryLiveInCopy(Op, Op.Output.RegOff))
+        continue;
+      const auto Written = llvm::find(Missing, Op.Output.RegOff);
+      if (Written == Missing.end())
+        continue;
+      if (!Linear || Written == Missing.begin())
+        return std::nullopt;
+      // A linear wrapper can set X1 while passing through X0. Require the
+      // consumer to read all the way through the explicit setup too.
+      SetupWords = std::max(SetupWords,
+                            static_cast<size_t>(Written - Order.begin()) + 1);
+    }
+  }
+  return Consumer;
 }
 
 // A join can carry the last trip's result in r0, or the loop's state in
@@ -1437,7 +1561,9 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   // run shares what those read.
   if (OmittedCalleeMemo *Memo = Result.CalleeSignatureMemo.get())
     Memo->adopt(Img, Result);
-  CalleeReader Reader(Img, Result);
+  const bool Kernel = SourceParameterReads && Img.Arch == Arch::AArch64 &&
+                      Img.AArch64LinuxKernel;
+  CalleeReader Reader(Img, Result, Kernel);
   for (const MedFunc &F : Result.MedFuncs)
     Present.insert(F.Entry);
   auto enqueue = [&](va_t Target) {
@@ -1645,23 +1771,53 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   // still takes each in queue order. Every direct target belongs to this
   // selection; the support budget bounds only transitive expansion. A large
   // caller must not lose its later callees' argument bounds.
-  const size_t MaxReads =
-      DirectReads + limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads;
+  size_t DirectBodies = DirectReads;
+  llvm::DenseSet<va_t> VeneerTargets;
   size_t DirectSignatures = 0;
-  llvm::DenseMap<va_t, size_t> RequiredPrefix;
+  struct PrefixDemand {
+    size_t Words = 0;
+    size_t Setup = 0;
+  };
+  llvm::DenseMap<va_t, PrefixDemand> RequiredPrefix;
+  const auto KernelOrder =
+      Kernel ? getTargetRegInfo(Img.Arch).integerParamRegs(Img.abiFormat())
+             : llvm::ArrayRef<uint64_t>();
   while (!Pending.empty()) {
+    if (Inspected == DirectReads && !VeneerTargets.empty()) {
+      // Admit only queued targets of the selected callers' direct veneers.
+      // The body pays the aggregate operation budget, but its place in the
+      // direct set must not depend on unrelated calls in the batch. Keep
+      // queue order within each group and never promote a second hop.
+      const auto End =
+          std::stable_partition(Pending.begin(), Pending.end(), [&](va_t T) {
+            return VeneerTargets.contains(T);
+          });
+      DirectBodies += static_cast<size_t>(End - Pending.begin());
+    }
+    const size_t MaxReads =
+        DirectBodies +
+        limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads;
     // Preserve the ordinary breadth-first selection. At its boundary keep
-    // only queued dependencies of direct regparm callees (at most one per
+    // only queued dependencies of direct forwarding callees (at most one per
     // body). They still pay the aggregate operation budget and never expand.
     if (Inspected == MaxReads) {
-      if (!Convention || !Convention->RegparmOnlyForInternalCalls)
+      if (!Convention || (!Kernel && !Convention->RegparmOnlyForInternalCalls))
         break;
       for (size_t I = 0; I < DirectSignatures; ++I) {
         const MedFunc &F = *Signatures[I];
-        if (auto T = regparmForwardingTarget(
-                F, Convention->AlternateRegisterOrder)) {
-          auto &Words = RequiredPrefix[T->Target];
-          Words = std::max(Words, T->RequiredWords);
+        auto T = Kernel ? kernelForwardingTarget(F, KernelOrder)
+                        : regparmForwardingTarget(
+                              F, Convention->AlternateRegisterOrder);
+        if (T) {
+          auto &Demand = RequiredPrefix[T->Target];
+          // If one kernel wrapper forwards X0 and another adjusts X0
+          // before the same call, demanding X1 would lose the first
+          // wrapper's evidence. Explicit higher setup is a lower bound
+          // across all users, as is the existing regparm requirement.
+          Demand.Words = Kernel && Demand.Words
+                             ? std::min(Demand.Words, T->RequiredWords)
+                             : std::max(Demand.Words, T->RequiredWords);
+          Demand.Setup = std::max(Demand.Setup, T->SetupWords);
         }
       }
       std::erase_if(Pending,
@@ -1671,7 +1827,9 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     }
     size_t Wave = std::min(Pending.size(),
                            limits::pipeline::kPipelineCallAbiCalleeReadAhead);
-    if (Inspected < MaxReads)
+    if (Kernel && Inspected < DirectReads)
+      Wave = std::min(Wave, DirectReads - Inspected);
+    else if (Inspected < MaxReads)
       Wave = std::min(Wave, MaxReads - Inspected);
     const std::vector<va_t> Next(
         Pending.begin(), Pending.begin() + static_cast<std::ptrdiff_t>(Wave));
@@ -1725,10 +1883,20 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
         // not an upper bound: publishing it could shrink unrelated calls
         // to that wrapper in the same batch.
         const MedFunc &Body = *Conversion.Body;
-        const size_t Words = RequiredPrefix.lookup(Target);
+        const PrefixDemand Demand = RequiredPrefix.lookup(Target);
+        const size_t Words = std::max(Demand.Words, Demand.Setup);
         const auto Order = Convention->AlternateRegisterOrder;
-        if (!hasRegparmPrefix(Body, Order, Words) ||
-            regparmForwardingTarget(Body, Order))
+        if (Kernel) {
+          // With no higher setup, a read of X2 proves a forwarded
+          // suffix even if X0 is only padding. Otherwise a gap could
+          // be the forwarded word itself; require a real prefix.
+          if (Body.Params.size() < Words ||
+              !hasKernelIntegerPrefix(Body, KernelOrder) ||
+              (Demand.Setup ? hasPaddedParameter(Body)
+                            : Body.Params.back().Id < 0))
+            continue;
+        } else if (!hasRegparmPrefix(Body, Order, Words) ||
+                   regparmForwardingTarget(Body, Order))
           continue;
       }
       // System V's model takes every register a variadic prologue saves: as
@@ -1741,8 +1909,12 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
                *Convention, &Result.CallVariadicFrom.get(), Target) &&
            !Result.CallPrototypeArguments.count(Target)))
         continue;
+      if (Kernel && Inspected <= DirectReads)
+        if (auto Destination =
+                kernelVeneerTarget(*Conversion.Body, KernelOrder))
+          VeneerTargets.insert(*Destination);
       Signatures.push_back(Conversion.Body);
-      if (Inspected <= DirectReads)
+      if (Inspected <= DirectBodies)
         ++DirectSignatures;
       if (SourceParameterReads && Conversion.SourceOriginalBlocks)
         SourceBlocks.emplace(Target, Conversion.SourceOriginalBlocks);
@@ -1911,22 +2083,65 @@ void boundRecoveredArguments(MedCallInfo &Call, const MedFunc &Callee) {
     boundRecoveredArguments(Call, *Bound);
 }
 
-/// A Windows ARM64 caller can carry a W argument through a full X-register
-/// PHI. The entry edge of a loop can have just the incoming word, while the
-/// back edge has a zero-extended result. Ask the callee's entry reads for
-/// the width only after argument recovery has identified the positions.
-/// A read of Xn on any path rules out a Wn view.
-void bindWindowsArm64WordReads(const BinaryImage &Image,
-                               PipelineResult &Result) {
+/// An ARM64 caller can carry a W argument through a full X-register PHI.
+/// Ask the callee's entry reads for the width only after argument recovery
+/// has identified the positions. A read of Xn on any path rules out Wn.
+void bindArm64WordReads(const BinaryImage &Image, PipelineResult &Result,
+                        llvm::ArrayRef<const MedFunc *> Bodies) {
   const auto &EntryReads = Result.CallEntryReadGPRs.get();
-  if (Image.Arch != Arch::AArch64 || Image.abiFormat() != BinaryFormat::COFF ||
+  const bool Kernel =
+      Image.AArch64LinuxKernel && Image.abiFormat() == BinaryFormat::ELF;
+  if (Image.Arch != Arch::AArch64 ||
+      (!Kernel && Image.abiFormat() != BinaryFormat::COFF) ||
       EntryReads.empty() || Image.ExceptionMetadata.GoModule)
     return;
   const auto Registers =
       getTargetRegInfo(Image.Arch).integerParamRegs(Image.abiFormat());
+  // Entry reads describe argument use, not every possible observation.
+  // A nested call may leave Xn live even when it sometimes writes Xn.
+  // Limit the kernel proof to complete leaves with an ordinary return.
+  llvm::SmallDenseSet<va_t, 8> Leaves;
+  if (Kernel) {
+    for (const auto *Body : Bodies) {
+      if (!Body->CompleteLiftCoverage || Body->AnalysisOnly ||
+          Body->Blocks.size() != 1 || Body->IsVariadic ||
+          !Body->CallInfos.empty())
+        continue;
+      const auto &Ops = Body->Blocks.front().Ops;
+      if (!Ops.empty() && Ops.back().Opcode == NdOp::RETURN &&
+          llvm::none_of(Ops, [](const MedOp &Op) {
+            return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+                   Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INTRINSIC;
+          }))
+        Leaves.insert(Body->Entry);
+    }
+    if (Leaves.empty())
+      return;
+  }
   for (auto &F : Result.MedFuncs) {
-    if (F.SkippedSSA)
+    if (F.SkippedSSA || F.CallInfos.empty())
       continue;
+    // A kernel slow path can save and restore Wn across a call while
+    // another edge carries the unmodified incoming Xn. Different callees
+    // downstream of that join need not read the same number of bytes.
+    llvm::SmallDenseMap<std::pair<int, int>, const PhiNode *, 8> Incoming;
+    if (Kernel) {
+      for (const auto &B : F.Blocks)
+        for (const auto &Phi : B.Phis) {
+          const auto &Out = Phi.Output;
+          if (Out.Kind != MedVar::Reg || Out.Size != sizeof(uint64_t) ||
+              Phi.ExceptionalEntry || Phi.Args.size() != B.Preds.size())
+            continue;
+          if (llvm::any_of(Phi.Args, [&](const auto &Edge) {
+                const auto &V = Edge.second;
+                return V.Kind == MedVar::Reg && V.RegOff == Out.RegOff &&
+                       V.Size == Out.Size && V.SSAVer < 0;
+              }))
+            Incoming.try_emplace(std::make_pair(Out.Id, Out.SSAVer), &Phi);
+        }
+      if (Incoming.empty())
+        continue;
+    }
     for (auto &Call : F.CallInfos) {
       if (Call.IsIndirect || Call.SourceCallHint || Call.SourceCalleeType ||
           Call.ArgumentsFromPrototype || Call.ArgumentsInCalleeRegisterOrder ||
@@ -1937,7 +2152,8 @@ void bindWindowsArm64WordReads(const BinaryImage &Image,
           Result.CallEntryFloatingArguments.count(Call.TargetAddr))
         continue;
       const auto &Block = F.Blocks[Call.BlockId];
-      if (Block.Id != Call.BlockId || Block.Phis.empty())
+      if (Block.Id != Call.BlockId ||
+          (Kernel ? !Leaves.contains(Call.TargetAddr) : Block.Phis.empty()))
         continue;
       const auto Reads = EntryReads.find(Call.TargetAddr);
       if (Reads == EntryReads.end() || Image.findImportAt(Call.TargetAddr))
@@ -1949,11 +2165,24 @@ void bindWindowsArm64WordReads(const BinaryImage &Image,
             Arg.RegOff != Registers[I] || Arg.SSAVer < 0)
           continue;
         const auto Family = gprFamilyOf(Image.Arch, Arg.RegOff);
-        if (Family && Reads->second[*Family] == sizeof(uint32_t) &&
-            llvm::any_of(Block.Phis, [&](const PhiNode &Phi) {
-              return Phi.Output == Arg && !Phi.ExceptionalEntry &&
-                     Phi.Args.size() == Block.Preds.size();
-            }))
+        if (!Family || Reads->second[*Family] != sizeof(uint32_t))
+          continue;
+        if (Kernel) {
+          const auto *Phi = Incoming.lookup({Arg.Id, Arg.SSAVer});
+          // X0 and X1 may also carry an unchanged return value.
+          if (I < 2 || !Phi || Phi->Output.RegOff != Arg.RegOff ||
+              Call.IntegerRegisterArgCount <= static_cast<int>(I) ||
+              (I < Call.ArgReadBytes.size() && Call.ArgReadBytes[I]))
+            continue;
+          // Keep the X definition for other observers. This call alone
+          // reads its low word, even with a pointer-sized C declaration.
+          if (Call.ArgReadBytes.size() < Call.Args.size())
+            Call.ArgReadBytes.resize(Call.Args.size());
+          Call.ArgReadBytes[I] = sizeof(uint32_t);
+        } else if (llvm::any_of(Block.Phis, [&](const PhiNode &Phi) {
+                     return Phi.Output == Arg && !Phi.ExceptionalEntry &&
+                            Phi.Args.size() == Block.Preds.size();
+                   }))
           Arg.Size = sizeof(uint32_t);
       }
     }
@@ -2399,7 +2628,9 @@ OmittedCalleeMemo::ProbeSignature probeSignature(
   Gives.RecoveryTotalArity = callRecoveryTotalArity(Probe, MaxIdx);
   Gives.IsVariadic = Probe.IsVariadic;
   Gives.FPScalarBytes = Probe.FPParamScalarBytes;
-  Gives.FPReturnSize = summarizeCallee(Probe, Img).FPReturnSize;
+  const auto Summary = summarizeCallee(Probe, Img);
+  Gives.FPReturnSize = Summary.FPReturnSize;
+  Gives.HasSret = Summary.HasSret;
   Gives.IntegerArgumentRegisters = Probe.IntegerArgumentRegisters;
   Gives.ExactRegisterParameters = Body.ExactRegisterParameters;
   Gives.MaxRegisterArguments = Body.MaxRegisterArguments;
@@ -2424,7 +2655,7 @@ bool raiseForwarderSummaries(
     std::map<va_t, uint16_t> &CalleeFPReturnSize,
     std::map<va_t, std::vector<uint64_t>> &CalleeFPRegs,
     std::map<va_t, std::map<uint64_t, uint16_t>> &CalleeFPScalarBytes,
-    std::map<va_t, bool> &CalleeIsVariadic,
+    std::map<va_t, bool> &CalleeHasSret, std::map<va_t, bool> &CalleeIsVariadic,
     std::map<va_t, std::vector<uint64_t>> &CalleeIntRegs) {
   const bool IsVariadicPublic =
       Probe.IsVariadic ||
@@ -2444,6 +2675,12 @@ bool raiseForwarderSummaries(
               CalleeTotalArity[Entry] > PreviousTotalArity ||
               (CalleeIsVariadic.count(Entry) != 0 &&
                CalleeIsVariadic.at(Entry) != PreviousVariadic);
+  // An indirect-result register is independent of the arity. Revisit
+  // callers even when forwarding it did not increase either argument bank.
+  if (Probe.HasSret && !CalleeHasSret[Entry]) {
+    CalleeHasSret[Entry] = true;
+    Grew = true;
+  }
   // A forwarder takes its parameters in the order of the function it passes
   // them to, and its callers pass them so.  A function whose register
   // parameters a contract proves forwards none beyond them.
@@ -2541,8 +2778,7 @@ void propagateForwardedCallArities(
     std::map<va_t, uint16_t> &CalleeFPReturnSize,
     std::map<va_t, std::vector<uint64_t>> &CalleeFPRegs,
     std::map<va_t, std::map<uint64_t, uint16_t>> &CalleeFPScalarBytes,
-    const std::map<va_t, bool> &CalleeHasSret,
-    std::map<va_t, bool> &CalleeIsVariadic,
+    std::map<va_t, bool> &CalleeHasSret, std::map<va_t, bool> &CalleeIsVariadic,
     const std::map<va_t, bool> &CalleeConsumesVaList,
     std::map<va_t, std::vector<uint64_t>> &CalleeIntRegs,
     const std::set<va_t> &VectorArgumentCallees,
@@ -2740,7 +2976,7 @@ void propagateForwardedCallArities(
             Entry, PreviousRegArity, PreviousTotalArity, PreviousVariadic,
             Probe, CalleeRegArity, CalleeTotalArity, CalleeFPArity,
             CalleeFPReturnSize, CalleeFPRegs, CalleeFPScalarBytes,
-            CalleeIsVariadic, CalleeIntRegs))
+            CalleeHasSret, CalleeIsVariadic, CalleeIntRegs))
       continue;
 
     auto CallerIt = DirectCallers.find(Entry);
@@ -2791,6 +3027,118 @@ readIncomingStackCallees(const BinaryImage &Image, PipelineResult &Result,
       Hints.emplace(Target, std::move(*Hint));
   }
   return Hints;
+}
+
+// A linked-away weak definition has no direct callers of its own. Its KCFI
+// word cannot establish a signature by itself. Take one local witness only:
+// the immediately following framed function calls a second definition of
+// the same type, reads both X0 and X1, and both definitions supply the pair.
+bool observedTypedKernelPair(const BinaryImage &Image,
+                             const PipelineResult &Result, const LowFunc &Leaf,
+                             llvm::ArrayRef<MedReturnReg> Pair) {
+  const auto Entry = Leaf.Entry;
+  const auto End = Entry + Leaf.OriginalSize;
+  if (Entry < 4 || End > InvalidVA - 4 || Image.IsRelocatable)
+    return false;
+  const auto *Type = Image.readVA(Entry - 4, 4);
+  if (!Type || !readLE<uint32_t>(Type))
+    return false;
+  const auto Typed = [&](va_t Start) {
+    if (!Image.isELF())
+      return Image.DataInCode.contains(Start - 4);
+    // In vmlinux the unwind tables and the linker-delimited replacement
+    // storage prove the four-byte gap before a framed definition.
+    va_t Prior = Start - 4;
+    const auto &Ranges = Image.AArch64LinuxKernel->ReplacementRanges;
+    const auto It =
+        llvm::lower_bound(Ranges, Prior, [](const auto &Range, va_t PC) {
+          return Range.second < PC;
+        });
+    if (It != Ranges.end() && It->second == Prior)
+      Prior = It->first;
+    if (Prior < 4)
+      return false;
+    const auto *Prev = Image.ExceptionMetadata.findFunction(Prior - 4);
+    return Prev && Prev->CodeRange.End == Prior &&
+           Prev->Encoding == ExceptionEncoding::DwarfFDE &&
+           Prev->ParseStatus == ExceptionParseStatus::Complete;
+  };
+  if (!Typed(Entry))
+    return false;
+  auto *Memo = Result.CalleeSignatureMemo.get();
+  if (Memo)
+    Memo->adopt(Image, Result);
+  CalleeReader Reader(Image, Result);
+  if (!Reader.init())
+    return false;
+  const auto FrameEnd = [&](va_t Start) {
+    if (Image.isELF()) {
+      const auto *F = Image.ExceptionMetadata.findFunction(Start);
+      if (!F || F->CodeRange.Begin != Start ||
+          F->Encoding != ExceptionEncoding::DwarfFDE ||
+          F->ParseStatus != ExceptionParseStatus::Complete)
+        return InvalidVA;
+      return F->CodeRange.End;
+    }
+    return Reader.metadataEnd(Start);
+  };
+  if (FrameEnd(Entry) != End ||
+      Image.hasBytePatchIn(Entry - 4, End - Entry + 4))
+    return false;
+  const va_t Caller = End + 4;
+  const va_t CallerEnd = FrameEnd(Caller);
+  if (CallerEnd == InvalidVA || CallerEnd <= Caller ||
+      Image.hasBytePatchIn(End, CallerEnd - End))
+    return false;
+  const auto Body = [&](va_t PC, va_t Limit) -> std::shared_ptr<const MedFunc> {
+    if (!Reader.reads(PC))
+      return {};
+    std::optional<LowFunc> Low;
+    const LowFunc &Lift = Reader.lift(PC, Low);
+    if (!Lift.hasCompleteLiftCoverage() || Lift.AnalysisOnly ||
+        !Lift.UnsafeIndirectBranchAddresses.empty() ||
+        llvm::any_of(Lift.Blocks, [&](const LowBlock &B) {
+          return B.StartAddr < PC || B.EndAddr > Limit;
+        }))
+      return {};
+    OmittedCalleeMemo::Callee Local;
+    auto &Read = Reader.callee(PC, Local);
+    return Reader.conversion(PC, Read, &Read != &Local, Low).Body;
+  };
+  const auto Witness = Body(Caller, CallerEnd);
+  if (!Witness)
+    return false;
+  for (const auto &Candidate : Witness->StructReturnCandidates) {
+    if (Candidate.HasUnobservedFields ||
+        Candidate.Fields.size() != Pair.size() ||
+        !llvm::all_of(
+            llvm::zip(Candidate.Fields, Pair), [](const auto &Fields) {
+              const auto &[Read, Reg] = Fields;
+              return Read.RegOff == Reg.RegOff && Read.Size == Reg.Size;
+            }))
+      continue;
+    for (const auto &Block : Witness->Blocks)
+      for (const auto &Op : Block.Ops) {
+        if (Op.CallSiteId != Candidate.CallSiteId || Op.Opcode != NdOp::CALL ||
+            !Op.NumInputs || !Op.Inputs[0].isConst() || Op.SourceCallHint)
+          continue;
+        const auto Target = Op.Inputs[0].ConstVal;
+        if (Target < 4 || Target == Entry || Target == Caller || !Typed(Target))
+          continue;
+        const auto *Other = Image.readVA(Target - 4, 4);
+        if (!Other || readLE<uint32_t>(Type) != readLE<uint32_t>(Other))
+          continue;
+        const auto Stop = FrameEnd(Target);
+        if (Stop == InvalidVA || Stop <= Target ||
+            Image.hasBytePatchIn(Target - 4, Stop - Target + 4))
+          continue;
+        const auto Selected = Body(Target, Stop);
+        return Selected && !Selected->SourceParametersBound &&
+               returnsStructFields(*Selected, Pair, Image.Arch,
+                                   Image.abiFormat(), false);
+      }
+  }
+  return false;
 }
 
 void confirmOmittedStructReturns(
@@ -2925,7 +3273,8 @@ bool applyCalleeProbe(va_t Entry,
   return raiseForwarderSummaries(
       Entry, PreviousRegArity, PreviousTotalArity, PreviousVariadic, Probe,
       Maps.RegArity, Maps.TotalArity, Maps.FPArity, Maps.FPReturnSize,
-      Maps.FPRegs, Maps.FPScalarBytes, Maps.IsVariadic, Maps.IntRegs);
+      Maps.FPRegs, Maps.FPScalarBytes, Maps.HasSret, Maps.IsVariadic,
+      Maps.IntRegs);
 }
 
 void recoverOmittedCallee(
@@ -2959,7 +3308,8 @@ void recoverOmittedCallee(
 void visitOmittedCallSignatureBodies(
     const BinaryImage &Img, const PipelineResult &Result,
     llvm::ArrayRef<va_t> Entries,
-    llvm::function_ref<void(const LowFunc &)> Visit) {
+    llvm::function_ref<void(const LowFunc &)> Visit,
+    OmittedCalleeOrigin Origin) {
   if (Img.IsRelocatable)
     return;
   if (OmittedCalleeMemo *Memo = Result.CalleeSignatureMemo.get())
@@ -2968,7 +3318,7 @@ void visitOmittedCallSignatureBodies(
   if (!Reader.init())
     return;
   for (va_t Entry : Entries) {
-    if (!Reader.reads(Entry))
+    if (!Reader.reads(Entry, Origin))
       continue;
     std::optional<LowFunc> Storage;
     const LowFunc &Body = Reader.lift(Entry, Storage);
@@ -3202,9 +3552,51 @@ static void collectPointerDefaults(MedBlock &B, size_t Index, unsigned Word,
 void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
                                 const CalleeSummaryMaps *Maps) {
   if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) || !Img.X86LinuxSites ||
-      !Img.LoadsAtLinkAddress || Img.IsRelocatable ||
-      !Img.hasSection(".debug_aranges"))
+      !Img.LoadsAtLinkAddress || Img.IsRelocatable)
     return;
+
+  const bool Debug = Img.hasSection(".debug_aranges");
+  const bool Cursors =
+      !Img.X86LinuxSites->CodeRelocations.empty() &&
+      (!Maps || (Result.OmittedCallees &&
+                 Result.OmittedCallees->IncludesSourceParameterReads));
+  if (!Debug && !Cursors)
+    return;
+
+  // A complete SysV register summary can omit the callee altogether.
+  // Read only the signature body of a verified endpoint pair, never a
+  // second batch of call recovery or an inferred function boundary.
+  std::unique_ptr<CalleeReader> Reader;
+  std::map<va_t, std::shared_ptr<const MedFunc>> ReadBodies;
+  const auto CursorBody = [&](va_t Target) -> const MedFunc * {
+    auto [It, Inserted] = ReadBodies.try_emplace(Target);
+    if (!Inserted)
+      return It->second.get();
+    if (Result.OmittedCallees)
+      for (const auto &B : Result.OmittedCallees->Bodies)
+        if (B->Entry == Target) {
+          It->second = B;
+          return B.get();
+        }
+    if (!Reader) {
+      if (auto *Memo = Result.CalleeSignatureMemo.get())
+        Memo->adopt(Img, Result);
+      Reader = std::make_unique<CalleeReader>(Img, Result);
+      if (!Reader->init()) {
+        Reader.reset();
+        return nullptr;
+      }
+    }
+    if (!Reader->reads(Target))
+      return nullptr;
+    OmittedCalleeMemo::Callee Local;
+    auto &Read = Reader->callee(Target, Local);
+    std::optional<LowFunc> Low;
+    Reader->readLift(Target, Read, Low);
+    if (Read.BlockOps)
+      It->second = Reader->conversion(Target, Read, &Read != &Local, Low).Body;
+    return It->second.get();
+  };
   struct Site {
     va_t Target;
     size_t Arity, Index;
@@ -3224,8 +3616,32 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
                       .take_front(Op.NumInputs)
                       .drop_front();
     auto Args = CI ? llvm::MutableArrayRef<MedVar>(CI->Args) : Inputs;
-    if ((CI && CI->TargetAddr != Target) ||
-        (!Inputs.empty() && Inputs.size() != Args.size()))
+    if (CI && CI->TargetAddr != Target)
+      return;
+    // A summarized call can publish just the register prefix. CallInfo
+    // appends its recovered stack arguments. Admit that split only when
+    // both the prefix and the full positional arity agree with the summary.
+    if (CI && !Inputs.empty() && Inputs.size() != Args.size() &&
+        (Inputs.size() > Args.size() ||
+         CI->IntegerRegisterArgCount != int(Inputs.size()) ||
+         Op.CalleeRegisterArgs != CI->IntegerRegisterArgCount ||
+         Op.CalleeStackArgs != int(Args.size()) ||
+         !llvm::equal(Inputs, Args.take_front(Inputs.size()))))
+      return;
+
+    if (Cursors && F.Blocks.size() == 1 && !F.SkippedSSA && Args.size() >= 2 &&
+        !Result.CallUserPrototypes.count(Target)) {
+      const size_t Pos = &F - Result.MedFuncs.data();
+      if (Pos < Result.LowFuncs.size()) {
+        const auto &Low = Result.LowFuncs[Pos];
+        if (Low.Entry == F.Entry && Low.Blocks.size() == 1 &&
+            Low.hasCompleteLiftCoverage() &&
+            Low.UnsafeIndirectBranchAddresses.empty())
+          bindX86LinuxCursorArguments(Img, Low.Blocks.front(), Op, CI, Args,
+                                      CursorBody);
+      }
+    }
+    if (!Debug)
       return;
     llvm::SmallVector<MedOp *, 2> Selects;
     if (!F.SkippedSSA && llvm::any_of(Args, [&](const MedVar &V) {
@@ -3268,10 +3684,11 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
     bool VisitedEdges = false;
     for (size_t I = 0; I < Args.size(); ++I) {
       auto &Arg = Args[I];
-      if (Arg.Size != Word || (!Inputs.empty() && Inputs[I] != Arg))
+      auto *Input = I < Inputs.size() ? &Inputs[I] : nullptr;
+      if (Arg.Size != Word || (Input && *Input != Arg))
         continue;
       if (Arg.isConst()) {
-        Record(I, Arg, CI && !Inputs.empty() ? &Inputs[I] : nullptr);
+        Record(I, Arg, CI ? Input : nullptr);
         continue;
       }
       if (F.SkippedSSA || Selected(I, Arg, Selects) || B.Preds.size() < 2)
@@ -3470,7 +3887,8 @@ mipsEntryRegisterReads(const BinaryImage &Image, const PipelineResult &Result,
 void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
                           bool SourceDeclarations, bool SourceParameterReads,
-                          const DebugContext *Dbg) {
+                          const DebugContext *Dbg,
+                          llvm::ArrayRef<DeferredPairTail> PairTails) {
   Result.OmittedCalleeDeclarations.clear();
   const CallArgumentConvention *Convention =
       callArgumentConvention(Img.Arch, Img.abiFormat());
@@ -3528,6 +3946,10 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       Result.MedFuncs.size());
   for (const auto &F : OmittedCallees)
     KeptBodies.push_back(Memo ? Memo->conversionOf(*F) : nullptr);
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const int RegisterWords =
+      static_cast<int>(TRI.integerParamRegs(Img.abiFormat()).size());
+  bool KernelStackTail = false;
   for (size_t I = 0; I < SignatureBodies.size(); ++I) {
     const MedFunc &MF = *SignatureBodies[I];
     std::optional<OmittedCalleeMemo::CalleeSummary> Own;
@@ -3536,6 +3958,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
             ? *KeptBodies[I]->Summary
             : Own.emplace(summarizeCallee(MF, Img));
     Maps.note(MF.Entry, Summary);
+    KernelStackTail |=
+        Img.AArch64LinuxKernel && Summary.TotalArity > RegisterWords;
   }
   std::set<va_t> NativeTargets;
   if (isMIPSN32(Img.Arch) || isMIPSN64(Img.Arch))
@@ -3575,13 +3999,52 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // live-in (never written), so a function that locally computes the callee's
   // FP arguments is left untouched.
   // The callees whose entry summaries the forwarder rule below writes.
-  std::set<va_t> ForwardedCallees;
+  std::set<va_t> ForwardedCallees, KernelFrameLeaves;
   {
-    const auto &TRI = getTargetRegInfo(Img.Arch);
     const auto FPParamRegs = TRI.floatingParamRegs(Img.abiFormat());
     std::map<va_t, const MedFunc *> ByEntry;
+    std::set<va_t> Ambiguous;
     for (const MedFunc *MF : SignatureBodies)
-      ByEntry[MF->Entry] = MF;
+      if (!ByEntry.insert_or_assign(MF->Entry, MF).second && KernelStackTail)
+        Ambiguous.insert(MF->Entry);
+    // A narrow write after a call can still leave bytes from the word
+    // set on the incoming edges. Check only those intervening callees,
+    // including omitted bodies already in this run's signature index.
+    if (KernelStackTail) {
+      std::set<va_t> Checked;
+      for (const auto &F : Result.MedFuncs)
+        for (const auto &B : F.Blocks) {
+          if (B.Preds.empty())
+            continue;
+          va_t Prior = InvalidVA;
+          bool Partial = false;
+          for (const auto &Op : B.Ops) {
+            if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+                Op.Inputs[1].Size < TRI.PointerSize)
+              Partial = true;
+            if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+                !Op.Inputs[0].isConst())
+              continue;
+            const auto Target = Op.Inputs[0].ConstVal;
+            if (Partial && Prior != InvalidVA) {
+              const auto Tail = CalleeTotalArity.find(Target);
+              if (Tail != CalleeTotalArity.end() &&
+                  Tail->second > RegisterWords &&
+                  Checked.insert(Prior).second && !Ambiguous.contains(Prior)) {
+                const auto Body = ByEntry.find(Prior);
+                if (Body != ByEntry.end() &&
+                    Body->second->CompleteLiftCoverage &&
+                    !Body->second->SkippedSSA && !Body->second->AnalysisOnly &&
+                    !Img.functionHasBytePatch(Prior) &&
+                    med_calling_conv_detail::frameLocalLeaf(*Body->second, TRI))
+                  KernelFrameLeaves.insert(Prior);
+              }
+            }
+            Prior = Target;
+            Partial = false;
+          }
+        }
+    }
     if (!FPParamRegs.empty())
       for (auto &MF : Result.MedFuncs) {
         // Only a pure forwarder, which has no parameters of its own recovered
@@ -3751,8 +4214,16 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     if (!KernelRegparm)
       return;
     for (auto [Entry, Count] : Result.CallEntryArgumentCounts) {
-      Registers[Entry] =
+      int Prefix =
           std::min<int>(Count, Convention->AlternateRegisterOrder.size());
+      if (Count > Prefix) {
+        const auto &Bound = Result.CallEntryIntegerArguments.get();
+        if (const auto I = Bound.find(Entry); I != Bound.end())
+          Prefix = llvm::count_if(I->second.Parameters, [](const auto &P) {
+            return P.Kind == SourceABICarrierKind::IntegerRegister;
+          });
+      }
+      Registers[Entry] = Prefix;
       Words[Entry] = Count;
     }
   };
@@ -3767,18 +4238,22 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   const FixedArityBounds ArityBounds =
       fixedArityBounds(SignatureBodies, Img.Arch, Img, AllFuncNames,
                        &RelocationSymbols, CalleeRegArity);
-  auto recover = [&](MedFunc &MF, std::vector<va_t> *Keys = nullptr) {
+  auto recover = [&](MedFunc &MF, std::vector<va_t> *Keys = nullptr,
+                     const std::set<va_t> *KernelLeaves = nullptr) {
     recoverCallAbi(MF, Img.Arch, AllFuncNames, &Img, &CalleeRegArity,
                    &CalleeTotalArity, &CalleeFPArity, &CalleeFPReturnSize,
                    &CalleeFPRegs, &CalleeHasSret, &CalleeIsVariadic,
-                   &CalleeConsumesVaList, &FrameLocalLeafCallees,
+                   &CalleeConsumesVaList,
+                   KernelLeaves ? KernelLeaves : &FrameLocalLeafCallees,
                    &CalleeIntRegs, &VectorArgumentCallees, &PointerCallees,
                    &Result.CallPrototypeArguments.get(), &RelocationSymbols,
                    Keys, &CalleeFPScalarBytes, &StackArgumentCallees,
                    &ArityBounds, EntryEvidence);
   };
+  // Only selected bodies can use these run-specific Linux witnesses.
+  // Omitted recoveries keep their original memo inputs.
   for (MedFunc &F : Result.MedFuncs)
-    recover(F);
+    recover(F, nullptr, KernelStackTail ? &KernelFrameLeaves : nullptr);
   const bool Regparm = Convention && Convention->RegparmOnlyForInternalCalls;
   // An omitted body's recovery gives the bound below on the run's direct
   // calls to it, and the bodies after it read the arities and variadic
@@ -4217,6 +4692,10 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   std::map<va_t, TypeRef> SourceCalleeTypes;
   std::set<va_t> DirectTargets, DeclaredTargets;
   std::map<va_t, uint16_t> ReturnBytes;
+  // A tail still writes X0 until argument recovery finishes. Its callee
+  // already proved the pair, so do not publish a scalar declaration now.
+  for (const auto &Tail : PairTails)
+    ReturnBytes[Tail.Target] = 2 * TRI.PointerSize;
   std::set<va_t> NonFloatingResults;
   for (const MedFunc &Function : Result.MedFuncs)
     for (const MedBlock &Block : Function.Blocks)
@@ -4356,7 +4835,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
 
   if (!SourceParameterReads)
     return;
-  bindWindowsArm64WordReads(Img, Result);
+  bindArm64WordReads(Img, Result, SignatureBodies);
   readReturnedArguments(Img, Result, AllFuncNames,
                         Memo ? &Memo->functionNames() : nullptr, Dbg);
   if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&

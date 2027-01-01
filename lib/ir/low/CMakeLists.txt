@@ -132,6 +132,7 @@ add_neverd_component_library(NeverDIRLow
   X86/CFGBuilderX86BoundedLeaf.cpp
   AArch64/AArch64AddressResult.cpp
   AArch64/AArch64LinuxAlternative.cpp
+  AArch64/CarryDispatch.cpp
   AArch64/CFGBuilderAArch64PAuth.cpp
   CFGBuilderException.cpp
   CFGBuilderAnalysis.cpp

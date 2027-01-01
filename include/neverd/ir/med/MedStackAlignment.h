@@ -86,6 +86,11 @@ public:
   }
   std::optional<int64_t> offset(const MedVar &Value);
 
+  /// Both addresses name the same bytes strictly below entry SP. A stronger
+  /// alignment can leave the absolute offset unknown; the two expressions
+  /// must then agree on the realignment origin as well as the displacement.
+  bool samePrivateSlot(const MedVar &A, const MedVar &B, uint16_t Bytes);
+
   struct Alternatives {
     std::vector<int64_t> Offsets;
     std::vector<const PhiNode *> Joins;

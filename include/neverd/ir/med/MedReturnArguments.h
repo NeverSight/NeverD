@@ -17,6 +17,8 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <algorithm>
 #include <map>
 #include <optional>
@@ -53,6 +55,17 @@ bool registerUntouchedFromEntry(const MedFunc &Med, const MedBlock &Block,
 const MedVar *
 commonI386HighLiteral(const MedFunc &Func, const MedBlock &Join,
                       const std::map<int, const MedBlock *> &Blocks);
+
+/// The common non-frame register of two i386 word loads from [base]
+/// and [base + word], or null if either load or address is unproved.
+const MedVar *i386PairLoadBase(llvm::ArrayRef<MedOp> Ops, const MedVar &Low,
+                               const MedVar &High);
+
+/// With a proven double-word result, also admit one unchanged EDX
+/// loaded from the word immediately above the explicit RETURN operand.
+const MedVar *commonI386HighWord(const MedFunc &Func, const MedBlock &Join,
+                                 const std::map<int, const MedBlock *> &Blocks,
+                                 const MedOp &Return);
 
 /// For an independently established i386 double-word result, both
 /// argument words can reach a bare exit. The low word can also have

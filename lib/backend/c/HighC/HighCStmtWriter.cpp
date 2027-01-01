@@ -23,6 +23,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
+#include "neverd/ir/SourceCallTypeHint.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
@@ -2084,15 +2085,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                                 *Stmt.Val, Indent, ValueText))
         break;
       std::string Value = ValueText();
-      bool ExactImageBytes = false;
-      if (Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default)
-        if (auto VA = constAddress(*Stmt.Dst->Operands[0]))
-          ExactImageBytes = imageBackingAddress(*VA).has_value();
+      const auto Target =
+          storeTarget(*Stmt.Dst->Operands[0], Stmt.Dst->MemoryAddressSpace);
       writeMemoryStore(
           Stmt.Dst->Type,
           memoryAddress(*Stmt.Dst->Operands[0], Stmt.Dst->MemoryAddressSpace),
-          Value, Stmt.Dst->MemoryOrdering, Stmt.Dst->MemoryAddressSpace,
-          ExactImageBytes, Indent);
+          Value, Stmt.Dst->MemoryOrdering, Stmt.Dst->MemoryAddressSpace, Target,
+          Indent);
       break;
     }
     if (Stmt.Dst->Kind == ExprKind::Var &&
@@ -2379,10 +2378,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       emitIndent(Indent);
-      OS << observedObjectText(Stmt.StoreVal->Type, *Stmt.StoreAddr, true)
-         << " = "
-         << storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
-                            Stmt.MemoryOrdering)
+      const auto &Type = Stmt.StoreVal->Type;
+      auto Value = storedValueText(*Stmt.StoreVal, Type, Stmt.MemoryOrdering);
+      // The volatile lvalue retains its pointer type even when the source
+      // argument is rendered in its address-sized integer view.
+      if (Type->Kind == NdTypeKind::Ptr)
+        Value = assignedText(Type, *Stmt.StoreVal, std::move(Value));
+      OS << observedObjectText(Type, *Stmt.StoreAddr, true) << " = " << Value
          << ";\n";
       break;
     }
@@ -2675,16 +2677,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                                      Stmt.MemoryOrdering);
             }))
       break;
-    bool ExactImageBytes = false;
-    if (Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-      if (auto VA = constAddress(*Stmt.StoreAddr))
-        ExactImageBytes = imageBackingAddress(*VA).has_value();
+    const auto Target = storeTarget(*Stmt.StoreAddr, Stmt.MemoryAddressSpace);
     writeMemoryStore(Stmt.StoreVal->Type,
                      memoryAddress(*Stmt.StoreAddr, Stmt.MemoryAddressSpace),
                      storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
                                      Stmt.MemoryOrdering),
-                     Stmt.MemoryOrdering, Stmt.MemoryAddressSpace,
-                     ExactImageBytes, Indent);
+                     Stmt.MemoryOrdering, Stmt.MemoryAddressSpace, Target,
+                     Indent);
     break;
   }
 
@@ -4484,7 +4483,8 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
             P.Kind == StmtKind::Block)
           KeepsLabels = !DropsLabel(P);
       }
-      if (PhiCount > 0 && TargetOk && KeepsLabels) {
+      if (PhiCount > 0 && TargetOk && KeepsLabels && !CarriesLabel(S) &&
+          !IsGotoTarget(S.ElseBody.back().Addr)) {
         emitIndent(Indent);
         OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
         writeStmtsIsolated(S.ElseBody, Indent + 1, /*FreshEntry=*/false,
@@ -4587,9 +4587,13 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
             (ThenLiveAssign && ItaniumInvokes.count(ThenLiveAssign)) ||
             (GoLowered && (GoLowered->Calls.count(AssignCall) ||
                            GoLowered->Wrapped.count(AssignCall)));
+        // The compact return bypasses normal label emission for both
+        // arms, the decision itself and the shared return. A second path
+        // can enter the decision with a different set of PHI copies.
         if (ThenSinks && (ThenVal || InferredVoid) && ElseLive == 1 &&
             AssignCall && MatchesCall && !knownVoidCall(*AssignCall->Val) &&
-            !Bridged) {
+            !Bridged && !IsGotoTarget(Ret.Addr) && !CarriesLabel(S) &&
+            !llvm::any_of(S.ElseBody, CarriesLabel)) {
           emitIndent(Indent);
           OS << "if (" << invertCondStr(*S.Cond) << ")\n";
           emitIndent(Indent + 1);
@@ -4956,10 +4960,21 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
         }
       }
     }
+    const HighExpr *Call = stmtCallExpr(S);
+    // callStatementText handles indirect calls inside the statement.
+    // A direct call can have stronger evidence than its source declaration
+    // (e.g. a kernel's fatal vs. permissive CFI handler). State the proved
+    // effect at this site only; other calls may still return.
+    if (Call && !Call->IsIndirectCall && Call->DoesNotReturn &&
+        Call->IntrinsicId == Intrinsic::None && Call->SourceCallHint &&
+        Call->SourceCallHint->CallKind == SourceCallTypeHint::Kind::Native &&
+        !Call->SourceCallHint->DoesNotReturn) {
+      emitIndent(Indent);
+      OS << "__builtin_unreachable();\n";
+    }
     // The source call can name this unit's _Noreturn definition through
     // a PLT stub. Its C declaration precludes a fallthrough result even
     // though the machine call retains its interposable target.
-    const HighExpr *Call = stmtCallExpr(S);
     const HighFunc *Definition =
         Call && Opts.TheArch == Arch::ARM && Opts.Format == BinaryFormat::ELF
             ? calledDefinition(*Call)
@@ -6221,42 +6236,52 @@ HighCWriter::incomingHomeParamName(int64_t Disp) const {
 }
 
 std::optional<std::string>
-HighCWriter::namedSlotLoadDisplay(const HighExpr &E) const {
+HighCWriter::namedSlotLoadDisplay(const HighExpr &E, bool *ReadLowBytes) const {
   const HighExpr *P = peelIntegerViewOps(&E);
   if (!P)
     return std::nullopt;
   if (P->Kind != ExprKind::Load || P->Operands.empty() || !P->Operands[0] ||
       P->MemoryOrdering != NdMemoryOrdering::None)
     return std::nullopt;
-  auto Slot = namedFrameSlot(*P->Operands[0]);
-  if (!Slot)
-    return std::nullopt;
   const auto Disp = frameDisplacement(*P->Operands[0]);
-  if (Disp)
-    if (auto Home = incomingHomeParamName(*Disp))
-      if (llvm::StringRef(*Slot).starts_with("var_") || *Slot == *Home)
-        return *Home;
-  unsigned Access = 0;
-  if (P->Type && P->Type->Size)
-    Access = P->Type->Size;
-  if (Access && Disp) {
-    auto It = FrameSlots.find(*Disp);
-    if (It != FrameSlots.end() && It->second.Type) {
-      const TypeRef &Ty = It->second.Type;
-      // A narrower integer load reads the bytes at the slot's address.
-      // Casting the entire slot takes the other end on big-endian targets.
-      if (Ty->Kind == NdTypeKind::Int && P->Type->Kind == NdTypeKind::Int &&
-          Access < Ty->Size)
-        return namedFrameSlot(*P->Operands[0], P->Type);
-      // Only a named source object can supply a field at offset zero.
-      if (Ty->Kind == NdTypeKind::Struct && !Ty->IsEnum && Ty->Size >= Access &&
-          !llvm::StringRef(*Slot).starts_with("var_"))
-        if (auto Field =
-                Ty->displayFieldNameAt(0, static_cast<uint16_t>(Access)))
-          return *Slot + "." + *Field;
+  if (!Disp)
+    return std::nullopt;
+  const auto It = FrameSlots.find(*Disp);
+  if (It == FrameSlots.end())
+    return std::nullopt;
+  const NamedFrameSlot &Slot = It->second;
+  const std::string &Name = Slot.Interior.empty() ? Slot.Name : Slot.Interior;
+  const bool Synthetic = llvm::StringRef(Name).starts_with("var_");
+  if (auto Home = incomingHomeParamName(*Disp))
+    if (Synthetic || Name == *Home)
+      return *Home;
+  const uint16_t Access = P->Type ? P->Type->Size : 0;
+  const TypeRef &Ty = Slot.Type;
+  // Synthetic `var_10` / `var_mN` homes are pointer-sized leftovers, not
+  // CStringT objects. Only a source/PDB slot name may project offset-0.
+  if (Access && !Synthetic && Ty && Ty->Kind == NdTypeKind::Struct &&
+      !Ty->IsEnum && Ty->Size >= Access)
+    if (auto Field = Ty->displayFieldNameAt(0, Access))
+      return Name + "." + *Field;
+  // A byte test of a word spill observes the addressed byte, not the truth
+  // value of the whole local. Use the same subobject view as a narrow store.
+  if (Access && Ty && Access < Ty->Size && P->Type->Kind == NdTypeKind::Int) {
+    // A standalone integer local filled only by full-word stores (e.g.
+    // a processor-pushed CS or SS) already holds the requested low bytes.
+    // Only a value reader can apply the conversion. Never forward this
+    // as a whole-slot copy, or widen a memory access to a shared slot.
+    if (ReadLowBytes && Synthetic && Ty->Kind == NdTypeKind::Int &&
+        !Ty->IsEnum && Ty->Size <= 8 &&
+        (Access == 1 || Access == 2 || Access == 4) && !P->Type->IsEnum &&
+        Slot.MinStoreSize == Ty->Size && !Slot.AddressTaken &&
+        Slot.Interior.empty() && !Slot.RegionBytes &&
+        archLittleEndian(Opts.TheArch)) {
+      *ReadLowBytes = true;
+      return Name;
     }
+    return namedFrameSlot(*P->Operands[0], P->Type);
   }
-  return copyForwardName(*Slot);
+  return copyForwardName(Name);
 }
 
 void HighCWriter::hideCleanupSlotCopyIntoCall(const HighFunc &Func) {

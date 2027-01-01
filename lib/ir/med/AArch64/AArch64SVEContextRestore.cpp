@@ -8,11 +8,16 @@
 /// An ordinary C prologue or epilogue can overwrite those registers.
 //===----------------------------------------------------------------------===//
 
+#include "../../AArch64/AArch64PrivateRegisters.h"
+#include "../../low/AArch64/CarryDispatch.h"
+
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SMETransfer.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
@@ -34,6 +39,8 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
+
+#include <algorithm>
 
 namespace neverd {
 namespace {
@@ -59,6 +66,9 @@ bool positionIndependentContextOperation(const DecodedInsn &I) {
   switch (I.Id) {
   case AARCH64_INS_AND:
   case AARCH64_INS_ORR:
+  case AARCH64_INS_MOVZ:
+  case AARCH64_INS_MOVK:
+  case AARCH64_INS_MOVN:
   case AARCH64_INS_MRS:
   case AARCH64_INS_MSR:
   case AARCH64_INS_PFALSE:
@@ -220,6 +230,11 @@ bool hasMOPSSequence(llvm::ArrayRef<uint8_t> Body) {
 
 std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
                                            AArch64LinuxRoutineABI ABI) {
+  // VBAR owns all slots. A local symbol or the first tail doesn't cut the
+  // array short; edits anywhere in the array invalidate the loader proof.
+  if (ABI == AArch64LinuxRoutineABI::ExceptionVectors &&
+      Image.AArch64LinuxKernel)
+    return Image.AArch64LinuxKernel->vectorEnd(Image, Entry);
   if (const auto *Kernel = Image.AArch64LinuxKernel.get())
     if (const auto It = Kernel->ColdContinuations.find(Entry);
         It != Kernel->ColdContinuations.end()) {
@@ -229,6 +244,21 @@ std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
         return std::nullopt;
       return Part.End;
     }
+  if (aarch64LinuxMemoryRoutine(ABI)) {
+    // The public alias can be unsized even when the position-independent
+    // symbol at the same PC has an exact extent. Use the shortest finite
+    // ownership record, not the display name or the next function.
+    const va_t End = Image.getFunctionMetadataEnd(Entry);
+    if (End == InvalidVA || (End - Entry) % Width ||
+        Image.hasBytePatchIn(Entry, End - Entry))
+      return std::nullopt;
+    const auto *Bytes = Image.readVA(Entry, End - Entry);
+    if (!Bytes || !hasMOPSSequence({Bytes, End - Entry}))
+      return std::nullopt;
+    // The first branch may be patched to fall through into the MOPS path.
+    // Keep both arms and the original alternatives record in one asm block.
+    return End;
+  }
   const auto *Symbol = Image.functionNameSymbolAt(Entry);
   if (!Symbol || !Symbol->Size || Symbol->Size % Width ||
       Symbol->Size > InvalidVA - Entry || Image.functionHasBytePatch(Entry))
@@ -236,12 +266,24 @@ std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
   const auto *Bytes = Image.readVA(Entry, Symbol->Size);
   if (!Bytes)
     return std::nullopt;
-  if (aarch64LinuxMemoryRoutine(ABI)) {
-    if (!hasMOPSSequence({Bytes, Symbol->Size}))
+  if (const auto *Kernel = Image.AArch64LinuxKernel.get())
+    if (const auto It = Kernel->ExceptionBodies.find(Entry);
+        It != Kernel->ExceptionBodies.end()) {
+      if (It->second.End != Entry + Symbol->Size)
+        return std::nullopt;
+      return It->second.End;
+    }
+  if (ABI == AArch64LinuxRoutineABI::KVMDebugSwitch) {
+    // The stored AND/ROR sequence is a template for kvm_update_va_mask,
+    // not the address calculation the running kernel necessarily uses.
+    // Keep its callback and the per-CPU MRS alternative with the body.
+    // An unpatched build still uses ordinary C.
+    const auto *Kernel = Image.AArch64LinuxKernel.get();
+    const va_t End = Entry + Symbol->Size;
+    if (!Kernel || !Kernel->mayPatchInstructions(Image, Entry, End) ||
+        readLE<uint32_t>(Bytes + Symbol->Size - Width) != 0xd65f03c0)
       return std::nullopt;
-    // The first branch may be patched to fall through into the MOPS path.
-    // Keep both arms and the original alternatives record in one asm block.
-    return Entry + Symbol->Size;
+    return End;
   }
   // Some vector stubs only branch out or park here. In a flat image the
   // next symbol can be beyond instruction padding or another code region.
@@ -356,14 +398,14 @@ bool writeContextAddress(llvm::raw_ostream &OS, const DecodedInsn &I,
                          uint32_t Word, va_t At, const BinaryImage &Image,
                          va_t Entry = 0, va_t End = 0,
                          llvm::ArrayRef<va_t> Locations = {},
-                         bool BootContinuation = false) {
+                         bool AllowExternalPage = false) {
   const auto Target = aarch64::decodePCRelativeAddress(Word, At);
-  // Early boot Images lack a BSS extent. An ADRP in a proved continuation
-  // still names an exact page. Preserve it as an external assembler label
-  // without making any bytes available for literal loads or folding.
+  // Early boot can map beyond the kernel (including beyond BSS). A
+  // vector's overflow stack may occupy only part of a page. An ADRP
+  // names an exact page; it does not authorize any literal reads.
   if (!Target ||
       (!Image.getSegmentFor(*Target) &&
-       !(BootContinuation && I.Id == AARCH64_INS_ADRP) &&
+       !(AllowExternalPage && I.Id == AARCH64_INS_ADRP) &&
        (!Image.AArch64LinuxKernel ||
         !Image.AArch64LinuxKernel->LinkerAddresses.contains(*Target))))
     return false;
@@ -386,9 +428,37 @@ bool writeContextAddress(llvm::raw_ostream &OS, const DecodedInsn &I,
 /// overwriting even a single newly loaded register. Use the original leaf
 /// only when its complete body can move and it actually exposes physical state.
 struct PhysicalLeaf {
-  bool Transfer = false, LocalWrite = false, WritesFFR = false;
+  bool Transfer = false, LocalWrite = false, Guarded = false;
+  bool UnboundFFR = false;
+  va_t LastJoin = 0;
+  uint32_t ClearedPredicates = 0;
 
-  bool accepts(const DecodedInsn &I, uint32_t Word) {
+  void branch(va_t Target, va_t Return) {
+    Guarded = true;
+    // A guard that skips directly to RET cannot reach the WRFFR on
+    // that edge. Otherwise a local PFalse must dominate the new path too.
+    if (Target != Return) {
+      LastJoin = std::max(LastJoin, Target);
+      ClearedPredicates = 0;
+    }
+  }
+
+  bool accepts(const DecodedInsn &I, uint32_t Word, va_t Return) {
+    if (I.Id == AARCH64_INS_WRFFR) {
+      const auto Source = aarch64_sve::wrffrPredicate(Word);
+      // Straight-line clears already have a dedicated WRFFR-tail proof,
+      // including the predicate-only form with explicit C clobbers.
+      UnboundFFR |= !Guarded || I.Addr + Width != Return || !Source ||
+                    !(ClearedPredicates & (1u << *Source));
+      return true;
+    }
+    // In a conditional physical flush the upper Z reset is optional,
+    // but the predicate clearing its FFR is not. Track only the final
+    // run of clears, never a value from another arm or a prior write.
+    if (I.Addr >= LastJoin && isAArch64PfalseWord(Word))
+      ClearedPredicates |= 1u << (Word & 15);
+    else
+      ClearedPredicates = 0;
     const AArch64SMETransfer SME{Word};
     if (isAArch64SveRegisterTransferWord(Word) || SME.array() || SME.table()) {
       Transfer = true;
@@ -450,9 +520,6 @@ struct PhysicalLeaf {
     case AARCH64_INS_CNTD:
     case AARCH64_INS_RDFFR:
     case AARCH64_INS_SETFFR:
-      return true;
-    case AARCH64_INS_WRFFR:
-      WritesFFR = true;
       return true;
     default:
       return I.Raw->alias_id == AARCH64_INS_ALIAS_BTI ||
@@ -628,10 +695,11 @@ emitContextAssembly(va_t Entry, const BinaryImage &Image, const uint8_t *Bytes,
     const llvm::StringRef Mnemonic(I.Raw->mnemonic);
     llvm::StringRef Operands(I.Raw->op_str);
     std::string Relative;
-    if (I.Id == AARCH64_INS_B ||
-        ((CheckLeaf || Kernel) &&
-         (I.Id == AARCH64_INS_CBZ || I.Id == AARCH64_INS_CBNZ ||
-          I.Id == AARCH64_INS_TBZ || I.Id == AARCH64_INS_TBNZ))) {
+    // A full-bank helper can conditionally transfer FFR after the bank.
+    // Apply the same local-target and no-skipped-bank proof to these edges.
+    if (I.Id == AARCH64_INS_B || I.Id == AARCH64_INS_CBZ ||
+        I.Id == AARCH64_INS_CBNZ || I.Id == AARCH64_INS_TBZ ||
+        I.Id == AARCH64_INS_TBNZ) {
       const auto &D = I.Raw->detail->aarch64;
       if (!D.op_count || D.operands[D.op_count - 1].type != AARCH64_OP_IMM)
         return {};
@@ -641,6 +709,8 @@ emitContextAssembly(va_t Entry, const BinaryImage &Image, const uint8_t *Bytes,
                   : !CheckLeaf &&
                         (Target <= A || (A < BankBegin && Target > BankBegin))))
         return {};
+      if (CheckLeaf)
+        Leaf.branch(Target, ReturnAddress);
       // Keep register and bit operands of CBZ/TBZ and rebase only the target.
       if (D.op_count > 1)
         Relative = Operands.take_front(Operands.rfind(',') + 1).str() + " ";
@@ -648,7 +718,8 @@ emitContextAssembly(va_t Entry, const BinaryImage &Image, const uint8_t *Bytes,
                              : ".+" + std::to_string(Target - A);
       Operands = Relative;
     } else if (CheckLeaf) {
-      if (Word != kAArch64ContextReturnLR && !Leaf.accepts(I, Word))
+      if (Word != kAArch64ContextReturnLR &&
+          !Leaf.accepts(I, Word, ReturnAddress))
         return {};
     } else if (A != ReturnAddress && (A < BankBegin || A >= BankEnd) &&
                !positionIndependentContextOperation(I) &&
@@ -667,14 +738,90 @@ emitContextAssembly(va_t Entry, const BinaryImage &Image, const uint8_t *Bytes,
       Assembly += Operands;
     }
   }
-  // The dedicated WRFFR-tail proof binds its source to the local clear.
-  if ((CheckLeaf && !Leaf.Transfer && (!Leaf.LocalWrite || Leaf.WritesFFR)) ||
+  if ((CheckLeaf && !Leaf.Transfer && (!Leaf.LocalWrite || Leaf.UnboundFFR)) ||
       hasRelocationProvenanceIn(Image, Entry, End))
     return {};
   if (NeedsSME2 || NeedsSME)
     Assembly.insert(Prefix.size(), NeedsSME2 ? "\n.arch_extension sme2"
                                              : "\n.arch_extension sme");
   return std::make_shared<const std::string>(std::move(Assembly));
+}
+
+// The fragment has its own section and can move independently of the
+// faulting instruction. Never use an offset from the start of .text to
+// refer to it. All branches here were proved local by the loader.
+bool writeUserFixup(llvm::raw_ostream &OS, const BinaryImage &Image,
+                    Decoder &Decode, llvm::StringRef Label, va_t Begin,
+                    va_t End) {
+  const auto *Code = Image.readVA(Begin, End - Begin);
+  if (!Code || Image.hasBytePatchIn(Begin, End - Begin) ||
+      hasRelocationProvenanceIn(Image, Begin, End))
+    return false;
+  const auto Patches = aarch64LinuxPhysicalPatches(Image, Begin, End);
+  if (!Patches || !Patches->empty())
+    return false;
+  OS << ".pushsection .fixup,\"ax\"\n.balign 4\n" << Label << ":\n";
+  for (va_t PC = Begin; PC < End; PC += Width, Code += Width) {
+    DecodedInsn I{};
+    const uint32_t Word = readLE<uint32_t>(Code);
+    if (Decode.decodeOne(Code, Width, PC, I) != Width || !I.Raw ||
+        (Word & 0x3b000000u) == 0x18000000u ||
+        aarch64::decodePCRelativeAddress(Word, PC))
+      return false;
+    OS << I.Raw->mnemonic;
+    if (isContextDirectBranch(I.Id)) {
+      if (!writeContextBranch(OS, I, PC, Begin, End, Image, false))
+        return false;
+    } else if (I.Raw->op_str[0])
+      OS << ' ' << I.Raw->op_str;
+    OS << '\n';
+  }
+  OS << ".popsection\n";
+  return true;
+}
+
+bool writeExceptionTable(
+    llvm::raw_ostream &OS, const BinaryImage &Image, Decoder &Decode,
+    llvm::StringRef Label, va_t Entry,
+    const AArch64LinuxKernelMetadata::ExceptionBody &Body) {
+  const auto &Kernel = *Image.AArch64LinuxKernel;
+  const auto Main = Kernel.exceptionSitesIn(Entry, Body.End);
+  if (Main.empty())
+    return false;
+  std::string Fragment;
+  if (Body.Fragment != Body.FragmentEnd) {
+    Fragment = Label.str() + "_fixup";
+    if (!writeUserFixup(OS, Image, Decode, Fragment, Body.Fragment,
+                        Body.FragmentEnd))
+      return false;
+  }
+  const auto field = [&](va_t Address) {
+    OS << ".long ";
+    if (Entry <= Address && Address < Body.End)
+      OS << Label << '+' << Address - Entry;
+    else if (Body.Fragment <= Address && Address < Body.FragmentEnd)
+      OS << Fragment << '+' << Address - Body.Fragment;
+    else
+      return false;
+    OS << " - .\n";
+    return true;
+  };
+  const auto Format = Main.front().Format;
+  OS << (Format == AArch64LinuxExceptionSite::KVM
+             ? ".pushsection __kvm_ex_table,\"a\"\n.balign 8\n"
+             : ".pushsection __ex_table,\"a\"\n.balign 4\n");
+  for (const auto Sites :
+       {Main, Kernel.exceptionSitesIn(Body.Fragment, Body.FragmentEnd)})
+    for (const auto &Site : Sites) {
+      if (Site.Format != Format ||
+          Image.hasBytePatchIn(Site.Record, Site.size()) || !field(Site.PC) ||
+          !field(Site.Fixup))
+        return false;
+      if (Format == AArch64LinuxExceptionSite::Typed)
+        OS << ".hword " << Site.Type << ", " << Site.Data << '\n';
+    }
+  OS << ".popsection\n";
+  return true;
 }
 
 std::shared_ptr<const std::string>
@@ -1015,9 +1162,229 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
   return {};
 }
 
-std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
-    const LowFunc &Low, const BinaryImage &Image,
-    std::optional<AArch64LinuxRoutineABI> EntryABI) {
+namespace {
+// Low bits represent W8..W17; high bits retain their V16..V31 indices.
+// A write to a scalar subregister also kills the incoming vector.
+constexpr uint32_t DefinedX8 = 1u << 10;
+constexpr uint32_t ScratchW8 = 1u;
+constexpr uint32_t Vectors = 0xffff0000u;
+
+// ADR can be rebased, but the following scaled subtraction still counts
+// bytes from that anchor. LowIR must have proved every path into the BR;
+// the layout alone cannot certify that the selector is bounded.
+bool movableCarryDispatch(const BinaryImage &Image, const LowFunc &Low,
+                          va_t Branch, va_t End,
+                          llvm::ArrayRef<va_t> Locations) {
+  const auto D = aarch64::carryDispatch(Image, Branch);
+  if (!D)
+    return false;
+  const auto It = llvm::find_if(Low.JumpTables, [Branch](const JumpTable &T) {
+    return T.InsnAddr == Branch;
+  });
+  if (It == Low.JumpTables.end() || !It->OriginalAddressSelector ||
+      It->AnalysisOnly || It->MutatedUnsafe)
+    return false;
+  const auto Anchor = contextOffset(D->Anchor, Low.Entry, End, Locations);
+  va_t Expected = Branch + Width + D->Stride;
+  if (!Anchor || It->Targets.size() != (D->Anchor - Expected) / D->Stride)
+    return false;
+  for (va_t Target : It->Targets) {
+    const auto Offset = contextOffset(Target, Low.Entry, End, Locations);
+    if (Target != Expected || !Offset ||
+        *Anchor - *Offset != D->Anchor - Target)
+      return false;
+    Expected += D->Stride;
+  }
+  return true;
+}
+
+struct PrivateRegisterProof {
+  AArch64PrivateRegisters Result;
+  uint32_t WideScratch = 0;
+  uint32_t ReadVectors = 0, BlockVectors = 0, ExitVectors = Vectors;
+  uint8_t Updated = 0;
+  bool OnlyVectorUpdates = true;
+  bool HasReturn = false, UsesStack = false;
+  unsigned Block = 0;
+
+  // For an assembly leaf, W7 may be live even though W3..W6 are not.
+  // Bind only GP inputs proved live at entry, never all lower positions.
+  // A later read must already have an exact entry witness, an entry
+  // definition or a local definition. Otherwise leave ordinary analysis
+  // alone rather than guess across a merge.
+  uint8_t Inputs = 0, Wide = 0, EntryDefs = 0, LocalDefs = 0;
+  bool Uncertain = false;
+
+  void readArgument(uint8_t Bit, bool Full) {
+    if ((EntryDefs | LocalDefs) & Bit)
+      return;
+    if (Block) {
+      if (!(Inputs & Bit) || (Full && !(Wide & Bit)))
+        Uncertain = true;
+      return;
+    }
+    Inputs |= Bit;
+    if (Full)
+      Wide |= Bit;
+  }
+
+  void finishLeaf() {
+    // A local helper can take a whole bank of Q registers without any
+    // scratch GPR. Both Q0 and Q1 must be updated in place, and every
+    // data write must have that form. A high Q read even after a branch
+    // is necessarily an entry value: no instruction can have written it.
+    if (OnlyVectorUpdates && !UsesStack && (Updated & 3) == 3 && ReadVectors) {
+      Result.VectorPair = true;
+      // Entry and common exit reads are unconditional. A branch may skip
+      // other registers on both sides of the BL. If there is no common
+      // witness, require the caller to have prepared all of them.
+      Result.Inputs |= ExitVectors;
+      if (!(Result.Inputs & Vectors))
+        Result.Inputs |= ReadVectors;
+    }
+    // Do not infer a narrow private input from a pointer, an address
+    // component or a register the body defines itself. X8 additionally
+    // has the AAPCS64 hidden result-pointer role.
+    Result.Inputs &=
+        ~(WideScratch | (Result.Writes & AArch64PrivateRegisters::Words));
+    if (UsesStack) {
+      Result.Inputs &= Vectors | ScratchW8;
+      return;
+    }
+    if (!Result.isPrivateLeaf() || Uncertain)
+      return;
+    auto &Plan = Result.Arguments.emplace();
+    for (unsigned I = 0; I < 8; ++I) {
+      const unsigned Bit = 1u << I;
+      if (Inputs & Bit)
+        Plan.Parameters.push_back({SourceABICarrierKind::IntegerRegister,
+                                   a64reg::X0 + 8 * I, 0,
+                                   static_cast<uint16_t>(Wide & Bit ? 8 : 4)});
+    }
+  }
+
+  bool observe(Decoder &Decode, const DecodedInsn &I, uint32_t Word,
+               const LowFunc &Low) {
+    if (!I.AArch64Occurrence || !I.AArch64Occurrence->HasRegisterAccess)
+      return false;
+    while (Block < Low.Blocks.size() && I.Addr >= Low.Blocks[Block].EndAddr) {
+      ++Block;
+      LocalDefs = 0;
+      BlockVectors = 0;
+    }
+    if (Block == Low.Blocks.size() || I.Addr < Low.Blocks[Block].StartAddr)
+      return false;
+    if (Result.Steps.empty() || Result.Steps.back().Block != Block ||
+        Result.Steps.back().Target != InvalidVA)
+      Result.Steps.push_back({Block});
+    auto &Step = Result.Steps.back();
+    if (I.Id == AARCH64_INS_BL) {
+      const auto Target = branch::a64BranchTarget(Word, I.Addr);
+      if (!Target)
+        return false;
+      Result.HasCall = true;
+      Step.Target = *Target;
+      Step.Site = I.Addr;
+    }
+    HasReturn |= Word == kAArch64ContextReturnLR;
+    // The context writer separately verifies the BR and its moved slots.
+    // Other than that local dispatch, allow only a normal RET, local
+    // direct branches and direct calls. No trap or BLR.
+    if (Word != kAArch64ContextReturnLR && I.Id != AARCH64_INS_BR &&
+        ((Word & 0xfe000000u) == 0xd6000000u ||
+         (Word & 0xff000000u) == 0xd4000000u || I.Id == AARCH64_INS_UDF))
+      return false;
+    const auto &Detail = I.Raw->detail->aarch64;
+    const auto Ops = llvm::ArrayRef(Detail.operands, Detail.op_count);
+    for (const auto &Op : Ops) {
+      if (Op.type == AARCH64_OP_MEM ||
+          (Op.type == AARCH64_OP_REG && Op.vector_index >= 0))
+        OnlyVectorUpdates = false;
+      if (Op.type == AARCH64_OP_MEM && Op.mem.index >= AARCH64_REG_W8 &&
+          Op.mem.index <= AARCH64_REG_W17)
+        WideScratch |= 1u << (Op.mem.index - AARCH64_REG_W8);
+    }
+    cs_regs Reads{}, Writes{};
+    uint8_t NR = 0, NW = 0;
+    if (cs_regs_access(Decode.getHandle(), I.Raw, Reads, &NR, Writes, &NW) !=
+        CS_ERR_OK)
+      return false;
+    uint8_t ReadArgs = 0;
+    for (auto Reg : llvm::ArrayRef(Reads, NR)) {
+      const auto R = mapCapstoneReg(static_cast<aarch64_reg>(Reg));
+      UsesStack |= R.Offset == a64reg::SP || R.Offset == a64reg::X29;
+      if (Reg >= AARCH64_REG_Q0 && Reg <= AARCH64_REG_Q7)
+        ReadArgs |= 1u << (Reg - AARCH64_REG_Q0);
+      if (R.Offset >= a64reg::V(0) && R.Offset <= a64reg::V(7))
+        Uncertain = true; // Do not substitute a GP-only plan for FP arguments.
+      if (R.Offset <= a64reg::X7)
+        readArgument(1u << (R.Offset / 8), R.Size == 8);
+      if (R.Offset >= a64reg::X8 && R.Offset <= a64reg::X17) {
+        const uint32_t Bit = 1u << ((R.Offset - a64reg::X8) / 8);
+        if (R.Size == 8)
+          WideScratch |= Bit;
+        else if (!Block)
+          Result.Inputs |= Bit & ~Result.Writes;
+      }
+      if (Reg == AARCH64_REG_X8 && !(Step.Prepared & DefinedX8))
+        Step.ReadsIncomingX8 = true;
+      if (Reg >= AARCH64_REG_Q16 && Reg <= AARCH64_REG_Q31) {
+        const uint32_t Bit = 1u << (Reg - AARCH64_REG_Q0);
+        ReadVectors |= Bit;
+        BlockVectors |= Bit;
+        if (!Block)
+          Result.Inputs |= Bit & ~Result.Writes;
+      }
+    }
+    if (Word == kAArch64ContextReturnLR)
+      ExitVectors &= BlockVectors;
+    for (auto Reg : llvm::ArrayRef(Writes, NW)) {
+      const auto R = mapCapstoneReg(static_cast<aarch64_reg>(Reg));
+      if (Reg >= AARCH64_REG_Q0 && Reg <= AARCH64_REG_Q7 &&
+          (ReadArgs & (1u << (Reg - AARCH64_REG_Q0))))
+        Updated |= 1u << (Reg - AARCH64_REG_Q0);
+      else if (Reg != AARCH64_REG_NZCV)
+        OnlyVectorUpdates = false;
+      if (R.Offset <= a64reg::X7)
+        (Block ? LocalDefs : EntryDefs) |= 1u << (R.Offset / 8);
+      // Unmapped tuples and scalable aliases cannot prove Q preservation.
+      if (!R.Size || (R.Offset >= a64reg::Z(16) && R.Offset <= a64reg::Z(31)))
+        return false;
+      uint32_t Bit;
+      bool Full;
+      if (R.Offset >= a64reg::X8 && R.Offset <= a64reg::X17) {
+        Bit = 1u << ((R.Offset - a64reg::X8) / 8);
+        Full = R.Size == 4;
+        if (Bit == ScratchW8)
+          Step.Prepared |= DefinedX8;
+      } else if (R.Offset >= a64reg::V(16) && R.Offset <= a64reg::V(31)) {
+        Bit = 1u << ((R.Offset - a64reg::V0) / aarch64_sve::kNeonStorageBytes);
+        const bool Lane = !Ops.empty() && Ops.front().type == AARCH64_OP_REG &&
+                          Ops.front().reg == Reg &&
+                          Ops.front().vector_index >= 0;
+        Full = R.Size == aarch64_sve::kNeonStorageBytes && !Lane;
+      } else {
+        continue;
+      }
+      Result.Writes |= Bit;
+      Step.Killed |= Bit;
+      if (Full)
+        Step.Prepared |= Bit;
+      else
+        Step.Prepared &= ~Bit;
+    }
+    return true;
+  }
+};
+
+enum class RegisterContext { General, Private, SavedLink };
+} // namespace
+
+static std::shared_ptr<const std::string>
+generalRegisterContext(const LowFunc &Low, const BinaryImage &Image,
+                       std::optional<AArch64LinuxRoutineABI> EntryABI,
+                       RegisterContext Kind,
+                       PrivateRegisterProof *Proof = nullptr) {
   if (Low.AnalysisOnly)
     return {};
   llvm::SmallVector<va_t, 32> Locations;
@@ -1093,10 +1460,35 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
   // Linux body ending there has no ordinary C epilogue.
   const bool ExceptionTail =
       !EntryABI && Image.AArch64LinuxKernel && Last == 0xd69f03e0u;
-  const bool PhysicalABI = EntryABI || ExceptionTail;
+  const bool RegisterBody = Kind != RegisterContext::General;
+  const bool PhysicalABI = EntryABI || ExceptionTail || RegisterBody;
   if ((!PhysicalABI && Last != kAArch64ContextReturnLR) ||
-      (!Locations.empty() && !ExceptionTail))
+      (!Locations.empty() && !ExceptionTail && !Proof))
     return {};
+  if (RegisterBody) {
+    // A detached continuation can follow unrelated, patchable functions.
+    // Check only the runs that will actually be emitted. A patch that
+    // crosses either edge of a run still overlaps it.
+    const auto Fixed = [&](va_t Begin, va_t After) {
+      const auto &Kernel = *Image.AArch64LinuxKernel;
+      const auto Labels = aarch64LinuxJumpLabelsFrom(Image, Begin);
+      return (Labels.empty() || Labels.front().Site >= After) &&
+             Kernel.exceptionSitesIn(Begin, After).empty() &&
+             !Kernel.mayPatchInstructions(Image, Begin, After) &&
+             !hasRelocationProvenanceIn(Image, Begin, After);
+    };
+    va_t Begin = Low.Entry;
+    for (size_t I = 1; I < Locations.size(); ++I) {
+      const auto After = Locations[I - 1] + Width;
+      if (After == Locations[I])
+        continue;
+      if (!Fixed(Begin, After))
+        return {};
+      Begin = Locations[I];
+    }
+    if (!Fixed(Begin, End))
+      return {};
+  }
   GeneralRegisterContext Context;
   bool HasBranch = false, HasCall = false, FallsThrough = false;
   Decoder Decode;
@@ -1110,9 +1502,39 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
         Locations.empty() ? Low.Entry + Index * Width : Locations[Index];
     const auto *At = Body + (A - Low.Entry);
     const uint32_t Word = readLE<uint32_t>(At);
+    // Do not disassemble .org zero fill as UDF or add a fallthrough at a
+    // page boundary. Live NOPs *before* a vector branch are patch sites.
+    if (EntryABI == AArch64LinuxRoutineABI::ExceptionVectors &&
+        (Word == 0 || Word == aarch64::kNop)) {
+      constexpr auto Stride = AArch64LinuxKernelMetadata::VectorStride;
+      const unsigned Bytes = Stride - (A - Low.Entry) % Stride;
+      if (Bytes <= End - A) {
+        unsigned N = Width;
+        while (N < Bytes && readLE<uint32_t>(At + N) == Word)
+          N += Width;
+        if (N == Bytes) {
+          if (Word)
+            OS << ".fill " << Bytes / Width << ", 4, "
+               << llvm::format_hex(Word, 10);
+          else
+            OS << ".zero " << Bytes;
+          Index += Bytes / Width - 1;
+          if (A + Bytes != End)
+            OS << '\n';
+          continue;
+        }
+      }
+    }
     DecodedInsn I{};
     if (Decode.decodeOne(At, Width, A, I) != Width || !I.Raw)
       return {};
+    if (Proof) {
+      if (I.Id == AARCH64_INS_BR &&
+          !movableCarryDispatch(Image, Low, A, End, Locations))
+        return {};
+      if (!Proof->observe(Decode, I, Word, Low))
+        return {};
+    }
     if (ExceptionTail &&
         (I.Id == AARCH64_INS_RET || I.Id == AARCH64_INS_BR ||
          I.Id == AARCH64_INS_RETAA || I.Id == AARCH64_INS_RETAB))
@@ -1123,6 +1545,10 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     if (isContextDirectBranch(I.Id)) {
       OS << I.Raw->mnemonic;
       const bool Call = I.Id == AARCH64_INS_BL;
+      if (Call && Proof &&
+          contextOffset(Proof->Result.Steps.back().Target, Low.Entry, End,
+                        Locations))
+        return {}; // A local branch-and-link is not an independent caller.
       if (!writeContextBranch(OS, I, A, Low.Entry, End, Image,
                               Call || (EntryABI && !Matrix), {}, Locations))
         return {};
@@ -1133,7 +1559,9 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
       OS << I.Raw->mnemonic;
       if (!writeContextAddress(
               OS, I, Word, A, Image, Low.Entry, End, Locations,
-              EntryABI == AArch64LinuxRoutineABI::TailBranchContinuation))
+              EntryABI == AArch64LinuxRoutineABI::TailBranchContinuation ||
+                  EntryABI == AArch64LinuxRoutineABI::ExceptionVectors ||
+                  Kind == RegisterContext::SavedLink))
         return {};
     } else if (Literal) {
       if (!Image.readVA(Literal->Address, Literal->Width) ||
@@ -1182,6 +1610,20 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     if (A + Width != End)
       OS << '\n';
   }
+  if (Proof) {
+    if (!Proof->HasReturn || FallsThrough)
+      return {};
+    if (HasCall) {
+      if (!(Proof->Result.Writes & Vectors))
+        return {};
+    } else {
+      Proof->finishLeaf();
+      if (!(Proof->Result.Inputs & Vectors) ||
+          ((Proof->WideScratch | Proof->Result.Writes) & ScratchW8) ||
+          Image.findExportAt(Low.Entry))
+        return {};
+    }
+  }
   if (Matrix && FallsThrough)
     return {};
   const bool Platform = Context.TransfersPlatform && Context.SystemContext &&
@@ -1190,9 +1632,11 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
                          getTargetRegInfo(Arch::AArch64)
                              .isPlatformRegister(a64reg::X18, Image.Format));
   if ((!PhysicalABI && !Platform && (HasBranch || !Context.hasGeneralBank())) ||
-      hasRelocationProvenanceIn(Image, Low.Entry, End))
+      (!RegisterBody && hasRelocationProvenanceIn(Image, Low.Entry, End)))
     return {};
-  auto Patches = aarch64LinuxPhysicalPatches(Image, Low.Entry, End);
+  std::optional<std::vector<AArch64LinuxPhysicalPatch>> Patches(std::in_place);
+  if (!RegisterBody)
+    Patches = aarch64LinuxPhysicalPatches(Image, Low.Entry, End);
   if (!Patches)
     return {};
   if (!Locations.empty()) {
@@ -1218,42 +1662,43 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
   // Named entry labels may share a continuation by falling through into
   // the next symbol. An alternative can make a terminal instruction fall
   // through too. The recompiled definition has its own layout.
-  if ((FallsThrough &&
-       EntryABI != AArch64LinuxRoutineABI::ExceptionTrampoline) ||
-      PatchesEnd) {
+  // These frames end in ERET and a speculation barrier. The barrier's
+  // alternative cannot create a successor after the proved ERET.
+  if (EntryABI != AArch64LinuxRoutineABI::KVMHostExit &&
+      EntryABI != AArch64LinuxRoutineABI::ExceptionFrame &&
+      EntryABI != AArch64LinuxRoutineABI::ExceptionTrampoline &&
+      (FallsThrough || PatchesEnd)) {
     const auto *Segment = Image.getSegmentFor(End);
     if (!Segment || !Segment->isExecutable())
       return {};
     OS << "\nb __neverd_aarch64_code_" << llvm::format_hex_no_prefix(End, 1);
   }
 
-  // The guest's SError window has two exceptional edges that are not
-  // direct branches. Preserve the PC-relative KVM records in the same
-  // assembly block so moving the entry also moves both fault targets.
-  const AArch64LinuxKernelMetadata::GuestExitWindow *Guest = nullptr;
-  if (EntryABI && Image.AArch64LinuxKernel)
-    for (const auto &Window : Image.AArch64LinuxKernel->GuestExitWindows)
+  // Exception edges are not ordinary branches. Relocate the faulting PC
+  // and its fixup together, including the two PCs in a guest SError window.
+  std::optional<AArch64LinuxKernelMetadata::ExceptionBody> Exceptions;
+  if (EntryABI && Image.AArch64LinuxKernel) {
+    const auto &Kernel = *Image.AArch64LinuxKernel;
+    if (const auto It = Kernel.ExceptionBodies.find(Low.Entry);
+        It != Kernel.ExceptionBodies.end())
+      Exceptions = It->second;
+    for (const auto &Window : Kernel.GuestExitWindows)
       if (Low.Entry <= Window.Start && Window.Start < End) {
-        if (Window.End > End || Guest || !Locations.empty() ||
-            Image.hasBytePatchIn(Window.StartRecord, 8) ||
-            Image.hasBytePatchIn(Window.EndRecord, 8))
+        if (Window.End > End || Exceptions || !Locations.empty())
           return {};
-        Guest = &Window;
+        Exceptions.emplace(End);
       }
-  if (Patches->empty() && !Guest)
+  }
+  if (Patches->empty() && !Exceptions)
     return std::make_shared<const std::string>(std::move(Assembly));
 
   std::string Patched, Label;
   llvm::raw_string_ostream Alt(Patched), LabelOS(Label);
   LabelOS << ".Lneverd_aarch64_" << llvm::format_hex_no_prefix(Low.Entry, 1);
   Alt << Label << ":\n" << Assembly << '\n';
-  if (Guest) {
-    Alt << ".pushsection __kvm_ex_table,\"a\"\n.balign 8\n";
-    for (va_t PC : {Guest->Start, Guest->Start + Width})
-      Alt << ".long " << Label << '+' << PC - Low.Entry << " - .\n.long "
-          << Label << '+' << Guest->Fixup - Low.Entry << " - .\n";
-    Alt << ".popsection\n";
-  }
+  if (Exceptions &&
+      !writeExceptionTable(Alt, Image, Decode, Label, Low.Entry, *Exceptions))
+    return {};
   for (const auto &Patch : *Patches) {
     if (!Patch.Callback) {
       const auto *Replacement = Image.readVA(Patch.Replacement, Patch.Size);
@@ -1311,6 +1756,221 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
   }
   Patched.pop_back();
   return std::make_shared<const std::string>(std::move(Patched));
+}
+
+std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
+    const LowFunc &Low, const BinaryImage &Image,
+    std::optional<AArch64LinuxRoutineABI> EntryABI) {
+  return generalRegisterContext(Low, Image, EntryABI, RegisterContext::General);
+}
+
+std::shared_ptr<const std::string>
+recoverAArch64StacklessLinkContext(const LowFunc &Low,
+                                   const BinaryImage &Image) {
+  if (Low.Blocks.empty() || Low.Blocks.back().Ops.empty())
+    return {};
+  const auto &Exit = Low.Blocks.back().Ops.back();
+  if (Exit.Opcode != NdOp::RETURN || Exit.NumInputs != 1 ||
+      !Exit.Inputs[0].isReg() || Exit.Inputs[0].Size != 8 ||
+      Exit.Inputs[0].Offset < a64reg::X19 ||
+      Exit.Inputs[0].Offset > a64reg::X28 ||
+      !Low.UnsafeIndirectBranchAddresses.empty() || !Image.AArch64LinuxKernel)
+    return {};
+  // No compiler frame can be added here: the incoming boot parameters
+  // and the link across BL occupy registers outside of the C call ABI.
+  return generalRegisterContext(Low, Image, std::nullopt,
+                                RegisterContext::SavedLink);
+}
+
+AArch64PrivateRegisters inspectAArch64PrivateRegisters(const LowFunc &Low,
+                                                       const BinaryImage &Image,
+                                                       bool AsCallee) {
+  if (Low.Blocks.empty() || Low.AnalysisOnly ||
+      !Low.hasCompleteLiftCoverage() ||
+      !Low.UnsafeIndirectBranchAddresses.empty() ||
+      Image.AArch64LinuxKernel->isReplacementStorage(Low.Entry) ||
+      Low.DecodedInstructionCount > limits::ir::kSourceRegisterCallOps)
+    return {};
+  const auto &First = Low.Blocks.front();
+  const auto scratch = [](const NdVar &V) {
+    return V.isReg() && V.Size == aarch64_sve::kNeonStorageBytes &&
+           V.Offset >= a64reg::V(16) && V.Offset <= a64reg::V(31);
+  };
+  const auto touches = [](const LowBlock &B, auto Register) {
+    return llvm::any_of(B.Ops, [&](const LowOp &Op) {
+      return Register(Op.Output) ||
+             llvm::any_of(llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs),
+                          Register);
+    });
+  };
+  // Filter on LowIR before initializing a decoder or chasing callees.
+  if (First.InstructionBoundaries.empty())
+    return {};
+  const bool WithWord =
+      touches(First, scratch) &&
+      (AsCallee || llvm::any_of(Low.Blocks, [&](const LowBlock &B) {
+         return touches(B, [](const NdVar &V) {
+           return V.isReg() && V.Offset >= a64reg::X8 &&
+                  V.Offset <= a64reg::X17;
+         });
+       }));
+  if (!WithWord) {
+    // The selector can branch before the first vector operation. Scan
+    // destinations only on the scalar fast path.
+    bool Prepares = false, Q0 = false, Q1 = false;
+    for (const auto &B : Low.Blocks)
+      for (const auto &Op : B.Ops) {
+        const auto &V = Op.Output;
+        if (V.Size != aarch64_sve::kNeonStorageBytes || !V.isReg())
+          continue;
+        Prepares |= scratch(V);
+        Q0 |= V.Offset == a64reg::V(0);
+        Q1 |= V.Offset == a64reg::V(1);
+      }
+    if (!(Q0 && Q1) &&
+        (!Prepares || llvm::none_of(Low.Blocks, [](const LowBlock &B) {
+          return llvm::any_of(
+              B.Ops, [](const LowOp &Op) { return Op.Opcode == NdOp::CALL; });
+        })))
+      return {};
+  }
+
+  PrivateRegisterProof Proof;
+  Proof.Result.Body = generalRegisterContext(Low, Image, std::nullopt,
+                                             RegisterContext::Private, &Proof);
+  if (!Proof.Result.Body)
+    return {};
+  return std::move(Proof.Result);
+}
+
+// A register must be prepared on every path reaching the BL. Use a
+// descending must-analysis, including loop backedges. A prior call kills
+// all evidence unless its entire leaf proves the corresponding register
+// untouched; no assumption of preservation from ordinary AAPCS64.
+bool bindAArch64PrivateCalls(
+    const LowFunc &Low, const AArch64PrivateRegisters &Caller,
+    const std::map<va_t, AArch64PrivateRegisters> &Functions,
+    std::map<SourceCallOccurrenceKey, FixedIntegerCallArguments> &Sites) {
+  // Only bits 0..10 and 16..31 are generated. All bits set is the
+  // meet identity and marks an as-yet unreachable block, not evidence.
+  constexpr uint32_t Unreached = ~0u;
+  llvm::SmallVector<uint32_t, 8> Out(Low.Blocks.size(), Unreached);
+  bool Changed, Matched;
+  do {
+    Changed = Matched = false;
+    size_t I = 0;
+    for (unsigned B = 0; B < Low.Blocks.size(); ++B) {
+      uint32_t State = B ? Unreached : 0;
+      for (int P : Low.Blocks[B].Preds)
+        State &= Out[P];
+      while (I < Caller.Steps.size() && Caller.Steps[I].Block == B) {
+        const auto &Step = Caller.Steps[I++];
+        if (State == Unreached)
+          continue;
+        // The caller may itself take result storage before reusing
+        // W8. Never discard that incoming X8 contract.
+        if (Step.ReadsIncomingX8 && !(State & DefinedX8))
+          return false;
+        State = (State & ~Step.Killed) | Step.Prepared;
+        if (Step.Target == InvalidVA)
+          continue;
+        const auto It = Functions.find(Step.Target);
+        if (It == Functions.end() || It->second.HasCall) {
+          State = 0;
+          continue;
+        }
+        const auto &Leaf = It->second;
+        const auto Required = Leaf.Inputs & AArch64PrivateRegisters::Words;
+        if (Leaf.VectorPair ? (State & Leaf.Inputs) == Leaf.Inputs
+                            : Required && (State & Required) == Required &&
+                                  (State & Leaf.Inputs & Vectors))
+          Matched = true;
+        State &= ~Leaf.Writes;
+      }
+      Changed |= State != Out[B];
+      Out[B] = State;
+    }
+  } while (Changed);
+  if (!Matched)
+    return false;
+
+  // The assembly carries the private inputs. Expose just the proved
+  // ordinary GP operands at each original BL, even on a caller-only
+  // selection. Do not apply this plan to other callers of the same VA.
+  size_t Index = 0;
+  for (const auto &Block : Low.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::CALL)
+        continue;
+      while (Index < Caller.Steps.size() &&
+             (Caller.Steps[Index].Site == InvalidVA ||
+              Caller.Steps[Index].Site < Op.Addr))
+        ++Index;
+      if (Index == Caller.Steps.size())
+        return true;
+      const auto &Step = Caller.Steps[Index];
+      if (Op.Addr != Step.Site)
+        continue;
+      const auto It = Functions.find(Step.Target);
+      if (It == Functions.end() || !It->second.Arguments)
+        continue;
+      if (auto Site = sourceCallOccurrenceKey(Op, Arch::AArch64);
+          Site && Site->StaticTarget == Step.Target)
+        Sites.try_emplace(*Site, *It->second.Arguments);
+    }
+  return true;
+}
+
+std::shared_ptr<const std::string>
+recoverAArch64RegisterLeaf(const LowFunc &Low, const BinaryImage &Image) {
+  // In normal C, X8 can hold the address of a caller-owned aggregate.
+  // It does not explain a second, independent scratch live-in. Require
+  // both and a complete straight-line sequence that cannot access the
+  // buffer, spill it, or forward it to a callee.
+  if (!Image.AArch64LinuxKernel || Low.Blocks.size() != 1 || Low.AnalysisOnly ||
+      !Low.hasCompleteLiftCoverage())
+    return {};
+  const auto &Block = Low.Blocks.front();
+  uint32_t Defined = 0, Inputs = 0;
+  const auto scratch = [](const NdVar &V) -> uint32_t {
+    if (!V.isReg() || V.Offset < a64reg::X8 || V.Offset > a64reg::X17)
+      return 0;
+    return 1u << ((V.Offset - a64reg::X8) / 8);
+  };
+  for (const auto &Op : Block.Ops) {
+    if (Op.Opcode == NdOp::RETURN)
+      break;
+    for (const auto &V : llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs))
+      Inputs |= scratch(V) & ~Defined;
+    Defined |= scratch(Op.Output);
+  }
+  if (!(Inputs & 1) || Inputs == 1)
+    return {};
+  const auto Count = Block.InstructionBoundaries.size();
+  if (!Count || Count > (InvalidVA - Low.Entry) / Width)
+    return {};
+  const auto End = Low.Entry + Count * Width;
+  const auto *Code = Image.readVA(Low.Entry, Count * Width);
+  if (!Code ||
+      readLE<uint32_t>(Code + (Count - 1) * Width) != kAArch64ContextReturnLR ||
+      Image.hasBytePatchIn(Low.Entry, Count * Width))
+    return {};
+  const auto Labels = aarch64LinuxJumpLabelsFrom(Image, Low.Entry);
+  if (!Labels.empty() && Labels.front().Site < End)
+    return {};
+  for (size_t I = 0; I + 1 < Count; ++I) {
+    const auto Word = readLE<uint32_t>(Code + I * Width);
+    if (!I && Word == 0xd503245f) // BTI c
+      continue;
+    // Only the data-processing (register / immediate) encoding groups,
+    // excluding ADR and ADRP. No branch, memory, or system instructions.
+    if ((Word & 0x0e000000) != 0x0a000000 &&
+        ((Word & 0x1c000000) != 0x10000000 ||
+         (Word & 0x1f000000) == 0x10000000))
+      return {};
+  }
+  return generalRegisterContext(Low, Image, std::nullopt,
+                                RegisterContext::Private);
 }
 
 } // namespace neverd

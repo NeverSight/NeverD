@@ -18,6 +18,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../HighExprUseCounts.h"
+#include "../HighKernelSite.h"
 #include "HighCFSimplifyDetail.h"
 #include "HighSourceRegions.h"
 
@@ -642,11 +643,8 @@ static bool isTailValue(const HighExpr &E, unsigned Depth = 0) {
   }
 }
 
-// A linked kernel site has a physical identity. In particular,
-// duplicating WARN_ONCE gives each incoming path a separate done bit.
 static bool requiresSingleOccurrence(const HighExpr &E) {
-  return E.IntrinsicId == Intrinsic::X86LinuxWarn ||
-         E.IntrinsicId == Intrinsic::X86LinuxJumpLabel ||
+  return isLinkedKernelSite(E.IntrinsicId) ||
          (E.SourceCallHint &&
           E.SourceCallHint->requiresUniqueSourceOccurrence());
 }
@@ -1531,39 +1529,6 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
 ///  * a block entered only by one forward `if (c) goto X;`, placed after a
 ///    terminator and ending in `return`/`goto`, moves into that `if`.
 ///  * `if (c) { ...; goto Y; } S...; Y:`  ->  `if (c) { ... } else { S... }`.
-/// True when \p Stmts contains a break or continue that would bind to a loop
-/// wrapped around it.  A nested loop owns both; a switch owns only break.
-static bool hasLooseBreakOrContinue(llvm::ArrayRef<HighStmt> Stmts,
-                                    bool InSwitch = false) {
-  for (const HighStmt &S : Stmts) {
-    if (S.Kind == StmtKind::Continue ||
-        (S.Kind == StmtKind::Break && !InSwitch))
-      return true;
-    switch (S.Kind) {
-    case StmtKind::While:
-    case StmtKind::DoWhile:
-    case StmtKind::For:
-      break;
-    case StmtKind::Switch:
-      for (const auto &C : S.Cases)
-        if (hasLooseBreakOrContinue(C.Body, /*InSwitch=*/true))
-          return true;
-      if (hasLooseBreakOrContinue(S.DefaultBody, /*InSwitch=*/true))
-        return true;
-      break;
-    default:
-      if (hasLooseBreakOrContinue(S.Body, InSwitch) ||
-          hasLooseBreakOrContinue(S.ElseBody, InSwitch))
-        return true;
-      for (const auto &ClauseBody : S.EHClauseBodies)
-        if (hasLooseBreakOrContinue(ClauseBody, InSwitch))
-          return true;
-      break;
-    }
-  }
-  return false;
-}
-
 bool loopsForArmsJumpingBack(std::vector<HighStmt> &Body,
                              const std::set<va_t> &DispatcherEntries) {
   std::map<va_t, unsigned> Uses, Starts;

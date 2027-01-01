@@ -83,7 +83,8 @@ bool eliminateHighDeadPhiCopies(HighFunc &Function);
 /// The same, once a caller has dropped the reads of a result.  A call whose
 /// value then reaches no read stands as a statement of its own: the local its
 /// value would go to may hold other values elsewhere, and a callee that returns
-/// nothing has no value to give it.
+/// nothing has no value to give it. Multi-output intrinsic assignments still
+/// own their other result bindings, independent of the scalar destination.
 bool eliminateHighDeadResults(HighFunc &Function);
 /// Give the locals that same-register PHI copies join one name when their
 /// live ranges never overlap, and drop the copies that become self-copies.

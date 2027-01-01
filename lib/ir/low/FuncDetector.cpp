@@ -405,8 +405,7 @@ bool runsIntoAArch64(const BinaryImage &Img, Decoder &Dec, va_t Addr,
   if (isAArch64BlockEndWord(Before) || isAArch64CallWord(Before) ||
       (isFunctionEntryMarkerWordAArch64(At) &&
        (!isAArch64FramePushWord(At) ||
-        func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(Img, Addr,
-                                                               NoReturn))))
+        func_detect_detail::aarch64EntryAtMarker(Img, Addr, NoReturn) == Addr)))
     return false;
   // Alignment NOPs do not end a block themselves. Skip only those words
   // when an actual terminator before them proves the padding is unreachable.
@@ -1534,6 +1533,12 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       if (Sym.Size != 0 && Sym.Size <= InvalidVA - Sym.Addr)
         SizedRanges.emplace_back(Sym.Addr, Sym.Addr + Sym.Size);
     }
+    // VBAR tables can be NOTYPE symbols with an interior BL used only to
+    // prime the return stack. Keep stated callable aliases, not BL guesses.
+    if (const auto &Kernel = Img.AArch64LinuxKernel)
+      for (const auto &[Start, End] : Kernel->VectorEnds)
+        if (!Img.hasBytePatchIn(Start, End - Start))
+          SizedRanges.emplace_back(Start, End);
     // A decoded FDE supplies an exact extent even when a pre-existing COFF
     // function symbol has no size. KnownCodeRanges can also contain coarse
     // coverage, so only the format-authenticated FDE contributes here.
@@ -2110,14 +2115,13 @@ void FuncDetector::scanCallTargets(
         const va_t Entry = Markers[I];
         // A forwarding branch can leave its old frame save in linker-owned
         // code. A direct BL to it contributes independent evidence.
+        const bool Seeded = Out.contains(Entry);
         if (A64->alreadyKnown(Entry) || FollowsCalledTest(Entry) ||
-            (!Out.contains(Entry) && machOInteriorAddressOwner(Img, Entry)) ||
-            !func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(
-                Img, Entry, A64->Callees,
-                A64Entries.lastConditionalTarget(Entry)))
+            (!Seeded && machOInteriorAddressOwner(Img, Entry)))
           Markers[I] = InvalidVA;
-        else if (Img.AArch64LinuxKernel && !Out.contains(Entry))
-          Markers[I] = func_detect_detail::aarch64KernelMarkerStart(Img, Entry);
+        else
+          Markers[I] = func_detect_detail::aarch64EntryAtMarker(
+              Img, Entry, A64->Callees, &A64Entries, !Seeded);
       }
     });
     for (va_t Start : Markers)

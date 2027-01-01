@@ -26,6 +26,11 @@ public:
   /// read-only mapping and crosses no known data object boundary.
   std::optional<va_t> readOnlyOwner(va_t Address, uint64_t Size) const;
 
+  /// A linked table and its preceding bytes share one file-backed data
+  /// section. Only the table may contain fixups. This establishes storage
+  /// for a runtime read, not immutable contents or a larger symbol.
+  bool hasTablePrefix(va_t Begin, va_t Table, uint64_t Size) const;
+
   /// An anchor can name a different object in the same data section.
   /// Validate the actual access, including possible zero-filled storage.
   /// An unlinked object must identify that section via the relocation.
