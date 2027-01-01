@@ -6,14 +6,8 @@ neverd_add_sorted_search()
 # lookup reads no file at run time.
 set(NEVERD_ISA_MODEL "${CMAKE_CURRENT_SOURCE_DIR}/Raw/ISAModel.bin")
 set(NEVERD_ISA_MODEL_INC "${CMAKE_CURRENT_BINARY_DIR}/Raw/ISAModel.inc")
-add_custom_command(
-  OUTPUT "${NEVERD_ISA_MODEL_INC}"
-  COMMAND "${CMAKE_COMMAND}" "-DINPUT=${NEVERD_ISA_MODEL}"
-          "-DOUTPUT=${NEVERD_ISA_MODEL_INC}"
-          -P "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-  DEPENDS "${NEVERD_ISA_MODEL}" "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-  COMMENT "Embedding the binary-file ISA model"
-  VERBATIM)
+neverd_embed_bytes("${NEVERD_ISA_MODEL}" "${NEVERD_ISA_MODEL_INC}"
+                   "Embedding the binary-file ISA model")
 
 set(NEVERD_WINDOWS_ORDINALS "${CMAKE_CURRENT_BINARY_DIR}/COFF/WindowsOrdinalImports.inc")
 add_custom_command(
