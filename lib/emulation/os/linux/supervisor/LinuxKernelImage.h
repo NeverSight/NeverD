@@ -421,7 +421,7 @@ decodeRegulators(const llvm::json::Value &Input, bool I386);
 struct KernelRuntimePM {
   struct Layout {
     uint32_t Usage = 0, Depth = 0, Status = 0, Error = 0;
-    std::optional<uint32_t> Last;
+    std::optional<uint32_t> Last, Delay;
   } Fields;
   struct Transaction {
     std::string Function;
