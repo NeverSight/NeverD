@@ -75,6 +75,27 @@ bool parseMinGWLSDA(ExceptionFunction &F, const BinaryImage &Img) {
   return true;
 }
 
+struct ResolvedPersonality {
+  va_t Address;
+  std::string Name;
+  ExceptionPersonality Kind;
+};
+
+using PersonalityNames = std::unordered_map<va_t, ResolvedPersonality>;
+
+// A name and its classification belong to the address, not to any one
+// frame. Inferences from a frame's language data stay out of this table.
+const ResolvedPersonality &lookupPersonality(const BinaryImage &Img, va_t VA,
+                                             PersonalityNames &Names) {
+  auto [It, Added] = Names.try_emplace(VA);
+  if (Added) {
+    auto [Address, Name] = detail::resolvePersonality(Img, VA);
+    const auto Kind = detail::classifyPersonality(Name);
+    It->second = {Address, std::move(Name), Kind};
+  }
+  return It->second;
+}
+
 /// Personality addresses the image gives no name to but which are provably
 /// mingw's Itanium routine.
 ///
@@ -91,17 +112,10 @@ bool parseMinGWLSDA(ExceptionFunction &F, const BinaryImage &Img) {
 ///
 /// One address serves every frame that installs it, so proving it once settles
 /// the frames whose own data is cleanup-only and could not have proved it.
-std::set<va_t> findUnnamedMinGWPersonalities(
-    BinaryImage &Img,
-    std::unordered_map<va_t, std::pair<va_t, std::string>> &PersonalityCache) {
+std::set<va_t> findUnnamedMinGWPersonalities(BinaryImage &Img,
+                                             PersonalityNames &Names) {
   std::set<va_t> Proven;
   std::map<va_t, unsigned> Attempts;
-  auto Resolve = [&](va_t VA) -> const std::pair<va_t, std::string> & {
-    auto [It, Inserted] = PersonalityCache.try_emplace(VA);
-    if (Inserted)
-      It->second = detail::resolvePersonality(Img, VA);
-    return It->second;
-  };
   for (ExceptionFunction &F : Img.ExceptionMetadata.Functions) {
     if (F.PersonalityVA == 0 || F.HandlerDataVA == 0)
       continue;
@@ -111,7 +125,7 @@ std::set<va_t> findUnnamedMinGWPersonalities(
     if (Tries >= ::neverd::limits::loader::kCOFFExceptionMaxProofAttempts)
       continue;
     ++Tries;
-    if (detail::classifyPersonality(Resolve(F.PersonalityVA).second) !=
+    if (lookupPersonality(Img, F.PersonalityVA, Names).Kind !=
         ExceptionPersonality::Unknown)
       continue;
 
@@ -147,11 +161,9 @@ void finishLanguageDecode(ExceptionFunction &F) {
   F.rebuildParseSummary();
 }
 
-} // namespace
-
-void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
+void decodeExceptionHandlers(BinaryImage &Img, std::set<va_t> Wanted,
+                             PersonalityNames PersonalityCache) {
   Img.ExceptionMetadata.captureUnstructuredParseContributions();
-  std::set<va_t> Wanted = Entries;
   if (Wanted.empty())
     Wanted = Img.LoadOnlyFunctionEntries;
   // Only a restricted x64 load keeps runtime functions in reserve. Even
@@ -188,10 +200,11 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
           FuncInfos.insert(*FuncInfo);
     for (va_t Begin : detail::fh3GroupRecordBegins(Img, FuncInfos))
       ensureX64RuntimeFunction(Img, Begin);
+    // Loading a runtime record can add symbols. Resolve names again in
+    // that case, as for a decode with no preceding name refresh.
+    PersonalityCache.clear();
   }
 
-  std::unordered_map<va_t, std::pair<va_t, std::string>> PersonalityCache;
-  PersonalityCache.reserve(64);
   std::unordered_map<va_t, ExceptionPersonality> InferredGS;
   // What the routine at each handler address delegates to, whether or not it
   // is a GS wrapper: every frame that installs an unnamed handler asks, and a
@@ -252,12 +265,11 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
       F.establishDecodeProvenance();
       F.ParseStatus = ExceptionParseStatus::Complete;
       F.Diagnostics.clear();
-      auto [It, Inserted] = PersonalityCache.try_emplace(F.PersonalityVA);
-      if (Inserted)
-        It->second = detail::resolvePersonality(Img, F.PersonalityVA);
-      auto [ResolvedVA, Name] = It->second;
-      F.PersonalityName = Name;
-      F.Personality = detail::classifyPersonality(Name);
+      const auto &Resolved =
+          lookupPersonality(Img, F.PersonalityVA, PersonalityCache);
+      va_t ResolvedVA = Resolved.Address;
+      F.PersonalityName = Resolved.Name;
+      F.Personality = Resolved.Kind;
       if (F.Personality == ExceptionPersonality::Unknown) {
         auto Cached = InferredGS.find(F.PersonalityVA);
         if (Cached != InferredGS.end()) {
@@ -459,8 +471,14 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
   Img.ExceptionMetadata.rebuildIndex();
 }
 
+} // namespace
+
+void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
+  decodeExceptionHandlers(Img, Entries, {});
+}
+
 void refreshExceptionHandlerNames(BinaryImage &Img) {
-  std::unordered_map<va_t, ExceptionPersonality> Named;
+  PersonalityNames Named;
   std::set<va_t> Entries;
   Img.ExceptionMetadata.captureUnstructuredParseContributions();
   for (ExceptionFunction &F : Img.ExceptionMetadata.Functions) {
@@ -468,22 +486,19 @@ void refreshExceptionHandlerNames(BinaryImage &Img) {
         F.model() != ExceptionModel::WindowsTable ||
         F.Personality != ExceptionPersonality::Unknown)
       continue;
-    auto [At, Added] = Named.try_emplace(F.PersonalityVA);
-    if (Added)
-      At->second = detail::classifyPersonality(
-          detail::resolvePersonality(Img, F.PersonalityVA).second);
-    if (At->second == ExceptionPersonality::Unknown ||
-        At->second == ExceptionPersonality::None)
+    const auto Kind = lookupPersonality(Img, F.PersonalityVA, Named).Kind;
+    if (Kind == ExceptionPersonality::Unknown ||
+        Kind == ExceptionPersonality::None)
       continue;
     if (F.DecodeProvenance) {
       F.DecodeProvenance->Language = {};
       F.rebuildParseSummary();
     }
     F.LanguageTablesResolved = false;
-    Entries.insert(F.CodeRange.Begin);
+    Entries.insert(Entries.end(), F.CodeRange.Begin);
   }
   if (!Entries.empty())
-    ensureExceptionHandlers(Img, Entries);
+    decodeExceptionHandlers(Img, std::move(Entries), std::move(Named));
 }
 
 ExceptionHandlerState exceptionHandlerState(const BinaryImage &Img) {

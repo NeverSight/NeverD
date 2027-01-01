@@ -289,6 +289,42 @@ TEST(COFFExceptionParser, LoadOnlyFunctionEntriesSkipsUnrelatedLanguageTables) {
             Img.Base + 0x1180);
 }
 
+TEST(COFFExceptionParser, FramesSharingAHandlerNameKeepSeparateDecodeStatus) {
+  BinaryImage Img = makeX64ExceptionImage(8);
+  const va_t Handler = Img.Base + 0x11f0;
+  // An empty table and a truncated one use the same personality.
+  uint8_t *X = Img.Segments[1].Data.data();
+  writeLE<uint32_t>(X, 0);
+  writeLE<uint32_t>(X + 4, 1);
+  for (unsigned I : {0u, 1u}) {
+    ExceptionFunction F;
+    const va_t Begin = Img.Base + 0x1000 + I * 0x80;
+    F.CodeRange = {Begin, Begin + 0x80};
+    F.Encoding = ExceptionEncoding::X64UnwindV1;
+    F.PersonalityVA = Handler;
+    F.HandlerDataVA = Img.Base + 0x3000 + I * 4;
+    Img.ExceptionMetadata.Functions.push_back(std::move(F));
+  }
+  coff_loader::resolveExceptionHandlers(Img);
+  const auto &Frames = Img.ExceptionMetadata.Functions;
+  for (const auto &F : Frames)
+    ASSERT_EQ(F.Personality, ExceptionPersonality::Unknown);
+
+  addPersonalityImport(Img, Handler, "__C_specific_handler");
+  coff_loader::refreshExceptionHandlerNames(Img);
+  ASSERT_EQ(Frames.size(), 2u);
+  for (const auto &F : Frames) {
+    EXPECT_EQ(F.Personality, ExceptionPersonality::CSpecificHandler);
+    EXPECT_EQ(F.PersonalityName, "__C_specific_handler");
+    EXPECT_TRUE(F.LanguageTablesResolved);
+  }
+  EXPECT_EQ(Frames[0].ParseStatus, ExceptionParseStatus::Complete);
+  ASSERT_TRUE(Frames[0].SEH.has_value());
+  EXPECT_TRUE(Frames[0].SEH->Scopes.empty());
+  EXPECT_EQ(Frames[1].ParseStatus, ExceptionParseStatus::Malformed);
+  EXPECT_FALSE(Frames[1].SEH.has_value());
+}
+
 TEST(COFFExceptionParser, ASelectedFrameStillDecodesAnAlreadyLoadedFilter) {
   BinaryImage Img = makeX64ExceptionImage();
   addPersonalityImport(Img, Img.Base + 0x11f0, "__C_specific_handler");
