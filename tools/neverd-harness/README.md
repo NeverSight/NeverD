@@ -9934,6 +9934,167 @@ The low-effort variant did not preserve quality versus the preceding
 combination. The local index alone had the most strict file passes
 on this panel, but this does not qualify it as a new default.
 
+### Waiting for sequential file reads
+
+`--read-wait-study` is a **billable, opt-in** comparison. It keeps the
+previous sequential reader as the primary control. Neither ordinary Auto
+nor a manual level starts any preparation by default.
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --read-wait-study --paired-rounds 4 \
+  --samples read-wait.jsonl
+```
+
+**Why start with the first request?** In the preceding indexed-draft
+trial, the three slowest turns with overlapping IDs took 28697 ms in
+total. Model requests before the draft accounted for 22927 ms (79.89%).
+Of that, 17047 ms went into just the first request of each turn,
+including 16613 ms before the first observed progress. All subsequent
+read requests together took 5880 ms. Across that trial's direct reads,
+the median time to first progress was 4671.5 ms on a fresh CLI, 1231 ms
+on the next turn in the same CLI and 598 ms for later dependencies within
+a turn. These are client observations, not provider queue times.
+
+A separate macOS loopback test reproduced a long synchronous wait
+before the first observed socket connection attempt. On that
+busy host, the first call to Qt's `post()` returned after a median
+6088.5 ms across six fresh processes. A second call in each process,
+even with a new network manager, took a median 0 ms at millisecond
+resolution. Loading the default TLS configuration first also made
+`post()` return quickly, but the load itself took a median 4820 ms.
+The test server closed the connection without completing TLS. This
+isolates a local cost, not a successful model call or a predicted saving.
+
+**What changes.** The existing version-1 effort budget must opt in with
+both `serialRead` and `readPrepareTls` set to `true` and match the
+Responses model, route and output cap. At startup of an eligible read-only
+HTTPS workspace using Auto, the controller tries to load Qt's local TLS
+defaults on a spare worker while the workspace opens. If the pool lacks
+capacity, it skips preparation rather than queuing it. The worker takes
+no project data or credentials, opens no socket, makes no provider or
+tool call and changes no TLS, proxy, account or connection settings.
+It does not wait for a prompt, predict a file path or share a connection
+across projects. Score the assigned arm even when preparation is skipped
+or unfinished. This can only overlap existing work. A long-lived desktop
+process may already have paid that cost. Immediate submission may leave
+little to overlap. If you close the test workspace without asking a
+question, local initialization can still run and delay process exit.
+
+**What stays fixed.** In addition to `serial`, cross two existing
+evidence policies with and without local preparation:
+
+| Evidence policy | Normal startup | With preparation |
+| --- | --- | --- |
+| Directed one-pass citation prompt | `onePass` | `primed` |
+| Same prompt plus the full source-key index | `indexed` | `ready` (candidate) |
+
+Neither quick routing nor the lower draft effort is enabled. Preparation
+changes no request fields. Each dependent read still requires a distinct
+model step, its own call ID and the exact full result in the next
+request. There is no speculative read, merged step, inferred target,
+weaker citation rule or new judge. Only a proven conflict can trigger
+the existing blind recheck. A missing citation is not a verified one.
+
+Use four counterbalanced rounds. Each has 12 file turns (10 sessions
+including two follow-ups) across all five arms and two untreated text
+tasks across the two main arms. That is **256 user turns**, not 256
+distinct questions or 256 model requests. The main comparison is
+`serial` vs `ready`; isolate preparation with `indexed` vs `ready` and
+`onePass` vs `primed`. Keep the five overlapping lookups per round fixed
+regardless of whether a citation or index was actually offered.
+
+**Read the clocks separately.** Keep the original time from submission
+to terminal status. Also charge workspace setup, including credential
+waits, once on the first turn of each session. Recompute P90 on the sums;
+do not add percentiles. For serial reads, `readDispatch` records cumulative
+millisecond offsets from the existing request clock: synchronous return
+from the POST call (including encoding), first observed Qt
+`requestSent` signal and first observed stream progress. Absent signals
+stay null, not zero. The old `queueMs` fallback to elapsed request time
+when progress was not observed is not a progress signal. Report opening
+requests, follow-ups and subsequent dependencies separately. Never call
+time between these events pure network or model compute time.
+
+Keep failed attempts in the accuracy, strict-pass and nearest-rank P90
+denominators. Compare complete input plus output receipts on matched
+pairs and complete five-arm file blocks; do not add cached input or
+reasoning twice. Missing evidence, an incorrect record, paired quality
+losses or savings that only move the wait before submission veto
+promotion. A passing diagnostic alone never changes a saved profile.
+
+#### Measured outcome: keep preparation off
+
+On 2027-01-01 the study ran on macOS with `morph-dsv41flash-1214`,
+using the policy from `a8bcc969ac` and the experiment in `07ba2d8ccf`.
+Calibration used older tasks offline. On the old panel, the prepared
+and unprepared paths produced the same 226 model requests in a loopback
+replay. The live panel used 14 new questions in four rounds, not the
+calibration questions. All **256** assigned turns completed without
+replacement. They made 929 provider requests and consumed 876474 native
+tokens (677817 input and 198657 output), including recovery.
+
+**Primary comparison.** Arrows run from `serial` to `ready`. Exact counts
+the final answer; strict also requires the prescribed tool sequence,
+evidence, citation checks where applicable and a verifiable receipt.
+Times are nearest-rank P90 in milliseconds. Setup is charged once per
+session in the second timing column. The overlap slice is part of files.
+
+| Sample per arm | Exact | Strict | P90 | P90 with setup | Paired input + output |
+| --- | --- | --- | --- | --- | --- |
+| All | 41/56 → 50/56 | 40/56 → 48/56 | 27615 → 25960 | 27869 → 26176 | 173482 → 164940 |
+| Files | 37/48 → 45/48 | 36/48 → 43/48 | 12034 → 12621 | 12780 → 13561 | 158698 → 150112 |
+| Overlapping IDs | 15/20 → 18/20 | 15/20 → 17/20 | 10438 → 11219 | 10761 → 11364 | 65720 → 65492 |
+
+Seven untreated text turns reached the 8192-token output cap and used
+the client's recovery path. The extra answer fell outside the accepted
+request shape. Keep all seven final answers and times, give no strict
+credit and exclude both sides of the affected six pairs **only** from
+the paired token comparison. That leaves 50 pairs, including all 48 file
+pairs. Including recovery on all 56 turns per arm, provider totals were
+222999 → 211694 tokens. A lower pooled P90 does not show a faster reader:
+it moved in opposite directions across rounds, and the file (+4.88%)
+and overlap (+7.48%) tails both grew.
+
+**Isolate the preparation step.** File quality covers 48 turns per arm.
+Read P90 sums pre-draft read requests within each of 44 direct turns
+before ranking; it excludes four turns outside that path, not slow reads
+or bad answers. The overlap denominator is always 20. The last column
+counts locally confirmed citations out of 28 offers, not merely the
+presence of a marker.
+
+| Arm | File exact / strict counts | Overlap exact / strict counts | Read P90, direct / overlap (ms) | Confirmed citations |
+| --- | --- | --- | --- | --- |
+| `serial` | 37 / 36 | 15 / 15 | 10299 / 9307 | Not offered |
+| `onePass` | 47 / 42 | 20 / 17 | 10689 / 10689 | 23/28 |
+| `primed` | 46 / 41 | 19 / 18 | 9933 / 11799 | 23/28 |
+| `indexed` | 48 / 46 | 20 / 20 | 11180 / 11180 | 28/28 |
+| `ready` | 45 / 43 | 18 / 17 | 8781 / 7668 | 23/28 |
+
+- Compared with `serial`, `ready` saved just 17 ms of cumulative direct
+  read time (261019 → 261002 ms). Follow-up reads rose from 16774 to
+  18477 ms in total. The file strict score gained nine pairs but lost
+  two. The overlap P90 was higher in all four rounds.
+- Compared with `indexed`, `ready` reduced the file P90 from 14408 to
+  12621 ms but lost three strict overlap passes: two wrong answers and
+  one correct answer with a wrong record. All 20 directed role cues
+  were still offered. For first turns with direct reads, synchronous
+  POST return P90 rose from 3412 to 3735 ms. Without the index,
+  `onePass` → `primed` moved setup-inclusive file P90 from 13216 to
+  13220 ms. The two controls do not show a repeatable startup saving.
+- The three slowest overlap turns under `ready` all passed. Read requests
+  took 37271 of 48889 ms (76.24%): 23410 ms for the first requests
+  and 13861 ms for subsequent reads. Of the first requests, 9715 ms
+  elapsed before POST returned, 5885 ms more to observed send, 6158 ms
+  more to first progress and 1652 ms after it. Drafts took 11373 ms
+  and other work 245 ms. This is a different panel from the 79.89%
+  observation, not a paired improvement.
+
+The admission check failed as intended. Host load was high, the panel
+was small and the text controls received no intervention. Neither faster
+individual stages nor a net quality gain justifies trading away correct
+pairs. No default, reasoning level or verification rule changes.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

@@ -295,6 +295,12 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 The candidate had 2 strict regressions against sequential reads. Turn 10 delivered no text on a follow-up without an index. It counts as a failure, including time and tokens, with no retry. The other regression had both a wrong answer and a wrong record number. The scorer recorded 255/256 turns. Extra requests on 8 text turns failed the request check. They remain in the pass rates and P90, not in paired costs. The feature stays off by default.
 
+**Waiting for sequential reads (off by default).** In the previous trial’s three slowest turns with overlapping IDs, reads took 79.89% of total time. The first request alone took 16613 ms to show progress across those turns. [`--read-wait-study`](../tools/neverd-harness/README.md#waiting-for-sequential-file-reads) tests whether Qt can load its local TLS defaults while opening a read-only HTTPS workspace. This step makes no connection and requests no key. The model must still read one file at a time. The candidate keeps the full source index, field direction and citation checks without reducing reasoning effort. Compare P90 both from submission and including startup.
+
+Across 4 rounds (256 turns), the sequential control and the candidate each ran 56 turns. Exact answers rose from 41/56 to 50/56 and strict passes from 40/56 to 48/56. Overall P90 fell from 27615 to 25960 ms. Seven text turns used automatic recovery; all counted toward quality and time, but six pairs lacked comparable request sequences. The 50 comparable pairs used 173482 vs 164940 tokens.
+
+File strict passes rose from 36/48 to 43/48, and those with overlapping IDs from 15/20 to 17/20. Yet P90 rose by 4.88% and 7.48% respectively. The index alone passed 20/20 in the overlap group. Adding preparation lost two answers and one correct answer cited the wrong record. Preparation stays off.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Optional cross-machine channels
