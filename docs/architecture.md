@@ -74,6 +74,8 @@ Build-time policy sits at the executable boundary:
 
 A translation lookup can forward an incoming string as the format of a variadic call. Source parameter recovery uses the imported message role for that string. It infers a separate substitution type only at the matching call, with consistent read-only formats from direct callers and no conflicting use. A private stack spill transfers uses to its original parameter, not ownership of the storage. These observations never certify a native ABI or change the variadic declaration.
 
+HighIR normally keeps a promoted integer at entry when a caller may not have extended the low byte. For a non-exported x86-64 ELF function, a byte-only equality test and distinct, consistently extended direct-call arguments can refine that source parameter. A byte local can also mirror a sign- or zero-extended load: only a complete liveness check allows its comparisons to read the wider local instead. This preserves the original memory read and takes no new one.
+
 `PipelineOptions::allowsAnalysisRecovery` separates display recovery from binary output. Display routes may keep tentative bodies, which LowIR, MedIR and HighIR mark `AnalysisOnly`. Patching, LLVM lifting and interpreter specialization stay strict, so a successful display does not qualify a function for patching or native exception handling.
 
 <a id="component-map"></a>
