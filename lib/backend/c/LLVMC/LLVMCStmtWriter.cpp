@@ -8139,8 +8139,13 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       std::string Target = indirectCalleeStr(Call.getCalledOperand());
       if (Target.empty()) {
         const llvm::Value *Callee = Call.getCalledOperand();
+        // An integer of a different width needs the conversion even when
+        // the C call supplies its own function pointer type.
         if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Callee);
-            Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr)
+            Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr &&
+            llvm::CastInst::isNoopCast(
+                llvm::Instruction::IntToPtr, Cast->getOperand(0)->getType(),
+                Callee->getType(), CurMod->getDataLayout()))
           Callee = Cast->getOperand(0);
         Target = "(" + valueStr(Callee) + ")";
       }
