@@ -10126,6 +10126,14 @@ Include a second head in the same object, selected only by an index.
 Both its links must move even without another immediate; change just
 one link, its owner or its patch status and only the proved head moves.
 
+Run `X86LinuxKernelSource.LinkedSectionLimitKeepsTheMachineComparison`
+for the amd64 indexed address used by both a store and a bound check.
+Trace the branch operand to the numeric sum and the store to the
+relocatable sum. Check both unsigned predicates, equality at the limit
+and wraparound. A missing or local end label, an interior bound, a
+different section or symbol table, an addend, changed bytes or a signed
+comparison must not establish that pair.
+
 For a linked callback, move code and data and check the actual bytes
 stored, including the field in a mixed mutable record. Exercise the
 comparison before and after replacing the initial callback. Cover

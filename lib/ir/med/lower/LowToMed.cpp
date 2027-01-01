@@ -1563,6 +1563,62 @@ bool bindLoadedPointerComparison(const LowFunc &Low, MedBlock &B,
   return true;
 }
 
+// An indexed LEA can feed both a pointer consumer and a section-end check.
+// Only the pointer moves with the projected image. Recompute the unsigned
+// comparison's sum in the original address space; comparing the offset with
+// the section size instead would lose machine-word wraparound.
+void preserveSectionComparison(MedBlock &B, const LowFunc &Low,
+                               const BinaryImage &Image, MedOp &Test,
+                               llvm::function_ref<int()> NewId) {
+  const auto *Sites = Image.X86LinuxSites.get();
+  if (!Sites || Sites->CodeRelocations.empty() ||
+      size_t(B.Id) >= Low.Blocks.size())
+    return;
+  const unsigned K = Test.Inputs[0].isConst() ? 1 : 0;
+  const auto &Limit = Test.Inputs[1 - K];
+  if (!Limit.isConst() || Limit.Provenance != ConstantAddressProvenance::Scalar)
+    return;
+  const auto *Sum = localDefinition(B, Test.Inputs[K]);
+  if (!Sum || Sum->Opcode != NdOp::INT_ADD || Sum->Inputs[0].isConst())
+    return;
+  const auto &Base = Sum->Inputs[1];
+  if (!Base.isConst() ||
+      Base.Provenance != ConstantAddressProvenance::DataAddress)
+    return;
+
+  const auto &Source = Low.Blocks[B.Id];
+  const auto &Insts = Source.InstructionBoundaries;
+  if (Source.StartAddr != B.StartAddr || Insts.size() < 3 ||
+      Insts.back().Address != Test.Addr)
+    return;
+  const auto &Lea = Insts[Insts.size() - 3];
+  const auto &Cmp = Insts[Insts.size() - 2];
+  if (Lea.Address != Sum->Addr || Lea.Address + Lea.Size != Cmp.Address ||
+      Cmp.Address + Cmp.Size != Test.Addr || !Lea.OpCount || !Cmp.OpCount)
+    return;
+  const auto &Copy = Source.Ops[Lea.FirstOp + Lea.OpCount - 1];
+  const auto &Sub = Source.Ops[Cmp.FirstOp];
+  if (Copy.Opcode != NdOp::COPY || !Copy.Output.isReg() ||
+      Sub.Opcode != NdOp::INT_SUB || !Sub.Output.isTemp() ||
+      Sub.Inputs[0] != Copy.Output || !Sub.Inputs[1].isConst() ||
+      Sub.Inputs[1].Offset != Limit.ConstVal ||
+      !Sites->isSectionExtent(Image, Lea.Address, Lea.Size, Base.ConstVal,
+                              Cmp.Address, Cmp.Size, Limit.ConstVal))
+    return;
+
+  MedOp Numeric;
+  Numeric.Opcode = NdOp::INT_ADD;
+  Numeric.Addr = Sum->Addr;
+  Numeric.Output.Id = NewId();
+  Numeric.Output.TheArch = Image.Arch;
+  Numeric.Output.Size = Base.Size;
+  Numeric.addInput(Sum->Inputs[0]);
+  Numeric.addInput(MedVar::makeConst(Base.ConstVal, Base.Size,
+                                     ConstantAddressProvenance::Scalar));
+  Test.Inputs[K] = Numeric.Output;
+  B.Ops.insert(B.Ops.begin() + (&Test - B.Ops.data()), std::move(Numeric));
+}
+
 void bindComparedHead(MedFunc &F, MedBlock &B, const LowFunc &Low,
                       const BinaryImage &Image, unsigned Word,
                       llvm::function_ref<int()> NewId) {
@@ -1571,10 +1627,16 @@ void bindComparedHead(MedFunc &F, MedBlock &B, const LowFunc &Low,
     return;
   const auto Def = [&](const MedVar &V) { return localDefinition(B, V); };
   auto *Test = Def(B.Ops.back().Inputs[1]);
-  if (!Test ||
-      (Test->Opcode != NdOp::INT_EQUAL && Test->Opcode != NdOp::INT_NOTEQUAL) ||
-      Test->NumInputs != 2 || Test->Inputs[0].Size != Word ||
-      Test->Inputs[1].Size != Word || Test->Inputs[0].isConst())
+  if (!Test || Test->NumInputs != 2 || Test->Inputs[0].Size != Word ||
+      Test->Inputs[1].Size != Word)
+    return;
+  if (Word == 8 &&
+      (Test->Opcode == NdOp::INT_LESS || Test->Opcode == NdOp::INT_LESSEQUAL)) {
+    preserveSectionComparison(B, Low, Image, *Test, NewId);
+    return;
+  }
+  if ((Test->Opcode != NdOp::INT_EQUAL && Test->Opcode != NdOp::INT_NOTEQUAL) ||
+      Test->Inputs[0].isConst())
     return;
   auto &Limit = Test->Inputs[1];
   if (Limit.isConst()) {

@@ -2532,6 +2532,37 @@ retainedImmediate(const BinaryImage &Image, const X86LinuxPatchSites &Sites,
   return Fields.drop_front(It - Fields.begin());
 }
 
+bool X86LinuxPatchSites::isSectionExtent(const BinaryImage &Image, va_t Lea,
+                                         unsigned LeaSize, va_t Start, va_t Cmp,
+                                         unsigned CmpSize, va_t End) const {
+  if (Image.Arch != Arch::X64 || Image.IsRelocatable ||
+      !Image.LoadsAtLinkAddress || End <= Start)
+    return false;
+  const auto *Data = Image.getSectionFor(Start);
+  if (!Data || !Data->isReadable() || Data->isExecutable() ||
+      Data->VA != Start || Data->Size != End - Start ||
+      Image.hasBytePatchIn(Start, Data->Size))
+    return false;
+  const auto First = retainedImmediate(Image, *this, Lea, LeaSize, 4, Start);
+  const auto Last = retainedImmediate(Image, *this, Cmp, CmpSize, 4, End);
+  if (First.empty() || Last.empty())
+    return false;
+  const auto Label = [](const RelocationEntry &R, va_t Target) {
+    const auto &S = *R.ELF->Symbol;
+    return R.HasExplicitAddend && !R.Addend && R.SymbolIndex &&
+           S.TableSectionIndex && S.isDefined() &&
+           S.SectionIndex < llvm::ELF::SHN_LORESERVE &&
+           S.Binding == llvm::ELF::STB_GLOBAL &&
+           S.Type == llvm::ELF::STT_NOTYPE && S.Value == Target && !S.Size &&
+           S.Name && !S.Name->empty();
+  };
+  const auto &A = *First.front().ELF->Symbol;
+  const auto &B = *Last.front().ELF->Symbol;
+  return Label(First.front(), Start) && Label(Last.front(), End) &&
+         A.TableSectionIndex == B.TableSectionIndex &&
+         A.SectionIndex == B.SectionIndex;
+}
+
 std::optional<X86LinuxPatchSites::DataLabel>
 X86LinuxPatchSites::indexedDataLabel(const BinaryImage &Image, va_t At,
                                      unsigned Size, va_t Target) const {

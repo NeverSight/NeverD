@@ -23549,6 +23549,14 @@ backedge. An end pointer that is itself read through or forwarded is not
 a pure bound. Compare the actual linked span and element accesses: the
 end can coincide with a different object's start after relinking.
 
+An indexed amd64 LEA can supply both a stored pointer and an unsigned
+comparison with a section limit. Keep the pointer relocatable. For the
+adjacent LEA, CMP and branch, require the two intact signed 32-bit
+relocation fields to name the exact start and end of one non-executable
+section in the same symbol table. Recompute only the comparison operand
+as a word-sized sum in the linked address space. Comparing just the
+offset with the section size would change the result on wraparound.
+
 A different i386 loop uses only segment-relative offsets. Its first
 and one-past values stay numeric if a real FS/GS load, the induction
 step, the bound and every use agree. A flat pointer with the same bits

@@ -140,6 +140,11 @@ struct X86LinuxPatchSites {
                                      va_t CursorBase = InvalidVA,
                                      bool RequireNamedCode = false) const;
 
+  /// Two retained AMD64 fields name the first and one-past bytes of the
+  /// same data section. The limit need not belong to any mapped section.
+  bool isSectionExtent(const BinaryImage &Image, va_t Lea, unsigned LeaSize,
+                       va_t Start, va_t Cmp, unsigned CmpSize, va_t End) const;
+
   /// Match the absolute destination of an i386 store to an initialized
   /// assembly pointer. The source immediate still needs its own relocation.
   bool assemblyStoreDestination(const BinaryImage &Image, va_t At,

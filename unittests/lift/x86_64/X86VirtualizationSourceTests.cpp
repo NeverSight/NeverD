@@ -23736,6 +23736,114 @@ TEST(X86LinuxKernelSource, RetainedCallbackInFormattedPrefix) {
   }
 }
 
+TEST(X86LinuxKernelSource, LinkedSectionLimitKeepsTheMachineComparison) {
+  // The store needs the projected address, but the unsigned branch tests
+  // the wrapped machine sum, including a possible carry out of the word.
+  enum class Proof {
+    Pair,
+    Missing,
+    WrongSection,
+    Addend,
+    Interior,
+    Patched,
+    OtherTable,
+    LocalEnd,
+    PatchedCompare,
+    Signed
+  };
+  for (const auto P :
+       {Proof::Pair, Proof::Missing, Proof::WrongSection, Proof::Addend,
+        Proof::Interior, Proof::Patched, Proof::OtherTable, Proof::LocalEnd,
+        Proof::PatchedCompare, Proof::Signed})
+    for (uint8_t Jump : {0x73, 0x77}) {
+      SCOPED_TRACE(static_cast<int>(P));
+      SCOPED_TRACE(unsigned(Jump));
+      // lea rsi,[rdi*8+first]; cmp rsi,last; jae/ja fail; *rdx=rsi
+      std::vector<uint8_t> Code = {0x48, 0x8d, 0x34, 0xfd, 0,    0, 0, 0,
+                                   0x48, 0x81, 0xfe, 0,    0,    0, 0, Jump,
+                                   9,    0x48, 0x89, 0x32, 0xb8, 1, 0, 0,
+                                   0,    0xc3, 0x31, 0xc0, 0xc3};
+      if (P == Proof::Signed)
+        Code[15] = Jump == 0x73 ? 0x7d : 0x7f; // jge/jg
+      constexpr unsigned Size = 64;
+      const va_t End = SiteTable + Size - (P == Proof::Interior ? 8 : 0);
+      llvm::support::endian::write32le(Code.data() + 4, SiteTable);
+      llvm::support::endian::write32le(Code.data() + 11, End);
+      auto I = linkedSiteImage(Arch::X64, std::move(Code), ".records", Size);
+      I.LoadsAtLinkAddress = true;
+      auto Add = [&](va_t Field, va_t Address, const char *Name,
+                     unsigned Index) {
+        I.addSymbol(Name, Address, 0).Origin = NameOrigin::Stated;
+        auto R = linkedAssemblyReference(true, Field, Address, 0, Name);
+        R.SymbolIndex = Index;
+        R.ELF->Ordinal = I.Relocations.size();
+        auto &Symbol = *R.ELF->Symbol;
+        Symbol.SectionIndex = 2;
+        Symbol.TableSectionIndex = 5;
+        I.Relocations.push_back(std::move(R));
+      };
+      Add(Entry + 4, SiteTable, "begin_records", 1);
+      if (P != Proof::Missing) {
+        Add(Entry + 11, End, "end_records", 2);
+        if (P == Proof::WrongSection)
+          I.Relocations.back().ELF->Symbol->SectionIndex = 3;
+        if (P == Proof::Addend)
+          I.Relocations.back().Addend = 1;
+        if (P == Proof::OtherTable)
+          I.Relocations.back().ELF->Symbol->TableSectionIndex = 6;
+        if (P == Proof::LocalEnd)
+          I.Relocations.back().ELF->Symbol->Binding = llvm::ELF::STB_LOCAL;
+      }
+      if (P == Proof::Patched)
+        I.BytePatchRanges.emplace_back(SiteTable + 2, 1);
+      if (P == Proof::PatchedCompare)
+        I.BytePatchRanges.emplace_back(Entry + 11, 1);
+      readX86LinuxPatchSites(I);
+      ASSERT_TRUE(I.X86LinuxSites);
+      ASSERT_EQ(I.X86LinuxSites->CodeRelocations.lookup(Entry).Count,
+                I.Relocations.size());
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        const MedOp *Pointer = nullptr, *Sum = nullptr;
+        const MedOp *Test = nullptr, *Branch = nullptr, *Store = nullptr;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops) {
+            if (Op.Dead)
+              continue;
+            if (Op.Opcode == NdOp::COND_BR)
+              Branch = &Op;
+            if (Op.Opcode == NdOp::STORE)
+              Store = &Op;
+            if (Op.Opcode == NdOp::INT_LESS || Op.Opcode == NdOp::INT_LESSEQUAL)
+              Test = &Op;
+            if (Op.Opcode == NdOp::INT_ADD && Op.Inputs[1].isConst() &&
+                Op.Inputs[1].ConstVal == SiteTable) {
+              const auto Kind = Op.Inputs[1].Provenance;
+              if (Kind == ConstantAddressProvenance::DataAddress)
+                Pointer = &Op;
+              if (Kind == ConstantAddressProvenance::Scalar)
+                Sum = &Op;
+            }
+          }
+        ASSERT_TRUE(Pointer && Store) << C.str();
+        EXPECT_EQ(Store->Inputs[1], Pointer->Output) << C.str();
+        if (P != Proof::Pair) {
+          EXPECT_FALSE(Sum) << C.str();
+          return;
+        }
+        ASSERT_TRUE(Sum && Test && Branch) << C.str();
+        EXPECT_EQ(Branch->Inputs[1], Test->Output);
+        EXPECT_EQ(Sum->Inputs[0], Pointer->Inputs[0]);
+        EXPECT_EQ(Sum->Output.Size, 8);
+        const unsigned K = Test->Inputs[0].isConst() ? 1 : 0;
+        EXPECT_EQ(Test->Inputs[K], Sum->Output);
+        ASSERT_TRUE(Test->Inputs[1 - K].isConst());
+        EXPECT_EQ(Test->Inputs[1 - K].ConstVal, End);
+        EXPECT_EQ(Test->Inputs[1 - K].Provenance,
+                  ConstantAddressProvenance::Scalar);
+      });
+    }
+}
+
 TEST(X86LinuxKernelSource, RepeatedTransferRelocatesOnlyItsAddresses) {
   // Copy a linked member address through a register before a REP with a
   // variable count. Identical bits in the count or fill word are not proof.
