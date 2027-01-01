@@ -675,6 +675,121 @@ int main(void) {
   }
 }
 
+TEST(LLVMCSourcePointers, HighCCapturesAQualifiedMemberAcrossACall) {
+  auto Word = NdType::makeInt(8, false);
+  auto Slot = NdType::makeNamedRecord("Slot", 16);
+  Slot->FieldDisplayNames = {"serial", "state"};
+  Slot->FieldDisplayOffsets = {0, 8};
+  Slot->FieldDisplayTypes = {Word, Word};
+  auto View = NdType::makePtr(Slot);
+  auto Window = NdType::makeNamedRecord("Window", 16);
+  Window->FieldDisplayNames = {"count", "shown"};
+  Window->FieldDisplayOffsets = {0, 8};
+  Window->FieldDisplayTypes = {Word, View};
+
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "compare_slots";
+  Signature.Params = {{"window", NdType::makePtr(Window)}};
+  Signature.ReturnType = Word;
+  auto &Advance = Debug.Functions[0x2000];
+  Advance.Addr = 0x2000;
+  Advance.Name = "next_slot";
+  Advance.Params = Signature.Params;
+  Advance.ReturnType = NdType::makeVoid();
+  auto &Compare = Debug.Functions[0x3000];
+  Compare.Addr = 0x3000;
+  Compare.Name = "check_slots";
+  Compare.Params = {{"before", NdType::makePtr(Slot)},
+                    {"after", NdType::makePtr(Slot)},
+                    {"state", NdType::makePtr(Word)},
+                    {"opaque", NdType::makePtr()}};
+  Compare.ReturnType = Word;
+
+  HighFunc Function;
+  Function.Name = Signature.Name;
+  Function.Entry = Signature.Addr;
+  Function.Params = {{"arg0", Word}};
+  Function.ReturnType = Word;
+  MedVar Arg;
+  Arg.Kind = MedVar::Param;
+  Arg.Id = 0;
+  Arg.Size = 8;
+  Arg.TheArch = Arch::X64;
+  auto Owner = HighExpr::makeVar(Arg, Word);
+  auto Field =
+      HighExpr::makeBinop(NdOp::INT_ADD, Owner, HighExpr::makeConst(8, 8));
+  MedVar Cursor = Arg;
+  Cursor.Kind = MedVar::Temp;
+  Cursor.Id = 1;
+  HighStmt Save, Step, Return;
+  Save.Kind = StmtKind::Assign;
+  Save.Dst = HighExpr::makeVar(Cursor, Word);
+  Save.Val = HighExpr::makeLoad(Field, Word);
+  Step.Kind = StmtKind::Call;
+  Step.CallExpr = HighExpr::makeCall(Advance.Name, Advance.Addr, {Owner});
+  auto After = HighExpr::makeLoad(Field, Word);
+  auto State =
+      HighExpr::makeBinop(NdOp::INT_ADD, After, HighExpr::makeConst(8, 8));
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = HighExpr::makeCall(Compare.Name, Compare.Addr,
+                                     {Save.Dst, After, State, State});
+  Return.RetVal->Type = Word;
+  Function.Body = {Save, Step, Return};
+
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (const std::string Qualifiers :
+       {"", "const ", "volatile ", "const volatile "}) {
+    SCOPED_TRACE(Qualifiers);
+    View->DisplayPointeeConst = Qualifiers.find("const") != std::string::npos;
+    View->DisplayPointeeVolatile =
+        Qualifiers.find("volatile") != std::string::npos;
+    Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Slot { uint64_t serial, state; };\n"
+                         "struct Window { uint64_t count; " +
+                         Qualifiers + "struct Slot *shown; };\n";
+      Definitions.Records =
+          Definitions.Tags = {{"Slot", false}, {"Window", false}};
+      return Definitions;
+    };
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({Function}, OS, Options, &Debug));
+    EXPECT_NE(Source.find(Qualifiers + "struct Slot *shown;"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("&window->shown->state"), std::string::npos)
+        << Source;
+    // The captured pointer already has the parameter's type.
+    EXPECT_EQ(Source.find("check_slots(("), std::string::npos) << Source;
+    if (Qualifiers.empty())
+      EXPECT_NE(
+          Source.find(
+              ", window->shown, &window->shown->state, &window->shown->state)"),
+          std::string::npos)
+          << Source;
+    const std::string Program = Source + R"c(
+static struct Slot left = {5, 12}, right = {17, 24};
+void next_slot(struct Window *w) { w->shown = &right; ++w->count; }
+uint64_t check_slots(struct Slot *old, struct Slot *now, uint64_t *state, void *opaque) {
+  return old == &left && now == &right && state == &right.state && opaque == state;
+}
+int main(void) {
+  struct Window w = {0, &left};
+  return compare_slots(&w) != 1 || w.count != 1;
+}
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program,
+          {Level, "-Werror=incompatible-pointer-types-discards-qualifiers"});
+  }
+}
+
 TEST(LLVMCSourcePointers, AStoreThroughAConstRecordViewKeepsTheReadType) {
   // The object is writable, but its owner exposes only a read-only view.
   // Only the machine store needs a writable address. The other member

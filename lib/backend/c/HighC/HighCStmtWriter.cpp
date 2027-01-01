@@ -2205,10 +2205,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       // A value C declares as a pointer, as such a local, a typed record's
       // pointer member or a pointer object of the image, gives an integer
       // its address.
-      if (const TypeRef Pointer = printedPointerType(*Stmt.Val);
-          Pointer &&
+      const TypeRef PrintedPointer = printedPointerType(*Stmt.Val);
+      if (PrintedPointer &&
           (!ProjectedValueType || ProjectedValueType->Kind != NdTypeKind::Ptr))
-        ProjectedValueType = Pointer;
+        ProjectedValueType = PrintedPointer;
       // So does an element of a typed pointer that is a pointer itself, as
       // `((void**)v)[i]` is, or whose member at its start is one, as
       // `map->buckets[i].items` is.
@@ -2280,12 +2280,20 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                    ProjectedValueType->Kind == NdTypeKind::Ptr &&
                    typeToC(ProjectedValueType) == typeToC(DeclaredType) &&
                    printsPointer(*Stmt.Val, ValueText)) ||
-                  sameDeclaredLocal(*Stmt.Val, ValueText, DeclaredType)))
-          OS << ValueText;
-        else if (PointerFromCallResult &&
-                 ((Printed && typeToC(Printed) == typeToC(DeclaredType)) ||
-                  (Stmt.Val->Kind == ExprKind::Const &&
-                   Stmt.Val->ConstVal == 0)))
+                  sameDeclaredLocal(*Stmt.Val, ValueText, DeclaredType))) {
+          // A local captures the member once. The member can point to a
+          // qualified object even when their machine pointer types agree.
+          if (Stmt.Val->Kind == ExprKind::Load && PrintedPointer &&
+              (PrintedPointer->DisplayPointeeConst ||
+               PrintedPointer->DisplayPointeeVolatile))
+            OS << "(" << typeToC(DeclaredType) << ")"
+               << castOperandText(ValueText);
+          else
+            OS << ValueText;
+        } else if (PointerFromCallResult &&
+                   ((Printed && typeToC(Printed) == typeToC(DeclaredType)) ||
+                    (Stmt.Val->Kind == ExprKind::Const &&
+                     Stmt.Val->ConstVal == 0)))
           OS << ValueText;
         else
           OS << "(" << typeToC(DeclaredType) << ")(uintptr_t)(" << ValueText
