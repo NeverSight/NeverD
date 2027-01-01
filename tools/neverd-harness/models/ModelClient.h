@@ -52,7 +52,7 @@ public:
              const QString &system, const QJsonArray &history,
              const QJsonArray &tools);
   void startRequest(const ModelProfile &profile, const QString &key,
-                    const QJsonObject &body);
+                    const QJsonObject &body, bool timeDispatch = false);
   void setImageDirectory(const QString &directory) {
     ImageDirectory = directory;
   }
@@ -96,6 +96,8 @@ private:
   bool ReadIdle = false;
   QTimer RateTimer;
   QElapsedTimer RequestClock;
+  bool TimeDispatch = false;
+  qint64 PostReturnMs = -1, FirstSendMs = -1;
   qint64 FirstProgressMs = -1, FirstTextMs = -1;
   qint64 LastProgressAtMs = 0;
   struct Sample {

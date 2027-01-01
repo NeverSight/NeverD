@@ -10617,6 +10617,39 @@ private slots:
         ProviderCodec::contextExceeded({{"type", "context_window_exceeded"}}));
   }
 
+  void dispatchTimingIsRequestLocal() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "synthetic";
+    profile.BaseUrl = server.url();
+    ModelClient client;
+    QList<ModelTurn> turns;
+    connect(&client, &ModelClient::finished, this,
+            [&](const ModelTurn &turn) { turns.append(turn); });
+    const auto request = ProviderCodec::request(profile, "Read", {}, {});
+    for (int i = 0; i < 2; ++i) {
+      client.startRequest(profile, {}, request, i == 0);
+      QVERIFY(server.waitForRequest(i));
+      server.respond(i, response(answer("OK")));
+      QTRY_COMPARE(turns.size(), i + 1);
+      const auto &turn = turns.back();
+      QVERIFY(turn.Error.isEmpty());
+      QCOMPARE(turn.Text, "OK");
+      // A complete JSON reply has no streaming progress notification.
+      QCOMPARE(turn.FirstProgressMs, -1);
+      QCOMPARE(turn.QueueMs, turn.RequestMs);
+      if (!i) {
+        QVERIFY(turn.PostReturnMs >= 0);
+        QVERIFY(turn.FirstSendMs >= turn.PostReturnMs);
+        QVERIFY(turn.RequestMs >= turn.FirstSendMs);
+      } else {
+        QCOMPARE(turn.PostReturnMs, -1);
+        QCOMPARE(turn.FirstSendMs, -1);
+      }
+    }
+    QCOMPARE(server.Requests[0], server.Requests[1]);
+  }
+
   void streamConnectionHandoff_data() {
     QTest::addColumn<bool>("closeAtDone");
     QTest::newRow("close-with-marker") << true;
@@ -12390,6 +12423,62 @@ private slots:
         R"({"status":"failed","error":{"message":"max_output_tokens"}})");
     QVERIFY(!failure.OutputLimited);
   }
+  void readPreparationRequiresExplicitWorkspacePolicy() {
+    const auto name = "NEVERD_HARNESS_EFFORT_BUDGET";
+    const auto local = "NEVERD_HARNESS_LOCAL_EFFORT_ONLY";
+    const auto before = qgetenv(name);
+    const auto prior = qgetenv(local);
+    const auto restore = qScopeGuard([&] {
+      before.isNull() ? qunsetenv(name) : qputenv(name, before);
+      prior.isNull() ? qunsetenv(local) : qputenv(local, prior);
+    });
+    qunsetenv(local);
+    ModelProfile profile;
+    profile.Model = "synthetic";
+    const auto set = [&](const QJsonObject &policy) {
+      qputenv(name, QJsonDocument(policy).toJson(QJsonDocument::Compact));
+    };
+    const auto eligible = [&] {
+      return HarnessLoop::shouldPrepareReadTls(profile, ToolAccess::ReadOnly);
+    };
+    QJsonObject policy{{"version", 1},
+                       {"model", profile.Model},
+                       {"route", profile.endpoint().toString()},
+                       {"cap", profile.chatOutputLimit()},
+                       {"serialRead", true},
+                       {"readPrepareTls", true}};
+    qunsetenv(name);
+    QVERIFY(!eligible());
+    for (auto it = policy.cbegin(); it != policy.cend(); ++it) {
+      auto partial = policy;
+      partial.remove(it.key());
+      set(partial);
+      QVERIFY(!eligible());
+    }
+    set(policy);
+    QVERIFY(eligible());
+    QVERIFY(!HarnessLoop::shouldPrepareReadTls(profile, ToolAccess::Full));
+    QVERIFY(!HarnessLoop::shouldPrepareReadTls(profile, ToolAccess::ChatOnly));
+    qputenv(local, "1");
+    QVERIFY(!eligible());
+    qunsetenv(local);
+    profile.EffortAdvisor = true;
+    QVERIFY(!eligible());
+    profile.EffortAdvisor = false;
+    profile.ReasoningEffort = "high";
+    QVERIFY(!eligible());
+    profile.ReasoningEffort.clear();
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    policy["route"] = profile.endpoint().toString();
+    set(policy);
+    QVERIFY(!eligible());
+    profile.Protocol = ModelProtocol::Responses;
+    profile.BaseUrl = "http://127.0.0.1";
+    policy["route"] = profile.endpoint().toString();
+    set(policy);
+    QVERIFY(!eligible());
+  }
+
   void automaticEffort_data() {
     QTest::addColumn<bool>("plain");
     QTest::addColumn<QString>("prompt");

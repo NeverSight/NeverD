@@ -581,6 +581,12 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     if (SerialReadTrial && !Usage.Compacting) {
       response["requestMs"] = turn.RequestMs;
       response["queueMs"] = turn.QueueMs;
+      if (turn.PostReturnMs >= 0)
+        response["postReturnMs"] = turn.PostReturnMs;
+      if (turn.FirstSendMs >= 0)
+        response["firstSendMs"] = turn.FirstSendMs;
+      if (turn.FirstProgressMs >= 0)
+        response["firstProgressMs"] = turn.FirstProgressMs;
       response["readStalled"] = ReadStalled;
       CompactRead |= ReadStalled;
     }
@@ -3453,7 +3459,7 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   StreamedText.clear();
   AnswerRequested = true;
   ReadStalled = false;
-  Client.startRequest(requestProfile, Key, request);
+  Client.startRequest(requestProfile, Key, request, SerialReadTrial);
   if (Client.running()) {
     if (reviewingReads())
       Client.watchReadProgress();
