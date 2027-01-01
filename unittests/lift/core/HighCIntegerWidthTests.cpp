@@ -2319,8 +2319,15 @@ TEST(HighCIntegerWidths, TruthTestsPreserveTheOperandAndNormalizeValues) {
     }
     const std::string Source = emitFunctions({Func});
     const llvm::StringRef Text(Source);
-    const auto Expr = InBranch ? Text.rsplit("if (").second.split(") {").first
-                               : Text.rsplit("return ").second.split(';').first;
+    llvm::StringRef Expr;
+    if (InBranch) {
+      // A short guard can share a line with its return. Use the last
+      // parenthesis before that return to keep casts inside the test.
+      const auto Head = Text.rsplit("if (").second.split("return ").first;
+      Expr = Head.rsplit(')').first;
+    } else {
+      Expr = Text.rsplit("return ").second.split(';').first;
+    }
     ASSERT_FALSE(Expr.empty()) << Source;
     source_call_execution_test::checkSyntax(
         Source + "\n#define RESULT(arg0) (" + Expr.str() +
