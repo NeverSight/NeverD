@@ -3468,6 +3468,58 @@ TEST(ItaniumHandlerBodies, KeepADeepCleanupOutOfTheInnermostArm) {
     }
 }
 
+TEST(ItaniumHandlerBodies, APrivateCopyCanFollowANonreturningCleanup) {
+  constexpr va_t Relay = kPad + 16, Other = kPad + 32, Join = kPad + 48;
+  enum class Entry { Closed, Fallthrough, Branch };
+  for (auto Path : {Entry::Closed, Entry::Fallthrough, Entry::Branch}) {
+    SCOPED_TRACE(static_cast<int>(Path));
+    auto First = statement(callAt("open", kRisky, kCall, true), kCall);
+    auto Second = statement(callAt("read", kRisky2, kOther, true), kOther);
+    auto Third = statement(callAt("close", kRelease, kLater, true), kLater);
+    auto Stop = call("stop", kDtor, {exception()}, true);
+    Stop->DoesNotReturn = Path != Entry::Fallthrough;
+    auto Jump = anchor(Relay + 8);
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = Join;
+    auto Copy = assign(6, constant(3), Relay + 4);
+    Copy.IsPhiCopy = true;
+    std::vector<HighStmt> Calls{First, Second, Third, ret(constant(4))};
+    if (Path == Entry::Branch) {
+      auto Direct = Jump;
+      Direct.Addr = kEntry + 1;
+      Direct.GotoTarget = Relay;
+      Calls.insert(Calls.begin(),
+                   branch(call("retry", kEndCatch, {}), {Direct}));
+    }
+    auto F = cleanupFunction(
+        cleanupSites({{kCall, kPad}, {kOther, Relay}, {kLater, Other}}),
+        std::move(Calls),
+        {statement(Stop), anchor(Relay), Copy, Jump, anchor(Other),
+         assign(6, constant(8)), anchor(Join),
+         statement(call("finish", kBeginCatch, {use(6)}, true)),
+         resume(exception())});
+    const auto Text = body(emit(located(F), false));
+    const llvm::StringRef C(Text);
+    EXPECT_EQ(C.count("neverd_eh_invoke("), 3u) << Text;
+    EXPECT_EQ(C.count("stop("), 1u) << Text;
+    EXPECT_EQ(C.count("finish("), 1u) << Text;
+    EXPECT_EQ(C.count(" = 3;"), 1u) << Text;
+    EXPECT_EQ(C.count("goto L_401070;"), 1u) << Text;
+    EXPECT_LT(C.find(" = 3;"), C.find("goto L_401070;")) << Text;
+    EXPECT_LT(C.find(" = 8;"), C.find("L_401070:")) << Text;
+    EXPECT_LT(C.find("L_401070:"), C.find("finish(")) << Text;
+    if (Path == Entry::Closed) {
+      EXPECT_FALSE(C.contains("L_401050")) << Text;
+      EXPECT_LT(C.find("neverd_eh_invoke("), C.find(" = 3;")) << Text;
+      EXPECT_LT(C.find("goto L_401070;"), C.rfind("neverd_eh_invoke(")) << Text;
+    } else {
+      EXPECT_TRUE(C.contains("goto L_401050;")) << Text;
+      EXPECT_LT(C.find("stop("), C.find("L_401050:")) << Text;
+      EXPECT_LT(C.find("L_401050:"), C.find(" = 3;")) << Text;
+    }
+  }
+}
+
 TEST(ItaniumHandlerBodies, OnlyTheFailingBridgeSuppliesAPrivateCleanupCopy) {
   constexpr va_t Other = kPad + 0x10, Finish = kPad + 0x30;
   enum class Entry { Private, Deep, Shared, Ordinary, Interior, Work, Missing };

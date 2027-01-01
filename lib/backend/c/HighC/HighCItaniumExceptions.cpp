@@ -780,12 +780,11 @@ void HighCWriter::collectItaniumRunTargets() {
         CatchContinuationLabels.count(Start.Addr))
       continue;
     const auto &Prev = Body[I - 1];
-    const bool Stops =
-        Prev.Kind == StmtKind::Return || Prev.Kind == StmtKind::Goto;
-    // A shared failure arm can follow another detached cleanup.
-    // Keep those handlers in order: for a whole group, require a
-    // direct transfer just before its private landing.
-    if ((!Stops && (Here->second.Calls != 1 || !isNoReturnCallStmt(Prev))) ||
+    // A nonreturning call also closes the previous path. Only a
+    // single bridge may take a landing after such a call. For a
+    // group, keep the handlers in order at a direct transfer.
+    if ((Prev.Kind != StmtKind::Return && Prev.Kind != StmtKind::Goto &&
+         (Here->second.Calls != 1 || !isNoReturnCallStmt(Prev))) ||
         !Ordinary(Prev) || ItaniumInvokes.count(&Prev) ||
         stmtHiddenFromC(Prev) || stmtSuppressedAsDead(Prev) ||
         (Prev.Kind == StmtKind::Goto && isFallthroughTryExit(Prev)))
@@ -886,9 +885,8 @@ void HighCWriter::collectItaniumRunTargets() {
           continue;
         }
       } else if (S.Kind != StmtKind::Goto || Here->second.Calls != 1 ||
-                 !Stops || !Copies || TerminalOnly ||
-                 S.GotoTarget == Start.Addr || !isLabelAddress(S.GotoTarget) ||
-                 isFallthroughTryExit(S) ||
+                 !Copies || TerminalOnly || S.GotoTarget == Start.Addr ||
+                 !isLabelAddress(S.GotoTarget) || isFallthroughTryExit(S) ||
                  (J + 1 < Body.size() && Body[J + 1].Addr == S.GotoTarget)) {
         break;
       }
