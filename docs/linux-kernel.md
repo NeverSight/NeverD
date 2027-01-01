@@ -217,6 +217,11 @@ writable slice starts at 35. The report shows its actual guest `address`,
 `kind` set to `per_cpu` and the offset from `per_cpu_base`. Direct CPU
 offsets and symbolic references access the same bytes.
 
+For i386 use `I386-percpu.elf` and `I386-percpu.ko` in the same command.
+The template is 68 bytes at `0xc1001000`. The four-byte `kernel_ticks`
+starts at offset 64. Run `add_ticks` with argument 7 under Unicorn and the
+guest returns 42. Each new execution starts from the original template.
+
 For your own module use the kernel from its build. The script checks
 architecture, release when available, export addresses, variable sizes
 and the CRCs requested by the module. It rejects an untyped import inside
@@ -1677,9 +1682,10 @@ example, a GS access at offset 64 reads the same bytes as a guest read at
 for this layout. Each session gets a fresh copy of the initial bytes.
 There is no scheduler, CPU migration or initialization of a running task.
 
-For standalone x86-64 and arm64 modules without `kernel_id`, specify
+For standalone i386, x86-64 and arm64 modules without `kernel_id`, specify
 `"per_cpu":{"size":4096,"bytes_hex":"000000000000000029"}` to allocate a
-private block with GS or `TPIDR_EL1` pointing to its start. The byte at
+private block. Its base is [FS on i386 and GS on x86-64](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/percpu.h#L4-L9),
+or `TPIDR_EL1` on arm64. The byte at
 offset 8 starts at 41. The size must be a multiple of 4 KiB up to 1 MiB.
 The optional prefix starts at offset zero. The remainder starts at zero.
 Nested calls share writes. The report gives `per_cpu_base`, `per_cpu_size`

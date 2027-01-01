@@ -571,6 +571,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "import_kinds",
                            "import_data",
                            "share_imports",
+                           "per_cpu",
                            "user_buffer",
                            "kstrtobool",
                            "match_number",
@@ -1876,7 +1877,10 @@ public:
                               *State->InitialPerCPUOffset))
         return E;
     } else if (const auto &PC = State->perCPU()) {
-      if (auto E = CPU.setGSBase(PC->Guest))
+      const auto Base = Config.CPU.Architecture == GuestArchitecture::X86
+                            ? CPURegister::X86FSBase
+                            : CPURegister::X64GSBase;
+      if (auto E = CPU.writeRegister(Base, {PC->Guest, 0}))
         return E;
     }
     return CPU.writeRegister(ABI.info().StackPointer,

@@ -3243,14 +3243,11 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             page = 4096
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
+            driver_fields = ("xarray_mark_shift", "deferred_work", "x86_cpu", "module_timers",
+                             "rwsem_layout", "usb_urb_size", "mutex_layout", "rwlock_layout")
             if (gki_from_image or termios_reader or
-                    per_cpu_reader or (driver_reader and
-                                       (not driver_objects or
-                                        not registrations and "xarray_mark_shift" not in env and
-                                        "deferred_work" not in env and "x86_cpu" not in env and
-                                        "module_timers" not in env and "rwsem_layout" not in env and
-                                        "usb_urb_size" not in env and
-                                        "mutex_layout" not in env and "rwlock_layout" not in env))):
+                    (driver_reader and (not driver_objects or
+                                        not registrations and not any(k in env for k in driver_fields)))):
                 raise ValueError("i386 layout queries require a supported registration, "
                                  "deferred work, module timers, usb_urb_size, x86_cpu, rwsem_layout, "
                                  "mutex_layout, rwlock_layout or XArray")
@@ -3294,7 +3291,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 raise ValueError("i386 requires qspinlock for spinlock_layout")
             allowed = {"kind", "cpu", "module_id", "kernel_id", "dependency_ids",
                        "resolve_dependencies", "dependency_lifecycle",
-                       "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz",
+                       "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz", "per_cpu",
                        "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",

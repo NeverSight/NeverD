@@ -33,7 +33,7 @@ Native x64 KVM/WHP delivers actual `#XM` faults to driver C SEH through `X64SIMD
 
 `driver-strict` accepts x64 with backend-qualified capabilities; `software-cpu-v1` accepts i386, x64 and ARM64.
 Select `x86` for the 32-bit flat Unicorn profile. It exposes eight general
-registers, EIP and EFLAGS, uses 4 KiB pages and rejects guest addresses
+registers, EIP, EFLAGS and the 32-bit FS base. It uses 4 KiB pages and rejects guest addresses
 above `0xffffffff`. [Linux i386 kernel calls](linux-kernel.md#run-an-i386-kernel-function)
 use the same CPU.
 `checked-x64-v1` and `checked-aarch64-v1` require their named architecture

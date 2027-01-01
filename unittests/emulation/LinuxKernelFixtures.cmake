@@ -20,28 +20,6 @@ foreach(_arch X64 AArch64)
     -fno-unwind-tables -fno-vectorize -fno-slp-vectorize ${_model})
   set(_shared_flags_${_arch} ${_flags})
   set(_linked_base_${_arch} ${_base})
-  set(_pcpu "${_kernel_dir}/${_arch}-percpu")
-  set(_src "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu.c")
-  if(_arch STREQUAL "X64")
-    set(_pcpu_base 0)
-  else()
-    set(_pcpu_base "kernel_base+0x1000")
-  endif()
-  add_custom_command(OUTPUT "${_pcpu}.elf" "${_pcpu}.o" "${_pcpu}.ko" "${_pcpu}-user.ko"
-    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_flags} -O2 -DPROVIDER
-      -c "${_src}" -o "${_pcpu}.o"
-    COMMAND "${NEVERD_PROCESS_LLD}" -static -z max-page-size=4096
-      --build-id=none "--defsym=kernel_base=${_base}" "--defsym=per_cpu_base=${_pcpu_base}"
-      -T "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu.ld"
-      "${_pcpu}.o" -o "${_pcpu}.elf"
-    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_flags} -O2
-      -c "${_src}" -o "${_pcpu}.ko"
-    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_flags} -O2 -c
-      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu_user.c" -o "${_pcpu}-user.ko"
-    DEPENDS fixtures/linux_kernel_percpu.c fixtures/linux_kernel_percpu.ld
-      fixtures/linux_kernel_percpu_user.c
-    VERBATIM)
-  list(APPEND _kernel_outputs "${_pcpu}.elf" "${_pcpu}.ko" "${_pcpu}-user.ko")
   if(_arch STREQUAL "X64")
     foreach(_helper thunks static_call)
       set(_fixture "${_kernel_dir}/X64-${_helper}.ko")
@@ -200,6 +178,28 @@ endforeach()
 set(_shared_flags_I386 ${_flags_i386})
 set(_linked_base_I386 0xc1000000)
 foreach(_arch X64 AArch64 I386)
+  set(_pcpu "${_kernel_dir}/${_arch}-percpu")
+  set(_src "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu.c")
+  if(_arch STREQUAL "X64")
+    set(_pcpu_base 0)
+  else()
+    set(_pcpu_base "kernel_base+0x1000")
+  endif()
+  add_custom_command(OUTPUT "${_pcpu}.elf" "${_pcpu}.o" "${_pcpu}.ko" "${_pcpu}-user.ko"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} -O2 -DPROVIDER
+      -c "${_src}" -o "${_pcpu}.o"
+    COMMAND "${NEVERD_PROCESS_LLD}" -static -z max-page-size=4096
+      --build-id=none "--defsym=kernel_base=${_linked_base_${_arch}}" "--defsym=per_cpu_base=${_pcpu_base}"
+      -T "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu.ld"
+      "${_pcpu}.o" -o "${_pcpu}.elf"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} -O2
+      -c "${_src}" -o "${_pcpu}.ko"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} -O2 -c
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu_user.c" -o "${_pcpu}-user.ko"
+    DEPENDS fixtures/linux_kernel_percpu.c fixtures/linux_kernel_percpu.ld
+      fixtures/linux_kernel_percpu_user.c
+    VERBATIM)
+  list(APPEND _kernel_outputs "${_pcpu}.elf" "${_pcpu}.ko" "${_pcpu}-user.ko")
   foreach(_kind bus heap)
     set(_linked "${_kernel_dir}/${_arch}-linked-${_kind}")
     set(_source "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_linked_${_kind}.c")

@@ -100,6 +100,8 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 此样例的模板从[地址零](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/vmlinux.lds.S#L309)开始，长 72 字节。`--per-cpu` 把它复制到 `environment.per_cpu.bytes_hex`，并将来宾分配大小向上取整到 4096 字节。对导入的 `kernel_ticks`，脚本在 `import_data` 中写入 `{"per_cpu_offset":64,"size":8}`。这块可写区域的初始值为 35。报告给出实际来宾地址 `address`、取值为 `per_cpu` 的 `kind` 以及相对 `per_cpu_base` 的偏移。直接按 CPU 偏移访问和按符号访问会读写同一份数据。
 
+在 i386 上，把同一条命令的文件名换成 `I386-percpu.elf` 和 `I386-percpu.ko`。这个模板从 `0xc1001000` 开始，长度 68 字节。`kernel_ticks` 位于偏移 64 处，占 4 字节。在 Unicorn 中用参数 7 调用 `add_ticks` 会返回 42。每次新建执行会话时都从原始模板开始。
+
 使用自己的模块时，请提供同次构建的内核。脚本会核对架构、可用的版本信息、导出地址、变量大小和模块要求的 CRC。若模板范围内的导入没有确切的类型大小，或声明互相冲突，脚本会报错。单个变量上不能再指定 `bytes_hex` 和 `writable`。初值不包含调度器或设备探测在运行时产生的变化。
 
 ### 运行前检查模块引用
@@ -495,7 +497,7 @@ i386 的表头占 8 字节，两个 `at` 分别为 0 和 4。若表头位于 64 
 
 部分 x86-64 内核把 `.data..percpu` 放在虚拟地址从零开始的独立装载段中。如果其余装载段的虚拟地址与物理地址之差一致，NeverD 会把初始数据复制到内核映射中对应的空闲页，并让 GS 指向来宾副本。模块重定位保留节内偏移，执行会话按数据符号查询时返回来宾地址。例如，GS 加偏移 64 和读取 `per_cpu_base + 64` 访问同一份数据。报告中的 `per_cpu_base` 和 `per_cpu_size` 描述这块区域。每个会话从镜像初值开始，不模拟任务调度和 CPU 迁移。
 
-若单独调用 x86-64 或 arm64 模块且没有 `kernel_id`，可在 `environment` 中传入 `"per_cpu":{"size":4096,"bytes_hex":"000000000000000029"}`。GS 或 `TPIDR_EL1` 指向来宾私有内存的起点，偏移 8 处的字节初始值为 41。大小按 4 KiB 整页指定，最大 1 MiB，前缀之后清零。嵌套调用能看到已有写入。报告给出 `per_cpu_base`、`per_cpu_size`，`per_cpu_source` 为 `declared`。按名称导入变量时，在 `import_data` 中声明其范围。关联内核时沿用内核模板。
+若单独调用 i386、x86-64 或 arm64 模块且没有 `kernel_id`，可在 `environment` 中传入 `"per_cpu":{"size":4096,"bytes_hex":"000000000000000029"}`。[i386 的 FS 和 x86-64 的 GS](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/percpu.h#L4-L9) 或 arm64 的 `TPIDR_EL1` 指向来宾私有内存的起点，偏移 8 处的字节初始值为 41。大小按 4 KiB 整页指定，最大 1 MiB，前缀之后清零。嵌套调用能看到已有写入。报告给出 `per_cpu_base`、`per_cpu_size`，`per_cpu_source` 为 `declared`。按名称导入变量时，在 `import_data` 中声明其范围。关联内核时沿用内核模板。
 
 [arm64 的 `memset`](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/lib/memset.S#L126-L196) 在大块清零时可能采用 `DC ZVA`。受检内核态通过 `DCZID_EL0` 报告 64 字节的块。该指令清零可写来宾内存中包含目标地址的整个对齐块。权限故障保留原始地址，观察器取消写入时整块保持原值。受检用户态报告禁止使用此指令。
 

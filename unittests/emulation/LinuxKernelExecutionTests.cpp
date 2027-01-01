@@ -12585,6 +12585,54 @@ TEST_P(LinuxI386Execution, PrivateCallBufferAndOriginalEntry) {
   EXPECT_EQ(Read(), 42u);
 }
 
+TEST_P(LinuxI386Execution, FSImportsPersistAcrossNestedCalls) {
+  for (unsigned Offset : {0u, 64u, 4092u}) {
+    SCOPED_TRACE(Offset);
+    std::string Fields =
+        R"(,"symbol":"add_ticks","arguments":[1],"per_cpu":{"size":4096,"bytes_hex":"ffffffff"},"import_data":{"kernel_ticks":{"size":4,"per_cpu_offset":)" +
+        std::to_string(Offset) + "}}";
+    auto Scene = create("percpu.ko", Fields, R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &Run = *Scene->Run;
+    auto Loaded = llvm::cantFail(Run.run());
+    ASSERT_EQ(Loaded.Stage, "loaded") << Loaded.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("per_cpu_source"), "declared");
+    uint64_t Base = 0;
+    ASSERT_FALSE(
+        O.getString("per_cpu_base").value_or("").getAsInteger(0, Base));
+    ASSERT_LE(Base, UINT32_MAX - 4095u);
+    ASSERT_TRUE(O.getObject("declared_imports"));
+    auto *Slot = O.getObject("declared_imports")->getObject("kernel_ticks");
+    ASSERT_TRUE(Slot);
+    EXPECT_EQ(Slot->getString("address"),
+              "0x" + llvm::utohexstr(Base + Offset));
+    EXPECT_EQ(Slot->getString("size"), "0x4");
+    GuestInvocationRequest Call;
+    Call.Entry = symbol(Run, "add_ticks");
+    Call.ABI = ABI;
+    Call.Arguments = {{Offset ? 41u : 42u, {}}};
+    ASSERT_EQ(llvm::toString(Run.invoke(Call)), "");
+    auto Nested = llvm::cantFail(Run.run());
+    ASSERT_TRUE(Nested.Invocation) << Nested.Diagnostic;
+    EXPECT_EQ(Nested.Invocation->Value, 41u);
+    EXPECT_EQ(word(Run, Base + Offset), 41u);
+    ASSERT_EQ(llvm::toString(Run.resume()), "");
+    auto End = llvm::cantFail(Run.run());
+    ASSERT_EQ(End.Reason, Reason::Completed) << End.Diagnostic;
+    EXPECT_EQ(word(Run, Base + Offset), 42u);
+    if (Offset)
+      EXPECT_EQ(word(Run, Base), UINT32_MAX);
+  }
+  auto Bad = create(
+      "percpu.ko",
+      R"(,"per_cpu":{"size":4096},"import_data":{"kernel_ticks":{"size":4,"per_cpu_offset":4093}})");
+  ASSERT_FALSE(bool(Bad));
+  EXPECT_NE(llvm::toString(Bad.takeError()).find("exceeds CPU block"),
+            std::string::npos);
+}
+
 TEST_P(LinuxI386Execution, RejectsWideValuesAndWrongCPU) {
   for (auto Fields :
        {R"(,"entry":"0x1c1000000")",

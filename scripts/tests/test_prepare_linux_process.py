@@ -1988,6 +1988,18 @@ class ModuleImageTests(unittest.TestCase):
                         driver_layouts([device, operations], names)
                     field["bitOffset"] -= 8
 
+    def test_i386_per_cpu_template_uses_a_four_byte_slot(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        block = {"size": 4096, "bytes_hex": "23000000"}
+        slots = {"ticks": {"per_cpu_offset": 0, "size": 4}}
+        result = module_options(kernel, module, {}, per_cpu_reader=lambda _: (block, slots))
+        self.assertEqual(result["environment"]["per_cpu"], block)
+        self.assertEqual(result["environment"]["import_data"], slots)
+        self.assertEqual(module_options(kernel, module, result), result)
+        with self.assertRaisesRegex(ValueError, "per_cpu"):
+            module_options(kernel, module, {"environment": {"per_cpu": block}}, kernel_id="core")
+
     def test_per_cpu_bindings_match_the_template_and_export_version(self):
         name = "ticks"
         row = dict(name=name, kind="unspecified", branches=0, addresses=0, other=2)

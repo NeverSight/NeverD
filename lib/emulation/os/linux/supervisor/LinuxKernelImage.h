@@ -76,7 +76,7 @@ enum class ImportKind {
 };
 struct KernelImport {
   ImportKind Kind;
-  // PerCPU relocations use an offset from the guest's GS or TPIDR_EL1 base.
+  // PerCPU relocations use an offset from the guest's FS, GS or TPIDR_EL1 base.
   uint64_t Address = 0;
   uint64_t Size = 0;
   bool Writable = false;
