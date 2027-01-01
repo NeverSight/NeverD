@@ -616,6 +616,73 @@ TEST(HighCIntegerWidths, MemoryUpdatesWrapAtTheirStoredWidth) {
     compileAndExecute(Source, false, true, Optimization);
 }
 
+TEST(HighCIntegerWidths, AnEnumSwitchCanTestOtherRegisterValues) {
+  auto Mode = NdType::makeNamedRecord("Mode", 4, true);
+  Mode->FieldDisplayNames = {"Idle", "Ready"};
+  Mode->FieldDisplayOffsets = {0, 1};
+  const auto Word = NdType::makeInt(4);
+  auto Arm = [](unsigned Result) {
+    HighFunc F;
+    returnValue(F, HighExpr::makeConst(Result, 4));
+    return F.Body;
+  };
+  auto Make = [&](const char *Name, va_t Entry, bool Extra) {
+    HighFunc F;
+    F.Name = Name;
+    F.Entry = Entry;
+    F.ReturnType = Word;
+    F.Params = {{"mode", Mode}};
+    HighStmt S;
+    S.Kind = StmtKind::Switch;
+    S.SwitchExpr = parameter(0, Word);
+    S.Cases.push_back({0, Arm(3)});
+    S.Cases.push_back({1, Arm(5)});
+    if (Extra)
+      S.Cases.push_back({9, Arm(7)});
+    S.DefaultBody = Arm(11);
+    F.Body.push_back(std::move(S));
+    return F;
+  };
+  HighFunc Guarded = Make("guarded", 0x3000, true);
+  Guarded.Body = Arm(11);
+  for (unsigned Value : {9u, 1u}) {
+    HighStmt Test;
+    Test.Kind = StmtKind::If;
+    Test.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, parameter(0, Word),
+                                    HighExpr::makeConst(Value, 4));
+    Test.Body = std::move(Guarded.Body);
+    Guarded.Body = {std::move(Test)};
+  }
+  returnValue(Guarded, HighExpr::makeConst(5, 4));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions D;
+    D.Text = "enum Mode { Idle, Ready };\n";
+    D.Enumerations = {"Mode"};
+    return D;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Make("extended", 0x1000, true), Make("closed", 0x2000, false), Guarded},
+      OS, Options));
+  EXPECT_NE(Source.find("switch (mode)"), std::string::npos) << Source;
+  EXPECT_EQ(llvm::StringRef(Source).count("case Ready:"), 3u) << Source;
+  EXPECT_EQ(llvm::StringRef(Source).count("case 9:"), 2u) << Source;
+  const auto Program = Source + R"c(
+int main(void) {
+  return extended(Idle) != 3 || extended(Ready) != 5 ||
+         extended((Mode)9) != 7 || extended((Mode)12) != 11 ||
+         closed(Idle) != 3 || closed(Ready) != 5 || closed((Mode)9) != 11 ||
+         guarded(Ready) != 5 || guarded((Mode)9) != 5 || guarded(Idle) != 11;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
 TEST(HighCIntegerWidths, NamedFieldArithmeticUsesModularOperations) {
   std::vector<HighFunc> Functions;
   std::string Declarations = "#include <stdint.h>\n";

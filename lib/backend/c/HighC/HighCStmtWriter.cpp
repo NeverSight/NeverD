@@ -1914,6 +1914,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     return true;
   };
   // C++ spells the Itanium runtime's rethrow of the caught exception.
+  const auto SwitchEnum = [&](const HighExpr &Key, std::string &Selector,
+                              auto HasNumericCase) {
+    TypeRef Enum = enumTypeOfExpr(Key);
+    // A parameter can still carry the register's integer type in HighIR.
+    if (!Enum && (Key.Kind == ExprKind::Var || Key.Kind == ExprKind::Phi)) {
+      std::string Storage;
+      if (auto Ty = declaredTypeNamed(plainText(Selector, Storage));
+          Ty && Ty->IsEnum)
+        Enum = std::move(Ty);
+    }
+    // Cases can also name bit patterns with no enumerator. Unary plus
+    // performs the same integer promotions as switch without guessing
+    // the enumeration's underlying width or signedness.
+    if (Enum && HasNumericCase(Enum) && !printsPointer(Key, Selector))
+      Selector = "+(" + Selector + ")";
+    return Enum;
+  };
   if (Opts.StructuredExceptionSyntax &&
       (Stmt.Kind == StmtKind::Call || Stmt.Kind == StmtKind::ExprStmt ||
        Stmt.Kind == StmtKind::Assign)) {
@@ -2969,8 +2986,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       const auto Tags = allowedTagTests(Stmt);
       if (!Tags.empty()) {
         const auto &Key = *Stmt.Cond->Operands[0];
-        const auto Enum = enumTypeOfExpr(Key);
         auto Selector = exprStr(Key);
+        const auto Enum = SwitchEnum(Key, Selector, [&](const TypeRef &Ty) {
+          return llvm::any_of(Tags, [&](const HighStmt *Test) {
+            return !enumeratorDisplay(Ty, Test->Cond->Operands[1]->ConstVal);
+          });
+        });
         if (printsPointer(Key, Selector))
           Selector = "(uintptr_t)(" + Selector + ")";
         OS << "switch (" << Selector << ") {\n";
@@ -3309,6 +3330,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     // C switches on an integer; a pointer some numbers are told from, such as
     // a signal's handler, is switched on by its address.
     std::string Selector = exprStr(*Stmt.SwitchExpr);
+    const auto Enum =
+        SwitchEnum(*Stmt.SwitchExpr, Selector, [&](const TypeRef &Ty) {
+          return llvm::any_of(Stmt.Cases, [&](const SwitchCase &C) {
+            return !CaseTexts.count(&C) && !enumeratorDisplay(Ty, C.Value);
+          });
+        });
     if (printsPointer(*Stmt.SwitchExpr, Selector) ||
         callPrintsPointer(*Stmt.SwitchExpr))
       Selector = "(uintptr_t)(" + Selector + ")";
@@ -3318,8 +3345,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       // reinterpretation. Leave promoted small integers and named cases
       // on the original path.
       const auto Type = printedIntegerType(*Stmt.SwitchExpr);
-      if (Type && Type->second && Type->first >= 4 &&
-          !enumTypeOfExpr(*Stmt.SwitchExpr) &&
+      if (Type && Type->second && Type->first >= 4 && !Enum &&
           llvm::all_of(Stmt.Cases, [&](const SwitchCase &C) {
             return !CaseTexts.count(&C) &&
                    llvm::isUIntN(Type->first * 8 - 1, C.Value);
@@ -3358,7 +3384,6 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << "break;\n";
       }
     };
-    const auto Enum = enumTypeOfExpr(*Stmt.SwitchExpr);
     for (auto &C : Stmt.Cases) {
       emitIndent(Indent);
       OS << "case ";
