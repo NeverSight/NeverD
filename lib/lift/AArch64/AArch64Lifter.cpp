@@ -447,8 +447,14 @@ void AArch64Lifter::liftInstruction(const cs_insn *Insn,
 // Decode-time instruction classification
 // ===----------------------------------------------------------------------===//
 
-void AArch64Lifter::fixupDecodedInsn(cs_insn * /*I*/) {
-  // No capstone decode-id quirks to correct for AArch64 (yet).
+void AArch64Lifter::fixupDecodedInsn(cs_insn *I) {
+  // Capstone marks the memory operand of the multi-granule tag stores
+  // as a read. Xn supplies the address, but the access writes memory.
+  if ((I->id == AARCH64_INS_STGM || I->id == AARCH64_INS_STZGM) && I->detail) {
+    auto &A = I->detail->aarch64;
+    if (A.op_count == 2 && A.operands[1].type == AARCH64_OP_MEM)
+      A.operands[1].access = CS_AC_WRITE;
+  }
 }
 
 bool AArch64Lifter::isFunctionTerminator(const cs_insn *I) {

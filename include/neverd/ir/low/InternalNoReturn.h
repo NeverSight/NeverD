@@ -61,8 +61,8 @@ public:
   /// \p Target holds no instruction that returns, decoded in order from its
   /// start.  Without such a range in an x64, ARM or ARM64 PE or raw image, true
   /// when no path from the start reaches a return (entryFlowNeverResumes), as
-  /// in a
-  /// __fastfail stub or a routine that ends in a loop. Otherwise without such
+  /// in a __fastfail stub or a routine that ends in a loop. An unsized kernel
+  /// label without a return also requests a full proof. Otherwise without such
   /// a range, past limits::kMaxNoReturnScreenBytes, or where a byte does not
   /// decode, the function may return. Also true when each return in that
   /// range follows a call that cannot come back (returnsFollowNoReturnCalls):
@@ -111,7 +111,9 @@ private:
   /// Mach-O image, which states no function's size, the next function's
   /// start ends it: a range that runs into data only declines more proofs,
   /// and one cut short only asks for a proof the lift then decides.
-  va_t screenedEnd(va_t Target) const;
+  /// A local kernel label can bound a linear search for a terminal call,
+  /// but it need not bound the reachable instructions of its containing body.
+  va_t screenedEnd(va_t Target, bool AllowLabel = true) const;
   /// Decodes the screened code range of the function at \p Target in order,
   /// handing each instruction to \p Visit until it answers false.  False
   /// when there is no such range or a byte does not decode.
@@ -125,8 +127,8 @@ private:
   /// Whether no path from \p Target that its direct branches name reaches a
   /// return, within limits::kMaxNoReturnScreenBytes of decoded instructions.
   /// A path ends at an architectural trap that never resumes, at a call
-  /// stated or known by name never to return, and at a call the start of
-  /// another function directly follows.  An indirect jump, or a byte that
+  /// stated or known by name never to return, or at an indexed fatal
+  /// kernel breakpoint. An indirect jump, or a byte that
   /// does not decode or lift, may lead to a return.
   bool entryFlowNeverResumes(va_t Target) const;
   /// The instructions of the screened range of the function at \p Target;

@@ -316,6 +316,7 @@ void publish(OmittedCalleeMemo &Memo, GlobalCalleeSolve &Solve) {
     Signature->FPScalarBytes = heldAt(Maps.FPScalarBytes, Entry)
                                    .value_or(std::map<uint64_t, uint16_t>());
     Signature->FPReturnSize = heldAt(Maps.FPReturnSize, Entry).value_or(0);
+    Signature->HasSret = heldAt(Maps.HasSret, Entry).value_or(false);
     Memo.keepGlobal(*Holder, std::move(Signature));
   }
   Memo.Globals = OmittedCalleeMemo::GlobalStamp{
@@ -394,6 +395,7 @@ installGlobalCalleeSignatures(
     Maps.FPRegs[Entry] = Global.FPRegs;
     Maps.FPScalarBytes[Entry] = Global.FPScalarBytes;
     Maps.FPReturnSize[Entry] = Global.FPReturnSize;
+    Maps.HasSret[Entry] = Global.HasSret;
     Installed[I] = Holder->Global;
   }
   return Installed;

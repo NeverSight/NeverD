@@ -782,6 +782,7 @@ add_neverd_unittest(NeverDLiftTests
   format/COFFARMPipelineTests.cpp
   format/COFFARMStackAnalysisTests.cpp
   arm32/FunctionDiscoveryThumbTests.cpp
+  arm32/GameBoyAdvancePipelineTests.cpp
   core/NdOpEmulatorTests.cpp
   core/NdOpEmulatorBitOpsTests.cpp
   core/NdOpEmulatorMemoryTests.cpp
@@ -2640,6 +2641,15 @@ add_neverd_unittest(NeverDLLVMMemoryAlignmentTests
   LINK_COMPONENTS BackendLLVM
 )
 
+add_neverd_unittest(NeverDMedLLVMShiftTests
+  core/MedLLVMShiftTests.cpp
+  LINK_COMPONENTS IRMed BackendLLVM BackendC Pipeline
+)
+if(NEVERD_TEST_CLANG_EXECUTABLE)
+  target_compile_definitions(NeverDMedLLVMShiftTests PRIVATE
+    NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+endif()
+
 add_neverd_unittest(NeverDMedLLVMDirectDataTests
   core/MedLLVMDirectDataTests.cpp
   LINK_COMPONENTS BackendLLVM BackendC
@@ -2802,7 +2812,9 @@ target_include_directories(NeverDAArch64DivisionSemanticTests PRIVATE
 )
 
 add_neverd_unittest(NeverDAArch64DecodeValidityTests
+  aarch64/AArch64CarryDispatchTests.cpp
   aarch64/AArch64GuardCoverageTests.cpp
+  aarch64/AArch64LinuxExceptionTests.cpp
   aarch64/AArch64DecodeOccurrenceTests.cpp
   aarch64/AArch64DecodeValidityTests.cpp
   aarch64/AArch64RegisterBitTransferTests.cpp

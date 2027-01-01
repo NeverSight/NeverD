@@ -8,6 +8,7 @@
 #include "neverd/Common.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCSignal.h"
 #include "neverd/libc/LibCVariant.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -31,6 +32,17 @@ messageLookupDirectives(const std::set<std::string> &Headers,
     return {};
   return "#undef gettext\n#undef dgettext\n"
          "#undef ngettext\n#undef dngettext\n";
+}
+
+/// A real signal-set call must reach its declared function. Some system
+/// headers also define these names as macros which dereference the argument
+/// before the prototype can convert a recovered void * to sigset_t *.
+inline std::string_view
+signalSetDirectives(const std::set<std::string> &Headers) {
+  if (!Headers.contains(std::string(libc::kSignalHeader)))
+    return {};
+  return "#undef sigaddset\n#undef sigdelset\n#undef sigemptyset\n"
+         "#undef sigfillset\n#undef sigismember\n";
 }
 
 /// Tags and known typedefs in a runtime prototype come from its named

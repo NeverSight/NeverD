@@ -159,7 +159,10 @@ void SignatureLibrary::ask(const QString &message, const QString &action) {
   primary_->setText(action);
   primary_->show();
   if (!isVisible()) {
-    resize(config::kPdbPromptDialogDialogWidth, minimumSizeHint().height());
+    // Size the first offer, not every retry. The shorter progress text
+    // must not shrink a reopened prompt. WrappingDialog still grows to fit.
+    if (!testAttribute(Qt::WA_Resized))
+      resize(config::kPdbPromptDialogDialogWidth, minimumSizeHint().height());
     open();
   }
   primary_->setFocus(Qt::OtherFocusReason);

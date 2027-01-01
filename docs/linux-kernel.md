@@ -1856,6 +1856,10 @@ functions never service a call.
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
 | `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
+| Regulator lookup, voltage, current, load and enable counts | [Replay a regulator consumer](#replay-a-regulator-consumer) |
+| `regulator_bulk_*` and `devm_regulator_bulk_get*` | [Replay bulk regulator calls](#replay-bulk-regulator-calls) |
+| `reset_control_*`, `__reset_control_get` and `__devm_reset_control_get` | [Replay reset control calls](#replay-reset-control-calls) |
+| `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
@@ -1885,6 +1889,8 @@ functions never service a call.
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
 | `netdev_printk`, `netdev_emerg` through `netdev_info`, `__dynamic_netdev_dbg` | [Network device log](#inspect-network-device-logs) with the original interface pointer |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
+| `request_firmware_nowait` | [Deliver a firmware callback](#deliver-a-firmware-callback) |
+| `request_firmware_into_buf`, `request_partial_firmware_into_buf` | [Load firmware into a driver buffer](#load-firmware-into-a-driver-buffer) |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
 | `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
 | `sysfs_emit`, `sysfs_emit_at`, `sysfs_streq` | Page-bounded driver attributes and trailing newline comparisons |
@@ -4712,6 +4718,245 @@ undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
 
+### Replay a regulator consumer
+
+Bind `I386-supplies-O2.ko`, `X64-supplies-O2.ko` or `AArch64-supplies-O2.ko`
+as `demo`. The driver checks a voltage range and a load, enables `vdd`,
+reads 1.8 V, disables it and releases the consumer. This example returns
+`0x2A` with seven calls consumed and no outstanding references.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_supplies",
+    "arguments": ["0x1230"],
+    "regulators": {
+      "transactions": [
+        {"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd","consumer":33},
+        {"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000},
+        {"op":"regulator_set_load","consumer":33,"load_uA":8000},
+        {"op":"regulator_enable","consumer":33},
+        {"op":"regulator_get_voltage","consumer":33,"value":1800000},
+        {"op":"regulator_disable","consumer":33},
+        {"op":"devm_regulator_put","consumer":33}
+      ]
+    }
+  }
+}
+```
+
+Use `regulators` for a standalone module without `kernel_id`. Supply
+1–4096 calls in order. [Single consumers](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)
+and `regulator_bulk` groups have independent histories.
+
+- Supply up to 4096 borrowed handles as `initial`, for example
+  `[{"consumer":88,"enabled":1}]`. The initial enable count defaults to zero
+  and is limited to 4096. The caller retains ownership.
+- `regulator_get`, `regulator_get_optional`, `regulator_get_exclusive` and
+  their `devm_` forms check the device and the supply name. Only unmanaged
+  lookups allow device zero. Return a distinct nonzero consumer or a positive
+  `errno` through 4095. Successful exclusive lookups may inherit one enable
+  reference via `"enabled":1`.
+- `regulator_set_voltage` takes `min_uV` and `max_uV`. For
+  `regulator_set_current_limit` use `min_uA` and `max_uA`. For
+  `regulator_set_load` use `load_uA`. These are nonnegative signed 32-bit
+  values. Record the actual `value` for `regulator_get_voltage` and
+  `regulator_get_current_limit` in the same units. `regulator_is_enabled`
+  reports a separate observed 0 or 1. A failed read takes `errno` only.
+- Successful `regulator_enable` and `regulator_disable` calls change the
+  consumer’s count by one. `regulator_put` and `devm_regulator_put` require
+  a matching owner and zero outstanding enables.
+- The [managed helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/devres.c)
+  `devm_regulator_get_enable`, `devm_regulator_get_enable_optional` and
+  `devm_regulator_get_enable_read_voltage` each keep one enabled consumer
+  on success. They take no consumer handle. The last also needs a voltage
+  `value` on success. The report includes these references in `live` and
+  `enabled` until the session ends. The host’s power state never changes.
+
+### Replay bulk regulator calls
+
+Load `I386-regulators-O2.ko`, `X64-regulators-O2.ko` or
+`AArch64-regulators-O2.ko` as `demo`. This standalone driver gets two
+supplies. Enable writes `-5` and `-22` into the two `ret` fields and returns
+the first error. The group stays disabled, so the driver can free it. The
+example returns `0x2C` with both consumer pointers cleared.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_regulators",
+    "arguments": ["0x1230", 1, 0],
+    "regulator_bulk": {
+      "layout": "supply-consumer-load-ret",
+      "transactions": [
+        {"op":"regulator_bulk_get","group":"aux","device":"0x1230",
+         "supplies":[{"name":"vdd","consumer":33},
+                     {"name":"vcc","consumer":34,"init_load_uA":350}]},
+        {"op":"regulator_bulk_enable","group":"aux","errors":[5,22]},
+        {"op":"regulator_bulk_free","group":"aux"}
+      ]
+    }
+  }
+}
+```
+
+Select the exact [regulator_bulk_data](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)
+field order. `prepare_linux_kernel.py --driver-layouts` can fill in the
+layout using BTF, including `--module-btf` for a driver with type data.
+For manual selection use `supply-consumer-ret` for the three-field form,
+`supply-load-consumer-ret` when `init_load_uA` precedes the consumer, or
+`supply-consumer-load-ret` when it follows the consumer. Load defaults
+to zero and is only accepted for the four-field forms.
+
+- Record 1–4096 calls in order without `kernel_id`. Each `regulator_bulk_get`,
+  `devm_regulator_bulk_get` or `devm_regulator_bulk_get_exclusive` names a
+  group of 1–64 supplies, up to 4096 supplies in total. Match the device,
+  names, order and nonnegative initial loads. Provide a distinct nonzero
+  consumer handle for each successful slot.
+- For a lookup failure supply a positive `errno` up to 4095. The zero-based
+  `failed_index` defaults to zero. Only earlier slots take handles. Their
+  pointer values remain visible after rollback, but no group is live.
+  Later calls on a live group must use the same array and consumers.
+- `regulator_bulk_enable` accepts one unsigned errno per slot in `errors`,
+  defaulting to all zeros. Only a complete success increments the group
+  count. A failed `regulator_bulk_disable` with a positive `errno` keeps
+  the count unchanged. `regulator_bulk_free` requires a disabled, unmanaged
+  group. Inspect `regulator_bulk.live` for live groups and `enabled` for
+  the sum of their outstanding enables. Managed handles remain bound for
+  the session. No regulator hardware or asynchronous work is run.
+
+### Replay reset control calls
+
+Load `I386-resets-O2.ko`, `X64-resets-O2.ko` or `AArch64-resets-O2.ko` as
+`demo`. The driver takes two references on the shared reset line and drops
+both before issuing a pulse. A provider error of `-EIO` restores the pulse
+count. The entry returns `0x2D` and leaves one managed handle live.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_resets",
+    "arguments": ["0x1230"],
+    "reset_controls": {
+      "get_abi": "booleans",
+      "transactions": [
+        {"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,"reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_status","reset":33,"status":0},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_reset","reset":33,"errno":5}
+      ]
+    }
+  }
+}
+```
+
+- For a standalone module, supply 1–4096 ordered `transactions` and up to
+  4096 borrowed `initial` handles. Each nonzero handle identifies one live
+  line. The model covers single consumers. Bulk calls, multiple acquisitions
+  of the same live handle, automatic device teardown and hardware are outside
+  its scope.
+- For `__reset_control_get` and `__devm_reset_control_get` choose `get_abi`
+  from the module's actual declaration. [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/include/linux/reset.h)
+  uses `booleans` for shared, optional and acquired. [Linux 6.13](https://github.com/torvalds/linux/blob/v6.13/include/linux/reset.h)
+  uses `flags`. On i386 the trailing arguments follow the first three register
+  arguments on the stack. Both forms take a `device`, optional `connection`
+  (up to 256 bytes, omitted for NULL), `index` (default 0) and a `flags`
+  value. Use 0 for released exclusive, 4 for acquired exclusive or 1 for
+  shared. Add 2 for optional and, with the managed flags ABI, 8 to deassert
+  a shared or acquired line on success. Return a `reset` handle, 0 for an
+  absent optional line, or a positive `errno` (1–4095) for failure.
+- An initial record such as `{"reset":7,"flags":1,"deassert_count":2}`
+  accepts flags 0, 1 or 4. Only shared lines can start with a nonzero
+  `deassert_count` or `triggered_count` (at most 4096 each, mutually exclusive).
+  `reset_control_deassert` increments the first count and `reset_control_assert`
+  decrements it. `reset_control_reset` and `reset_control_rearm` use the second.
+  Only the first deassert or pulse and the last assert can report a provider
+  error. A failed pulse rolls back its increment.
+- Use `reset_control_acquire` and `reset_control_release` on exclusive lines.
+  A busy acquire takes `errno:16`. Operations driving a released line require
+  `errno:1`. `reset_control_status` takes a nonnegative `status` or an error.
+  `reset_control_put` drops an idle unmanaged acquisition. Null handles use
+  successful no-op calls. The report tracks `consumed`, `live`, `acquired` and
+  shared counts through the last call whose name and arguments matched.
+
+### Replay clock consumer calls
+
+A standalone module can use `clocks` to replay a driver’s
+[clock calls](https://github.com/torvalds/linux/blob/v6.12/include/linux/clk.h)
+in order. Load `I386-clocks-O2.ko`, `X64-clocks-O2.ko` or `AArch64-clocks-O2.ko`
+as `demo`. The example fails `clk_enable` with `-EIO`. The driver drops its
+prepare reference and releases the handle. It returns `0x2E` with all eight
+calls consumed and no live handles.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_clocks",
+    "arguments": ["0x1230"],
+    "clocks": {
+      "transactions": [
+        {"op":"devm_clk_get_optional","device":"0x1230","connection":"bus","clock":33},
+        {"op":"clk_round_rate","clock":33,"rate":24000001,"result":24000000},
+        {"op":"clk_set_rate","clock":33,"rate":24000000},
+        {"op":"clk_get_rate","clock":33,"rate":24000000},
+        {"op":"clk_prepare","clock":33},
+        {"op":"clk_enable","clock":33,"errno":5},
+        {"op":"clk_unprepare","clock":33},
+        {"op":"devm_clk_put","device":"0x1230","clock":33}
+      ]
+    }
+  }
+}
+```
+
+Supply 1 to 4096 `transactions` with the exact imported name in `op`.
+The report shows the total, `consumed`, `live`, `prepared` and `enabled`.
+The last two count references. A mismatch stops before consuming that call.
+
+- `clk_get` and `clk_get_optional` take a `device` and an optional `connection`
+  string of up to 256 bytes. Omit the string for a null argument. The
+  [managed forms](https://github.com/torvalds/linux/blob/v6.12/drivers/clk/clk-devres.c)
+  use `devm_` and require a nonzero device. They also support `_prepared`,
+  `_enabled` and `devm_clk_get_optional_enabled_with_rate`. The last takes
+  `rate` in Hz. Record the actual import when the caller inlines an optional
+  wrapper. A successful call supplies a unique live `clock` handle. Use
+  zero for an absent optional clock. For a failed call, supply `errno`
+  from 1 to 4095 and omit the handle.
+- `clk_prepare`, `clk_enable` and `clk_set_rate` accept an optional `errno`.
+  Successful enablement requires preparation. Balance explicit references
+  using `clk_disable` and `clk_unprepare`. `clk_put` releases an unmanaged
+  acquisition. `devm_clk_put` requires the same `device` and also drops the
+  acquisition’s automatic references.
+- `clk_get_rate` reports `rate`. `clk_set_rate` and `clk_round_rate` check
+  the requested `rate` against a guest unsigned long. Rounding requires
+  a nonnegative guest long `result` on success or an `errno` on failure.
+  Supply each observed rate independently.
+- For a caller that already holds clocks, set `clocks.initial` to an array
+  of up to 4096 borrowed handles, for example
+  `[{"clock":7,"prepared":1,"enabled":1}]`. Both counts default to zero and
+  are bounded by 4096. Borrowed handles cannot be put. `clk_is_match`
+  compares `clock` with `other`. Set the same positive `core` on distinct
+  handles to represent a shared provider. Otherwise the handle identifies
+  its own provider.
+
+This checks the consumer’s reference counts and arguments. No host clock,
+provider callbacks, frequency propagation or automatic device teardown runs.
+
 ### Replay a GPIO consumer
 
 A standalone module on i386, x86-64 or arm64 can match 1 to 4096 GPIO
@@ -4750,7 +4995,10 @@ a new `descriptor`. For failure give a positive `errno` up to 4095 and
 omit the descriptor. Only optional calls convert error 2 to null. Devices
 and descriptors are opaque nonzero guest pointers outside the error range.
 
-Later calls require a live `descriptor`. `gpiod_direction_input` and
+Later calls require a live `descriptor` except for
+[`gpiod_put(NULL)`](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib.c).
+Record that cleanup as `{"op":"gpiod_put","descriptor":0}`. It consumes
+one call and leaves the live count unchanged. `gpiod_direction_input` and
 `gpiod_direction_output` require `errno` (0 on success). Give the output
 `value` for the latter. `gpiod_get_value`, `gpiod_set_value` and their
 `_cansleep` forms use logical values 0 and 1. Omit `value` on a failed read.
@@ -7475,7 +7723,7 @@ objects and no active objects.
 ```
 
 Use `firmware` with a module and no `kernel_id`. Each record names one
-of the four [synchronous operations](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)
+of the four [loader-owned operations](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)
 above. The device is the guest pointer passed to that call, including zero
 for a null device. The name is a nonempty UTF-8 string of at most 4095
 bytes. An operation, name or device mismatch stops before consuming the
@@ -7496,12 +7744,144 @@ or a different nonzero pointer stops the run. Requests and releases persist acro
 nested calls. The `firmware` report gives `requests`, `consumed`, `active`,
 `released` and `reserved_bytes`. The budget covers a 4 KiB descriptor
 page and page-rounded payload per success, reserved against `memory_limit`
-even before the first call. The list allows 1 to 256 requests and up to
+even before the first call. The same list also accepts [driver buffers](#load-firmware-into-a-driver-buffer).
+It allows 1 to 256 requests and up to
 16 MiB of decoded data in total, subject to the input size limit.
 
-The guest receives only the supplied bytes. The model omits host and
+The guest receives only the supplied bytes. Execution omits host and
 platform searches, decompression, userspace fallback, shared caches,
-asynchronous completion and transfers to hardware.
+background workers and transfers to hardware.
+
+### Prepare firmware from a directory
+
+To use the [callback example](#deliver-a-firmware-callback) with a local
+file, save its configuration as `request.json`. Replace the request's
+`"bytes_hex":"00ff2a"` with `"from_file":"raw"` and put those three
+bytes in `firmware/radio.bin`. Prepare the standalone module against a
+matching kernel. The fixture uses `X64-linked.elf`.
+
+```sh
+python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
+  --firmware-dir firmware --options request.json X64-fwasync-O2.ko > execution.json
+```
+
+The preparation script embeds `bytes_hex` in the output. The execution
+host needs only the resulting configuration and the module. Choose one
+source per row. Inline data and explicit failures in other rows stay intact.
+
+| `from_file` | File below the specified directory for `name: radio.bin` |
+| --- | --- |
+| `raw` | `radio.bin` |
+| `xz` | `radio.bin.xz` |
+| `zstd` | `radio.bin.zst` |
+
+Use relative paths with ordinary files and directories. The script
+requires descriptor-relative open with `O_NOFOLLOW`. It refuses symlinks,
+empty or missing files, traversal and additional compressed members.
+It never tries a different suffix. Zstd requires Python 3.14 or
+`backports.zstd`. Compressed inputs together may occupy up to 32 MiB.
+The printed execution JSON including hex data must fit 2 MiB.
+
+A [partial request](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L862-L873)
+requires `raw`. It reads up to `size` bytes starting at `offset` and
+can end early at EOF. A full buffer request must fit the entire decoded
+file. A missing file stops preparation. To replay a missing response,
+supply `errno` or the asynchronous `missing` field instead of `from_file`.
+
+### Deliver a firmware callback
+
+Load `I386-fwasync-O2.ko`, `X64-fwasync-O2.ko` or
+`AArch64-fwasync-O2.ko` as `demo`. The module submits a
+[firmware request](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1112-L1124).
+At the wait, `fw_received` reads the final byte, releases the firmware
+and signals `fw_done`. The waiting driver resumes and returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_static_async",
+    "spinlock_layout": "qspinlock",
+    "firmware": [
+      {"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00",
+       "uevent":true,"gfp":"0xdc0","callback":"fw_received",
+       "delivery":"on_wait","completion_symbol":"fw_done","bytes_hex":"00ff2a"}
+    ]
+  }
+}
+```
+
+Record `request_firmware_nowait` in the same `firmware` list. The guest
+must pass the main module’s `__this_module`, a matching boolean `uevent`,
+name, nonzero device, 32-bit `gfp` flags and the address of the named
+local callback. The optional guest word `context` checks the sixth
+argument. The actual context is always forwarded unchanged.
+
+- A positive `errno` rejects submission. Leave out `delivery` and the
+  result data. There is no callback.
+- On acceptance, supply `bytes_hex` for a regular read-only firmware
+  object or `"missing":true` for a null firmware pointer. The helper
+  returns zero in both cases.
+- `"delivery":"before_return"` runs the callback before returning to
+  the caller. `"delivery":"on_wait"` queues one callback until a
+  `wait_for_completion` variant uses the selected object. Set
+  `spinlock_layout` to `qspinlock` and provide either a guest address in
+  `completion` or the name of a local data object in `completion_symbol`.
+  The original wait, including its timeout, resumes after the callback.
+
+Only one callback can be pending. The guest continuation shares the
+caller's stack, CPU and execution limits. The model replays the specified
+ordering without starting a worker thread. Nested asynchronous submissions
+are unsupported. Check `async_requests`, `pending`, `callbacks`, `missing`
+and `rejected` in the `firmware` report. A pending request may span
+successive invocations in one session.
+
+### Load firmware into a driver buffer
+
+Load `I386-fwbuf-O2.ko`, `X64-fwbuf-O2.ko` or `AArch64-fwbuf-O2.ko`
+as `demo`. Here the two [buffer requests](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1044-L1087)
+overlap. The driver reads the same bytes through both descriptors, releases
+them and still owns the buffer. The third request fails with `-ENOENT`.
+The driver returns `0x2A`, leaving `a500812a80a5a5a5` at `0x60000000`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_fwbuf",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":165},
+    "firmware": [
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"eeprom",
+       "size":7,"bytes_hex":"0081ff"},
+      {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom",
+       "size":4,"offset":"0x12345678","bytes_hex":"0a80"},
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"absent",
+       "size":8,"errno":2}
+    ]
+  }
+}
+```
+
+The two calls share the ordered `firmware` list and its total data limit.
+Set `size` to the caller's nonzero capacity in bytes, up to 16 MiB. Only
+`request_partial_firmware_into_buf` takes `offset`, a guest-sized file
+offset. Use `bytes_hex` for the response starting at that offset. The
+emulator checks the offset and copies the given bytes once. A short
+response leaves the rest of the buffer untouched.
+
+The complete capacity must be writable on success and disjoint from the
+output pointer slot. The read-only descriptor, pointer and bytes are
+published together. The descriptor's `size` is the response length and
+its `data` points into the caller's memory. Each success reserves only a
+4 KiB descriptor page. `release_firmware` unmaps just that page.
+An observed loader failure (`errno`) clears the output pointer and leaves
+the buffer intact. Check `firmware.buffer_requests` for the number of
+configured buffer calls and `copied_bytes` for the bytes copied so far.
 
 ### Replay driver register accesses
 
@@ -8099,6 +8479,20 @@ the number of calls per writer. The same cases cover
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+Use `--tty-baud` with `--backend` to call the image's
+[`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c).
+The image must provide this symbol. The `tty_baud` result counts 31 standard
+rates from B0 through B4000000 and 15 edge cases. The checks cover separate
+input and output rates, zero output speed, rounding, exact speeds with BOTHER
+and unsigned 32-bit values. Each call compares the control flags and both
+numeric speeds in the [44-byte `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h),
+and checks that all other bytes and both guards stay intact.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --tty-baud /images/kernel
 ```
 
 Use `--calendar` with `--backend` to call the kernel's

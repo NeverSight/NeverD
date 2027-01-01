@@ -55,6 +55,10 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
     get_target_property(_imported neverd_shared IMPORTED)
     if(NOT _imported OR NEVERD_WORKER_REAL_ENGINE_TESTS)
       target_sources(neverd-mcp-tests PRIVATE tests/EngineBackendTests.cpp)
+      # The MSVC build trims the checkout prefix from __FILE__.
+      file(REAL_PATH "../../unittests/symbolic/fixtures/entry_notype_elf_x64" _entry_fixture)
+      target_compile_definitions(neverd-mcp-tests PRIVATE
+        TEST_ENTRY_FIXTURE="${_entry_fixture}")
       target_link_libraries(neverd-mcp-tests PRIVATE neverd_worker_engine)
     endif()
     find_package(Python3 COMPONENTS Interpreter QUIET)

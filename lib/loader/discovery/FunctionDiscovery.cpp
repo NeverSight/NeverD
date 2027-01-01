@@ -6,6 +6,7 @@
 
 #include "neverd/loader/FunctionDiscovery.h"
 
+#include "../AArch64LinuxVectors.h"
 #include "FunctionDiscoveryDetail.h"
 
 #include "neverd/libc/LibCNames.h"
@@ -594,6 +595,26 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
   if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64)
     Literals.emplace(Img);
 
+  // Some arm64 assembly aligns a NOP, then starts the actual function one
+  // word later. The NOP alone is not a second entry. Only discard this weak
+  // padding cue: symbols, direct calls and relocated pointers stand on their
+  // own. An alternative can make the same spelling a real instruction.
+  const auto AlignmentNop = [&](va_t Addr, const uint8_t *Bytes) {
+    const auto *Kernel = Img.AArch64LinuxKernel.get();
+    if (!Kernel || Img.Format != BinaryFormat::ELF || Img.IsRelocatable ||
+        Img.Arch != Arch::AArch64 || readLE<uint32_t>(Bytes) != aarch64::kNop ||
+        !insideInterval(Known, Addr + 4) || !Symbols.contains(Addr + 4) ||
+        linux_arm64::hasForeignSite(*Kernel, Addr, Addr + 4) ||
+        Img.hasBytePatchIn(Addr, 8) ||
+        Img.hasBytePatchIn(Kernel->TableStart, Kernel->TableSize))
+      return false;
+    // Non-branch alternatives are not in the CFG index.
+    const auto Patches = aarch64LinuxPhysicalPatches(Img, Addr, Addr + 4);
+    return Patches && llvm::none_of(*Patches, [](const auto &Patch) {
+             return Patch.Size != 0;
+           });
+  };
+
   [[maybe_unused]] size_t Added = 0;
   for (const auto &Seg : Img.Segments) {
     Progress.check();
@@ -605,7 +626,8 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
       const va_t Addr = Seg.VA + I;
       if (checkCodePrologueAtOffset(Img, Seg, I, Img.Arch) &&
           matchesKernelTextStart(Img, Addr) && !insideInterval(Known, Addr) &&
-          !(Literals && Literals->at(Seg, I)) && !Symbols.contains(Addr)) {
+          !(Literals && Literals->at(Seg, I)) && !Symbols.contains(Addr) &&
+          !AlignmentNop(Addr, D + I)) {
         Symbol Guess = Symbol::makeFunc(Addr);
         Guess.IsBoundaryGuess = true;
         Symbols.append(std::move(Guess));

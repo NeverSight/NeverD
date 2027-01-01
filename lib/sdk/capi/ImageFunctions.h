@@ -17,6 +17,7 @@
 #define NEVERD_LIB_SDK_CAPI_IMAGEFUNCTIONS_H
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
@@ -31,6 +32,19 @@
 #include <vector>
 
 namespace neverd::sdk {
+
+/// A candidate instruction address for a Thumb function selector, with or
+/// without the interworking bit. A pointer cannot establish the instruction
+/// mode by itself. The caller must also check the list of function starts.
+inline std::optional<va_t> thumbFunctionAddress(const BinaryImage &Img,
+                                                va_t Address) {
+  if (Img.Arch != Arch::ARM)
+    return std::nullopt;
+  const va_t Code = clearThumbBit(Address);
+  if (Img.instructionModeAt(Code) != InstructionMode::Thumb)
+    return std::nullopt;
+  return Code;
+}
 
 /// The name a function is listed under and where the image has it from.
 struct ListedFunctionName {

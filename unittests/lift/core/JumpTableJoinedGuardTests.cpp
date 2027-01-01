@@ -17,6 +17,8 @@
 #include "neverd/ir/med/AArch64/AArch64ReturnProtection.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/support/BinaryLoading.h"
 
 #include "llvm/Support/Program.h"
@@ -398,7 +400,8 @@ protected:
     else
       Out << "  test %r10b,%r10b\n  je .Ldispatch\n";
     Out << (Variant == 4 ? "  movzwl %si,%r10d\n" : "  movzbl %sil,%r10d\n")
-        << "  cmp $" << Cases - 1 << ",%r10d\n  ja .Ldefault\n"
+        << "  cmp $" << Cases - 1
+        << ",%r10d\n  ja .Ldefault\n"
            ".Ldispatch:\n  lea .Ltable(%rip),%r8\n"
            "  movslq (%r8,%r10,4),%rax\n  add %r8,%rax\n  jmp *%rax\n";
     for (unsigned I = 0; I < Cases; ++I)
@@ -610,6 +613,106 @@ TEST_F(JumpTableJoinedGuard, UnrelatedRelocationsLeaveBoundaryProofBudget) {
   EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
 }
 
+TEST_F(JumpTableJoinedGuard, WritableKernelOffsetsUseTheActualLoad) {
+  if (!llvm::sys::findProgramByName("ld.lld"))
+    GTEST_SKIP() << "the linked fixture needs ld.lld";
+  const auto Source = tmpFile("relative.s");
+  const auto Object = tmpFile("relative.o");
+  const auto Binary = tmpFile("relative");
+  std::ofstream Out(Source);
+  // Duplicate slots have the same run-time label. The compact offset can
+  // have its sign bit set; a full-width word can address an earlier case.
+  for (unsigned W : {1u, 2u, 4u}) {
+    auto Name = "dispatch" + std::to_string(W);
+    Out << ".text\n.globl " << Name << "\n.type " << Name << ",@function\n"
+        << Name
+        << ":\n  cmp w0,#3\n  b.hi 3f\n"
+           "  adr x9,9f\n  adr x10,4f\n";
+    if (W == 4)
+      Out << "  ldrsw x11,[x9,w0,uxtw #2]\n  add x10,x10,x11\n";
+    else
+      Out << (W == 1 ? "  ldrb w11,[x9,w0,uxtw]\n"
+                     : "  ldrh w11,[x9,w0,uxtw #1]\n")
+          << "  add x10,x10,x11,lsl #2\n";
+    Out << "  br x10\n";
+    if (W != 4)
+      Out << "4:\n";
+    Out << "1:\n  mov w0,#1\n  ret\n";
+    if (W == 4)
+      Out << "4:\n";
+    else
+      Out << "  .space " << (W == 1 ? 512 : 131072) - 8 << "\n";
+    Out << "2:\n  mov w0,#2\n  ret\n3:\n  mov w0,#3\n  ret\n"
+           ".size "
+        << Name << ",.-" << Name
+        << "\n.section .rodata,\"a\",@progbits\n.p2align 2\n9:\n";
+    if (W == 4)
+      Out << "  .word 1b-4b,2b-4b,1b-4b,3b-4b\n";
+    else
+      Out << (W == 1 ? "  .byte " : "  .short ") << "0,(2b-4b)/4,0,(3b-4b)/4\n";
+  }
+  Out.close();
+  const auto Assembled =
+      exec(NEVERD_TEST_CLANG, {"-target", "aarch64-linux-gnu", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Assembled.ok()) << Assembled.err;
+  const auto Linked = exec(
+      "ld.lld", {"-e", "dispatch1", Object.string(), "-o", Binary.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  auto Image = neverd::loadBinary(Binary);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Image->AArch64LinuxKernel =
+      std::make_shared<neverd::AArch64LinuxKernelMetadata>();
+  for (unsigned W : {1u, 2u, 4u}) {
+    SCOPED_TRACE(W);
+    neverd::CFGBuilder Builder;
+    auto Low = build(*Image, Builder, ("dispatch" + std::to_string(W)).c_str());
+    ASSERT_EQ(Low.JumpTables.size(), 1u);
+    auto &JT = Low.JumpTables.front();
+    ASSERT_EQ(JT.Targets.size(), 4u);
+    ASSERT_EQ(JT.AuthenticatedTableLoads.size(), 1u);
+    const auto convert = [&] {
+      neverd::LowToMedConverter Converter;
+      Converter.setBinaryImage(&*Image);
+      return Converter.convert(Low, Image->Arch, Image->abiFormat());
+    };
+    // The module inventory invalidates the static mapping, not the
+    // arithmetic from the byte(s) actually read to the branch target.
+    EXPECT_FALSE(convert().JumpTables.front().ValueDispatch);
+    JT.MutatedUnsafe = true;
+    Low.UnsafeIndirectBranchAddresses.insert(JT.InsnAddr);
+    const auto Med = convert();
+    ASSERT_EQ(Med.JumpTables.size(), 1u);
+    const auto &Dynamic = Med.JumpTables.front();
+    EXPECT_TRUE(Med.UnsafeIndirectBranchAddresses.contains(JT.InsnAddr));
+    ASSERT_TRUE(Dynamic.ValueDispatch);
+    EXPECT_TRUE(Dynamic.MutatedUnsafe);
+    EXPECT_FALSE(JT.ValueDispatch);
+    EXPECT_EQ(Dynamic.Targets,
+              (std::vector<neverd::va_t>{JT.Targets[0], JT.Targets[1],
+                                         JT.Targets[3]}));
+    const int64_t Second = W == 4 ? 0 : W == 1 ? 128 : 32768;
+    EXPECT_EQ(Dynamic.CaseLabels,
+              (std::vector<int64_t>{W == 4 ? -8 : 0, Second,
+                                    Second + (W == 4 ? 8 : 2)}));
+    ASSERT_EQ(Dynamic.SelectorUseRefs.size(), 1u);
+    EXPECT_EQ(Dynamic.SelectorUseRefs.front().Addr, JT.TableLoadAddr);
+    ASSERT_EQ(Med.SwitchSelectorPlans.size(), 1u);
+    EXPECT_EQ(Med.SwitchSelectorPlans.begin()->second.Selector.Size, W);
+
+    for (auto PC : {JT.BaseAddr, JT.TableLoadAddr}) {
+      Image->BytePatchRanges.emplace_back(PC, 1);
+      EXPECT_FALSE(convert().JumpTables.front().ValueDispatch);
+      Image->BytePatchRanges.pop_back();
+    }
+    ++JT.AuthenticatedTableLoads.front().Seq;
+    EXPECT_FALSE(convert().JumpTables.front().ValueDispatch);
+    --JT.AuthenticatedTableLoads.front().Seq;
+    JT.Targets[2] = JT.Targets[1];
+    EXPECT_FALSE(convert().JumpTables.front().ValueDispatch);
+  }
+}
+
 TEST_F(JumpTableJoinedGuard,
        ReadonlyBinarySearchProvesTheSelectorAndReturnProtection) {
   if (!llvm::sys::findProgramByName("ld.lld"))
@@ -640,6 +743,719 @@ TEST_F(JumpTableJoinedGuard,
     const auto Low = build(*Image, Builder);
     EXPECT_TRUE(Low.JumpTables.empty());
     EXPECT_FALSE(Low.UnsafeIndirectBranchAddresses.empty());
+  }
+}
+
+TEST_F(JumpTableJoinedGuard, CountedDispatchNeedsAClosedUnitStepLatch) {
+  if (!llvm::sys::findProgramByName("ld.lld"))
+    GTEST_SKIP() << "the linked fixture needs ld.lld";
+  const auto Source = tmpFile("counted.s");
+  const auto Object = tmpFile("counted.o");
+  const auto Binary = tmpFile("counted");
+  std::ofstream Out(Source);
+  auto Emit = [&](const char *Name, const char *Entry, const char *Arm,
+                  const char *Step = "add w9,w9,#1", const char *Back = "b.ne",
+                  const char *Read = "ich_vtr_el2",
+                  const char *Compare = "sub x8,x8,#32\n  cmp w10,w9",
+                  bool Follow = false, const char *Exit = nullptr) {
+    Out << ".text\n.globl " << Name << "\n.type " << Name << ",%function\n"
+        << Name << ":\n  " << Entry << "\n  mrs x8," << Read << R"(
+  ubfx w8,w8,#26,#3
+  sub w10,w8,#4
+  cmp w10,#7
+)" << (Exit ? "  b.ls 2f\n  mov w16,#255\n  b 8f\n2:" : "  b.hi 8f")
+        << R"(
+  mov w11,#1
+  mov x8,xzr
+  mov w9,wzr
+  lsl w10,w11,w10
+  adrp x11,9f
+  add x11,x11,:lo12:9f
+3:
+  mov w12,w9
+4:
+  adr x13,.
+  ldrsw x14,[x11,x12,lsl #2]
+  add x13,x13,x14
+  br x13
+5:
+  mrs x15,ich_ap0r0_el2
+  b 6f
+  mrs x15,ich_ap0r1_el2
+  b 6f
+  mrs x15,ich_ap0r2_el2
+  b 6f
+  mrs x15,ich_ap0r3_el2
+  )" << Arm
+        << "\n6:\n  cbnz w15," << (Follow || Exit ? "1f" : "8f") << "\n  "
+        << Step << "\n7:\n  " << Compare << "\n  " << Back << " 3b\n";
+    if (Exit)
+      Out << "  b 8f\n1:\n  " << Exit << "\n";
+    Out << "8:\n  ret\n";
+    // A nonzero arm retains the copied, zero-extended selector in X12.
+    // The second comparison is on W9, which is overwritten before the use.
+    if (Follow)
+      Out << R"(
+1:
+  cmp w9,#3
+  b.hi 8b
+  mov w9,#1
+  adrp x11,7f
+  add x11,x11,:lo12:7f
+  adr x13,.
+  ldrsw x14,[x11,x12,lsl #2]
+  add x13,x13,x14
+  br x13
+  .rept 4
+  mov w0,#0
+  ret
+  .endr
+)";
+    Out << ".size " << Name << ",.-" << Name
+        << "\n.section .rodata,\"a\",%progbits\n.p2align 2\n9:\n"
+           "  .word 5b-4b,5b-4b+8,5b-4b+16,5b-4b+24\n";
+    if (Follow)
+      Out << "7:\n  .word 16,24,32,40\n";
+    Out << "  .word 0x7fffffff\n";
+  };
+  Emit("normal", "nop", "nop");
+  Emit("bad_case", "nop", "mov w9,w4");
+  Emit("bad_count", "nop", "mov w10,w4");
+  Emit("bad_base", "nop", "mov x11,x4");
+  Emit("bad_step", "nop", "nop", "add w9,w9,#2");
+  Emit("bad_back", "nop", "nop", "add w9,w9,#1", "b.eq");
+  Emit("bad_jump", "nop", "cbnz w1,7f");
+  Emit("bad_entry", "cbnz w4,3f", "nop");
+  Emit("bad_latch", "cbnz w4,7f", "nop");
+  Emit("bad_flags", "nop", "nop", "add w9,w9,#1", "b.ne", "ich_vtr_el2",
+       "cmp w10,w9\n  cmp w4,#1");
+  Emit("other", "nop", "nop", "add w9,w9,#1", "b.ne", "ich_vmcr_el2");
+  auto Follow = [&](const char *Name, const char *Entry, const char *Arm) {
+    Emit(Name, Entry, Arm, "add w9,w9,#1", "b.ne", "ich_vtr_el2",
+         "sub x8,x8,#32\n  cmp w10,w9", true);
+  };
+  Follow("fanout", "nop", "nop");
+  Follow("stale", "nop", "mov w12,w4");
+  Follow("high_overwrite", "nop", "movk x12,#1,lsl #32");
+  Follow("unchecked", "cbz w3,1f", "nop");
+  auto Split = [&](const char *Name, const char *Entry, const char *Exit) {
+    Emit(Name, Entry, "nop", "add w9,w9,#1", "b.ne", "ich_vtr_el2",
+         "cmp w10,w9\n  sub x8,x8,#32", false, Exit);
+  };
+  Split("inverted", "nop", "rbit x9,x15\n  clz x9,x9");
+  Split("bad_setup", "cbz w3,2f", "nop");
+  Split("bad_tail", "nop", "cbnz w15,3b");
+  Split("bad_tail_step", "nop", "cbnz w15,7b");
+  // The default step is valid in every case. No control-transfer ALT
+  // exists; a boot-time data change alone can invalidate the bound.
+  auto Patch = [&](const char *Record, const char *Install) {
+    Out << ".section .altinstructions,\"a\",%progbits\n.balign 4\n"
+           ".long 10b - .\n.long 11f - .\n"
+        << Record
+        << "\n.section .altinstr_replacement,\"ax\",%progbits\n11:\n  "
+        << Install << "\n";
+  };
+  auto PatchStep = [&](const char *Name, const char *Record) {
+    Emit(Name, "nop", "nop", "10:\n  add w9,w9,#1");
+    Patch(Record, "add w9,w9,#2");
+  };
+  PatchStep("patched_step", ".short 2\n.byte 4,4");
+  PatchStep("opaque_callback", ".short 0x8002\n.byte 4,0");
+  PatchStep("bad_patch", ".short 2\n.byte 4,8");
+  PatchStep("empty_patch", ".short 2\n.byte 0,0");
+  Emit("patched_read", "nop\n10:", "nop");
+  Patch(".short 2\n.byte 4,4", "mrs x8,ich_vmcr_el2");
+  Emit("patched_extract", "nop", "nop", "add w9,w9,#1", "b.ne",
+       "ich_vtr_el2\n10:");
+  Patch(".short 2\n.byte 4,4", "mov w8,#7");
+  Emit("before_read", "10: nop", "nop");
+  Patch(".short 2\n.byte 4,4", "mov w8,#7");
+  Out.close();
+  const auto Assembled =
+      exec(NEVERD_TEST_CLANG, {"-target", "aarch64-linux-gnu", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Assembled.ok()) << Assembled.err;
+  const auto Linked =
+      exec("ld.lld", {"-e", "normal", Object.string(), "-o", Binary.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  auto Image = neverd::loadBinary(Binary);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  neverd::CFGBuilder Builder;
+  const auto Low = build(*Image, Builder, "normal");
+  ASSERT_EQ(Low.JumpTables.size(), 1u);
+  const auto *Entry = Image->findSymbol("normal");
+  ASSERT_NE(Entry, nullptr);
+  const auto &Targets = Low.JumpTables.front().Targets;
+  ASSERT_EQ(Targets.size(), 4u);
+  for (unsigned I = 0; I < 4; ++I)
+    EXPECT_EQ(Targets[I], Entry->Addr + 68 + 8 * I);
+  EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+  ASSERT_NE(Image->AArch64LinuxKernel, nullptr);
+  const auto &Kernel = *Image->AArch64LinuxKernel;
+  // The MRS substitution is a modeled straight-line alternative. It
+  // changes the register supplying the count, so it must still defeat
+  // the dispatch proof below, just like the unmodeled step changes.
+  const auto *PatchedRead = Image->findSymbol("patched_read");
+  ASSERT_NE(PatchedRead, nullptr);
+  ASSERT_EQ(Kernel.Alternatives.size(), 1u);
+  const auto &Read = Kernel.Alternatives.front();
+  EXPECT_EQ(Read.Site, PatchedRead->Addr + 4);
+  EXPECT_EQ(Read.Size, 4u);
+  EXPECT_EQ(Read.Capability, 2u);
+  EXPECT_TRUE(Read.StraightLine);
+  EXPECT_FALSE(Read.ReplacementNops);
+  for (const auto *Name : {"empty_patch", "before_read"}) {
+    SCOPED_TRACE(Name);
+    neverd::CFGBuilder Unaffected;
+    EXPECT_EQ(build(*Image, Unaffected, Name).JumpTables.size(), 1u);
+  }
+  for (const auto Edit : {Targets.front(), Kernel.TableStart}) {
+    Image->BytePatchRanges.emplace_back(Edit, 1);
+    neverd::CFGBuilder Edited;
+    EXPECT_TRUE(build(*Image, Edited, "normal").JumpTables.empty());
+    Image->BytePatchRanges.pop_back();
+  }
+  neverd::CFGBuilder Inverted;
+  const auto Taken = build(*Image, Inverted, "inverted");
+  ASSERT_EQ(Taken.JumpTables.size(), 1u);
+  const auto *SplitEntry = Image->findSymbol("inverted");
+  ASSERT_NE(SplitEntry, nullptr);
+  ASSERT_EQ(Taken.JumpTables.front().Targets.size(), 4u);
+  for (unsigned I = 0; I < 4; ++I)
+    EXPECT_EQ(Taken.JumpTables.front().Targets[I],
+              SplitEntry->Addr + 76 + 8 * I);
+  for (const char *Name :
+       {"bad_setup", "bad_tail", "bad_tail_step", "bad_case", "bad_count",
+        "bad_base", "bad_step", "bad_back", "bad_jump", "bad_entry",
+        "bad_latch", "bad_flags", "other", "patched_step", "opaque_callback",
+        "bad_patch", "patched_read", "patched_extract"}) {
+    SCOPED_TRACE(Name);
+    neverd::CFGBuilder Rejected;
+    EXPECT_TRUE(build(*Image, Rejected, Name).JumpTables.empty());
+  }
+  for (const char *Name : {"fanout", "stale", "high_overwrite", "unchecked"}) {
+    SCOPED_TRACE(Name);
+    neverd::CFGBuilder Next;
+    const auto Chained = build(*Image, Next, Name);
+    const bool Both = std::string(Name) == "fanout";
+    ASSERT_EQ(Chained.JumpTables.size(), Both ? 2u : 1u);
+    for (const auto &Table : Chained.JumpTables) {
+      ASSERT_EQ(Table.Targets.size(), 4u);
+      for (unsigned I = 0; I < 4; ++I)
+        EXPECT_EQ(Table.Targets[I], Table.Targets.front() + 8 * I);
+    }
+  }
+}
+
+TEST_F(JumpTableJoinedGuard, RotatedLoopAndFallthroughCasesNeedAllInputs) {
+  if (!llvm::sys::findProgramByName("ld.lld"))
+    GTEST_SKIP() << "the linked fixture needs ld.lld";
+  const auto Source = tmpFile("arm_cases.s");
+  const auto Object = tmpFile("arm_cases.o");
+  const auto Binary = tmpFile("arm_cases");
+  std::ofstream Out(Source);
+  auto Begin = [&](const char *Name) {
+    Out << ".text\n.globl " << Name << "\n.type " << Name << ",%function\n"
+        << Name << ":\n";
+  };
+  auto End = [&](const char *Name) {
+    Out << "8:\n ret\n.size " << Name << ",.-" << Name
+        << "\n.section .rodata,\"a\",%progbits\n.p2align 2\n9:\n";
+  };
+  // The first arm precedes the latch. The other arms branch back to it.
+  auto Loop = [&](const char *Name, bool Cap, const char *Step, const char *Arm,
+                  const char *Exit = "b.eq 8f",
+                  const char *Start = "mov w8,wzr", bool Wide = false) {
+    Begin(Name);
+    Out << Start << R"(
+  adrp x10,9f
+  add x10,x10,:lo12:9f
+)"
+        << (Wide  ? "  mov x9,x0"
+            : Cap ? "  mov w9,w0"
+                  : "  and w9,w0,#3\n  add w9,w9,#1")
+        << R"(
+  b 3f
+1:
+  mov x12,xzr
+2:
+  )" << Step
+        << (Wide ? "\n  cmp x9,x8\n  " : "\n  cmp w9,w8\n  ") << Exit
+        << "\n3:\n"
+        << (Wide  ? "  cmp x8,#4\n  b.eq 8f\n"
+            : Cap ? "  cmp w8,#4\n  b.eq 8f\n"
+                  : "")
+        << R"(
+  mov w11,w8
+)" << (Cap ? "  ldr x12,[x0,x8,lsl #3]\n" : "")
+        << R"(
+4:
+  adr x13,.
+  ldrsw x14,[x10,x11,lsl #2]
+  add x13,x13,x14
+  br x13
+5:
+  mov x12,#1
+  b 2b
+  mov x12,#2
+  b 2b
+6:
+  )" << Arm
+        << "\n  b 2b\n";
+    End(Name);
+    Out << "  .word 5b-4b,5b-4b+8,1b-4b,6b-4b\n";
+  };
+  const char *Step = "add w8,w8,#1";
+  Loop("masked", false, Step, "nop");
+  Loop("capped", true, Step, "nop");
+  // The W form writes its X view too; the X form is a single operation.
+  Loop("wide", true, "add x8,x8,#1", "nop", "b.eq 8f", "mov x8,xzr", true);
+  Loop("flags", true, "adds w8,w8,#1", "nop");
+  Loop("wrong_width", true, "add x8,x8,#1", "nop");
+  Loop("stride", false, "add w8,w8,#2", "nop");
+  Loop("clobber", false, Step, "mov w9,#20");
+  Loop("rebase", true, Step, "add x10,x10,#4");
+  Loop("skip_cap", true, Step, "b 4b");
+  Loop("opposite", false, Step, "nop", "b.ne 8f");
+  Loop("start", true, Step, "nop", "b.eq 8f", "mov w8,w1");
+
+  auto Suffix = [&](const char *Name, const char *Exit, const char *Body,
+                    const char *Low) {
+    Begin(Name);
+    Out << R"(
+  and w9,w0,#7
+  adrp x10,9f
+  add x10,x10,:lo12:9f
+1:
+  adr x11,.
+  ldrsw x12,[x10,x9,lsl #2]
+  add x11,x11,x12
+  br x11
+2:
+  mov w0,#1
+  )" << Exit
+        << "\n3:\n  " << Body << R"(
+  sub w9,w9,#2
+  adrp x10,10f
+  add x10,x10,:lo12:10f
+4:
+  adr x11,.
+  ldrsw x12,[x10,x9,lsl #2]
+  add x11,x11,x12
+  br x11
+5:
+  .rept 6
+    mov w0,w9
+    ret
+  .endr
+)";
+    End(Name);
+    Out << "  .word 2b-1b," << Low
+        << "-1b\n"
+           "  .rept 6\n    .word 3b-1b\n  .endr\n10:\n"
+           "  .word 5b-4b,5b-4b+8,5b-4b+16,5b-4b+24,5b-4b+32,5b-4b+40\n";
+  };
+  Suffix("suffix", "b 8f", "mov x2,x9", "2b");
+  Suffix("changed", "b 8f", "mov w9,w1", "2b");
+  Suffix("reenter", "b 3f", "mov x2,x9", "2b");
+  Suffix("low_case", "b 8f", "mov x2,x9", "3b");
+  Out.close();
+  const auto Assembled =
+      exec(NEVERD_TEST_CLANG, {"-target", "aarch64-linux-gnu", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Assembled.ok()) << Assembled.err;
+  const auto Linked = exec("ld.lld", {"-e", "masked", "--no-relax",
+                                      Object.string(), "-o", Binary.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  auto Image = neverd::loadBinary(Binary);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (const char *Name : {"masked", "capped", "wide"}) {
+    SCOPED_TRACE(Name);
+    neverd::CFGBuilder Builder;
+    const auto F = build(*Image, Builder, Name);
+    ASSERT_EQ(F.JumpTables.size(), 1u);
+    ASSERT_EQ(F.JumpTables.front().Targets.size(), 4u);
+    EXPECT_TRUE(F.UnsafeIndirectBranchAddresses.empty());
+    const auto At = F.JumpTables.front().Targets[2];
+    EXPECT_LT(At, F.JumpTables.front().Targets.front());
+    Image->BytePatchRanges.emplace_back(At, 1);
+    neverd::CFGBuilder Edited;
+    EXPECT_TRUE(build(*Image, Edited, Name).JumpTables.empty());
+    Image->BytePatchRanges.pop_back();
+  }
+  for (const char *Name : {"stride", "clobber", "rebase", "skip_cap",
+                           "opposite", "start", "flags", "wrong_width"}) {
+    SCOPED_TRACE(Name);
+    neverd::CFGBuilder Builder;
+    EXPECT_TRUE(build(*Image, Builder, Name).JumpTables.empty());
+  }
+  for (const char *Name : {"suffix", "changed", "reenter", "low_case"}) {
+    SCOPED_TRACE(Name);
+    neverd::CFGBuilder Builder;
+    const auto F = build(*Image, Builder, Name);
+    const bool Both = std::string(Name) == "suffix";
+    ASSERT_EQ(F.JumpTables.size(), Both ? 2u : 1u);
+    EXPECT_EQ(F.JumpTables.front().Targets.size(), 8u);
+    if (Both) {
+      EXPECT_EQ(F.JumpTables.back().Targets.size(), 6u);
+      EXPECT_TRUE(F.UnsafeIndirectBranchAddresses.empty());
+    }
+  }
+}
+
+TEST_F(JumpTableJoinedGuard, LargeRangeInventoryPreservesOnlyInteriorTargets) {
+  if (!llvm::sys::findProgramByName("ld.lld"))
+    GTEST_SKIP() << "the linked fixture needs ld.lld";
+  const auto Source = tmpFile("dense.s");
+  const auto Object = tmpFile("dense.o");
+  const auto Binary = tmpFile("dense");
+  std::ofstream Out(Source);
+  Out << R"(
+.text
+.globl dense
+.type dense,%function
+dense:
+  cmp w0,#2035
+  b.hi 1f
+  mov w8,w0
+  adrp x9,3f
+  add x9,x9,:lo12:3f
+  adr x10,1f
+  ldrh w11,[x9,x8,lsl #1]
+  add x10,x10,x11,lsl #2
+  br x10
+1:
+  mov w0,#0
+  ret
+2:
+  mov w0,#1
+  ret
+.size dense,.-dense
+.section .rodata,"a",%progbits
+.p2align 2
+3:
+  .rept 1018
+  .hword 0,2
+  .endr
+  .space 16384
+)";
+  // The pair of equal masks also bounds the copied index when neither
+  // definition alone dominates the load. Deliberately leave a long suffix
+  // in the same object: physical capacity is not a bound on the selector.
+  auto JoinedMasks = [&](const char *Name, const char *Entry,
+                         const char *SecondArm) {
+    Out << ".text\n.globl " << Name << "\n.type " << Name << ",%function\n"
+        << Name << ":\n  " << Entry
+        << "\n  cbz w0,1f\n  and w16,w1,#15\n  b 2f\n"
+           "1:\n  and w16,w2,#15\n  "
+        << SecondArm << R"(
+2:
+  nop
+  mov w8,w16
+  adrp x9,4f
+  add x9,x9,:lo12:4f
+3:
+  adr x10,.
+  ldrsw x11,[x9,x8,lsl #2]
+  add x10,x10,x11
+  br x10
+5:
+  .rept 16
+  mov w0,#0
+  ret
+  .endr
+)";
+    Out << ".size " << Name << ",.-" << Name << "\n";
+  };
+  JoinedMasks("copied", "nop", "nop");
+  JoinedMasks("bypass", "cbz w5,2f", "nop");
+  JoinedMasks("clobbered", "nop", "mov w16,w4");
+  Out << ".section .rodata,\"a\",%progbits\n.p2align 2\n4:\n";
+  for (unsigned I = 0; I < 16; ++I)
+    Out << "  .word 5b-3b+" << 8 * I << "\n";
+  Out << "  .space 8800\n";
+  Out.close();
+  const auto Assembled =
+      exec(NEVERD_TEST_CLANG, {"-target", "aarch64-linux-gnu", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Assembled.ok()) << Assembled.err;
+  const auto Linked =
+      exec("ld.lld", {"-e", "dense", Object.string(), "-o", Binary.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  auto Image = neverd::loadBinary(Binary);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  // Multiply a large, unrelated range inventory by the physical slot
+  // count: full rescans exceed the budget, ordered interior lookups do not.
+  ASSERT_TRUE(Image->KnownCodeRanges.empty());
+  const auto *Entry = Image->findSymbol("dense");
+  ASSERT_NE(Entry, nullptr);
+  constexpr unsigned RangeCount = 70000;
+  ASSERT_GT(Entry->Addr, RangeCount * 4);
+  Image->KnownCodeRanges.reserve(RangeCount + 1);
+  for (unsigned I = 1; I <= RangeCount; ++I)
+    Image->KnownCodeRanges.emplace_back(4 * I, 4 * I + 4);
+  auto Resolve = [&](const char *Name) {
+    neverd::ExecutableCodeOwnerIndex Owners(*Image);
+    neverd::CFGBuilder Builder;
+    Builder.setExecutableCodeOwnerIndex(&Owners);
+    return build(*Image, Builder, Name);
+  };
+  const auto Low = Resolve("dense");
+  ASSERT_EQ(Low.JumpTables.size(), 1u);
+  const auto &Targets = Low.JumpTables.front().Targets;
+  ASSERT_EQ(Targets.size(), 2036u);
+  for (unsigned I = 0; I < Targets.size(); ++I)
+    EXPECT_EQ(Targets[I], Entry->Addr + 36 + 8 * (I % 2));
+
+  const auto Joined = Resolve("copied");
+  ASSERT_EQ(Joined.JumpTables.size(), 1u);
+  const auto &Cases = Joined.JumpTables.front().Targets;
+  ASSERT_EQ(Cases.size(), 16u);
+  for (unsigned I = 0; I < Cases.size(); ++I)
+    EXPECT_EQ(Cases[I], Cases.front() + 8 * I);
+  EXPECT_TRUE(Resolve("bypass").JumpTables.empty());
+  EXPECT_TRUE(Resolve("clobbered").JumpTables.empty());
+
+  // Sized symbols also occupy an inventory in a linked kernel. The same
+  // interior targets still live entirely in the executable text section.
+  Image->Symbols.reserve(Image->Symbols.size() + RangeCount);
+  for (unsigned I = 1; I <= RangeCount; ++I)
+    Image->Symbols.push_back(neverd::Symbol::makeFunc(4 * I, 4));
+  const auto LinkedDense = Resolve("dense");
+  ASSERT_EQ(LinkedDense.JumpTables.size(), 1u);
+  EXPECT_EQ(LinkedDense.JumpTables.front().Targets, Targets);
+
+  // A table can also dispatch into a sized function in a coarse executable
+  // mapping without an executable section. Validate every whole instruction
+  // against a single metadata owner, not just the first byte.
+  const auto *Text = Image->getSectionFor(Targets.front());
+  ASSERT_NE(Text, nullptr);
+  for (auto &Sec : Image->Sections)
+    if (&Sec == Text)
+      Sec.Flags = neverd::SegmentFlags::Readable;
+  ASSERT_FALSE(Image->isCodeRange(Targets.front(), 4));
+  ASSERT_TRUE(Image->hasExecutableCodeOwnerRange(Targets.front(), 4));
+  const auto MetadataOnly = Resolve("dense");
+  ASSERT_EQ(MetadataOnly.JumpTables.size(), 1u);
+  EXPECT_EQ(MetadataOnly.JumpTables.front().Targets, Targets);
+
+  // An exact range start must still reject the whole table, not just its
+  // odd slots. Rebuild the owner index after changing the metadata.
+  Image->KnownCodeRanges.emplace_back(Targets[1], Targets[1] + 8);
+  EXPECT_TRUE(Resolve("dense").JumpTables.empty());
+}
+
+TEST_F(JumpTableJoinedGuard, NarrowJoinedLanesKeepOnlyProvenUnsignedRanges) {
+  if (!llvm::sys::findProgramByName("ld.lld"))
+    GTEST_SKIP() << "the linked fixture needs ld.lld";
+  const auto Source = tmpFile("joined-lanes.s");
+  const auto Object = tmpFile("joined-lanes.o");
+  const auto Binary = tmpFile("joined-lanes");
+  std::ofstream Out(Source);
+  auto Begin = [&](const char *Name) {
+    Out << ".text\n.globl " << Name << "\n.type " << Name << ",%function\n"
+        << Name << ":\n";
+  };
+  auto Dispatch = [&](const char *Name) {
+    Out << "  adrp x9,6f\n  add x9,x9,:lo12:6f\n"
+           "4:\n  adr x10,.\n  ldrsw x11,[x9,x8,lsl #2]\n"
+           "  add x10,x10,x11\n  br x10\n5:\n";
+    // Every slot contains a valid target, even beyond the proved range.
+    for (unsigned I = 0; I < 8; ++I)
+      Out << "  mov w0,#" << I + 1 << "\n  ret\n";
+    Out << ".size " << Name << ",.-" << Name
+        << "\n.section .rodata,\"a\",%progbits\n.p2align 2\n6:\n";
+    for (unsigned I = 0; I < 8; ++I)
+      Out << "  .word 5b-4b+" << 8 * I << "\n";
+    // Do not let the next fixture accidentally supply 248 additional
+    // valid relative targets for a selector that is only byte-bounded.
+    Out << "  .word 0x7fffffff\n";
+  };
+  // One edge copies the bounded W lane; another intersects it with the
+  // result of an independent speculation barrier before the join.
+  auto Masked = [&](const char *Name, const char *Compare, const char *Join) {
+    Begin(Name);
+    Out << "  ldr x24,[x0]\n"
+        << Compare
+        << "  mov w0,#99\n  ret\n1:\n  cbz x2,2f\n  mov x4,x2\n"
+           "2:\n  mov w8,w20\n  tbz w1,#1,3f\n"
+           "  and x8,x24,#0x7fffffff\n  cmp x8,#7\n  ngc x8,xzr\n  csdb\n"
+        << Join << "3:\n  mov w8,w8\n";
+    Dispatch(Name);
+  };
+  const char *Bound = "  and w20,w24,#0x7fffffff\n  cmp w20,#6\n  b.ls 1f\n";
+  const char *Mask = "  and w8,w20,w8\n";
+  Masked("bounded", Bound, Mask);
+  Masked("clobber", Bound, "  mov w8,w3\n");
+  Masked("too_wide",
+         "  mov x20,x24\n  mov x17,#0x700000007\n"
+         "  cmp x20,x17\n  b.ls 1f\n",
+         Mask);
+  Masked("lower", "  and w20,w24,#0x7fffffff\n  cmp w20,#6\n  b.hs 1f\n", Mask);
+
+  // A copy scheduled after the first mask still feeds the guarded table.
+  // Neither an intervening source write nor a later copy overwrite does.
+  auto Saved = [&](const char *Name, const char *Before, const char *After) {
+    Begin(Name);
+    Out << "  and w8,w0,#255\n  " << Before << "\n  mov w24,w0\n  " << After
+        << "\n  cmp w8,#6\n  b.ls 1f\n  mov w0,#99\n  ret\n"
+           "1:\n  and x8,x24,#255\n";
+    Dispatch(Name);
+  };
+  Saved("late_copy", "nop", "nop");
+  Saved("changed_source", "mov w0,w3", "nop");
+  Saved("changed_copy", "nop", "mov w24,w4");
+
+  // A W guard does not bound a 33-bit index. In particular x8 can be
+  // 0x100000000 after a shift by 31, while w8 passes the comparison.
+  auto Shifted = [&](const char *Name, const char *Shift) {
+    Begin(Name);
+    Out << "  mov x8,#-0x400000000\n  add x8,x8,x21,lsl #32\n  " << Shift
+        << "\n  cmp w8,#6\n  b.hi 5f\n  sxtw x21,w21\n";
+    Dispatch(Name);
+  };
+  Shifted("upper_word", "lsr x8,x8,#32");
+  Shifted("wide_word", "lsr x8,x8,#31");
+  Shifted("signed_wide_word", "asr x8,x8,#31");
+
+  // A full W write + X zero extension kills the old selector even if
+  // the new source exceeds the value resolver's normal walk depth.
+  auto Reuse = [&](const char *Name, const char *First, const char *Second) {
+    Begin(Name);
+    Out << "  " << First << "\n  cmp w8,#6\n  b.hi 5f\n  " << Second << "\n";
+    Dispatch(Name);
+  };
+  Reuse("fresh_lane", ".rept 144\n  ldr x1,[x1]\n  .endr\n  and w8,w0,#7",
+        "and w8,w1,#7");
+  Reuse("related_lane", "and w8,w1,#7", "and w8,w1,#7");
+  Reuse("overwritten_lane", "and w8,w0,#7", "and w8,w1,#7\n  mov w8,w2");
+
+  // A guarded W reload can only index through X when its high half
+  // survived the register-offset store. Check both address operands.
+  auto Spill = [&](const char *Name, const char *Store) {
+    Begin(Name);
+    Out << "  sub sp,sp,#16\n  mov w8,w1\n  str x8,[sp,#8]\n  " << Store
+        << "\n  ldr x8,[sp,#8]\n  add sp,sp,#16\n  cmp w8,#6\n  b.hi 5f\n";
+    Dispatch(Name);
+  };
+  Spill("foreign_word", "str w3,[x0,x2,lsl #2]");
+  Spill("foreign_byte", "strb w3,[x0,x2]");
+  Spill("frame_base", "add x0,sp,#8\n  str w3,[x0,x2,lsl #2]");
+  Spill("frame_index", "add x2,sp,#8\n  str w3,[x0,x2]");
+  Spill("escaped", "add x10,sp,#8\n  str x10,[x4]\n  str w3,[x0,x2,lsl #2]");
+  Spill("overwritten", "str x0,[sp,#8]\n  str w3,[x0,x2,lsl #2]");
+  Spill("stack_base", "str x3,[sp,x2,lsl #3]");
+
+  // The deep source is irrelevant only when the branch itself proves
+  // the full-width load operand on every path.
+  auto Deep = [&](const char *Name, const char *Before, const char *Branch,
+                  const char *After) {
+    Begin(Name);
+    Out << "  .rept 144\n  ldr x8,[x8]\n  .endr\n  " << Before << "\n  "
+        << Branch << " 5f\n  " << After << "\n";
+    Dispatch(Name);
+  };
+  Deep("full_guard", "cmp x8,#6", "b.hi", "nop");
+  Deep("wrong_guard", "cmp x7,#6", "b.hi", "nop");
+  Deep("narrow_guard", "cmp w8,#6", "b.hi", "nop");
+  Deep("negative_guard", "cmp x8,#6", "b.ls", "nop");
+  Deep("clobber_guard", "cmp x8,#6", "b.hi", "mov x8,x4");
+  Deep("extra_entry_guard", "cbnz x5,1f\n  cmp x8,#6", "b.hi", "1:\n  nop");
+  Deep("intervening_guard", "cmp x8,#6\n  cmp x5,#6", "b.hi", "nop");
+
+  // Only the PREbits read forces at least one right shift. An adjacent
+  // field or a replacement value on just one path can still reach slot 7.
+  auto Selector = [&](const char *Name, const char *Source, const char *Shift) {
+    Begin(Name);
+    Out << "  mov w3,#7\n  " << Source << "\n  " << Shift
+        << "\n  and w8,w0,#255\n  lsr w8,w8,w3\n  lsr w8,w8,#5\n"
+           "  cmp w2,#8\n  b.eq 5f\n";
+    Dispatch(Name);
+  };
+  const char *PreBits = "bic w3,w3,w4,lsr #26";
+  Selector("priority", "mrs x4,ich_vtr_el2", PreBits);
+  Selector("priority_near", "mrs x4,ich_vmcr_el2", PreBits);
+  Selector("priority_shift", "mrs x4,ich_vtr_el2", "bic w3,w3,w4,lsr #23");
+  Selector("priority_clobber", "mrs x4,ich_vtr_el2\n  mov w4,w1", PreBits);
+  Selector("priority_join",
+           "mrs x4,ich_vtr_el2\n  cbz x2,1f\n  mov w4,w1\n1:", PreBits);
+
+  auto Carry = [&](const char *Name, unsigned Count, const char *Branch,
+                   const char *Copy, const char *Index) {
+    Begin(Name);
+    Out << "  ldr x21,[x0]\n  sub w8,w21,#8\n  cmn w8,#" << Count << "\n  "
+        << Branch
+        << " 1f\n  mov w0,#99\n  ret\n1:\n"
+           "  cbz x2,2f\n  cmp w3,#1\n  b.eq 2f\n  "
+        << Copy << "\n2:\n  sub " << Index << ",#1\n";
+    Dispatch(Name);
+  };
+  Carry("rebased", 7, "b.hs", "nop", "w8,w21");
+  Carry("wrong_edge", 7, "b.lo", "nop", "w8,w21");
+  Carry("wrap", 9, "b.hs", "nop", "w8,w21");
+  Carry("hole", 6, "b.hs", "nop", "w8,w21");
+  Carry("changed", 7, "b.hs", "mov w21,w3", "w8,w21");
+  Carry("unknown_high", 7, "b.hs", "nop", "x8,x21");
+  Out.close();
+  const auto Assembled =
+      exec(NEVERD_TEST_CLANG, {"-target", "aarch64-linux-gnu", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Assembled.ok()) << Assembled.err;
+  const auto Linked =
+      exec("ld.lld", {"-e", "bounded", Object.string(), "-o", Binary.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  auto Image = neverd::loadBinary(Binary);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  auto ExpectSlots = [&](const char *Name, uint32_t Count) {
+    SCOPED_TRACE(Name);
+    neverd::CFGBuilder Builder;
+    const auto Low = build(*Image, Builder, Name);
+    ASSERT_EQ(Low.JumpTables.size(), 1u);
+    std::vector<uint32_t> Expected;
+    for (uint32_t I = 0; I < Count; ++I)
+      Expected.push_back(I);
+    const auto &Table = Low.JumpTables.front();
+    EXPECT_EQ(Table.SlotIndices, Expected);
+    ASSERT_EQ(Table.Targets.size(), Expected.size());
+    for (uint32_t Slot : Expected)
+      EXPECT_EQ(Table.Targets[Slot], Table.Targets.front() + Slot * 8);
+    EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+  };
+  ExpectSlots("priority", 4);
+  for (const char *Name :
+       {"bounded", "rebased", "late_copy", "upper_word", "related_lane",
+        "foreign_word", "foreign_byte", "full_guard"})
+    ExpectSlots(Name, 7);
+  for (const char *Name : {"fresh_lane", "priority_near", "priority_shift",
+                           "priority_clobber", "priority_join"})
+    ExpectSlots(Name, 8);
+  for (const char *Name : {"clobber",
+                           "too_wide",
+                           "lower",
+                           "wrong_edge",
+                           "wrap",
+                           "hole",
+                           "changed",
+                           "unknown_high",
+                           "changed_source",
+                           "changed_copy",
+                           "wide_word",
+                           "signed_wide_word",
+                           "overwritten_lane",
+                           "frame_base",
+                           "frame_index",
+                           "escaped",
+                           "overwritten",
+                           "stack_base",
+                           "wrong_guard",
+                           "narrow_guard",
+                           "negative_guard",
+                           "clobber_guard",
+                           "extra_entry_guard",
+                           "intervening_guard"}) {
+    SCOPED_TRACE(Name);
+    neverd::CFGBuilder Builder;
+    EXPECT_TRUE(build(*Image, Builder, Name).JumpTables.empty());
   }
 }
 

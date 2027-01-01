@@ -599,6 +599,9 @@ The supported Bionic subset is:
   share [regular file observations](android-gki-kernels.md#read-and-list-extended-attributes)
   with `syscall` and raw traps. A failed lookup returns -1 with the calling
   thread's errno. A successful size query preserves errno.
+- [`fallocate` and `fallocate64`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r61/libc/SYSCALLS.TXT#L164-L166)
+  reserve pages or punch holes in [tracked memory files](process-emulation.md#explicit-memory-files).
+  Both use 64-bit offsets and lengths and preserve the shared cursor.
 - [`sendfile` and `sendfile64`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT#L157)
   copy between [regular guest files](process-emulation.md#explicit-memory-files).
   API 28 guests can use `syscall` for `copy_file_range`. Its
@@ -623,7 +626,13 @@ The supported Bionic subset is:
   only Bionic converts negative errors into `-1` and TLS errno. No host files or
   implicit proc data are visible. Explicit write grants allow bounded writes;
   known directory opens, canonical relative `openat` and opt-in live FD links
-  follow the same Linux catalogue contract. Other path forms and flags stop explicitly.
+  follow the same Linux catalogue contract. The API 28 wrappers and
+  `syscall` also accept [path-only descriptors](process-emulation.md#explicit-memory-files).
+  Use `O_PATH | O_NOFOLLOW` to inspect the target of a declared link
+  through `readlinkat` with an empty name. Other path forms and flags stop explicitly.
+  Bionic `fcntl` forwards `F_CREATED_QUERY` (1028) to the selected
+  [GKI release](android-gki-kernels.md). Only the open that created the file
+  and its duplicates report 1.
   File status requires complete explicit `metadata`; it writes the 128-byte
   AArch64 layout and preserves the open cursor. Missing observations and mixed
   writable/inaccessible outputs stop without invented values or partial bytes.

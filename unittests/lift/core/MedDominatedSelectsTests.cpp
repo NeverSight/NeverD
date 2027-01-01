@@ -113,6 +113,108 @@ struct Shape {
   const MedOp &selection() const { return Func.Blocks[2].Ops[2]; }
 };
 
+// Tag and payload use the same two conditions. Only one path reads
+// the new value. A branch on another SSA version is not a second guard.
+TEST(MedDominatedSelects, ASelectedTagGuardsTheMatchingPayload) {
+  enum class Path {
+    TwoTests,
+    OrBit,
+    OtherVersion,
+    AliasedTags,
+    OtherPayload,
+    ConditionalCompare,
+    AmbiguousCompare,
+    ConditionalRead,
+    OppositeRead
+  };
+  for (auto P :
+       {Path::TwoTests, Path::OrBit, Path::OtherVersion, Path::AliasedTags,
+        Path::OtherPayload, Path::ConditionalCompare, Path::AmbiguousCompare,
+        Path::ConditionalRead, Path::OppositeRead}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    Shape F(NdOp::INT_EQUAL, false);
+    auto &B = F.Func.Blocks;
+    const auto Word = [](uint32_t V) { return MedVar::makeConst(V, 4); };
+    const auto Zero = MedVar::makeConst(0, 8);
+    const auto Inner = value(15, 4), Tag = value(16, 4), Marked = value(17, 4);
+    const auto Stop = value(18, 1), Done = value(19, 1);
+    const bool Mark = P == Path::OrBit || P == Path::AliasedTags;
+    // tag = end ? sentinel : match ? 1 : 0;
+    // val = end ? old : match ? x : old;
+    B[0].Ops = {
+        operation(NdOp::INT_EQUAL, F.Z, {F.X, Zero}),
+        operation(NdOp::INT_EQUAL, F.C, {F.Y, Zero}),
+        operation(NdOp::INT_EQUAL, F.S, {F.Y, F.X}),
+        operation(NdOp::SELECT, Inner, {F.C, Word(1), Word(0)}),
+        operation(NdOp::SELECT, F.T,
+                  {P == Path::OtherPayload ? F.S : F.C, F.X, F.Old}),
+        operation(NdOp::SELECT, Tag, {F.Z, Word(Mark ? 8 : 2), Inner}),
+        operation(NdOp::SELECT, F.R, {F.Z, F.Old, F.T}),
+    };
+    if (Mark)
+      B[0].Ops.push_back(operation(
+          NdOp::INT_OR, Marked, {Tag, Word(P == Path::AliasedTags ? 1 : 8)}));
+    B[0].Ops.push_back(operation(NdOp::INT_EQUAL, Stop,
+                                 {Mark ? Marked : Tag, Word(Mark ? 8 : 0)}));
+    B[0].Ops.push_back(branch(0x1040, Stop));
+    auto Tested = Tag;
+    if (P == Path::OtherVersion) {
+      ++Tested.SSAVer;
+      B[0].Ops.insert(B[0].Ops.end() - 1,
+                      operation(NdOp::SELECT, Tested, {F.S, Word(2), Inner}));
+    }
+    B[1].Ops = {operation(NdOp::INT_EQUAL, Done, {Tested, Word(2)}),
+                branch(0x1030, Done)};
+    B[2].Ops = {ret(F.R)};
+    B[4].Ops = {ret(F.R)};
+    // A conditional comparison can encode both guards in one edge:
+    // stop = (tag != 2) ? (tag == 0) : true. With a false default
+    // the same edge also admits tag 2 and cannot imply a match.
+    if (P == Path::ConditionalCompare || P == Path::AmbiguousCompare) {
+      B[0].Ops.pop_back();
+      B[0].Ops.push_back(operation(NdOp::INT_NOTEQUAL, Done, {Tag, Word(2)}));
+      const auto Flag = value(21, 1);
+      const auto Default = MedVar::makeConst(P == Path::ConditionalCompare, 1);
+      B[0].Ops.push_back(operation(NdOp::SELECT, Flag, {Done, Stop, Default}));
+      B[0].Ops.push_back(branch(0x1040, Flag));
+      B[1].Ops = {ret(F.R)};
+      B[1].Succs.clear();
+      B[2].Preds.clear();
+      B[3].Preds.clear();
+      foldDominatedSelects(F.Func);
+      EXPECT_EQ(B[1].Ops.back().Inputs[0] == F.X,
+                P == Path::ConditionalCompare);
+      EXPECT_NE(B[4].Ops.back().Inputs[0], F.X);
+      continue;
+    }
+    // The second test can guard a single SELECT arm instead of a
+    // successor. The very same value is still needed on another edge.
+    if (P == Path::ConditionalRead || P == Path::OppositeRead) {
+      const auto Chosen = value(20, 8);
+      const bool OnMatch = P == Path::ConditionalRead;
+      B[1].Ops[1] = operation(NdOp::SELECT, Chosen,
+                              {Done, OnMatch ? F.Y : F.R, OnMatch ? F.R : F.Y});
+      B[1].Succs = {2};
+      B[3].Preds.clear();
+      B[2].Ops = {ret(Chosen)};
+      foldDominatedSelects(F.Func);
+      const auto &Choice = B[1].Ops[1];
+      ASSERT_EQ(Choice.Opcode, NdOp::SELECT);
+      if (OnMatch)
+        EXPECT_EQ(Choice.Inputs[2], F.X);
+      else
+        EXPECT_NE(Choice.Inputs[1], F.X);
+      EXPECT_NE(B[4].Ops.back().Inputs[0], F.X);
+      continue;
+    }
+    foldDominatedSelects(F.Func);
+    const auto &Read = B[2].Ops.back().Inputs[0];
+    EXPECT_EQ(Read == F.X, P == Path::TwoTests || P == Path::OrBit);
+    // The opposing edge must not take the same value.
+    EXPECT_NE(B[4].Ops.back().Inputs[0], F.X);
+  }
+}
+
 TEST(MedDominatedSelects, ATestAboveDecidesTheSelection) {
   // `0 == x`, the test's own comparison the other way round, is false two
   // blocks below the edge that takes `x == 0` false.

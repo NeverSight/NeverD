@@ -154,7 +154,12 @@ std::string renderIntrinsicCall(Intrinsic Id, Arch TheArch,
                                 uint16_t ResultBytes, bool &HasCIntrinsics,
                                 bool GnuToolchain,
                                 llvm::ArrayRef<uint16_t> OperandBytes) {
-  if (Id == Intrinsic::Brk && !Ops.empty() && TheArch != Arch::AArch64)
+  if ((Id == Intrinsic::A64_Wfet || Id == Intrinsic::A64_Wfit) &&
+      TheArch != Arch::AArch64)
+    throw std::invalid_argument("timed wait requires AArch64");
+  if (((Id == Intrinsic::Brk && !Ops.empty()) ||
+       Id == Intrinsic::A64_LinuxCFIBreak) &&
+      TheArch != Arch::AArch64)
     throw std::invalid_argument("BRK requires AArch64");
   if (Id == Intrinsic::Eret &&
       (TheArch != Arch::AArch64 ||

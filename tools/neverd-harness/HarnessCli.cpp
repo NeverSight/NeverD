@@ -231,6 +231,23 @@ void configureOptions(QCommandLineParser &parser) {
       {"once",
        HarnessServer::tr("Exit collab listen after one completed task.")});
   parser.addOption(
+      {"ask-expert",
+       HarnessServer::tr("Ask or follow up by name without a file or check."),
+       "name"});
+  parser.addOption(
+      {"expert-seconds",
+       HarnessServer::tr(
+           "Time limit for --ask-expert, including queue time (0: no limit)."),
+       "seconds", QString::number(kDefaultExpertSeconds)});
+  parser.addOption(
+      {"list-experts",
+       HarnessServer::tr(
+           "List active and recent expert receipts in this chat.")});
+  parser.addOption(
+      {"read-expert",
+       HarnessServer::tr("Read the latest receipt and full answer by name."),
+       "name"});
+  parser.addOption(
       {"expert",
        HarnessServer::tr(
            "Assign the prompt directly to a named expert. Resume by name."),
@@ -407,12 +424,39 @@ int connection(const QString &home, const QString &id, const QString &action) {
   return 0;
 }
 
+bool expandAnswer(HarnessController &controller, QJsonObject &receipt) {
+  if (receipt["status"] != "succeeded" || !receipt["truncated"].toBool())
+    return true;
+  const auto answer = controller.expertAnswer(
+      false, receipt["task_name"].toString(), receipt["job_id"].toString());
+  if (answer.isEmpty()) {
+    qCritical().noquote() << HarnessServer::tr(
+        "Full expert answer unavailable.");
+    return false;
+  }
+  receipt["answer"] = answer;
+  receipt.remove("truncated");
+  return true;
+}
+
 int run(const QString &home, QCommandLineParser &parser) {
-  const bool direct = parser.isSet("expert");
+  const bool question = parser.isSet("ask-expert");
+  const bool direct = question || parser.isSet("expert");
   const bool batch = parser.isSet("batch");
   SeriesPipe pipe;
   QVariantMap assignment;
-  if (direct || batch) {
+  if (question) {
+    bool tokensOk, secondsOk;
+    const auto tokens = parser.value("expert-tokens").toLongLong(&tokensOk);
+    const int seconds = parser.value("expert-seconds").toInt(&secondsOk);
+    if (!tokensOk || tokens < 0 || tokens > kMaxGoalCounter || !secondsOk ||
+        seconds < 0)
+      parser.showHelp(2);
+    assignment = {{"taskName", parser.value("ask-expert")},
+                  {"task", parser.value("prompt")},
+                  {"tokenBudget", tokens},
+                  {"timeLimitSeconds", seconds}};
+  } else if (direct || batch) {
     bool attemptsOk, timeoutOk, tokensOk, reserveOk;
     const int attempts = parser.value("attempts").toInt(&attemptsOk);
     const int timeout = parser.value("check-timeout-ms").toInt(&timeoutOk);
@@ -462,6 +506,25 @@ int run(const QString &home, QCommandLineParser &parser) {
     qCritical().noquote() << error;
     return 1;
   }
+  if (parser.isSet("list-experts")) {
+    QTextStream(stdout) << QJsonDocument::fromVariant(controller.expertTeam())
+                               .toJson(QJsonDocument::Compact)
+                        << Qt::endl;
+    return 0;
+  }
+  if (parser.isSet("read-expert")) {
+    auto receipt = controller.expertReceipt(parser.value("read-expert"));
+    if (receipt.isEmpty()) {
+      qCritical().noquote()
+          << HarnessServer::tr("No such expert in this chat.");
+      return 1;
+    }
+    if (!expandAnswer(controller, receipt))
+      return 1;
+    QTextStream(stdout) << QJsonDocument(receipt).toJson(QJsonDocument::Compact)
+                        << Qt::endl;
+    return 0;
+  }
   if (parser.isSet("rollback-release")) {
     const auto result = controller.rollbackBatch(
         parser.value("batch"), parser.value("rollback-release"), error);
@@ -508,21 +571,24 @@ int run(const QString &home, QCommandLineParser &parser) {
             receipt["status"] == "passed" && receipt["accepted"] == true ? 0
                                                                          : 1);
       });
-  QObject::connect(
-      &controller, &HarnessController::expertFinished, &controller,
-      [&](const QJsonObject &receipt) {
-        if (batch)
-          return; // A staged proposal is never the batch result.
-        QTextStream(direct ? stdout : stderr)
-            << QJsonDocument(receipt).toJson(QJsonDocument::Compact)
-            << Qt::endl;
-        if (direct
-                ? receipt["status"] != "passed" || !receipt["accepted"].toBool()
-                : receipt["status"] != "succeeded" &&
-                      receipt["status"] != "passed")
-          exitCode = 1;
-        finish();
-      });
+  QObject::connect(&controller, &HarnessController::expertFinished, &controller,
+                   [&](QJsonObject receipt) {
+                     if (batch)
+                       return; // A staged proposal is never the batch result.
+                     if (question && !expandAnswer(controller, receipt))
+                       exitCode = 1;
+                     QTextStream(direct ? stdout : stderr)
+                         << QJsonDocument(receipt).toJson(
+                                QJsonDocument::Compact)
+                         << Qt::endl;
+                     const bool succeeded = receipt["status"] == "succeeded";
+                     const bool passed = receipt["status"] == "passed";
+                     if (question ? !succeeded
+                         : direct ? !passed || !receipt["accepted"].toBool()
+                                  : !succeeded && !passed)
+                       exitCode = 1;
+                     finish();
+                   });
   QObject::connect(
       &controller, &HarnessController::runFinished, &controller,
       [&, structured = !schemaPath.isNull()](
@@ -566,7 +632,8 @@ int run(const QString &home, QCommandLineParser &parser) {
         }
         return;
       }
-      if (!controller.startExpert(false, assignment)) {
+      if (!(question ? controller.askExpert(false, assignment)
+                     : controller.startExpert(false, assignment))) {
         qCritical().noquote()
             << HarnessServer::tr("Cannot start the expert. Check the model, "
                                  "tool access and agent limits.");
@@ -630,6 +697,28 @@ int main(int argc, char **argv) {
   neverd::harness::configureOptions(parser);
   parser.process(app);
   const auto commands = parser.positionalArguments();
+  const bool question = parser.isSet("ask-expert");
+  const bool read = parser.isSet("read-expert");
+  const bool list = parser.isSet("list-experts");
+  if (question || read || list) {
+    if (commands != QStringList{"run"} || parser.value("project").isEmpty() ||
+        (question && (parser.value("ask-expert").isEmpty() ||
+                      parser.value("prompt").trimmed().isEmpty())) ||
+        (read && parser.value("read-expert").isEmpty()) ||
+        int(question) + int(read) + int(list) != 1)
+      parser.showHelp(2);
+    for (const auto &option : parser.optionNames())
+      if (option != "language" && option != "data-dir" && option != "project" &&
+          option != "list-experts" && option != "read-expert" &&
+          option != "ask-expert" &&
+          !(question && (option == "prompt" || option == "expert-tokens" ||
+                         option == "expert-seconds")))
+        parser.showHelp(2);
+    return neverd::harness::run(
+        neverd::harness::harnessHome(parser.value("data-dir")), parser);
+  }
+  if (parser.isSet("expert-seconds"))
+    parser.showHelp(2);
   if (commands.value(0) == "collab") {
     const auto verb = commands.value(1);
     const bool listen = verb == "listen";

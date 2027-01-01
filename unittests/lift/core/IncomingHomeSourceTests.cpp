@@ -26,6 +26,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -355,6 +356,47 @@ void runHomeSourceMatrix(bool Explicit, bool SelectedCaller = false,
                    "-fsanitize=undefined", "-fsanitize-trap=all"});
           }
       }
+}
+
+TEST(IncomingHomeSource, ExplicitCallInputsOverrideKernelObservationBounds) {
+  // The caller puts a word at SP without defining X2. A source annotation
+  // that also consumes X2 invalidates the ordinary one-argument bound.
+  auto Image = homeImage(Arch::AArch64, BinaryFormat::ELF);
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->RoutineABIs[Caller] = AArch64LinuxRoutineABI::NodePageAllocation;
+  Kernel->RoutineABIs[Callee] = AArch64LinuxRoutineABI::GFPZone;
+  Image.AArch64LinuxKernel = Kernel;
+  auto Signature = homeSignature(Arch::AArch64, false);
+  SourceParameterTypeHint Extra;
+  Extra.Name = "node";
+  Extra.Type = NdType::makeInt(8, false);
+  Extra.Location = {SourceABICarrierKind::IntegerRegister,
+                    getTargetRegInfo(Arch::AArch64).IntParamRegs[2], 0, 8};
+  Signature.Parameters.insert(Signature.Parameters.begin(), Extra);
+  std::string Diagnostic;
+  ASSERT_TRUE(validateSourceABI(Signature, Diagnostic)) << Diagnostic;
+  const auto Sites = homeCallSites(Image, Signature);
+  ASSERT_EQ(Sites.size(), 1u);
+  enum Case { Ordinary, Declaration, Target, Site };
+  for (Case Kind : {Ordinary, Declaration, Target, Site}) {
+    SCOPED_TRACE(Kind);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OnlyFunctionEntries = {Caller};
+    if (Kind == Declaration)
+      Options.SourceTypeHints.emplace(Callee, Signature);
+    if (Kind == Target)
+      Options.SourceCalleeTypeHints.emplace(Callee, Signature);
+    if (Kind == Site)
+      Options.SourceCallSiteHints.emplace(Caller, Sites);
+    auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto It = Result.CallUnreadGPRs.find(Caller);
+    EXPECT_EQ(It != Result.CallUnreadGPRs.end() && (It->second & (1u << 2)),
+              Kind == Ordinary);
+  }
 }
 
 TEST(IncomingHomeSource, ExplicitStackCarrierReachesBothCPaths) {

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import stat
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -19,7 +20,10 @@ def system_layout(archive, root):
     commands = ["neverd", "neverd-gui", "neverd-mcp"]
     if (product / "bin/neverd-harness-gui").is_file():
         commands.extend(["neverd-harness", "neverd-harness-gui"])
-    commands.extend(name for name in ("nd", "nd-gui", "ndh", "ndh-gui")
+    commands.extend(name for name in ("neverd-cli", "neverd-harness-tui", "neverd-harness-python",
+                                      "neverd-worker", "neverd-plugin-host", "neverd-web-mcp")
+                    if (product / "bin" / name).is_file())
+    commands.extend(name for name in ("nd", "nd-gui", "ndh", "ndh-gui", "ndh-tui")
                     if (product / "bin" / name).is_symlink())
     public_files = [Path("bin") / command for command in commands]
     for desktop in (product / "share/applications").glob("neverd-*.desktop"):
@@ -36,6 +40,32 @@ def system_layout(archive, root):
         link.symlink_to(os.path.relpath(source, link.parent))
 
 
+def installed_size(root):
+    """Match dpkg-gencontrol's KiB estimate without reading or following links."""
+    size = 1  # The package root itself.
+    hardlinks = set()
+    pending = [os.fspath(root)]
+    control = os.fspath(root / "DEBIAN")
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.path == control:
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+                    if info.st_nlink > 1:
+                        key = (info.st_dev, info.st_ino)
+                        if key in hardlinks:
+                            continue
+                        hardlinks.add(key)
+                    size += (info.st_size + 1023) // 1024
+                else:
+                    size += 1
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(entry.path)
+    return size
+
+
 def build_deb(work, version, glibc, target_arch=None):
     # Cross-built archives use the requested target rather than the build host.
     arch = {"x86_64": "amd64", "amd64": "amd64", "x64": "amd64",
@@ -45,12 +75,13 @@ def build_deb(work, version, glibc, target_arch=None):
     # Debian uses a hyphen to separate the upstream version from the package revision.
     nightly = re.fullmatch(r".+[-.]nightly\.[0-9]{8}", version) is not None
     version = version.replace("-", ".")
+    size = installed_size(work / "root")
     control = work / "root/DEBIAN"
     control.mkdir()
     maintainer = os.environ.get("DEBEMAIL", "NeverD contributors <NeverSight@users.noreply.github.com>")
     (control / "control").write_text(
         f"Package: neverd\nVersion: {version}-1\nArchitecture: {arch}\n"
-        f"Maintainer: {maintainer}\nSection: devel\nPriority: optional\n"
+        f"Maintainer: {maintainer}\nSection: devel\nPriority: optional\nInstalled-Size: {size}\n"
         f"Depends: libc6 (>= {glibc}), libgl1, libegl1, libopengl0, libvulkan1\n"
         "Homepage: https://github.com/NeverSight/NeverD\n"
         "Description: Native binary analysis CLI and Qt workbench\n", encoding="utf-8")

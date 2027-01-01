@@ -10,6 +10,7 @@
 // binary file's code can follow -- calling conventions, callee-saved
 // registers, data model -- by its load option name, the format whose images
 // follow the same conventions, and the name the user reads.
+// NEVERD_GBA_TEXT(Id, Text): the Game Boy Advance cartridge section names.
 // NEVERD_RAW_TEXT(Id, Text): the names the loader gives what it maps, and
 // what it tells the user about how it mapped them.
 //
@@ -34,9 +35,20 @@ NEVERD_RAW_PLATFORM("darwin", MachO, "Apple")
 #undef NEVERD_RAW_PLATFORM
 #endif
 
+#ifdef NEVERD_GBA_TEXT
+NEVERD_GBA_TEXT(ResetName, "reset")
+NEVERD_GBA_TEXT(HeaderName, "cartridge_header")
+NEVERD_GBA_TEXT(ROMName, "rom")
+NEVERD_GBA_TEXT(RAMEntryName, "multiboot_entry")
+NEVERD_GBA_TEXT(BootInfoName, "boot_info")
+NEVERD_GBA_TEXT(EWRAMName, "ewram")
+#undef NEVERD_GBA_TEXT
+#endif
+
 #ifdef NEVERD_RAW_TEXT
 NEVERD_RAW_TEXT(SegmentName, "seg000")
 NEVERD_RAW_TEXT(EntryName, "start")
+NEVERD_RAW_TEXT(GBAEvidence, "Game Boy Advance cartridge header and ARM branch")
 NEVERD_RAW_TEXT(MegaDriveEvidence, "Mega Drive ROM header and reset vector")
 NEVERD_RAW_TEXT(MegaDriveHeaderName, "vectors_and_header")
 NEVERD_RAW_TEXT(MegaDriveROMName, "rom")

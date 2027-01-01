@@ -11,6 +11,8 @@
 #include "neverd/loader/MetadataOrder.h"
 #include "neverd/support/SortedSearch.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
@@ -69,26 +71,25 @@ void sortMetadataRanges(std::vector<std::pair<va_t, va_t>> &Ranges,
     std::inplace_merge(Ranges.begin(), Middle, Ranges.end());
 }
 
-void mergeSortedRanges(std::vector<std::pair<va_t, va_t>> &Ranges) {
-  size_t Count = 0;
-  for (const auto Range : Ranges) {
-    if (Range.first >= Range.second)
-      continue;
-    if (Count != 0 && Range.first <= Ranges[Count - 1].second) {
-      Ranges[Count - 1].second =
-          std::max(Ranges[Count - 1].second, Range.second);
-    } else {
-      Ranges[Count++] = Range;
-    }
+using OwnerRanges = llvm::ArrayRef<std::pair<va_t, va_t>>;
+
+// For a query [Start, Last] only owners starting at or before Start
+// qualify. Their furthest end proves that *one* of them contains Last.
+// Merging adjacent or overlapping intervals would instead accept a range
+// that straddles two owners.
+template <typename Iterator> void indexEnds(Iterator Begin, Iterator End) {
+  va_t Furthest = 0;
+  for (; Begin != End; ++Begin) {
+    Furthest = std::max(Furthest, Begin->second);
+    Begin->second = Furthest;
   }
-  Ranges.resize(Count);
 }
 
-bool contains(const std::vector<std::pair<va_t, va_t>> &Ranges, va_t Addr) {
+bool contains(OwnerRanges Ranges, va_t Start, va_t Last) {
   const auto It = std::upper_bound(
-      Ranges.begin(), Ranges.end(), Addr,
+      Ranges.begin(), Ranges.end(), Start,
       [](va_t Address, const auto &Range) { return Address < Range.first; });
-  return It != Ranges.begin() && Addr < std::prev(It)->second;
+  return It != Ranges.begin() && Last < std::prev(It)->second;
 }
 
 bool hasFiniteOwnerEnd(va_t Start, va_t End) {
@@ -214,12 +215,10 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image,
     if (SymbolOrder)
       stableSortMetadata(*SymbolOrder);
     stableSortMetadata(FunctionStarts);
-    stableSortMetadata(CodeRanges);
   } else {
     if (SymbolOrder)
       sortIfNeeded(SymbolOrder->begin(), SymbolOrder->end());
     sortIfNeeded(FunctionStarts.begin(), FunctionStarts.end());
-    sortMetadataRanges(CodeRanges, Image.KnownCodeRanges.size());
   }
   FunctionStarts.erase(
       std::unique(FunctionStarts.begin(), FunctionStarts.end()),
@@ -239,31 +238,40 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image,
     sortUnique(NonGuessedFunctionStarts);
   }
   sortIfNeeded(ImportRanges.begin(), ImportRanges.end());
-  mergeSortedRanges(ImportRanges);
-  // Raw finite extents have the same order as the owner ranges when
-  // normalizing entry mode bits left every sized symbol at its raw address.
-  // Take the first finite end for each entry before merging the coverage.
+  indexEnds(ImportRanges.begin(), ImportRanges.end());
+  // Single-byte and multi-byte lookups distinguish unwind records from
+  // symbols. Keep that partition even when the kernel has both sources.
+  const auto Symbols = CodeRanges.begin() + Known.size();
+  if (Image.AArch64LinuxKernel && Known.empty()) {
+    stableSortMetadata(CodeRanges);
+  } else {
+    sortIfNeeded(CodeRanges.begin(), Symbols);
+    sortIfNeeded(Symbols, CodeRanges.end());
+  }
+  // Preserve the smallest finite raw end at each entry before indexing
+  // coverage. Reuse both sorted runs unless entry mode bits changed.
   if (RawRangesMatchOwners) {
     FunctionMetadataEnds.reserve(CodeRanges.size());
-    for (const auto &[Start, End] : CodeRanges)
-      if (hasFiniteOwnerEnd(Start, End) &&
-          (FunctionMetadataEnds.empty() ||
-           FunctionMetadataEnds.back().first != Start))
-        FunctionMetadataEnds.emplace_back(Start, End);
+    std::merge(CodeRanges.begin(), Symbols, Symbols, CodeRanges.end(),
+               std::back_inserter(FunctionMetadataEnds));
+    std::erase_if(FunctionMetadataEnds, [](const auto &Range) {
+      return !hasFiniteOwnerEnd(Range.first, Range.second);
+    });
   } else {
     const size_t KnownCount =
         visitFunctionMetadataRanges(Image, [&](va_t Start, va_t End) {
           FunctionMetadataEnds.emplace_back(Start, End);
         });
     sortMetadataRanges(FunctionMetadataEnds, KnownCount);
-    FunctionMetadataEnds.erase(std::unique(FunctionMetadataEnds.begin(),
-                                           FunctionMetadataEnds.end(),
-                                           [](const auto &A, const auto &B) {
-                                             return A.first == B.first;
-                                           }),
-                               FunctionMetadataEnds.end());
   }
-  mergeSortedRanges(CodeRanges);
+  FunctionMetadataEnds.erase(std::unique(FunctionMetadataEnds.begin(),
+                                         FunctionMetadataEnds.end(),
+                                         [](const auto &A, const auto &B) {
+                                           return A.first == B.first;
+                                         }),
+                             FunctionMetadataEnds.end());
+  indexEnds(CodeRanges.begin(), Symbols);
+  indexEnds(Symbols, CodeRanges.end());
 
   visitFunctionFragments(Image, std::nullopt, [&](va_t Owner, auto Range) {
     FunctionFragments.emplace_back(Owner, Range.Begin, Range.End);
@@ -368,7 +376,7 @@ const Symbol *indexedSymbolAt(const BinaryImage &Image, va_t Addr,
 
 bool ExecutableCodeOwnerIndex::isImportStubAt(va_t Addr) const {
   return sorted::contains64(ImportStubs.data(), ImportStubs.size(), Addr) ||
-         contains(ImportRanges, Addr);
+         contains(ImportRanges, Addr, Addr);
 }
 
 bool ExecutableCodeOwnerIndex::hasFunctionSymbolAt(
@@ -379,9 +387,12 @@ bool ExecutableCodeOwnerIndex::hasFunctionSymbolAt(
 }
 
 bool ExecutableCodeOwnerIndex::hasKnownOrTypedOwnerAt(va_t Addr) const {
+  const OwnerRanges Ranges(CodeRanges);
+  const size_t Known = Image->KnownCodeRanges.size();
   return sorted::contains64(FunctionStarts.data(), FunctionStarts.size(),
                             Addr) ||
-         contains(CodeRanges, Addr);
+         contains(Ranges.take_front(Known), Addr, Addr) ||
+         contains(Ranges.drop_front(Known), Addr, Addr);
 }
 
 bool ExecutableCodeOwnerIndex::startsKnownCodeRange(va_t Addr) const {
@@ -462,20 +473,55 @@ bool BinaryImage::hasExecutableCodeOwnerAt(
   return false;
 }
 
+bool BinaryImage::hasExecutableCodeOwnerRange(va_t Address,
+                                              uint64_t Size) const {
+  return neverd::hasExecutableCodeOwnerRange(*this, Address, Size, nullptr);
+}
+
 bool hasExecutableCodeOwnerRange(const BinaryImage &Image, va_t Address,
                                  uint64_t Size,
                                  const ExecutableCodeOwnerIndex *Index) {
   const va_t Start = normalizeCodeAddress(Address, Image.Arch, Image.Mode);
-  const Segment *Seg = Image.getSegmentFor(Start);
-  // The index merges the ranges of adjoining owners, so only one byte has the
-  // same answer there. The image answers for every byte of a code section
-  // before it reads its lists.
-  if (!Index || Index->Image != &Image || Size != 1 || !Seg ||
-      !Seg->isExecutable() || Image.isCodeRange(Start, Size) ||
+  if (!Size || Size - 1 > InvalidVA - Start ||
       !machODataInCodeRanges(Image.MachODataInCode, Start, Size).empty())
-    return Image.hasExecutableCodeOwnerRange(Address, Size);
-  return contains(Index->ImportRanges, Start) ||
-         contains(Index->CodeRanges, Start);
+    return false;
+  const va_t Last = Start + Size - 1;
+  const Segment *Seg = Image.getSegmentFor(Start);
+  if (!Seg || Image.getSegmentFor(Last) != Seg)
+    return false;
+  if ((Seg->isExecutable() || Image.Format == BinaryFormat::COFF ||
+       (Image.isELF() && Image.hasExecutableCodeOwnerAt(Start, Index))) &&
+      Image.isCodeRange(Start, Size))
+    return true;
+  if (!Seg->isExecutable())
+    return false;
+
+  const auto &Known = Image.KnownCodeRanges;
+  if (Index && Index->Image == &Image) {
+    const OwnerRanges Ranges(Index->CodeRanges);
+    // A point query admits any enclosing unwind range. For an entire
+    // instruction, retain the live image's nearest preceding unwind record.
+    const OwnerRanges Unwind =
+        Size == 1 ? Ranges.take_front(Known.size()) : OwnerRanges(Known);
+    return contains(Index->ImportRanges, Start, Last) ||
+           contains(Unwind, Start, Last) ||
+           contains(Ranges.drop_front(Known.size()), Start, Last);
+  }
+
+  for (const auto &[Begin, End] : Image.ImportStubRanges)
+    if (Start >= Begin && Last < End)
+      return true;
+  if (contains(Known, Start, Last))
+    return true;
+  for (const Symbol &Sym : Image.Symbols) {
+    if (!Sym.IsFunc || !Sym.Size)
+      continue;
+    const va_t Begin = normalizeCodeAddress(Sym.Addr, Image.Arch, Image.Mode);
+    if (Sym.Size <= InvalidVA - Begin && Start >= Begin &&
+        Last < Begin + Sym.Size)
+      return true;
+  }
+  return false;
 }
 
 bool BinaryImage::hasFunctionSymbolAt(va_t Addr,

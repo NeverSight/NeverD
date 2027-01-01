@@ -405,8 +405,7 @@ bool runsIntoAArch64(const BinaryImage &Img, Decoder &Dec, va_t Addr,
   if (isAArch64BlockEndWord(Before) || isAArch64CallWord(Before) ||
       (isFunctionEntryMarkerWordAArch64(At) &&
        (!isAArch64FramePushWord(At) ||
-        func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(Img, Addr,
-                                                               NoReturn))))
+        func_detect_detail::aarch64EntryAtMarker(Img, Addr, NoReturn) == Addr)))
     return false;
   // Alignment NOPs do not end a block themselves. Skip only those words
   // when an actual terminator before them proves the padding is unreachable.
@@ -734,10 +733,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       RelocationCodeTargets.insert(Target);
       Entries.insert(Target);
     }
-  std::vector<std::pair<va_t, va_t>> CodeImmediates;
+  std::vector<std::pair<va_t, va_t>> CodeImmediates, FrameUses;
   if (IsX86LinkedCOFF && Img.Entry != 0 && !RelocationsOnly)
     func_detect_detail::scanCodeAddressImmediatesX86(Img, Dec, CodeImmediates,
-                                                     Cancellation);
+                                                     FrameUses, Cancellation);
   // Keep all relocation facts. A local GOT page used to form a call
   // address is not itself evidence for a function at the page boundary.
   const auto MIPSPages =
@@ -1149,21 +1148,24 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                  Reaches(Namer, Target))
         Labels.insert(Target);
     }
+    const auto CanNameEntry = [&](va_t Target) {
+      // An instruction starts with its opcode, never with a relocated field.
+      return !Labels.count(Target) && !ExceptionThunks.count(Target) &&
+             !Img.CodePtrRelocSlots.count(Target) &&
+             !Img.DataPtrRelocSlots.count(Target) &&
+             !Img.CodeAddressRelocOperands.count(Target) &&
+             !Img.DataAddressRelocOperands.count(Target) &&
+             !Img.DataInCode.count(Target) &&
+             Img.isFunctionEntryCandidateAt(Target) &&
+             (!RegistrationPointerRoles ||
+              !RegistrationPointerRoles->RuntimeOnlyPointerTargets.count(
+                  Target));
+    };
     for (const auto &Named : CodeNamedByCode) {
       func_detect_detail::checkCancellation(Cancellation);
       const va_t Target = Named.second;
-      // An instruction starts with its opcode, never with a relocated field.
       if ((!IsX64LinkedCodeAddresses && Entries.count(Target)) ||
-          Labels.count(Target) || ExceptionThunks.count(Target) ||
-          Img.CodePtrRelocSlots.count(Target) ||
-          Img.DataPtrRelocSlots.count(Target) ||
-          Img.CodeAddressRelocOperands.count(Target) ||
-          Img.DataAddressRelocOperands.count(Target) ||
-          Img.DataInCode.count(Target) ||
-          !Img.isFunctionEntryCandidateAt(Target))
-        continue;
-      if (RegistrationPointerRoles &&
-          RegistrationPointerRoles->RuntimeOnlyPointerTargets.count(Target))
+          !CanNameEntry(Target))
         continue;
       CodeNamedTargets.insert(Target);
       // A reference from outside the owner to an ENDBR64 marks an indirect
@@ -1177,6 +1179,59 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
           CodePointerTargets.insert(Target);
     }
     Entries.insert(CodeNamedTargets.begin(), CodeNamedTargets.end());
+
+    // An address-taken callback can precede every direct call target. In
+    // that case the first interior sweep had no owner for its stack loads.
+    // Only a live instruction in a separate, independently evidenced caller
+    // can supply one. Unknown control flow cannot establish liveness.
+    const auto Evidenced = [&](va_t Addr) {
+      return std::binary_search(EvidencedX86Entries.begin(),
+                                EvidencedX86Entries.end(), Addr);
+    };
+    const auto WeakLoad = [&](va_t Addr) {
+      return UnsymbolizedX86Entries.count(Addr) && !Evidenced(Addr) &&
+             func_detect_detail::isX86StackReload(Img, Addr);
+    };
+    std::set<va_t> CallbackFrames;
+    for (const auto &[Namer, Target] : FrameUses) {
+      func_detect_detail::checkCancellation(Cancellation);
+      // Avoid a caller walk unless there is actually a weak load to check
+      // before the next boundary.
+      const auto At = Entries.find(Target);
+      if (At == Entries.end() || std::next(At) == Entries.end() ||
+          !WeakLoad(*std::next(At)) || !UnsymbolizedX86Entries.count(Target) ||
+          Evidenced(Target) || !CanNameEntry(Target))
+        continue;
+      const auto Caller = functionOf(Namer);
+      if (Caller && Evidenced(Caller->first) && !NamesOwnLabel(Namer, Target) &&
+          Reaches(Namer, Namer) && Reached.at(Caller->first))
+        CallbackFrames.insert(Target);
+    }
+    if (!CallbackFrames.empty()) {
+      // Preserve every named address, even when the naming instruction
+      // does not by itself prove that the address starts a function.
+      std::set<va_t> Named;
+      for (const auto &Reference : CodeNamedByCode) {
+        func_detect_detail::checkCancellation(Cancellation);
+        Named.insert(Reference.second);
+      }
+      std::vector<va_t> Bounds;
+      Bounds.reserve(Entries.size());
+      bool InCallback = false;
+      for (va_t Entry : Entries) {
+        func_detect_detail::checkCancellation(Cancellation);
+        if (InCallback && !Named.count(Entry) && WeakLoad(Entry))
+          continue;
+        Bounds.push_back(Entry);
+        InCallback = CallbackFrames.count(Entry) != 0;
+      }
+      const auto Interior =
+          rejectX86InteriorEntries(Img, Dec, Bounds, {}, {}, Names);
+      if (!Interior.empty())
+        llvm::erase_if(Results, [&](const auto &R) {
+          return Interior.count(R.first) != 0;
+        });
+    }
   }
 
   auto IsCoveredMachODirectCallTarget = [&](va_t Addr) {
@@ -1534,6 +1589,12 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       if (Sym.Size != 0 && Sym.Size <= InvalidVA - Sym.Addr)
         SizedRanges.emplace_back(Sym.Addr, Sym.Addr + Sym.Size);
     }
+    // VBAR tables can be NOTYPE symbols with an interior BL used only to
+    // prime the return stack. Keep stated callable aliases, not BL guesses.
+    if (const auto &Kernel = Img.AArch64LinuxKernel)
+      for (const auto &[Start, End] : Kernel->VectorEnds)
+        if (!Img.hasBytePatchIn(Start, End - Start))
+          SizedRanges.emplace_back(Start, End);
     // A decoded FDE supplies an exact extent even when a pre-existing COFF
     // function symbol has no size. KnownCodeRanges can also contain coarse
     // coverage, so only the format-authenticated FDE contributes here.
@@ -2110,14 +2171,13 @@ void FuncDetector::scanCallTargets(
         const va_t Entry = Markers[I];
         // A forwarding branch can leave its old frame save in linker-owned
         // code. A direct BL to it contributes independent evidence.
+        const bool Seeded = Out.contains(Entry);
         if (A64->alreadyKnown(Entry) || FollowsCalledTest(Entry) ||
-            (!Out.contains(Entry) && machOInteriorAddressOwner(Img, Entry)) ||
-            !func_detect_detail::aarch64MarkedEntryAfterFunctionEnd(
-                Img, Entry, A64->Callees,
-                A64Entries.lastConditionalTarget(Entry)))
+            (!Seeded && machOInteriorAddressOwner(Img, Entry)))
           Markers[I] = InvalidVA;
-        else if (Img.AArch64LinuxKernel && !Out.contains(Entry))
-          Markers[I] = func_detect_detail::aarch64KernelMarkerStart(Img, Entry);
+        else
+          Markers[I] = func_detect_detail::aarch64EntryAtMarker(
+              Img, Entry, A64->Callees, &A64Entries, !Seeded);
       }
     });
     for (va_t Start : Markers)

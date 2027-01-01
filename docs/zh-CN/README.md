@@ -1,6 +1,6 @@
 **语言**: [English](../README.md) | [简体中文](README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
+<!-- i18n-source: cbdc66ef1a09cd8e8565d7759ca60d16820599b261e2f9ee49966a6f74af175b -->
 
 [← NeverD 项目](project.md)
 
@@ -8,7 +8,22 @@
 
 项目概览、构建与 CLI 说明见仓库 README。面向贡献者的设计与测试资料统一收录于此。
 
-在 Linux 或 macOS 上用 `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh` 安装或更新独立 CLI。在 Windows PowerShell 上使用 `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定版本，然后运行 `neverd update`。macOS CLI 软件包未签名；如果 Gatekeeper 阻止 `neverd`，请运行 `xattr -dr com.apple.quarantine ~/.neverd`。
+在 Linux 或 macOS 上用 `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh` 安装或更新独立 CLI。在 Windows PowerShell 上使用 `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定版本，然后运行 `neverd update`。从 nightly `v3389.0.1-nightly.20270101` 开始，macOS 独立 CLI 已使用 Developer ID 签名并经过 Apple 公证。`curl ... | sh` 安装程序使用 `neverd-<version>-cli-macos-arm64.tar.xz`，也可以手动下载 `neverd-<version>-cli-macos-arm64.zip`。通过 `curl ... | sh` 安装后可直接使用；通过浏览器手动下载的 ZIP 也无需再运行 `xattr`，因为 macOS 会在首次运行时联网验证公证。所有平台的 CLI 包均不内置签名数据库，需要时会按需下载。
+
+**桌面版安装。** 可从 [GitHub Releases](https://github.com/NeverSight/NeverD/releases) 下载桌面版安装包。从 nightly `v3389.0.1-nightly.20270101` 开始，macOS 提供两种桌面包：
+
+- **已签名并公证（推荐）：** `neverd-<version>-macos-arm64.pkg` 使用 Developer ID 签名并经过 Apple 公证，可直接安装，不会出现 Gatekeeper 警告，也无需执行 `xattr`。此包不包含体积较大的签名数据库。首次应用签名时，桌面工作台会提示从 GitHub 下载签名数据库并保存到 `~/Library/Application Support/NeverD/signature`，这需要联网。如果将 `NEVERD_SIGNATURE_DIR` 设置为包含现有签名数据库的目录，NeverD 也可以从该目录读取。
+- **未签名：** `neverd-<version>-macos-arm64.tar.xz` 未签名，但内置签名数据库，可离线使用。首次启动前，请运行 `xattr -dr com.apple.quarantine <path>`。
+
+Linux 和 Windows 的完整桌面包仍然内置签名数据库。
+
+**Windows 安装。** 请根据电脑选择 `<arch>` 为 `x64` 或 `arm64`。两种桌面包都内置签名数据库。
+
+- **安装程序（推荐）：** 运行 `neverd-<version>-windows-<arch>-setup.exe`。默认会请求管理员权限，并为所有用户安装到 `%ProgramFiles%\NeverD`；也可以选择仅为当前用户安装到 `%LOCALAPPDATA%\Programs\NeverD`。安装程序会为 NeverD 和 NeverD Harness 创建开始菜单快捷方式，并默认创建桌面快捷方式、将命令行工具加入 PATH。内置更新程序会使用新版安装程序自动升级，也可以手动运行新版安装程序进行原地升级。要卸载，请打开 Windows 设置 → 应用；AppData 中的用户数据会保留。
+- **便携版 ZIP：** 将整个 `neverd-<version>-windows-<arch>.zip` 解压到一个空文件夹，然后运行 `bin\neverd-gui.exe` 或 `bin\neverd-harness-gui.exe`。ZIP 版不会创建快捷方式。
+- **PowerShell CLI：** 使用 `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` 仅安装独立的命令行工具，其中包括终端工作区。
+
+Windows 安装包目前尚未签名。首次运行从浏览器下载的安装程序时，Windows SmartScreen 可能会显示未知发布者警告。选择一次 **更多信息 → 仍要运行** 即可。之后打开已安装的应用程序不会再出现此警告。使用 PowerShell 命令安装 CLI 不会触发 SmartScreen。
 
 **移动端支持（实验性 CLI）：** `neverd mobile` 支持从 [Android](android.md) APK、DEX、smali 恢复 Java，以及从 [iOS](ios.md) IPA、`.app`、Mach-O 恢复原生 C 和受支持的 Objective-C/Swift 源码。JSON 报告记录恢复结果与覆盖范围。从[移动端总览](mobile.md)开始查看，各平台指南提供命令与限制。
 

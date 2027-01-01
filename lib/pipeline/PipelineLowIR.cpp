@@ -9,6 +9,9 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "AArch64CountedClear.h"
+#include "AArch64HypAlias.h"
+#include "AArch64StoredCallbacks.h"
 #include "MIPS/MIPS16EntryAdapter.h"
 #include "PipelineAnalysis.h"
 #include "PipelineCallAbiDetail.h"
@@ -23,6 +26,8 @@
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -71,6 +76,7 @@
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -89,6 +95,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <capstone/capstone.h>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -201,8 +208,10 @@ struct ModuleJumpTableOwner {
   size_t FuncIndex = 0;
   va_t BranchAddr = InvalidVA;
   va_t StorageIdentityVA = InvalidVA;
-  std::vector<JumpTableStorageRange> StorageRanges;
+  // The published slot identities stay in the immutable LowFunc.
+  llvm::ArrayRef<JumpTableStorageRange> StorageRanges;
   std::vector<JumpTableStorageRange> PhysicalIdentityRanges;
+  bool Writable = true;
   std::set<va_t> RequestedSlots;
 };
 
@@ -249,6 +258,37 @@ va_t storageRangeOwnerVA(const BinaryImage &Img,
   if (const Segment *Seg = Img.getSegmentFor(Range.BaseAddr))
     return Seg->VA;
   return InvalidVA;
+}
+
+// A recovered dense table may describe one run per slot. Keep the
+// exact ranges for load authentication, but charge and query the retained
+// physical interval index by run. Coalesce only touching bytes of equal
+// width in one container. Never fill holes or discard a malformed range.
+std::vector<JumpTableStorageRange> physicalOwnerRanges(const BinaryImage &Img,
+                                                       const JumpTable &JT) {
+  if (JT.ExactPhysicalStorageRange)
+    return {*JT.ExactPhysicalStorageRange};
+  std::vector<JumpTableStorageRange> Runs;
+  va_t Container = InvalidVA;
+  for (const JumpTableStorageRange &Range : JT.StorageRanges) {
+    const va_t Next = storageRangeOwnerVA(Img, Range);
+    if (!Runs.empty() && Next != InvalidVA && Next == Container &&
+        Range.EntryStride == Range.EntrySize &&
+        Range.PhysicalSlotCount <= limits::kMaxJumpTableEntries) {
+      auto &Last = Runs.back();
+      if (Last.EntryStride == Range.EntryStride &&
+          Last.EntrySize == Range.EntrySize &&
+          Last.PhysicalSlotCount <=
+              limits::kMaxJumpTableEntries - Range.PhysicalSlotCount &&
+          Last.storageEnd() == Range.BaseAddr && Range.storageEnd()) {
+        Last.PhysicalSlotCount += Range.PhysicalSlotCount;
+        continue;
+      }
+    }
+    Container = Next;
+    Runs.push_back(Range);
+  }
+  return Runs;
 }
 
 bool addressOwnerMatches(const BinaryImage &Img,
@@ -384,7 +424,20 @@ StorageAccessIntersection storageAccessIntersection(
 }
 
 bool storageMayBeWritable(const BinaryImage &Img,
-                          const ModuleJumpTableOwner &Owner) {
+                          const ModuleJumpTableOwner &Owner, va_t Entry) {
+  // Kernel .rodata can include boot-writable state in the same section.
+  // The loader checks the precise immutable prefix, the parent and all
+  // relocations. Only that complete label array has this narrower owner.
+  if (Img.X86LinuxSites && Owner.PhysicalIdentityRanges.size() == 1) {
+    const auto &Range = Owner.PhysicalIdentityRanges.front();
+    const unsigned Word = Img.getPointerSize();
+    if (Range.EntrySize == Word && Range.EntryStride == Word &&
+        Range.PhysicalSlotCount <= limits::kMaxJumpTableEntries)
+      if (const auto *Labels = x86LinuxLabelTable(Img, Entry);
+          Labels && Labels->Base == Range.BaseAddr &&
+          Labels->Bytes / Word == Range.PhysicalSlotCount)
+        return false;
+  }
   size_t Work = 0;
   for (const JumpTableStorageRange &Range : Owner.PhysicalIdentityRanges) {
     if (Range.EntrySize == 0 || Range.EntryStride < Range.EntrySize ||
@@ -477,6 +530,8 @@ struct ModuleAddressUse {
   va_t Addr = InvalidVA;
   int Seq = -1;
   Kind UseKind = Kind::PointerEscape;
+  // Nonzero for an escape only when its single base and the whole extent
+  // have been proved (vector publication or a kernel mapping alias).
   uint16_t AccessSize = 0;
   std::set<ModuleAddressAnchor> ExactAddresses;
   std::set<ModuleAddressRootScope> RootScopes;
@@ -500,6 +555,10 @@ struct ModuleAddressFacts {
   bool MayBeNonFrame = false;
   bool Imprecise = false;
   bool ExactValuesWidened = false;
+  /// All tracked addresses in this register came from ordinary BR edges.
+  /// Reading it for a new definition or merging any other address retires
+  /// the proof. Missing scalar arms still make the general value imprecise.
+  bool UnchangedLanding = false;
   /// FrameOffsets grew past its finite bound (a pointer walking the frame in
   /// a loop).  The set then holds a single placeholder offset: the value is
   /// some frame address at an unknown offset, and MayBeNonFrame/Imprecise
@@ -521,6 +580,7 @@ struct ModuleAddressFacts {
            FrameCellOutgoingSeed == Other.FrameCellOutgoingSeed &&
            MayBeNonFrame == Other.MayBeNonFrame &&
            Imprecise == Other.Imprecise &&
+           UnchangedLanding == Other.UnchangedLanding &&
            ExactValuesWidened == Other.ExactValuesWidened &&
            FrameOffsetsWidened == Other.FrameOffsetsWidened;
   }
@@ -547,6 +607,7 @@ bool addressStateCovers(const ModuleAddressState &Now,
            keeps(A.FrameCellOutgoingSeed, B.FrameCellOutgoingSeed) &&
            keeps(A.MayBeNonFrame, B.MayBeNonFrame) &&
            keeps(A.Imprecise, B.Imprecise) &&
+           (!A.UnchangedLanding || B.UnchangedLanding || B.empty()) &&
            keeps(A.ExactValuesWidened, B.ExactValuesWidened) &&
            keeps(A.FrameOffsetsWidened, B.FrameOffsetsWidened);
   };
@@ -715,7 +776,8 @@ bool collectLowAddressUses(
     LocalUnwindContinuationEvidence *LocalUnwind = nullptr,
     const std::set<va_t> *OccurrenceTableAnchors = nullptr,
     const LowSEHWritableImageRanges *SEHWritable = nullptr,
-    const std::vector<bool> *FunctionScope = nullptr) {
+    const std::vector<bool> *FunctionScope = nullptr,
+    const std::set<va_t> *ModuleEntries = nullptr) {
   auto inScope = [&](size_t FuncIndex) {
     return !FunctionScope || (*FunctionScope)[FuncIndex];
   };
@@ -1026,12 +1088,19 @@ bool collectLowAddressUses(
     }
     std::vector<ModuleAddressState> InStates(BlockCount);
     std::vector<ModuleAddressState> OutStates(BlockCount);
+    // Only a terminal instruction guard with distinct, proven successors
+    // can have a writeback that is certain on its fallthrough edge alone.
+    std::map<std::pair<int, int>, ModuleAddressState> GuardFallthroughs;
     std::map<std::pair<va_t, int>, LowCxxContinuationExitEvidence>
         ReturnedOccurrences;
     std::optional<LowSEHFrameProof> SEHFrameProof;
+    std::optional<pipeline_detail::HypPublications> HypUses;
 
     auto mergeFacts = [&](ModuleAddressFacts &Into,
                           const ModuleAddressFacts &From) {
+      if (!From.empty())
+        Into.UnchangedLanding =
+            From.UnchangedLanding && (Into.empty() || Into.UnchangedLanding);
       Into.Roots.insert(From.Roots.begin(), From.Roots.end());
       Into.ExactValues.insert(From.ExactValues.begin(), From.ExactValues.end());
       Into.FrameOffsets.insert(From.FrameOffsets.begin(),
@@ -1081,12 +1150,41 @@ bool collectLowAddressUses(
       if (Preds.empty())
         return true;
       std::map<LowValueKey, size_t> Seen;
-      for (int PredId : Preds) {
+      for (size_t N = 0; N < Preds.size(); ++N) {
+        const int PredId = Preds[N];
         auto Pos = PositionForId.find(PredId);
         if (Pos == PositionForId.end())
           continue;
-        for (const auto &[Key, Facts] : OutStates[Pos->second]) {
-          if (!mergeFacts(Merged[Key], Facts))
+        const auto *Incoming = &OutStates[Pos->second];
+        if (!GuardFallthroughs.empty()) {
+          const auto Edge = GuardFallthroughs.find({PredId, Block.Id});
+          if (Edge != GuardFallthroughs.end())
+            Incoming = &Edge->second;
+        }
+        // On an ordinary BR Xn edge Xn contains this successor's PC.
+        // An exception or a skipped operation supplies no such fact.
+        const LowBlock &Pred = Func.Blocks[Pos->second];
+        const LowOp *Transfer = Pred.Ops.empty() ? nullptr : &Pred.Ops.back();
+        const bool CaseEdge =
+            Img.Arch == Arch::AArch64 && !Owners.empty() &&
+            N < Block.Preds.size() && Incoming == &OutStates[Pos->second] &&
+            Transfer && Transfer->Opcode == NdOp::INDIR_BR &&
+            Transfer->NumInputs == 1 && Transfer->Inputs[0].isReg() &&
+            Transfer->Inputs[0].Size == 8 && Block.StartAddr != InvalidVA &&
+            (Pred.InstructionBoundaries.empty() ||
+             !hasLowInstructionControlFlag(
+                 Pred.InstructionBoundaries.back().ControlFlags,
+                 LowInstructionControlFlag::InstructionGuard));
+        for (const auto &[Key, Facts] : *Incoming) {
+          if (CaseEdge && Key == lowValueKey(Transfer->Inputs[0]) &&
+              Facts.Imprecise && !Facts.empty() && !Facts.ExactValuesWidened &&
+              Facts.FrameOffsets.empty() && !Facts.FrameOffsetsWidened) {
+            ModuleAddressFacts Target = Facts;
+            Target.ExactValues = {{Block.StartAddr}};
+            Target.UnchangedLanding = true;
+            if (!mergeFacts(Merged[Key], Target))
+              return false;
+          } else if (!mergeFacts(Merged[Key], Facts))
             return false;
           ++Seen[Key];
         }
@@ -1097,6 +1195,137 @@ bool collectLowAddressUses(
           Facts.MayBeNonFrame = true;
         }
       return true;
+    };
+    // A vector restore can choose between an ADR and a per-CPU load. The
+    // missing fact on the load edge makes the join imprecise, even though
+    // the only tracked address reaches MSR unchanged. Refine this operand
+    // only at publication, never a root after arbitrary address arithmetic.
+    auto vectorPublicationBytes =
+        [&](const LowBlock &Join, size_t Index,
+            const ModuleAddressFacts &Facts) -> uint16_t {
+      const auto &Write = Join.Ops[Index];
+      if (Write.NumInputs != 3 || Write.Output.Size ||
+          Write.Inputs[0] !=
+              NdVar::cst(static_cast<uint16_t>(Intrinsic::Msr), 2) ||
+          Write.Inputs[1] != NdVar::scalar(AARCH64_SYSREG_VBAR_EL1, 2) ||
+          Img.Arch != Arch::AArch64 || Img.IsRelocatable ||
+          !Img.BytePatchRanges.empty() || Func.AnalysisOnly ||
+          !Func.hasCompleteLiftCoverage() || Join.Preds.size() != 2 ||
+          !Join.ExceptionalPreds.empty() || Facts.ExactValuesWidened ||
+          Facts.ExactValues.size() != 1 || !Facts.FrameOffsets.empty() ||
+          Facts.Roots.size() != 1 ||
+          Facts.Roots.begin()->OwnerKind != ModuleAddressOwnerKind::Unknown)
+        return 0;
+      const NdVar Reg = Write.Inputs[2];
+      if (!Reg.isReg() || Reg.Size != 8)
+        return 0;
+      auto A = PositionForId.find(Join.Preds[0]);
+      auto B = PositionForId.find(Join.Preds[1]);
+      if (A == PositionForId.end() || B == PositionForId.end())
+        return 0;
+      if (Func.Blocks[A->second].EndAddr == Join.StartAddr)
+        std::swap(A, B);
+      const auto &Head = Func.Blocks[A->second];
+      const auto &Reload = Func.Blocks[B->second];
+      if (Head.EndAddr != Reload.StartAddr ||
+          Reload.EndAddr != Join.StartAddr || Head.Succs.size() != 2 ||
+          !Head.hasSucc(Join.Id) || !Head.hasSucc(Reload.Id) ||
+          Reload.Preds.size() != 1 || Reload.Preds.front() != Head.Id ||
+          Reload.Succs.size() != 1 || Reload.Succs.front() != Join.Id ||
+          !Head.ExceptionalPreds.empty() || !Head.ExceptionalSuccs.empty() ||
+          !Reload.ExceptionalPreds.empty() ||
+          !Reload.ExceptionalSuccs.empty() ||
+          GuardFallthroughs.contains({Head.Id, Join.Id}) ||
+          GuardFallthroughs.contains({Reload.Id, Join.Id}) ||
+          Head.InstructionBoundaries.size() < 2 || Head.Ops.empty() ||
+          Head.Ops.back().Opcode != NdOp::COND_BR || Reload.Ops.empty() ||
+          Reload.Ops.back().Output != Reg ||
+          !lowAArch64AddressLoadShapeIsValid(Reload.Ops.back()))
+        return 0;
+      const auto Key = lowValueKey(Reg);
+      const auto &Direct = OutStates[A->second];
+      const auto It = Direct.find(Key);
+      if (It == Direct.end() || It->second.Imprecise ||
+          It->second.ExactValues != Facts.ExactValues ||
+          OutStates[B->second].contains(Key))
+        return 0;
+      const auto &Def =
+          Head.InstructionBoundaries[Head.InstructionBoundaries.size() - 2];
+      if (Def.OpCount != 1 || Def.FirstOp >= Head.Ops.size())
+        return 0;
+      const auto &ADR = Head.Ops[Def.FirstOp];
+      const va_t Base = Facts.ExactValues.begin()->Address;
+      if (ADR.Opcode != NdOp::COPY || ADR.Output != Reg || ADR.NumInputs != 1 ||
+          ADR.Inputs[0] != NdVar::address(Base, 8))
+        return 0;
+      const auto &K = *Img.AArch64LinuxKernel;
+      const auto End = K.vectorEnd(Img, Base);
+      if (!End || *End <= Base || *End - Base > UINT16_MAX ||
+          (K.TableSize && K.AlternativeSites.empty()))
+        return 0;
+      auto Fixed = [&](va_t PC) {
+        const auto Jump =
+            llvm::lower_bound(K.JumpLabels, PC, [](const auto &J, va_t VA) {
+              return J.Site < VA;
+            });
+        return PC <= InvalidVA - 4 &&
+               (Jump == K.JumpLabels.end() || Jump->Site != PC) &&
+               !K.isReplacementStorage(PC) &&
+               !K.mayPatchInstructions(Img, PC, PC + 4) &&
+               !Img.hasUnappliedCodeRelocation(PC, 4);
+      };
+      auto IndependentEntry = [&](va_t PC) {
+        return PC == Func.Entry || PC == Img.Entry ||
+               Func.ModuleAnalysisRoots.contains(PC) ||
+               Func.OrdinaryModuleAnalysisRoots.contains(PC) ||
+               ModuleEntries->contains(PC);
+      };
+      // Both arms of a static key or a direct B/NOP alternative are
+      // represented above. Only that single-word alternative is a pure
+      // selector: replacement code can modify the register it forwards.
+      const va_t Branch = Head.Ops.back().Addr;
+      if (!Fixed(ADR.Addr) || !Fixed(Reload.Ops.back().Addr) ||
+          Branch > InvalidVA - 4 || K.isReplacementStorage(Branch) ||
+          Img.hasUnappliedCodeRelocation(Branch, 4) ||
+          IndependentEntry(Branch) || !Fixed(Write.Addr) ||
+          IndependentEntry(Write.Addr))
+        return 0;
+      if (K.mayPatchInstructions(Img, Branch, Branch + 4)) {
+        const auto Alts = aarch64LinuxAlternativesFrom(Img, Branch);
+        if (Alts.empty() || Alts.front().Site != Branch ||
+            Alts.front().Size != 4 ||
+            Alts.front().DirectTarget != Join.StartAddr)
+          return 0;
+      }
+      // The compiler can schedule the stack-canary read between the
+      // join and MSR. Check the complete prefix, including W aliases and
+      // the address calculation of a load. No implicit register writers
+      // or instruction gaps; another MSR also ends this backwards walk.
+      va_t Next = Write.Addr;
+      for (size_t I = Index; I; --I) {
+        const auto &Op = Join.Ops[I - 1];
+        if (Op.Addr != Next) {
+          if (!Fixed(Op.Addr) || Op.Addr + 4 != Next ||
+              IndependentEntry(Op.Addr))
+            return 0;
+          Next = Op.Addr;
+        }
+        const bool ReadSystem =
+            Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+            Op.Inputs[0] == NdVar::cst(unsigned(Intrinsic::Mrs), 2);
+        if ((!ReadSystem && Op.Opcode != NdOp::COPY &&
+             Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::LOAD) ||
+            (!Op.Output.isTemp() && !Op.Output.isReg()) ||
+            (Op.Output.isReg() && Op.Output.Offset == Reg.Offset))
+          return 0;
+        for (unsigned J = 0; J < Op.NumInputs; ++J)
+          if (Op.Inputs[J].isReg() && Op.Inputs[J].Offset == Reg.Offset)
+            return 0;
+      }
+      if (Next != Join.StartAddr ||
+          (Index && !K.exceptionSitesIn(Next, Write.Addr).empty()))
+        return 0;
+      return static_cast<uint16_t>(*End - Base);
     };
     auto mergeAlternativeStates = [&](const ModuleAddressState &First,
                                       const ModuleAddressState &Second,
@@ -1124,7 +1353,8 @@ bool collectLowAddressUses(
     };
     auto transfer = [&](const LowBlock &Block, ModuleAddressState State,
                         std::vector<ModuleAddressUse> *RecordedUses,
-                        ModuleAddressState &Result) {
+                        ModuleAddressState &Result,
+                        bool *FallthroughChanged = nullptr) {
       if (Block.Ops.size() > Accounts.Transfer)
         return false;
       Accounts.Transfer -= Block.Ops.size();
@@ -1224,8 +1454,10 @@ bool collectLowAddressUses(
                 return Facts;
               }
             }
-            if (Projected)
+            if (Projected) {
+              Facts.UnchangedLanding = false;
               return Facts;
+            }
           }
         }
         if (Value.isConst()) {
@@ -1244,6 +1476,9 @@ bool collectLowAddressUses(
         }
         return Facts;
       };
+      bool CheckedClear = false;
+      bool RecordedClear = false;
+      std::optional<pipeline_detail::CountedClear> Clear;
       auto addUse = [&](const LowOp &Op, ModuleAddressUse::Kind Kind,
                         const ModuleAddressFacts &Facts,
                         uint16_t AccessSize = 0) {
@@ -1264,6 +1499,34 @@ bool collectLowAddressUses(
         Use.Seq = Op.Seq;
         Use.UseKind = Kind;
         Use.AccessSize = AccessSize;
+        // Only the recording pass can specialize the footprint. Leave
+        // register propagation, writeback and frame escapes untouched.
+        if (ModuleEntries && Facts.Imprecise &&
+            Kind == ModuleAddressUse::Kind::WriteThrough &&
+            Op.Opcode == NdOp::STORE && AccessSize == 8 && Op.NumInputs == 2 &&
+            Op.Inputs[1].isConst() && Op.Inputs[1].Offset == 0) {
+          if (!CheckedClear) {
+            CheckedClear = true;
+            bool Exhausted = false;
+            Clear = pipeline_detail::aarch64CountedClear(
+                Img, Func, Block, PositionForId, *ModuleEntries,
+                Accounts.Transfer, Exhausted);
+            if (Exhausted)
+              return false;
+          }
+          if (Clear && Op.Addr >= Block.StartAddr &&
+              Op.Addr < Block.EndAddr - 8) {
+            // Each STORE spends its own evidence, but the same aggregate
+            // footprint need only be intersected with each owner once.
+            if (RecordedClear)
+              return true;
+            RecordedClear = true;
+            Use.AccessSize = Clear->Bytes;
+            Use.ExactAddresses.insert(ModuleAddressAnchor{Clear->Start});
+            RecordedUses->push_back(std::move(Use));
+            return true;
+          }
+        }
         // Exact transforms name the concrete field being read.  Roots are
         // retained for imprecise arithmetic/merges, where any address in the
         // containing physical object may be reached and the whole owner must
@@ -1482,6 +1745,7 @@ bool collectLowAddressUses(
       };
 
       std::map<size_t, size_t> GuardEnds;
+      std::optional<int> WritebackSuccessor;
       for (const LowInstructionBoundary &Boundary :
            Block.InstructionBoundaries) {
         if (!hasLowInstructionControlFlag(
@@ -1495,6 +1759,38 @@ bool collectLowAddressUses(
         const size_t End = First + static_cast<size_t>(Boundary.OpCount);
         if (!GuardEnds.emplace(First, End).second)
           return false;
+        // A direct guard can skip the final register writeback (e.g. a
+        // faulting load). The old destination survives on the skip edge,
+        // not on the edge that executes the write. Never separate edges
+        // that share a destination or lack a matching physical successor.
+        if (!FallthroughChanged || Boundary.DelaySlot ||
+            End != Block.Ops.size() || Boundary.OpCount < 2 ||
+            Boundary.Address + Boundary.Size != Block.EndAddr ||
+            Block.Succs.size() != 2 || !Block.ExceptionalSuccs.empty())
+          continue;
+        const LowOp &Guard = Block.Ops[End - 2];
+        const LowOp &Write = Block.Ops.back();
+        if (Guard.Opcode != NdOp::COND_BR || Guard.NumInputs != 2 ||
+            !Guard.Inputs[0].isConst() || Guard.Addr != Boundary.Address ||
+            Write.Addr != Guard.Addr || Write.Opcode != NdOp::SUBBYTES ||
+            !Write.Output.isReg() || Guard.Inputs[0].Offset == Block.EndAddr ||
+            std::any_of(
+                Block.Ops.begin() + First, Block.Ops.end() - 2,
+                [](const LowOp &Op) { return Op.Opcode == NdOp::COND_BR; }))
+          continue;
+        bool HasSkip = false;
+        std::optional<int> Next;
+        for (int Id : Block.Succs) {
+          const auto It = PositionForId.find(Id);
+          if (It == PositionForId.end())
+            continue;
+          const va_t Address = Func.Blocks[It->second].StartAddr;
+          HasSkip |= Address == Guard.Inputs[0].Offset;
+          if (Address == Block.EndAddr)
+            Next = Id;
+        }
+        if (HasSkip)
+          WritebackSuccessor = Next;
       }
       std::optional<ModuleAddressState> GuardSkipState;
       size_t ActiveGuardEnd = 0;
@@ -1504,6 +1800,13 @@ bool collectLowAddressUses(
         ModuleAddressState Joined;
         if (!mergeAlternativeStates(*GuardSkipState, State, Joined))
           return false;
+        if (WritebackSuccessor && NextOp == Block.Ops.size()) {
+          auto &Edge = GuardFallthroughs[{Block.Id, *WritebackSuccessor}];
+          if (Edge != State) {
+            Edge = std::move(State);
+            *FallthroughChanged = true;
+          }
+        }
         State = std::move(Joined);
         GuardSkipState.reset();
         ActiveGuardEnd = 0;
@@ -1572,7 +1875,7 @@ bool collectLowAddressUses(
           // so module arbitration can reject the former table while only
           // retaining mirrors for the latter.
           const ModuleAddressFacts Destination = factsFor(*Memory.Address);
-          const ModuleAddressFacts StoredValue = factsFor(*Memory.StoredValue);
+          ModuleAddressFacts StoredValue = factsFor(*Memory.StoredValue);
           const bool EscapedPrivateCell =
               Destination.isPrivateFrameOnly() &&
               frameMemoryMayHaveEscaped(Destination, Memory.AccessSize);
@@ -1593,6 +1896,33 @@ bool collectLowAddressUses(
             } else {
               storeFrameMemory(*Destination.FrameOffsets.begin(),
                                Memory.AccessSize, StoredValue);
+            }
+          }
+          // Keep the forward facts (including private spills) as they
+          // were. Only the escaped store may use a complete set of
+          // independently proved incoming callback addresses.
+          if (RecordedUses && ModuleEntries && StoredValueEscapes &&
+              Img.AArch64LinuxKernel && Op.Addr == Block.StartAddr &&
+              Memory.AccessSize == 8 && StoredValue.Imprecise &&
+              !StoredValue.ExactValuesWidened &&
+              !StoredValue.ExactValues.empty() &&
+              StoredValue.FrameOffsets.empty() &&
+              StoredValue.Roots.size() == 1 &&
+              StoredValue.Roots.begin()->OwnerKind ==
+                  ModuleAddressOwnerKind::Unknown &&
+              GuardFallthroughs.empty()) {
+            bool Exhausted = false;
+            const auto Targets = pipeline_detail::aarch64StoredCallbacks(
+                Img, Func, Block, OpIndex, *Memory.StoredValue, PositionForId,
+                *ModuleEntries, Accounts.Transfer, Exhausted);
+            if (Exhausted)
+              return false;
+            if (llvm::all_of(StoredValue.ExactValues, [&](const auto &A) {
+                  return llvm::is_contained(Targets, A.Address);
+                })) {
+              for (va_t Target : Targets)
+                StoredValue.ExactValues.insert({Target});
+              StoredValue.Imprecise = false;
             }
           }
           if (!addUse(Op, ModuleAddressUse::Kind::WriteThrough, Destination,
@@ -1645,6 +1975,7 @@ bool collectLowAddressUses(
         } else if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
                    (Op.Opcode == NdOp::INTRINSIC &&
                     !lowIntrinsicHasOnlyValueEffects(Op) &&
+                    !lowIntrinsicWritesOnlyItsOutput(Op) &&
                     !lowIntrinsicMovesX87State(Op)) ||
                    Op.Opcode == NdOp::RETURN) {
           if (Op.Opcode == NdOp::RETURN) {
@@ -1806,18 +2137,49 @@ bool collectLowAddressUses(
             // bounded independently of register count.
             ModuleAddressFacts ImplicitArguments;
             std::vector<ModuleAddressFacts> EscapedFrameAddresses;
-            auto mergeCallArgument = [&](const ModuleAddressFacts &Facts) {
-              ModuleAddressFacts NonFrameFacts = Facts;
-              NonFrameFacts.FrameOffsets.clear();
-              NonFrameFacts.FrameCellEscaped = false;
-              NonFrameFacts.FrameCellPresent = false;
-              NonFrameFacts.FrameCellOutgoingSeed = false;
-              if (!mergeFacts(ImplicitArguments, NonFrameFacts))
-                return false;
+            enum class Operand { Other, FirstInput, X4 };
+            auto mergeCallArgument = [&](const ModuleAddressFacts &Facts,
+                                         Operand Where = Operand::Other) {
+              // A bounded argument is a separate use. Neither an unrelated
+              // pointer nor a frame cell inherits its disjointness proof.
+              if (RecordedUses && ModuleEntries && Where != Operand::Other &&
+                  Img.AArch64LinuxKernel && Facts.Imprecise &&
+                  !Facts.ExactValuesWidened && Facts.FrameOffsets.empty() &&
+                  Facts.ExactValues.size() == 1 &&
+                  Facts.ExactValues.begin()->Address ==
+                      Img.AArch64LinuxKernel->HypAlias.PerCPUBase.first) {
+                if (!HypUses) {
+                  bool Exhausted = false;
+                  HypUses = pipeline_detail::aarch64HypPublications(
+                      Img, Func, PositionForId, *ModuleEntries,
+                      Accounts.Transfer, Exhausted);
+                  if (Exhausted)
+                    return false;
+                }
+                if (Where == Operand::FirstInput
+                        ? &Op == HypUses->Update
+                        : &Op == HypUses->Hint || &Op == HypUses->Call)
+                  return addUse(Op, ModuleAddressUse::Kind::PointerEscape,
+                                Facts, HypUses->Bytes);
+              }
+              // Arguments are separate uses, not arms of one value.
+              // As in addUse, a rootless scalar or frame cell contributes
+              // no module address. Its imprecision must not widen another
+              // argument's precise pointer to a whole container.
+              if (!Facts.empty()) {
+                ModuleAddressFacts NonFrameFacts = Facts;
+                NonFrameFacts.FrameOffsets.clear();
+                NonFrameFacts.FrameCellEscaped = false;
+                NonFrameFacts.FrameCellPresent = false;
+                NonFrameFacts.FrameCellOutgoingSeed = false;
+                if (!mergeFacts(ImplicitArguments, NonFrameFacts))
+                  return false;
+              }
               if (!Facts.FrameOffsets.empty()) {
                 ModuleAddressFacts Contents =
                     loadFrameMemory(Facts, TRI.PointerSize);
-                if (!mergeFacts(ImplicitArguments, Contents))
+                if (!Contents.empty() &&
+                    !mergeFacts(ImplicitArguments, Contents))
                   return false;
                 EscapedFrameAddresses.push_back(Facts);
               }
@@ -1827,14 +2189,41 @@ bool collectLowAddressUses(
             // A memory/opaque intrinsic may observe an address in a temporary
             // even when no ABI argument register contains that address.
             if (Op.Opcode == NdOp::INTRINSIC)
-              for (uint8_t I = 1; I < Op.NumInputs; ++I)
-                if (!mergeCallArgument(factsFor(Op.Inputs[I])))
+              for (uint8_t I = 1; I < Op.NumInputs; ++I) {
+                const auto Input = factsFor(Op.Inputs[I]);
+                if (RecordedUses && ModuleEntries && I == 2 && Input.Imprecise)
+                  if (const auto Bytes =
+                          vectorPublicationBytes(Block, OpIndex, Input)) {
+                    if (!addUse(Op, ModuleAddressUse::Kind::PointerEscape,
+                                Input, Bytes))
+                      return false;
+                    continue;
+                  }
+                if (!mergeCallArgument(Input, I == 1 ? Operand::FirstInput
+                                                     : Operand::Other))
                   return false;
+              }
             for (const auto &[Key, Facts] : entriesIn(State, VnodeSpace::REG)) {
               if (TRI.regToArgIdx(std::get<1>(Key),
                                   Img.abiFormat() == BinaryFormat::COFF) < 0)
                 continue;
-              if (!mergeCallArgument(Facts))
+              // Keep an unchanged branch register separate from unrelated
+              // imprecise arguments. Its possible tracked values are exactly
+              // the incoming PCs. Check each, including one-past addresses.
+              if (Facts.UnchangedLanding && !Facts.ExactValuesWidened &&
+                  !Facts.ExactValues.empty() && Facts.FrameOffsets.empty()) {
+                if (RecordedUses) {
+                  ModuleAddressFacts Label;
+                  Label.ExactValues = Facts.ExactValues;
+                  if (!addUse(Op, ModuleAddressUse::Kind::PointerEscape, Label))
+                    return false;
+                }
+                continue;
+              }
+              if (!mergeCallArgument(Facts, std::get<1>(Key) == a64reg::X4 &&
+                                                    std::get<2>(Key) == 8
+                                                ? Operand::X4
+                                                : Operand::Other))
                 return false;
             }
 
@@ -2222,6 +2611,7 @@ bool collectLowAddressUses(
                   ModuleAddressFacts Surviving = ExistingFacts;
                   reclassifyExactRoots(Surviving);
                   Surviving.ExactValues.clear();
+                  Surviving.UnchangedLanding = false;
                   if (!Surviving.FrameOffsets.empty()) {
                     Surviving.FrameOffsets.clear();
                     Surviving.MayBeNonFrame = true;
@@ -2360,7 +2750,9 @@ bool collectLowAddressUses(
                                        kPipelineLowIRAddressRetreatsBeforeJoin)
         JoinPreviousInputs = true;
       ModuleAddressState Output;
-      if (!transfer(Func.Blocks[BlockIndex], Input, nullptr, Output))
+      bool FallthroughChanged = false;
+      if (!transfer(Func.Blocks[BlockIndex], Input, nullptr, Output,
+                    &FallthroughChanged))
         return failCollect("transfer-fixpoint", FuncIndex,
                            Func.Blocks[BlockIndex].StartAddr);
       const bool FirstVisit = !Processed[BlockIndex];
@@ -2368,7 +2760,7 @@ bool collectLowAddressUses(
       // Recording needs the latest input even when this block kills every
       // changed fact. Only a changed output can affect a successor.
       InStates[BlockIndex] = std::move(Input);
-      if (!FirstVisit && Output == OutStates[BlockIndex])
+      if (!FirstVisit && !FallthroughChanged && Output == OutStates[BlockIndex])
         continue;
       OutStates[BlockIndex] = std::move(Output);
       auto queueSucc = [&](int SuccId) {
@@ -3316,16 +3708,17 @@ class ModuleDataPointerIndex {
   using Entry = std::pair<va_t, va_t>;
   mutable std::once_flag Once;
   mutable std::optional<std::vector<Entry>> Entries;
-  mutable std::once_flag TraceOnce;
-  mutable std::vector<Entry> TraceFields;
+  mutable std::once_flag ObjectOnce;
+  mutable std::vector<Entry> ObjectFields;
 
 public:
-  bool namesTraceSystem(const BinaryImage &Img, va_t Slot, va_t Target) const {
+  bool namesKernelObject(const BinaryImage &Img, va_t Slot, va_t Target) const {
     if (!Img.AArch64LinuxKernel)
       return false;
-    std::call_once(TraceOnce,
-                   [&] { TraceFields = aarch64LinuxTraceSystemPointers(Img); });
-    return llvm::binary_search(TraceFields, Entry{Slot, Target});
+    std::call_once(ObjectOnce, [&] {
+      ObjectFields = aarch64LinuxMetadataObjectPointers(Img);
+    });
+    return llvm::binary_search(ObjectFields, Entry{Slot, Target});
   }
 
   std::optional<llvm::ArrayRef<Entry>> get(const BinaryImage &Img) const {
@@ -3358,7 +3751,8 @@ public:
 
 ModuleJumpTableArbitration collectModuleJumpTableArbitration(
     const BinaryImage &Img, const std::vector<LowFunc> &Funcs,
-    std::optional<size_t> TestBudget, const ModuleDataPointerIndex &Pointers) {
+    std::optional<size_t> TestBudget, const ModuleDataPointerIndex &Pointers,
+    const std::set<va_t> &Entries) {
   ModuleJumpTableArbitration Result;
   ModuleEvidenceBudget Budget(TestBudget);
   size_t PairScanRemaining = size_t{limits::kMaxJumpTableEvidenceWork} *
@@ -3389,11 +3783,8 @@ ModuleJumpTableArbitration collectModuleJumpTableArbitration(
               : (JT.StorageRanges.empty() ? InvalidVA
                                           : JT.StorageRanges.front().BaseAddr);
       Owner.StorageRanges = JT.StorageRanges;
-      Owner.PhysicalIdentityRanges =
-          JT.ExactPhysicalStorageRange
-              ? std::vector<
-                    JumpTableStorageRange>{*JT.ExactPhysicalStorageRange}
-              : JT.StorageRanges;
+      Owner.PhysicalIdentityRanges = physicalOwnerRanges(Img, JT);
+      Owner.Writable = storageMayBeWritable(Img, Owner, Funcs[FuncIndex].Entry);
       Owner.RequestedSlots.insert(JT.SuppressibleRelocationSlots.begin(),
                                   JT.SuppressibleRelocationSlots.end());
       Requested.insert(Owner.RequestedSlots.begin(),
@@ -3409,16 +3800,15 @@ ModuleJumpTableArbitration collectModuleJumpTableArbitration(
   // inventory below has nothing to settle.  An owner whose storage does not
   // read as one table counts as writable and still takes the inventory.
   const bool AnyWritableOwner = std::any_of(
-      Owners.begin(), Owners.end(), [&](const ModuleJumpTableOwner &Owner) {
-        return storageMayBeWritable(Img, Owner);
-      });
+      Owners.begin(), Owners.end(),
+      [](const ModuleJumpTableOwner &Owner) { return Owner.Writable; });
   if (Requested.empty() && !AnyWritableOwner)
     return Result;
   auto abandonAnalysis = [&]() {
     Result.AnalysisComplete = false;
     Result.ProtectedRelocationSlots.insert(Requested.begin(), Requested.end());
     for (const ModuleJumpTableOwner &Owner : Owners)
-      if (storageMayBeWritable(Img, Owner))
+      if (Owner.Writable)
         Result.UnsafeBranches.insert(Owner.BranchAddr);
     return Result;
   };
@@ -3623,7 +4013,8 @@ ModuleJumpTableArbitration collectModuleJumpTableArbitration(
   if (!collectLowAddressUses(Img, Funcs, Owners, Uses, Budget, TestBudget,
                              nullptr, nullptr,
                              ModuleAddressEdgeTraversal::OrdinaryAndExceptional,
-                             nullptr, &OccurrenceTableAnchors))
+                             nullptr, &OccurrenceTableAnchors, nullptr, nullptr,
+                             Img.AArch64LinuxKernel ? &Entries : nullptr))
     return abandonAnalysis();
   auto summaryRootMayCoverField = [&](const ModuleAddressRootScope &Root,
                                       va_t FieldVA, uint8_t FieldWidth) {
@@ -3900,7 +4291,7 @@ ModuleJumpTableArbitration collectModuleJumpTableArbitration(
         // can be disjoint. Interior pointers and untyped aliases still veto.
         const auto &Envelope = PhysicalEnvelopes[I];
         if (Envelope.Complete && Envelope.End == Target &&
-            Pointers.namesTraceSystem(Img, PointerSlot, Target))
+            Pointers.namesKernelObject(Img, PointerSlot, Target))
           continue;
         if (!Budget.consume())
           return false;
@@ -3910,7 +4301,7 @@ ModuleJumpTableArbitration collectModuleJumpTableArbitration(
         // load through that pointer deliberately loses the pointee provenance,
         // so conservatively reject the static mapping rather than waiting for
         // an unobservable STORE-through alias.
-        if (storageMayBeWritable(Img, Owner))
+        if (Owner.Writable)
           Result.UnsafeBranches.insert(Owner.BranchAddr);
       }
     }
@@ -3942,10 +4333,10 @@ ModuleJumpTableArbitration collectModuleJumpTableArbitration(
   }
 
   for (const ModuleAddressUse &Use : Uses)
-    for (const ModuleJumpTableOwner &Owner : Owners) {
+    for (const auto &[I, Owner] : llvm::enumerate(Owners)) {
       if (!scanPair())
         return abandonAnalysis();
-      const bool Writable = storageMayBeWritable(Img, Owner);
+      const bool Writable = Owner.Writable;
       if (Use.FuncIndex == Owner.FuncIndex &&
           Use.UseKind == ModuleAddressUse::Kind::Load)
         continue;
@@ -3956,6 +4347,16 @@ ModuleJumpTableArbitration collectModuleJumpTableArbitration(
           isAuthenticatedTableLoad(Funcs[Use.FuncIndex], Use.Addr, Use.Seq,
                                    Owner))
         continue;
+      if (Use.UseKind == ModuleAddressUse::Kind::PointerEscape &&
+          Use.AccessSize) {
+        // Only strictly disjoint objects. An incomplete envelope or either
+        // one-past boundary keeps the original conservative root check.
+        const auto &Envelope = PhysicalEnvelopes[I];
+        const va_t Start = Use.ExactAddresses.begin()->Address;
+        if (Envelope.Complete &&
+            (Envelope.End < Start || Start + Use.AccessSize < Envelope.Begin))
+          continue;
+      }
       bool TouchesObject = false;
       bool IntersectionComplete = true;
       std::set<va_t> TouchedRequestedSlots;
@@ -4008,8 +4409,16 @@ ModuleJumpTableArbitrationTestResult
 arbitrateModuleJumpTablesForTesting(const BinaryImage &Img,
                                     const std::vector<LowFunc> &Funcs,
                                     std::optional<size_t> TestBudget) {
+  std::set<va_t> Entries;
+  if (Img.AArch64LinuxKernel) {
+    for (const auto &S : Img.Symbols)
+      if (S.IsFunc)
+        Entries.insert(S.Addr);
+    for (const auto &F : Funcs)
+      Entries.insert(F.Entry);
+  }
   ModuleJumpTableArbitration Result = collectModuleJumpTableArbitration(
-      Img, Funcs, TestBudget, ModuleDataPointerIndex{});
+      Img, Funcs, TestBudget, ModuleDataPointerIndex{}, Entries);
   return {std::move(Result.UnsafeBranches), Result.AnalysisComplete,
           std::move(Result.ProtectedRelocationSlots)};
 }
@@ -4230,10 +4639,11 @@ void appendGoBoundsCallReads(
 // A fixed call has ordinary clobbers; PVOP_*CALLEE must instead keep
 // its preserved-register summary in summarizeRecoveredCallRegisters.
 void appendParavirtCallReads(
-    const X86LinuxCalls *Calls, llvm::ArrayRef<LowBlock> Blocks,
+    Arch A, const X86LinuxCalls *Calls, llvm::ArrayRef<LowBlock> Blocks,
     std::vector<std::pair<va_t, GPRReadWidths>> &Reads) {
   if (!Calls || Calls->ParavirtSites.empty())
     return;
+  const auto Word = getTargetRegInfo(A).PointerSize;
   for (const auto &Block : Blocks)
     for (const auto &Op : Block.Ops) {
       if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != 1 ||
@@ -4244,8 +4654,8 @@ void appendParavirtCallReads(
           It->second.Slot != Op.Inputs[0].Offset)
         continue;
       GPRReadWidths Widths{};
-      for (uint64_t Reg : It->second.argumentRegisters(Arch::X64))
-        Widths[Reg / 8] = 8;
+      for (uint64_t Reg : It->second.argumentRegisters(A))
+        Widths[Reg / 8] = Word;
       Reads.emplace_back(Op.Addr, Widths);
     }
 }
@@ -4262,7 +4672,7 @@ formattedCallReads(const BinaryImage &Img, const CallRegisterBodyView &Body,
     for (auto &[Address, Call] : Calls)
       Converted->emplace(Address, std::move(Call));
   appendGoBoundsCallReads(Img, Body.Blocks, Reads);
-  appendParavirtCallReads(LinuxCalls, Body.Blocks, Reads);
+  appendParavirtCallReads(Img.Arch, LinuxCalls, Body.Blocks, Reads);
   return Reads;
 }
 
@@ -5860,8 +6270,8 @@ bool computeCallRegisterEffects(
       // (formattedCallReads), where every function of a whole image is the
       // run's own.
       pipeline_detail::appendGoBoundsCallReads(Img, Body.Blocks, OwnReads[I]);
-      pipeline_detail::appendParavirtCallReads(LinuxCalls.get(), Body.Blocks,
-                                               OwnReads[I]);
+      pipeline_detail::appendParavirtCallReads(Img.Arch, LinuxCalls.get(),
+                                               Body.Blocks, OwnReads[I]);
     }
   });
   // Each site's reads by function, in order, and the last function whose
@@ -7558,7 +7968,7 @@ void Pipeline::buildLowIR(
     if (!CachedArbitration)
       CachedArbitration = collectModuleJumpTableArbitration(
           Img, AllLow, Opts.JumpTableEvidenceBudgetForTesting,
-          Inputs.DataPointers);
+          Inputs.DataPointers, FuncEntries);
     return *CachedArbitration;
   };
   // Rebuilt owners build under this run's protected relocation slots, and
@@ -7721,12 +8131,8 @@ void Pipeline::buildLowIR(
         for (const JumpTable &JT : Func.JumpTables) {
           ModuleJumpTableOwner Owner;
           Owner.StorageRanges = JT.StorageRanges;
-          Owner.PhysicalIdentityRanges =
-              JT.ExactPhysicalStorageRange
-                  ? std::vector<
-                        JumpTableStorageRange>{*JT.ExactPhysicalStorageRange}
-                  : JT.StorageRanges;
-          if (storageMayBeWritable(Img, Owner) &&
+          Owner.PhysicalIdentityRanges = physicalOwnerRanges(Img, JT);
+          if (storageMayBeWritable(Img, Owner, Func.Entry) &&
               !UnsafeJumpTableBranches.count(JT.InsnAddr))
             NewlyUnsafe.push_back(JT.InsnAddr);
         }
@@ -7992,15 +8398,22 @@ void Pipeline::buildLowIR(
     if (Dbg && Dbg->hasInfo())
       annotateDebugInfo(Low, *Dbg);
     if (Low.OriginalSize == 0) {
-      if (const auto &Kernel = Img.AArch64LinuxKernel;
-          Kernel && !Kernel->ReplacementRanges.empty()) {
+      const auto *Kernel = Img.AArch64LinuxKernel.get();
+      // A legacy .fixup can be megabytes away. Its PCs are owned, but
+      // the symbol ends at the end of its verified main assembly body.
+      if (Kernel && !Kernel->ExceptionBodies.empty()) {
+        if (const auto It = Kernel->ExceptionBodies.find(Low.Entry);
+            It != Kernel->ExceptionBodies.end())
+          Low.OriginalSize = It->second.End - Low.Entry;
+      }
+      if (!Low.OriginalSize && Kernel && !Kernel->ReplacementRanges.empty()) {
         va_t End = Low.Entry;
         for (const auto &Block : Low.Blocks)
           if (Block.EndAddr > End &&
               !Kernel->isReplacementStorage(Block.StartAddr))
             End = Block.EndAddr;
         Low.OriginalSize = End - Low.Entry;
-      } else {
+      } else if (!Low.OriginalSize) {
         Low.OriginalSize = Low.computedSize();
       }
       Low.SizeFromBlocks = true;

@@ -46,8 +46,10 @@ LinuxFiles::statusDescriptor(uint32_t FD, StatusOutput Output,
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
     return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-  if (const auto *D = std::get_if<OpenDirectory>(I->second.get())) {
-    const auto *M = directoryMetadata(D->Path);
+  const auto *Path = std::get_if<OpenPath>(I->second.get());
+  const auto *D = std::get_if<OpenDirectory>(I->second.get());
+  if (D || (Path && Path->Kind == PathKind::Directory)) {
+    const auto *M = directoryMetadata(D ? D->Path : Path->Path);
     return M ? status(*M, Output, Result)
              : llvm::Expected<std::optional<uint64_t>>(
                    unsupported(Result, FileStatusDirectory));
@@ -59,9 +61,13 @@ LinuxFiles::statusDescriptor(uint32_t FD, StatusOutput Output,
                    unsupported(Result, FileStatusMissing));
   }
   const auto *File = std::get_if<OpenFile>(I->second.get());
-  if (!File || !File->Metadata)
+  if (Path && Path->Kind != PathKind::File)
     return unsupported(Result, FileStatusMissing);
-  const auto *Metadata = fileMetadata(File->Path);
+  if (!Path && (!File || !File->Metadata))
+    return unsupported(Result, FileStatusMissing);
+  const auto *Metadata = fileMetadata(Path ? Path->Path : File->Path);
+  if (Path && !Metadata && !Options->Metadata.contains(Path->Path))
+    return unsupported(Result, FileStatusMissing);
   if (!Metadata)
     return unsupported(Result,
                        "file mutation invalidated captured stat metadata");

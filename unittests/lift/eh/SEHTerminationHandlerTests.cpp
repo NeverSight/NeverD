@@ -1913,6 +1913,36 @@ std::string resumingClause(const std::string &Text) {
              : Text.substr(Clause, Resume - Clause);
 }
 
+// The handler enters at the stack adjustment, which disappears before the
+// return is simplified. The parent assigns 5 before that entry. The handler
+// supplies 0 to the same return without passing through the assignment.
+TEST(SEHLocalUnwind, TheStrippedEpilogueStillJoinsBothResults) {
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  auto Result = Pipeline().run(makeResumedImage(/*Always=*/false), Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Parent = llvm::find_if(
+      Result.HighFuncs, [](const HighFunc &F) { return F.Entry == Entry; });
+  ASSERT_NE(Parent, Result.HighFuncs.end());
+  const auto &Body = Parent->Body;
+  const auto Exit = llvm::find_if(Body, [](const HighStmt &S) {
+    return S.Kind == StmtKind::Return && S.Addr == Entry + 0x40;
+  });
+  ASSERT_NE(Exit, Body.end());
+  ASSERT_TRUE(Exit->RetVal);
+  std::map<va_t, uint64_t> Results;
+  for (const HighStmt &S : Body)
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
+        S.Dst->structuralEq(*Exit->RetVal) && S.Val->Kind == ExprKind::Const)
+      Results[S.Addr] = S.Val->ConstVal;
+  const va_t FromHandler = sehResumeEntry(Entry + 0x3b);
+  ASSERT_TRUE(Results.count(FromHandler));
+  EXPECT_EQ(Results.at(FromHandler), 0u);
+  ASSERT_TRUE(Results.count(Entry + 0x35));
+  EXPECT_EQ(Results.at(Entry + 0x35), 5u);
+}
+
 // The runtime goes on where a local unwind ends with a null result, whichever
 // way printed C says that a handler resumes its parent: what the result
 // register held is gone.

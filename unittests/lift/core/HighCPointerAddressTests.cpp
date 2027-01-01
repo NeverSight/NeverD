@@ -1962,13 +1962,118 @@ struct UnnamedSection {
     llvm::raw_string_ostream OS(Source);
     CEmitterOptions Options;
     Options.TheArch = Arch::X64;
-    Options.Format = BinaryFormat::COFF;
+    Options.Format = Img.Format;
     Options.Image = &Img;
     EXPECT_TRUE(HighCEmitter().emit(Funcs, OS, Options));
     OS.flush();
     return Source;
   }
 };
+
+TEST(HighCPointerAddresses, IndexedFieldsKeepTheWholeTablePastAnEmbeddedNul) {
+  // Three-byte records. The low bytes of the first record look like a
+  // string, but both loads also reach the same fields of later records.
+  UnnamedSection Data;
+  auto &Bytes = Data.Img.Segments.front().Data;
+  Bytes[0] = 0;
+  Bytes[1] = 'o';
+  Bytes[2] = 'k';
+  Bytes[3] = 0;
+  HighFunc Pick = Data.function("read_pair");
+  const auto Field = [&](unsigned Offset) {
+    auto Sum = HighExpr::makeBinop(
+        NdOp::INT_ADD, parameter(0, Data.Word),
+        HighExpr::makeConst(Data.Base + Offset, Data.Word->Size));
+    Sum->Type = NdType::makeInt(Data.Word->Size, true);
+    auto Address = HighExpr::makeBitCast(std::move(Sum), Data.Word);
+    auto Load = HighExpr::makeLoad(std::move(Address), Data.Byte);
+    auto Value = HighExpr::makeUnary(NdOp::INT_ZEXT, std::move(Load));
+    Value->Type = Data.Result;
+    return Value;
+  };
+  auto High =
+      HighExpr::makeBinop(NdOp::INT_LEFT, Field(1), HighExpr::makeConst(8, 4));
+  High->Type = Data.Result;
+  auto Pair = HighExpr::makeBinop(NdOp::INT_OR, std::move(High), Field(2));
+  Pair->Type = Data.Result;
+  returnValue(Pick, std::move(Pair));
+  const auto Source = Data.emit({Pick});
+  ASSERT_EQ(Source.find("\"ok\""), std::string::npos) << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  if (read_pair(0) != 0x6f6b) return 1;
+  for (unsigned i = 3; i < 62; i += 3)
+    if (read_pair(i) != ((3 * i + 4) << 8 | (3 * i + 7))) return 2;
+  return 0;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, SelectedNegativeIndexKeepsThePrecedingImageWord) {
+  UnnamedSection Data;
+  Data.Img.Format = BinaryFormat::ELF;
+  auto &Segment = Data.Img.Segments.front();
+  auto &Section = Data.Img.Sections.front();
+  Segment.FileSz = Section.FileSz = Segment.Size;
+  Segment.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Section.Type = llvm::ELF::SHT_PROGBITS;
+  Section.Name = ".rodata";
+  const va_t Table = Data.Base + 32;
+  Data.Img.Symbols.push_back({"values", Table, 16, false});
+  const auto Read = [&](uint64_t Fallback) {
+    HighFunc F = Data.function("pick");
+    F.ReturnType = Data.Word;
+    const auto Index = Data.temporary(4);
+    const auto Select = [&](ExprPtr Condition, ExprPtr Yes, ExprPtr No) {
+      auto E = HighExpr::makeBinop(NdOp::SELECT, std::move(Condition),
+                                   std::move(Yes));
+      E->Operands.push_back(std::move(No));
+      E->Type = Data.Word;
+      return E;
+    };
+    auto IfZero = HighExpr::makeBinop(NdOp::INT_EQUAL, parameter(0, Data.Word),
+                                      HighExpr::makeConst(0, 8));
+    auto Choice = Select(std::move(IfZero), HighExpr::makeConst(Fallback, 8),
+                         parameter(0, Data.Word));
+    F.Body.push_back(Data.assign(Index, Data.Word, std::move(Choice)));
+    auto Test = HighExpr::makeBinop(NdOp::INT_SLESS, HighExpr::makeConst(1, 8),
+                                    HighExpr::makeVar(Index, Data.Word));
+    auto Clamp = Select(std::move(Test), HighExpr::makeConst(1, 8),
+                        HighExpr::makeVar(Index, Data.Word));
+    auto Scale = HighExpr::makeBinop(NdOp::INT_MULT, std::move(Clamp),
+                                     HighExpr::makeConst(8, 8));
+    Scale->Type = Data.Word;
+    auto Address = HighExpr::makeBinop(
+        NdOp::INT_ADD, std::move(Scale),
+        HighExpr::makeConst(Table, 8, ConstantAddressProvenance::DataAddress));
+    Address->Type = Data.Word;
+    returnValue(F, HighExpr::makeLoad(
+                       HighExpr::makeBitCast(std::move(Address), Data.Word),
+                       Data.Word));
+    return Data.emit({F});
+  };
+  // A negative fallback remains negative through a signed upper clamp.
+  // The earlier word is not an element of the named array.
+  const auto Source = Read(uint64_t(-2));
+  ASSERT_NE(Source.find("0x140003810 .. 0x140003830"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  return pick(0) == 0x4643403d3a373431ULL &&
+         pick(4) == 0x8e8b8885827f7c79ULL ? 0 : 1;
+}
+)c");
+  const auto Ordinary = Read(0);
+  EXPECT_NE(Ordinary.find("0x140003820 .. 0x140003830"), std::string::npos)
+      << Ordinary;
+  // No read before the section can be incorporated into this backing.
+  const auto Outside = Read(uint64_t(-5));
+  EXPECT_EQ(Outside.find("0x1400037F8 .."), std::string::npos) << Outside;
+  Data.Img.Symbols.push_back({"other", Table - 8, 8, false});
+  const auto AcrossObject = Read(uint64_t(-2));
+  EXPECT_EQ(AcrossObject.find("0x140003810 .. 0x140003830"), std::string::npos)
+      << AcrossObject;
+}
 
 TEST(HighCPointerAddresses, ProvenIndexesBoundTablesNoSymbolSizes) {
   // Each function reads a table through an index whose form proves how far
@@ -2176,6 +2281,50 @@ int main(void) {
   return pair() == 0xBBAAu ? 0 : 2;
 }
 )c");
+}
+
+TEST(HighCPointerAddresses, LinkedELFEmptyLabelDoesNotNameAdjacentStorage) {
+  constexpr va_t At = 0x140003260;
+  auto Img = makeImageObjectFixture(At, {0}, true);
+  Img.Format = BinaryFormat::ELF;
+  Img.LoadsAtLinkAddress = true;
+  Img.Symbols.push_back({"empty_key", At, 0, false});
+  Img.Symbols.push_back({"state_byte", At, 1, false});
+  HighFunc F;
+  F.Name = "get_state";
+  F.ReturnType = NdType::makeInt(1, false);
+  returnValue(F, HighExpr::makeLoad(HighExpr::makeConst(At, 8), F.ReturnType));
+  const auto Check = [&](llvm::StringRef Expected) {
+    CEmitterOptions O;
+    O.Image = &Img;
+    O.TheArch = Img.Arch;
+    O.Format = Img.Format;
+    HighCEmitter Prepared, Plain;
+    Prepared.prepareImageFunctionNames(Img);
+    const auto Emit = [&](HighCEmitter &E) {
+      std::string Code;
+      llvm::raw_string_ostream Out(Code);
+      EXPECT_TRUE(E.emit({F}, Out, O));
+      Out.flush();
+      return Code;
+    };
+    const auto Code = Emit(Plain);
+    EXPECT_EQ(Code, Emit(Prepared));
+    EXPECT_TRUE(llvm::StringRef(Code).contains(Expected)) << Code;
+    EXPECT_EQ(Img.findSymbolAt(At), &Img.Symbols.front());
+    EXPECT_EQ(collectImageNameIndex(Img).symbolAt(At), &Img.Symbols.front());
+  };
+  Check("empty_key"); // not backed by a defined object
+  Img.ExactDataObjects.push_back({At, 1});
+  Check("state_byte");
+  Img.IsRelocatable = true;
+  Check("empty_key");
+  Img.IsRelocatable = false;
+  Img.Symbols.front().Origin = NameOrigin::User;
+  Check("empty_key");
+  Img.Symbols.front().Origin = NameOrigin::Stated;
+  Img.Symbols.push_back({"other_byte", At, 1, false});
+  Check("empty_key"); // ambiguous
 }
 
 TEST(HighCPointerAddresses, PreparedImageDataObjectsPreserveEmission) {
@@ -3964,6 +4113,88 @@ int main(void) {
   struct field *array[2] = {&first, &second};
   struct list l = {array, 2};
   return element_b(&l, 1) == 42 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, ComputedByteAddressPassesAsAPointer) {
+  using namespace typed_conversion_test;
+  const auto Ptr = NdType::makePtr();
+  const auto Word = NdType::makeInt(8, false);
+  const auto Byte = NdType::makeInt(1, false);
+  HighFunc Caller = machineFunction("at_offset", 0x401000, 2);
+  Caller.Params[0].Type = Ptr;
+  auto Stride =
+      HighExpr::makeBinop(NdOp::INT_LEFT, word(1), HighExpr::makeConst(4, 8));
+  Stride->Type = Word;
+  auto Row = HighExpr::makeBinop(NdOp::INT_ADD, word(0), Stride);
+  Row->Type = Word;
+  auto Field =
+      HighExpr::makeBinop(NdOp::INT_ADD, Row, HighExpr::makeConst(8, 8));
+  // The final IR type is a pointer, but both additions operate in bytes.
+  Field->Type = Ptr;
+  auto Read = HighExpr::makeCall("read_field", 0x402000, {Field});
+  Read->Type = Caller.ReturnType;
+  returnValue(Caller, Read);
+  HighFunc Reader = machineFunction("read_field", 0x402000, 1);
+  Reader.Params[0].Type = Ptr;
+  auto Loaded =
+      HighExpr::makeUnary(NdOp::INT_ZEXT, HighExpr::makeLoad(word(0), Byte));
+  Loaded->Type = Reader.ReturnType;
+  returnValue(Reader, Loaded);
+
+  FunctionsDbg Dbg;
+  const auto Source = emit({Caller, Reader}, Dbg, "", {});
+  expectCSyntaxWithOptions(Source, {"-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  uint8_t data[48] = {0};
+  data[8] = 3;
+  data[40] = 19;
+  return at_offset(data, 0) != 3 || at_offset(data, 2) != 19;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, CountsTheBitsOfTaggedAddresses) {
+  using namespace typed_conversion_test;
+  const auto Ptr = NdType::makePtr(NdType::makeInt(1, false));
+  HighFunc Prefix = machineFunction("tag_zeros", 0x401000, 1);
+  Prefix.Params[0].Type = Ptr;
+  auto Shift = HighExpr::makeBinop(NdOp::INT_RIGHT, parameter(0, Ptr),
+                                   HighExpr::makeConst(18, 8));
+  Shift->Type = Ptr;
+  auto Tag =
+      HighExpr::makeBinop(NdOp::INT_AND, Shift, HighExpr::makeConst(3, 8));
+  Tag->Type = Ptr;
+  auto Zeros = HighExpr::makeUnary(NdOp::LZCOUNT, Tag);
+  Zeros->Type = Prefix.ReturnType;
+  returnValue(Prefix, Zeros);
+
+  HighFunc Pop = machineFunction("address_ones", 0x402000, 1);
+  Pop.Params[0].Type = Ptr;
+  auto Ones = HighExpr::makeUnary(NdOp::POPCOUNT, parameter(0, Ptr));
+  Ones->Type = Pop.ReturnType;
+  returnValue(Pop, Ones);
+
+  const auto Narrow = emitFunctions({Prefix, Pop}, Arch::X86);
+  EXPECT_NE(Narrow.find("__builtin_clz(value) : 32"), std::string::npos);
+  EXPECT_NE(Narrow.find("__builtin_popcount("), std::string::npos);
+  expectCSyntaxWithOptions(Narrow, {"--target=i386-linux-gnu", "-ffreestanding",
+                                    "-Werror=int-conversion"});
+
+  const auto Source = emitFunctions({Prefix, Pop});
+  expectCSyntaxWithOptions(Source, {"-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  static const unsigned expected[] = {64, 63, 62, 62};
+  for (unsigned i = 0; i != 4; ++i) {
+    uintptr_t bits = (UINT64_C(1) << 63) | (i << 18) | 1;
+    if (tag_zeros((void *)bits) != expected[i] ||
+        address_ones((void *)bits) != 2 + (i & 1) + (i >> 1))
+      return 1;
+  }
+  return 0;
 }
 )c");
 }
@@ -28417,7 +28648,9 @@ static void checkIfCallReturn(NdMemoryAddressSpace Space) {
   EXPECT_NE(Source.find("arg2"), std::string::npos) << Source;
   EXPECT_NE(Source.find("arg3"), std::string::npos) << Source;
   EXPECT_EQ(Source.find(") {\n    }"), std::string::npos) << Source;
-  EXPECT_EQ(Source.find("return t4"), std::string::npos) << Source;
+  // The call arm can return its own temporary after folding the join.
+  if (const size_t Use = Source.find("return t4;"); Use != std::string::npos)
+    EXPECT_LT(Source.find("t4 = CxxFrameHandler3("), Use) << Source;
   // Return folding may eliminate the explicit join. Both source paths still
   // have to return their own defined value, and only one path calls out.
   std::string Program = Source;
@@ -30097,7 +30330,20 @@ TEST(HighCPointerAddresses, AnObservedAccessIsOneVolatileAccess) {
     Func.Body = {std::move(Unread), std::move(Store)};
     return Func;
   };
-  std::string Source = emitFunctions({Observe("word", 8), Observe("wide", 16)});
+  // An observed pointer slot is volatile, not its pointee. The machine
+  // argument may render as an address-sized integer in the store.
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Publish = pointerFunction("publish", NdType::makeVoid());
+  Publish.Params[0].Type = Publish.Params[1].Type = Pointer;
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.StoreAddr = parameter(0, Pointer);
+  Store.StoreVal = parameter(1, Pointer);
+  Store.ObservedStore = true;
+  Publish.Body.push_back(std::move(Store));
+  std::string Source =
+      emitFunctions({Observe("word", 8), Observe("wide", 16), Publish});
+  EXPECT_NE(Source.find("*(void* volatile *)"), std::string::npos) << Source;
   for (const char *Unread :
        {"(void)*(const volatile uint64_t *)(uintptr_t)(arg0);",
         "(void)((const volatile struct __attribute__((packed, may_alias)) { "
@@ -30106,6 +30352,9 @@ TEST(HighCPointerAddresses, AnObservedAccessIsOneVolatileAccess) {
   Source += R"(
 int main(void) {
   _Alignas(16) unsigned char from[48], to[48];
+  void *slot = 0;
+  publish(&slot, from);
+  if (slot != from) return 2;
   for (int offset = 0; offset < 16; ++offset) {
     for (int i = 0; i < 48; ++i)
       from[i] = (unsigned char)(i * 5 + offset), to[i] = 0;
@@ -38723,8 +38972,18 @@ TEST(HighCPointerAddresses, OverwrittenCopyForwardDestIsDeclared) {
   Ret.RetVal = HighExpr::makeVar(Join, NdType::makeInt(4));
   Func.Body.push_back(std::move(Ret));
   const std::string Source = emitFunctions({Func});
-  EXPECT_NE(Source.find("t0;"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("t0 = 1"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("int32_t t0;"), std::string::npos) << Source;
+  // Folding the join can put the replacement value directly in the return.
+  compileAndRunCallOrdering(Source + R"(
+int main(void) {
+    const int32_t inputs[] = {INT32_MIN, -7, 0, 1, INT32_MAX};
+    for (unsigned i = 0; i != sizeof(inputs) / sizeof(inputs[0]); ++i) {
+        const int32_t value = inputs[i];
+        if (join_overwrite(value) != (value ? value : 1)) return 1;
+    }
+    return 0;
+}
+)");
 }
 
 TEST(HighCPointerAddresses, FrameAliasPointerTempIsNotDeclared) {
@@ -40829,6 +41088,22 @@ constexpr const char *FH4Probe =
     "corpus/windows-eh/msvc/x86_64/fh4/no-gs/o2/abi-probe/"
     "cxx_eh_probe-msvc-x86_64-fh4-no-gs-o2.exe";
 
+// A handler can select any of these continuations. Check each value in
+// its own block so swapping two destinations cannot pass the test.
+void expectCatchReturn(std::string_view Source, const char *Label,
+                       std::string_view Expected) {
+  SCOPED_TRACE(Label);
+  const size_t Start = Source.find(
+      std::string(Label) + ": /* catch continuation: the runtime resumes "
+                           "here */");
+  ASSERT_NE(Start, std::string_view::npos) << Source;
+  const auto Tail = Source.substr(Start);
+  const auto Block = Tail.substr(0, Tail.find("\nL_"));
+  const size_t Return = Block.find("return ");
+  ASSERT_NE(Return, std::string_view::npos) << Block;
+  EXPECT_EQ(Block.substr(Return, Expected.size()), Expected) << Block;
+}
+
 TEST(HighCPointerAddresses, EveryFH3ContinuationKeepsItsCode) {
   // Two catches resume at three continuations, each returning its own value:
   // 0x1400011B2 and 0x1400011C2 (the inner catch returns which) and
@@ -40839,16 +41114,10 @@ TEST(HighCPointerAddresses, EveryFH3ContinuationKeepsItsCode) {
   const std::string Source = cxxProbeFunction(FH3Probe, 0x140001170);
   if (Source.empty())
     GTEST_SKIP() << "windows-eh corpus is not configured";
-  for (const char *Label : {"L_1400011B2", "L_1400011C2", "L_1400011EF"})
-    EXPECT_NE(Source.find(std::string(Label) +
-                          ": /* catch continuation: the runtime resumes "
-                          "here */"),
-              std::string::npos)
-        << Label << "\n"
-        << Source;
-  for (const char *Value :
-       {"v4 = stack_storage.var_10;", "v4 = 0xFFFFFF38;", "v4 = 0xFFFFFED4;"})
-    EXPECT_NE(Source.find(Value), std::string::npos) << Value << "\n" << Source;
+  expectCatchReturn(Source, "L_1400011B2",
+                    "return (int64_t)stack_storage.var_10;");
+  expectCatchReturn(Source, "L_1400011C2", "return 0xFFFFFF38;");
+  expectCatchReturn(Source, "L_1400011EF", "return 0xFFFFFED4;");
   const size_t Throw = Source.rfind(CxxThrowCall);
   ASSERT_NE(Throw, std::string::npos) << Source;
   EXPECT_EQ(Source.find("return", Throw), std::string::npos) << Source;
@@ -40882,16 +41151,10 @@ TEST(HighCPointerAddresses, EveryFH4ContinuationKeepsItsCode) {
   const std::string Source = cxxProbeFunction(FH4Probe, 0x140001170);
   if (Source.empty())
     GTEST_SKIP() << "windows-eh corpus is not configured";
-  for (const char *Label : {"L_1400011A9", "L_1400011B9", "L_1400011E6"})
-    EXPECT_NE(Source.find(std::string(Label) +
-                          ": /* catch continuation: the runtime resumes "
-                          "here */"),
-              std::string::npos)
-        << Label << "\n"
-        << Source;
-  for (const char *Value :
-       {"v4 = stack_storage.var_10;", "v4 = 0xFFFFFF38;", "v4 = 0xFFFFFED4;"})
-    EXPECT_NE(Source.find(Value), std::string::npos) << Value << "\n" << Source;
+  expectCatchReturn(Source, "L_1400011A9",
+                    "return (int64_t)stack_storage.var_10;");
+  expectCatchReturn(Source, "L_1400011B9", "return 0xFFFFFF38;");
+  expectCatchReturn(Source, "L_1400011E6", "return 0xFFFFFED4;");
   const size_t Throw = Source.rfind(CxxThrowCall);
   ASSERT_NE(Throw, std::string::npos) << Source;
   EXPECT_EQ(Source.find("return", Throw), std::string::npos) << Source;
@@ -40915,8 +41178,8 @@ TEST(HighCPointerAddresses, AContinuationAfterAThrowKeepsItsValue) {
       << Source;
   const size_t Throw = Source.find(CxxThrowCall);
   ASSERT_NE(Throw, std::string::npos) << Source;
-  const size_t Zero = Source.find("v2 = 0;", Throw);
-  const size_t One = Source.find("v2 = 1;");
+  const size_t Zero = Source.find("return 0;", Throw);
+  const size_t One = Source.find("return 1;");
   ASSERT_NE(Zero, std::string::npos) << Source;
   ASSERT_NE(One, std::string::npos) << Source;
   EXPECT_LT(Zero, One) << Source;
@@ -41387,7 +41650,12 @@ TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
       << Check;
   EXPECT_EQ(Check.find("return sub_4018FE"), std::string::npos) << Check;
   // Its tail call into the failure target ends its path: no `return` follows.
-  EXPECT_NE(Check.find("    sub_4018FE();\n}"), std::string::npos) << Check;
+  constexpr std::string_view Failure = "sub_4018FE();";
+  const size_t Call = Check.find(Failure);
+  ASSERT_NE(Call, std::string::npos) << Check;
+  EXPECT_EQ(Check.find_first_not_of(" \t\r\n}", Call + Failure.size()),
+            std::string::npos)
+      << Check;
   // The frame's handler thunk checks both cookies and hands the dispatcher's
   // four arguments on to `__CxxFrameHandler3`, not the registers the checks
   // keep.
@@ -51687,10 +51955,10 @@ TEST(HighCPointerAddresses, ColdFragmentScopeStructuresItsTry) {
       << HighC;
   EXPECT_EQ(HighC.substr(Try, Except - Try).find("return"), std::string::npos)
       << HighC;
-  EXPECT_NE(
-      HighC.substr(Except, HighC.find('}', Except + 1) - Except).find(" = 3;"),
-      std::string::npos)
-      << HighC;
+  const size_t End = HighC.find('}', Except + 1);
+  ASSERT_NE(End, std::string::npos) << HighC;
+  EXPECT_LT(HighC.find("return 3;", Except), End) << HighC;
+  EXPECT_NE(HighC.find("return 2;", End), std::string::npos) << HighC;
 
   const std::string Unchained = highcOnlyFunction(Build(false), Entry);
   EXPECT_NE(Unchained.find("unstructured SEH region"), std::string::npos)
@@ -51919,10 +52187,10 @@ TEST(HighCPointerAddresses, SplitScopeRangesFormOneTry) {
   const std::string Protected = HighC.substr(Try, Except - Try);
   EXPECT_NE(Protected.find("arg0"), std::string::npos) << HighC;
   EXPECT_NE(Protected.find("arg2"), std::string::npos) << HighC;
-  EXPECT_NE(
-      HighC.substr(Except, HighC.find('}', Except + 1) - Except).find(" = 3;"),
-      std::string::npos)
-      << HighC;
+  const size_t End = HighC.find('}', Except + 1);
+  ASSERT_NE(End, std::string::npos) << HighC;
+  EXPECT_LT(HighC.find("return 3;", Except), End) << HighC;
+  EXPECT_NE(HighC.find("return 0;", End), std::string::npos) << HighC;
 }
 
 TEST(HighCPointerAddresses, ContextCaptureTakesOnlyItsRecord) {

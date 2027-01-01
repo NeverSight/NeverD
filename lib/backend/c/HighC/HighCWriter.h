@@ -144,12 +144,12 @@ inline NdAccessClass accessClassOf(const HighExpr *Value) {
                               : NdAccessClass::Unknown;
 }
 
-/// The bytes of the integer \p Operand a bit count counts, or 0.
-uint16_t countedBytes(const HighExpr &Operand);
+/// Width of the integer or address bits counted in \p Operand, or 0.
+uint16_t countedBytes(const HighExpr &Operand, Arch A);
 
-/// The bits C's counting builtins count the integer \p Operand in: 32 for
+/// The bits C's builtins count a value of \p Bytes bytes in: 32 for
 /// at most 4 bytes (unsigned int), 64 for 8 bytes, and 0 for any other width.
-unsigned countedBits(const HighExpr &Operand);
+unsigned countedBits(uint16_t Bytes);
 
 /// Whether \p E prints as integer arithmetic, whose C type follows from its
 /// operands' by C's conversions rather than from the IR's type.
@@ -431,22 +431,25 @@ public:
   };
   /// \p Text, an expression printed as a statement of its own.
   static std::string statementText(std::string Text);
+  enum class MemoryTarget { Raw, Image, AbsoluteZero };
+  MemoryTarget storeTarget(const HighExpr &Address,
+                           NdMemoryAddressSpace Space) const;
   std::string memoryLoadExpr(
       const TypeRef &Ty, llvm::StringRef Addr,
       NdMemoryOrdering MemoryOrdering = NdMemoryOrdering::None,
       NdMemoryAddressSpace MemoryAddressSpace = NdMemoryAddressSpace::Default,
-      bool ExactImageBytes = false,
+      MemoryTarget Target = MemoryTarget::Raw,
       MemoryLoadDestination *Destination = nullptr,
       std::optional<uint64_t> ConstantOffset = std::nullopt);
   std::string memoryStoreExpr(
       const TypeRef &Ty, llvm::StringRef Addr, llvm::StringRef Val,
       NdMemoryOrdering MemoryOrdering = NdMemoryOrdering::None,
       NdMemoryAddressSpace MemoryAddressSpace = NdMemoryAddressSpace::Default,
-      bool ExactImageBytes = false);
+      MemoryTarget Target = MemoryTarget::Raw);
   std::string memoryTemporary(llvm::StringRef Type, llvm::StringRef Base);
   void writeMemoryStore(const TypeRef &Ty, llvm::StringRef Addr,
                         llvm::StringRef Val, NdMemoryOrdering Ordering,
-                        NdMemoryAddressSpace AddressSpace, bool ExactImageBytes,
+                        NdMemoryAddressSpace AddressSpace, MemoryTarget Target,
                         int Indent);
   std::string atomicExchangeExpr(const TypeRef &Ty, llvm::StringRef Addr,
                                  llvm::StringRef Val,
@@ -534,10 +537,10 @@ public:
   bool tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
                           int Indent);
   /// The control statement joined by the function's last return, if any.
-  static const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body);
+  const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body) const;
   /// Print a terminal choice's result where each arm produces it.
   bool tryWriteFinalChoice(const HighStmt &Choice, const HighStmt &Ret,
-                           int Indent);
+                           int Indent, const HighStmt *Check = nullptr);
   /// Print the parts of \p E that do something, whose value nothing uses.
   void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
@@ -785,6 +788,9 @@ public:
     std::string Thunk;
     std::string Pad;
     va_t Landing = 0;
+    /// Only the grouping of distant failure transfers uses this key.
+    /// Landing and Pad remain the entries for this particular call.
+    va_t RunTarget = 0;
     /// An operand the argument record carries: the call's operand at
     /// \p Index (an indirect target at the operand count), in \p Field of
     /// type \p Type.
@@ -829,6 +835,7 @@ public:
                              size_t First = 0);
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
+  void collectItaniumRunTargets();
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
   bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
                            size_t &NextGroup);
@@ -958,6 +965,7 @@ public:
   /// BinaryImage::findSymbolAt(\p Addr), from the emitter's index of the
   /// image where it prepared one.
   const Symbol *imageSymbolAt(va_t Addr) const;
+  const Symbol *imageStorageSymbolAt(va_t Addr) const;
   /// The C identifier a direct call names; see HighCExprWriter.cpp.
   std::string callIdentifier(const HighExpr &E) const;
   std::string computeCallIdentifier(const HighExpr &E) const;
@@ -1060,6 +1068,10 @@ public:
     const HighExpr *Destination = nullptr;
   };
   std::map<std::string, PrintfLoad> PrintfLoads;
+  static bool isAnonymousNativeCall(const HighExpr &E,
+                                    const SourceCallTypeHint &Hint);
+  std::string sourceCallName(const HighExpr &E,
+                             const SourceCallTypeHint &Hint) const;
   std::string renderSourceCallExpr(const HighExpr &E);
   const HighFunc *sourceCallDefinition(const SourceCallTypeHint &Hint,
                                        llvm::StringRef Name) const;
@@ -1962,7 +1974,8 @@ public:
   void hideIncrementOnlyLoads(const HighFunc &Func);
   void hideBitClearSlotCopies(const HighFunc &Func);
   void hideCleanupSlotCopyIntoCall(const HighFunc &Func);
-  std::optional<std::string> namedSlotLoadDisplay(const HighExpr &E) const;
+  std::optional<std::string>
+  namedSlotLoadDisplay(const HighExpr &E, bool *ReadLowBytes = nullptr) const;
   std::optional<std::string> incomingHomeParamName(int64_t Disp) const;
   bool samePeeledAddr(const HighExpr &A, const HighExpr &B) const;
   const HighExpr *asIncrementBase(const HighExpr &Val, int64_t &Delta) const;
@@ -2163,8 +2176,8 @@ public:
   /// What each i386 stdcall routine the image imports pops, by its import
   /// name (c_library::stdcallImportPops).
   c_library::ImportPops StdcallImportPops;
-  /// Callees with a call that never returns (HighExpr::DoesNotReturn); their
-  /// declarations say so, as for a routine the name list knows.
+  /// Direct callees whose declarations carry the unit's noreturn proof.
+  /// A stop on only some calls stays on those statements instead.
   std::set<std::string> NoReturnCallTargets;
   /// Call identifiers that name an import's slot (importSlotIdentifier):
   /// declared as function pointers, linked by their own names.
@@ -2772,6 +2785,7 @@ public:
   /// them (SSE's on x86-64, Q and D views on AArch64). Empty unless
   /// collectCapturedEntryRegisters proved a context save.
   std::set<uint64_t> CapturedEntryRegisters;
+  bool HasInterruptedEntry = false;
   /// The function only stores the frame pointer it was entered with: its
   /// caller's frame (collectCapturedEntryRegisters), on x86-64 and AArch64.
   bool CapturedCallerFrame = false;
@@ -2801,6 +2815,9 @@ public:
   /// FS/GS operands are offsets, not addresses in the flat image. Only the
   /// arithmetic producing the offset inherits this context.
   bool InSegmentOffset = false;
+  /// The table address in the memory operand being printed, not other
+  /// uses of the same constant (including a text argument).
+  const HighExpr *IndexedAddressOperand = nullptr;
   /// Only writeStmt establishes an observation point. Expressions moved by
   /// a statement-list rewrite must not borrow an enclosing statement's facts.
   const HighStmt *EmittingStmt = nullptr;
@@ -3280,6 +3297,7 @@ public:
     const HighFunc *Definition = nullptr;
   };
   std::map<va_t, FunctionAddressTarget> FunctionAddressNames;
+  mutable std::optional<llvm::DenseMap<llvm::StringRef, va_t>> ELFLinkOwners;
   /// Address-only symbols without a callable signature use a byte alias of
   /// the linker identity. Taking an address cannot invent a return type.
   std::map<std::string, std::string> FunctionAddressAliases;

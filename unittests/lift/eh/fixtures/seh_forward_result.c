@@ -18,15 +18,19 @@ __declspec(noinline) Word guarded(const volatile Word *Value) {
   __try {
     return step(*Value, 3, 5, 7, weighted);
   } __except (1) {
-    return step(11, 13, 17, 19, weighted);
+    /* The high bit of the fourth argument must survive the fault path. */
+    return step(11, 13, 17, 0x8000000000000013ULL, weighted);
   }
 }
 
 int main(void) {
   const Word Value = 2;
   unsigned Ordinary = (unsigned)guarded(&Value);
-  unsigned Caught = (unsigned)guarded(0);
-  printf("%u %u\n", Ordinary, Caught);
+  Word Caught = guarded(0);
+  /* The final increment in step carries out of the low word. */
+  const Word Large = 0x12345678ffffffacULL;
+  Word Adjusted = guarded(&Large);
+  printf("%u %u %llx %llx\n", Ordinary, (unsigned)Caught, Adjusted, Caught);
   return 0;
 }
 

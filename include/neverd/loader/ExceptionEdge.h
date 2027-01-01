@@ -54,6 +54,8 @@ enum class ExceptionalEdgeKind : uint8_t {
   /// One `except on <class> do` arm.
   DelphiOnException,
   Unknown,
+  /// A kernel exception-table record resumes at an instruction-local fixup.
+  LinuxFixup,
 };
 
 inline const char *getExceptionalEdgeKindName(ExceptionalEdgeKind Kind) {
@@ -84,6 +86,8 @@ inline const char *getExceptionalEdgeKindName(ExceptionalEdgeKind Kind) {
     return "delphi-except";
   case ExceptionalEdgeKind::DelphiOnException:
     return "delphi-on";
+  case ExceptionalEdgeKind::LinuxFixup:
+    return "linux-fixup";
   case ExceptionalEdgeKind::Unknown:
     return "unknown";
   }

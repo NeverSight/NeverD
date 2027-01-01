@@ -786,6 +786,11 @@ public:
 std::optional<AArch64ReturnProtectionProjection>
 findAArch64ReturnProtection(const MedFunc &Func, BinaryFormat Format,
                             bool LinuxKernel) {
+  // A proved physical body owns its exact instructions, including any
+  // signing and shadow-stack accesses. Projecting a second C frame from
+  // the scalar CFG can even import protection from an external tail path.
+  if (Func.AArch64SVEContextRestore)
+    return std::nullopt;
   return ReturnProtectionProof(Func, Format, LinuxKernel).run();
 }
 } // namespace neverd

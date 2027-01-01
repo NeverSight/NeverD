@@ -19,6 +19,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 
 #include "../../../loader/Swift/SwiftErrorSourceProjection.h"
+#include "../../AArch64/AAPCS64WordPair.h"
 #include "../../med/MedMemoryGuard.h"
 #include "../pass/HighDCEDetail.h"
 #include "../pass/HighRuntimeEntries.h"
@@ -63,6 +64,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
@@ -1140,6 +1142,14 @@ bool MedToHighConverter::memoryReadReachesCallTarget(const MedVar &Value,
   }
   if (!ReadBlock)
     return false;
+  // A Linux callback checked in a predecessor is one observation. Forcing
+  // its load into the call would fetch the slot again on the taken edge,
+  // even when nothing in this function writes the table between the two.
+  if (!ImportedSlot && ReadBlock != CallTargetUse.Block && Image &&
+      Image->X86LinuxSites)
+    if (auto Uses = UseCount.find(varKey(Value));
+        Uses != UseCount.end() && Uses->second > 1)
+      return false;
   const MedOp &Read = ReadBlock->Ops[ReadIdx];
   if (Read.SourceObserved || Read.MemoryOrdering != NdMemoryOrdering::None ||
       Read.MemoryAddressSpace != NdMemoryAddressSpace::Default)
@@ -1318,6 +1328,26 @@ void MedToHighConverter::collectSourcePhiSlices(const MedFunc &Med) {
       Add(varKey(Input), Range);
     }
   }
+}
+
+// A register holding a word calculation can be widened once and then
+// sliced many times. Recursively substituting through those slices turns
+// a short sequence of rounds into an exponentially large expression.
+// Count occurrences up to the same threshold as the late naming pass.
+static bool largeSharedCalculation(const HighExpr &E) {
+  if (E.Kind != ExprKind::BinOp || E.Op == NdOp::CONCAT ||
+      E.Op == NdOp::SUBBYTES || !E.Type || E.Type->Kind != NdTypeKind::Int)
+    return false;
+  llvm::SmallVector<const HighExpr *, 16> Pending{&E};
+  uint64_t Budget = ::neverd::limits::ir::kHighSharedExpressionsMinPrintedNodes;
+  while (!Pending.empty()) {
+    if (--Budget == 0)
+      return true;
+    const auto *Node = Pending.pop_back_val();
+    Node->forEachChildExpr(
+        [&](const ExprPtr &Child) { Pending.push_back(Child.get()); });
+  }
+  return false;
 }
 
 void MedToHighConverter::buildExpressions(const MedFunc &Med) {
@@ -1502,16 +1532,24 @@ void MedToHighConverter::buildExpressions(const MedFunc &Med) {
     for (auto &Op : Blk.Ops) {
       if (Op.Output.Id >= 0 && Op.Output.Size > 0) {
         auto Key = varKey(Op.Output);
-        DefExpr[Key] = medOpToExpr(Op);
-        const auto &Definition = DefExpr[Key];
-        if (SharedViews.count(Key) && Definition &&
-            Definition->Kind == ExprKind::BitCast &&
-            Definition->Operands.size() == 1 && Definition->Operands[0]->Type &&
-            Definition->Operands[0]->Type->Kind == NdTypeKind::Float)
-          UseCount[Key] = std::max(UseCount[Key], 2);
+        auto Definition = medOpToExpr(Op);
         if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
             Op.Opcode == NdOp::INTRINSIC)
           CallOutputs.insert(Key);
+        if (SharedViews.count(Key) && Definition) {
+          // Keep the original assignment, not a second expression for
+          // sourceBitSlice or a forced inline use to expand again.
+          if (largeSharedCalculation(*Definition)) {
+            UseCount[Key] = std::max(UseCount[Key], 2);
+            continue;
+          }
+          if (Definition->Kind == ExprKind::BitCast &&
+              Definition->Operands.size() == 1 &&
+              Definition->Operands[0]->Type &&
+              Definition->Operands[0]->Type->Kind == NdTypeKind::Float)
+            UseCount[Key] = std::max(UseCount[Key], 2);
+        }
+        DefExpr[Key] = std::move(Definition);
       }
     }
     for (auto &Phi : Blk.Phis) {
@@ -2345,15 +2383,12 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.IsVariadic = Med.IsVariadic;
   Func.UsesNativeVariadicStack =
       Med.NativeIntegerVaList ||
+      // A verified tail bridge transfers the entire incoming register and
+      // stack suffix without materializing a va_list in the body.
+      (Med.IsVariadic && Med.AArch64SVEContextRestore) ||
+      isX86LinuxXenBridge(Image, Med) ||
       usesDarwinVariadicEntryStack(
           Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
-  // A physical bridge forwards its unnamed words directly in registers.
-  // There is no va_start in its body, but callers must still pass them.
-  if (Med.IsVariadic && Image && !Med.SourceTypeHint &&
-      Med.Name == "__SCT__xen_hypercall")
-    if (const auto *S = Image->findSymbolAt(Med.Entry);
-        S && !x86LinuxXenTarget(*Image, *S).empty())
-      Func.UsesNativeVariadicStack = true;
   Func.VaListDisplacement = Med.VaListDisplacement;
   Func.VaRegisterSaveArea = Med.VaRegisterSaveArea;
   Func.VaNamedIntegerRegisters = Med.VaNamedIntegerRegisters;
@@ -2471,11 +2506,15 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     Func.ReturnType = NdType::makeInt(Func.ReturnType->Size, false);
   if (!Med.SourceParametersBound && !Med.ExplicitMIPSRecordResult &&
       isWholeIntegerReturnPair(Med.MultiReturn, ReturnTRI) &&
-      !returnsGoResults(Image, Med.Entry))
-    Func.ReturnType = NdType::makeInt(2 * ReturnTRI.PointerSize);
-  else if (!Med.SourceParametersBound &&
-           (Med.ExplicitMIPSRecordResult || Med.MultiReturn.size() >= 2) &&
-           !sourceComplexComponentBytes(Func.ReturnType))
+      !returnsGoResults(Image, Med.Entry)) {
+    // Keep the source fields when the proven register pair already has a
+    // complete by-value declaration. Otherwise its only type is its bits.
+    if (!Image || !Image->AArch64LinuxKernel || !Image->isELF() ||
+        !isAAPCS64WordPairRecord(Med.ReturnType))
+      Func.ReturnType = NdType::makeInt(2 * ReturnTRI.PointerSize);
+  } else if (!Med.SourceParametersBound &&
+             (Med.ExplicitMIPSRecordResult || Med.MultiReturn.size() >= 2) &&
+             !sourceComplexComponentBytes(Func.ReturnType))
     if (TypeRef Record = multiRegisterReturnType(Med.MultiReturn))
       Func.ReturnType = std::move(Record);
   Func.SourceTypeHint = Med.SourceTypeHint;
@@ -2797,6 +2836,11 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   loopsForArmsJumpingBack(Func.Body, DispatcherEntries);
   loopsForNestedJumpsBack(Func.Body, DispatcherEntries);
   loopJumpsAsBreakAndContinue(Func.Body, DispatcherEntries);
+  // Stripping the epilogue can leave a shared return without a statement
+  // at the address where the unwinder resumes. Mark that entry before a
+  // return-tail fold can substitute the fallthrough path's result.
+  if (!DispatcherEntries.empty())
+    anchorDispatcherEntries(Func);
   // Jumps to a return tail that structuring left become copies of it when
   // the tail prints short; earlier, such a jump may still become a break.
   duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true, DispatcherEntries);

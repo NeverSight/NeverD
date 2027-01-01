@@ -3518,6 +3518,9 @@ private:
   std::set<va_t>
   currentRelocatedInstructionTableAnchors(const BinaryImage &Img) const;
   va_t CurrentFuncEntry = 0;
+  /// An immutable local-label array names one x86 cold part. Only a
+  /// matching dispatch in this CFG can establish that relationship.
+  ExceptionAddressRange CurrentLabelPart;
   /// Conservative decode/exploration envelope.  The next independently
   /// detected entry may bound this interval, but does not prove ownership of
   /// every interior address.

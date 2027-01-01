@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 | **SPARC** ELF | 实验性。SPARC32（V8、V8+）与 SPARC64（V9），大端：整数子集，支持延迟槽、寄存器窗口、PLT 导入以及 GCC 位置无关代码。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP 应用镜像 | 实验性。窗口 ABI 与 CALL0 ABI 下的小端 ESP32 和 ESP8266 代码，以及 ESP32、ESP32-S2、ESP32-S3 应用镜像：支持寄存器窗口、字面量池、零开销循环、单精度浮点、原子操作以及处理器自身的寄存器。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 实验性。avr-gcc 与 Clang 链接的 avr2 至 avr6 内核 8 位 AVR 单片机可执行文件：支持寄存器对的 16 位运算、栈帧、标志位、跳过指令与程序存储器。 | [AVR](../avr.md) |
+| **Game Boy Advance** 卡带 | 实验性支持：检测卡带头、映射 ROM，并分析可达的 ARM/Thumb 代码。 | [卡带分析](../game-boy-advance.md) |
 | **Motorola 68000** ELF 与裸二进制 | 实验性整数指令提升和 C 输出，支持大端目标文件、静态可执行文件和线性映射的 Mega Drive 卡带。裸映像还可选择 68010 或 68020。 | [68000 分析](architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | 实验性支持本地存储中的静态大端 ELF32 映像。C 输出覆盖整数和浮点运算，访问设备时需要外部辅助函数。 | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | 截至 Fusaka 的全部 150 个已分配操作码 → LLVM `i256`、C23 `_BitInt(256)` 和 Solidity。 | [EVM](evm.md) |
@@ -160,7 +161,11 @@ Windows 的独立 CLI 包和完整桌面包都将 `bin/` 放在 ZIP 根目录。
 
 默认通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已发布标签。安装后，`neverd update` 会下载适用于此安装的 CLI 归档。
 
-macOS CLI 软件包目前未签名。如果 Gatekeeper 阻止运行 `neverd`，请用 `xattr -dr com.apple.quarantine ~/.neverd` 清除隔离属性，或改用解压目录路径。当系统提供 `xattr` 时，`install.sh` 也会在 macOS 上执行该 `xattr` 命令。
+CLI 包还包含 Harness 终端工作区及其所需的运行库。运行 `neverd-harness-tui` 或简短别名 `ndh-tui` 即可打开。
+
+从 nightly `v3389.0.1-nightly.20270101` 开始，macOS 独立 CLI 已使用 Developer ID 签名并经过 Apple 公证。`curl ... | sh` 安装程序使用 `neverd-<version>-cli-macos-arm64.tar.xz`，也可以手动下载 `neverd-<version>-cli-macos-arm64.zip`。通过 `curl ... | sh` 安装后可直接使用。如果通过浏览器手动下载 ZIP，则无需再运行 `xattr`：macOS 会在首次运行时联网验证公证。
+
+所有平台的 CLI 包均不内置签名数据库，需要时会按需下载。
 
 **使用 AI 助手：** 安装成功后，用 `AI skill:` 一行中的路径替换下方的占位符：
 
@@ -204,6 +209,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | 构建单元测试 |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | 依赖 Unicorn 的语义测试（需 `BUILD_TESTING=ON`） |
 
+如果自行编译的 macOS 版本因隔离属性而被 Gatekeeper 阻止运行，请在启动前对该版本运行 `xattr -dr com.apple.quarantine <path>`。
+
 <!-- i18n-section: desktop-workbench -->
 
 ## 桌面工作台
@@ -211,6 +218,21 @@ cmake --build build --target check-neverd
 可选的[桌面工作台](gui.md)沿用经典交互式反汇编器的布局与快捷键，提供反汇编、图形、伪代码、IR、十六进制和列表视图，主题采用 Visual Studio Code 风格，支持 11 种界面语言和 `.nddb` 项目数据库。分析在独立且不依赖 Qt 的工作进程中运行，因此只构建 CLI 时不会引入 Qt 依赖。[验收记录](gui-qualification.md)列出了已支持的工作流，以及发布前仍需完成的平台验证。
 
 ![NeverD 桌面工作台（深色主题）：函数列表、AArch64 反汇编、伪代码和输出窗口](../assets/neverd-workbench.jpg)
+
+**桌面版安装。** 可从 [GitHub Releases](https://github.com/NeverSight/NeverD/releases) 下载桌面版安装包。从 nightly `v3389.0.1-nightly.20270101` 开始，macOS 提供两种桌面包：
+
+- **已签名并公证（推荐）：** `neverd-<version>-macos-arm64.pkg` 使用 Developer ID 签名并经过 Apple 公证，可直接安装，不会出现 Gatekeeper 警告，也无需执行 `xattr`。此包不包含体积较大的签名数据库。首次应用签名时，桌面工作台会提示从 GitHub 下载签名数据库并保存到 `~/Library/Application Support/NeverD/signature`，这需要联网。如果将 `NEVERD_SIGNATURE_DIR` 设置为包含现有签名数据库的目录，NeverD 也可以从该目录读取。
+- **未签名：** `neverd-<version>-macos-arm64.tar.xz` 未签名，但内置签名数据库，可离线使用。首次启动前，请运行 `xattr -dr com.apple.quarantine <path>`。
+
+Linux 和 Windows 的完整桌面包仍然内置签名数据库。
+
+**Windows 安装。** 请根据电脑选择 `<arch>` 为 `x64` 或 `arm64`。两种桌面包都内置签名数据库。
+
+- **安装程序（推荐）：** 运行 `neverd-<version>-windows-<arch>-setup.exe`。默认会请求管理员权限，并为所有用户安装到 `%ProgramFiles%\NeverD`；也可以选择仅为当前用户安装到 `%LOCALAPPDATA%\Programs\NeverD`。安装程序会为 NeverD 和 NeverD Harness 创建开始菜单快捷方式，并默认创建桌面快捷方式、将命令行工具加入 PATH。内置更新程序会使用新版安装程序自动升级，也可以手动运行新版安装程序进行原地升级。要卸载，请打开 Windows 设置 → 应用；AppData 中的用户数据会保留。
+- **便携版 ZIP：** 将整个 `neverd-<version>-windows-<arch>.zip` 解压到一个空文件夹，然后运行 `bin\neverd-gui.exe` 或 `bin\neverd-harness-gui.exe`。ZIP 版不会创建快捷方式。
+- **PowerShell CLI：** 使用 `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` 仅安装独立的命令行工具，其中包括终端工作区。
+
+Windows 安装包目前尚未签名。首次运行从浏览器下载的安装程序时，Windows SmartScreen 可能会显示未知发布者警告。选择一次 **更多信息 → 仍要运行** 即可。之后打开已安装的应用程序不会再出现此警告。使用 PowerShell 命令安装 CLI 不会触发 SmartScreen。
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +260,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 计数 | 默认对每个已加载函数生成 C；每个函数体检查后即丢弃 |
 | `decompile --llvm` | `.c` | 经由 LLVM IR 和优化器 |
 | `decompile --stack-layout` | `.c` | C 文本默认显示简洁的局部变量；用此选项展开完整栈布局，`--llvm` 也适用 |
+| `decompile --func ADDR --stack-offset-names` | `.c` | 按[相对于函数入口处栈指针（SP）的偏移量](../gui-stack-frame.md)为独立局部变量命名，例如 SP − 12 处的变量名为 `local_C` |
 | `decompile --devirtualize` | `.c` + 可选 JSON | 实验性的 x64 解释器恢复；需要 `--func`；见[约定与示例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供阅读的快速伪代码；不可重新编译 |
 | `wasm` | `.c` / JSON | [WebAssembly 二进制模块](wasm.md) |

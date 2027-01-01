@@ -441,7 +441,12 @@ void SoftwareUpdateDialog::verifyDownload() {
     if (digest.isEmpty() || actual.isEmpty() ||
         actual.compare(digest, Qt::CaseInsensitive) != 0) {
       QFile::remove(packagePath_);
-      fail(tr("The downloaded file does not match SHA256SUMS."));
+      if (mode_ == update::InstallMode::WindowsInstaller)
+        fail(tr("The downloaded installer does not match the expected SHA-256. "
+                "The update was cancelled and the current installation was not "
+                "changed."));
+      else
+        fail(tr("The downloaded file does not match SHA256SUMS."));
       return;
     }
 #ifdef Q_OS_MACOS
@@ -679,6 +684,8 @@ QString SoftwareUpdateDialog::installModeLabel() const {
     return tr("macOS portable archive");
   case update::InstallMode::WindowsPortableZip:
     return tr("Windows portable archive");
+  case update::InstallMode::WindowsInstaller:
+    return tr("Windows installed package");
   case update::InstallMode::LinuxPortableTar:
     return tr("Linux portable archive");
   case update::InstallMode::LinuxDeb:

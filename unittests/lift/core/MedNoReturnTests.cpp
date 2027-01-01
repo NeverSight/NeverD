@@ -52,6 +52,8 @@ MedFunc function(va_t Entry, std::initializer_list<MedBlock> Blocks) {
   Func.Entry = Entry;
   Func.Name = "sub_" + std::to_string(Entry);
   Func.Blocks.assign(Blocks.begin(), Blocks.end());
+  // These hand-built graphs represent all of the fixture's instructions.
+  Func.CompleteLiftCoverage = true;
   return Func;
 }
 
@@ -136,6 +138,24 @@ TEST(MedNoReturn, ACompletelyLiftedLoopNeverReturns) {
       EXPECT_EQ(Funcs[1].DoesNotReturn, Proven);
       EXPECT_EQ(Funcs[0].DoesNotReturn, Proven);
       EXPECT_EQ(Funcs[0].Blocks[0].Ops[0].DoesNotReturn, Proven);
+    }
+}
+
+TEST(MedNoReturn, AArch64TerminalArmDoesNotProveAnUnseenSibling) {
+  for (bool Complete : {false, true})
+    for (bool UnknownBranch : {false, true}) {
+      auto Body = function(0x2000, {block(0, {}, {1}), block(1, {trapOp()})});
+      Body.CompleteLiftCoverage = Complete;
+      if (UnknownBranch)
+        Body.UnsafeIndirectBranchAddresses.insert(Body.Entry);
+      std::vector<MedFunc> Functions = {
+          function(0x1000, {block(0, {callOp(Body.Entry), returnOp()})}),
+          std::move(Body)};
+      propagateInternalNoReturn(Functions, Arch::AArch64);
+      const bool Proved = Complete && !UnknownBranch;
+      EXPECT_EQ(Functions[1].DoesNotReturn, Proved);
+      EXPECT_EQ(Functions[0].DoesNotReturn, Proved);
+      EXPECT_EQ(Functions[0].Blocks[0].Ops[0].DoesNotReturn, Proved);
     }
 }
 

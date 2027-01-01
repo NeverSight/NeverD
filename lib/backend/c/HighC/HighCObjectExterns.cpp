@@ -17,6 +17,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include <algorithm>
 
@@ -100,6 +101,10 @@ void HighCWriter::writeObjectExternDeclarations() {
     OS.write_escaped(Name);
     OS << "\");\n";
   };
+  if (const auto &Sites = Opts.Image->X86LinuxSites)
+    for (const auto &[Key, Name] : Sites->SectionLabels)
+      if (ExternalDataNames.contains(Name))
+        Declare(Name);
   for (const auto &[Addr, Label] : TextLabels)
     Declare(Label);
   if (const auto &Kernel = Opts.Image->AArch64LinuxKernel)

@@ -19,7 +19,9 @@
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/DebugContext.h"
+#include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -224,6 +226,105 @@ TEST(MedLLVMDirectData, UnrelatedCodePointersDoNotBlockFiniteBytes) {
               }
           EXPECT_EQ(Reads, 1u);
         }
+}
+
+TEST(MedLLVMDirectData,
+     KernelCallbackAddressAndCallShareTheOmittedDeclaration) {
+  auto Image = image(Arch::AArch64, BinaryFormat::ELF);
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  constexpr va_t Consume = CodeVA + 0x400, Publish = Consume + 16;
+  auto Code = [](va_t Target) {
+    return MedVar::makeConst(Target, 8, ConstantAddressProvenance::CodeAddress);
+  };
+  MedVar Pointer;
+  Pointer.Kind = MedVar::Param;
+  Pointer.Id = 0;
+  Pointer.Size = 8;
+  Pointer.TheArch = Image.Arch;
+  auto PublishAddress = function(Image);
+  auto DirectCall = function(Image, CodeVA + 0x100);
+  auto Pointee = NdType::makePtr(NdType::makeVoid());
+  DirectCall.Params.push_back(Pointer);
+  DirectCall.TypedParams.push_back({"data", Pointee});
+
+  // Both consumers have an explicit void(void *) declaration. Only one
+  // receives an address that is itself the target of the other call.
+  const auto Bind = [&](MedFunc &F, va_t Entry, const char *Name, MedVar Arg) {
+    Image.addSymbol(Name, Entry, 8, true).Origin = NameOrigin::Stated;
+    auto Hint = std::make_shared<SourceCallTypeHint>();
+    Hint->CallKind = SourceCallTypeHint::Kind::Native;
+    Hint->TargetAddress = Entry;
+    Hint->TargetName = Name;
+    Hint->Signature.Origin = SourceFunctionTypeHint::OriginKind::ExplicitSource;
+    Hint->Signature.ReturnType = NdType::makeVoid();
+    Hint->Signature.Parameters = {{"data", Pointee}};
+    std::string Error;
+    ASSERT_TRUE(assignAnalystCallABI(*Hint, Image.Arch, Image.Format, Error))
+        << Error;
+    F.CC = CallingConv::ARM_AAPCS;
+    auto &Op = F.Blocks.front().Ops.emplace_back();
+    Op.Addr = F.Entry;
+    Op.Opcode = NdOp::CALL;
+    Op.SourceCallHint = Hint;
+    Op.addInput(Code(Entry));
+    Op.addInput(Arg);
+    auto &Call = F.CallInfos.emplace_back();
+    Call.BlockId = Call.OpIdx = 0;
+    Call.TargetAddr = Entry;
+    Call.TargetName = Name;
+    Call.SourceCallHint = Hint;
+    Call.IntegerRegisterArgCount = 1;
+    Call.Args = {Arg};
+    finish(F, Image);
+  };
+  Bind(PublishAddress, Publish, "publish", Code(Consume));
+  Bind(DirectCall, Consume, "consume", Pointer);
+  ASSERT_FALSE(HasFatalFailure());
+  std::vector<MedFunc> Functions{PublishAddress, DirectCall};
+  for (unsigned Pass = 0; Pass != 3; ++Pass) {
+    SCOPED_TRACE(Pass);
+    // The address can appear before its first call, in a separate shard,
+    // or after the call has already established the declaration.
+    const bool Split = Pass == 1;
+    if (Pass == 2)
+      std::swap(Functions[0], Functions[1]);
+    MedLLVMEmitter Emitter;
+    Emitter.setPreserveUnknownSourceValues(true);
+    Emitter.setAnalysisRecoveryForSource(true);
+    Emitter.setOriginalImageStorageForSource(true);
+    const std::vector<char> Mask{1, 0};
+    if (Split) {
+      Emitter.setMaskedBodiesOwnedElsewhere(true);
+      auto Unit = Emitter.checkUnitForShards(Functions, Image.Arch, &Image);
+      ASSERT_TRUE(Unit);
+      Emitter.setCheckedUnit(Unit);
+    }
+    llvm::LLVMContext Context;
+    auto Module =
+        Emitter.emit(Functions, Context, "callback", Image.Arch, {}, &Image,
+                     Image.Format, Split, Split ? &Mask : nullptr);
+    ASSERT_TRUE(Module);
+    ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    auto *Decl = Module->getFunction("consume");
+    ASSERT_TRUE(Decl);
+    EXPECT_TRUE(Decl->isDeclaration());
+    EXPECT_TRUE(Decl->getReturnType()->isVoidTy());
+    EXPECT_FALSE(Decl->isVarArg());
+    ASSERT_EQ(Decl->arg_size(), 1u);
+    EXPECT_TRUE(Decl->getArg(0)->getType()->isPointerTy());
+    if (Split)
+      continue;
+    unsigned Calls = 0;
+    for (auto *User : Decl->users())
+      if (auto *Site = llvm::dyn_cast<llvm::CallBase>(User);
+          Site && Site->getCalledFunction() == Decl) {
+        ASSERT_EQ(Site->arg_size(), 1u);
+        EXPECT_TRUE(Site->getArgOperand(0)->getType()->isPointerTy());
+        EXPECT_FALSE(llvm::isa<llvm::Constant>(Site->getArgOperand(0)));
+        ++Calls;
+      }
+    EXPECT_EQ(Calls, 1u);
+  }
 }
 
 // Each shard of a unit checks the bodies it writes. What a shard would

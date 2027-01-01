@@ -9,6 +9,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../ir/AArch64/AArch64PrivateRegisters.h"
+#include "AArch64LinuxCallProbes.h"
 #include "MIPS/MIPS16ReturnAdapter.h"
 #include "PipelineCallAbiDetail.h"
 #include "PipelineDebugReceivers.h"
@@ -20,6 +22,7 @@
 #include "PipelineSEHRuntimeMemory.h"
 #include "PipelineSourceStackAccesses.h"
 #include "PipelineTrimStorage.h"
+#include "X86/I386OutputCalls.h"
 #include "X86/X64CallRCX.h"
 #include "X86/X64FillReturn.h"
 
@@ -36,10 +39,13 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/low/ThumbCxxFrame.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
+#include "neverd/ir/med/AArch64/AArch64LinuxCallbacks.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -61,6 +67,7 @@
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
@@ -68,6 +75,8 @@
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
+#include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Parallel.h"
 
@@ -81,6 +90,8 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -320,6 +331,37 @@ prepareSourceStackBody(const MedFunc &Source, const BinaryImage &Image,
 }
 
 namespace {
+
+// Both int(void) and int(u32) exist, including a return to the latter in
+// newer trees. The first joined straight-line step must replace X0 before
+// any call or branch. Its reads are exactly the incoming bytes used before
+// that write. No conclusion follows from a later call clobbering X0.
+std::optional<SourceFunctionTypeHint>
+hypInitProtectionSignature(const BinaryImage &Image, const LowFunc &Body) {
+  if (Body.AnalysisOnly || !Body.hasCompleteLiftCoverage() ||
+      !Body.UnsafeIndirectBranchAddresses.empty() || Body.Blocks.empty() ||
+      Body.Blocks.front().StartAddr != Body.Entry ||
+      !Body.Blocks.front().Preds.empty())
+    return std::nullopt;
+  const auto Effect = localRegisterEffect(Image, Body);
+  if (Effect.Incomplete || Effect.UnknownEntryReads ||
+      Effect.UnknownObservers || Effect.Blocks.empty() ||
+      Effect.Blocks.front().Steps.empty())
+    return std::nullopt;
+  const auto &Prefix = Effect.Blocks.front().Steps.front();
+  if (Prefix.Callee != InvalidVA || Prefix.UnknownCall ||
+      Prefix.UnknownTailCall || Prefix.FixedArguments || Prefix.TailCallee ||
+      Prefix.FixedTailCall || Prefix.Exits || !(Prefix.Kills & 1) ||
+      llvm::any_of(llvm::ArrayRef(Prefix.Reads).slice(1, 7),
+                   [](uint8_t Width) { return Width != 0; }))
+    return std::nullopt;
+  if (Prefix.Reads[0] == 4)
+    return linuxKernelRoutineSignature(
+        AArch64LinuxRoutineABI::KVMHypInitProtection);
+  if (Prefix.Reads[0] == 0)
+    return linuxKernelRoutineSignature(AArch64LinuxRoutineABI::IntFunction);
+  return std::nullopt;
+}
 
 // Linux cpu_idle_poll has an int result, but when no caller uses it the
 // compiler can omit the result entirely. Only restore the source width for
@@ -925,6 +967,155 @@ void settleObjectRegions(
   });
 }
 
+/// A specialized kernel routine can still take its out-pointer in e.g. X4
+/// although neither X2 nor X3 is read on this build. Demand a proof only
+/// for a physical BL with an explicit hole before a determined argument.
+/// The callee need not be among the functions selected for decompilation.
+void settleSparseKernelCalls(
+    const BinaryImage &Image, PipelineResult &Result,
+    llvm::ArrayRef<LowFunc> Originals,
+    const std::map<va_t, llvm::ArrayRef<LowBlock>> &OriginalBlocks) {
+  const auto &Kernel = *Image.AArch64LinuxKernel;
+  const auto Eligible = [&](va_t Entry) {
+    return !Result.CallUserPrototypes.get().contains(Entry) &&
+           !Result.callArgumentSources().contains(Entry) &&
+           !Image.functionHasBytePatch(Entry);
+  };
+  using Slot = std::pair<MedVar *, GPRFamilyMask>;
+  std::map<va_t, llvm::SmallVector<Slot, 2>> Pending;
+  for (MedFunc &F : Result.MedFuncs) {
+    if (F.SkippedSSA || F.CallInfos.empty())
+      continue;
+    std::optional<UndeterminedCallValues> Values;
+    std::set<SourceCallOccurrenceKey> Transfers;
+    llvm::SmallDenseMap<int, const MedBlock *, 8> Blocks;
+    size_t Work = limits::ir::kSourceEntrySpillWork;
+    for (auto &Call : F.CallInfos) {
+      const auto N = Call.Args.size();
+      if (N < 4 || N > 8 || Call.IsIndirect || Call.SourceCallHint ||
+          Call.ArgumentsFromPrototype || Call.ArgumentsInCalleeRegisterOrder ||
+          Call.IntegerRegisterArgCount < static_cast<int>(N) ||
+          Call.FloatingRegisterArgCount > 0 || Call.VarArgFixedCount >= 0 ||
+          !Call.StackArgumentOffsets.empty() || Call.BlockId < 0 ||
+          Call.OpIdx < 0)
+        continue;
+      // X0-X1 can also carry implicit results. A missing suffix is not
+      // evidence of a slot: leave arity to the ordinary call recovery.
+      auto Middle = llvm::ArrayRef(Call.Args).drop_front(2).drop_back();
+      if (!llvm::any_of(
+              Middle,
+              [](const MedVar &V) { return V.Kind == MedVar::Unspecified; }) ||
+          Result.CallPrototypeArguments.get().contains(Call.TargetAddr) ||
+          !Eligible(Call.TargetAddr))
+        continue;
+      if (!Values) {
+        auto Low = OriginalBlocks.find(F.Entry);
+        if (Low == OriginalBlocks.end())
+          break;
+        for (const auto &B : Low->second)
+          for (const auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::CALL)
+              if (auto Site = sourceCallOccurrenceKey(Op, Image.Arch))
+                Transfers.insert(*Site);
+        for (const auto &B : F.Blocks)
+          Blocks.try_emplace(B.Id, &B);
+        Values.emplace(F);
+      }
+      const MedBlock *B = Blocks.lookup(Call.BlockId);
+      if (!B || static_cast<size_t>(Call.OpIdx) >= B->Ops.size())
+        continue;
+      const MedOp &Op = B->Ops[Call.OpIdx];
+      if (Op.Opcode != NdOp::CALL || Op.IsTailCall || Op.SourceCallHint ||
+          !Op.NumInputs || !Op.Inputs[0].isConst() ||
+          Op.Inputs[0].ConstVal != Call.TargetAddr ||
+          !Transfers.contains(
+              {Op.Addr, Op.OriginSeq, NdOp::CALL, Call.TargetAddr}) ||
+          Values->contains(Call.Args.back(), Work) || !Work)
+        continue;
+      for (size_t I = 2; I + 1 < N; ++I)
+        if (Values->contains(Call.Args[I], Work))
+          Pending[Call.TargetAddr].emplace_back(&Call.Args[I],
+                                                GPRFamilyMask{1} << I);
+    }
+  }
+  if (Pending.empty())
+    return;
+
+  // Visit each distinct target once per wave. Keep only masks between
+  // waves: a bounded lift of an omitted body expires after its visit.
+  std::map<va_t, const LowFunc *> Selected;
+  for (const LowFunc &F : Originals)
+    Selected.try_emplace(F.Entry, &F);
+  const auto Visit = [&](const auto &Entries, auto Inspect) {
+    llvm::SmallVector<va_t, 4> Missing;
+    for (va_t Entry : Entries)
+      if (const auto It = Selected.find(Entry); It != Selected.end()) {
+        if (!It->second->AnalysisOnly)
+          Inspect(*It->second);
+      } else
+        Missing.push_back(Entry);
+    if (!Missing.empty())
+      visitOmittedCallSignatureBodies(Image, Result, Missing, Inspect);
+  };
+
+  // An early call can precede the first local writes to the missing
+  // registers. Follow one level only. A contract restricts observations,
+  // never kills: even after a no-argument call the body can read X2/X3.
+  std::map<va_t, GPRFamilyMask> Fixed;
+  const auto Inputs = [&](const LowFunc &F) {
+    std::optional<va_t> First;
+    for (const LowBlock &B : F.Blocks)
+      for (const LowOp &Op : B.Ops) {
+        if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+          continue;
+        va_t Target = Op.Inputs[0].Offset;
+        if (!Eligible(Target))
+          continue;
+        if (const auto It = Kernel.RoutineABIs.find(Target);
+            It != Kernel.RoutineABIs.end() &&
+            (It->second == AArch64LinuxRoutineABI::VoidFunction ||
+             It->second == AArch64LinuxRoutineABI::NoReturnVoidFunction))
+          Fixed.try_emplace(Target, 0);
+        else if (!First && &B == &F.Blocks.front())
+          First = Target;
+      }
+    return First;
+  };
+  const auto Apply = [&](const LowFunc &F) {
+    auto Mask = unreadAArch64Arguments(Image, F, Fixed);
+    bool Missing = false;
+    for (const auto &[Arg, Bit] : Pending.at(F.Entry)) {
+      if (Mask & Bit)
+        *Arg =
+            MedVar::makeConst(0, Arg->Size, ConstantAddressProvenance::Scalar);
+      else
+        Missing = true;
+    }
+    return Missing;
+  };
+  std::set<va_t> Helpers;
+  llvm::SmallVector<va_t, 4> Retry;
+  Visit(llvm::make_first_range(Pending), [&](const LowFunc &F) {
+    auto First = Inputs(F);
+    if (Apply(F) && First &&
+        Helpers.size() <
+            limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads) {
+      Helpers.insert(*First);
+      Retry.push_back(F.Entry);
+    }
+  });
+  std::map<va_t, GPRFamilyMask> Proven;
+  Visit(Helpers, [&](const LowFunc &F) {
+    Inputs(F);
+    if (auto Unread = unreadAArch64Arguments(Image, F, Fixed))
+      Proven.emplace(F.Entry, ~Unread);
+  });
+  if (!Proven.empty()) {
+    Fixed.merge(Proven);
+    Visit(Retry, [&](const LowFunc &F) { Apply(F); });
+  }
+}
+
 } // namespace
 
 void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
@@ -984,35 +1175,45 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     if (Image.Arch == Arch::X86 && Image.abiFormat() == BinaryFormat::COFF)
       markRegistrationFilterSaves(Func);
     markKeptRegisterSpills(Func, Image.Arch, Image.abiFormat(), &Image);
-    // Some lockdep builds never consume the historical nested argument
-    // in x1, but still consume the return address in x2. Keep its position.
+    // A specialized-away register must not shift later arguments. Keep the
+    // position of lockdep's nested flag before the return address, or the
+    // preferred NUMA node before the nodemask. Never replace a supplied word.
     if (Image.AArch64LinuxKernel && !Result.CallUnreadGPRs.get().empty()) {
       std::optional<UndeterminedCallValues> Values;
       size_t Work = limits::ir::kSourceEntrySpillWork;
       for (auto &Call : Func.CallInfos) {
         // Args may have been trimmed after the register-bank estimate.
-        if (Call.IsIndirect || Call.SourceCallHint || Call.Args.size() != 3 ||
-            Call.IntegerRegisterArgCount < 3 ||
+        if (Call.IsIndirect || Call.SourceCallHint ||
+            (Call.Args.size() != 3 && Call.Args.size() != 4) ||
+            Call.IntegerRegisterArgCount < static_cast<int>(Call.Args.size()) ||
             Call.FloatingRegisterArgCount > 0 ||
             !Call.StackArgumentOffsets.empty() || Call.ArgumentsFromPrototype ||
             Call.ArgumentsInCalleeRegisterOrder)
           continue;
+        const unsigned Position = Call.Args.size() - 2;
         const auto Proof = Result.CallUnreadGPRs.find(Call.TargetAddr);
-        if (Proof == Result.CallUnreadGPRs.end() || !(Proof->second & 2))
+        if (Proof == Result.CallUnreadGPRs.end() ||
+            !(Proof->second & (GPRFamilyMask{1} << Position)))
           continue;
         const auto &ABIs = Image.AArch64LinuxKernel->RoutineABIs;
+        const auto Expected = Position == 1
+                                  ? AArch64LinuxRoutineABI::LockRelease
+                                  : AArch64LinuxRoutineABI::NodePageAllocation;
         if (const auto It = ABIs.find(Call.TargetAddr);
-            It == ABIs.end() ||
-            It->second != AArch64LinuxRoutineABI::LockRelease)
+            It == ABIs.end() || It->second != Expected)
           continue;
         if (!Values)
           Values.emplace(Func);
-        if (Values->contains(Call.Args[1], Work))
-          Call.Args[1] = MedVar::makeConst(0, Call.Args[1].Size,
-                                           ConstantAddressProvenance::Scalar);
+        MedVar &Argument = Call.Args[Position];
+        if (Values->contains(Argument, Work))
+          Argument = MedVar::makeConst(0, Argument.Size,
+                                       ConstantAddressProvenance::Scalar);
       }
     }
   }
+  if (Image.Arch == Arch::AArch64 && Image.AArch64LinuxKernel &&
+      !Image.IsRelocatable)
+    settleSparseKernelCalls(Image, Result, Originals, OriginalBlocks);
   // A pair-aligned wide argument leaves the lane before it unset.  Where a
   // callee's body never reads such a position, its callers pass zero there
   // instead of the value no one determined.  Every proof reads the bodies as
@@ -1694,6 +1895,219 @@ struct ARM64SourceFrames {
   }
 };
 
+enum class I386Visitor { None, Predicate, Visit, Next };
+
+I386Visitor
+forwardedI386Visitor(llvm::ArrayRef<LowOp> Before,
+                     const DWARFDebugContext::I386RegisterForward &Call) {
+  const auto Base = Call.RecordRegister ? Call.RecordRegister : x86reg::RBP;
+  const auto Reload = [&](uint64_t Reg, int8_t Offset) {
+    const int Disp = Offset + (Call.RecordRegister ? 0 : 8);
+    const size_t Count = Disp ? 5 : 4;
+    if (Before.size() < Count)
+      return false;
+    const auto Ops = Before.take_back(Count);
+    const auto &Copy = Ops.back();
+    if (Ops.front().Addr != Copy.Addr || Copy.Opcode != NdOp::COPY ||
+        Copy.Output != NdVar::reg(Reg, 4) ||
+        Copy.Inputs[0] != Ops[Count - 2].Output ||
+        !i386WordLoad(Ops.drop_back(), Base, Disp))
+      return false;
+    Before = Before.drop_back(Count);
+    return true;
+  };
+  // For a one-input dispatch the target occupies EDX. Match its load
+  // after the EAX copy, not a prior arithmetic result or an entry value.
+  const bool Visit =
+      Call.NextMethodOffset && Reload(Call.TargetRegister, Call.TargetOffset);
+  if (Call.NextMethodOffset && !Visit &&
+      !Reload(Call.TargetRegister, *Call.NextMethodOffset))
+    return I386Visitor::None;
+  if (Before.empty())
+    return I386Visitor::None;
+  const auto &Move = Before.back();
+  if (Move.Opcode != NdOp::COPY || Move.Output != NdVar::reg(x86reg::RAX, 4) ||
+      Move.Inputs[0] != NdVar::reg(Call.CursorRegister, 4))
+    return I386Visitor::None;
+  if (Call.NextMethodOffset)
+    return Visit ? I386Visitor::Visit : I386Visitor::Next;
+  Before = Before.drop_back();
+
+  // The loop may preserve its previous node between the member loads
+  // and the cursor copy. Accept only a frame spill and a move into that
+  // same unrelated saved register, never a clobber of either input.
+  if (Call.RecordRegister && Before.size() >= 5 &&
+      Before.back().Opcode == NdOp::COPY &&
+      Before.back().Inputs[0] == NdVar::reg(x86reg::RAX, 4)) {
+    const auto Save = Before.take_back(5);
+    const auto Dest = Save.back().Output;
+    const auto &Store = Save[3];
+    const auto Offset = int64_t(Save[1].Inputs[1].Offset);
+    if ((Dest != NdVar::reg(x86reg::RBX, 4) &&
+         Dest != NdVar::reg(x86reg::RSI, 4) &&
+         Dest != NdVar::reg(x86reg::RDI, 4)) ||
+        Dest == NdVar::reg(Call.RecordRegister, 4) ||
+        Dest == NdVar::reg(Call.CursorRegister, 4) ||
+        Store.Opcode != NdOp::STORE ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.Inputs[0] != Save[2].Output || Store.Inputs[1] != Dest ||
+        Store.Addr != Save.front().Addr || Offset >= 0 || Offset % 4 ||
+        !i386WordAddress(Save.take_front(3), x86reg::RBP, Offset))
+      return I386Visitor::None;
+    Before = Before.drop_back(Save.size());
+  }
+
+  return Reload(Call.TargetRegister, Call.TargetOffset) &&
+                 Reload(x86reg::RDX, Call.ContextOffset)
+             ? I386Visitor::Predicate
+             : I386Visitor::None;
+}
+
+// The compiler can omit stack call-site DIEs. Do not infer the suffix
+// from the caller's prototype alone: require one matching PUSH [ebp+k]
+// for each incoming word, in reverse stack order and without a gap.
+bool forwardedI386Stack(llvm::ArrayRef<LowOp> Before, unsigned Words) {
+  const auto SP = NdVar::reg(x86reg::RSP, 4);
+  const auto BP = NdVar::reg(x86reg::RBP, 4);
+  if (Before.size() > limits::kMaxCallSetupStackProofWork)
+    return false;
+  unsigned Pushed = 0;
+  while (!Before.empty()) {
+    const auto &Store = Before.back();
+    Before = Before.drop_back();
+    if (Store.Opcode != NdOp::STORE) {
+      if (Store.Output == SP || Store.Output == BP ||
+          Store.Opcode == NdOp::CALL || Store.Opcode == NdOp::INDIR_CALL ||
+          Store.Opcode == NdOp::INTRINSIC)
+        break;
+      continue;
+    }
+    if (Store.NumInputs != 2 || Store.Inputs[0] != SP ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Before.size() < 5)
+      break;
+    const auto Push = Before.take_back(5);
+    const auto &Load = Push[3], &Sub = Push[4];
+    if (Push.front().Addr != Store.Addr)
+      break;
+    if (Pushed == Words ||
+        !i386WordLoad(Push.take_front(4), x86reg::RBP, 8 + Pushed * 4) ||
+        Store.Inputs[1] != Load.Output || Sub.Opcode != NdOp::INT_SUB ||
+        Sub.Output != SP || Sub.Inputs[0] != SP || !Sub.Inputs[1].isConst() ||
+        Sub.Inputs[1].Offset != 4)
+      return false;
+    ++Pushed;
+    Before = Before.drop_back(Push.size());
+  }
+  return Pushed == Words;
+}
+
+struct I386ForwardResults {
+  std::set<va_t> Pairs;
+  LowToMedConverter::LinuxCallbackSites Methods;
+};
+
+void bindI386RegisterForwards(
+    const BinaryImage &Image, const LowFunc &F,
+    const FixedIntegerCallArguments &Args,
+    const std::map<va_t, DWARFDebugContext::I386RegisterForward> &Forwards,
+    DebugVirtualCallArguments &Sites, I386ForwardResults *Results) {
+  if (Args.Parameters.size() < 2 || Image.functionHasBytePatch(F.Entry))
+    return;
+  if (Args.Parameters.size() <= 3 && !Results) {
+    const auto It = Forwards.lower_bound(F.Entry);
+    if (It == Forwards.end() || It->second.Caller != F.Entry)
+      return;
+  }
+  for (const auto &B : F.Blocks)
+    for (const auto &Inst : B.InstructionBoundaries) {
+      if (Inst.OpCount != 1)
+        continue;
+      const auto &Op = B.Ops[Inst.FirstOp];
+      if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
+          Op.NumInputs != 1)
+        continue;
+      const auto It = Forwards.find(Inst.Address + Inst.Size);
+      if (It == Forwards.end() || It->second.Caller != F.Entry)
+        continue;
+      const auto Reg = It->second.TargetRegister;
+      if (Op.Opcode == NdOp::CALL
+              ? (!Op.Inputs[0].isConst() ||
+                 x86LinuxRetpolineRegister(Image, Op.Inputs[0].Offset) != Reg)
+              : Op.Inputs[0] != NdVar::reg(Reg, 4))
+        continue;
+      const SourceCallOccurrenceKey Site{Op.Addr, Op.Seq, NdOp::INDIR_CALL,
+                                         std::nullopt};
+      if (Sites.Floating.contains(Site))
+        continue;
+      if (const unsigned Outputs = It->second.Outputs) {
+        if (!Results || Args.Parameters.size() <= 3 ||
+            Sites.Integers.contains(Site))
+          continue;
+        X86LinuxCall Method;
+        if (It->second.ReturnsStatus)
+          Method.Result = x86reg::RAX;
+        else
+          Method.ResultBytes = 0;
+        auto &Inputs = Method.Arguments.Parameters;
+        Inputs.assign(Args.Parameters.begin(), Args.Parameters.begin() + 3);
+        for (unsigned I = 1; I < Outputs; ++I)
+          Inputs.push_back({SourceABICarrierKind::Stack, 0, int64_t(I) * 4, 4});
+        Results->Methods.try_emplace(Site, std::move(Method));
+        continue;
+      }
+      if (It->second.CursorRegister) {
+        if (Args.Parameters.size() > 3 || !F.hasCompleteLiftCoverage() ||
+            Sites.Integers.contains(Site))
+          continue;
+        const auto Method = forwardedI386Visitor(
+            llvm::ArrayRef(B.Ops).take_front(Inst.FirstOp), It->second);
+        if (Method == I386Visitor::None)
+          continue;
+        // Consume the actual EAX/EDX values, not the entry arguments.
+        FixedIntegerCallArguments Visitor;
+        const unsigned Words = It->second.NextMethodOffset ? 1 : 2;
+        Visitor.Parameters.assign(Args.Parameters.begin(),
+                                  Args.Parameters.begin() + Words);
+        // Only the actual void member proves there is no result. Also
+        // require the cursor to overwrite all of EAX before any read;
+        // if the code disagrees, retain the ordinary return carrier.
+        const auto After = llvm::ArrayRef(B.Ops).drop_front(Inst.FirstOp + 1);
+        const auto AX = NdVar::reg(x86reg::RAX, 4);
+        if (Results && Op.Output == AX &&
+            (Method == I386Visitor::Next ||
+             (Method == I386Visitor::Visit && !After.empty() &&
+              After.front().Opcode == NdOp::COPY &&
+              After.front().Output == AX &&
+              After.front().Inputs[0] ==
+                  NdVar::reg(It->second.CursorRegister, 4)))) {
+          X86LinuxCall ABI;
+          ABI.Arguments = std::move(Visitor);
+          if (Method == I386Visitor::Next)
+            ABI.Result = x86reg::RAX;
+          else
+            ABI.ResultBytes = 0;
+          Results->Methods.try_emplace(Site, std::move(ABI));
+        } else
+          Sites.Integers.try_emplace(Site, std::move(Visitor));
+        continue;
+      }
+      if (It->second.ReturnsPair) {
+        if (!Results || Args.Parameters.size() != 3)
+          continue;
+      } else if (Args.Parameters.size() <= 3 ||
+                 !forwardedI386Stack(
+                     llvm::ArrayRef(B.Ops).take_front(Inst.FirstOp),
+                     Args.Parameters.size() - 3))
+        continue;
+      // LowToMed translates a checked retpoline into the same register
+      // dispatch as a native indirect call. Keep the mutable target.
+      if (Sites.Integers.try_emplace(Site, Args).second &&
+          It->second.ReturnsPair)
+        Results->Pairs.insert(Op.Addr);
+    }
+}
+
 } // namespace
 
 bool refuseObservedCallReturnReads(const BinaryImage &Image,
@@ -1730,6 +2144,121 @@ bool refuseObservedCallReturnReads(const BinaryImage &Image,
   }
   return applyMedIRRefusals(Result, Refused, FailsRun);
 }
+
+namespace {
+
+// The synthetic flag and register copies in LowIR have already been removed.
+// Only an immediate extraction from the original word, with an optional low
+// register view, is evidence for the inline bit index.
+std::optional<unsigned> singleBitUse(llvm::ArrayRef<MedOp> Ops) {
+  auto Value = Ops.front().Output;
+  unsigned Shift = 0;
+  bool Narrowed = false;
+  for (const auto &Op : Ops.drop_front()) {
+    if (Op.Dead)
+      continue;
+    if (Op.NumInputs != 2 || Op.Inputs[0] != Value ||
+        Op.Inputs[0].Size != Value.Size || !Op.Inputs[1].isConst())
+      return std::nullopt;
+    const uint64_t Imm = Op.Inputs[1].ConstVal;
+    if (Op.Opcode == NdOp::INT_RIGHT && !Shift && !Narrowed && Imm &&
+        Imm < 32 && Op.Output.Size == Value.Size)
+      Shift = static_cast<unsigned>(Imm);
+    else if (Op.Opcode == NdOp::SUBBYTES && !Narrowed && !Imm &&
+             Value.Size == 8 && Op.Output.Size == 4)
+      Narrowed = true;
+    else if (Op.Opcode == NdOp::INT_AND && std::has_single_bit(Imm) &&
+             Op.Output.Size == Value.Size && Shift + std::countr_zero(Imm) < 32)
+      return Shift + std::countr_zero(Imm);
+    else
+      return std::nullopt;
+    Value = Op.Output;
+  }
+  return std::nullopt;
+}
+
+// The address in SSA can be propagated through an earlier pointer load.
+// Use the original instruction for the physical register and displacement.
+bool wordLoadBase(llvm::ArrayRef<LowOp> Ops, int Seq, unsigned Word,
+                  uint64_t &Base, int64_t &Disp) {
+  if (Ops.size() < 3 || Ops.size() > 5)
+    return false;
+  const auto &Copy = Ops.front(), &Load = Ops[Ops.size() - 2],
+             &Out = Ops.back();
+  if (Copy.Opcode != NdOp::COPY || !Copy.Inputs[0].isReg() ||
+      Copy.Inputs[0].Size != Word || Copy.Inputs[0].Offset == x86reg::RSP ||
+      !Copy.Output.isTemp() || Load.Opcode != NdOp::LOAD || Load.Seq != Seq ||
+      Load.Output.Size != Word || !Load.Output.isTemp() ||
+      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Out.Opcode != NdOp::COPY || Out.Inputs[0] != Load.Output ||
+      !Out.Output.isReg())
+    return false;
+  Base = Copy.Inputs[0].Offset;
+  Disp = 0;
+  Ops = Ops.drop_front().drop_back(2);
+  if (!Ops.empty() && Ops.front().Opcode == NdOp::INT_ADD) {
+    const auto &Add = Ops.front();
+    if (Add.Inputs[0] != Copy.Output || Add.Output != Copy.Output ||
+        !Add.Inputs[1].isConst() || Add.Inputs[1].Offset > INT32_MAX)
+      return false;
+    Disp = Add.Inputs[1].Offset;
+    Ops = Ops.drop_front();
+  }
+  if (Word == 8)
+    return Ops.empty() && Load.Inputs[0] == Copy.Output;
+  return Ops.size() == 1 && Ops.front().Opcode == NdOp::INT_ZEXT &&
+         Ops.front().Inputs[0] == Copy.Output &&
+         Load.Inputs[0] == Ops.front().Output;
+}
+
+void retainInlineWordBitReads(const BinaryImage &Image,
+                              PipelineResult &Result) {
+  std::vector<DWARFDebugContext::WordBitRead> Reads;
+  std::vector<MedOp *> Loads;
+  const unsigned Word = Image.getPointerSize();
+  for (auto [I, F] : llvm::enumerate(Result.MedFuncs)) {
+    const auto &Low = Result.LowFuncs[I];
+    if (F.SkippedSSA || !F.CompleteLiftCoverage || Low.AnalysisOnly ||
+        F.Entry != Low.Entry)
+      continue;
+    llvm::SmallDenseMap<va_t, std::pair<MedOp *, unsigned>, 4> Tests;
+    for (auto &B : F.Blocks)
+      for (auto [J, Op] : llvm::enumerate(B.Ops)) {
+        if (Op.Opcode != NdOp::LOAD || Op.Dead || Op.SourceObserved ||
+            Op.NumInputs != 1 || Op.Output.Size != Word || Op.OriginSeq < 0 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
+          continue;
+        if (const auto Bit =
+                singleBitUse(llvm::ArrayRef(B.Ops).drop_front(J))) {
+          auto [At, Fresh] = Tests.try_emplace(Op.Addr, &Op, *Bit);
+          if (!Fresh)
+            At->second.first = nullptr;
+        }
+      }
+    if (Tests.empty())
+      continue;
+    for (const auto &B : Low.Blocks)
+      for (const auto &Inst : B.InstructionBoundaries) {
+        auto It = Tests.find(Inst.Address);
+        if (It == Tests.end() || !It->second.first)
+          continue;
+        auto [Load, Bit] = It->second;
+        uint64_t Base;
+        int64_t Disp;
+        auto Ops = checkedInstructionOperations(B, Inst);
+        if (!Ops || !wordLoadBase(*Ops, Load->OriginSeq, Word, Base, Disp))
+          continue;
+        Reads.push_back({F.Entry, Inst.Address, Inst.Size, Base, Disp, Bit});
+        Loads.push_back(Load);
+      }
+  }
+  if (!Reads.empty())
+    for (auto I : DWARFDebugContext::embeddedVolatileBitReads(Image, Reads))
+      Loads[I]->SourceObserved = true;
+}
+
+} // namespace
 
 //===----------------------------------------------------------------------===//
 // buildMedIR — Phase 2
@@ -1798,9 +2327,17 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
 
   std::map<va_t, SourceFunctionTypeHint> SourceEntryHints;
   std::map<va_t, FixedIntegerCallArguments> KernelEntryArguments;
+  llvm::SmallVector<va_t, 1> IdlePolls;
   for (const auto &[Entry, Hint] : SourceHints)
     SourceEntryHints.emplace(Entry, *Hint);
   std::map<va_t, AArch64LinuxRoutineABI> KernelArgumentProbes;
+  llvm::SmallDenseMap<va_t, unsigned, 8> WordCandidates;
+  std::set<va_t> WordResults;
+  AArch64BTFEvidence BTF;
+  std::map<va_t, GPRFamilyMask> AllocationCallInputs;
+  std::map<va_t, GPRFamilyMask> TrackingCallInputs;
+  std::map<va_t, GPRFamilyMask> PageTableCallInputs;
+  llvm::SmallVector<va_t, 32> VoidKernelTargets;
   if (Opts.usesSourceDeclarations() && Img.AArch64LinuxKernel) {
     std::shared_ptr<std::map<va_t, FixedIntegerCallArguments>> OmittedArguments;
     for (const auto &[Entry, ABI] : Img.AArch64LinuxKernel->RoutineABIs) {
@@ -1811,14 +2348,32 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         if (const auto Decl = Dbg->resolveFunction(Entry);
             Decl && Decl->ReturnType)
           continue;
-      if (ABI == AArch64LinuxRoutineABI::RCUEnterCommon ||
-          ABI == AArch64LinuxRoutineABI::LockRelease) {
+      // mm/page_alloc.c: current_alloc_flags(gfp_mask, alloc_flags)
+      // and static_key_count(key) can precede the first write to X2.
+      // Bound only the inputs they observe, not the registers they kill.
+      if (ABI == AArch64LinuxRoutineABI::CurrentAllocFlags ||
+          ABI == AArch64LinuxRoutineABI::StaticKeyCount) {
+        AllocationCallInputs.emplace(
+            Entry, ABI == AArch64LinuxRoutineABI::CurrentAllocFlags ? 3 : 1);
+        continue;
+      }
+      // mte_sync_tags has one or two parameters depending on the build.
+      // Its upper bound constrains forwarding, not its declaration.
+      if (ABI == AArch64LinuxRoutineABI::PageTagSync ||
+          ABI == AArch64LinuxRoutineABI::KVMHostStage2Memattr)
+        PageTableCallInputs.emplace(Entry, 3);
+      else if (ABI == AArch64LinuxRoutineABI::PageTableEntry)
+        PageTableCallInputs.emplace(Entry, 1);
+      if (ABI == AArch64LinuxRoutineABI::PageTagSync)
+        continue;
+      if (aarch64LinuxNeedsBody(ABI)) {
         KernelArgumentProbes.emplace(Entry, ABI);
         continue;
       }
       if (ABI == AArch64LinuxRoutineABI::CPUIdlePoll) {
         // The source has a void parameter list. A build may keep the return
         // value or optimize it away, so leave result recovery to the body.
+        IdlePolls.push_back(Entry);
         KernelEntryArguments.try_emplace(Entry);
         Result.CallEntryIntegerArguments.mutate().try_emplace(Entry);
         Result.CallPrototypeArguments.insert(Entry);
@@ -1827,17 +2382,105 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       if (auto Hint = aarch64LinuxSVEContext(ABI)
                           ? linuxSVEBankSignature(Img, Entry, ABI)
                           : linuxKernelRoutineSignature(ABI)) {
+        if (ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex)
+          KernelArgumentProbes.emplace(Entry, ABI);
+        const unsigned Bytes = Hint->ReturnLocation.ValueBytes;
+        if (Hint->ReturnLocation.Kind ==
+                SourceABICarrierKind::IntegerRegister &&
+            (Bytes == 1 || Bytes == 2 || Bytes == 4)) {
+          KernelArgumentProbes.emplace(Entry, ABI);
+          WordCandidates.try_emplace(Entry, Bytes);
+        }
+        if (ABI == AArch64LinuxRoutineABI::VoidFunction ||
+            ABI == AArch64LinuxRoutineABI::KVMGuestInitHook ||
+            ABI == AArch64LinuxRoutineABI::NullaryVoidHook)
+          VoidKernelTargets.push_back(Entry);
+        if (ABI == AArch64LinuxRoutineABI::ContextTrackingState)
+          TrackingCallInputs.emplace(Entry, 1); // offset in W0
+        // These contracts are fixed, scalar C calls. A patched body or an
+        // overriding declaration above must not acquire this proof.
+        if (ABI == AArch64LinuxRoutineABI::GFPZone ||
+            ABI == AArch64LinuxRoutineABI::VmallocToPFN ||
+            ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction)
+          AllocationCallInputs.emplace(
+              Entry,
+              ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ? 0 : 1);
+        // A validated EL1 frame saves interrupted X8 and the other GPRs
+        // in pt_regs. Bind the empty plan before stack/sret inference.
+        if (ABI == AArch64LinuxRoutineABI::ExceptionFrame ||
+            ABI == AArch64LinuxRoutineABI::ExceptionVectors)
+          KernelEntryArguments.try_emplace(Entry);
+
         // Instrumented callees often begin with a sanitizer callback.
         // Omitted bodies do not use source hints. Give them the same
         // physical inputs so they cannot forward x1-x7 into the callback
         // and thereby acquire seven fictitious parameters themselves.
-        if (ABI == AArch64LinuxRoutineABI::KASANAccess ||
+        // A verified exception body replays the complete assembly, including
+        // scratch reads. LDG preserves the non-tag bits of its destination;
+        // the ensuing UBFX extracts only the new tag. Neither X4 nor
+        // the preceding X3 slot is a source argument.
+        const bool PhysicalCopy =
+            ABI == AArch64LinuxRoutineABI::CopyUser &&
+            Img.AArch64LinuxKernel->ExceptionBodies.contains(Entry);
+        // Neither the page wrappers nor the fragment cache refill
+        // forward a caller's preferred_nid.
+        // __guest_enter saves the host registers and restores the guest
+        // before ERET. Those physical live-ins are not arguments from C.
+        const bool FixedEntry =
+            PhysicalCopy || ABI == AArch64LinuxRoutineABI::AllocatePages ||
+            ABI == AArch64LinuxRoutineABI::PageFragCacheRefill ||
+            ABI == AArch64LinuxRoutineABI::AllocateExactPages ||
+            ABI == AArch64LinuxRoutineABI::FreeExactPages ||
+            ABI == AArch64LinuxRoutineABI::DRMPrivateObjectInit ||
+            ABI == AArch64LinuxRoutineABI::KVMDestroyHypVM ||
+            ABI == AArch64LinuxRoutineABI::KVMModuleAllocDirect ||
+            ABI == AArch64LinuxRoutineABI::VmallocToPFN ||
+            ABI == AArch64LinuxRoutineABI::KVMPSCIHandler ||
+            ABI == AArch64LinuxRoutineABI::KVMPSCICPUOn ||
+            ABI == AArch64LinuxRoutineABI::KVMPSCICall ||
+            ABI == AArch64LinuxRoutineABI::GunyahMsgSend ||
+            ABI == AArch64LinuxRoutineABI::GunyahMsgRecv ||
+            ABI == AArch64LinuxRoutineABI::GunyahRMCall ||
+            ABI == AArch64LinuxRoutineABI::KVMGuestInitHook ||
+            ABI == AArch64LinuxRoutineABI::FreeUnrefPage ||
+            ABI == AArch64LinuxRoutineABI::FreePageOrder ||
+            ABI == AArch64LinuxRoutineABI::FreePagesOK ||
+            ABI == AArch64LinuxRoutineABI::FreePagesCore ||
+            ABI == AArch64LinuxRoutineABI::AllocateZeroedPage ||
+            ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
+            ABI == AArch64LinuxRoutineABI::KVMInit || aarch64LinuxTProxy(ABI) ||
+            ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex ||
+            ABI == AArch64LinuxRoutineABI::KVMArchInit ||
+            ABI == AArch64LinuxRoutineABI::KVMInitStatus ||
+            ABI == AArch64LinuxRoutineABI::KVMHypExecMappings ||
+            ABI == AArch64LinuxRoutineABI::KVMHypIOMappings ||
+            ABI == AArch64LinuxRoutineABI::KVMHypPrivateMapping ||
+            ABI == AArch64LinuxRoutineABI::LockClassInit ||
+            ABI == AArch64LinuxRoutineABI::FrequencyConstraintsInit ||
+            ABI == AArch64LinuxRoutineABI::DeviceQoSAllocate ||
+            ABI == AArch64LinuxRoutineABI::IRQModifyStatus ||
+            ABI == AArch64LinuxRoutineABI::MgmtDeviceFound ||
+            ABI == AArch64LinuxRoutineABI::MgmtDeviceFoundWithInstant ||
+            ABI == AArch64LinuxRoutineABI::KVMSwitchParams ||
+            ABI == AArch64LinuxRoutineABI::KVMSwitchPGD ||
+            ABI == AArch64LinuxRoutineABI::KVMVCPURun ||
+            ABI == AArch64LinuxRoutineABI::KVMVCPUHandler ||
+            ABI == AArch64LinuxRoutineABI::KVMVGICv3State ||
+            ABI == AArch64LinuxRoutineABI::VGICSetPhysState ||
+            ABI == AArch64LinuxRoutineABI::VGICGetPhysLineLevel ||
+            ABI == AArch64LinuxRoutineABI::KVMDebugSwitch ||
+            ABI == AArch64LinuxRoutineABI::DelayCycles ||
+            ABI == AArch64LinuxRoutineABI::PerCPUAllocationDump ||
+            ABI == AArch64LinuxRoutineABI::EFIPrimaryOffset;
+        if (FixedEntry || ABI == AArch64LinuxRoutineABI::KASANAccess ||
             ABI == AArch64LinuxRoutineABI::KASANRange) {
-          llvm::SmallVector<TypeRef, 2> Types;
+          llvm::SmallVector<TypeRef, 3> Types;
           for (const auto &Param : Hint->Parameters)
             Types.push_back(Param.Type);
           if (auto Args = fixedIntegerCallArguments(Img.Arch, Img.abiFormat(),
                                                     Hint->ReturnType, Types)) {
+            if (FixedEntry)
+              KernelEntryArguments.try_emplace(Entry, *Args);
             if (!OmittedArguments)
               OmittedArguments =
                   std::make_shared<std::map<va_t, FixedIntegerCallArguments>>(
@@ -1905,6 +2548,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         }
     }
   }
+  // Callee-only declarations do not appear in SourceEntryHints. Their
+  // physical inputs can differ from the kernel helper's usual contract.
+  std::erase_if(AllocationCallInputs, [&](const auto &Input) {
+    return Opts.SourceCalleeTypeHints.contains(Input.first) ||
+           Result.CallUserPrototypes.count(Input.first);
+  });
   auto SourceCalleeHints = SourceEntryHints;
   std::map<va_t, std::vector<MedReturnReg>> RecordResults;
   if (Opts.usesSourceDeclarations() && Img.MIPS && Dbg &&
@@ -1953,6 +2602,39 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
                          : decltype(Opts.SourceCallSiteHints){};
   const auto SEHRuntimeMemory = collectLowSEHRuntimeMemory(
       Img, Result.LowFuncs, Result.SEHWritableImageRanges.get());
+  // Some local leaves take scratch GPRs *and* high SIMD inputs.
+  // Neither end of this edge has an ordinary C spelling. Recover both the
+  // call and the leaf, even when the user selected just the caller.
+  std::map<va_t, AArch64PrivateRegisters> PrivateRegisters;
+  const bool CheckPrivate = Opts.usesSourceDeclarations() &&
+                            Img.Arch == Arch::AArch64 &&
+                            Img.AArch64LinuxKernel && !Img.IsRelocatable;
+  llvm::SmallVector<pipeline_detail::KernelReceiver, 4> BTFReceivers;
+  const auto kernelDeclaration = [&](va_t Entry) {
+    if (SourceCalleeHints.contains(Entry) ||
+        Opts.SourceCalleeTypeHints.contains(Entry) ||
+        SourceSites.contains(Entry) || Opts.SourceStackFrames.contains(Entry) ||
+        Result.CallUserPrototypes.count(Entry) ||
+        Result.CallPrototypeArguments.count(Entry) ||
+        Img.AArch64LinuxKernel->RoutineABIs.contains(Entry))
+      return true;
+    if (Dbg)
+      if (auto Decl = Dbg->resolveFunction(Entry); Decl && Decl->ReturnType)
+        return true;
+    return false;
+  };
+  const auto inspectKernelEntry = [&](const LowFunc &F, bool AsCallee) {
+    auto Proof = inspectAArch64PrivateRegisters(F, Img, AsCallee);
+    std::optional<pipeline_detail::KernelReceiver> Receiver;
+    if (!Proof.Body && !AsCallee)
+      Receiver = pipeline_detail::kernelReceiver(Img, F);
+    if ((!Proof.Body && !Receiver) || kernelDeclaration(F.Entry))
+      return;
+    if (Proof.Body)
+      PrivateRegisters.emplace(F.Entry, std::move(Proof));
+    else
+      BTFReceivers.push_back(*Receiver);
+  };
   std::map<va_t, const LowFunc *> SourceCalleeFunctions;
   const bool ScalarLeaves =
       Img.Format == BinaryFormat::ELF && !Img.IsRelocatable &&
@@ -1961,6 +2643,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         Img.MIPS->hasScalarFP64ABI(Img.Arch)));
   for (const auto &F : Result.LowFuncs) {
     SourceCalleeFunctions.emplace(F.Entry, &F);
+    if (CheckPrivate)
+      inspectKernelEntry(F, false);
     if (ScalarLeaves)
       if (auto Signature = scalarFloatingLeaf(F, Img.Arch))
         if (!Result.CallEntryIntegerArguments.get().contains(F.Entry) &&
@@ -2051,6 +2735,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     Local.setSourceEntryTypeHints(&SourceEntryHints);
     Local.setSourceCalleeTypeHints(&SourceCalleeHints);
     Local.setSourceCalleeFunctions(&SourceCalleeFunctions);
+    if (!WordResults.empty())
+      Local.setZeroExtendedWordResults(&WordResults);
+    if (!BTF.CallTargets.empty() || !BTF.ObservedLoads.empty() ||
+        !BTF.WideRecordResults.empty())
+      Local.setAArch64BTFEvidence(&BTF);
     Local.setSettlesCalleeRecords(SettlesRecords);
     Local.setSEHFrameCallees(&SourceCalleeFunctions);
     const bool AnalysisFrame =
@@ -2098,45 +2787,165 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   // none in another. A caller-only selection must read the omitted body
   // before its register SSA treats the call as a definition of x0.
   llvm::SmallDenseSet<va_t, 4> PollsToRead;
-  for (const auto &Poll : KernelEntryArguments) {
-    const auto Body = SourceCalleeFunctions.find(Poll.first);
+  for (const auto Entry : IdlePolls) {
+    const auto Body = SourceCalleeFunctions.find(Entry);
     if (Body == SourceCalleeFunctions.end())
-      PollsToRead.insert(Poll.first);
+      PollsToRead.insert(Entry);
     else if (auto Hint = idlePollLiteralResult(*Body->second)) {
-      const auto It = SourceEntryHints.emplace(Poll.first, *Hint).first;
-      SourceHints.emplace(Poll.first, &It->second);
-      SourceCalleeHints.emplace(Poll.first, std::move(*Hint));
+      const auto It = SourceEntryHints.emplace(Entry, *Hint).first;
+      SourceHints.emplace(Entry, &It->second);
+      SourceCalleeHints.emplace(Entry, std::move(*Hint));
     }
   }
   // A compiler can specialize away the user flag in RCU and the nested
   // argument of lock_release. A name alone does not prove either change.
   // Inspect only direct callees actually required by this selection.
+  llvm::SmallDenseSet<va_t, 4> Needed;
+  AArch64VoidArgumentProof VoidArguments;
+  llvm::SmallVector<va_t, 2> PendingRCU;
+  std::optional<pipeline_detail::KernelCallEvidence> KernelCalls;
+  const auto PublishEntry = [&](va_t Entry, SourceFunctionTypeHint Hint) {
+    if (SourceCalleeFunctions.contains(Entry)) {
+      const auto It = SourceEntryHints.emplace(Entry, Hint).first;
+      SourceHints.emplace(Entry, &It->second);
+    }
+    SourceCalleeHints.emplace(Entry, std::move(Hint));
+  };
   const auto inspect = [&](const LowFunc &Body) {
     const auto ABI = KernelArgumentProbes.at(Body.Entry);
-    const auto Unread = unreadAArch64VoidArguments(Img, Body);
-    if (ABI == AArch64LinuxRoutineABI::RCUEnterCommon && (Unread & 1)) {
-      auto Hint =
-          *linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
-      if (SourceCalleeFunctions.contains(Body.Entry)) {
-        const auto It = SourceEntryHints.emplace(Body.Entry, Hint).first;
-        SourceHints.emplace(Body.Entry, &It->second);
+    if (auto It = WordCandidates.find(Body.Entry); It != WordCandidates.end()) {
+      if (pipeline_detail::returnsViaW0(Img, Body, It->second))
+        WordResults.insert(Body.Entry);
+      return;
+    }
+    const auto Publish = [&](SourceFunctionTypeHint Hint) {
+      PublishEntry(Body.Entry, std::move(Hint));
+    };
+    if (aarch64LinuxVariableVCPUCall(ABI)) {
+      if (auto Hint = KernelCalls->signature(Img, Body, ABI))
+        Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::KVMVGICv3SetLR) {
+      if (pipeline_detail::writesVGICListRegister(Img, Body))
+        if (auto Hint = linuxKernelRoutineSignature(ABI))
+          Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::SVEProbeVQs) {
+      if (pipeline_detail::specializedSVEProbe(Img, Result, Body,
+                                               SourceCalleeFunctions))
+        Publish(
+            *linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::KVMHypInitProtection) {
+      if (auto Hint = hypInitProtectionSignature(Img, Body))
+        Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::PageTableInstall) {
+      if (auto Hint = pipeline_detail::pageTableInstallSignature(
+              Img, Body, PageTableCallInputs))
+        Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::ContextTrackingTransition) {
+      if (pipeline_detail::specializedContextTransition(Img, Body,
+                                                        TrackingCallInputs))
+        Publish(
+            *linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex) {
+      // drm_mode_create may allocate without observing dev. The signature
+      // alone proves nothing about this build: X0 must be overwritten on
+      // every returning path, including the early invalid-dimension exit.
+      if (unreadAArch64Arguments(Img, Body, {}) & 1)
+        Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, 1);
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::KVMModuleUnmap) {
+      // The compiler can unroll every section and drop nr_secs while
+      // retaining it in BTF. An unrelated call (e.g. vmalloc_to_pfn)
+      // before the first X2 write must not itself observe that input.
+      const bool Fixed =
+          !SourceSites.contains(Body.Entry) &&
+          (unreadAArch64VoidArguments(Img, Body, &AllocationCallInputs) &
+           (1u << 2));
+      Publish(*linuxKernelRoutineSignature(
+          Fixed ? AArch64LinuxRoutineABI::KVMModuleUnmapFixed : ABI));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::NodePageAllocation) {
+      // Non-NUMA builds can omit preferred_nid. The entire allocation
+      // body must still prove that no path observes the incoming X2.
+      constexpr GPRFamilyMask Node = 1u << 2;
+      // These bounds describe targets, not individually annotated sites.
+      if (!SourceSites.contains(Body.Entry) &&
+          (unreadAArch64Arguments(Img, Body, AllocationCallInputs) & Node))
+        Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Node);
+      return;
+    }
+    if (aarch64LinuxVariableInputs(ABI)) {
+      const auto *Effect = VoidArguments.add(Img, Body);
+      if (!Effect)
+        return;
+      if (ABI != AArch64LinuxRoutineABI::RCUEnterCommon) {
+        if (auto Variant = pipeline_detail::kernelInputVariant(
+                *Effect, ABI, VoidKernelTargets))
+          if (auto Hint = linuxKernelRoutineSignature(*Variant))
+            Publish(std::move(*Hint));
+        return;
       }
-      SourceCalleeHints.emplace(Body.Entry, std::move(Hint));
-    } else if (ABI == AArch64LinuxRoutineABI::LockRelease && (Unread & 2)) {
-      Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Unread);
+      // An outlined EQS transition can pass through a no-argument call
+      // before reaching another specialized helper. Follow only admitted
+      // RCU bodies, including when neither callee was selected for output.
+      for (va_t Target : Effect->Callees)
+        if (Needed.contains(Target) && KernelArgumentProbes.at(Target) == ABI) {
+          Needed.erase(Target);
+          PendingRCU.push_back(Target);
+        }
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::WakeIRQInsert) {
+      if (pipeline_detail::specializedWakeIRQ(Img, Body))
+        Publish(*linuxKernelRoutineSignature(ABI));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::KeyLink ||
+        ABI == AArch64LinuxRoutineABI::UFSHPBDestroyLU) {
+      // The notification consumer or the access to the host adapter
+      // can be compiled out. Prove x0 unused before filling that slot;
+      // the key or SCSI device still arrives in x1.
+      if (unreadAArch64VoidArguments(Img, Body) & 1)
+        Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, 1);
+      Publish(*linuxKernelRoutineSignature(ABI));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::LockRelease) {
+      const auto Unread = unreadAArch64VoidArguments(Img, Body);
+      if (Unread & 2)
+        Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Unread);
     }
   };
-  llvm::SmallDenseSet<va_t, 4> Needed;
+  llvm::SmallVector<const LowFunc *, 4> SelectedProbes;
   for (const auto &[Entry, ABI] : KernelArgumentProbes)
     if (const auto It = SourceCalleeFunctions.find(Entry);
-        It != SourceCalleeFunctions.end())
-      inspect(*It->second);
-    else if (!SourceCalleeHints.contains(Entry))
+        It != SourceCalleeFunctions.end()) {
+      if (aarch64LinuxNeedsBTF(ABI))
+        BTFReceivers.push_back({Entry});
+      else
+        SelectedProbes.push_back(It->second);
+    } else if (ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex ||
+               !SourceCalleeHints.contains(Entry) ||
+               WordCandidates.contains(Entry))
       Needed.insert(Entry);
   llvm::SmallVector<va_t, 2> Omitted;
   llvm::SmallVector<va_t, 1> OmittedPolls;
+  llvm::SmallDenseSet<va_t, 4> Forwarders;
   for (const LowFunc &Caller : Result.LowFuncs) {
-    if (PollsToRead.empty() && Needed.empty())
+    if (!CheckPrivate && PollsToRead.empty() && Needed.empty())
       break;
     for (const LowBlock &Block : Caller.Blocks)
       for (const LowOp &Op : Block.Ops)
@@ -2144,12 +2953,88 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           const va_t Target = Op.Inputs[0].Offset;
           if (PollsToRead.erase(Target))
             OmittedPolls.push_back(Target);
-          else if (Needed.erase(Target))
-            Omitted.push_back(Target);
+          else if (Needed.erase(Target)) {
+            // Table-backed receivers do not require lifting an omitted body.
+            if (aarch64LinuxNeedsBTF(KernelArgumentProbes.at(Target)))
+              BTFReceivers.push_back({Target});
+            else
+              Omitted.push_back(Target);
+          } else if (CheckPrivate) {
+            if (auto Candidate =
+                    pipeline_detail::kernelX0Forwarder(Img, Target);
+                Candidate && Forwarders.insert(Target).second &&
+                !SourceCalleeFunctions.contains(Target) &&
+                !kernelDeclaration(Target))
+              BTFReceivers.push_back(*Candidate);
+          }
         }
   }
+  const auto Variable = [&](va_t Entry) {
+    return aarch64LinuxVariableVCPUCall(KernelArgumentProbes.at(Entry));
+  };
+  const bool NeedVCPU =
+      llvm::any_of(SelectedProbes,
+                   [&](const LowFunc *F) { return Variable(F->Entry); }) ||
+      llvm::any_of(Omitted, Variable);
+  if (NeedVCPU || !BTFReceivers.empty()) {
+    KernelCalls.emplace(Img, Result, KernelArgumentProbes,
+                        SourceCalleeFunctions, NeedVCPU);
+    // Recover the same prototype when only the constructor is selected.
+    // Only the extent survives this visit, never the borrowed callee.
+    llvm::SmallVector<va_t, 4> Writers;
+    for (const auto &Candidate : BTFReceivers) {
+      const auto Target = KernelCalls->recordWriterTarget(Candidate);
+      if (Target != InvalidVA && !SourceCalleeFunctions.contains(Target) &&
+          !kernelDeclaration(Target))
+        Writers.push_back(Target);
+    }
+    if (!Writers.empty()) {
+      llvm::sort(Writers);
+      Writers.erase(std::unique(Writers.begin(), Writers.end()), Writers.end());
+      visitOmittedCallSignatureBodies(
+          Img, Result, Writers, [&](const LowFunc &F) {
+            if (auto R = pipeline_detail::kernelReceiver(Img, F);
+                R &&
+                R->Mode == pipeline_detail::KernelReceiver::Kind::RecordWriter)
+              BTFReceivers.push_back(*R);
+          });
+    }
+    // Bind uses before SSA as well as the definition. Otherwise a recursive
+    // call can inherit X1 from a later printk in the previous iteration.
+    KernelCalls->visitReceiverSignatures(
+        Img, BTFReceivers, VoidKernelTargets, BTF,
+        [&](va_t Target) {
+          return PrivateRegisters.contains(Target) || kernelDeclaration(Target);
+        },
+        PublishEntry);
+  }
+  for (const auto *F : SelectedProbes)
+    inspect(*F);
   if (!Omitted.empty())
     visitOmittedCallSignatureBodies(Img, Result, Omitted, inspect);
+  while (!PendingRCU.empty()) {
+    llvm::SmallVector<va_t, 2> Batch;
+    Batch.swap(PendingRCU);
+    visitOmittedCallSignatureBodies(Img, Result, Batch, inspect);
+  }
+  if (!VoidArguments.empty()) {
+    // Empty contracts constrain observations, not clobbers. Solve the
+    // admitted bodies together so selection and address order do not
+    // decide whether an incoming X0 can reach a read.
+    std::map<va_t, GPRFamilyMask> Inputs;
+    for (va_t Target : VoidKernelTargets)
+      Inputs.emplace_hint(Inputs.end(), Target, 0);
+    const auto Void =
+        linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
+    for (const auto &[Entry, Unread] : VoidArguments.unread(Inputs)) {
+      const auto ABI = KernelArgumentProbes.at(Entry);
+      if ((Unread & 1) && ABI != AArch64LinuxRoutineABI::ArmPMUFreeIRQ &&
+          ABI != AArch64LinuxRoutineABI::KVMTraceHostHCall &&
+          ABI != AArch64LinuxRoutineABI::KVMPSCIRelay &&
+          ABI != AArch64LinuxRoutineABI::KVMModuleLoad)
+        PublishEntry(Entry, *Void);
+    }
+  }
   if (!OmittedPolls.empty()) {
     LowToMedConverter Callee;
     Configure(Callee);
@@ -2184,6 +3069,52 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         SourceCalleeHints.emplace(Entry, *Hint);
     }
   }
+  if (!PrivateRegisters.empty()) {
+    llvm::SmallVector<va_t, 4> Targets;
+    for (const auto &[Entry, Proof] : PrivateRegisters)
+      for (const auto &Step : Proof.Steps)
+        if (Step.Target != InvalidVA && !PrivateRegisters.contains(Step.Target))
+          Targets.push_back(Step.Target);
+    if (!Targets.empty()) {
+      llvm::sort(Targets);
+      Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+      const auto Omitted =
+          std::remove_if(Targets.begin(), Targets.end(), [&](va_t T) {
+            const auto F = SourceCalleeFunctions.find(T);
+            if (F == SourceCalleeFunctions.end())
+              return false;
+            inspectKernelEntry(*F->second, true);
+            return true;
+          });
+      Targets.erase(Omitted, Targets.end());
+      if (!Targets.empty())
+        visitOmittedCallSignatureBodies(
+            Img, Result, Targets,
+            [&](const LowFunc &F) { inspectKernelEntry(F, true); },
+            OmittedCalleeOrigin::PrivateBL);
+    }
+    for (auto &[Entry, Proof] : PrivateRegisters) {
+      const auto F = SourceCalleeFunctions.find(Entry);
+      if (F == SourceCalleeFunctions.end())
+        continue;
+      if (Proof.HasCall) {
+        auto &Sites = VirtualArguments[F->second - Result.LowFuncs.data()];
+        if (!bindAArch64PrivateCalls(*F->second, Proof, PrivateRegisters,
+                                     Sites.Integers))
+          Proof.Body.reset();
+      } else if (Proof.isPrivateLeaf()) {
+        // A naked leaf consumes the physical registers itself, not a
+        // ninth integer parameter masquerading as result storage.
+        KernelEntryArguments.try_emplace(Entry);
+      } else {
+        // The surrounding BL may rely on its preserved registers. This
+        // fact alone must not change how the leaf itself is emitted.
+        Proof.Body.reset();
+      }
+    }
+  }
+
+  std::map<va_t, I386ForwardResults> I386Results;
   // Recover the complete physical plan before SSA: a register that this
   // build of the callee ignores still occupies its slot before the first
   // pushed argument. Query only the selection and its direct callees.
@@ -2208,35 +3139,82 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     });
     const auto Order = callArgumentConvention(Img.Arch, Img.abiFormat())
                            ->AlternateRegisterOrder;
+    std::map<va_t, DWARFDebugContext::I386RegisterForward> Forwards;
+    I386OutputCalls Outputs;
+    const auto OutputPath = [&](va_t Caller, va_t PC, uint64_t Target)
+        -> std::optional<DWARFDebugContext::I386OutputCall> {
+      const auto F = SourceCalleeFunctions.find(Caller);
+      if (F == SourceCalleeFunctions.end())
+        return std::nullopt;
+      return Outputs.lookup(Img, *F->second, PC, Target);
+    };
+    const auto MethodPath = [&](va_t Caller, va_t Begin, va_t PC,
+                                uint64_t Target,
+                                const std::array<uint64_t, 3> &Inputs)
+        -> std::optional<std::array<uint32_t, 2>> {
+      const auto F = SourceCalleeFunctions.find(Caller);
+      if (F == SourceCalleeFunctions.end())
+        return std::nullopt;
+      return LinuxCalls->i386ForwardedMethod(Img, *F->second, Begin, PC, Target,
+                                             Inputs);
+    };
     for (const auto &[Entry, Widths] :
-         DWARFDebugContext::embeddedI386RegparmParameters(Img, Targets)) {
-      if (Widths.size() > limits::kMaxBoundSourceCallArgs)
+         DWARFDebugContext::embeddedI386RegparmParameters(
+             Img, Targets, &Forwards, MethodPath, OutputPath)) {
+      // Preserve every word of the verified layout, including unused
+      // high halves. A stacked record never fills unused register slots.
+      size_t Words = 0;
+      size_t Registers = 0;
+      for (uint16_t Width : Widths) {
+        Words += llvm::divideCeil(Width, 4u);
+        if (Width <= 8 && Words <= Order.size())
+          Registers = Words;
+      }
+      if (Words > limits::kMaxBoundSourceCallArgs)
         continue;
-      // The stack stores, not speculative loads from the caller's frame,
-      // supply the actual operands. Keep the counts for omitted callees too.
-      Result.CallEntryArgumentCounts.emplace(Entry, Widths.size());
-      const bool InRegisters = Widths.size() <= Order.size();
+      Result.CallEntryArgumentCounts.emplace(Entry, Words);
+      const bool BindCall = Words == Registers || Registers < Order.size();
       const bool Selected = SourceCalleeFunctions.contains(Entry);
-      if (!Selected && !InRegisters)
+      if (!Selected && !BindCall)
         continue;
       FixedIntegerCallArguments Args;
-      Args.Parameters.reserve(Widths.size());
-      for (auto [I, Width] : llvm::enumerate(Widths)) {
-        if (I < Order.size())
-          Args.Parameters.push_back(
-              {SourceABICarrierKind::IntegerRegister, Order[I], 0, Width});
-        else
-          Args.Parameters.push_back({SourceABICarrierKind::Stack, 0,
-                                     int64_t(I - Order.size() + 1) * 4, 4});
+      Args.Parameters.reserve(Words);
+      for (uint16_t Width : Widths) {
+        for (unsigned J = 0; J < Width; J += 4) {
+          const auto I = Args.Parameters.size();
+          if (I < Registers) {
+            const uint16_t Bytes = Width == 8 ? 4 : Width;
+            Args.Parameters.push_back(
+                {SourceABICarrierKind::IntegerRegister, Order[I], 0, Bytes});
+          } else {
+            Args.Parameters.push_back({SourceABICarrierKind::Stack, 0,
+                                       int64_t(I - Registers + 1) * 4, 4});
+          }
+        }
       }
-      // A register-only call may simply forward the caller's live-in.
-      // Bind its uses before SSA, even when nothing writes a setup value.
-      // A stack suffix still needs the reaching stores from the setup scan.
-      if (InRegisters)
+      // Register-only forwarding may have no setup. A shortened prefix
+      // must also bind before SSA so even an omitted callee has the
+      // correct calling convention. Keep the ordinary full-bank stack
+      // suffix on the existing reaching-store scan.
+      if (BindCall)
         Result.CallEntryIntegerArguments.mutate().try_emplace(Entry, Args);
       if (Selected)
         KernelEntryArguments.emplace(Entry, std::move(Args));
     }
+    for (const auto &[_, Forward] : Forwards)
+      if (Forward.ReturnsPair || Forward.NextMethodOffset || Forward.Outputs)
+        I386Results.try_emplace(Forward.Caller);
+    if (!Forwards.empty())
+      for (auto [I, Low] : llvm::enumerate(Result.LowFuncs)) {
+        const auto It = KernelEntryArguments.find(Low.Entry);
+        const auto Results = I386Results.find(Low.Entry);
+        if (It != KernelEntryArguments.end() &&
+            !Result.CallUserPrototypes.count(Low.Entry) &&
+            !SourceSites.count(Low.Entry))
+          bindI386RegisterForwards(
+              Img, Low, It->second, Forwards, VirtualArguments[I],
+              Results == I386Results.end() ? nullptr : &Results->second);
+      }
   }
   // A projected LowIR body must remain alive until the source stack checks.
   // Each conversion owns its slot; no worker reads another worker's MedIR.
@@ -2290,10 +3268,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::set<va_t> ConfinedCallees, PrivateStackLeaves;
   // The shape of a LowIR CFG is not a converted body. Publishing empty
   // blocks here would let a source emitter invent a default return value.
-  auto RefuseConversion = [&](size_t I, const char *Reason) {
+  auto RefuseConversion = [&](size_t I, std::string Reason) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
-    ConversionErrors[I] = Reason;
+    ConversionErrors[I] = std::move(Reason);
   };
   const auto BoundEntries = Opts.usesSourceDeclarations() && Dbg &&
                                     Img.Arch == Arch::AArch64 &&
@@ -2301,6 +3279,15 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
                                 ? Dbg->boundFunctionEntries()
                                 : llvm::ArrayRef<va_t>{};
   const auto &BoundArguments = imageIntegerCallArguments(Result);
+  std::optional<va_t> PostWrite;
+  if (Img.AArch64LinuxKernel && Opts.usesSourceDeclarations()) {
+    const auto &ABIs = Img.AArch64LinuxKernel->RoutineABIs;
+    for (va_t Entry : BTF.CallTargets)
+      if (auto It = ABIs.find(Entry);
+          It != ABIs.end() &&
+          It->second == AArch64LinuxRoutineABI::LogPostWriteMMIO)
+        PostWrite = Entry;
+  }
   auto ConvertOne = [&](LowToMedConverter &Local, size_t I) {
     Converted[I] = 0;
     PendingStackProof[I] = 0;
@@ -2310,6 +3297,16 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       return;
     }
     try {
+      // Recover both result words at the same time as the register-only
+      // arguments, before the dispatch spill can become a stack argument.
+      const LowToMedConverter::LinuxCallbackSites *Methods = nullptr;
+      if (!I386Results.empty()) {
+        const auto P = I386Results.find(Result.LowFuncs[I].Entry);
+        Local.setI64IndirectSites(P == I386Results.end() ? nullptr
+                                                         : &P->second.Pairs);
+        if (P != I386Results.end() && !P->second.Methods.empty())
+          Methods = &P->second.Methods;
+      }
       Local.setCallSiteIntegerArguments(&VirtualArguments[I].Integers);
       Local.setCallSiteFloatingArguments(&VirtualArguments[I].Floating);
       Local.setCallSiteVariadicArguments(&VirtualArguments[I].Variadic);
@@ -2381,14 +3378,32 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         if (auto It = BoundArguments.find(Low.Entry);
             It != BoundArguments.end())
           BoundEntry = &It->second;
-      Result.MedFuncs[I] =
-          Local.convert(Low, Img.Arch, Img.abiFormat(), BoundEntry);
+      auto Attempt =
+          Local.tryConvert(Low, Img.Arch, Img.abiFormat(), BoundEntry, Methods);
+      if (!Attempt) {
+        RefuseConversion(I, llvm::toString(Attempt.takeError()));
+        return;
+      }
+      Result.MedFuncs[I] = std::move(*Attempt);
       if (Thumb != ThumbFrames.end() && !BoundEntry)
         Result.MedFuncs[I].ArmCxxLocalBytes = Thumb->second.StackBytes;
       Result.MedFuncs[I].AnalystStackFrame =
           !Opts.usesMachineMedIR() && Frame != Opts.SourceStackFrames.end();
       auto &MF = Result.MedFuncs[I];
       auto &LF = Result.LowFuncs[I];
+      if (PostWrite && !LF.AnalysisOnly && !Img.functionHasBytePatch(MF.Entry))
+        pipeline_detail::observeMMIOWrites(MF, *PostWrite);
+      if (!PrivateRegisters.empty() && !Projected &&
+          !MF.AArch64SVEContextRestore)
+        if (const auto It = PrivateRegisters.find(Low.Entry);
+            It != PrivateRegisters.end() && It->second.Body) {
+          MF.AArch64SVEContextRestore = It->second.Body;
+          // A physical vector pair is not a C integer or a single Q0
+          // result. The naked body itself publishes every register.
+          if (It->second.VectorPair)
+            MF.SourceTypeHint = linuxKernelRoutineSignature(
+                AArch64LinuxRoutineABI::VoidFunction);
+        }
       trimFuncStorage(MF);
       MF.OriginalSize = LF.OriginalSize;
       MF.DebugName = LF.DebugName;
@@ -2398,12 +3413,25 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       if (Hint != SourceHints.end())
         MF.SourceTypeHint = *Hint->second;
       else if (MF.AArch64SVEContextRestore && Opts.usesSourceDeclarations() &&
-               Img.AArch64LinuxKernel &&
-               Img.AArch64LinuxKernel->ColdContinuations.contains(MF.Entry))
-        // A separately requested fragment has no C caller or result. Only
-        // bind the entry after its physical replay has been verified.
-        MF.SourceTypeHint =
-            linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
+               Img.AArch64LinuxKernel) {
+        const auto &Kernel = *Img.AArch64LinuxKernel;
+        // Only bind the entry after its physical replay has been verified.
+        if (Kernel.ColdContinuations.contains(MF.Entry))
+          MF.SourceTypeHint =
+              linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
+        else if (const auto ABI = Kernel.RoutineABIs.find(MF.Entry);
+                 ABI != Kernel.RoutineABIs.end() &&
+                 (ABI->second == AArch64LinuxRoutineABI::Panic ||
+                  ABI->second == AArch64LinuxRoutineABI::EFIRuntimeWrapper ||
+                  ABI->second == AArch64LinuxRoutineABI::Printk)) {
+          if (auto Hint = linuxKernelRoutineSignature(
+                  ABI->second, /*VariadicForwarder=*/true)) {
+            MF.IsVariadic = true;
+            MF.VariadicFirstRegister = Hint->Parameters.size();
+            MF.SourceTypeHint = std::move(*Hint);
+          }
+        }
+      }
       Converted[I] = 1;
     } catch (const std::exception &Error) {
       RefuseConversion(I, Error.what());
@@ -2591,9 +3619,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   }
   CompleteStackProofs();
 
-  // Discover bounded incoming-stack leaves from this conversion, then only
-  // reconvert their definitions and exact callers. Call operands must
-  // be present before SSA; adding a C parameter after lowering loses the
+  // Discover bounded incoming-stack leaves and x64 kernel word returns,
+  // then reconvert only their definitions and exact callers. Call operands
+  // must precede SSA; adding a C parameter after lowering loses the
   // caller's store and cannot restore the physical CALL return-address bias.
   if (Opts.usesSourceDeclarations() && supportsIncomingStackSources(Img) &&
       std::none_of(ConversionErrors.begin(), ConversionErrors.end(),
@@ -2613,7 +3641,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           Result.MedFuncs[I].AnalystStackFrame)
         continue;
       auto Hint = inferIncomingStackLeaf(Img, Low, Result.MedFuncs[I]);
-      if (!Hint)
+      const bool CheckWord = !Hint && LinuxCalls && Img.Arch == Arch::X64;
+      if (CheckWord)
+        Hint = LinuxCalls->wordResult(Img, Low, Result.MedFuncs[I]);
+      if (!Hint || (CheckWord && Dbg && Dbg->resolveFunction(Low.Entry)))
         continue;
       // A candidate must also pass the shared source-carrier binder before
       // any caller starts depending on its physical locations.
@@ -2622,6 +3653,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       inferMedTypes(Bound, Img.Arch);
       if (!Bound.SourceParametersBound || !Bound.SourceTypeHint)
         continue;
+      if (CheckWord)
+        WordResults.insert(Low.Entry);
       SourceEntryHints.emplace(Low.Entry, *Hint);
       SourceCalleeHints.emplace(Low.Entry, std::move(*Hint));
       SourceHints.emplace(Low.Entry, &SourceEntryHints.at(Low.Entry));
@@ -2710,6 +3743,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       }
     for (va_t Entry : Unavailable) {
       Inferred.erase(Entry);
+      if (Img.Arch == Arch::X64)
+        WordResults.erase(Entry);
       SourceCalleeHints.erase(Entry);
       SourceHints.erase(Entry);
       SourceEntryHints.erase(Entry);
@@ -2724,7 +3759,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         SourceCallTypeHint Hint;
         Hint.CallKind = SourceCallTypeHint::Kind::Native;
         Hint.TargetAddress = Target;
-        Hint.TargetName = Img.getFunctionNameAt(Target);
+        Hint.TargetName = Img.Arch == Arch::X64 && WordResults.contains(Target)
+                              ? SourceCalleeFunctions.at(Target)->Name
+                              : Img.getFunctionNameAt(Target);
         Hint.Signature = SourceCalleeHints.at(Target);
         if (SourceSites[Result.LowFuncs[I].Entry]
                 .try_emplace(Site, std::move(Hint))
@@ -2752,6 +3789,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
 
   if (medStackProjection(Opts) == MedStackProjection::Source)
     med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Result.MedFuncs);
+  if (LinuxCalls && Img.X86LinuxSites && Opts.usesSourceDeclarations() &&
+      Img.isELF() && !Img.IsRelocatable && Img.BytePatchRanges.empty() &&
+      Img.getSectionByName(".debug_info") &&
+      Img.getSectionByName(".debug_aranges"))
+    retainInlineWordBitReads(Img, Result);
   if (Img.Arch == Arch::SPU &&
       medStackProjection(Opts) == MedStackProjection::Source)
     spu::recoverPackedArguments(Result.MedFuncs);

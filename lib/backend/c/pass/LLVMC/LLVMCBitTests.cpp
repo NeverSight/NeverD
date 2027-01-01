@@ -21,6 +21,40 @@
 #include <optional>
 
 namespace neverd::llvmc {
+
+const llvm::ZExtInst *incomingArgumentPrefix(const llvm::Value *Value) {
+  const auto *Or = llvm::dyn_cast<llvm::BinaryOperator>(Value);
+  if (!Or || Or->getOpcode() != llvm::Instruction::Or ||
+      !Or->getType()->isIntegerTy())
+    return nullptr;
+  for (unsigned I = 0; I != 2; ++I) {
+    const auto *Low = llvm::dyn_cast<llvm::ZExtInst>(Or->getOperand(I));
+    const auto *Shift =
+        llvm::dyn_cast<llvm::BinaryOperator>(Or->getOperand(1 - I));
+    if (!Low || !Shift || Shift->getOpcode() != llvm::Instruction::Shl)
+      continue;
+    const auto *Count = llvm::dyn_cast<llvm::ConstantInt>(Shift->getOperand(1));
+    const auto *High = llvm::dyn_cast<llvm::ZExtInst>(Shift->getOperand(0));
+    const unsigned LowBits = Low->getSrcTy()->getIntegerBitWidth();
+    // The two extensions and the exact shift prove both disjoint and nuw.
+    // They do not prove a signed shift or a nonnegative extension input.
+    if (!Count || !High || Count->getLimitedValue() != LowBits ||
+        High->getSrcTy()->getIntegerBitWidth() + LowBits !=
+            Or->getType()->getIntegerBitWidth() ||
+        Shift->hasNoSignedWrap() || Low->hasPoisonGeneratingFlags() ||
+        High->hasPoisonGeneratingFlags() ||
+        !llvm_source_unknown::isValue(High->getOperand(0)))
+      continue;
+    const llvm::Value *Known = Low->getOperand(0);
+    if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Known);
+        Cast && (llvm::isa<llvm::BitCastInst, llvm::PtrToIntInst>(Cast)))
+      Known = Cast->getOperand(0);
+    if (llvm::isa<llvm::Argument, llvm::ConstantInt>(Known))
+      return Low;
+  }
+  return nullptr;
+}
+
 namespace {
 using namespace llvm;
 
@@ -202,6 +236,17 @@ bool simplifyIntegerSlices(llvm::Function &Function, unsigned WorkLimit) {
     auto *Slice = Slices[Index];
     Value *Root = Slice->getOperand(0);
     const unsigned Width = Slice->getType()->getIntegerBitWidth();
+    // Optimized IR can mark this disjoint OR and its shift nuw. Project
+    // the proven prefix only; do not relax the general poison barrier.
+    if (HasMissingState && WorkLimit)
+      if (const auto *Low = incomingArgumentPrefix(Root);
+          Low && Low->getSrcTy() == Slice->getType()) {
+        --WorkLimit;
+        Slice->replaceAllUsesWith(Low->getOperand(0));
+        Slice->eraseFromParent();
+        Changed = true;
+        continue;
+      }
     if (auto *Phi = dyn_cast<PHINode>(Root)) {
       // Slice each incoming value before joining it. A whole carrier may
       // contain unavailable high bits even when every incoming low slice

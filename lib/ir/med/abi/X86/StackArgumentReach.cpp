@@ -25,10 +25,12 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace neverd::med_calling_conv_detail {
 
@@ -67,10 +69,10 @@ private:
               bool Read);
   void accountForJoins();
   void release(const MedVar &Address);
-  void walk(const MedVar &Address);
+  void walk(const MedVar &Address, const MedVar *JoinedRegister = nullptr);
   std::optional<int64_t> indexedFrom(const MedVar &Address, unsigned Depth);
   const MedOp *definition(const MedVar &V);
-  void releaseUnused(llvm::ArrayRef<MedVar> Held);
+  void accountForRegisters(llvm::ArrayRef<MedVar> Held);
   bool isStoredElsewhere(const MedOp &Store);
   bool recordsReturnAddress();
 
@@ -87,6 +89,7 @@ private:
     bool Covered = false;
   };
   llvm::DenseMap<ValueKey, JoinedAddress> Joins;
+  llvm::SmallVector<std::pair<const MedVar *, int64_t>, 4> RegisterWalks;
   StackArgumentReach Reach;
 };
 
@@ -220,41 +223,78 @@ void ReachFinder::release(const MedVar &Address) {
 }
 
 /// Goes on from \p Address to places nothing here gives.
-void ReachFinder::walk(const MedVar &Address) {
+void ReachFinder::walk(const MedVar &Address, const MedVar *JoinedRegister) {
   // An array of the function's own lies below the return address.  One of its
   // caller's that is counted from one starts at it.
   const auto From = indexedFrom(Address, limits::ir::kStackArgumentIndexDepth);
   if (!From || *From < 0 || *From > limits::ir::kMaxIncomingStackOffset)
     return;
   const int64_t Word = wordOf(std::max(*From, FirstArgument));
+  // A realigned frame keeps the caller's stack pointer in a saved
+  // register. Joining that address with scratch data is not a walk
+  // unless the joined value is read. Argument registers may still
+  // feed a call that has no explicit operands yet.
+  if (JoinedRegister && JoinedRegister->Kind == MedVar::Reg &&
+      !isArgumentRegister(*JoinedRegister)) {
+    RegisterWalks.emplace_back(JoinedRegister, Word);
+    return;
+  }
   Reach.Walked = std::min(Reach.Walked.value_or(Word), Word);
 }
 
-/// Hands out each of \p Held, the addresses argument registers hold, that
-/// nothing reads: a call takes it.
-void ReachFinder::releaseUnused(llvm::ArrayRef<MedVar> Held) {
-  if (Held.empty())
+/// Check the uses of saved-register joins and implicitly passed arguments
+/// in one pass, only for registers that actually carry a stack address.
+void ReachFinder::accountForRegisters(llvm::ArrayRef<MedVar> Held) {
+  if (Held.empty() && RegisterWalks.empty())
     return;
   ValueSet Unused;
   for (const MedVar &V : Held)
     Unused.insert(valueKey(V));
+  // A saved register can go through further joins before it is read.
+  // Index only the carriers with a candidate walk. A PHI alone (even
+  // a loop) is not a read, but crossing into an argument register is:
+  // a call can consume that register before operands have been bound.
+  llvm::SmallDenseSet<uint64_t, 4> Carriers;
+  for (const auto &Walk : RegisterWalks)
+    Carriers.insert(Walk.first->RegOff);
+  const auto Tracked = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && Carriers.contains(V.RegOff);
+  };
+  llvm::DenseMap<ValueKey, const PhiNode *> Transfers;
+  ValueSet Live;
+  llvm::SmallVector<ValueKey, 4> Work;
   const auto Read = [&](const MedVar &V) {
-    if (!V.isConst())
-      Unused.erase(valueKey(V));
+    if (V.Kind != MedVar::Reg)
+      return;
+    const auto Key = valueKey(V);
+    if (isArgumentRegister(V))
+      Unused.erase(Key);
+    else if (Tracked(V) && Live.insert(Key).second)
+      Work.push_back(Key);
   };
   for (const MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
-      for (const auto &[Pred, Arg] : Phi.Args) {
-        (void)Pred;
-        Read(Arg);
-      }
+    for (const PhiNode &Phi : Block.Phis) {
+      const bool Transfer = Tracked(Phi.Output);
+      if (Transfer)
+        Transfers.try_emplace(valueKey(Phi.Output), &Phi);
+      for (const auto &[Pred, Arg] : Phi.Args)
+        if (!Transfer || isArgumentRegister(Arg))
+          Read(Arg);
+    }
     for (const MedOp &Op : Block.Ops)
       for (unsigned I = 0; I < Op.NumInputs; ++I)
         Read(Op.Inputs[I]);
   }
+  while (!Work.empty())
+    if (const auto *Phi = Transfers.lookup(Work.pop_back_val()))
+      for (const auto &[Pred, Arg] : Phi->Args)
+        Read(Arg);
   for (const MedVar &V : Held)
     if (Unused.contains(valueKey(V)))
       release(V);
+  for (const auto &[Joined, Word] : RegisterWalks)
+    if (Live.contains(valueKey(*Joined)))
+      Reach.Walked = std::min(Reach.Walked.value_or(Word), Word);
 }
 
 /// Whether \p Store writes outside the places of the stack the proof knows.
@@ -297,7 +337,7 @@ StackArgumentReach ReachFinder::find() {
         else
           for (const auto &[Pred, Arg] : Phi.Args)
             if (!Arg.isConst())
-              walk(Arg);
+              walk(Arg, &Phi.Output);
       }
   }
   for (const MedBlock &Block : Func.Blocks) {
@@ -360,7 +400,7 @@ StackArgumentReach ReachFinder::find() {
     }
   }
   accountForJoins();
-  releaseUnused(Held);
+  accountForRegisters(Held);
   return std::move(Reach);
 }
 

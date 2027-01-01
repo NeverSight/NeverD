@@ -10,11 +10,14 @@
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
+#include "neverd/ir/med/AArch64/AArch64LinuxCallbacks.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
+#include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
@@ -26,12 +29,15 @@
 #include "neverd/loader/Swift/SwiftOpaqueValueEffects.h"
 #include "neverd/loader/Swift/SwiftValueWitnessCalls.h"
 #include "neverd/loader/Swift/SwiftVirtualCalls.h"
+#include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/Support/MD5.h"
+#include "llvm/Transforms/Utils/KCFIHash.h"
 
 #include <algorithm>
 #include <optional>
@@ -40,16 +46,192 @@
 namespace neverd {
 
 namespace {
-/// Linux 5.10's psci_cpu_suspend_enter has one indirect call, to
-/// psci_ops.cpu_suspend. Match Clang's CFI type ID before assigning its
-/// declared register widths to the preserved machine target.
+// check_class_changing compares prev_class in x2 against p->sched_class,
+// then tests the switching_to field before calling it. The field offsets
+// vary by build and the guarded call may be in a separate cold block.
+bool classSwitchGuard(const LowFunc &Low, const BinaryImage &Image, va_t Site,
+                      const LowBlock *Block) {
+  const auto *Call = Image.readVA(Site, 4);
+  if (!Call || (readLE<uint32_t>(Call) & 0xfffffc1f) != 0xd63f0000 ||
+      Image.hasBytePatchIn(Site, 4))
+    return false;
+  const unsigned Reg = (readLE<uint32_t>(Call) >> 5) & 31; // BLR Xn
+  if (Reg < 3 || Reg == 31)
+    return false;
+  // Walk the unique incoming path back from BLR. A second definition of
+  // the tested register, or a second predecessor, invalidates the binding.
+  llvm::DenseMap<int, const LowBlock *> Blocks;
+  Blocks.reserve(Low.Blocks.size());
+  for (const auto &B : Low.Blocks)
+    Blocks.try_emplace(B.Id, &B);
+  for (size_t N = 0; N < Low.Blocks.size(); ++N) {
+    for (const auto &Op : Block->Ops) {
+      if (Op.Opcode == NdOp::INDIR_CALL && Op.Addr == Site)
+        break;
+      if (Op.Opcode == NdOp::CALL ||
+          (Op.Output.isReg() && Op.Output.Offset == a64reg::X0 + 8 * Reg))
+        return false;
+    }
+    if (Block->Preds.size() != 1 || !Block->ExceptionalPreds.empty())
+      return false;
+    const va_t Next = Block->StartAddr;
+    Block = Blocks.lookup(Block->Preds.front());
+    if (!Block || Block->Ops.empty())
+      return false;
+    if (Block->Ops.back().Opcode != NdOp::COND_BR)
+      continue;
+    const auto PC = Block->Ops.back().Addr;
+    const auto *Code = PC >= 12 ? Image.readVA(PC - 12, 16) : nullptr;
+    if (!Code)
+      continue;
+    const auto Compare = readLE<uint32_t>(Code);
+    const auto Test = readLE<uint32_t>(Code + 12);
+    if ((Compare == (0xeb00005f | (Reg << 16)) ||
+         Compare == (0xeb02001f | (Reg << 5))) && // CMP X2,Xn or CMP Xn,X2
+        (readLE<uint32_t>(Code + 4) & 0xff00001f) == 0x54000000 && // B.EQ
+        (readLE<uint32_t>(Code + 8) & 0xffc003ff) ==
+            (0xf9400000 | (Reg << 5) | Reg) &&       // LDR Xn,[Xn,#offset]
+        (Test & 0xfe00001f) == (0xb4000000 | Reg)) { // CBZ/CBNZ Xn
+      const va_t NonNull =
+          Test & (1u << 24)
+              ? PC + *branch::a64ConditionalBranchDisplacement(Test)
+              : PC + 4;
+      return Next == NonNull;
+    }
+  }
+  return false;
+}
+
+// Use the same declaration for cross-DSO CFI and for either form of KCFI.
+// Compute the compiler's type IDs once, never per call or per instruction.
+struct LinuxCallbackType {
+  uint64_t Slow;
+  uint32_t Ordinary;
+  uint32_t Normalized;
+  unsigned Inputs;
+  unsigned ESRBytes;
+
+  LinuxCallbackType(llvm::StringRef Name, llvm::StringRef Canonical, unsigned N,
+                    unsigned ESR = 0)
+      : Slow(llvm::MD5Hash(Name)),
+        Ordinary(llvm::getKCFITypeID(Name, llvm::KCFIHashAlgorithm::xxHash64)),
+        Normalized(
+            llvm::getKCFITypeID(Canonical, llvm::KCFIHashAlgorithm::xxHash64)),
+        Inputs(N), ESRBytes(ESR) {}
+};
+
+llvm::ArrayRef<LinuxCallbackType>
+linuxCallbackTypes(AArch64LinuxRoutineABI ABI) {
+  using Kind = AArch64LinuxRoutineABI;
+  switch (ABI) {
+  case Kind::PSCICpuSuspendEnter: {
+    static const LinuxCallbackType T("_ZTSFijmE",
+                                     "_ZTSFu3i32u3u32u3u64E.normalized", 2);
+    return T;
+  }
+  case Kind::PCIFixupDevice: {
+    static const LinuxCallbackType T("_ZTSFvP7pci_devE",
+                                     "_ZTSFvP7pci_devE.normalized", 1);
+    return T;
+  }
+  case Kind::ArmPMUFreeIRQ: {
+    static const LinuxCallbackType T("_ZTSFvjiPvE",
+                                     "_ZTSFvu3u32u3i32PvE.normalized", 3);
+    return T;
+  }
+  case Kind::CPUIdleReflect: {
+    static const LinuxCallbackType T("_ZTSFvP14cpuidle_deviceiE",
+                                     "_ZTSFvP14cpuidle_deviceu3i32E.normalized",
+                                     2);
+    return T;
+  }
+  case Kind::EFIReboot: {
+    static const LinuxCallbackType T(
+        "_ZTSFvimmPtE", "_ZTSFvu3i32u3u64S0_Pu3u16E.normalized", 4);
+    return T;
+  }
+  case Kind::IRQChipWord: {
+    static const LinuxCallbackType T(
+        "_ZTSFiP8irq_datajE", "_ZTSFu3i32P8irq_datau3u32E.normalized", 2);
+    return T;
+  }
+  case Kind::IRQChipGetState:
+  case Kind::IRQGetState: {
+    static const LinuxCallbackType T(
+        "_ZTSFiP8irq_data17irqchip_irq_statePbE",
+        "_ZTSFu3i32P8irq_data17irqchip_irq_statePu2u8E.normalized", 3);
+    return T;
+  }
+  case Kind::IRQChipSetState:
+  case Kind::IRQSetState: {
+    static const LinuxCallbackType T(
+        "_ZTSFiP8irq_data17irqchip_irq_statebE",
+        "_ZTSFu3i32P8irq_data17irqchip_irq_stateu2u8E.normalized", 3);
+    return T;
+  }
+  case Kind::BreakHookDispatch: {
+    static const LinuxCallbackType Types[] = {
+        {"_ZTSFiP7pt_regsjE", "_ZTSFu3i32P7pt_regsu3u32E.normalized", 2, 4},
+        {"_ZTSFiP7pt_regsmE", "_ZTSFu3i32P7pt_regsu3u64E.normalized", 2, 8}};
+    return Types;
+  }
+  case Kind::SysInstrDispatch: {
+    static const LinuxCallbackType Types[] = {
+        {"_ZTSFvjP7pt_regsE", "_ZTSFvu3u32P7pt_regsE.normalized", 2, 4},
+        {"_ZTSFvmP7pt_regsE", "_ZTSFvu3u64P7pt_regsE.normalized", 2, 8}};
+    return Types;
+  }
+  default:
+    return {};
+  }
+}
+
+// Clang checks the type word immediately before the callee. Verify both
+// registers, the conditional edge and the BRK operands; the check and
+// the exceptional path stay in the lifted program.
+bool linuxKCFICall(const LowFunc &Low, const BinaryImage &Image, va_t Site,
+                   const LowBlock &Call, const LinuxCallbackType &Type) {
+  if (Site < 24 || Image.hasBytePatchIn(Site - 24, 28))
+    return false;
+  const auto Find = [&](int Id) -> const LowBlock * {
+    if (static_cast<size_t>(Id) < Low.Blocks.size() && Low.Blocks[Id].Id == Id)
+      return &Low.Blocks[Id];
+    const auto It = llvm::find_if(
+        Low.Blocks, [&](const LowBlock &B) { return B.Id == Id; });
+    return It == Low.Blocks.end() ? nullptr : &*It;
+  };
+  const auto *Pred = aarch64LinuxCFISetup(Call, Site, Find, isLinuxCFIBreak);
+  if (!Pred || Pred->StartAddr > Site - 24)
+    return false;
+  const auto *Code = Image.readVA(Site - 24, 28);
+  if (!Code)
+    return false;
+  const uint32_t Branch = readLE<uint32_t>(Code + 24);
+  const unsigned Target = (Branch >> 5) & 31;
+  if ((Branch & 0xfffffc1f) != 0xd63f0000 || Target < Type.Inputs ||
+      Target == 16 || Target == 17 || Target == 31)
+    return false;
+  const unsigned Break = 0x8000 | (17 << 5) | Target;
+  if (readLE<uint32_t>(Code) !=
+          (0xb85fc010 | (Target << 5)) ||          // LDUR W16,[Xn,#-4]
+      readLE<uint32_t>(Code + 12) != 0x6b11021f || // CMP W16,W17
+      readLE<uint32_t>(Code + 16) != 0x54000040 || // B.EQ to BLR
+      readLE<uint32_t>(Code + 20) != (0xd4200000 | (Break << 5)))
+    return false;
+  const auto Matches = [&](uint32_t ID) {
+    return readLE<uint32_t>(Code + 4) == (0x72800011 | ((ID & 0xffff) << 5)) &&
+           readLE<uint32_t>(Code + 8) == (0x72a00011 | ((ID >> 16) << 5));
+  };
+  return Matches(Type.Ordinary) || Matches(Type.Normalized);
+}
+
+/// Kernel routines with one declared, guarded indirect call. Keep the
+/// machine target; only the register contract comes from the declaration.
 std::optional<std::pair<va_t, SourceCallTypeHint>>
-linuxPSCISuspendCall(const LowFunc &Low, const BinaryImage &Image) {
+linuxKernelCallback(const LowFunc &Low, const BinaryImage &Image,
+                    AArch64LinuxRoutineABI Dispatch) {
   const auto &ABIs = Image.AArch64LinuxKernel->RoutineABIs;
-  const auto Entry = ABIs.find(Low.Entry);
-  if (Entry == ABIs.end() ||
-      Entry->second != AArch64LinuxRoutineABI::PSCICpuSuspendEnter ||
-      Image.functionHasBytePatch(Low.Entry) || !Low.hasCompleteLiftCoverage() ||
+  if (Image.functionHasBytePatch(Low.Entry) || !Low.hasCompleteLiftCoverage() ||
       !Low.UnsafeIndirectBranchAddresses.empty())
     return std::nullopt;
 
@@ -81,20 +263,75 @@ linuxPSCISuspendCall(const LowFunc &Low, const BinaryImage &Image) {
       CFI = Site;
       CFIBlock = &Block;
     }
-  if (!Indirect || !CFI || CFIBlock->Succs.size() != 1 ||
-      CFIBlock->Succs.front() != IndirectBlock->Id ||
-      CFIBlock->Preds.size() != 1 ||
-      !llvm::is_contained(IndirectBlock->Preds, CFIBlock->Preds.front()))
-    return std::nullopt;
-  // Clang Cross-DSO CFI hashes the canonical name of the callback type.
-  static const uint64_t SuspendTypeID = llvm::MD5Hash("_ZTSFijmE");
-  if (constantRegisterValueAtCall(Low, *CFI, NdVar::reg(a64reg::X0, 8)).Value !=
-      SuspendTypeID)
+  if (!Indirect)
     return std::nullopt;
   SourceCallTypeHint Hint;
-  Hint.Signature.ReturnType = NdType::makeInt(4, true);
-  Hint.Signature.Parameters = {{"state", NdType::makeInt(4, false)},
-                               {"entry_point", NdType::makeInt(8, false)}};
+  if (Dispatch == AArch64LinuxRoutineABI::CheckClassChanging) {
+    if (!classSwitchGuard(Low, Image, Indirect->Instruction, IndirectBlock))
+      return std::nullopt;
+    Hint.Signature.ReturnType = NdType::makeVoid();
+    Hint.Signature.Parameters = {
+        {"runqueue", NdType::makePtr(NdType::makeNamedRecord("rq"))},
+        {"p", NdType::makePtr(NdType::makeNamedRecord("task_struct"))}};
+  } else {
+    const bool PMU = Dispatch == AArch64LinuxRoutineABI::ArmPMUFreeIRQ;
+    const bool PCI = Dispatch == AArch64LinuxRoutineABI::PCIFixupDevice;
+    const auto Types = linuxCallbackTypes(Dispatch);
+    auto Type = Types.end();
+    if (CFI) {
+      if (CFIBlock->Succs.size() != 1 ||
+          CFIBlock->Succs.front() != IndirectBlock->Id ||
+          CFIBlock->Preds.size() != 1 ||
+          !llvm::is_contained(IndirectBlock->Preds, CFIBlock->Preds.front()))
+        return std::nullopt;
+      // Clang cross-DSO CFI uses the canonical function type name.
+      const auto ID =
+          constantRegisterValueAtCall(Low, *CFI, NdVar::reg(a64reg::X0, 8))
+              .Value;
+      Type = llvm::find_if(Types, [&](const auto &T) { return ID == T.Slow; });
+    } else if (Dispatch != AArch64LinuxRoutineABI::PSCICpuSuspendEnter) {
+      Type = llvm::find_if(Types, [&](const auto &T) {
+        return linuxKCFICall(Low, Image, Indirect->Instruction, *IndirectBlock,
+                             T);
+      });
+    }
+    if (Type == Types.end())
+      return std::nullopt;
+    if (aarch64LinuxESRDispatch(Dispatch)) {
+      // The guarded prototype, not the OS release or a W-register spill,
+      // identifies the width and the position of the exception syndrome.
+      const auto ESR = NdType::makeInt(Type->ESRBytes, false);
+      const auto Regs = NdType::makePtr(NdType::makeNamedRecord("pt_regs"));
+      if (Dispatch == AArch64LinuxRoutineABI::BreakHookDispatch) {
+        Hint.Signature.ReturnType = NdType::makeInt(4, true);
+        Hint.Signature.Parameters = {{"regs", Regs}, {"esr", ESR}};
+      } else {
+        Hint.Signature.ReturnType = NdType::makeVoid();
+        Hint.Signature.Parameters = {{"esr", ESR}, {"regs", Regs}};
+      }
+    } else if (aarch64LinuxIRQDispatch(Dispatch)) {
+      Hint.Signature = aarch64LinuxIRQSignature(Dispatch, /*Callback=*/true);
+    } else if (Dispatch == AArch64LinuxRoutineABI::CPUIdleReflect) {
+      Hint.Signature = aarch64LinuxIdleReflectSignature();
+    } else if (Dispatch == AArch64LinuxRoutineABI::EFIReboot) {
+      Hint.Signature = aarch64LinuxEFIResetSignature();
+    } else if (PCI) {
+      Hint.Signature.ReturnType = NdType::makeVoid();
+      Hint.Signature.Parameters = {
+          {"dev", NdType::makePtr(NdType::makeNamedRecord("pci_dev"))}};
+    } else if (PMU) {
+      // pmu_irq_ops.free_pmuirq is unchanged by the addition of the
+      // per-CPU bank argument to the enclosing routine.
+      Hint.Signature.ReturnType = NdType::makeVoid();
+      Hint.Signature.Parameters = {{"irq", NdType::makeInt(4, false)},
+                                   {"cpu", NdType::makeInt(4, true)},
+                                   {"devid", NdType::makePtr()}};
+    } else {
+      Hint.Signature.ReturnType = NdType::makeInt(4, true);
+      Hint.Signature.Parameters = {{"state", NdType::makeInt(4, false)},
+                                   {"entry_point", NdType::makeInt(8, false)}};
+    }
+  }
   std::string Error;
   if (!assignAnalystCallABI(Hint, Arch::AArch64, BinaryFormat::ELF, Error))
     return std::nullopt;
@@ -250,6 +487,22 @@ const SourceFunctionTypeHint *
 LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
                                    BinaryFormat Fmt,
                                    bool &BoundMIPSRecordCall) {
+  // Bind the proved occurrence before SSA and DCE. Even if this access
+  // feeds no value on one edge, the original program still read the object.
+  if (AArch64BTF && SourceCallHintsEnabled && Image &&
+      Image->AArch64LinuxKernel && !Image->IsRelocatable &&
+      TargetArch == Arch::AArch64) {
+    if (Func.ReturnValueEvidence == MedReturnValueEvidence::Unknown &&
+        AArch64BTF->WideRecordResults.contains(Low.Entry))
+      Func.ReturnValueEvidence = MedReturnValueEvidence::ReturnsAggregate;
+    const auto It = AArch64BTF->ObservedLoads.find(Low.Entry);
+    if (It != AArch64BTF->ObservedLoads.end())
+      for (auto &Op : Func.Blocks.front().Ops)
+        if (Op.Opcode == NdOp::LOAD &&
+            It->second.contains({Op.Addr, Op.OriginSeq}))
+          Op.SourceObserved = true;
+  }
+
   // Image-independent IR clients supply explicit source contracts. Their
   // physical carriers do not depend on a container format. Runtime discovery
   // from a loaded image remains restricted to its supported Mach-O path.
@@ -266,13 +519,24 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
                                !SourceCalleeTypeHints->empty() && Image
                            ? Image->AArch64LinuxKernel.get()
                            : nullptr;
+  std::optional<AArch64LinuxRoutineABI> GuardedEntry;
+  if (Kernel) {
+    const auto It = Kernel->RoutineABIs.find(Low.Entry);
+    if (It != Kernel->RoutineABIs.end() &&
+        (ExplicitEntry || aarch64LinuxESRDispatch(It->second)) &&
+        aarch64LinuxGuardedCallback(It->second))
+      GuardedEntry = It->second;
+  }
   const auto isKernelTarget = [&](va_t Target) {
-    return Kernel->RoutineABIs.contains(Target) &&
+    return (Kernel->RoutineABIs.contains(Target) ||
+            (AArch64BTF && AArch64BTF->CallTargets.contains(Target))) &&
            SourceCalleeTypeHints->contains(Target) &&
            (!UserPrototypeCallees || !UserPrototypeCallees->count(Target));
   };
   const bool KernelCalls =
-      Kernel && !Kernel->RoutineABIs.empty() &&
+      Kernel &&
+      (!Kernel->RoutineABIs.empty() ||
+       (AArch64BTF && !AArch64BTF->CallTargets.empty())) &&
       llvm::any_of(Low.Blocks, [&](const LowBlock &Block) {
         return llvm::any_of(Block.Ops, [&](const LowOp &Op) {
           return Op.Opcode == NdOp::CALL && Op.NumInputs &&
@@ -298,7 +562,7 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
         })));
   if (!SourceCallHintsEnabled ||
       (Image && !RuntimeHints && !ExplicitSites && !ExplicitEntry &&
-       !MIPSRecords && !KernelCalls) ||
+       !MIPSRecords && !KernelCalls && !GuardedEntry) ||
       (Image && (Image->IsRelocatable || Image->Arch != TargetArch)) ||
       (TargetArch != Arch::AArch64 && TargetArch != Arch::X64 && !MIPSRecords))
     return nullptr;
@@ -317,9 +581,21 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
           ? buildObjCSourceCallHints(*Image, Low, BlockParameters,
                                      BlockCaptures, SourceCalleeTypeHints)
           : std::map<va_t, SourceCallTypeHint>();
-  if (Kernel && ExplicitEntry)
-    if (auto PSCI = linuxPSCISuspendCall(Low, *Image))
-      Hints.insert(std::move(*PSCI));
+  if (GuardedEntry)
+    if (auto Callback = linuxKernelCallback(Low, *Image, *GuardedEntry))
+      Hints.insert(std::move(*Callback));
+  // The call uses a physical pointer. Borrow the idmap entry's ABI, not
+  // its linked address; other callers need not have this continuation.
+  if (Kernel && Kernel->InitTransfer) {
+    const auto &T = *Kernel->InitTransfer;
+    if (Kernel->transfersToHost(*Image, Low.Entry, T.Site) &&
+        isKernelTarget(T.Switch)) {
+      SourceCallTypeHint Hint;
+      Hint.Signature = SourceCalleeTypeHints->at(T.Switch);
+      Hint.DoesNotReturn = true;
+      Hints.emplace(T.Site, std::move(Hint));
+    }
+  }
   if (RuntimeHints) {
     auto SwiftHints = buildSwiftValueWitnessCallHints(*Image, Low);
     for (auto &[Address, Hint] : SwiftHints) {
@@ -584,8 +860,14 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
             Hint->CallKind = SourceCallTypeHint::Kind::Native;
           Hint->Signature = It->second;
           Hint->TargetAddress = It->first;
-          if (KernelCall)
+          if (KernelCall) {
             Hint->TargetName = Image->getFunctionNameAt(It->first);
+            // A typed call bypasses the ordinary extern declaration path.
+            // Carry a proved terminal edge through that binding as well;
+            // a void signature alone says nothing about continuation.
+            Hint->DoesNotReturn =
+                Op.DoesNotReturn && libc::isNoReturnTarget(*Image, It->first);
+          }
           // The real native name is resolved by the ordinary call ABI pass.
         }
       }
@@ -675,10 +957,11 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
       std::optional<int64_t> Bias = 0;
       if (HasStack && TargetArch == Arch::X64)
         Bias = sourceCallReturnAddressBias(Image, TargetArch, Op.Addr);
-      if (!Bias ||
-          Parameters.size() >
-              ::neverd::limits::ir::
-                  kLowToMedSourceCallsLowToMedConverterBindSourceCallsParametersSizeLimit) {
+      constexpr unsigned MaxParameters = limits::ir::
+          kLowToMedSourceCallsLowToMedConverterBindSourceCallsParametersSizeLimit;
+      static_assert(MaxParameters <= 64,
+                    "ExactPointerInputs must cover all parameters");
+      if (!Bias || Parameters.size() > MaxParameters) {
         Ops.push_back(std::move(Op));
         continue;
       }
@@ -711,6 +994,7 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
                               ConstantAddressProvenance::CodeAddress);
       }
       Op.NumInputs = 1;
+      Op.ExactPointerInputs = 0;
       Op.IntegerCallSignature.reset();
       Op.ScalarCallSignature.reset();
       Op.CalleeRegisterArgs = -1;
@@ -785,11 +1069,28 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
           Argument = ndVarToMedVar(
               NdVar::reg(Location.RegisterOffset, Location.ValueBytes));
         }
+        // Use the validated, flattened ABI here. The source parameter's
+        // index need not match its argument slot after splitting records.
+        if (Parameters[I].Type->Kind == NdTypeKind::Ptr)
+          Op.ExactPointerInputs |= uint64_t{1} << I;
         Op.addInput(Argument);
       }
       const auto &Return = Signature.ReturnLocation;
       const bool IndirectResult =
           Return.Kind == SourceABICarrierKind::IndirectResultPointer;
+      const bool SwiftBool =
+          Hint->CallKind == SourceCallTypeHint::Kind::SwiftBooleanProjection;
+      const bool WritesWord =
+          ZeroExtendedWordResults &&
+          ((KernelCall && !ExplicitSite) ||
+           (TargetArch == Arch::X64 && ExplicitSite &&
+            Hint->CallKind == SourceCallTypeHint::Kind::Native)) &&
+          Return.Kind == SourceABICarrierKind::IntegerRegister &&
+          (Return.ValueBytes == 4 ||
+           (TargetArch == Arch::AArch64 &&
+            (Return.ValueBytes == 1 || Return.ValueBytes == 2))) &&
+          Return.RegisterOffset == TRI.IntReturnReg &&
+          ZeroExtendedWordResults->contains(Hint->TargetAddress);
       Op.Output = Return.Kind == SourceABICarrierKind::None || IndirectResult
                       ? MedVar()
                       : ndVarToMedVar(NdVar::reg(Return.RegisterOffset,
@@ -952,12 +1253,11 @@ LowToMedConverter::bindSourceCalls(MedFunc &Func, const LowFunc &Low,
           } else if (Wide)
             AppendCarrier(Value, *Wide, Piece.RegisterByteOffset);
         }
-      } else if (Hint->CallKind ==
-                 SourceCallTypeHint::Kind::SwiftBooleanProjection) {
-        // Only this exact occurrence has a complete caller proof that zeroing
-        // undefined bits is unobservable. Ordinary narrow returns retain their
-        // unknown upper-byte dependency below.
-        Op.Output = Temporary(1);
+      } else if (SwiftBool || WritesWord) {
+        // The Swift caller proves the high bytes unobservable at this site.
+        // For W0/EAX the callee proves them zero on every return. Neither
+        // follows from the signedness or width of a C prototype.
+        Op.Output = Temporary(SwiftBool ? 1 : Return.ValueBytes);
         MedOp Extend;
         Extend.Opcode = NdOp::INT_ZEXT;
         Extend.Addr = Op.Addr;

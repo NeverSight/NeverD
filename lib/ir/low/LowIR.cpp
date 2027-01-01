@@ -401,7 +401,7 @@ llvm::Error validateControl(const LowBlock &Block,
   const bool SupportsGuard = Boundary.Mode == InstructionMode::ARM ||
                              Boundary.Mode == InstructionMode::Thumb ||
                              Boundary.DelaySlot || DefaultTransfer ||
-                             detail::isLinuxAlternativeGuard(Ops);
+                             detail::isLinuxInstructionGuard(Ops);
   if (IsInstructionGuard && (!IsBranch || !IsConditional || !SupportsGuard))
     return invalid("instruction-local guard requires conditional control "
                    "with a supported predicated effect");

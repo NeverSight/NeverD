@@ -252,7 +252,7 @@ jobs:
             focusToolbarKeepsWorkbenchCommands \
             focusFunctionsSidebarTogglesAndNavigates \
             focusSequenceUsesNativeKeysAndIgnoresTyping \
-            fileReviewWindowsOfferWindowControls \
+            reviewActionsOpenReusableWorkbenchTabs \
             closedFloatingDocksReopenInWorkbench \
             reopeningPaneDoesNotFollowFloatingAssembly \
             floatingAnalysisMenusStayWithTheirView \

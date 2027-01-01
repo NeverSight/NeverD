@@ -14,6 +14,7 @@
 #include "../CodeGenDetail.h"
 
 #include "neverd/backend/llvm/AArch64/AArch64SourceResultCall.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64MemoryTag.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECPA.h"
 
@@ -82,8 +83,12 @@ detectTargetFeaturesAArch64(const std::set<std::string> &Names) {
     F += kAArch64PAuthTargetFeature;
   if (NeedsPAuthLR)
     F += kAArch64PAuthLRTargetFeature;
-  if (Has("aarch64.mte") || Has("aarch64.addg") || Has("aarch64.subg") ||
-      Has("aarch64.stg") || Has("aarch64.ldg") || Has("irg") || Has("gmi"))
+  bool NeedsMTE = Has("aarch64.mte") || Has("aarch64.addg") ||
+                  Has("aarch64.subg") || Has("aarch64.stg") ||
+                  Has("aarch64.ldg") || Has("irg") || Has("gmi");
+  for (const auto &Op : aarch64_mte::Operations)
+    NeedsMTE = NeedsMTE || Names.contains(Op.MachineAsm);
+  if (NeedsMTE)
     F += ",+mte";
   // MOPS phase instructions currently survive lifting as target inline asm.
   // Seeing one proves the input binary requires FEAT_MOPS; enable the feature

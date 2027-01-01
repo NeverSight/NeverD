@@ -10,7 +10,8 @@ that data honest.
 
   check     Validate the schema, the languages, the shared texts an entry names,
             the formulas and the cross references, and that every operation of
-            include/neverd/ir/NdOps.h has an entry.
+            include/neverd/ir/NdOps.h has an entry. Run the examples and
+            check any recorded results.
   run       Execute each example with a small reference evaluator of the
             operations and compare the values it reaches with the `after` the
             example shows; `--write` records what the run produced.
@@ -432,6 +433,7 @@ def check_state(report, where, state):
 
 def check_example(report, where, opcode, entry, example, languages, final):
     """Check an example; returns 1 when the evaluator can run it."""
+    previous = len(report.errors)
     if not isinstance(example, dict):
         report.error(where, "an example is an object")
         return 0
@@ -443,12 +445,9 @@ def check_example(report, where, opcode, entry, example, languages, final):
     if "note" in example:
         check_text(report, f"{where} note", example["note"], languages, prose_scan=True)
     try:
-        parsed = parse_op(example.get("op", ""))
+        parsed = parse_op(example.get("op", ""), opcode)
     except ValueError as error:
         report.error(where, f"op: {error}")
-        return 0
-    if parsed.opcode != opcode:
-        report.error(where, f"op is a {parsed.opcode}, not a {opcode}")
         return 0
     if parsed.opcode not in SEMANTICS:
         report.error(where, f"the evaluator cannot run {parsed.opcode}; give it no example")
@@ -460,25 +459,21 @@ def check_example(report, where, opcode, entry, example, languages, final):
         report.error(where, f"op has {len(parsed.inputs)} inputs but the entry lists {len(inputs)}")
     if (parsed.output is None) != (entry.get("output") is None):
         report.error(where, "op and entry disagree about the output")
-    allowed = set(parsed.names) | {"pc"}
-    for name in before:
-        if name.startswith("["):
-            try:
-                isa_help.parse_name(name)
-                isa_help.split_memory(name.partition(":")[0])
-            except ValueError:
-                report.error(where, f"bad memory name {name!r}")
-        elif name not in allowed:
-            report.error(where, f"before gives {name!r}, which the operation does not read")
-    for name in parsed.names:
-        if name not in before and name != (parsed.output.name if parsed.output else None):
-            report.error(where, f"before gives no value for {name!r}")
     wanted = reported_names(parsed, before)
     if "after" in example:
         if after != wanted:
             report.error(where, f"after must show {wanted}; run `ir_help.py run --write`")
     elif final:
         report.error(where, "has no recorded result: run `ir_help.py run --write`")
+    if len(report.errors) != previous:
+        return 0
+    try:
+        produced = evaluate_parsed(parsed, example.get("before", []))
+    except (ValueError, Unsupported) as error:
+        report.error(where, str(error))
+        return 0
+    if "after" in example and example["after"] != produced:
+        report.error(where, f"recorded {example['after']} but the run reached {produced}")
     return 1
 
 
@@ -556,10 +551,12 @@ def operand_of(token):
     return Operand(name, size, name[0].isdigit())
 
 
-def parse_op(text):
-    match = OP_LINE.match(text)
+def parse_op(text, expected=None):
+    match = OP_LINE.match(text) if isinstance(text, str) else None
     if not match:
         raise ValueError(f"{text!r} is not OPCODE [out:size =] in:size ...")
+    if expected is not None and match.group(1) != expected:
+        raise ValueError(f"op is a {match.group(1)}, not a {expected}")
     output = operand_of(match.group(2)) if match.group(2) else None
     if output is not None and output.constant:
         raise ValueError("the output cannot be a constant")
@@ -582,24 +579,51 @@ def signed(value, size):
     return value - (1 << (8 * size)) if value >> (8 * size - 1) else value
 
 
-FLOAT_FORMATS = {2: "<e", 4: "<f", 8: "<d"}
+# struct format, stored fraction bits and exponent bias.
+FLOAT_FORMATS = {2: ("<e", 10, 15), 4: ("<f", 23, 127), 8: ("<d", 52, 1023)}
+
+
+def float_format(size):
+    if size not in FLOAT_FORMATS:
+        raise Unsupported(f"{size}-byte floating point")
+    return FLOAT_FORMATS[size]
 
 
 def float_of(bits, size):
-    if size not in FLOAT_FORMATS:
-        raise Unsupported(f"{size}-byte floating point")
-    return struct.unpack(FLOAT_FORMATS[size], (bits & mask(size)).to_bytes(size, "little"))[0]
+    fmt, _, _ = float_format(size)
+    return struct.unpack(fmt, (bits & mask(size)).to_bytes(size, "little"))[0]
 
 
 def bits_of(value, size):
     """The IEEE bits of \\p value at \\p size bytes, rounded to nearest even;
     a value too large for the format becomes an infinity."""
-    if size not in FLOAT_FORMATS:
-        raise Unsupported(f"{size}-byte floating point")
+    fmt, _, _ = float_format(size)
     try:
-        return int.from_bytes(struct.pack(FLOAT_FORMATS[size], value), "little")
+        return int.from_bytes(struct.pack(fmt, value), "little")
     except OverflowError:
-        return int.from_bytes(struct.pack(FLOAT_FORMATS[size], math.copysign(math.inf, value)), "little")
+        return int.from_bytes(struct.pack(fmt, math.copysign(math.inf, value)), "little")
+
+
+def rounded_bits(value, size):
+    """Round a finite integer or Fraction directly to the target, ties to even."""
+    _, fraction_bits, bias = float_format(size)
+    if value == 0:
+        return 0
+    sign = (value < 0) << (8 * size - 1)
+    magnitude = abs(value)
+    # Find floor(log2(magnitude)) exactly, including for decimal inputs.
+    exponent = magnitude.numerator.bit_length() - magnitude.denominator.bit_length()
+    if magnitude < Fraction(2) ** exponent:
+        exponent -= 1
+    # Subnormals use the spacing of the smallest normal. Fraction.__round__
+    # picks the nearest integer without first rounding to a Python float.
+    exponent = max(exponent, 1 - bias)
+    units = round(magnitude / (Fraction(2) ** (exponent - fraction_bits)))
+    # Add, rather than OR, the significand including its leading bit. It
+    # supplies one exponent unit for normals, and carries across binades.
+    encoded = ((exponent + bias - 1) << fraction_bits) + units
+    infinity = (2 * bias + 1) << fraction_bits
+    return sign | min(encoded, infinity)
 
 
 def show_float(value):
@@ -611,7 +635,12 @@ def show_float(value):
 def parse_float(text, size):
     if text.lower().startswith("0x"):
         return int(text, 0) & mask(size)
-    return bits_of(float(text), size)
+    value = float(text)
+    # Preserve signed zero and specials. A decimal already outside binary64
+    # range cannot be brought back into range by a narrower destination.
+    if size == 8 or value == 0 or not math.isfinite(value):
+        return bits_of(value, size)
+    return rounded_bits(Fraction(text), size)
 
 
 def divide(x, y):
@@ -628,14 +657,17 @@ def square_root(x):
     return math.nan if x < 0 else math.sqrt(x)
 
 
-def fused(x, y, z):
-    """x * y + z with one rounding."""
-    if not all(math.isfinite(v) for v in (x, y, z)):
-        return x * y + z
+def fused_bits(x, y, z, size):
+    """x * y + z with one rounding, even when the product alone overflows."""
+    if not math.isfinite(x) or not math.isfinite(y):
+        return bits_of(x * y + z, size)
+    if not math.isfinite(z):
+        return bits_of(z, size)
     exact = Fraction(x) * Fraction(y) + Fraction(z)
     if exact == 0:
-        return x * y + z
-    return float(exact)
+        # A rational zero has lost its sign (notably -0 * 1 + -0).
+        return bits_of(x * y + z, size)
+    return rounded_bits(exact, size)
 
 
 def minimum(x, y):
@@ -865,6 +897,8 @@ def execute(opcode, parsed, run):
     if opcode == "CONCAT":
         return ((a << (8 * sizes[1])) | b) & out_mask
     if opcode == "SUBBYTES":
+        if b + out_size > sizes[0]:
+            raise ValueError("SUBBYTES reads past the end of the input")
         return (a >> (8 * b)) & out_mask
     if opcode == "INSERT":
         position, length = ins[2], ins[3]
@@ -905,7 +939,7 @@ def execute(opcode, parsed, run):
         result = {"FLOAT_ADD": x + y, "FLOAT_SUB": x - y, "FLOAT_MULT": x * y}.get(opcode)
         return bits_of(divide(x, y) if result is None else result, out_size)
     if opcode == "FLOAT_FMA":
-        return bits_of(fused(fl(0), fl(1), fl(2)), out_size)
+        return fused_bits(fl(0), fl(1), fl(2), out_size)
     if opcode == "FLOAT_NEG":
         return a ^ (1 << (8 * sizes[0] - 1))
     if opcode == "FLOAT_ABS":
@@ -936,9 +970,9 @@ def execute(opcode, parsed, run):
     if opcode == "FLOAT_ISNAN":
         return boolean(math.isnan(fl(0)))
     if opcode == "FLOAT_INT2FLOAT":
-        return bits_of(float(sgn(0)), out_size)
+        return rounded_bits(sgn(0), out_size)
     if opcode == "FLOAT_UINT2FLOAT":
-        return bits_of(float(a), out_size)
+        return rounded_bits(a, out_size)
     if opcode in ("FLOAT_FLOAT2INT", "FLOAT_TRUNC"):
         return to_integer(fl(0), out_size, True)
     if opcode == "FLOAT_FLOAT2UINT":
@@ -948,21 +982,55 @@ def execute(opcode, parsed, run):
     raise Unsupported(opcode)
 
 
-def evaluate(example):
+def check_signature(parsed):
+    """Check the example evaluator's domain, not the shapes of every ISA."""
+    op = parsed.opcode
+    if op not in SEMANTICS:
+        raise Unsupported(op)
+    inputs, output = KINDS[op]
+    if len(parsed.inputs) != len(inputs):
+        raise ValueError(f"{op} takes {len(inputs)} inputs, not {len(parsed.inputs)}")
+    if (parsed.output is None) != (output is None):
+        raise ValueError(f"{op} has the wrong number of outputs")
+    if "pc" in parsed.names or (parsed.output and parsed.output.name == "pc"):
+        raise ValueError("pc is reserved for the program counter of a branch")
+    widths = [operand.size for operand in parsed.inputs]
+    out = parsed.output.size if parsed.output else 0
+    if output == "b" and out != 1:
+        raise ValueError(f"{op} needs a one-byte flag output")
+    if op in ("INT_ZEXT", "INT_SEXT") and widths[0] >= out:
+        raise ValueError(f"{op} must widen its input")
+    if op == "CONCAT" and sum(widths) != out:
+        raise ValueError("CONCAT output must hold exactly both inputs")
+    if op in ("INT_DIV", "INT_SDIV", "INT_REM", "INT_SREM", "FLOAT_FMA") and any(w != out for w in widths):
+        raise ValueError(f"{op} needs equal input and output widths")
+    if op in ("INT_CARRY", "INT_SOVF", "INT_SBOR", "FLOAT_EQUAL", "FLOAT_NOTEQUAL", "FLOAT_LESS",
+              "FLOAT_LESSEQUAL") and widths[0] != widths[1]:
+        raise ValueError(f"{op} needs equal input widths")
+    return inputs, output
+
+
+def evaluate(example, opcode=None):
     """Run \\p example; returns the [name, value] pairs its `after` shows."""
-    parsed = parse_op(example["op"])
-    if parsed.opcode not in SEMANTICS:
-        raise Unsupported(parsed.opcode)
-    input_kinds, output_kind = KINDS[parsed.opcode]
-    if len(parsed.inputs) != len(input_kinds):
-        raise ValueError(f"{parsed.opcode} takes {len(input_kinds)} inputs, not {len(parsed.inputs)}")
+    if not isinstance(example, dict):
+        raise ValueError("an example is an object")
+    before = example.get("before", [])
+    report = isa_help.Report()
+    check_state(report, "before", before)
+    if report.errors:
+        raise ValueError("; ".join(report.errors))
+    return evaluate_parsed(parse_op(example.get("op", ""), opcode), before)
+
+
+def evaluate_parsed(parsed, before):
+    input_kinds, output_kind = check_signature(parsed)
     run = Run()
     kind_of = {}
     for operand, kind in zip(parsed.inputs, input_kinds):
         if not operand.constant:
             kind_of.setdefault(operand.name, kind)
             run.sizes[operand.name] = operand.size
-    for name, text in example.get("before", []):
+    for name, text in before:
         if name.startswith("["):
             shown, width = isa_help.parse_name(name)
             if width is None:
@@ -971,20 +1039,27 @@ def evaluate(example):
         elif name == "pc":
             run.pc = isa_help.parse_value(text)
         else:
+            if name not in run.sizes:
+                raise ValueError(f"before gives {name!r}, which the operation does not read")
             size = run.sizes[name]
             if kind_of[name] == "f":
                 run.values[name] = parse_float(text, size)
             else:
                 run.values[name] = isa_help.parse_value(text) & mask(size)
+    for name in parsed.names:
+        if name not in run.values:
+            raise ValueError(f"before gives no value for {name!r}")
     result = execute(parsed.opcode, parsed, run)
     if parsed.output is not None:
         run.values[parsed.output.name] = result
     shown = []
-    for name in reported_names(parsed, [n for n, _ in example.get("before", [])]):
+    for name in reported_names(parsed, [n for n, _ in before]):
         if name.startswith("["):
             address, width = isa_help.parse_name(name)
             shown.append([name, f"{run.read_memory(isa_help.split_memory(address), width):#x}"])
         elif name == "pc":
+            if run.pc is None:
+                raise ValueError("before gives no fallthrough pc")
             shown.append([name, f"{run.pc:#x}"])
         else:
             bits = run.values[name]
@@ -1000,6 +1075,11 @@ def evaluate(example):
 def run_examples(args):
     docs = load_documents()
     entries = docs["ops"]["entries"]
+    unknown = set(args.entry or []) - entries.keys()
+    if unknown:
+        print(f"error: unknown entries {sorted(unknown)}", file=sys.stderr)
+        return 1
+    updates = []
     failures = changed = executed = skipped = 0
     for key, entry in entries.items():
         if args.entry and key not in args.entry:
@@ -1007,29 +1087,31 @@ def run_examples(args):
         for index, example in enumerate(entry.get("examples", [])):
             where = f"{key} example {index + 1}"
             try:
-                produced = evaluate(example)
+                produced = evaluate(example, key)
             except Unsupported as error:
                 print(f"skipped {where}: {error}", file=sys.stderr)
                 skipped += 1
                 continue
             except Exception as error:  # noqa: BLE001 - report which example broke
-                print(f"error: {where}: {type(error).__name__}: {error}\n  op: {example.get('op')!r}",
-                      file=sys.stderr)
+                print(f"error: {where}: {type(error).__name__}: {error}", file=sys.stderr)
                 failures += 1
                 continue
             executed += 1
             if example.get("after") != produced:
                 if args.write:
-                    example["after"] = produced
-                    changed += 1
+                    updates.append((example, produced))
                 else:
                     print(f"error: {where}: recorded {example.get('after')} but the run reached {produced}",
                           file=sys.stderr)
                     failures += 1
-    if args.write:
+    # Never publish a partial set of new answers when a selected row failed.
+    if args.write and not (failures or skipped):
+        for example, produced in updates:
+            example["after"] = produced
+        changed = len(updates)
         write_document("ops", docs["ops"])
     print(f"ran {executed} examples, {changed} recorded, {skipped} skipped, {failures} failed")
-    return 1 if failures else 0
+    return 1 if failures or skipped else 0
 
 
 def main():

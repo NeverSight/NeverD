@@ -10,9 +10,14 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "AArch64SystemRegister.h"
+#include "AArch64TimedWait.h"
+
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
+#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
 #include "neverd/backend/c/render/AArch64/AArch64LinuxAlternativeC.h"
+#include "neverd/backend/c/render/AArch64/AArch64MemoryTagC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
@@ -23,6 +28,7 @@
 #include "neverd/backend/llvm/AArch64StructureMemoryAsm.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -71,6 +77,43 @@ bool isAArch64SystemRegisterRead(Arch TheArch, const llvm::CallInst &Call) {
          Asm->getDialect() == llvm::InlineAsm::AD_ATT &&
          Asm->getConstraintString() == "=r,~{memory}" &&
          !mrsRegister(Asm->getAsmString()).empty();
+}
+
+static const AArch64LinuxLoadForm *linuxLoadForm(llvm::StringRef Text) {
+  if (Text.starts_with("661: ld"))
+    for (const auto &Form : aarch64LinuxLoadForms())
+      if (Text == Form.LLVMAssembly)
+        return &Form;
+  return nullptr;
+}
+
+bool validateAArch64LinuxLoadCall(Arch TheArch, const llvm::CallInst &Call) {
+  const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  if (!Asm)
+    return false;
+  const auto *Form = linuxLoadForm(Asm->getAsmString());
+  const bool PerCPU = Asm->getAsmString() == aarch64LinuxPerCPULLVMAsm();
+  if (!Form && !PerCPU)
+    return false;
+  const unsigned CapIndex = PerCPU ? 0 : 1;
+  const auto *Cap =
+      Call.arg_size() == CapIndex + 1
+          ? llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(CapIndex))
+          : nullptr;
+  if (TheArch != Arch::AArch64 || !Cap || !Cap->getType()->isIntegerTy(32) ||
+      !isAArch64LinuxAlternativeCapability(Cap->getZExtValue()) ||
+      !Call.getType()->isIntegerTy(PerCPU ? 64 : 8 * Form->Bytes) ||
+      (!PerCPU && !Call.getArgOperand(0)->getType()->isIntegerTy(64)) ||
+      Call.getFunctionType()->isVarArg() || Call.hasOperandBundles() ||
+      Call.getCallingConv() != llvm::CallingConv::C || Call.doesNotReturn() ||
+      Call.hasFnAttr(llvm::Attribute::Speculatable) ||
+      Call.getMemoryEffects() != llvm::MemoryEffects::unknown() ||
+      !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||
+      Asm->getDialect() != llvm::InlineAsm::AD_ATT ||
+      Asm->getConstraintString() != (PerCPU ? AArch64LinuxPerCPUConstraints
+                                            : AArch64LinuxLoadConstraints))
+    throw std::invalid_argument(kMalformedAArch64LinuxLoad);
+  return true;
 }
 
 bool validateAArch64AddressMemoryCall(Arch TheArch,
@@ -476,11 +519,90 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
                                    const std::vector<std::string> &Args,
                                    llvm::StringRef Constraints) {
   const bool AArch64 = TheArch == Arch::AArch64;
+  if (AArch64 && Mnemonic == "brk" && !Args.empty()) {
+    llvm::StringRef Operand(AsmStr);
+    uint16_t Code;
+    if (Args.size() == 2 && Operand.consume_front("brk #") &&
+        !Operand.getAsInteger(0, Code)) {
+      const auto Guard = aarch64_linux::cfiBreak(Code);
+      if (Guard && Constraints == Guard->constraints())
+        return {aarch64CFIBreakC(*Guard, Args[0], Args[1]) + ";\n", false};
+    }
+    throw std::invalid_argument(aarch64_linux::BadCFIBreak);
+  }
+  if (AArch64 && (AsmStr == "wfit $0" || AsmStr == "wfet $0")) {
+    if (Args.size() != 1 || Constraints != "r,~{memory}")
+      throw std::invalid_argument("malformed AArch64 timed wait");
+    return {aarch64TimedWaitC(AsmStr, Args.front()) + ";\n", false};
+  }
+  if (AArch64 && AsmStr == aarch64_mte::RandomTagAsm) {
+    if (Constraints != aarch64_mte::RandomTagConstraints || !Args.empty())
+      throw std::invalid_argument(aarch64_mte::BadAccess);
+    return {
+        (ResultLive && !ResultName.empty() ? ResultName + " = " : "(void)") +
+            aarch64MemoryTagC(Intrinsic::Irg, {}) + ";\n",
+        false};
+  }
+  if (AArch64 &&
+      (Mnemonic == "ldgm" || llvm::StringRef(Mnemonic).starts_with("st")))
+    for (const auto &Op : aarch64_mte::Operations) {
+      if (AsmStr != Op.MachineAsm || Constraints != Op.constraints())
+        continue;
+      const std::string Value = aarch64MemoryTagC(Op.Id, Args);
+      if (!Op.loadsTags())
+        return {Value + ";\n", false};
+      return {
+          (ResultLive && !ResultName.empty() ? ResultName + " = " : "(void)") +
+              Value + ";\n",
+          false};
+    }
+  if (AArch64 && llvm::StringRef(AsmStr).starts_with("661: "))
+    if (const auto Access =
+            aarch64_linux::memoryAssembly(AsmStr, Constraints)) {
+      if (Args.size() != (Access->Op.takesValue() ? 2u : 1u))
+        throw std::invalid_argument(aarch64_linux::BadAccess);
+      const auto Value = aarch64FaultAccessC(*Access, Args[0],
+                                             Args.size() == 1 ? "" : Args[1]);
+      if (!ResultLive || ResultName.empty())
+        return {"(void)" + Value + ";\n", false};
+      if (!Access->Op.writesRegister())
+        return {ResultName + " = " + Value + ";\n", false};
+      const auto Temp =
+          aarch64PAuthTemporary(kWritebackCPair, {ResultName, Args[0]});
+      return {
+          llvm::formatv(kWritebackCStructAssignment, Temp, Value, ResultName)
+              .str(),
+          false};
+    }
+  if (AArch64 && Constraints == aarch64_linux::TranslationConstraints &&
+      Args.size() == 1 && llvm::StringRef(AsmStr).starts_with("661: "))
+    for (const auto &Op : aarch64_linux::Translations)
+      if (AsmStr == Op.assembly("${0:w}", "$1"))
+        return {(ResultLive ? ResultName + " = " : "") +
+                    aarch64KVMTranslationC(Op, Args.front()) + ";\n",
+                false};
+  if (AArch64 && Constraints == AArch64LinuxPerCPUConstraints &&
+      Args.size() == 1 && AsmStr == aarch64LinuxPerCPULLVMAsm())
+    return {(ResultLive ? ResultName + " = " : "") +
+                aarch64LinuxPerCPUC(Args.front()) + ";\n",
+            false};
+  if (AArch64 && Constraints == AArch64LinuxLoadConstraints && Args.size() == 2)
+    if (const auto *Form = linuxLoadForm(AsmStr))
+      return {(ResultLive ? ResultName + " = " : "") +
+                  aarch64LinuxLoadC(*Form, Args[0], Args[1]) + ";\n",
+              false};
+  if (AArch64 && Constraints == AArch64LinuxHypVAConstraints &&
+      Args.size() == 2 && AsmStr == aarch64LinuxHypVALLVMAsm())
+    return {(ResultLive ? ResultName + " = " : "") +
+                aarch64LinuxHypVAC(Args[0], Args[1]) + ";\n",
+            false};
   if (AArch64 && Constraints == AArch64LinuxAlternativeConstraints &&
       Args.size() == 1) {
     std::string Value;
     if (AsmStr == aarch64LinuxAlternativeLLVMAsm())
       Value = aarch64LinuxAlternativeC(Args.front());
+    else if (AsmStr == aarch64LinuxPhysvirtLLVMAsm())
+      Value = aarch64LinuxPhysvirtC(Args.front());
     else if (AsmStr == aarch64LinuxJumpLabelLLVMAsm(true))
       Value = aarch64LinuxJumpLabelC(Args.front(), true);
     else if (AsmStr == aarch64LinuxJumpLabelLLVMAsm(false))
@@ -564,7 +686,8 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
       AArch64 && Register.consume_front("msr ") &&
       Register.consume_back(", $0") && Args.size() == 1 &&
       isSystemRegisterName(Register))
-    return {"__arm_wsr64(\"" + Register.str() + "\", " + Args[0] + ");\n",
+    return {"__arm_wsr64(\"" + aarch64ACLEWriteRegister(Register).str() +
+                "\", " + Args[0] + ");\n",
             true};
 
   // A coprocessor transfer is ACLE's __arm_mrc or kin, with the numbers its
@@ -638,10 +761,16 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
       Result += "\"=r\"(" +
                 (ScratchOutput ? std::string("result") : ResultName) + ") ";
     Result += ":";
-    for (size_t I = 0; I < Args.size(); ++I)
-      Result += (I > 0 ? ", " : " ") +
-                (std::string(TiedGPR && I == 0 ? "\"0\"(" : "\"r\"(") +
-                 Args[I] + ")");
+    for (size_t I = 0; I < Args.size(); ++I) {
+      Result += I > 0 ? ", " : " ";
+      if (AArch64 && !HasOutput && Args.size() == 1) {
+        Result += aarch64SystemInput(Mnemonic, Args[I]);
+      } else {
+        Result += TiedGPR && I == 0 ? "\"0\"(" : "\"r\"(";
+        Result += Args[I];
+        Result += ')';
+      }
+    }
     Result += " :";
   } else {
     Result += " :::";

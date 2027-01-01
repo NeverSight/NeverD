@@ -174,6 +174,103 @@ TEST(HighX86CallSetup, UnusedOutgoingSetupStillDisappears) {
   EXPECT_EQ(Source.find(" - 4"), std::string::npos) << Source;
 }
 
+TEST(HighX86CallSetup, ComputedRecordCursorIsNotAStackPush) {
+  // The two addresses have the shape of cloned PUSH updates and both
+  // words are call operands, but the cursor is computed from the payload.
+  const auto Word = NdType::makeInt(4, false);
+  HighFunc Func;
+  Func.Entry = 0x400100;
+  Func.Name = "prepare_record";
+  Func.ReturnType = Word;
+  Func.Params = {{"payload", Word}, {"left", Word}, {"right", Word}};
+  HighStmt Base;
+  Base.Kind = StmtKind::Assign;
+  Base.Dst = scalar(5);
+  Base.Val = offset(scalar(0, true), NdOp::INT_ADD, 8);
+  Func.Body.push_back(Base);
+  for (unsigned I = 0; I != 2; ++I) {
+    HighStmt Update;
+    Update.Kind = StmtKind::Assign;
+    Update.Dst = scalar(6 + I);
+    Update.Val = offset(scalar(5 + I), NdOp::INT_SUB, 4);
+    Func.Body.push_back(Update);
+    HighStmt Store;
+    Store.Kind = StmtKind::Store;
+    Store.StoreAddr = offset(scalar(5 + I), NdOp::INT_SUB, 4);
+    Store.StoreVal = scalar(2 - I, true);
+    Func.Body.push_back(Store);
+  }
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall("consume_pair", 0x400200,
+                                     {scalar(1, true), scalar(2, true)});
+  Func.Body.push_back(Call);
+  Func.Body.push_back(result(scalar(0, true)));
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X86;
+  Options.EmitComments = false;
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+  EXPECT_NE(Source.find(" = right;"), std::string::npos) << Source;
+  EXPECT_NE(Source.find(" = left;"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+TEST(HighX86CallSetup, NonStackStoreBeforeCallSurvives) {
+  // A pointer to a payload and its length are both call operands. The
+  // preceding length field belongs to the caller, not to an outgoing PUSH.
+  // Keep addresses wide enough to execute this projection on the host.
+  const auto Address = NdType::makeInt(sizeof(uintptr_t), false);
+  const auto Word = NdType::makeInt(4, false);
+  auto Payload = scalar(0, true);
+  Payload->Var.Size = Address->Size;
+  Payload->Type = Address;
+  const auto Length = scalar(1, true);
+  const auto Field = offset(Payload, NdOp::INT_SUB, 4);
+
+  HighFunc Callee;
+  Callee.Name = "check_length";
+  Callee.Entry = 0x402000;
+  Callee.ReturnType = Word;
+  Callee.Params = {{"payload", Address}, {"length", Word}};
+  Callee.Body = {result(HighExpr::makeBinop(
+      NdOp::INT_EQUAL, HighExpr::makeLoad(Field, Word), Length))};
+
+  HighFunc Func;
+  Func.Entry = 0x401000;
+  Func.Name = "store_length";
+  Func.ReturnType = Word;
+  Func.Params = Callee.Params;
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.StoreAddr = Field;
+  Store.StoreVal = Length;
+  HighStmt Call;
+  Call.Kind = StmtKind::Assign;
+  Call.Dst = scalar(5);
+  Call.Val = HighExpr::makeCall(Callee.Name, Callee.Entry, {Payload, Length});
+  Call.Val->Type = Word;
+  Func.Body = {Store, Call, result(scalar(5))};
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X86;
+  Options.EmitComments = false;
+  ASSERT_TRUE(HighCEmitter().emit({Callee, Func}, OS, Options));
+  for (llvm::StringRef Optimization : {"-O0", "-O2"})
+    compileAndRun(Source + R"(
+int main(void) {
+    uint32_t words[] = {19, 7, 23};
+    if (!store_length((uintptr_t)&words[2], 0x80000001u)) return 1;
+    return words[0] != 19 || words[1] != 0x80000001u || words[2] != 23;
+}
+)",
+                  Optimization);
+}
+
 TEST(HighX86CallSetup, AnImageLoadPassedToTheCallKeepsItsDefinition) {
   for (BinaryFormat Format :
        {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})

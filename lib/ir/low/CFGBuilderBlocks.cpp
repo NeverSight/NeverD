@@ -195,9 +195,14 @@ void CFGBuilder::normalizeEntryBlock(LowFunc &Func) {
   if (Func.Blocks.empty())
     return;
 
+  va_t EntryPC = Func.Entry;
+  if (CurrentImg && CurrentImg->AArch64LinuxKernel &&
+      CurrentImg->AArch64LinuxKernel->TrampVectors == Func.Entry &&
+      CurrentImg->AArch64LinuxKernel->vectorEnd(*CurrentImg, Func.Entry))
+    EntryPC += AArch64LinuxKernelMetadata::UserVectorOffset;
   auto EntryIt = std::find_if(
       Func.Blocks.begin(), Func.Blocks.end(),
-      [&](const LowBlock &Blk) { return Blk.StartAddr == Func.Entry; });
+      [&](const LowBlock &Blk) { return Blk.StartAddr == EntryPC; });
   if (EntryIt == Func.Blocks.end())
     llvm::report_fatal_error("CFGBuilder: function entry block is missing");
 

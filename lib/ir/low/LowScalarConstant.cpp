@@ -14,6 +14,7 @@
 #include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/CallRegisterBody.h"
+#include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 
 #include "llvm/ADT/APInt.h"
@@ -105,7 +106,8 @@ std::optional<uint64_t> lowScalarConstantResult(
              (Op.Opcode == NdOp::INT_EQUAL || Op.Opcode == NdOp::INT_NOTEQUAL ||
               Op.Opcode == NdOp::INT_LESS || Op.Opcode == NdOp::INT_LESSEQUAL ||
               Op.Opcode == NdOp::INT_SLESS ||
-              Op.Opcode == NdOp::INT_SLESSEQUAL || Op.Opcode == NdOp::INT_SBOR)) {
+              Op.Opcode == NdOp::INT_SLESSEQUAL ||
+              Op.Opcode == NdOp::INT_SBOR)) {
     const auto Left = ValueOf(Op.Inputs[0]);
     const auto Right = ValueOf(Op.Inputs[1]);
     if (Left && Right) {
@@ -333,6 +335,9 @@ void visitScalarValues(const LowBlock &Block, RegisterConstants &Registers,
         (Op.Opcode == NdOp::INTRINSIC && !mipsScalarLowShapeIsValid(Op) &&
          !onlyChecksForAFault(IntrinsicId) &&
          !intrinsicWritesOnlyItsOutput(IntrinsicId) &&
+         // A non-writeback address load kills its destination, not an
+         // unrelated register between MOVZ and MOVK. Never fold the load.
+         !lowAArch64AddressLoadShapeIsValid(Op) &&
          // A scalar PAC or AUT changes only its destination on the
          // continuing path. In particular AUTIASP invalidates LR, not
          // an integer literal just installed in w0. Do not fold the

@@ -301,7 +301,8 @@ void collectFullBankStackArgs(const CallArgScan &Scan,
 /// caller actually set in the convention's integer argument registers.
 bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info,
                             llvm::ArrayRef<std::optional<MedVar>> Registers);
-void collectCallArgsX86(const CallArgScan &Scan, std::vector<ExprPtr> &Found,
+void collectCallArgsX86(const CallArgScan &Scan, const MedBlock &Block,
+                        std::vector<ExprPtr> &Found,
                         std::vector<ExprPtr> &Args);
 void collectCallArgsARM(const CallArgScan &Scan, std::vector<ExprPtr> &Found,
                         std::vector<ExprPtr> &Args);

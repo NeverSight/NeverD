@@ -15,6 +15,7 @@
 
 #include "neverd/evm/bytecode/EVMBytecode.h"
 #include "neverd/ir/NdOps.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/sbf/analysis/SBFAnalysisLimits.h"
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
 #include "neverd/sbf/analysis/SBFFunctionBody.h"
@@ -205,9 +206,24 @@ struct DrawnBlocks {
   }
 };
 
-void forEachNativeCFGEdge(
-    const LowFunc &F, Arch A,
-    llvm::function_ref<void(int, int, std::optional<bool>)> Emit) {
+enum class NativeEdge { Unconditional, Taken, NotTaken, Exception };
+
+llvm::StringRef nativeCFGEdgeType(NativeEdge Kind) {
+  switch (Kind) {
+  case NativeEdge::Unconditional:
+    return "unconditional";
+  case NativeEdge::Taken:
+    return "true";
+  case NativeEdge::NotTaken:
+    return "false";
+  case NativeEdge::Exception:
+    return "exception";
+  }
+  llvm_unreachable("unknown native CFG edge");
+}
+
+void forEachNativeCFGEdge(const LowFunc &F, Arch A,
+                          llvm::function_ref<void(int, int, NativeEdge)> Emit) {
   const bool PPC = isPowerPC(A);
   llvm::SmallDenseMap<va_t, llvm::ArrayRef<va_t>> TakenTargets;
   if (PPC)
@@ -215,6 +231,27 @@ void forEachNativeCFGEdge(
       if (JT.OriginalAddressSelector && !JT.AnalysisOnly)
         TakenTargets.try_emplace(JT.InsnAddr, JT.Targets);
   for (const LowBlock &Block : F.Blocks) {
+    // Kernel fixups have exact instruction sources. Never render a fixup
+    // as the untaken arm of the interrupted instruction.
+    int FaultArm = -1;
+    for (const auto &Edge : Block.ExceptionalSuccs)
+      if (Edge.Kind == ExceptionalEdgeKind::LinuxFixup && Edge.BlockId >= 0) {
+        Emit(Block.Id, Edge.BlockId, NativeEdge::Exception);
+        // A typed access may already model failure as a synthetic COND_BR
+        // for data flow. Render that arm once, without consuming an actual
+        // fallthrough to the same PC or a branch from the original code.
+        if (Block.Succs.size() == 2 && Edge.TargetVA != Block.EndAddr &&
+            llvm::is_contained(Block.Succs, Edge.BlockId) &&
+            llvm::any_of(Block.Ops, [](const LowOp &Op) {
+              if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
+                  !Op.Inputs[0].isConst())
+                return false;
+              const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+              return Id == Intrinsic::A64_LinuxFaultLoad ||
+                     Id == Intrinsic::A64_LinuxFaultStore;
+            }))
+          FaultArm = Edge.BlockId;
+      }
     if (const auto Skip = PPC ? guardedCTRSkip(Block) : std::nullopt) {
       const va_t Site = Block.InstructionBoundaries.back().Address;
       const bool SkipAlsoTaken =
@@ -222,17 +259,21 @@ void forEachNativeCFGEdge(
       for (int Succ : Block.Succs) {
         const bool Fallthrough = F.Blocks[Succ].StartAddr == *Skip;
         if (Fallthrough)
-          Emit(Block.Id, Succ, false);
+          Emit(Block.Id, Succ, NativeEdge::NotTaken);
         if (!Fallthrough || SkipAlsoTaken)
-          Emit(Block.Id, Succ, true);
+          Emit(Block.Id, Succ, NativeEdge::Taken);
       }
       continue;
     }
-    for (size_t I = 0; I < Block.Succs.size(); ++I)
-      Emit(Block.Id, Block.Succs[I],
-           Block.Succs.size() == 2
-               ? std::optional{isTakenSuccessor(F, Block, I)}
-               : std::nullopt);
+    for (size_t I = 0; I < Block.Succs.size(); ++I) {
+      if (FaultArm >= 0 && Block.Succs[I] == FaultArm)
+        continue;
+      auto Kind = NativeEdge::Unconditional;
+      if (FaultArm < 0 && Block.Succs.size() == 2)
+        Kind = isTakenSuccessor(F, Block, I) ? NativeEdge::Taken
+                                             : NativeEdge::NotTaken;
+      Emit(Block.Id, Block.Succs[I], Kind);
+    }
   }
 }
 } // namespace
@@ -472,17 +513,16 @@ const char *neverd_cfg_json(neverd_session_t Sess, neverd_va_t FuncEntry) {
     if (F->AnalysisOnly)
       J.attribute("analysis_only", true);
     J.attributeArray("edges", [&] {
-      forEachNativeCFGEdge(
-          *F, S->Img.Arch, [&](int From, int To, std::optional<bool> Taken) {
-            if (Drawn.drawsInside(From, To))
-              return;
-            J.object([&] {
-              J.attribute("from", Drawn.First[From]);
-              J.attribute("to", Drawn.First[To]);
-              J.attribute("type", Taken ? (*Taken ? "true" : "false")
-                                        : "unconditional");
-            });
-          });
+      forEachNativeCFGEdge(*F, S->Img.Arch,
+                           [&](int From, int To, NativeEdge Kind) {
+                             if (Drawn.drawsInside(From, To))
+                               return;
+                             J.object([&] {
+                               J.attribute("from", Drawn.First[From]);
+                               J.attribute("to", Drawn.First[To]);
+                               J.attribute("type", nativeCFGEdgeType(Kind));
+                             });
+                           });
     });
     J.attribute("entry", vaHex(F->Entry));
     J.attribute("name", jsonSafeText(F->Name));
@@ -629,16 +669,20 @@ const char *neverd_cfg_dot(neverd_session_t Sess, const char *InputPath,
       OS << "  bb" << B.Id << " [label=\"BB" << B.Id << " (0x"
          << llvm::utohexstr(B.StartAddr) << ")\"];\n";
   forEachNativeCFGEdge(
-      *Target, R.Img.Arch, [&](int From, int To, std::optional<bool> Taken) {
+      *Target, R.Img.Arch, [&](int From, int To, NativeEdge Kind) {
         if (Drawn.drawsInside(From, To))
           return;
         From = Drawn.First[From];
         To = Drawn.First[To];
         const char *Color = Styled ? "\"#569cd6\"" : "blue";
-        if (Taken)
-          Color = *Taken ? (Styled ? "\"#4ec9b0\"" : "green")
-                         : (Styled ? "\"#f44747\"" : "red");
-        OS << "  bb" << From << " -> bb" << To << " [color=" << Color << "];\n";
+        if (Kind == NativeEdge::Taken)
+          Color = Styled ? "\"#4ec9b0\"" : "green";
+        if (Kind == NativeEdge::NotTaken)
+          Color = Styled ? "\"#f44747\"" : "red";
+        OS << "  bb" << From << " -> bb" << To << " [color=" << Color;
+        if (Kind == NativeEdge::Exception)
+          OS << ",style=dashed,label=\"exception\"";
+        OS << "];\n";
       });
   OS << "}\n";
   return dupStr(Buf);

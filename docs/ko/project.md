@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 | **SPARC** ELF | 실험적. SPARC32(V8, V8+)와 SPARC64(V9), 빅 엔디언: 지연 슬롯, 레지스터 윈도우, PLT 임포트, GCC 위치 독립 코드를 다루는 정수 하위 집합입니다. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP 앱 이미지 | 실험적. 윈도우 ABI와 CALL0 ABI의 리틀 엔디언 ESP32·ESP8266 코드와 ESP32, ESP32-S2, ESP32-S3 앱 이미지: 레지스터 윈도우, 리터럴 풀, 제로 오버헤드 루프, 단정밀도 부동소수점, 원자적 연산, 프로세서 고유 레지스터를 다룹니다. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 실험적. avr-gcc와 Clang이 링크한 avr2~avr6 코어용 8비트 AVR 마이크로컨트롤러 실행 파일: 레지스터 쌍의 16비트 연산, 스택 프레임, 플래그, 스킵 명령, 프로그램 메모리. | [AVR](../avr.md) |
+| **Game Boy Advance** 카트리지 | 헤더 감지, ROM 매핑, 도달 가능한 ARM/Thumb 코드 분석을 실험적으로 지원합니다. | [카트리지 분석](../game-boy-advance.md) |
 | **Motorola 68000** ELF 및 플랫 바이너리 | 빅 엔디언 오브젝트 파일, 정적 실행 파일, 선형으로 매핑한 Mega Drive 카트리지의 정수 명령어 리프팅과 C 출력을 실험적으로 지원합니다. 플랫 바이너리에서는 68010이나 68020도 선택할 수 있습니다. | [68000 분석](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | 로컬 저장소의 정적 링크 빅 엔디언 ELF32 이미지를 실험적으로 지원합니다. 정수 및 부동소수점 연산을 C로 출력합니다. 장치에 접근하려면 외부 보조 함수가 필요합니다. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Fusaka까지 할당된 150개 옵코드 전체 → LLVM `i256`, C23 `_BitInt(256)`, Solidity. | [EVM](evm.md) |
@@ -160,7 +161,11 @@ Windows CLI 및 데스크톱 버전의 ZIP 파일에는 최상위에 `bin/`이 �
 
 기본 채널은 nightly입니다. `NEVERD_CHANNEL=stable` 또는 `NEVERD_VERSION=v3389.0.1`로 채널이나 게시된 태그를 고정할 수 있습니다. 설치 후 `neverd update`가 이 설치에 맞는 CLI 아카이브를 받습니다.
 
-macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `neverd` 실행을 막으면 `xattr -dr com.apple.quarantine ~/.neverd`로 격리 속성을 지우거나 압축을 푼 디렉터리 경로를 사용하십시오. `xattr`가 있으면 `install.sh`도 macOS에서 같은 `xattr` 명령을 실행합니다.
+CLI 패키지에는 Harness 터미널 작업 공간과 이에 필요한 런타임도 포함되어 있습니다. `neverd-harness-tui` 또는 단축 별칭 `ndh-tui`를 실행하여 열 수 있습니다.
+
+nightly `v3389.0.1-nightly.20270101`부터 macOS용 독립 CLI는 Developer ID로 서명되고 Apple의 공증을 받습니다. `curl ... | sh` 설치 프로그램은 `neverd-<version>-cli-macos-arm64.tar.xz`를 사용하며, `neverd-<version>-cli-macos-arm64.zip`를 직접 다운로드할 수도 있습니다. `curl ... | sh`로 설치하면 바로 사용할 수 있습니다. 브라우저에서 ZIP을 직접 다운로드한 경우에도 더 이상 `xattr`를 실행할 필요가 없습니다. 처음 실행할 때 macOS가 온라인으로 공증을 확인합니다.
+
+모든 플랫폼의 CLI 패키지에는 시그니처 데이터베이스가 포함되어 있지 않으며, 필요할 때 다운로드합니다.
 
 **AI 어시스턴트 사용:** 설치가 끝나면 `AI skill:` 뒤에 표시된 경로를 다음과 같은 프롬프트에 붙여 넣으세요.
 
@@ -204,6 +209,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | 단위 테스트 빌드 |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Unicorn에 의존하는 의미론 테스트(`BUILD_TESTING=ON`일 때) |
 
+직접 컴파일한 macOS 빌드가 격리 속성 때문에 Gatekeeper에 의해 차단되면, 실행하기 전에 해당 빌드에 `xattr -dr com.apple.quarantine <path>`를 실행하십시오.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## 데스크톱 워크벤치
@@ -211,6 +218,21 @@ cmake --build build --target check-neverd
 선택 사항인 [데스크톱 워크벤치](gui.md)는 고전적인 대화형 디스어셈블러의 레이아웃과 단축키를 따르며, 디스어셈블리·그래프·의사 코드·IR·16진수·목록 뷰, Visual Studio Code 스타일 테마, 11개 UI 언어, `.nddb` 프로젝트 데이터베이스를 제공합니다. 분석은 Qt에 의존하지 않는 별도의 워커 프로세스에서 실행되므로, CLI만 빌드할 때는 Qt가 필요하지 않습니다. [검증 기록](gui-qualification.md)에는 지원되는 워크플로와 릴리스 전에 필요한 플랫폼 검증이 정리되어 있습니다.
 
 ![NeverD 데스크톱 워크벤치(다크 테마): 함수 목록, AArch64 디스어셈블리, 의사 코드, 출력 창](../assets/neverd-workbench.jpg)
+
+**데스크톱 버전 설치.** 데스크톱 패키지는 [GitHub Releases](https://github.com/NeverSight/NeverD/releases)에서 다운로드할 수 있습니다. nightly `v3389.0.1-nightly.20270101`부터 macOS에서는 두 가지 데스크톱 패키지를 제공합니다.
+
+- **서명 및 공증됨(권장):** `neverd-<version>-macos-arm64.pkg`는 Developer ID로 서명되고 Apple의 공증을 받았습니다. Gatekeeper 경고나 `xattr` 단계 없이 바로 설치할 수 있습니다. 용량이 큰 시그니처 데이터베이스는 포함되어 있지 않습니다. 처음 시그니처를 적용할 때 데스크톱 워크벤치가 GitHub에서 데이터베이스를 `~/Library/Application Support/NeverD/signature`로 다운로드할지 묻습니다. 이때 인터넷 연결이 필요합니다. `NEVERD_SIGNATURE_DIR`를 기존 시그니처 데이터베이스가 있는 디렉터리로 설정하면 NeverD가 해당 디렉터리에서 데이터베이스를 읽을 수도 있습니다.
+- **서명 없음:** `neverd-<version>-macos-arm64.tar.xz`는 서명되지 않았지만 시그니처 데이터베이스가 포함되어 있어 오프라인으로 사용할 수 있습니다. 처음 실행하기 전에 `xattr -dr com.apple.quarantine <path>`를 실행하십시오.
+
+Linux와 Windows의 전체 데스크톱 패키지에는 계속해서 시그니처 데이터베이스가 포함됩니다.
+
+**Windows 설치.** 컴퓨터에 맞게 `<arch>`를 `x64` 또는 `arm64`로 선택하세요. 두 데스크톱 패키지 모두 시그니처 데이터베이스를 포함합니다.
+
+- **설치 프로그램(권장):** `neverd-<version>-windows-<arch>-setup.exe`을 실행하세요. 기본적으로 관리자 권한을 요청하고 모든 사용자를 위해 `%ProgramFiles%\NeverD`에 설치합니다. 현재 사용자만을 위해 `%LOCALAPPDATA%\Programs\NeverD`에 설치할 수도 있습니다. NeverD와 NeverD Harness의 시작 메뉴 바로 가기가 생성되며, 기본적으로 바탕 화면 바로 가기를 만들고 명령줄 도구를 PATH에 추가합니다. 새 버전의 설치 프로그램을 실행하면 기존 위치에 업그레이드됩니다. 제거하려면 Windows 설정 → 앱을 사용하세요. AppData의 사용자 데이터는 유지됩니다.
+- **포터블 ZIP:** `neverd-<version>-windows-<arch>.zip` 전체를 빈 폴더에 압축 해제한 후 `bin\neverd-gui.exe` 또는 `bin\neverd-harness-gui.exe`를 실행하세요. ZIP은 바로 가기를 만들지 않습니다.
+- **PowerShell CLI:** `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`를 사용하면 터미널 작업 공간을 포함한 독립형 명령줄 도구만 설치됩니다.
+
+Windows 패키지는 현재 서명되지 않았습니다. 브라우저에서 다운로드한 설치 프로그램을 처음 실행하면 Windows SmartScreen이 알 수 없는 게시자 경고를 표시할 수 있습니다. **추가 정보 → 실행**을 한 번 선택하세요. 설치된 애플리케이션에서는 이 경고가 다시 나타나지 않습니다. PowerShell 명령으로 CLI를 설치하면 SmartScreen 경고가 나타나지 않습니다.
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +260,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 개수 | 로드된 모든 함수를 기본 C로 처리하며, 각 본문은 검사 후 버림 |
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
 | `decompile --stack-layout` | `.c` | C 출력에서 간결한 지역 변수 대신 전체 스택 레이아웃을 표시합니다. `--llvm`과 함께 사용할 수 있습니다 |
+| `decompile --func ADDR --stack-offset-names` | `.c` | [함수 진입 시점의 스택 포인터(SP)를 기준으로 한 오프셋](../gui-stack-frame.md)에 따라 독립적인 지역 변수의 이름을 지정합니다. 예를 들어 SP − 12 위치의 변수 이름은 `local_C`입니다 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
 | `wasm` | `.c` / JSON | [WebAssembly 바이너리 모듈](../wasm.md) |

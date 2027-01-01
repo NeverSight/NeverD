@@ -80,4 +80,106 @@ masked_lane_dispatch:
 	.word	0x40000000
 	.word	0x40000000
 	.word	0x40000000
+
+// The compare destination is reused after the guard. The table load uses
+// a fresh mask in another register, not the overwritten compare result.
+	.macro recompute_lane name, clobber, bits, saved
+	.text
+	.globl \name
+	.p2align 2
+	.type \name,@function
+\name:
+	.ifnb \saved
+	mov w8, \saved
+	and w9, w1, #0xff
+	.else
+	and w9, w8, #0xff
+	.endif
+	cmp w9, #2
+	b.hi .Lout\@
+	sub x9, x0, #4
+	ldr \clobber, [x9]
+	and x11, x8, #\bits
+	adrp x12, .Ltable\@
+	add x12, x12, :lo12:.Ltable\@
+	ldrsw x9, [x12, x11, lsl #2]
+	add x9, x9, x12
+	br x9
+.Lrestore_c0\@:
+	mov w0, #3
+	ret
+.Lrestore_c1\@:
+	mov w0, #6
+	ret
+.Lrestore_c2\@:
+	mov w0, #9
+	ret
+.Lout\@:
+	mov w0, wzr
+	ret
+	.size \name, .-\name
+	.section .rodata
+	.p2align 2
+.Ltable\@:
+	.word .Lrestore_c0\@-.Ltable\@
+	.word .Lrestore_c1\@-.Ltable\@
+	.word .Lrestore_c2\@-.Ltable\@
+	.word 0x40000000
+	.endm
+	recompute_lane other_lane_dispatch, x10, 0xff
+	recompute_lane changed_source_dispatch, x8, 0xff
+	recompute_lane changed_mask_dispatch, x10, 0x1ff
+	recompute_lane saved_source_dispatch, x10, 0xff, w1
+	recompute_lane wrong_source_dispatch, x10, 0xff, w2
+	recompute_lane changed_copy_dispatch, x8, 0xff, w1
+
+// A selector assembled from flags across a join. The comparisons only name
+// zero; the table must be sized from the exact value set at the load.
+	.macro joined_flags name, extra, omit
+	.text
+	.globl \name
+	.p2align 2
+	.type \name,@function
+\name:
+	cmp w0, #0
+	cset w8, ne
+	cmp w1, #0
+	cset w9, ne
+	lsl w9, w9, #2
+	cmp w2, #0
+	cset w10, ne
+	.if !\omit
+	bfi w9, w10, #1, #1
+	.endif
+	orr w8, w9, w8
+	cbz w3, .Luse\@
+	.if \extra
+	orr w8, w8, w4
+	.else
+	mov w8, wzr
+	.endif
+.Luse\@:
+	adr x9, .Lflags_table\@
+	ldrsw x10, [x9, x8, lsl #2]
+	add x10, x9, x10
+	br x10
+.La\@:
+	mov w0, #11
+	ret
+.Lb\@:
+	mov w0, #22
+	ret
+	.size \name, .-\name
+
+	.p2align 2
+.Lflags_table\@:
+	.rept 4
+	.word .La\@-.Lflags_table\@
+	.word .Lb\@-.Lflags_table\@
+	.endr
+	.word 0x40000000
+	.endm
+	joined_flags dense_flags_dispatch, 0, 0
+	joined_flags wide_flags_dispatch, 1, 0
+	joined_flags sparse_flags_dispatch, 0, 1
 	.section	.note.GNU-stack,"",@progbits

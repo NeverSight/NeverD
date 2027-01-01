@@ -877,3 +877,129 @@ A64_FIELD_RELOAD a64_field_offset_different, 40
 A64_FIELD_RELOAD a64_field_offset_store, 36, 1
 A64_FIELD_RELOAD a64_field_offset_changed_base, 36, 2
 A64_FIELD_RELOAD a64_field_offset_fence, 36, 3
+
+.text
+.p2align 2
+.type .Lprivate_call, %function
+.Lprivate_call:
+  ret
+.size .Lprivate_call, .-.Lprivate_call
+
+// The compare sees W, while LDRSW uses all of X. The stored high bits
+// must stay zero across the calls and every backedge. The taken-edge
+// form compares a separate reload of that same private cell.
+.macro A64_PRIVATE_RELOAD name, wide=0, escape=0, taken=0, alias=0, lse=0
+.globl \name
+.type \name, %function
+\name:
+  stp x19, x30, [sp, #-48]!
+  mov x19, x1
+  .if \wide
+  mov x8, x0
+  .else
+  ubfx w8, w0, #28, #3
+  .endif
+  .if \lse
+  str x20, [sp, #32]
+  mov w20, w8
+  .endif
+  stp xzr, x8, [sp, #16]
+  .if \escape
+  add x0, sp, #24
+  .endif
+  bl .Lprivate_call
+.Lagain\@:
+  ldr x12, [sp, #24]
+  tbz w19, #7, .Lguard\@
+  bl .Lprivate_call
+  ldp x13, x12, [sp, #16]
+.Lguard\@:
+  .if \taken
+  ldr x9, [sp, #24]
+  cmp w9, #2
+  b.ls .Lreload\@
+  b .Lout\@
+.Lreload\@:
+  ldr x12, [sp, #24]
+  .elseif \lse
+  // A different register keeps the narrow selector across calls.
+  cmp w20, #2
+  b.hi .Lout\@
+  .else
+  cmp w12, #2
+  b.hi .Lout\@
+  .endif
+  adrp x13, .Ltab\@
+  add x13, x13, :lo12:.Ltab\@
+.Lanchor\@:
+  adr x10, .Lanchor\@
+  ldrsw x11, [x13, x12, lsl #2]
+  add x10, x10, x11
+  br x10
+.Lcase0\@:
+  ldar w0, [x19]
+  .if \taken
+  // A frame-taint search must not re-expand every path around the loop.
+  .irp bit, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
+  tbz w19, #\bit, 1f
+  nop
+1:
+  .endr
+  .endif
+  // A successful store may overwrite the high word of the spill.
+  .if \alias == 1
+  add x9, sp, #28
+  .elseif \alias == 2
+  add x8, sp, #28
+  tst x19, #8
+  csel x9, x19, x8, eq
+  .else
+  mov x9, x19
+  .endif
+  .if \lse
+  mov w10, #1
+  ldaddal w10, w10, [x9]
+  mov x9, x19
+  .endif
+  ldxr w10, [x9]
+  add w10, w10, #1
+  stlxr w11, w10, [x9]
+  cbnz w11, .Lcase0\@
+  cbz w10, .Lout\@
+  b .Lagain\@
+.Lcase1\@:
+  mov w0, #1
+  b .Lout\@
+.Lcase2\@:
+  mov w0, #2
+  b .Lout\@
+.Lpoison\@:
+  mov w0, #9
+.Lout\@:
+  .if \lse
+  ldr x20, [sp, #32]
+  .endif
+  ldp x19, x30, [sp], #48
+  ret
+.size \name, .-\name
+.pushsection .rodata,"a",%progbits
+.p2align 2
+.Ltab\@:
+  .word .Lcase0\@-.Lanchor\@
+  .word .Lcase1\@-.Lanchor\@
+  .word .Lcase2\@-.Lanchor\@
+  .word .Lpoison\@-.Lanchor\@
+.popsection
+.endm
+
+A64_PRIVATE_RELOAD a64_private_spill
+A64_PRIVATE_RELOAD a64_wide_spill, wide=1
+A64_PRIVATE_RELOAD a64_escaped_spill, escape=1
+A64_PRIVATE_RELOAD a64_second_spill, taken=1
+A64_PRIVATE_RELOAD a64_overwritten_spill, alias=1
+A64_PRIVATE_RELOAD a64_maybe_overwritten_spill, alias=2
+
+A64_PRIVATE_RELOAD a64_lse_spill, lse=1
+A64_PRIVATE_RELOAD a64_lse_alias, lse=1, alias=1
+A64_PRIVATE_RELOAD a64_lse_maybe_alias, lse=1, alias=2
+A64_PRIVATE_RELOAD a64_lse_wide, lse=1, wide=1

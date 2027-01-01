@@ -17896,8 +17896,11 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(answered, OpenTimeoutMs);
     QVERIFY(alone);
     QCOMPARE(cautious, map == "other build");
-    QVERIFY2(description.startsWith(QLatin1String("link.exe MAP, 3 names.")),
-             qPrintable(description));
+    if (cautious)
+      QCOMPARE(description, QStringLiteral("link.exe MAP · Names: 3"));
+    else
+      QVERIFY2(description.startsWith(QLatin1String("link.exe MAP, 3 names.")),
+               qPrintable(description));
     QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
     QVERIFY(bench.window->isVisible());
     const auto metadata = bench.session.metadata();

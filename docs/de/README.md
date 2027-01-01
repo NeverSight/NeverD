@@ -1,6 +1,6 @@
 **Sprachen**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
+<!-- i18n-source: cbdc66ef1a09cd8e8565d7759ca60d16820599b261e2f9ee49966a6f74af175b -->
 
 [← NeverD-Projekt](project.md)
 
@@ -8,7 +8,22 @@
 
 Projektüberblick, Build und CLI stehen in der Repository-README. Architektur- und Testreferenzen für Mitwirkende sind hier gebündelt.
 
-Installieren oder aktualisieren Sie die eigenständige CLI unter Linux oder macOS mit `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. Unter Windows PowerShell verwenden Sie `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Legen Sie `NEVERD_CHANNEL=stable` oder `NEVERD_VERSION=v3389.0.1` fest und führen Sie danach `neverd update` aus. Das macOS-CLI-Paket ist unsigniert; wenn Gatekeeper `neverd` blockiert, führen Sie `xattr -dr com.apple.quarantine ~/.neverd` aus.
+Installieren oder aktualisieren Sie die eigenständige CLI unter Linux oder macOS mit `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. Unter Windows PowerShell verwenden Sie `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Legen Sie `NEVERD_CHANNEL=stable` oder `NEVERD_VERSION=v3389.0.1` fest und führen Sie danach `neverd update` aus. Ab dem Nightly `v3389.0.1-nightly.20270101` ist die eigenständige CLI für macOS mit Developer ID signiert und von Apple notarisiert. Das Installationsskript mit `curl ... | sh` verwendet `neverd-<version>-cli-macos-arm64.tar.xz`; `neverd-<version>-cli-macos-arm64.zip` steht zum manuellen Herunterladen bereit. Installationen mit `curl ... | sh` funktionieren direkt, und eine manuell im Browser heruntergeladene ZIP-Datei erfordert kein `xattr` mehr, da macOS die Notarisierung beim ersten Start online prüft. CLI-Pakete enthalten auf keiner Plattform die Signaturdatenbank; sie wird bei Bedarf heruntergeladen.
+
+**Installation der Desktop-Version.** Laden Sie die Desktop-Pakete von [GitHub Releases](https://github.com/NeverSight/NeverD/releases) herunter. Ab dem Nightly `v3389.0.1-nightly.20270101` gibt es für macOS zwei Desktop-Pakete:
+
+- **Signiert und notarisiert (empfohlen):** `neverd-<version>-macos-arm64.pkg` ist mit Developer ID signiert und von Apple notarisiert. Installieren Sie es direkt, ohne Gatekeeper-Warnung und ohne `xattr`-Schritt. Es enthält nicht die umfangreiche Signaturdatenbank. Wenn Sie zum ersten Mal Signaturen anwenden, bietet die Desktop-Arbeitsumgebung an, die Datenbank von GitHub nach `~/Library/Application Support/NeverD/signature` herunterzuladen; dafür ist eine Internetverbindung erforderlich. Wenn `NEVERD_SIGNATURE_DIR` auf ein Verzeichnis mit einer vorhandenen Signaturdatenbank verweist, kann NeverD die Datenbank stattdessen von dort lesen.
+- **Unsigniert:** `neverd-<version>-macos-arm64.tar.xz` ist nicht signiert, enthält aber die Signaturdatenbank und funktioniert daher offline. Führen Sie vor dem ersten Start `xattr -dr com.apple.quarantine <path>` aus.
+
+Unter Linux und Windows enthalten die vollständigen Desktop-Pakete weiterhin die Signaturdatenbank.
+
+**Installation unter Windows.** Wählen Sie passend zu Ihrem Computer `<arch>` = `x64` oder `arm64`. Beide Desktop-Pakete enthalten die Signaturdatenbank.
+
+- **Installationsprogramm (empfohlen):** Führen Sie `neverd-<version>-windows-<arch>-setup.exe` aus. Standardmäßig werden Administratorrechte angefordert und NeverD wird für alle Benutzer in `%ProgramFiles%\NeverD` installiert. Alternativ können Sie es nur für den aktuellen Benutzer in `%LOCALAPPDATA%\Programs\NeverD` installieren. Es erstellt Startmenü-Verknüpfungen für NeverD und NeverD Harness sowie standardmäßig Desktop-Verknüpfungen und einen PATH-Eintrag für die Kommandozeilenwerkzeuge. Führen Sie ein neueres Installationsprogramm aus, um die vorhandene Installation zu aktualisieren. Zum Deinstallieren verwenden Sie Windows-Einstellungen → Apps; Benutzerdaten in AppData bleiben erhalten.
+- **Portable ZIP-Datei:** Entpacken Sie die gesamte `neverd-<version>-windows-<arch>.zip` in einen leeren Ordner und führen Sie `bin\neverd-gui.exe` oder `bin\neverd-harness-gui.exe` aus. Die ZIP-Datei erstellt keine Verknüpfungen.
+- **PowerShell-CLI:** Installieren Sie nur die eigenständigen Kommandozeilenwerkzeuge einschließlich des Terminal-Arbeitsbereichs mit `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+Die Windows-Pakete sind derzeit nicht signiert. Wenn Sie ein im Browser heruntergeladenes Installationsprogramm zum ersten Mal ausführen, zeigt Windows SmartScreen möglicherweise eine Warnung über einen unbekannten Herausgeber an. Wählen Sie einmalig **Weitere Informationen → Trotzdem ausführen**. Die installierten Anwendungen zeigen diese Warnung nicht erneut an. Die Installation der CLI mit dem PowerShell-Befehl löst SmartScreen nicht aus.
 
 **Mobile Unterstützung (experimentelle CLI):** `neverd mobile` rekonstruiert Java aus [Android](android.md)-APK, DEX und smali sowie natives C und unterstützte Objective-C-/Swift-Quellen aus [iOS](ios.md)-IPA, `.app` und Mach-O. JSON-Berichte beschreiben Ergebnisse und Abdeckung. Beginnen Sie mit dem [mobilen Überblick](mobile.md); Befehle und Grenzen stehen in den Plattformleitfäden.
 

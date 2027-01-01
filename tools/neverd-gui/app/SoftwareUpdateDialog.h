@@ -43,6 +43,10 @@ public:
   const neverd::update::UpdateRelease *available() const {
     return available_ ? &*available_ : nullptr;
   }
+  /// Digest of the downloaded package after successful verification.
+  QString verifiedDownloadDigest() const {
+    return state_ == State::Downloaded ? downloadDigest_ : QString();
+  }
 
 signals:
   void updateAvailable(const QString &releaseId);

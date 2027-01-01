@@ -230,3 +230,26 @@ A64_LsuiAtomic,
 
 // Source projection of the Windows interlocked dispatcher's protected query.
 A64_WindowsLseProbe,
+
+// Profiling, tracing and speculation barriers, and trace instrumentation.
+A64_Psb, A64_Tsb, A64_Sb, A64_Trcit,
+
+// An AT or memory access with an arm64 Linux exception-table edge. The
+// access and its fault indication constitute one effect, not a load and
+// an independent, freely speculatable predicate.
+A64_LinuxKVMAT, A64_LinuxFaultLoad, A64_LinuxFaultStore,
+
+// FEAT_MTE multi-granule transfers. Stores take the source and base;
+// LDGM returns packed allocation tags, not an address.
+Stgm, Stzgm, Ldgm,
+
+// A checked Linux KCFI failure: imm16, X target and X type. A warning
+// resumes at the guarded transfer; the BRK itself is always executed.
+A64_LinuxCFIBreak,
+
+// Dependent read at SP. The input feeds the address dependency; it is
+// neither the address itself nor a fence.
+A64_CounterOrdering,
+
+// A single alternative load: address, access bytes, capability, RCpc.
+A64_LinuxAlternativeLoad,

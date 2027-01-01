@@ -248,7 +248,7 @@ void fast::addLinuxKernelPrototypes(const BinaryImage &Image,
   const auto Layout =
       getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
   for (const auto &[Entry, ABI] : Image.AArch64LinuxKernel->RoutineABIs) {
-    if (aarch64LinuxHasPhysicalEntry(ABI) ||
+    if (aarch64LinuxHasPhysicalEntry(ABI) || aarch64LinuxNeedsBody(ABI) ||
         !linuxKernelSignatureIsCurrent(Image, Entry, ABI))
       continue;
     // linux/printk.h states the return type and the format pointer. The

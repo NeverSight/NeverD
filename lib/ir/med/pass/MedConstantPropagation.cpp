@@ -106,6 +106,33 @@ std::optional<MedVar> medConstantView(const MedOp &View, const MedVar &Input) {
   return MedVar::makeConst(Bits, View.Output.Size, Input.Provenance);
 }
 
+std::optional<uint64_t> medConstantShift(const MedOp &Op, uint64_t Value,
+                                         uint64_t Count) {
+  if (Op.NumInputs != 2 || Op.Inputs[0].Size > sizeof(Value) ||
+      Op.Inputs[1].Size > sizeof(Count))
+    return std::nullopt;
+  // A scalar with no explicit size uses the full word. The count's own
+  // width may be either smaller or larger than the shifted value's.
+  const unsigned Bits = Op.Inputs[0].Size ? 8 * Op.Inputs[0].Size : 64;
+  const auto Mask = llvm::maskTrailingOnes<uint64_t>(Bits);
+  Value &= Mask;
+  if (Op.Inputs[1].Size)
+    Count &= llvm::maskTrailingOnes<uint64_t>(8 * Op.Inputs[1].Size);
+  switch (Op.Opcode) {
+  case NdOp::INT_LEFT:
+    return Count >= Bits ? 0 : (Value << Count) & Mask;
+  case NdOp::INT_RIGHT:
+    return Count >= Bits ? 0 : Value >> Count;
+  case NdOp::INT_ASHR: {
+    const auto Amount = std::min<uint64_t>(Count, Bits - 1);
+    return static_cast<uint64_t>(llvm::SignExtend64(Value, Bits) >> Amount) &
+           Mask;
+  }
+  default:
+    return std::nullopt;
+  }
+}
+
 std::optional<bool> selfComparisonConstant(NdOp Opcode, const MedVar &A,
                                            const MedVar &B) {
   if ((A.Kind != MedVar::Reg && A.Kind != MedVar::Temp &&

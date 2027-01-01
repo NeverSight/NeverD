@@ -297,6 +297,22 @@ bool AArch64Lifter::liftMem(LiftState &S, const cs_insn *Insn,
       return true;
     }
   }
+  const auto EmitLoad = [&](NdVar EA, NdVar Dst, uint16_t Bytes,
+                            bool SignExtend = false) {
+    // LDR to WZR/XZR discards the result, not the access. Keep the
+    // architectural sink on the load itself, at the memory width; there
+    // is no register value to extend. This also applies to one lane of LDP.
+    if (Dst.isTemp() && Dst.Offset == DiscardXzr32) {
+      S.emit(NdOp::LOAD, NdVar::tmp(DiscardXzr32, Bytes), {EA});
+      return;
+    }
+    const NdVar Val = S.makeTemp(Bytes);
+    S.emit(NdOp::LOAD, Val, {EA});
+    if (Bytes < Dst.Size)
+      S.emit(SignExtend ? NdOp::INT_SEXT : NdOp::INT_ZEXT, Dst, {Val});
+    else
+      S.emit(NdOp::COPY, Dst, {Val});
+  };
   switch (Insn->id) {
 
   // --- LDR / LDUR / STR / STUR ---
@@ -339,21 +355,10 @@ bool AArch64Lifter::liftMem(LiftState &S, const cs_insn *Insn,
       break;
     }
 
-    auto EmitLoad = [&](NdVar EA) {
-      NdVar Val = S.makeTemp(LoadSz);
-      S.emit(NdOp::LOAD, Val, {EA});
-
-      bool SignExt =
-          (Insn->id == AARCH64_INS_LDRSW || Insn->id == AARCH64_INS_LDRSH ||
-           Insn->id == AARCH64_INS_LDRSB || Insn->id == AARCH64_INS_LDURSW ||
-           Insn->id == AARCH64_INS_LDURSH || Insn->id == AARCH64_INS_LDURSB);
-      if (SignExt && LoadSz < Dst.Size)
-        S.emit(NdOp::INT_SEXT, Dst, {Val});
-      else if (LoadSz < Dst.Size)
-        S.emit(NdOp::INT_ZEXT, Dst, {Val});
-      else
-        S.emit(NdOp::COPY, Dst, {Val});
-    };
+    const bool SignExt =
+        Insn->id == AARCH64_INS_LDRSW || Insn->id == AARCH64_INS_LDRSH ||
+        Insn->id == AARCH64_INS_LDRSB || Insn->id == AARCH64_INS_LDURSW ||
+        Insn->id == AARCH64_INS_LDURSH || Insn->id == AARCH64_INS_LDURSB;
 
     if (Insn->size == branch::A64InstructionBytes) {
       if (auto Literal = aarch64::decodeLiteralLoad(
@@ -362,7 +367,7 @@ bool AArch64Lifter::liftMem(LiftState &S, const cs_insn *Insn,
         S.emit(
             NdOp::COPY, EA,
             {NdVar::dataAddress(Literal->Address, kAddressMemoryPointerBytes)});
-        EmitLoad(EA);
+        EmitLoad(EA, Dst, LoadSz, SignExt);
         break;
       }
     }
@@ -395,7 +400,7 @@ bool AArch64Lifter::liftMem(LiftState &S, const cs_insn *Insn,
       if (First)
         Acc(NdVar::scalar(0, 8));
 
-      EmitLoad(EA);
+      EmitLoad(EA, Dst, LoadSz, SignExt);
 
       if (Insn->detail->writeback && M.mem.base != AARCH64_REG_INVALID) {
         auto RI = mapCapstoneReg(static_cast<aarch64_reg>(M.mem.base));
@@ -447,15 +452,11 @@ bool AArch64Lifter::liftMem(LiftState &S, const cs_insn *Insn,
     if (First)
       Acc(NdVar::scalar(0, 8));
 
-    NdVar Val1 = S.makeTemp(RegSize);
-    S.emit(NdOp::LOAD, Val1, {EA});
-    S.emit(NdOp::COPY, Dst1, {Val1});
+    EmitLoad(EA, Dst1, RegSize);
 
     NdVar EA2 = S.makeTemp(8);
     S.emit(NdOp::INT_ADD, EA2, {EA, NdVar::scalar(RegSize, 8)});
-    NdVar Val2 = S.makeTemp(RegSize);
-    S.emit(NdOp::LOAD, Val2, {EA2});
-    S.emit(NdOp::COPY, Dst2, {Val2});
+    EmitLoad(EA2, Dst2, RegSize);
 
     if (M.type == AARCH64_OP_MEM && Insn->detail->writeback &&
         M.mem.base != AARCH64_REG_INVALID) {

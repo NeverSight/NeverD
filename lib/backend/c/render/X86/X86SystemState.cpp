@@ -24,11 +24,113 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/ModRef.h"
+#include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+#include <iterator>
 #include <stdexcept>
 
 namespace neverd {
+
+static std::string interruptedField(uint64_t Reg) {
+  return x64GuestEntryName(Reg, isX64EntryVector(Arch::X64, Reg, 16) ? 16 : 8);
+}
+
+std::string x64InterruptedValue(uint64_t Register) {
+  return "__neverd_entry->" + interruptedField(Register);
+}
+
+bool writeX64InterruptedEntry(llvm::raw_ostream &OS, llvm::StringRef Signature,
+                              llvm::StringRef Name, llvm::StringRef Result,
+                              llvm::StringRef Declarator, unsigned Arguments,
+                              llvm::ArrayRef<uint64_t> Registers) {
+  static constexpr llvm::StringLiteral SysV[] = {"rdi", "rsi", "rdx",
+                                                 "rcx", "r8",  "r9"};
+  static constexpr llvm::StringLiteral Win64[] = {"rcx", "rdx", "r8", "r9"};
+  if (Arguments > std::size(SysV) ||
+      !keepsInterruptedRegisters(
+          Arch::X64,
+          [&](uint64_t Reg) { return llvm::is_contained(Registers, Reg); }) ||
+      !Declarator.consume_front(Name) || !Declarator.consume_front("(") ||
+      !Declarator.consume_back(")") || Declarator.contains("..."))
+    return false;
+
+  // Neither several memory-output asms nor one wide asm can prevent the
+  // compiler's prologue (including the stack-guard load) from using RAX.
+  // Save the incoming registers before entering any compiler-generated code.
+  // Reserve Win64 home space and outgoing arguments below the snapshot. Put
+  // the vectors first so the C layout needs no padding between fields.
+  const unsigned Base = llvm::alignTo(8 * std::max(4u, Arguments + 1), 16);
+  const auto Tag = ("__neverd_saved_" + Name).str();
+  std::string Fields, Saves;
+  llvm::raw_string_ostream Members(Fields), Instructions(Saves);
+  unsigned Offset = Base;
+  for (bool Vector : {true, false})
+    for (uint64_t Reg : Registers) {
+      if (Vector != isX64EntryVector(Arch::X64, Reg, 16))
+        continue;
+      if (!Vector && !isX86EntryGPR(Arch::X64, Reg, 8))
+        return false;
+      const auto Field = interruptedField(Reg);
+      Members << (Vector ? "    unsigned __int128 " : "    uint64_t ") << Field
+              << ";\n";
+      Instructions << "        \"" << (Vector ? "movdqu {%%" : "mov{q %%")
+                   << Field << ", " << Offset << "(%%rsp)| [rsp + " << Offset
+                   << "], " << Field << "}\\n\\t\"\n";
+      Offset += Vector ? 16 : 8;
+    }
+  // RSP is eight bytes shy of 16-byte alignment at entry, not at a call.
+  const unsigned Frame = llvm::alignTo(Offset, 16) + 8;
+  const auto Body = ("__neverd_interrupted_" + Name).str();
+  OS << "__attribute__((naked)) " << Signature
+     << " {\n    __asm__ volatile(\n"
+        "        \"sub{q $"
+     << Frame << ", %%rsp| rsp, " << Frame << "}\\n\\t\"\n"
+     << Saves;
+  auto PassSnapshot = [&](llvm::ArrayRef<llvm::StringLiteral> Words) {
+    // Win64 arguments after the fourth are above the old home area, not
+    // above the new one. Copy them before appending the private argument.
+    for (unsigned I = Words.size(); I < Arguments; ++I) {
+      const unsigned From = Frame + 8 * (I + 1);
+      OS << "        \"mov{q " << From << "(%%rsp), %%rax| rax, [rsp + " << From
+         << "]}\\n\\t\"\n"
+         << "        \"mov{q %%rax, " << 8 * I << "(%%rsp)| [rsp + " << 8 * I
+         << "], rax}\\n\\t\"\n";
+    }
+    const bool OnStack = Arguments >= Words.size();
+    const auto Dest = OnStack ? llvm::StringLiteral("rax") : Words[Arguments];
+    OS << "        \"lea{q " << Base << "(%%rsp), %%" << Dest << "| " << Dest
+       << ", [rsp + " << Base << "]}\\n\\t\"\n";
+    if (OnStack) {
+      const unsigned Slot =
+          Words.size() == std::size(Win64) ? 8 * Arguments : 0;
+      OS << "        \"mov{q %%rax, " << Slot << "(%%rsp)| [rsp + " << Slot
+         << "], rax}\\n\\t\"\n";
+    }
+  };
+  OS << "#ifdef _WIN32\n";
+  PassSnapshot(Win64);
+  OS << "#else\n";
+  PassSnapshot(SysV);
+  OS << "#endif\n"
+        "        \"call "
+     << Body
+     << "\\n\\t\"\n"
+        "        \"add{q $"
+     << Frame << ", %%rsp| rsp, " << Frame
+     << "}\\n\\t\"\n        \"ret\" : : : \"memory\");\n}\n"
+     << "struct " << Tag << " {\n"
+     << Fields << "};\n";
+  const auto Private = (Result + " " + Body + "(" +
+                        (Arguments ? Declarator + ", " : llvm::Twine()) +
+                        "const struct " + Tag + " *__neverd_entry)")
+                           .str();
+  OS << "static " << Private << " __asm__(\"" << Body << "\");\n"
+     << "static __attribute__((used, noinline)) " << Private << " {\n";
+  return true;
+}
 
 std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams) {
   return "__asm__ volatile(\"jmp {*%0|%0}\" : : \"a\"((uint64_t)0x" +

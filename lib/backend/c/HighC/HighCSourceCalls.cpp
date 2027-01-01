@@ -167,6 +167,18 @@ HighCWriter::sourceCallDefinition(const SourceCallTypeHint &Hint,
                                                           : Identifier->second;
 }
 
+// A type check on a callback proves the calling convention at this site,
+// not the identity of a function. The display name of an indirect target
+// is not a declaration, even if it happens to match an actual symbol.
+bool HighCWriter::isAnonymousNativeCall(const HighExpr &E,
+                                        const SourceCallTypeHint &Hint) {
+  return E.IsIndirectCall && E.IndirectTarget && !E.CallAddr &&
+         Hint.CallKind == SourceCallTypeHint::Kind::Native &&
+         !Hint.TargetAddress && Hint.TargetName.empty() &&
+         !Hint.ImmutableNativeCall &&
+         Hint.Signature.Convention == SourceFunctionTypeHint::ConventionKind::C;
+}
+
 std::string HighCWriter::renderSourceCallExpr(const HighExpr &E) {
   const auto &Hint = *E.SourceCallHint;
   const auto &Signature = Hint.Signature;
@@ -1227,7 +1239,7 @@ std::string HighCWriter::renderSourceCallExpr(const HighExpr &E) {
                   Signature.Parameters[1].Type->Kind != NdTypeKind::Ptr))
     return bad("invalid message receiver or selector declaration");
 
-  std::string Name = !E.CallTarget.empty() ? E.CallTarget : Hint.TargetName;
+  std::string Name = sourceCallName(E, Hint);
   if (Block) {
     if (!E.Operands[0])
       return bad("missing block receiver expression");
@@ -1248,7 +1260,7 @@ std::string HighCWriter::renderSourceCallExpr(const HighExpr &E) {
     // loaded from this same receiver's invoke slot. Clang evaluates the block
     // expression once and supplies its hidden receiver itself.
     Name = "((" + Prototype + ")(" + *Receiver + "))";
-  } else if (!Message) {
+  } else if (!Message && !isAnonymousNativeCall(E, Hint)) {
     const bool Runtime = Hint.CallKind == Kind::ObjCRuntimeCall ||
                          Hint.CallKind == Kind::SwiftRuntimeCall ||
                          Hint.CallKind == Kind::SwiftStringBridge ||
@@ -1322,7 +1334,7 @@ std::string HighCWriter::renderSourceCallExpr(const HighExpr &E) {
         Name = Definition ? functionIdentifier(*Definition)
                           : functionIdentifier(Name);
     }
-  } else {
+  } else if (Message) {
     std::string Prototype = "(*)(";
     const auto FixedCount = Hint.Format          ? Hint.Format->FixedCount
                             : Hint.NilTerminated ? 3U
@@ -1381,7 +1393,19 @@ std::string HighCWriter::renderSourceCallExpr(const HighExpr &E) {
                             (Carrier->Size == 1 || Carrier->Size == 2) &&
                             SourceType && SourceType->Kind == NdTypeKind::Int &&
                             SourceType->Size == Carrier->Size;
-      if (!Promoted)
+      // A checked AAPCS64 argument may read Wn from a parameter that
+      // is also used as Xn elsewhere. The declaration controls how the
+      // variable is printed, not the width of that register use. Preserve
+      // the proven low word; never infer a slice from the prototype alone.
+      const bool WordView =
+          Printed->first == 8 && Argument.Kind == ExprKind::Var && Carrier &&
+          Carrier->Kind == NdTypeKind::Int && Carrier->Size == 4 &&
+          SourceType && SourceType->Kind == NdTypeKind::Int &&
+          SourceType->Size == 4 && Hint.CallKind == Kind::Native &&
+          Signature.HasExplicitABI && Signature.Architecture == Arch::AArch64 &&
+          Parameter.Location.Kind == SourceABICarrierKind::IntegerRegister &&
+          Parameter.Location.ValueBytes == 4;
+      if (!Promoted && !WordView)
         Carrier = NdType::makeInt(Printed->first, Printed->second);
     } else if (Argument.Kind == ExprKind::Var || Argument.Kind == ExprKind::Phi)
       if (auto Declared = declaredParamType(Argument.Var);

@@ -17,6 +17,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/loader/ELF/SBFELFLoader.h"
+#include "neverd/object/Limits.h"
 #include "neverd/object/ObjectInspector.h"
 #include "neverd/object/PEChecksum.h"
 #include "neverd/support/FilePath.h"
@@ -967,6 +968,309 @@ TEST_F(ObjectInspector, RawMappingRequiresAnExplicitSupportedAddressSpace) {
   const auto &Target = *row(Report).getArray("target");
   EXPECT_EQ(Target[0].getAsObject()->getString("start"), "0x2");
   EXPECT_EQ(Target[1].getAsObject()->getString("start"), "0x8000");
+}
+
+static std::string cartridgeBytes(StringRef Trailer = {}) {
+  std::string Bytes(0xd8, '\0');
+  llvm::support::endian::write32le(Bytes.data(), 0xea000032); // b 0x080000d0
+  Bytes.replace(0xa0, 6, "SAMPLE");
+  Bytes.replace(0xac, 6, "NNN101");
+  Bytes[0xb2] = static_cast<char>(0x96);
+  Bytes[0xbc] = 3;
+  uint8_t Sum = 0x19;
+  for (unsigned I = 0xa0; I < 0xbd; ++I)
+    Sum += static_cast<uint8_t>(Bytes[I]);
+  Bytes[0xbd] = static_cast<char>(-Sum);
+  llvm::support::endian::write32le(Bytes.data() + 0xd0, 0xe2800007);
+  llvm::support::endian::write32le(Bytes.data() + 0xd4, 0xe12fff1e);
+  Bytes += Trailer.str();
+  return Bytes;
+}
+
+TEST_F(ObjectInspector, CartridgeHeaderUsesTheActualResetTarget) {
+  // Exercise a file backed by a mapping. The query result must keep
+  // the text fields alive after the file buffer goes away.
+  auto Bytes = cartridgeBytes("SRAM_V110");
+  Bytes.resize(128 * 1024 + 1);
+  write("cart.bin", Bytes);
+  const auto Header = query("cart.bin", json::Object{{"table", "headers"}});
+  ASSERT_EQ(Header.getString("status"), "ok");
+  const auto *Summary = Header.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  EXPECT_EQ(Summary->getString("format"), "gba");
+  EXPECT_EQ(Summary->getString("architecture"), "arm");
+  EXPECT_EQ(Summary->getString("entry_va"), "0x8000000");
+  EXPECT_EQ(Summary->getString("reset_target_va"), "0x80000d0");
+  EXPECT_EQ(Summary->getString("title"), "SAMPLE");
+  EXPECT_EQ(Summary->getString("game_code"), "NNN1");
+  EXPECT_EQ(Summary->getString("maker_code"), "01");
+  EXPECT_EQ(Summary->getInteger("version"), 3);
+  EXPECT_EQ(Summary->getString("save_type"), "sram");
+  const auto *Rows = Header.getArray("rows");
+  ASSERT_NE(Rows, nullptr);
+  ASSERT_GE(Rows->size(), 2u);
+  EXPECT_EQ(row(Header, 1).getString("value"), "SAMPLE");
+  const auto *Branch = row(Header).getArray("target");
+  ASSERT_NE(Branch, nullptr);
+  ASSERT_EQ(Branch->size(), 2u);
+  EXPECT_EQ((*Branch)[0].getAsObject()->getString("start"), "0x0");
+  EXPECT_EQ((*Branch)[1].getAsObject()->getString("start"), "0x80000d0");
+
+  const auto Segments = query("cart.bin", json::Object{{"table", "segments"}});
+  ASSERT_EQ(Segments.getString("status"), "ok");
+  ASSERT_EQ(Segments.getArray("rows")->size(), 3u);
+  const auto *ROM = row(Segments, 2).getArray("target");
+  ASSERT_NE(ROM, nullptr);
+  ASSERT_EQ(ROM->size(), 2u);
+  EXPECT_EQ((*ROM)[0].getAsObject()->getString("start"), "0xc0");
+  EXPECT_EQ((*ROM)[1].getAsObject()->getString("start"), "0x80000c0");
+}
+
+TEST_F(ObjectInspector, CartridgeSaveMarkersNeedEvidenceAndAgreement) {
+  const auto Check = [&](StringRef Trailer, StringRef Type, size_t Count) {
+    write("cart.gba", cartridgeBytes(Trailer));
+    const auto Saves =
+        query("cart.gba", json::Object{{"table", "save_libraries"}});
+    ASSERT_EQ(Saves.getString("status"), "ok");
+    ASSERT_NE(Saves.getObject("summary"), nullptr);
+    EXPECT_EQ(Saves.getObject("summary")->getString("save_type"), Type);
+    ASSERT_NE(Saves.getArray("rows"), nullptr);
+    ASSERT_EQ(Saves.getArray("rows")->size(), Count);
+    if (Count) {
+      const auto *Ranges = row(Saves).getArray("target");
+      ASSERT_NE(Ranges, nullptr);
+      ASSERT_FALSE(Ranges->empty());
+      EXPECT_EQ((*Ranges)[0].getAsObject()->getString("start"), "0xd8");
+    }
+  };
+  Check("", "unknown", 0);
+  Check("SRAM_V1", "unknown", 0);
+  Check("SRAM_V1100", "unknown", 0);
+  Check(" SRAM_V110", "unknown", 0);
+  Check("FLASH_V1X0", "unknown", 0);
+  Check("EEPROM_V124", "eeprom", 1);
+  Check("FLASH1M_V103", "flash128", 1);
+  Check(StringRef("SRAM_V110\0\0\0SRAM_V111", 21), "sram", 1);
+  Check("FLASH512_Vnnn", "flash64", 1);
+  Check(StringRef("FLASH_V120\0\0FLASH512_V130", 25), "flash64", 2);
+  Check(StringRef("SRAM_V110\0\0\0FLASH1M_V102", 24), "conflicting", 2);
+}
+
+TEST_F(ObjectInspector, CartridgeMarkersCrossBlocksAndEndAtEOF) {
+  auto Bytes = cartridgeBytes();
+  Bytes.resize(0x1bc, 'A');
+  Bytes += "FLASH_V122"; // Starts in the last word of a block.
+  Bytes.resize(0x2c0);
+  Bytes += "FLASH512_V133";
+  Bytes.resize(0x100bc);
+  Bytes += "FLASH1M_V103"; // Straddles the cancellation check.
+  Bytes.resize(0x101c0);
+  Bytes += "SRAM_V110"; // No trailing NUL.
+  write("cart.gba", Bytes);
+  const auto Saves =
+      query("cart.gba", json::Object{{"table", "save_libraries"}});
+  ASSERT_EQ(Saves.getString("status"), "ok");
+  ASSERT_NE(Saves.getObject("summary"), nullptr);
+  EXPECT_EQ(Saves.getObject("summary")->getString("save_type"), "conflicting");
+  ASSERT_NE(Saves.getArray("rows"), nullptr);
+  ASSERT_EQ(Saves.getArray("rows")->size(), 4u);
+  EXPECT_EQ(row(Saves, 0).getString("value"), "FLASH_V122");
+  EXPECT_EQ(row(Saves, 1).getString("value"), "FLASH512_V133");
+  EXPECT_EQ(row(Saves, 2).getString("value"), "FLASH1M_V103");
+  EXPECT_EQ(row(Saves, 3).getString("value"), "SRAM_V110");
+}
+
+TEST_F(ObjectInspector, CartridgePagesScanTheProgramOnlyOnce) {
+  // Count the extra cancellation probes for a larger program. This
+  // leaves the number of probes for setup and individual rows free
+  // to change independently.
+  const auto Count = [&](size_t Extra, const json::Object &Request) {
+    auto Bytes = cartridgeBytes();
+    Bytes.resize(Bytes.size() + Extra);
+    write("cart.gba", Bytes);
+    size_t Probes = 0;
+    const auto Result = query("cart.gba", Request, [&] {
+      ++Probes;
+      return false;
+    });
+    EXPECT_EQ(Result.getString("status"), "ok");
+    return Probes;
+  };
+  const json::Object Single{{"table", "headers"}};
+  const json::Object Batch{
+      {"tables", json::Array{"headers", "save_libraries", "segments"}}};
+  constexpr size_t Extra = 512 * 1024;
+  const auto One = Count(Extra, Single) - Count(0, Single);
+  EXPECT_GT(One, 0u);
+  EXPECT_EQ(Count(Extra, Batch) - Count(0, Batch), One);
+}
+
+TEST_F(ObjectInspector, TablePagesMatchIndividualCartridgeQueries) {
+  auto Bytes = cartridgeBytes("EEPROM_V110");
+  Bytes.resize(0x100c0);
+  Bytes += "FLASH512_V121";
+  write("cart.gba", Bytes);
+  json::Object Options{
+      {"sort", "name"}, {"descending", true}, {"limit", 2}, {"offset", 1}};
+  auto Request = Options;
+  Request["tables"] = json::Array{"segments", "save_libraries", "headers"};
+  const auto Batch = query("cart.gba", Request);
+  ASSERT_EQ(Batch.getString("status"), "ok");
+  const auto *Pages = Batch.getArray("pages");
+  ASSERT_NE(Pages, nullptr);
+  ASSERT_EQ(Pages->size(), 3u);
+  size_t Index = 0;
+  for (StringRef ID : {"segments", "save_libraries", "headers"}) {
+    Options["table"] = ID;
+    auto Single = query("cart.gba", Options);
+    ASSERT_EQ(Single.getString("status"), "ok");
+    ASSERT_NE(Batch.get("summary"), nullptr);
+    ASSERT_NE(Batch.get("tables"), nullptr);
+    EXPECT_EQ(*Batch.get("summary"), *Single.get("summary"));
+    EXPECT_EQ(*Batch.get("tables"), *Single.get("tables"));
+    Single.erase("summary");
+    Single.erase("tables");
+    EXPECT_EQ((*Pages)[Index++], json::Value(std::move(Single)));
+  }
+
+  // A second request for the same path must use the new bytes.
+  write("cart.gba", cartridgeBytes("SRAM_V110"));
+  const auto Replaced = query("cart.gba", Request);
+  ASSERT_NE(Replaced.getObject("summary"), nullptr);
+  EXPECT_EQ(Replaced.getObject("summary")->getString("save_type"), "sram");
+}
+
+TEST_F(ObjectInspector, TablePagesRejectInvalidSelectionsWithoutPartialOutput) {
+  write("cart.gba", cartridgeBytes());
+  const auto Check = [&](json::Object Request, StringRef Expected) {
+    const auto Result = query("cart.gba", Request);
+    EXPECT_EQ(code(Result), Expected);
+    EXPECT_FALSE(Result.get("pages"));
+  };
+  Check(json::Object{{"tables", json::Array{}}}, "invalid_request");
+  Check(json::Object{{"tables", "headers"}}, "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers", 12}}},
+        "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers", ""}}},
+        "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers", "headers"}}},
+        "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers"}}, {"table", "segments"}},
+        "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers", "bogus"}}},
+        "unsupported_table");
+  Check(json::Object{{"tables", json::Array{"headers"}}, {"action", "prepare"}},
+        "invalid_request");
+  json::Array IDs;
+  for (unsigned I = 0; I <= neverd::object::limits::kMaxTablePages; ++I)
+    IDs.push_back(std::to_string(I));
+  Check(json::Object{{"tables", std::move(IDs)}}, "invalid_request");
+  unsigned Probes = 0;
+  const auto Cancelled = query(
+      "cart.gba", json::Object{{"tables", json::Array{"segments", "headers"}}},
+      [&] { return ++Probes >= 3; });
+  EXPECT_EQ(code(Cancelled), "cancelled");
+  EXPECT_FALSE(Cancelled.get("pages"));
+}
+
+TEST_F(ObjectInspector, CartridgeBranchCanStartWithACoffMachineNumber) {
+  auto Bytes = cartridgeBytes();
+  Bytes.resize(0x53c);
+  llvm::support::endian::write32le(Bytes.data(), 0xea00014c); // b 0x08000538
+  llvm::support::endian::write32le(Bytes.data() + 0x538, 0xe12fff1e);
+  write("cart", Bytes);
+  const auto Report = query("cart", json::Object{});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  ASSERT_NE(Report.getObject("summary"), nullptr);
+  EXPECT_EQ(Report.getObject("summary")->getString("format"), "gba");
+  EXPECT_EQ(Report.getObject("summary")->getString("reset_target_va"),
+            "0x8000538");
+}
+
+TEST_F(ObjectInspector, CartridgeDetectionHonorsValidationAndExplicitMapping) {
+  auto Bytes = cartridgeBytes();
+  Bytes[0xbd] ^= 1;
+  write("bad.gba", Bytes);
+  const auto Invalid = query("bad.gba", json::Object{});
+  EXPECT_EQ(code(Invalid), "unsupported_input");
+  write("raw.gba", cartridgeBytes());
+  const auto Raw =
+      query("raw.gba",
+            json::Object{{"input_kind", "raw"},
+                         {"mapping", json::Object{{"architecture", "arm"},
+                                                  {"base", "0x2000000"}}}});
+  ASSERT_EQ(Raw.getString("status"), "ok");
+  ASSERT_NE(Raw.getObject("summary"), nullptr);
+  EXPECT_EQ(Raw.getObject("summary")->getString("format"), "raw");
+  EXPECT_EQ(Raw.getObject("summary")->getString("entry_va"), "0x2000000");
+}
+
+TEST_F(ObjectInspector, RawGameBoyAdvanceMappingUsesTheSelectedWindow) {
+  auto Program = cartridgeBytes();
+  Program.resize(0x100);
+  const auto Branch = [&](size_t At, uint32_t Word) {
+    llvm::support::endian::write32le(Program.data() + At, Word);
+  };
+  Branch(0, 0xea00003a);    // b 0xf0
+  Branch(0xc0, 0xea00000a); // b 0xf0
+  Branch(0xe0, 0xea000002); // b 0xf0
+  write("download", "prefix" + Program + "suffix");
+  const auto Inspect = [&](StringRef Base, StringRef Entry = {}) {
+    json::Object Mapping{{"architecture", "arm"},
+                         {"base", Base},
+                         {"file_offset", 6},
+                         {"size", 0x100}};
+    if (!Entry.empty())
+      Mapping["entry"] = Entry;
+    return query("download", json::Object{{"input_kind", "raw"},
+                                          {"table", "segments"},
+                                          {"mapping", std::move(Mapping)}});
+  };
+  const auto RAM = Inspect("0x2000000");
+  ASSERT_EQ(RAM.getString("status"), "ok");
+  const auto *Summary = RAM.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  EXPECT_EQ(Summary->getString("format"), "raw");
+  EXPECT_EQ(Summary->getString("mapping_kind"), "gba-multiboot");
+  EXPECT_EQ(Summary->getString("entry_va"), "0x20000c0");
+  ASSERT_NE(RAM.getArray("rows"), nullptr);
+  ASSERT_EQ(RAM.getArray("rows")->size(), 4u);
+  EXPECT_EQ(row(RAM).getString("id"), "gba.segment.cartridge_header");
+  EXPECT_EQ(row(RAM, 1).getString("id"), "gba.segment.multiboot_entry");
+  EXPECT_EQ(row(RAM, 2).getString("id"), "gba.segment.boot_info");
+  EXPECT_EQ(row(RAM, 3).getString("id"), "gba.segment.ewram");
+  const auto *Spans = row(RAM, 3).getArray("target");
+  ASSERT_NE(Spans, nullptr);
+  ASSERT_EQ(Spans->size(), 2u);
+  EXPECT_EQ((*Spans)[0].getAsObject()->getString("start"), "0xe6");
+  EXPECT_EQ((*Spans)[1].getAsObject()->getString("start"), "0x20000e0");
+  EXPECT_EQ((*Spans)[1].getAsObject()->getString("size"), "0x20");
+  for (unsigned I = 0; I < 4; ++I) {
+    const auto *Access = row(RAM, I).getObject("evidence");
+    ASSERT_NE(Access, nullptr);
+    EXPECT_EQ(Access->getBoolean("writable"), true);
+    EXPECT_EQ(Access->getBoolean("executable"), I == 1 || I == 3);
+  }
+  const auto Joybus = Inspect("0x2000000", "0x20000e0");
+  ASSERT_EQ(Joybus.getString("status"), "ok");
+  EXPECT_EQ(Joybus.getObject("summary")->getString("entry_va"), "0x20000e0");
+  const auto *Boot = row(Joybus, 1).getObject("evidence");
+  ASSERT_NE(Boot, nullptr);
+  EXPECT_EQ(Boot->getBoolean("executable"), false);
+  EXPECT_EQ(code(Inspect("0x2000000", "0x20000c4")), "invalid_mapping");
+
+  const auto ROM = Inspect("0x8000000");
+  ASSERT_EQ(ROM.getString("status"), "ok");
+  ASSERT_NE(ROM.getArray("rows"), nullptr);
+  ASSERT_EQ(ROM.getArray("rows")->size(), 3u);
+  EXPECT_EQ(ROM.getObject("summary")->getString("mapping_kind"), "gba-rom");
+  const auto *Reset = row(ROM).getObject("evidence");
+  ASSERT_NE(Reset, nullptr);
+  EXPECT_EQ(Reset->getBoolean("writable"), false);
+  EXPECT_EQ(Reset->getBoolean("executable"), true);
+  const auto Other = Inspect("0x3000000");
+  ASSERT_EQ(Other.getString("status"), "ok");
+  EXPECT_EQ(row(Other).getString("id"), "raw.mapping");
 }
 
 TEST_F(ObjectInspector, RawM68KMappingUsesTheSelectedVectorTable) {

@@ -230,7 +230,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/SubscriptionLogin.py" "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.SubscriptionLogin PROPERTIES LABELS "NeverDHarness" TIMEOUT 45)
   foreach(test gateway_protocol tool_hub client_registration host_access
-          subagent_threads expert_team expert_batch expert_series expert_crash fork_thread)
+          subagent_threads expert_team expert_questions expert_batch expert_series expert_crash fork_thread)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
@@ -472,8 +472,10 @@ if(BUILD_TESTING)
     # The hosted macOS runner reached row 334 of 439 at 180 s. This is
     # the whole QtTest process, not a deadline for an individual request.
     set_property(TEST NeverDHarness.Models PROPERTY TIMEOUT 360)
-    # The same runner completed 85 of 89 interactions in 60 s. Allow
-    # the whole suite to finish without relaxing any operation deadline.
+  endif()
+  if(APPLE OR WIN32)
+    # The hosted Windows and macOS runners outgrew the 60 s budget for
+    # the full interaction suite. Keep each operation's deadline unchanged.
     set_property(TEST NeverDHarness.Interactions PROPERTY TIMEOUT 120)
   endif()
 endif()

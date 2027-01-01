@@ -31760,8 +31760,8 @@
       ],
       "limitations": [
         "The reference explains what an operation does, not what a program does: it reads no program and answers from an operation's name, so it says what INT_SDIV does, never whether a given INT_SDIV faults. The workbench also writes the formula for a row's own operands where its source spells them (MedIR window lines and the inspector's LowIR and MedIR rows); a LowIR window line spells its operands as (space:offset:size) numbers, so it explains the operation alone. An intrinsic is explained as a kind of operation, not one named intrinsic at a time. It calls no model and executes no input code.",
-        "Every opcode of include/neverd/ir/NdOps.h has an entry in all 11 interface languages, plus MedIR's PHI, checked against the header, and four topics explain the notation (81 operations, 151 worked examples). CALL, INDIR_CALL, RETURN, NOP, INTRINSIC, CAST and PHI have no example, and the examples of BRANCH, COND_BR and INDIR_BR show only the program counter. The sizes and flags a lifter produces are the lifter's choice; the entries describe the operation for any operands.",
-        "The reference evaluator in scripts/ir_help.py computes 151 examples. NeverDIRReferenceExampleTests confirms 112 through the engine's linear executor. A separate audit checked the 35 floating-point examples the executor declines using equivalent LLVM operations at -O0 and -O2, and the four branch examples using equivalent AArch64 instructions in Unicorn.",
+        "Every opcode of include/neverd/ir/NdOps.h has an entry in all 11 interface languages, plus MedIR's PHI, checked against the header, and four topics explain the notation (81 operations, 154 worked examples). CALL, INDIR_CALL, RETURN, NOP, INTRINSIC, CAST and PHI have no example, and the examples of BRANCH, COND_BR and INDIR_BR show only the program counter. Example contracts do not define the sizes and flags a lifter produces.",
+        "The reference evaluator in scripts/ir_help.py computes 154 examples. NeverDIRReferenceExampleTests reports 126 matches, 24 expected floating-point refusals, four skipped branches and zero failures with the strict x64 linear executor and default floating-point environment. A separate audit checked all 67 floating-point examples using equivalent LLVM operations at -O0 and -O2, and the four branch examples using equivalent AArch64 instructions in Unicorn.",
         "Translations are written into the data ahead of time; the validator checks structure, scripts and preserved literals, not translation quality, so wording may need review by native speakers. A text without a translation is returned in English and the reply sets fallback. The workbench panes were exercised only on an offscreen Qt platform: how they lay out in each language, and how the right-to-left Arabic reads on screen, have not been reviewed by a person."
       ],
       "tests": [
@@ -31836,6 +31836,28 @@
           "target": "NeverDIRReferenceExampleTests",
           "source": "unittests/lift/sdk/IRReferenceExampleTests.cpp",
           "filter": "IRReferenceExamples.TheEngineComputesWhatEveryExampleRecords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDIRReferenceExampleTests",
+          "source": "unittests/lift/sdk/IRReferenceExampleTests.cpp",
+          "filter": "IRReferenceExamples.StrictExecutorRoundsOnceAtBinary32Midpoints",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "ScalarContracts.test_round_once_to_binary32_on_both_sides_of_a_midpoint",
           "platforms": [
             "darwin",
             "linux",

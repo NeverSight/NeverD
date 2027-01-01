@@ -67,6 +67,13 @@ bool neverd::namesChangedCopy(llvm::StringRef Name) {
   return false;
 }
 
+llvm::StringRef neverd::constantPropagationParent(llvm::StringRef Name) {
+  const auto [Parent, Number] = Name.rsplit(".constprop.");
+  if (Number.empty() || !llvm::all_of(Number, llvm::isDigit))
+    return {};
+  return Parent;
+}
+
 std::string symbol_spelling::joinStemWords(llvm::ArrayRef<std::string> Words) {
   std::string Stem;
   for (const std::string &Word : Words) {

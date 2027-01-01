@@ -20,6 +20,11 @@
 
 namespace neverd::limits::loader {
 
+// lib/loader/AArch64LinuxKernel.cpp
+/// Bound the entry-block proof for nVHE host arguments: the frame setup,
+/// seven saved argument registers and an optional address conversion.
+inline constexpr unsigned kMaxKVMHostInputInstructions = 32;
+
 #define NEVERD_DWARF_A64_LIMIT(Type, Name, Value)                              \
   inline constexpr Type Name = Value;
 #include "neverd/loader/DWARF/AArch64ReturnAddressState.def"
@@ -512,6 +517,8 @@ inline constexpr size_t kSwiftVirtualCallsBudget = 16384;
 inline constexpr size_t kSwiftVirtualCallsNativeSelfCallsBudget = 1U << 18;
 
 // lib/loader/discovery/ARM/FunctionDiscoveryARM.cpp
+/// Halfwords in a Thumb return proof, including the direct callees it checks.
+inline constexpr size_t kThumbSavedLinkHalfwords = 4096;
 inline constexpr size_t kFunctionDiscoveryARMMaxDiscoveredInstructions =
     4'000'000;
 /// How many instructions the loader reads in a straight line from the address

@@ -22,6 +22,8 @@
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+
 using namespace neverd;
 
 namespace {
@@ -269,6 +271,113 @@ TEST_P(RegisterPairReturnTest, RestoresBothOriginalWordsAtTheJoin) {
   EXPECT_FALSE(Accepts());
   Join.Phis[1].ExceptionalEntry.reset();
   Restore.Preds.clear();
+  EXPECT_FALSE(Accepts());
+}
+
+TEST_P(RegisterPairReturnTest, AHandlerForwardsTheSamePairAsTheProtectedCall) {
+  const auto &TRI = getTargetRegInfo(GetParam());
+  MedFunc Func;
+  Func.CompleteLiftCoverage = true;
+  auto &View = Func.RegistrationStates.emplace().Display.emplace();
+  Func.Blocks.resize(4);
+  for (int I = 0; I < 4; ++I)
+    Func.Blocks[I].Id = I;
+  auto &Body = Func.Blocks[0];
+  auto &Handler = Func.Blocks[1];
+  auto &Join = Func.Blocks[2];
+  auto &Exit = Func.Blocks[3];
+  Body.Succs = Handler.Succs = {2};
+  Join.Preds = {0, 1};
+  Join.Succs = {3};
+  Exit.Preds = {2};
+
+  auto Low = [&](int Version) {
+    auto V = high(Version);
+    V.Id = 2;
+    V.RegOff = TRI.IntReturnReg;
+    return V;
+  };
+  // Only the protected path saved both halves of the result. At the
+  // handler call EDX is still represented by its call-site clobber.
+  Body.Ops = {call()};
+  auto &Pair = Body.Ops.front();
+  Pair.CallSiteId = 1;
+  Pair.OriginSeq = 0;
+  Pair.Output.Kind = MedVar::Temp;
+  Pair.Output.Id = 3;
+  Pair.Output.Size = 8;
+  Handler.Ops = {call()};
+  auto &Single = Handler.Ops.front();
+  Single.Addr = 0x1100;
+  Single.CallSiteId = 2;
+  Single.OriginSeq = 1;
+  Single.Output = Low(2);
+  Func.CallClobbers.push_back({high(2), Single.CallSiteId});
+  for (const auto *Site : {&Pair, &Single})
+    View.PrivateStackCalls[{Site->Addr, Site->OriginSeq}] = {
+        0x2000, {{Site->Addr - 1, 0}}};
+  const auto Result = Pair.Output;
+  for (bool Hi : {false, true}) {
+    auto &Slice = Body.Ops.emplace_back();
+    Slice.Opcode = NdOp::SUBBYTES;
+    Slice.Addr = Body.Ops.front().Addr;
+    Slice.Output = Hi ? high(1) : Low(1);
+    Slice.addInput(Result);
+    Slice.addInput(MedVar::makeConst(Hi ? 4 : 0, 4));
+    auto &Phi = Join.Phis.emplace_back();
+    Phi.Output = Hi ? high(3) : Low(3);
+    Phi.Args = {{1, Hi ? high(2) : Low(2)}, {0, Slice.Output}};
+  }
+  Exit.Ops = {returning()};
+  Exit.Ops.front().Addr = 0x1200;
+  Exit.Ops.front().addInput(Low(3));
+  auto Accepts = [&] {
+    return returnsRegisterPairI64(Func, TRI, [](const MedOp &Call) {
+      return Call.NumInputs == 1 && Call.Inputs[0].ConstVal == 0x2000;
+    });
+  };
+  EXPECT_EQ(Accepts(), GetParam() == Arch::X86);
+  EXPECT_FALSE(returnsRegisterPairI64(Func, TRI));
+  std::reverse(Join.Phis[1].Args.begin(), Join.Phis[1].Args.end());
+  EXPECT_EQ(Accepts(), GetParam() == Arch::X86);
+  Single.OriginSeq++;
+  EXPECT_FALSE(Accepts());
+  Single.OriginSeq--;
+  Func.CallClobbers.front().CallSiteId = 1;
+  EXPECT_FALSE(Accepts());
+  Func.CallClobbers.front().CallSiteId = 2;
+  Func.CallClobbers.front().PreservedPrefixSize = 1;
+  EXPECT_FALSE(Accepts());
+  Func.CallClobbers.front().PreservedPrefixSize = 0;
+  Body.Ops[2].Inputs[1].ConstVal = 0;
+  EXPECT_FALSE(Accepts());
+  Body.Ops[2].Inputs[1].ConstVal = 4;
+  Body.Ops[0].Inputs[0].ConstVal = 0x3000;
+  EXPECT_FALSE(Accepts());
+  Body.Ops[0].Inputs[0].ConstVal = 0x2000;
+  Exit.Ops.front().Inputs[0] = Low(1);
+  EXPECT_FALSE(Accepts());
+  Exit.Ops.front().Inputs[0] = Low(3);
+  Exit.Ops.front().Inputs[0].RegOff = TRI.IntReturnReg2;
+  EXPECT_FALSE(Accepts());
+  Exit.Ops.front().Inputs[0] = Low(3);
+  Single.Output.RegOff = TRI.IntReturnReg2;
+  EXPECT_FALSE(Accepts());
+  Single.Output = Low(2);
+  Func.CallClobbers.front().Value.RegOff = TRI.IntReturnReg;
+  EXPECT_FALSE(Accepts());
+  Func.CallClobbers.front().Value = high(2);
+  Join.Phis[1].Args.front().second.RegOff = TRI.IntReturnReg;
+  EXPECT_FALSE(Accepts());
+  Join.Phis[1].Args.front().second = high(1);
+  Body.Ops[2].Inputs[0].Size = 4;
+  EXPECT_FALSE(Accepts());
+  Body.Ops[2].Inputs[0].Size = 8;
+  Join.Phis[0].ExceptionalEntry = MedVar::makeUnspecified(4, GetParam());
+  EXPECT_FALSE(Accepts());
+  Join.Phis[0].ExceptionalEntry.reset();
+  EXPECT_EQ(Accepts(), GetParam() == Arch::X86);
+  Func.RegistrationStates.reset();
   EXPECT_FALSE(Accepts());
 }
 

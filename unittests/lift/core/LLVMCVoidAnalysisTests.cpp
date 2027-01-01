@@ -13,6 +13,7 @@
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/X86/LLVMX86FPStateAsm.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LinuxAlternative.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/AsmParser/Parser.h"
@@ -20,6 +21,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/IR/IntrinsicsAArch64.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FileUtilities.h"
@@ -843,6 +845,108 @@ TEST(LLVMCVoidAnalysis, FreezeOfModeledSupervisorCallsKeepsOneRegisterResult) {
     }
 }
 
+TEST(LLVMCVoidAnalysis, APerCPUAlternativeCapturesExactlyOneRegister) {
+  enum Case { Direct, NoEffect, WrongWidth, Callback, Variable, ExtraInput };
+  for (Case K :
+       {Direct, NoEffect, WrongWidth, Callback, Variable, ExtraInput}) {
+    SCOPED_TRACE(K);
+    llvm::LLVMContext Context;
+    llvm::Module Module("percpu", Context);
+    llvm::IRBuilder<> B(Context);
+    auto *Ty = K == WrongWidth ? B.getInt32Ty() : B.getInt64Ty();
+    auto *Fn = llvm::Function::Create(
+        llvm::FunctionType::get(Ty, {B.getInt32Ty()}, false),
+        llvm::GlobalValue::ExternalLinkage, "offset", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Fn));
+    llvm::SmallVector<llvm::Type *, 2> Inputs{B.getInt32Ty()};
+    llvm::SmallVector<llvm::Value *, 2> Args{
+        B.getInt32(K == Callback ? 0x8001 : 37)};
+    if (K == Variable)
+      Args[0] = Fn->getArg(0);
+    if (K == ExtraInput) {
+      Inputs.push_back(B.getInt32Ty());
+      Args.push_back(B.getInt32(37));
+    }
+    auto *Asm = llvm::InlineAsm::get(llvm::FunctionType::get(Ty, Inputs, false),
+                                     neverd::aarch64LinuxPerCPULLVMAsm(),
+                                     neverd::AArch64LinuxPerCPUConstraints,
+                                     K != NoEffect);
+    B.CreateRet(B.CreateFreeze(B.CreateCall(Asm, Args), "snapshot"));
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    neverd::CEmitterOptions Options;
+    Options.TheArch = neverd::Arch::AArch64;
+    Options.Format = neverd::BinaryFormat::ELF;
+    if (K != Direct) {
+      EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, OS, Options),
+                   std::invalid_argument);
+      continue;
+    }
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, OS, Options));
+    EXPECT_EQ(llvm::StringRef(Text).count("661: mrs %x0, tpidr_el1"), 1u)
+        << Text;
+    EXPECT_EQ(llvm::StringRef(Text).count("663: mrs %x0, tpidr_el2"), 1u)
+        << Text;
+    EXPECT_EQ(llvm::StringRef(Text).count(".altinstructions"), 1u) << Text;
+    EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+  }
+}
+
+TEST(LLVMCVoidAnalysis, FreezeOfLinuxAlternativeLoadCapturesOneRead) {
+  // Loop rotation can freeze the load itself, or a comparison of it.
+  // Neither form may duplicate the access or erase the patch record.
+  enum Kind { Direct, Compared, UndefAddress, WrongWidth, Callback, NoEffect };
+  for (const auto &Form : neverd::aarch64LinuxLoadForms())
+    for (auto K :
+         {Direct, Compared, UndefAddress, WrongWidth, Callback, NoEffect}) {
+      SCOPED_TRACE(Form.LLVMAssembly);
+      SCOPED_TRACE(K);
+      llvm::LLVMContext Context;
+      llvm::Module Module("freeze-alt-load", Context);
+      llvm::IRBuilder<> B(Context);
+      auto *I64 = B.getInt64Ty();
+      unsigned Bits = Form.Bytes * 8;
+      if (K == WrongWidth)
+        Bits = Bits == 64 ? 32 : 64;
+      auto *Ty = B.getIntNTy(Bits);
+      auto *Fn = llvm::Function::Create(
+          llvm::FunctionType::get(K == Compared ? B.getInt1Ty() : Ty, {I64},
+                                  false),
+          llvm::GlobalValue::ExternalLinkage, "observe", Module);
+      B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Fn));
+      auto *Asm = llvm::InlineAsm::get(
+          llvm::FunctionType::get(Ty, {I64, B.getInt32Ty()}, false),
+          Form.LLVMAssembly, neverd::AArch64LinuxLoadConstraints,
+          K != NoEffect);
+      llvm::Value *Address = Fn->getArg(0);
+      if (K == UndefAddress)
+        Address = llvm::UndefValue::get(I64);
+      llvm::Value *Value = B.CreateCall(
+          Asm, {Address, B.getInt32(K == Callback ? 0x8001 : 3)}, "read");
+      if (K == Compared)
+        Value = B.CreateICmpNE(Value, llvm::ConstantInt::get(Ty, 0));
+      B.CreateRet(B.CreateFreeze(Value, "snapshot"));
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
+      neverd::CEmitterOptions Options;
+      Options.TheArch = neverd::Arch::AArch64;
+      Options.Format = neverd::BinaryFormat::ELF;
+      if (K == UndefAddress) {
+        EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, OS, Options),
+                     std::runtime_error);
+      } else if (K == WrongWidth || K == Callback || K == NoEffect) {
+        EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, OS, Options),
+                     std::invalid_argument);
+      } else {
+        ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, OS, Options));
+        EXPECT_EQ(llvm::StringRef(Text).count("661: ld"), 1u) << Text;
+        EXPECT_EQ(llvm::StringRef(Text).count("663: ld"), 1u) << Text;
+        EXPECT_EQ(llvm::StringRef(Text).count(".altinstructions"), 1u) << Text;
+        EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+      }
+    }
+}
+
 TEST(LLVMCVoidAnalysis, FreezeOfAnAddressModeLoadKeepsTheBytesItLoaded) {
   // An AArch64 address-mode load writes its result register with the bytes
   // it loads, as a load instruction does: a test of them that freeze makes
@@ -971,6 +1075,56 @@ int main(void) {
   for (const char *Level : {"-O0", "-O2"})
     compileAndRun(Source,
                   {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCVoidAnalysis, FrozenCompareExchangeReusesExclusiveValueOnce) {
+  for (auto ID :
+       {llvm::Intrinsic::aarch64_ldxr, llvm::Intrinsic::aarch64_ldaxr})
+    for (bool Undefined : {false, true}) {
+      llvm::LLVMContext Context;
+      llvm::Module M("exclusive-cmpxchg", Context);
+      M.setDataLayout("e-p:64:64-i64:64");
+      llvm::IRBuilder<> B(Context);
+      auto *Ptr = B.getPtrTy();
+      auto *I64 = B.getInt64Ty();
+      auto *F = llvm::Function::Create(
+          llvm::FunctionType::get(I64, {Ptr, Ptr}, false),
+          llvm::GlobalValue::ExternalLinkage, "exchange", M);
+      B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+      auto *Load = llvm::Intrinsic::getOrInsertDeclaration(&M, ID, {Ptr});
+      llvm::Value *Address = F->getArg(1);
+      if (Undefined)
+        Address = llvm::UndefValue::get(Ptr);
+      auto *Old = B.CreateCall(Load, {Address});
+      Old->addParamAttr(
+          0, llvm::Attribute::get(Context, llvm::Attribute::ElementType, I64));
+      auto *Pair = B.CreateAtomicCmpXchg(
+          F->getArg(0), B.getInt64(0), B.CreateAdd(Old, B.getInt64(1)),
+          llvm::MaybeAlign(8), llvm::AtomicOrdering::Monotonic,
+          llvm::AtomicOrdering::Monotonic);
+      auto *Frozen = B.CreateFreeze(Pair);
+      B.CreateRet(
+          B.CreateAdd(B.CreateExtractValue(Frozen, 0),
+                      B.CreateZExt(B.CreateExtractValue(Frozen, 1), I64)));
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      neverd::CEmitterOptions Options;
+      Options.TheArch = neverd::Arch::AArch64;
+      Options.Format = neverd::BinaryFormat::ELF;
+      if (Undefined) {
+        EXPECT_THROW(neverd::LLVMCEmitter().emit(M, Out, Options),
+                     std::runtime_error);
+        continue;
+      }
+      ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, Out, Options));
+      EXPECT_EQ(
+          llvm::StringRef(Source).count(ID == llvm::Intrinsic::aarch64_ldxr
+                                            ? "__builtin_arm_ldrex("
+                                            : "__builtin_arm_ldaex("),
+          1u);
+      EXPECT_EQ(llvm::StringRef(Source).count("__atomic_compare_exchange_n("),
+                1u);
+    }
 }
 
 TEST(LLVMCVoidAnalysis, FreezeCapturesOneCompareExchangeAndBothFields) {
@@ -1400,6 +1554,102 @@ TEST(LLVMCVoidAnalysis, FreezeOfASignedQuotientNeedsItsDividendOrDivisor) {
     Builder.CreateRet(Builder.CreateFreeze(Quotient));
     std::string Source;
     llvm::raw_string_ostream Out(Source);
+    EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, Out, {}),
+                 std::runtime_error);
+  }
+}
+
+TEST(LLVMCVoidAnalysis, FreezeOfGuardedDivisionAcrossLoopBackedges) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+define i32 @sum_quotients(ptr %p, i32 %raw, i32 %n) {
+entry:
+  %zero = icmp eq i32 %raw, 0
+  %d = select i1 %zero, i32 1, i32 %raw
+  br label %loop
+loop:
+  %index = phi i32 [ 0, %entry ], [ %inc, %loop ]
+  %sum = phi i32 [ 0, %entry ], [ %next, %loop ]
+  %value = freeze i32 %sum
+  %slot = getelementptr i32, ptr %p, i32 %index
+  %x = load i32, ptr %slot
+  %min = icmp eq i32 %x, -2147483648
+  %negative = icmp eq i32 -1, %d
+  %overflow = and i1 %negative, %min
+  %safe = select i1 %overflow, i32 1, i32 %d
+  %q = sdiv i32 %x, %safe
+  %part = select i1 %zero, i32 0, i32 %q
+  %next = add i32 %value, %part
+  %inc = add i32 %index, 1
+  %again = icmp ult i32 %inc, %n
+  br i1 %again, label %loop, label %exit
+exit:
+  ret i32 %next
+}
+define i64 @guarded_remainder(i64 %x, i64 %d) {
+  %min = icmp eq i64 %x, -9223372036854775808
+  %negative = icmp eq i64 %d, -1
+  %zero = icmp eq i64 %d, 0
+  %overflow = and i1 %min, %negative
+  %guard = or i1 %zero, %overflow
+  %safe = select i1 %guard, i64 1, i64 %d
+  %r = srem i64 %x, %safe
+  %value = freeze i64 %r
+  ret i64 %value
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module);
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, {}));
+  compileAndRun(Source + R"(
+int main(void) {
+  int32_t x[] = {INT32_MIN, -17, 0, INT32_MAX, 31};
+  for (int d = -4; d <= 4; ++d) {
+    uint32_t acc = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+      if (d) acc += (uint32_t)((int64_t)x[i] / d);
+      if ((uint32_t)sum_quotients(x, d, i + 1) != acc) return 1;
+    }
+    int64_t expected = (d == 0 || d == -1) ? 0 : INT64_MIN % d;
+    if ((int64_t)guarded_remainder(INT64_MIN, d) != expected) return 2;
+  }
+  return 0;
+}
+)");
+}
+
+TEST(LLVMCVoidAnalysis, FreezeRequiresTheGuardToCoverBothDivisionOperands) {
+  // Keep a positive control with the same potentially poison dividend.
+  for (unsigned Mutation = 0; Mutation <= 5; ++Mutation) {
+    SCOPED_TRACE(Mutation);
+    llvm::LLVMContext Context;
+    llvm::Module Module("mismatched-division-guard", Context);
+    auto *I32 = llvm::Type::getInt32Ty(Context);
+    auto *F = llvm::Function::Create(
+        llvm::FunctionType::get(I32, {I32, I32, I32}, false),
+        llvm::GlobalValue::ExternalLinkage, "wrong_guard", Module);
+    llvm::IRBuilder<> B(llvm::BasicBlock::Create(Context, "entry", F));
+    auto *X = B.CreateNSWAdd(F->getArg(0), B.getInt32(1));
+    auto *D = F->getArg(1);
+    auto *Min = B.CreateICmpEQ(Mutation == 0 ? F->getArg(0) : X,
+                               B.getInt32(0x80000000));
+    auto *Neg = B.CreateICmpEQ(Mutation == 1 ? F->getArg(2) : D,
+                               B.getInt32(Mutation == 2 ? -2 : -1));
+    auto *Guard = B.CreateAnd(Min, Neg);
+    auto *One = B.getInt32(Mutation == 3 ? -1 : 1);
+    auto *Den = Mutation == 4 ? B.CreateSelect(Guard, D, One)
+                              : B.CreateSelect(Guard, One, D);
+    B.CreateRet(B.CreateFreeze(B.CreateSDiv(X, Den)));
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    if (Mutation == 5) {
+      EXPECT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, {}));
+      continue;
+    }
     EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, Out, {}),
                  std::runtime_error);
   }

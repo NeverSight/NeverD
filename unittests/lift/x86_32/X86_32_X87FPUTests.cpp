@@ -244,13 +244,13 @@ BinaryImage x87CallLoopImage(Arch Architecture, BinaryFormat Format,
   return Image;
 }
 
-enum class OrdinaryArguments { None, Stored, LoopCounter, Missing };
+enum class IntegerPrefix { None, ExplicitStore, LoopCounter, Missing };
 
 BinaryImage x87ConsumingCallImage(
     BinaryFormat Format,
     const std::vector<uint8_t> &Callee = {0x83, 0xec, 4, 0xdb, 0x1c, 0x24, 0x58,
                                           0xc3},
-    bool Extended = false, OrdinaryArguments Args = OrdinaryArguments::None) {
+    bool Extended = false, IntegerPrefix Prefix = IntegerPrefix::None) {
   auto Image = x87CallLoopImage(Arch::X86, Format);
   auto &Text = Image.Segments[0];
   std::fill(Text.Data.begin(), Text.Data.end(), 0xcc);
@@ -263,21 +263,21 @@ BinaryImage x87ConsumingCallImage(
   Caller.insert(Caller.end(), {0x8b, 0x04, 0x24,       // eax = remaining
                                0x89, 0x44, 0x24, 12,   // local = eax
                                0xdb, 0x44, 0x24, 12}); // fild local
-  // Without an explicit store [esp] still holds the loop counter. To
-  // exercise a genuinely missing argument, reserve a separate word.
-  if (Args == OrdinaryArguments::Stored)
-    Caller.insert(Caller.end(), {0x89, 0x04, 0x24}); // mov [esp], eax
-  if (Args == OrdinaryArguments::Missing)
-    Caller.insert(Caller.end(), {0x83, 0xec, 4}); // sub esp, 4
-  if (Args != OrdinaryArguments::None)
+  // Without a fresh store, [esp] still holds the loop counter on both
+  // incoming edges. Only a separate, unwritten slot is actually missing.
+  if (Prefix == IntegerPrefix::Missing)
+    Caller.insert(Caller.end(), {0x83, 0xec, 4}); // sub esp,4
+  if (Prefix == IntegerPrefix::ExplicitStore)
+    Caller.insert(Caller.end(), {0x89, 0x04, 0x24}); // mov [esp],eax
+  if (Prefix != IntegerPrefix::None)
     Caller.insert(Caller.end(),
                   {0xb9, 11, 0, 0, 0, 0xba, 23, 0, 0, 0}); // ecx, edx
   const uint32_t Disp = 0x1100 - (0x1000 + Caller.size() + 5);
   Caller.push_back(0xe8);
   for (unsigned I = 0; I < 4; ++I)
     Caller.push_back(uint8_t(Disp >> (8 * I)));
-  if (Args == OrdinaryArguments::Missing)
-    Caller.insert(Caller.end(), {0x83, 0xc4, 4});   // add esp, 4
+  if (Prefix == IntegerPrefix::Missing)
+    Caller.insert(Caller.end(), {0x83, 0xc4, 4});   // add esp,4
   Caller.insert(Caller.end(), {0x01, 0x44, 0x24, 4, // sum += eax
                                0x83, 0x2c, 0x24, 1});
   const int Back = int(Loop) - int(Caller.size() + 2);
@@ -1730,12 +1730,47 @@ TEST(X87CallStack, AConsumerDoesNotPromiseTheRetainedEmptySlotPayload) {
       llvm::is_contained(Low.UnsupportedInstructionAddresses, va_t(0x1018)));
 }
 
+BinaryImage mixedX87CallImage(BinaryFormat Format, IntegerPrefix Prefix) {
+  return x87ConsumingCallImage(Format,
+                               {0x83, 0xec, 4, 0xdb, 0x1c, 0x24,
+                                0x58, // fistp; pop eax
+                                0x01, 0xc8, 0x01, 0xd0, 0x03, 0x44, 0x24, 4,
+                                0xc3}, // + ecx + edx + stack
+                               false, Prefix);
+}
+
+TEST(X87CallStack, LoopCounterAtStackTopPrecedesBinary80) {
+  auto Image = mixedX87CallImage(BinaryFormat::ELF, IntegerPrefix::LoopCounter);
+  for (bool NoOpt : {false, true}) {
+    PipelineAnalysisCache Cache;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.NoOpt = NoOpt;
+    Options.OnlyFunctionEntries = {0x1000};
+    Options.AnalysisCache = &Cache;
+    llvm::LLVMContext Context;
+    const auto Source = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Source.Success) << Source.Error;
+    const auto Caller = llvm::find_if(
+        Source.MedFuncs, [](const MedFunc &F) { return F.Entry == 0x1000; });
+    ASSERT_NE(Caller, Source.MedFuncs.end());
+    ASSERT_EQ(Caller->CallInfos.size(), 1u);
+    const auto &Args = Caller->CallInfos.front().Args;
+    ASSERT_EQ(Args.size(), 4u);
+    EXPECT_NE(Args[2].Kind, MedVar::Unspecified);
+    EXPECT_EQ(Args[2].Size, 4u);
+    EXPECT_NE(Args[3].Kind, MedVar::Unspecified);
+    EXPECT_EQ(Args[3].Size, 10u);
+    Options.LiftMode = true;
+    const auto Lift = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Lift.Success) << Lift.Error;
+    ASSERT_TRUE(Lift.LlvmModule);
+    ASSERT_FALSE(llvm::verifyModule(*Lift.LlvmModule, &llvm::errs()));
+  }
+}
+
 TEST(X87CallStack, MissingOrdinaryArgumentsCannotDisplaceTheX87Argument) {
-  auto Image =
-      x87ConsumingCallImage(BinaryFormat::ELF,
-                            {0x83, 0xec, 4, 0xdb, 0x1c, 0x24, 0x58, 0x01, 0xc8,
-                             0x01, 0xd0, 0x03, 0x44, 0x24, 4, 0xc3},
-                            false, OrdinaryArguments::Missing);
+  auto Image = mixedX87CallImage(BinaryFormat::ELF, IntegerPrefix::Missing);
   for (bool NoOpt : {false, true}) {
     llvm::LLVMContext Context;
     PipelineOptions Options;
@@ -1792,11 +1827,7 @@ TEST(X87CallStack, CachedSelectionsKeepMissingPrefixBeforeBinary80) {
     for (bool NoOpt : {false, true}) {
       SCOPED_TRACE(static_cast<int>(Format));
       SCOPED_TRACE(NoOpt);
-      auto Image =
-          x87ConsumingCallImage(Format,
-                                {0x83, 0xec, 4, 0xdb, 0x1c, 0x24, 0x58, 0x01,
-                                 0xc8, 0x01, 0xd0, 0x03, 0x44, 0x24, 4, 0xc3},
-                                false, OrdinaryArguments::Missing);
+      auto Image = mixedX87CallImage(Format, IntegerPrefix::Missing);
       PipelineAnalysisCache Cache;
       PipelineOptions Options;
       Options.EmitDumpOutput = false;
@@ -2555,11 +2586,11 @@ TEST_F(X86_32_X87FPU,
     for (bool NoOpt : {false, true}) {
       SCOPED_TRACE(Case);
       SCOPED_TRACE(NoOpt);
-      const auto Args = Case == 8   ? OrdinaryArguments::LoopCounter
-                        : Case >= 6 ? OrdinaryArguments::Stored
-                                    : OrdinaryArguments::None;
       auto Image = x87ConsumingCallImage(
-          BinaryFormat::ELF, Helpers[HelperForCase[Case]], Case == 2, Args);
+          BinaryFormat::ELF, Helpers[HelperForCase[Case]], Case == 2,
+          Case < 6    ? IntegerPrefix::None
+          : Case == 8 ? IntegerPrefix::LoopCounter
+                      : IntegerPrefix::ExplicitStore);
       const bool Wrapper = Case == 3 || Case == 4 || Case == 7;
       if (Wrapper)
         wrapX87Consumer(Image, Case != 3);

@@ -543,15 +543,21 @@ TEST(FastDecompile, LocalBranchesKeepThePreviewInstructionLimit) {
 TEST(FastDecompile, AReturningCallKeepsThePreviewInstructionLimit) {
   constexpr va_t Entry = 0x500000;
   constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
-  for (const size_t Count : {Half - 1, Half, Half + 1}) {
+  const auto Check = [&](size_t Count, bool Indirect) {
     SCOPED_TRACE(Count);
+    SCOPED_TRACE(Indirect);
     auto Image = fixtureImage();
     auto Listed = fixtureFunctions();
     Listed.emplace_back(Entry, "forward");
-    std::vector<uint8_t> Code{0xe8};
-    const uint32_t Delta = static_cast<uint32_t>(AddOne - (Entry + 5));
-    for (unsigned Byte = 0; Byte < 4; ++Byte)
-      Code.push_back(static_cast<uint8_t>(Delta >> (8 * Byte)));
+    std::vector<uint8_t> Code;
+    if (Indirect) {
+      Code = {0xff, 0xd7}; // call rdi
+    } else {
+      Code.push_back(0xe8);
+      const uint32_t Delta = static_cast<uint32_t>(AddOne - (Entry + 5));
+      for (unsigned Byte = 0; Byte < 4; ++Byte)
+        Code.push_back(static_cast<uint8_t>(Delta >> (8 * Byte)));
+    }
     for (size_t I = 2; I < Count; ++I)
       Code.insert(Code.end(), {0x8d, 0x57, 0x02}); // lea edx, [rdi + 2]
     Code.push_back(0xc3);
@@ -577,7 +583,44 @@ TEST(FastDecompile, AReturningCallKeepsThePreviewInstructionLimit) {
       EXPECT_EQ((**Page).Instructions, (**Fresh).Instructions);
       EXPECT_FALSE((**Page).Partial);
     }
+  };
+  for (const size_t Count : {Half - 1, Half, Half + 1}) {
+    Check(Count, false);
+    Check(Count, true);
   }
+}
+
+TEST(FastDecompile, APreviewRechecksAnIndirectCallToItself) {
+  constexpr va_t Entry = 0x500000;
+  constexpr uint8_t Code[] = {
+      0x48, 0x8d, 0x05, 0xf9, 0xff, 0xff, 0xff, // lea rax, [rip - 7]
+      0xff, 0xd0,                               // call rax
+      0xb8, 0x2a, 0x00, 0x00, 0x00,             // mov eax, 42
+      0xc3,                                     // ret
+  };
+  auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  Listed.emplace_back(Entry, "reenter");
+  fasttest::mapBytes(Image, ".reenter", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const fast::FastViewReader Reader(Image, Listed);
+  auto Page = Reader.preview(Entry);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  fast::setKeptBound(0);
+  auto Fresh = Reader.preview(Entry);
+  fast::setKeptBound(std::nullopt);
+  ASSERT_TRUE(bool(Fresh)) << llvm::toString(Fresh.takeError());
+  ASSERT_TRUE(*Page);
+  ASSERT_TRUE(*Fresh);
+  EXPECT_TRUE((**Fresh).LeftOut.empty()) << (**Fresh).LeftOut;
+  EXPECT_EQ((**Page).Text, (**Fresh).Text);
+  EXPECT_EQ((**Page).Lines, (**Fresh).Lines);
+  EXPECT_EQ((**Page).Instructions, (**Fresh).Instructions);
+  EXPECT_EQ((**Page).Partial, (**Fresh).Partial);
+  EXPECT_EQ((**Page).LeftOut, (**Fresh).LeftOut);
+  EXPECT_NE((**Page).Text.find("does not return"), std::string::npos)
+      << (**Page).Text;
 }
 
 TEST(FastDecompile, StraightPreviewChargesTheSummaryAndTheListing) {

@@ -8,9 +8,15 @@
 
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/loader/BinaryImage.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+
+#include <limits>
 
 namespace neverd {
 
@@ -77,6 +83,19 @@ bool StackAddressFlow::guard(const LowBlock &Block, size_t I,
   return false;
 }
 
+std::optional<std::pair<int64_t, int64_t>>
+StackAddressFlow::bounds(const LowOp &Op, unsigned K) {
+  if (Op.Inputs[K].isConst()) {
+    const auto Bits = static_cast<int64_t>(Op.Inputs[K].Offset);
+    return std::pair{Bits, Bits};
+  }
+  if (!ScalarOffsets)
+    ScalarOffsets = finiteCallStackOffsets(Body, stackProbes());
+  if (const auto At = ScalarOffsets->find({&Op, K}); At != ScalarOffsets->end())
+    return At->second;
+  return std::nullopt;
+}
+
 bool StackAddressFlow::compute(const LowOp &Op, StackState &S) {
   const auto In = [&](unsigned K) {
     return K < Op.NumInputs ? stackValueOf(S, Op.Inputs[K]) : StackValue{};
@@ -86,16 +105,7 @@ bool StackAddressFlow::compute(const LowOp &Op, StackState &S) {
     if (Op.NumInputs != 2 || Op.Output.Size != 8 || Op.Inputs[0].Size != 8 ||
         Op.Inputs[1].Size != 8)
       return std::nullopt;
-    if (Op.Inputs[K].isConst()) {
-      const auto Bits = static_cast<int64_t>(Op.Inputs[K].Offset);
-      return std::pair{Bits, Bits};
-    }
-    if (!ScalarOffsets)
-      ScalarOffsets = finiteCallStackOffsets(Body, stackProbes());
-    if (const auto At = ScalarOffsets->find({&Op, K});
-        At != ScalarOffsets->end())
-      return At->second;
-    return std::nullopt;
+    return bounds(Op, K);
   };
   // Reuse the register-read proof: a whole absorbing write has no old
   // address dependence. set still retains untouched bytes of a partial
@@ -141,7 +151,49 @@ bool StackAddressFlow::compute(const LowOp &Op, StackState &S) {
   }
 }
 
-void StackAddressFlow::obscure(const LowOp &Op, StackState &S) const {
+void StackAddressFlow::obscure(const LowBlock &Block, size_t I, StackState &S,
+                               StackState *Sure) {
+  const LowOp &Op = Block.Ops[I];
+  if (Op.Opcode == NdOp::INTRINSIC && Block.ExceptionalSuccs.empty()) {
+    if (const auto Copy = stackRepTransfer(Op)) {
+      const auto Outputs = collectLowIntrinsicOutputBindings(
+          Op, llvm::ArrayRef(Block.Ops).drop_front(I + 1),
+          Copy->CountInput - 1);
+      if (Outputs.size() + 1 == Copy->CountInput &&
+          llvm::all_of(Outputs, wholeWord)) {
+        // The cursor moves by at most count * width in either direction.
+        // Include zero iterations. A missing or overflowing count never
+        // justifies a finite offset.
+        auto advance = [&](unsigned K) {
+          const StackValue Address = stackValueOf(S, Op.Inputs[K]);
+          if (stackValueOf(S, Op.Inputs[Copy->CountInput]).K !=
+              StackValue::Unrelated)
+            return StackValue::unknown();
+          if (Address.K != StackValue::Range)
+            return Address;
+          const auto Count = bounds(Op, Copy->CountInput);
+          if (!Count || Count->first < 0 ||
+              Count->second >
+                  std::numeric_limits<int64_t>::max() / Copy->ElementBytes)
+            return StackValue::unknown();
+          const int64_t Span = Count->second * Copy->ElementBytes;
+          return Address.shifted(-Span, Span);
+        };
+        const StackValue First = advance(1);
+        if (Outputs.size() == 2)
+          set(S, Outputs.front(), advance(2));
+        // The last binding carries RCX, zero even when the initial count
+        // was zero. Its temporary can reuse an earlier stack calculation.
+        set(S, Outputs.back(), {});
+        set(S, Op.Output, First);
+        // The binding collector returns only temporaries; each has a stack key.
+        if (Sure)
+          for (const auto &V : Outputs)
+            Sure->erase(*stackKeyOf(V));
+        return;
+      }
+    }
+  }
   StackValue Result;
   if (wholeWord(Op.Output))
     for (unsigned K = 0; K < Op.NumInputs; ++K)

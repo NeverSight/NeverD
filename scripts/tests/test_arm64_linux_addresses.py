@@ -9,7 +9,47 @@ import struct
 import subprocess
 import tempfile
 
-from test_arm64_linux_alternatives import make_image
+from test_arm64_linux_alternatives import RET, kernel_sources, linked_elf, make_image
+
+
+def check_linker_bounds(neverd, folder):
+    """The end of a linked subrange is not a byte of the next function."""
+    start, fn, low, high = 0x2000, 0x280, 0x6A0, 0x738
+    for key, elf, valid in (("__kprobes_text", False, True),
+                            ("__entry_text", True, True),
+                            ("__softirqentry_text", False, True),
+                            ("__aarch32_sigret_code", True, True),
+                            ("__aarch32_sigret_code", False, True),
+                            ("__kuser_helper", True, True),
+                            ("__kuser_helper", False, True),
+                            ("__per_cpu", False, True),
+                            ("__kprobes_text", True, False),
+                            ("__entry_text", False, False),
+                            ("__per_cpu", False, False)):
+        base = 0xFFFFFFC004000000 if elf else 0x680000
+        first, last = key + "_start", key + "_end"
+        end = high if valid else low - 4
+        kind = "D" if key == "__per_cpu" else "T"
+        labels = [(fn, "Tinterval"), (low, kind + first), (end, kind + last)]
+        data = make_image(start, extra_symbols=labels)
+        struct.pack_into("<Q", data, 16, 0x6000)
+        struct.pack_into("<6I", data, fn, 0x90000008, 0x91000108 | (low << 10),
+                         0x90000009, 0x91000129 | (end << 10), 0xA9002408, RET)
+        syms = [("interval", 0x12, 1, fn, 24), (first, 0x10, 1, low, 0),
+                (last, 0x10, 1, end, 0)]
+        path = folder / ("interval.elf" if elf else "interval.Image")
+        path.write_bytes(linked_elf(data, start, base, extra_symbols=syms) if elf else data)
+        opts = ([str(path)] if elf else [str(path), "--loader=binary",
+                                         "--processor=aarch64", f"--load-base={base:#x}"])
+        for i, text in enumerate(kernel_sources(neverd, opts, base + fn, folder / "bounds.c")):
+            body = text.rsplit("{", 1)[1]
+            assert "__builtin_trap" not in text, text
+            if not valid:
+                assert first not in text and last not in text, text
+            elif i == 0:
+                assert first in body and last in body, text
+            else:
+                assert "unk_" in body or (first in body and last in body), text
 
 
 def kernel(base, page, *, boot=True, symbol="reserved_pg_dir", packed=False,
@@ -34,14 +74,17 @@ def kernel(base, page, *, boot=True, symbol="reserved_pg_dir", packed=False,
         # Call __hyp_pa(fn) through a displacement in a segment that also
         # contains a relocated pointer. Exercise both ADRP + ADD and ADR.
         at = 0x200 + nvhe.get("interior", 0)
+        # A preceding ABI-aware call can leave the folded function address
+        # in a COPY when emitting only its caller.
+        resume = (0x94000000 | ((0x300 - 0x104) >> 2),) if nvhe.get("resume") else ()
         function = (adrp(10, 0), 0x9100014A | at << 10)
         if nvhe.get("relaxed"):
-            function = (0x1000000A | (at - 0x10C) << 3,)
+            function = (0x1000000A | (at - 0x10C - 4 * len(resume)) << 3,)
         elif nvhe.get("scalar"):
             # MOVZ + ADD reproduces the address bits without PC provenance.
             assert base & 0xFFFF0000 == base
             function = (0xD2A0000A | (base >> 16) << 5, function[1])
-        words = (0xA9BF7BFD, adrp(9, page + 0x1000), 0xF9401129, *function,
+        words = (0xA9BF7BFD, *resume, adrp(9, page + 0x1000), 0xF9401129, *function,
                  0x8B0A012A, 0xD63F0140, 0xA8C17BFD, 0xD65F03C0)
         struct.pack_into("<2I", payload, 0x1200, 0xD503245F, 0xD65F03C0)
     struct.pack_into(f"<{len(words)}I", payload, 0x1100, *words)
@@ -122,15 +165,141 @@ def kernel(base, page, *, boot=True, symbol="reserved_pg_dir", packed=False,
     return payload
 
 
-def flat_probe(page, symbol, *, target=None):
+def flat_probe(page, symbol, *, target=None, kind="T"):
     data = make_image(0x140, indexed_kallsyms=True, extra_symbols=[
-        (0x100, "Tprobe"), (page, "T" + symbol),
+        (0x100, "Tprobe"), (page, kind + symbol),
         (page + 0x1020, "D__start_ro_after_init"),
         (page + 0x1020, "Druntime_offset"), (page + 0x1028, "D__end_ro_after_init")])
     data.extend(bytes(page + 0x2000 - len(data)))
     struct.pack_into("<Q", data, 16, len(data))
     data[0x100:0x11c] = kernel(0, page, target=target)[0x1100:0x111c]
     return data
+
+
+def check_pi_reservations(neverd, folder):
+    # Newer linker scripts leave only the PI aliases of the page directory
+    # and its end. They are addresses in the image, not mapped PT_LOAD data.
+    page = 0x5000
+    for label, kind in (("__pi_init_idmap_pg_dir", "r"), ("__pi_init_idmap_pg_end", "R"),
+                        ("__pi_init_pg_dir", "b"), ("__pi_init_pg_end", "b")):
+        for elf in (False, True):
+            base = 0xFFFFFFC002000000 if elf else 0
+            path = folder / ("pi.elf" if elf else "pi.Image")
+            opts = [str(path)]
+            if elf:
+                data = kernel(base, page, packed=True, symbol=label)
+            else:
+                data = flat_probe(page, label, kind=kind)
+                opts.extend(["--loader=binary", "--processor=aarch64"])
+            path.write_bytes(data)
+            for i, source in enumerate(kernel_sources(neverd, opts, base + 0x100,
+                                                       folder / "pi.c")):
+                assert "__builtin_trap" not in source, source
+                if not i:
+                    assert f'__asm__("{label}")' in source and " - " in source, source
+                else:
+                    assert "original loaded image storage" in source, source
+                    assert re.search(rf"\b(?:0x{page:X}|{page})(?:ULL)?\b", source), source
+
+
+def check_pi_init_data(neverd, folder):
+    # Private PI variables in .init.data have no externally linkable name.
+    # A coinciding page-table alias is not a second storage allocation.
+    first, last = 0x4000, 0x6000
+    path = folder / "pi-data.Image"
+    anchor, limit = "__initdata_begin", "__initdata_end"
+    for case in ("page", "string", "end", "foreign", "mapping", "incomplete",
+                 "duplicate", "disagree", "outside", "literal"):
+        at = {"page": 0x5000, "end": last, "outside": last + 24}.get(case, 0x458D)
+        label = {"foreign": "dother.bytes", "mapping": "d__pi_$d.1"}.get(
+            case, "d__pi_prepare.bytes")
+        labels = [(0x100, "Tprobe"), (first, "R" + anchor), (last, "R" + limit),
+                  (first, "r__pi_init_idmap_pg_dir"), (first, "R__inittext_end"),
+                  (last + 0x1020, "Druntime_offset")]
+        if case != "end":
+            labels.extend([(at, label), (at + 4, "Dnext")])
+        if case != "incomplete":
+            labels.append((last + (8 if case == "disagree" else 0), "R_sdata"))
+        if case == "duplicate":
+            labels.append((last + 0x1000, "R" + limit))
+        data = make_image(0x140, indexed_kallsyms=True, extra_symbols=labels)
+        data.extend(bytes(last + 0x2000 - len(data)))
+        struct.pack_into("<Q", data, 16, len(data))
+        data[0x100:0x11c] = kernel(0, last, target=at)[0x1100:0x111c]
+        if case == "literal":
+            struct.pack_into("<2I", data, 0x100, 0xD2800000 | (at << 5), RET)
+        path.write_bytes(data)
+        base = 0x740000 if case == "string" else 0
+        opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+        for i, source in enumerate(kernel_sources(neverd, opts, base + 0x100, folder / "pi-data.c")):
+            assert "__builtin_trap" not in source, source
+            if case == "literal":
+                assert f"return 0x{at:X};" in source and anchor not in source, source
+            elif i:
+                # LLVMC uses the original mapping, not an absolute pointer.
+                # A nonzero load base belongs to the mapping exactly once.
+                assert f"neverd.image: 0x{base:X} (original loaded image storage)" in source, source
+                assert re.search(rf"\bunk_{base:X}\b\)* \+ (?:0x{at:X}|{at})(?:ULL)?\b",
+                                 source), source
+            elif case == "end":
+                assert f'__asm__("{limit}")' in source, source
+            elif case in ("page", "string"):
+                assert f'__asm__("{anchor}")' in source and f"[{at - first}]" in source, source
+            else:
+                assert anchor not in source, (case, source)
+
+
+def check_hyp_percpu(neverd, folder):
+    # A per-CPU lookup adds the *linked* address to TPIDR_EL2.  Copying the
+    # template into an independent C global would lose that relation.
+    target = folder / "percpu.Image"
+    opts = [str(target), "--loader=binary", "--processor=aarch64"]
+    anchor, limit = "__kvm_nvhe___per_cpu_start", "__kvm_nvhe___per_cpu_end"
+    page = 0x4000
+    for case in ("local", "public", "incomplete", "outside", "duplicate",
+                 "foreign", "mapping", "literal", "load", "store"):
+        off = 0x178 if case == "public" else 0x158
+        slot = page + off
+        member = {"public": "D__kvm_nvhe_slot", "foreign": "dother_slot",
+                  "mapping": "d__kvm_nvhe_$d.1"}.get(case, "d__kvm_nvhe_slot")
+        labels = [(0x100, "Tprobe"), (page, "D" + anchor),
+                  (slot, member), (slot + 8, "Dafter_slot")]
+        if case != "incomplete":
+            labels.append((slot - 8 if case == "outside" else page + 0x200, "D" + limit))
+        if case == "duplicate":
+            labels.append((page + 0x210, "D" + limit))
+        data = make_image(0x140, indexed_kallsyms=True, extra_symbols=labels,
+                          symbol_prefixes=("D__kvm_nvhe_", "d__kvm_nvhe_"))
+        data.extend(bytes(0x6000 - len(data)))
+        struct.pack_into("<Q", data, 16, len(data))
+        struct.pack_into("<Q", data, slot, 0x12345678)
+        # ADRP+ADD x10; MRS x11, TPIDR_EL2; LDR x0, [x11, x10].
+        words = [0x9000002A, 0x9100014A | (off << 10), 0xD53CD04B, 0xF86A6960, RET]
+        if case == "literal":
+            words = [0xD2800000 | (slot << 5), RET]
+        if case in ("load", "store"):
+            words[2:4] = [0xF9400140 if case == "load" else 0xF9000140]
+        struct.pack_into(f"<{len(words)}I", data, 0x100, *words)
+        target.write_bytes(data)
+        for route, source in enumerate(kernel_sources(neverd, opts, 0x100, folder / "percpu.c")):
+            assert "__builtin_trap" not in source, source
+            if case == "literal":
+                assert f"return 0x{slot:X};" in source and anchor not in source, source
+            elif route:
+                assert "original loaded image storage" in source, source
+                assert re.search(rf"\b(?:0x{slot:X}|{slot})(?:ULL)?\b", source), source
+            elif case in ("local", "public"):
+                assert f'__asm__("{anchor}")' in source and f"[{off}]" in source, source
+                assert 'rsr64("tpidr_el2")' in source and "load_u64" in source, source
+            elif case in ("load", "store"):
+                # A declaration for the address is harmless, but a direct
+                # memory operation must use the initialized object itself.
+                _, separator, body = source.partition("/* neverd.entry:")
+                assert separator and anchor not in body, source
+                assert "0x12345678" in source and f"unk_{slot:X}" in body, source
+                assert ("return unk_" if case == "load" else f"unk_{slot:X} =") in body, source
+            else:
+                assert anchor not in source, source
 
 
 def efi_probe(base, symbols):
@@ -227,23 +396,27 @@ def check(neverd, folder):
 
         # The call must still add the live word, never the file initializer
         # or the neighbouring relocated function pointer.
-        target.write_bytes(kernel(base, page, nvhe={"relaxed": packed}))
-        for route in routes:
-            result = decompile(route)
-            assert not result.returncode, result.stderr
-            source = output.read_text()
-            assert "__builtin_trap" not in source, source
-            call = next(line for line in source.splitlines()
-                        if line.startswith("    ") and "__neverd_aarch64_raw_call(" in line)
-            assert "__kvm_nvhe_switch" in call and " + " in call, call
-            if route:
-                assert f"unk_{base:X} + {page + 0x1020}" in source, source
-            else:
-                assert "kvm_nvhe_hyp_physvirt_offset" in call, call
+        for case in ({"relaxed": packed}, {"resume": True}):
+            target.write_bytes(kernel(base, page, nvhe=case))
+            for route in routes:
+                result = decompile(route)
+                assert not result.returncode, result.stderr
+                source = output.read_text()
+                assert "__builtin_trap" not in source, source
+                if case.get("resume"):
+                    assert "    cpu_resume();" in source, source
+                call = next(line for line in source.splitlines()
+                            if line.startswith("    ") and "__neverd_aarch64_raw_call(" in line)
+                assert "__kvm_nvhe_switch" in call and " + " in call, call
+                if route:
+                    assert f"unk_{base:X} + {page + 0x1020}" in source, source
+                else:
+                    assert "kvm_nvhe_hyp_physvirt_offset" in call, call
         invalid = [{"relocated": True}, {"name": "other_word"}, {"size": 4},
                    {"kind": 0x10}, {"interior": 4}]
         if not packed:
-            invalid.append({"scalar": True})
+            invalid.extend([{"scalar": True}, {"scalar": True, "resume": True},
+                            {"relocated": True, "resume": True}, {"interior": 4, "resume": True}])
         for case in invalid:
             target.write_bytes(kernel(base, page, nvhe={"relaxed": packed, **case}))
             for route in routes[:2]:
@@ -354,4 +527,8 @@ if __name__ == "__main__":
     parser.add_argument("--neverd", required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
+        check_linker_bounds(args.neverd, Path(directory))
+        check_pi_reservations(args.neverd, Path(directory))
+        check_pi_init_data(args.neverd, Path(directory))
+        check_hyp_percpu(args.neverd, Path(directory))
         check(args.neverd, Path(directory))

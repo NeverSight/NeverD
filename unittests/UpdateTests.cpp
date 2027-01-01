@@ -8,6 +8,7 @@
 #include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -261,6 +262,10 @@ TEST(UpdateInstallMode, DetectsPackageAndPortableLayouts) {
   Probe.ExecutablePath = "/tmp/NeverD.app/Contents/MacOS/NeverD";
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::MacOSPortableTar);
 #elif defined(_WIN32)
+  Probe.ExecutablePath = "C:/opt/neverd/bin/neverd-gui.exe";
+  Probe.Exists = [](std::string_view Path) {
+    return Path == "C:/opt/neverd/bin/neverd-gui.exe";
+  };
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::WindowsPortableZip);
 #else
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::LinuxDeb);
@@ -302,7 +307,10 @@ TEST(UpdateInstallMode, DetectsStandaloneCliLayoutsWithoutGui) {
            Path.find("neverd-gui") == std::string_view::npos;
   };
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::WindowsCliZip);
-  Probe.Exists = [](std::string_view) { return true; };
+  Probe.Exists = [](std::string_view Path) {
+    return Path == "C:/opt/neverd/bin/neverd.exe" ||
+           Path == "C:/opt/neverd/bin/neverd-gui.exe";
+  };
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::WindowsPortableZip);
 #else
   Probe.ExecutablePath = "/opt/neverd/bin/neverd";
@@ -890,6 +898,189 @@ TEST(UpdatePortableApply, HelperCanSkipRelaunchForCliUpdates) {
   EXPECT_LT(Script.find("[ -t 2 ]"), Hint);
   EXPECT_NE(Script.find("if [ -n \"$RELAUNCH\" ]"), std::string::npos);
 #endif
+}
+
+TEST(UpdateInstallMode, DistinguishesWindowsInstallerFromPortableCopies) {
+  using neverd::update::detectWindowsInstallMode;
+  InstallProbe Probe;
+  std::vector<std::string> Files;
+  Probe.Exists = [&](std::string_view Path) {
+    return std::find(Files.begin(), Files.end(), Path) != Files.end();
+  };
+  const std::string Root = "C:/Program Files/NeverD";
+  Probe.ExecutablePath = R"(C:\Program Files\NeverD\bin\neverd-gui.exe)";
+  EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::WindowsCliZip);
+
+  Files = {Root + "/bin/neverd.exe"};
+  Probe.ExecutablePath = Root + "/bin/neverd.exe";
+  EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::WindowsCliZip);
+
+  Files.push_back(Root + "/bin/neverd-gui.exe");
+  EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::WindowsPortableZip);
+
+  // An unrelated installation elsewhere does not change a portable copy.
+  Files.push_back("D:/Other/neverd-installer.ini");
+  EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::WindowsPortableZip);
+
+  Files.push_back(Root + "/neverd-installer.ini");
+  for (const char *Name :
+       {"neverd.exe", "neverd-gui.exe", "neverd-harness-gui.exe"}) {
+    Probe.ExecutablePath = Root + "/bin/" + Name;
+    EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::WindowsInstaller);
+  }
+  Probe.ExecutablePath = R"(C:\Program Files\NeverD\bin\neverd-gui.exe)";
+  EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::WindowsInstaller);
+
+  // Copies installed before the dedicated marker was introduced.
+  Files = {Root + "/bin/neverd-gui.exe", Root + "/Uninstall.exe",
+           Root + "/neverd-installed-files.txt"};
+  EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::WindowsInstaller);
+  Files.pop_back();
+  EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::WindowsPortableZip);
+
+  Probe.ExecutablePath.clear();
+  EXPECT_EQ(detectWindowsInstallMode(Probe), InstallMode::Unknown);
+
+  EXPECT_TRUE(installModeCanApply(InstallMode::WindowsInstaller));
+  EXPECT_TRUE(neverd::update::installModeUsesUpdateHelper(
+      InstallMode::WindowsInstaller));
+  EXPECT_FALSE(installModeIsPortable(InstallMode::WindowsInstaller));
+  EXPECT_FALSE(installModeIsCli(InstallMode::WindowsInstaller));
+  EXPECT_EQ(neverd::update::installModeName(InstallMode::WindowsInstaller),
+            "WindowsInstaller");
+}
+
+TEST(UpdateAssets, WindowsInstallerSelectsOnlyTheMatchingSetupExecutable) {
+  for (bool Explicit : {false, true}) {
+    const auto Installer = [&](std::string Name) {
+      return makeAsset(std::move(Name),
+                       Explicit ? std::vector<std::string>{"WindowsInstaller"}
+                                : std::vector<std::string>{});
+    };
+    const auto X64 = Installer("neverd-1.2.3-windows-x64-setup.exe");
+    const auto Arm = Installer("neverd-1.2.3-windows-arm64-setup.exe");
+    const auto Release = makeRelease({
+        makeAsset("neverd-1.2.3-windows-x86_64.zip", {"WindowsPortableZip"}),
+        makeAsset("neverd-1.2.3-windows-arm64.zip", {"WindowsPortableZip"}),
+        makeAsset("neverd-cli-1.2.3-windows-x64.zip", {"WindowsCliZip"}),
+        Arm,
+        X64,
+        makeAsset("SHA256SUMS"),
+    });
+    expectAsset(Release, InstallMode::WindowsInstaller, HostArch::X86_64,
+                X64.Name);
+    expectAsset(Release, InstallMode::WindowsInstaller, HostArch::Arm64,
+                Arm.Name);
+    expectAsset(Release, InstallMode::WindowsPortableZip, HostArch::X86_64,
+                "neverd-1.2.3-windows-x86_64.zip");
+    expectAsset(Release, InstallMode::WindowsPortableZip, HostArch::Arm64,
+                "neverd-1.2.3-windows-arm64.zip");
+    expectAsset(Release, InstallMode::WindowsCliZip, HostArch::X86_64,
+                "neverd-cli-1.2.3-windows-x64.zip");
+
+    expectNoAsset(makeRelease({Arm}), InstallMode::WindowsInstaller,
+                  HostArch::X86_64);
+    expectNoAsset(makeRelease({X64, Arm}), InstallMode::WindowsPortableZip,
+                  HostArch::X86_64);
+  }
+  expectNoAsset(
+      makeRelease({
+          makeAsset("neverd-1.2.3-windows-x86_64.zip", {"WindowsInstaller"}),
+          makeAsset("neverd-1.2.3-windows-x64-setup.exe",
+                    {"WindowsPortableZip"}),
+          makeAsset("neverd-cli-1.2.3-windows-x64-setup.exe"),
+      }),
+      InstallMode::WindowsInstaller, HostArch::X86_64);
+}
+
+TEST(UpdateWindowsInstaller, BuildsSilentUpgradeArgumentsAndHelper) {
+  using neverd::update::windowsInstallerArguments;
+  using neverd::update::windowsInstallerUpdateScript;
+  using neverd::update::WindowsInstallScope;
+#ifdef _WIN32
+  const auto Temp = makeTempDir("windows-installer");
+  const std::string Base = Temp.generic_string();
+#else
+  const std::string Base = "/tmp/neverd-windows-installer-test";
+#endif
+  PortableApplyRequest Request;
+  Request.Mode = InstallMode::WindowsInstaller;
+  Request.ArchivePath = Base + "/cache/neverd-1.2.3-windows-x64-setup.exe";
+  Request.ArchiveSha256 = std::string(64, 'a');
+  Request.InstallRoot = Base + "/Program Files/NeverD";
+  Request.HelperDirectory = Base + "/cache";
+  Request.GuiPid = 1234;
+  Request.WorkerPid = 5678;
+  Request.RelaunchPath = Request.InstallRoot + "/bin/neverd-gui.exe";
+
+  auto windows = [](std::string Path) {
+    std::replace(Path.begin(), Path.end(), '/', '\\');
+    return Path;
+  };
+  std::string Error;
+  const auto Machine =
+      windowsInstallerArguments(Request, WindowsInstallScope::Machine, &Error);
+  ASSERT_TRUE(Machine) << Error;
+  EXPECT_EQ(*Machine, "/S /AllUsers /AutoUpdate /RelaunchGUI /D=" +
+                          windows(Request.InstallRoot));
+
+  Request.RelaunchPath = Request.InstallRoot + "/bin/neverd-harness-gui.exe";
+  const auto Harness =
+      windowsInstallerArguments(Request, WindowsInstallScope::User, &Error);
+  ASSERT_TRUE(Harness) << Error;
+  EXPECT_EQ(*Harness, "/S /CurrentUser /AutoUpdate /RelaunchHarness /D=" +
+                          windows(Request.InstallRoot));
+
+  Request.Relaunch = false;
+  Request.RelaunchPath.clear();
+  Request.InstallRoot += "/";
+  const auto Cli =
+      windowsInstallerArguments(Request, WindowsInstallScope::User, &Error);
+  ASSERT_TRUE(Cli) << Error;
+  Request.InstallRoot.pop_back();
+  EXPECT_EQ(*Cli,
+            "/S /CurrentUser /AutoUpdate /D=" + windows(Request.InstallRoot));
+
+  Request.Relaunch = true;
+  Request.RelaunchPath = Request.InstallRoot + "/bin/neverd-gui.exe";
+  Request.InstallRoot = Base + "/User's Files/NeverD";
+  Request.RelaunchPath = Request.InstallRoot + "/bin/neverd-gui.exe";
+  const auto Script = windowsInstallerUpdateScript(Request, &Error);
+  ASSERT_TRUE(Script) << Error;
+  EXPECT_NE(Script->find("$GuiPid = 1234"), std::string::npos);
+  EXPECT_NE(Script->find("$WorkerPid = 5678"), std::string::npos);
+  EXPECT_NE(Script->find("User''s Files"), std::string::npos);
+  EXPECT_NE(Script->find(Request.ArchiveSha256), std::string::npos);
+  EXPECT_LT(Script->find("ComputeHash"),
+            Script->find("[System.Diagnostics.Process]::Start"));
+  EXPECT_LT(Script->find("Get-Process -Id"), Script->find("ComputeHash"));
+  EXPECT_NE(Script->find("$Info.Verb = 'runas'"), std::string::npos);
+  EXPECT_EQ(Script->find("ExtractToDirectory"), std::string::npos);
+  EXPECT_EQ(Script->find("[IO.Directory]::Move"), std::string::npos);
+  EXPECT_NE(Script->find("Administrator permission was declined"),
+            std::string::npos);
+  EXPECT_NE(Script->find("The current installation was not changed."),
+            std::string::npos);
+  EXPECT_FALSE(applyPortableArchive(Request, &Error));
+
+  auto Invalid = Request;
+  Invalid.ArchivePath = Base + "/cache/neverd-1.2.3-windows-x64.zip";
+  EXPECT_FALSE(windowsInstallerUpdateScript(Invalid, &Error));
+  Invalid = Request;
+  Invalid.InstallRoot += "\" /S";
+  EXPECT_FALSE(windowsInstallerUpdateScript(Invalid, &Error));
+  Invalid = Request;
+  Invalid.InstallRoot += "\n/S";
+  EXPECT_FALSE(windowsInstallerUpdateScript(Invalid, &Error));
+  Invalid = Request;
+  Invalid.RelaunchPath = Base + "/other.exe";
+  EXPECT_FALSE(windowsInstallerUpdateScript(Invalid, &Error));
+  Invalid = Request;
+  Invalid.ArchiveSha256.clear();
+  EXPECT_FALSE(windowsInstallerUpdateScript(Invalid, &Error));
+  Invalid = Request;
+  Invalid.HelperDirectory = Request.InstallRoot + "/cache";
+  EXPECT_FALSE(windowsInstallerUpdateScript(Invalid, &Error));
 }
 
 TEST(UpdatePortableRoot, FindsTheTreeFromCliAndHarnessBinaries) {

@@ -10,7 +10,7 @@ Linux kernel variants. Select a branch explicitly in a process request:
 The Android native profile's API 28 contract describes Bionic imports and does
 not select a Linux kernel version. GKI selection controls the implemented
 process-descriptor, vectored I/O, encoded CPU clock, extended-attribute
-query, eventfd write, timerfd read, futex, `epoll_pwait2` and `F_DUPFD_QUERY` contracts. Descriptor polling uses
+query, eventfd write, timerfd read, futex, `epoll_pwait2`, `F_DUPFD_QUERY` and `F_CREATED_QUERY` contracts. Descriptor polling uses
 the shared Linux owner. The profile supplies no device, namespace, credentials
 or process inventory. See [kernel images and modules](linux-kernel.md) for
 the separate guest supervisor entry point.
@@ -219,6 +219,14 @@ at each commit above.
 | Android 12/13 on 5.10, Android 13/14 on 5.15, Android 14 on 6.1, Android 15 on 6.6 | Consume 8 bytes and return 8 | `EINVAL` |
 | Android 16 on 6.12, Android 17 on 6.18 | `EINVAL` before reading the value | Return 1 for the same open description, 0 for a different one, `EBADF` for an invalid descriptor |
 
+The pinned releases introduce [`F_CREATED_QUERY`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c)
+(1028) alongside `F_DUPFD_QUERY`. On Android 16 with 6.12 and Android 17 with
+6.18, the creation query tests the open description's `FMODE_CREATED` bit.
+A duplicate and its original agree. A fresh open of the same file returns 0.
+On the older pins, both queries return `EINVAL` on ordinary descriptors
+and `EBADF` on `O_PATH` handles. A closed descriptor returns `EBADF` on
+every pin. Both queries require explicit GKI selection for a live descriptor.
+
 A short eventfd write is invalid across the matrix. Outside the table an
 oversized write needs `linux_kernel.eventfd_exact_write` set to a Boolean.
 Combining that observation with `gki` is an input error. Descriptor identity
@@ -288,6 +296,10 @@ On a valid pidfd, scalar `read` and `write` return `EINVAL` before payload
 access, and `lseek` returns `ESPIPE` after validating the seek origin.
 
 ### Copy between regular files
+
+For LP64 guests, `fallocate` uses syscall 285 on x86-64 and 47 on arm64.
+Use `fallocate` or `fallocate64` in API 28 native profiles to reserve or
+release ranges in [tracked memory files](process-emulation.md#explicit-memory-files).
 
 For LP64 guests, `sendfile` uses syscall 40 on x86-64 and 71 on arm64.
 `copy_file_range` uses 326 and 285 respectively. Both share the
@@ -455,6 +467,15 @@ see the [5.10 ARM64 header](https://android.googlesource.com/kernel/common/+/b14
 [6.18 ARM64 header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/arch/arm64/include/uapi/asm/fcntl.h)
 and [6.18 generic header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/asm-generic/fcntl.h).
 
+With `O_PATH` (`0x200000`), `open` and `openat` retain only the path,
+directory, no-follow and close-on-exec flags. `O_NOFOLLOW` is `0x8000` on
+arm64 and `0x20000` on x86-64. The [path descriptor](process-emulation.md#explicit-memory-files)
+can serve as a directory base or hold a declared final link. Polling it
+produces `POLLNVAL`. All eight released versions include that bit in each
+`pselect6` result mask, including the
+[5.10 backport](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/select.c)
+and [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/select.c).
+
 The shared descriptor owner imports the pathname, checks descriptor capacity,
 and then resolves the catalogue and any directory requirement. Known absent
 paths return ENOENT; a regular file used as a directory returns ENOTDIR.
@@ -463,7 +484,7 @@ An opened file's direct-I/O support follows pathname resolution in the pinned
 and [6.18 implementation](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/open.c).
 The catalogue does not declare a backing filesystem's direct-I/O capability,
 so existing regular files with that flag retain an explicit unsupported
-boundary. Existing directory opens remain unsupported. These stable rules
+boundary. Directory opens with `O_DIRECT` also remain unsupported. These rules
 also apply without a GKI selection; they do not infer procfs content or mounts.
 
 ## Extended-attribute query import and target errors

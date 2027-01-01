@@ -2506,6 +2506,143 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 可选的 `events` 按调用顺序列出 1 至 64 次 [`trace_array_set_clr_event`](https://github.com/torvalds/linux/blob/v6.1/kernel/trace/trace_events.c#L1063-L1085) 操作。省略 `event` 表示整个系统。匹配一次就消费一条并返回 `errno` 的相反数，`errno` 范围为 0 至 4095。未声明或参数不符时停止，不消费该条目。`trace_array_put` 只释放一次来宾引用。这些操作不采集跟踪缓冲区，也不配置宿主跟踪。
 
+### 回放单路供电调用
+
+将 `I386-supplies-O2.ko`、`X64-supplies-O2.ko` 或 `AArch64-supplies-O2.ko` 绑定为 `demo`。驱动先给 `vdd` 设置电压范围和负载，启用后读到 1.8 V，然后停用并释放句柄。样例完成七次调用，返回 `0x2A`，没有剩余引用。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_supplies",
+    "arguments": ["0x1230"],
+    "regulators": {
+      "transactions": [
+        {"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd","consumer":33},
+        {"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000},
+        {"op":"regulator_set_load","consumer":33,"load_uA":8000},
+        {"op":"regulator_enable","consumer":33},
+        {"op":"regulator_get_voltage","consumer":33,"value":1800000},
+        {"op":"regulator_disable","consumer":33},
+        {"op":"devm_regulator_put","consumer":33}
+      ]
+    }
+  }
+}
+```
+
+独立模块不填 `kernel_id`，用 `regulators` 依次记录 1 至 4096 次调用。[单路消费者](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)和 `regulator_bulk` 各自记录调用顺序和引用。
+
+- `initial` 最多借入 4096 个句柄，例如 `[{"consumer":88,"enabled":1}]`。初始启用次数默认为零，最多 4096。模块不能释放借入的句柄。
+- `regulator_get`、`regulator_get_optional`、`regulator_get_exclusive` 及其 `devm_` 版本核对设备指针和电源名。只有非托管接口允许设备指针为零。成功时填唯一的非零 `consumer`，失败时填 1 至 4095 的 `errno`。独占获取成功时可以用 `"enabled":1` 继承一次启用引用。
+- `regulator_set_voltage` 使用 `min_uV` 和 `max_uV`。`regulator_set_current_limit` 使用 `min_uA` 和 `max_uA`。`regulator_set_load` 使用 `load_uA`。这些参数限非负的 32 位有符号数。`regulator_get_voltage`、`regulator_get_current_limit` 的 `value` 分别以微伏、微安为单位。`regulator_is_enabled` 单独记录设备状态 0 或 1。读取失败用 `errno` 代替 `value`。
+- `regulator_enable` 成功时增加一次引用，`regulator_disable` 成功时减一次。`regulator_put` 和 `devm_regulator_put` 要求获取方式匹配，且已归还所有启用引用。
+- [托管接口](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/devres.c) `devm_regulator_get_enable`、`devm_regulator_get_enable_optional` 和 `devm_regulator_get_enable_read_voltage` 不填写消费者指针。最后一个成功时还需指定电压读数 `value`。每次成功都保留一个已启用的消费者，计入报告的 `live` 和 `enabled`，直到会话结束。回放不改动宿主机供电状态。
+
+### 回放批量供电调用
+
+将 `I386-regulators-O2.ko`、`X64-regulators-O2.ko` 或 `AArch64-regulators-O2.ko` 绑定为 `demo`。这个独立模块一次申请两路电源。启用时两个 `ret` 分别写入 `-5` 和 `-22`，函数返回第一个错误。整组仍处于停用状态，驱动可以直接释放它。两个消费者指针清零后，样例返回 `0x2C`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_regulators",
+    "arguments": ["0x1230", 1, 0],
+    "regulator_bulk": {
+      "layout": "supply-consumer-load-ret",
+      "transactions": [
+        {"op":"regulator_bulk_get","group":"aux","device":"0x1230",
+         "supplies":[{"name":"vdd","consumer":33},
+                     {"name":"vcc","consumer":34,"init_load_uA":350}]},
+        {"op":"regulator_bulk_enable","group":"aux","errors":[5,22]},
+        {"op":"regulator_bulk_free","group":"aux"}
+      ]
+    }
+  }
+}
+```
+
+`prepare_linux_kernel.py --driver-layouts` 可以根据 BTF 补齐 [regulator_bulk_data](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h) 的布局。带类型信息的模块可加 `--module-btf`。手动填写时，三字段结构选 `supply-consumer-ret`。若 `init_load_uA` 位于消费者指针之前，选 `supply-load-consumer-ret`，位于之后则选 `supply-consumer-load-ret`。只有四字段结构可以填写初始负载，默认值为零。
+
+- 不填 `kernel_id`，按顺序记录 1 至 4096 次调用。每次 `regulator_bulk_get`、`devm_regulator_bulk_get` 或 `devm_regulator_bulk_get_exclusive` 给一组 1 至 64 路电源命名，累计最多 4096 路。设备、名称、顺序和非负初始负载必须与来宾一致。每个成功的位置都需要唯一的非零消费者句柄。
+- 申请失败时填入 1 至 4095 的 `errno`。`failed_index` 从零计数，默认零。只为此前成功的位置填写句柄。回滚后这些指针值仍可见，整组无有效引用。成功申请后，后续操作必须使用原数组和原消费者指针。
+- `regulator_bulk_enable` 的 `errors` 按顺序记录每路的非负错误码，默认全零。只有全部成功才增加整组的启用计数。`regulator_bulk_disable` 返回错误时计数不变。`regulator_bulk_free` 只接受已停用的非托管组。报告中的 `regulator_bulk.live` 是有效组数，`enabled` 是各组尚未配对的启用次数之和。托管句柄保留至会话结束。回放不操作真实电源，也不启动异步工作。
+
+### 回放复位控制调用
+
+把 `I386-resets-O2.ko`、`X64-resets-O2.ko` 或 `AArch64-resets-O2.ko` 加载为 `demo`。驱动两次解除共享复位，再两次请求复位，随后发出复位脉冲。提供方返回 `-EIO`，脉冲计数回到零。入口返回 `0x2D`，一个托管句柄仍然有效。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_resets",
+    "arguments": ["0x1230"],
+    "reset_controls": {
+      "get_abi": "booleans",
+      "transactions": [
+        {"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,"reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_status","reset":33,"status":0},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_reset","reset":33,"errno":5}
+      ]
+    }
+  }
+}
+```
+
+- 独立模块可以指定 1 到 4096 条有序的 `transactions`，以及最多 4096 个调用者借入的 `initial` 句柄。一个非零句柄对应一条有效复位线。范围限于单个消费者，不覆盖批量调用、重复获取同一有效句柄、设备自动清理或真实硬件。
+- `__reset_control_get` 和 `__devm_reset_control_get` 根据模块的实际声明选择 `get_abi`。[Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/include/linux/reset.h) 的 `booleans` 依次传递共享、可选、已取得控制权三个布尔值。[Linux 6.13](https://github.com/torvalds/linux/blob/v6.13/include/linux/reset.h) 使用 `flags`。i386 的前三个参数走寄存器，其余参数走栈。两种声明都按 `device`、`connection`（最多 256 字节，省略表示空指针）、`index`（默认 0）和 `flags` 校验。`flags` 取 0 表示已释放的独占线，4 表示已取得控制权的独占线，1 表示共享线。可选时加 2。使用 `flags` 参数的托管接口还可加 8，获取共享线或取得独占线控制权时自动解除复位。成功时给出 `reset` 句柄，可选线缺失时给 0，失败时提供 1 到 4095 的正 `errno`。
+- 初始记录如 `{"reset":7,"flags":1,"deassert_count":2}`。标志只能取 0、1 或 4。只有共享线允许非零的 `deassert_count` 或 `triggered_count`，两者上限均为 4096，不能同时非零。`reset_control_deassert` 和 `reset_control_assert` 对第一项做加减，`reset_control_reset` 和 `reset_control_rearm` 对第二项做加减。仅首次解除复位、最后一次请求复位或首次脉冲能返回提供方错误。脉冲失败时回退计数。
+- 独占线使用 `reset_control_acquire` 和 `reset_control_release`。获取时遇忙填 `errno:16`，驱动已释放的线填 `errno:1`。`reset_control_status` 返回非负 `status` 或错误。`reset_control_put` 可归还空闲的非托管句柄。空指针调用成功且不改变状态。报告的 `consumed`、`live`、`acquired` 和两个共享计数只推进到实际名称和参数都匹配的调用。
+
+### 回放时钟消费者调用
+
+独立模块可用 `clocks` 按顺序回放驱动调用的[时钟接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/clk.h)。把 `I386-clocks-O2.ko`、`X64-clocks-O2.ko` 或 `AArch64-clocks-O2.ko` 作为模块 `demo`。下例让 `clk_enable` 返回 `-EIO`，驱动随后撤销准备操作并释放句柄。函数返回 `0x2E`，8 条记录全部消费，存活句柄和引用计数均为零。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_clocks",
+    "arguments": ["0x1230"],
+    "clocks": {
+      "transactions": [
+        {"op":"devm_clk_get_optional","device":"0x1230","connection":"bus","clock":33},
+        {"op":"clk_round_rate","clock":33,"rate":24000001,"result":24000000},
+        {"op":"clk_set_rate","clock":33,"rate":24000000},
+        {"op":"clk_get_rate","clock":33,"rate":24000000},
+        {"op":"clk_prepare","clock":33},
+        {"op":"clk_enable","clock":33,"errno":5},
+        {"op":"clk_unprepare","clock":33},
+        {"op":"devm_clk_put","device":"0x1230","clock":33}
+      ]
+    }
+  }
+}
+```
+
+`transactions` 接受 1 至 4096 条记录，`op` 使用实际导入的函数名。报告显示总数 `transactions`、已消费数 `consumed`、存活句柄数 `live`、准备引用数 `prepared` 和启用引用数 `enabled`。调用与记录不符时停止，保留当前记录。
+
+- `clk_get` 和 `clk_get_optional` 接受 `device` 和最多 256 字节的 `connection`。省略连接名表示传入空指针。[托管接口](https://github.com/torvalds/linux/blob/v6.12/drivers/clk/clk-devres.c) 使用 `devm_` 前缀且要求设备非零，还支持 `_prepared`、`_enabled` 和带有参数 `rate`（赫兹）的 `devm_clk_get_optional_enabled_with_rate`。若可选接口被内联，请记录实际导入名。成功时给出唯一的存活句柄 `clock`，可选时钟缺失时填零。失败时省略句柄，填写 1 至 4095 的 `errno`。
+- `clk_prepare`、`clk_enable` 和 `clk_set_rate` 可指定 `errno`。启用成功前必须已准备时钟。用 `clk_disable` 和 `clk_unprepare` 对应释放显式引用。`clk_put` 释放非托管句柄，`devm_clk_put` 要求 `device` 与获取时相同，并释放获取时自动增加的引用。
+- `clk_get_rate` 返回 `rate`。`clk_set_rate` 和 `clk_round_rate` 核对请求的 `rate`，其范围为客体的 `unsigned long`。取整成功时填非负的客体 `long` 值 `result`，失败时填 `errno`。每次读取的速率分别指定。
+- 调用者预先持有的句柄写入 `clocks.initial`，最多 4096 个，例如 `[{"clock":7,"prepared":1,"enabled":1}]`。两个引用计数默认均为零，上限均为 4096。借用句柄不能通过 `put` 释放。`clk_is_match` 比较 `clock` 和 `other`，不同句柄可用相同的正数 `core` 表示同一个时钟源，省略时默认使用句柄值。
+
+模型核对消费者的引用和实参，不操作宿主时钟，不运行提供方回调、频率传播或设备自动拆除。
+
 ### 回放 GPIO 消费者调用
 
 i386、x86-64 和 arm64 上的独立模块可以按顺序核对 1 至 4096 次 GPIO 调用。下面的 `gpio-O2.ko` 样例中，`guest_gpio` 先收到可选线路缺失的 `NULL`，再收到必选线路缺失的 `ERR_PTR(-ENOENT)`，最后返回 44。
@@ -2534,7 +2671,7 @@ i386、x86-64 和 arm64 上的独立模块可以按顺序核对 1 至 4096 次 G
 
 `op` 填写[消费者接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/gpio/consumer.h)的实际函数名。`gpiod_get` 及其 `_index`、`_optional`、`_index_optional` 变体都可使用 [`devm_` 托管版本](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib-devres.c)。每次指定 `device` 和数字 `flags`（0、1、3、7、11 或 15）。连接名为空指针时省略 `connection`，否则填入完全相同的名称，长度为 1 至 256 个 UTF-8 字节。只有带索引的调用需要无符号 32 位 `index`。成功时指定新的 `descriptor`。失败时省略描述符，填写 1 至 4095 的 `errno`。仅可选接口将错误 2 转成空指针。设备和描述符都使用非零、避开错误指针区间的来宾指针作为标识。
 
-后续操作必须指定仍然有效的 `descriptor`。`gpiod_direction_input` 和 `gpiod_direction_output` 要求填写 `errno`，成功时为 0。输出方向还要填写 `value`。`gpiod_get_value`、`gpiod_set_value` 及其 `_cansleep` 变体使用逻辑值 0 或 1。读取失败时省略 `value`。写入时按函数原型决定是否填写 `errno`，[返回 void](https://github.com/torvalds/linux/blob/v6.1/include/linux/gpio/consumer.h#L87-L114) 时省略，[返回 int](https://github.com/torvalds/linux/blob/v6.18/include/linux/gpio/consumer.h#L90-L115) 时填写。`gpiod_to_irq` 成功时填写有符号 32 位正整数 `value`，失败时填写正数 `errno`。普通描述符用 `gpiod_put` 释放，托管描述符用 `devm_gpiod_put` 并核对原 `device`。
+除 [`gpiod_put(NULL)`](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib.c) 外，后续操作必须指定仍然有效的 `descriptor`。空指针清理写成 `{"op":"gpiod_put","descriptor":0}`，消耗一次调用，存活计数不变。`gpiod_direction_input` 和 `gpiod_direction_output` 要求填写 `errno`，成功时为 0。输出方向还要填写 `value`。`gpiod_get_value`、`gpiod_set_value` 及其 `_cansleep` 变体使用逻辑值 0 或 1。读取失败时省略 `value`。写入时按函数原型决定是否填写 `errno`，[返回 void](https://github.com/torvalds/linux/blob/v6.1/include/linux/gpio/consumer.h#L87-L114) 时省略，[返回 int](https://github.com/torvalds/linux/blob/v6.18/include/linux/gpio/consumer.h#L90-L115) 时填写。`gpiod_to_irq` 成功时填写有符号 32 位正整数 `value`，失败时填写正数 `errno`。普通描述符用 `gpiod_put` 释放，托管描述符用 `devm_gpiod_put` 并核对原 `device`。
 
 报告中的 `gpio` 给出记录总数 `transactions`、已消费数 `consumed` 和仍然有效的描述符数 `live`。调用不符时停止，保留未匹配的记录。该模型不自动拆除设备，不模拟电气状态，也不访问宿主 GPIO 线路。
 
@@ -4268,14 +4405,93 @@ request["bytes_hex"] = page.hex()
 }
 ```
 
-`firmware` 用于未指定 `kernel_id` 的模块。按顺序填写四种[同步请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)中的一种。`device` 是来宾设备指针，空指针填零。名称是至多 4095 字节的非空 UTF-8 文本。操作、名称或设备不匹配时停止，不消耗当前记录。每条记录只选一种结果。
+`firmware` 用于未指定 `kernel_id` 的模块。下面的[驱动缓冲区](#把固件读入驱动缓冲区)也可以使用同一列表。此处按顺序填写四种[同步请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)中的一种。`device` 是来宾设备指针，空指针填零。名称是至多 4095 字节的非空 UTF-8 文本。操作、名称或设备不匹配时停止，不消耗当前记录。每条记录只选一种结果。
 
 * `bytes_hex` 提供非空的已解码字节。成功时写入只读 [固件对象](https://github.com/torvalds/linux/blob/v6.12/include/linux/firmware.h) 指针并返回零。`size` 为实际字节数，`data` 指向只读来宾内存，加载器私有指针为空。这三个字段各占一个来宾字，i386 共 12 字节，LP64 共 24 字节。
 * `errno` 取 1 到 4095 的正整数。模拟器清空输出指针，返回对应的负错误码。
 
 `release_firmware` 不消耗请求记录。它会解除活动描述符和数据的映射。即使未提供 `firmware` 列表，[释放空指针](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1092-L1099)也无影响。重复释放或传入其他非空指针会停止执行。嵌套调用共享请求进度和对象生命周期。报告包含 `requests`、`consumed`、`active`、`released` 和 `reserved_bytes`。每个成功请求预留一页 4 KiB 的描述符和整页取整的数据空间，计入 `memory_limit`。允许 1 到 256 条记录，数据合计至多 16 MiB，且受输入大小限制。
 
-来宾只会收到显式提供的字节。不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、异步完成和硬件传输。
+来宾只会收到显式提供的字节。执行时不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、后台工作线程和硬件传输。
+
+### 从目录准备固件
+
+要让[回调示例](#交付固件回调)读取本机文件，把示例配置存为 `request.json`，将请求的 `"bytes_hex":"00ff2a"` 改为 `"from_file":"raw"`。把这三个字节写入 `firmware/radio.bin`。选择与独立模块匹配的内核。以下测试模块对应 `X64-linked.elf`。
+
+```sh
+python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
+  --firmware-dir firmware --options request.json X64-fwasync-O2.ko > execution.json
+```
+
+准备脚本把文件内容转为 `bytes_hex`。执行时只需输出的配置与模块。每条记录指定一个来源，可以与其他行的内联内容和显式失败结果混用。
+
+| `from_file` | 当请求名为 `radio.bin` 时，指定目录下的相对路径 |
+| --- | --- |
+| `raw` | `radio.bin` |
+| `xz` | `radio.bin.xz` |
+| `zstd` | `radio.bin.zst` |
+
+宿主需要支持相对目录描述符打开文件和 `O_NOFOLLOW`。只能用相对路径指向普通文件。脚本拒绝符号链接、空文件、缺失文件、越出目录的路径及压缩流后的多余内容，不尝试其他后缀。Zstd 需要 Python 3.14 或 `backports.zstd`。压缩输入合计最多 32 MiB，包含十六进制数据的执行 JSON 不得超过 2 MiB。
+
+[分段读取](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L862-L873)只接受 `raw`。从 `offset` 起最多读取 `size` 字节，可在文件末尾提前结束。整份读入缓冲区时，解压后的文件必须全部放得下。要模拟缺少固件，改用 `errno` 或异步回调的 `missing`，不要填写 `from_file`。
+
+### 交付固件回调
+
+将 `I386-fwasync-O2.ko`、`X64-fwasync-O2.ko` 或 `AArch64-fwasync-O2.ko` 绑定为 `demo`。模块先提交[固件请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1112-L1124)。等待时，`fw_received` 读取最后一个字节，释放固件并通知 `fw_done`。驱动恢复执行，返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_static_async",
+    "spinlock_layout": "qspinlock",
+    "firmware": [
+      {"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00",
+       "uevent":true,"gfp":"0xdc0","callback":"fw_received",
+       "delivery":"on_wait","completion_symbol":"fw_done","bytes_hex":"00ff2a"}
+    ]
+  }
+}
+```
+
+把 `request_firmware_nowait` 放在同一个 `firmware` 列表中。来宾传入的模块指针必须指向主模块的 `__this_module`。模拟器核对布尔值 `uevent`、名称、非零设备、32 位 `gfp` 标志及本地回调函数地址。可用 `context` 核对第六个参数。回调始终收到原始上下文指针。
+
+- `errno` 为正数表示提交失败，此时不填 `delivery` 和返回数据，不调用回调。
+- 提交成功时，`bytes_hex` 提供只读固件，`"missing":true` 表示回调收到空固件指针。两种情况提交函数都返回零。
+- `"delivery":"before_return"` 表示提交函数返回前执行回调。`"delivery":"on_wait"` 则等到驱动通过 `wait_for_completion` 系列函数等待对应对象时交付。此时要求 `spinlock_layout` 为 `qspinlock`，用 `completion` 指定地址，或用 `completion_symbol` 指定模块中的数据符号。回调结束后按原参数继续等待，保留原超时值。
+
+同一时刻只允许一个待交付的回调。回调共用调用者的栈、CPU 和执行预算，按指定顺序回放，不启动工作线程，不支持回调内嵌套提交异步请求。可以在一次会话的不同调用之间保留待交付请求。通过 `firmware` 报告中的 `async_requests`、`pending`、`callbacks`、`missing` 和 `rejected` 核对进度。
+
+### 把固件读入驱动缓冲区
+
+将 `I386-fwbuf-O2.ko`、`X64-fwbuf-O2.ko` 或 `AArch64-fwbuf-O2.ko` 绑定为 `demo`。样例中两次[缓冲区请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1044-L1087)写入的范围有重叠。驱动可以从两个描述符看到同一组字节。释放描述符后，缓冲区仍由驱动持有。第三次申请返回 `-ENOENT`。样例返回 `0x2A`，地址 `0x60000000` 处留下 `a500812a80a5a5a5`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_fwbuf",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":165},
+    "firmware": [
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"eeprom",
+       "size":7,"bytes_hex":"0081ff"},
+      {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom",
+       "size":4,"offset":"0x12345678","bytes_hex":"0a80"},
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"absent",
+       "size":8,"errno":2}
+    ]
+  }
+}
+```
+
+两种接口共用 `firmware` 请求顺序和总数据上限。`size` 填驱动传入的缓冲区容量，范围从 1 字节到 16 MiB。只有 `request_partial_firmware_into_buf` 要求 `offset`，其宽度等于来宾字长。`bytes_hex` 填从该文件偏移开始的返回内容。模拟器核对偏移后直接复制这些字节。若返回内容短于容量，保留缓冲区其余字节。
+
+成功时整个容量范围必须可写，不能和保存输出指针的槽位重叠。只读描述符、输出指针和内容一次性写入。描述符的 `size` 是实际返回字节数，`data` 指向驱动的缓冲区。每次成功只额外预留 4 KiB 描述符页，`release_firmware` 仅解除该页的映射。记录加载失败时填 `errno`，输出指针清零，缓冲区不变。`firmware.buffer_requests` 是已配置的缓冲区请求数，`copied_bytes` 是已复制的累计字节数。
 
 ### 回放驱动寄存器访问
 
@@ -4816,6 +5032,13 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+同时指定 `--backend` 和 `--tty-baud`，脚本会调用镜像中的 [`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c)。镜像必须能解析这个符号。结果中的 `tty_baud` 分别统计从 B0 到 B4000000 的 31 种标准速率和 15 个边界用例，覆盖收发速率不同、输出速率为零、近似匹配、BOTHER 精确匹配和 32 位无符号整数边界。每次调用都核对 [44 字节 `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h) 的控制标志、输入和输出速率，并检查其余字段和两侧的保护字节是否保持原值。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --tty-baud /images/kernel
 ```
 
 同时指定 `--backend` 和 `--calendar`，脚本会调用镜像中的 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c) 和 [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c)。两个符号都必须能解析。16 个时间点包括 1970 年前的日期、闰年、2038 年和 2106 年的 32 位边界。每个时间点使用三种偏移，逐字段核对[来宾结构](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h)及其前后的字节。i386 的 `struct tm` 年份字段为 32 位，x86-64 和 arm64 为 64 位。

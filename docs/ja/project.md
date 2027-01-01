@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 | **SPARC** ELF | 実験的。SPARC32（V8、V8+）と SPARC64（V9）、ビッグエンディアン：遅延スロット、レジスタウィンドウ、PLT インポート、GCC の位置独立コードに対応した整数サブセットです。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP アプリイメージ | 実験的。ウィンドウ ABI と CALL0 ABI のリトルエンディアン ESP32・ESP8266 コード、および ESP32・ESP32-S2・ESP32-S3 のアプリイメージ：レジスタウィンドウ、リテラルプール、ゼロオーバーヘッドループ、単精度浮動小数点、アトミック操作、プロセッサ固有のレジスタに対応しています。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 実験的。avr-gcc と Clang がリンクする avr2〜avr6 コアの 8 ビット AVR マイコン実行ファイル：レジスタペアの 16 ビット演算、スタックフレーム、フラグ、スキップ命令、プログラムメモリ。 | [AVR](../avr.md) |
+| **Game Boy Advance** カートリッジ | ヘッダーの検出、ROM のマッピング、到達可能な ARM/Thumb コードの解析に試験的に対応。 | [カートリッジの解析](../game-boy-advance.md) |
 | **Motorola 68000** ELF とフラットバイナリ | ビッグエンディアンのオブジェクト、静的実行ファイル、リニアマッピングの Mega Drive カートリッジで、整数命令のリフトと C 出力を試験的にサポートします。フラットバイナリでは 68010 または 68020 も選択できます。 | [68000 の解析](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | ローカルストア内の静的リンク済みビッグエンディアン ELF32 に実験的に対応。整数演算と浮動小数点演算を C に出力します。デバイスへのアクセスには外部関数が必要です。 | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Fusaka までに割り当てられた全 150 オペコード → LLVM `i256`、C23 `_BitInt(256)`、Solidity。 | [EVM](evm.md) |
@@ -160,7 +161,11 @@ Windows の CLI 版とデスクトップ版の ZIP では、直下に `bin/` が
 
 既定のチャネルは nightly です。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` でチャネルや公開タグを固定できます。インストール後は `neverd update` がこのインストール向けの CLI アーカイブを取得します。
 
-macOS の CLI パッケージは現在署名されていません。Gatekeeper が `neverd` の実行を止める場合は、`xattr -dr com.apple.quarantine ~/.neverd` で隔離属性を解除するか、展開したディレクトリのパスを指定してください。`xattr` がある macOS では `install.sh` も同じ `xattr` コマンドを実行します。
+CLI パッケージには、Harness のターミナルワークスペースと必要なランタイムも含まれています。`neverd-harness-tui` または短縮名の `ndh-tui` で起動できます。
+
+nightly `v3389.0.1-nightly.20270101` 以降、macOS 用のスタンドアロン CLI は Developer ID で署名され、Apple の公証を受けています。`curl ... | sh` インストーラーは `neverd-<version>-cli-macos-arm64.tar.xz` を使用し、`neverd-<version>-cli-macos-arm64.zip` は手動でダウンロードできます。`curl ... | sh` でインストールした場合は、そのまま使用できます。ブラウザーで ZIP を手動ダウンロードした場合も、`xattr` を実行する必要はありません。初回実行時に macOS がオンラインで公証を確認します。
+
+CLI パッケージには、どのプラットフォームでもシグネチャデータベースは含まれておらず、必要に応じてダウンロードされます。
 
 **AI アシスタントを使う場合：** インストール完了時に `AI skill:` の後に表示されるパスを、次のようなプロンプトに貼り付けます。
 
@@ -204,6 +209,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | ユニットテストをビルドする |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Unicorn に依存するセマンティクステスト（`BUILD_TESTING=ON` のとき） |
 
+自分でコンパイルした macOS 版が隔離属性のために Gatekeeper にブロックされた場合は、起動前にそのビルドに対して `xattr -dr com.apple.quarantine <path>` を実行してください。
+
 <!-- i18n-section: desktop-workbench -->
 
 ## デスクトップワークベンチ
@@ -211,6 +218,21 @@ cmake --build build --target check-neverd
 オプションの[デスクトップワークベンチ](gui.md)は、定番のインタラクティブ逆アセンブラのレイアウトとショートカットを踏襲し、逆アセンブル、グラフ、擬似コード、IR、16 進、リストの各ビュー、Visual Studio Code 風のテーマ、11 の UI 言語、`.nddb` プロジェクトデータベースを備えています。解析は Qt に依存しない別プロセスのワーカーで実行されるため、CLI のみのビルドに Qt は不要です。[検証記録](gui-qualification.md)には、サポート対象のワークフローと、リリース前に必要なプラットフォーム検証をまとめています。
 
 ![NeverD デスクトップワークベンチ（ダークテーマ）: 関数リスト、AArch64 の逆アセンブル、擬似コード、出力ウィンドウ](../assets/neverd-workbench.jpg)
+
+**デスクトップ版のインストール。** デスクトップ版パッケージは [GitHub Releases](https://github.com/NeverSight/NeverD/releases) からダウンロードできます。nightly `v3389.0.1-nightly.20270101` 以降、macOS では 2 種類のデスクトップ版パッケージを提供しています。
+
+- **署名・公証済み（推奨）：** `neverd-<version>-macos-arm64.pkg` は Developer ID で署名され、Apple の公証を受けています。Gatekeeper の警告は表示されず、`xattr` を実行せずにそのままインストールできます。サイズの大きいシグネチャデータベースは含まれていません。初めてシグネチャを適用するときに、デスクトップワークベンチが GitHub からデータベースをダウンロードして `~/Library/Application Support/NeverD/signature` に保存するかどうかを確認します。このダウンロードにはインターネット接続が必要です。`NEVERD_SIGNATURE_DIR` に既存のシグネチャデータベースがあるディレクトリを設定すると、NeverD はそこから読み込むこともできます。
+- **未署名：** `neverd-<version>-macos-arm64.tar.xz` は署名されていませんが、シグネチャデータベースが同梱されているため、オフラインで使用できます。初回起動前に `xattr -dr com.apple.quarantine <path>` を実行してください。
+
+Linux と Windows の完全なデスクトップ版パッケージには、引き続きシグネチャデータベースが同梱されています。
+
+**Windows へのインストール。** お使いのコンピューターに合わせて、`<arch>` に `x64` または `arm64` を選択してください。どちらのデスクトップ版パッケージにもシグネチャデータベースが含まれています。
+
+- **インストーラー（推奨）：** `neverd-<version>-windows-<arch>-setup.exe` を実行します。既定では管理者権限を要求し、すべてのユーザー向けに `%ProgramFiles%\NeverD` へインストールします。現在のユーザーのみを対象に `%LOCALAPPDATA%\Programs\NeverD` へインストールすることもできます。NeverD と NeverD Harness のスタートメニューショートカットが作成され、既定ではデスクトップショートカットの作成と、コマンドラインツールの PATH への追加も行われます。新しいインストーラーを実行すると上書きアップグレードできます。アンインストールするには、Windows の設定 → アプリを使用します。AppData 内のユーザーデータは保持されます。
+- **ポータブル ZIP：** `neverd-<version>-windows-<arch>.zip` の内容をすべて空のフォルダーに展開し、`bin\neverd-gui.exe` または `bin\neverd-harness-gui.exe` を実行します。ZIP 版ではショートカットは作成されません。
+- **PowerShell CLI：** `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` を実行すると、ターミナルワークスペースを含むスタンドアロンのコマンドラインツールのみがインストールされます。
+
+Windows パッケージは現在署名されていません。ブラウザーでダウンロードしたインストーラーを初めて実行すると、Windows SmartScreen が不明な発行元の警告を表示することがあります。一度だけ **詳細情報 → 実行** を選択してください。インストール済みのアプリケーションでは、この警告は再び表示されません。PowerShell コマンドによる CLI のインストールでは SmartScreen の警告は表示されません。
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +260,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 件数 | 読み込んだすべての関数を既定の C で処理。各関数の本体は検査後に破棄 |
 | `decompile --llvm` | `.c` | LLVM IR とオプティマイザー経由 |
 | `decompile --stack-layout` | `.c` | C 出力の簡潔なローカル変数表示を完全なスタック配置に切り替えます。`--llvm` でも使用できます |
+| `decompile --func ADDR --stack-offset-names` | `.c` | [関数入口のスタックポインター（SP）からのオフセット](../gui-stack-frame.md)に基づいて独立したローカル変数に名前を付けます。例えば SP − 12 の変数は `local_C` です |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
 | `wasm` | `.c` / JSON | [WebAssembly バイナリモジュール](../wasm.md) |

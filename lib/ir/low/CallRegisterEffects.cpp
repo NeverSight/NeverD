@@ -1204,7 +1204,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         // Whole-word arithmetic can still yield an address (masking
         // alignment bits, for example). Preserve its dependence even when
         // the offset is no longer affine.
-        Flow.obscure(Op, S);
+        Flow.obscure(Block, I, S);
         continue;
       }
       }
@@ -2350,8 +2350,7 @@ localRegisterEffect(const BinaryImage &Img, CallRegisterBodyView F,
     if (ABI != Kernel->RoutineABIs.end() &&
         (ABI->second == AArch64LinuxRoutineABI::TaskContextSwitch ||
          ABI->second == AArch64LinuxRoutineABI::SuspendEnter ||
-         ABI->second == AArch64LinuxRoutineABI::BootModeInit ||
-         ABI->second == AArch64LinuxRoutineABI::KVMGuestEntry)) {
+         aarch64LinuxResumesCaller(ABI->second))) {
       // These calls can resume through a saved continuation or ERET. The
       // ordinary return paths cannot prove the caller's register values.
       Effect.Unknown = true;

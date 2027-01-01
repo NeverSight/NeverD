@@ -108,8 +108,8 @@ LinuxFiles::createFile(const std::string &Path, uint32_t Flags, uint32_t Mode,
   ++FileCreationCounts[Path];
   DirectoryMetadata.insert_or_assign(Parent, Updated);
   FileNames = std::move(Names);
-  Descriptors.emplace(FD, std::make_shared<Descriptor>(
-                              OpenFile{{}, fileMetadata(Key), 0, Key, Flags}));
+  Descriptors.emplace(FD, std::make_shared<Descriptor>(OpenFile{
+                              {}, fileMetadata(Key), 0, Key, Flags, true}));
   opened(FD, Flags);
   return std::optional<uint64_t>(FD);
 }

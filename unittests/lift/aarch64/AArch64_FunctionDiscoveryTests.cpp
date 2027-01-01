@@ -451,6 +451,36 @@ TEST(AArch64FunctionDiscovery, KernelPrefixAfterANonReturningCall) {
   EXPECT_FALSE(Returning.contains(24));
 }
 
+TEST(AArch64FunctionDiscovery, KernelGuardsShareTheSignedExitAfterBTI) {
+  // Two arms jump to the same PACIASP. The second crosses it before
+  // returning to it. A BRK next to the join is not a new function end.
+  std::vector<uint32_t> Words = {kRet,
+                                 0xd503245f /* bti c */,
+                                 0x7100083f /* cmp w1, #2 */,
+                                 0x54000062 /* b.hs 24 */,
+                                 kMovX0One,
+                                 0x14000003 /* b 32 */,
+                                 0x540000a1 /* b.ne 44 */,
+                                 0xd4210000 /* brk #0x800 */,
+                                 kPaciasp,
+                                 kAutiasp,
+                                 kRet,
+                                 kMovX0One,
+                                 0xd4210000,
+                                 0x17fffffb /* b 32 */,
+                                 kPaciasp,
+                                 kAutiasp,
+                                 kRet};
+  const auto Found = rawEntries(Words, 0, {4, 56});
+  EXPECT_TRUE(Found.contains(4));
+  EXPECT_FALSE(Found.contains(32));
+  EXPECT_TRUE(Found.contains(56));
+
+  Words.push_back(bl(68, 32));
+  Words.push_back(kRet);
+  EXPECT_TRUE(rawEntries(Words, 0, {4, 56}).contains(32));
+}
+
 TEST(AArch64FunctionDiscovery, UnindexedFrameRequiresAnAdjacentReturn) {
   // A region missing from the index can contain complete adjacent functions.
   // A gap, padding or a fallthrough alone cannot prove an entry.

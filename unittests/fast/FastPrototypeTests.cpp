@@ -1384,6 +1384,94 @@ TEST(FastPrototype, KernelTailResultFollowsTheFinalCalleeType) {
   expectHas(Text, "consume", {"adapter()", "+ 1"});
 }
 
+TEST(FastPrototype, PointerResultNeedsTheReturnedAddressAndAFullWrite) {
+  constexpr va_t Entry = 0x401000, Reader = Entry + 8;
+  constexpr uint32_t Load = 0xf9400400, Field = 0xb9400400, Nop = 0xd503201f;
+  const auto Decode = [&](uint32_t Result, uint32_t Before, uint32_t Use,
+                          bool Kernel = true, bool Patched = false,
+                          bool Unsigned = false) {
+    uint8_t Code[24]{};
+    size_t Off = 0;
+    for (uint32_t Word : {// fetch: ldr x0,[x0,#8]; ret
+                          Result, 0xd65f03c0u,
+                          // visit: bl fetch; nop; ldr w0,[x0,#4]; ret
+                          0x97fffffeu, Before, Use, 0xd65f03c0u}) {
+      writeLE<uint32_t>(Code + Off, Word);
+      Off += 4;
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Reader;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    if (Kernel) {
+      auto Metadata = std::make_shared<AArch64LinuxKernelMetadata>();
+      if (Unsigned) {
+        types::BTFScalarDefinition D;
+        D.Result = {8, false, false};
+        D.Parameters = {{{8, false, true}, "slot"}};
+        Metadata->ScalarDefinitions.emplace_back(Entry, std::move(D));
+      }
+      Image.AArch64LinuxKernel = std::move(Metadata);
+    }
+    if (Patched)
+      Image.BytePatchRanges.emplace_back(Reader + 8, 4);
+    return fasttest::decompile(Image, {{Entry, "fetch"}, {Reader, "visit"}});
+  };
+  for (uint32_t Use : {Field, 0xb9400000u, 0xb9000001u}) {
+    const auto Pointer = Decode(Load, Nop, Use);
+    EXPECT_NE(Pointer.find("void *fetch("), std::string::npos) << Pointer;
+    expectHas(Pointer, "visit", {"(uint64_t)fetch("});
+  }
+  // A displacement alone, an index into another object, a truncation,
+  // an explicit type and an edited body all leave the integer view.
+  for (const auto &Value :
+       {Decode(Load, Nop, 0x91001000), Decode(Load, Nop, 0xb8607820),
+        Decode(Load, 0x2a0003e0, Field), Decode(Load, Nop, Field, false),
+        Decode(Load, Nop, Field, true, true),
+        Decode(Load, Nop, Field, true, false, true)})
+    expectHas(Value, "fetch", {"uint64_t fetch("});
+  expectHas(Decode(Field, Nop, Field), "fetch", {"uint32_t fetch("});
+}
+
+TEST(FastPrototype, RecursiveIntegerResultCanAlsoBeUsedAsAnAddress) {
+  // Some alternatives of an evaluator compute with a nested result.
+  // One client that dereferences the output cannot speak for all of them.
+  constexpr va_t Entry = 0x401000, Visit = Entry + 40;
+  uint8_t Code[60]{};
+  size_t Offset = 0;
+  for (uint32_t Word :
+       {// evaluate: stp x29,x30,[sp,#-16]!; mov x29,sp
+        0xa9bf7bfdu, 0x910003fdu,
+        // cbz x0,base; sub x0,x0,#1; bl evaluate
+        0xb40000a0u, 0xd1000400u, 0x97fffffcu,
+        // neg x0,x0; b done; base: ldr x0,[x1]
+        0xcb0003e0u, 0x14000002u, 0xf9400020u,
+        // done: ldp x29,x30,[sp],#16; ret
+        0xa8c17bfdu, 0xd65f03c0u,
+        // visit: save link; bl evaluate; ldr w0,[x0]; restore; ret
+        0xa9bf7bfdu, 0x97fffff5u, 0xb9400000u, 0xa8c17bfdu, 0xd65f03c0u}) {
+    writeLE<uint32_t>(Code + Offset, Word);
+    Offset += 4;
+  }
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = Visit;
+  Image.Format = BinaryFormat::Raw;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto Text =
+      fasttest::decompile(Image, {{Entry, "evaluate"}, {Visit, "visit"}});
+  expectHas(Text, "evaluate", {"uint64_t evaluate(", "evaluate("});
+  expectHas(Text, "visit", {"evaluate("});
+}
+
 TEST(FastPrototype, KernelStatusNeedsIndependentResultsAndFourBytes) {
   constexpr va_t Entry = 0x401000, Reader = Entry + 20;
   constexpr uint32_t Zero = 0x52800000, Invalid = 0x128002a0;

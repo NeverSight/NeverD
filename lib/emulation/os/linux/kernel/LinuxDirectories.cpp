@@ -32,12 +32,17 @@ std::optional<std::string> LinuxFiles::descriptorPath(uint32_t FD) const {
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
     return std::nullopt;
-  if (const auto *F = std::get_if<OpenFile>(I->second.get())) {
-    if (auto Name = fileName(F->Path))
+  const auto *Path = std::get_if<OpenPath>(I->second.get());
+  if (Path && Path->Kind != PathKind::File)
+    return Path->Path;
+  const auto *F = std::get_if<OpenFile>(I->second.get());
+  if (F || Path) {
+    const auto &Identity = F ? F->Path : Path->Path;
+    if (auto Name = fileName(Identity))
       return Name;
     // Linux d_path() appends this suffix even when the original name
     // already ended in it. The display string is not a lookup key.
-    auto Object = MutableFiles.find(F->Path);
+    auto Object = MutableFiles.find(Identity);
     if (Object != MutableFiles.end() && !Object->second.UnlinkedPath.empty())
       return Object->second.UnlinkedPath + " (deleted)";
     return std::nullopt;
@@ -94,7 +99,7 @@ llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::directoryEntries(uint32_t FD, uint64_t Address, uint32_t Size,
                              ProcessResult &Result) {
   using Reply = std::optional<uint64_t>;
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   auto *D = std::get_if<OpenDirectory>(I->second.get());

@@ -36,6 +36,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -1056,6 +1057,58 @@ class DefinedLowBytes {
     return Called;
   }
 
+  // A zero extension makes a dynamic mask. A 32-bit register write on
+  // x86-64 also extends into its 64-bit parent, read back as its low view.
+  // Peel that view once; every extension then strictly decreases the width.
+  bool clearsAbove(const MedVar &V, uint16_t Low) const {
+    auto Definition = [&](const MedVar &Part) -> const MedOp * {
+      if (Part.isConst() || Part.Kind == MedVar::Unspecified)
+        return nullptr;
+      const Key K{Part.Id, Part.SSAVer};
+      const auto D = Defs.find(K);
+      // A parameter index can coincide with the ID of a temporary.
+      if (D == Defs.end() || D->second->Dead ||
+          D->second->Output.Kind != Part.Kind ||
+          D->second->Output.Size != Part.Size || Clobbers.count(K) ||
+          Phis.count(K))
+        return nullptr;
+      return D->second;
+    };
+    const MedOp *Op = Definition(V);
+    if (Op && Op->Opcode == NdOp::SUBBYTES && Op->NumInputs == 2 &&
+        Op->Inputs[1].isConst() && !Op->Inputs[1].ConstVal &&
+        Op->Inputs[0].Size > V.Size)
+      Op = Definition(Op->Inputs[0]);
+    // After `xor eax, eax; ...; sete al` the kept high bytes can fold to
+    // COPY 0, leaving OR(0, zext(byte)). Only a full-width scalar zero is
+    // transparent: a write to AX alone does not clear the rest of EAX.
+    if (Op && Op->Opcode == NdOp::INT_OR && Op->NumInputs == 2 &&
+        Op->Inputs[0].Size == Op->Output.Size &&
+        Op->Inputs[1].Size == Op->Output.Size) {
+      const auto Zero = [&](const MedVar &Part) {
+        const MedVar *C = &Part;
+        if (const MedOp *D = Definition(Part); D && D->Opcode == NdOp::COPY &&
+                                               D->NumInputs == 1 &&
+                                               D->Inputs[0].Size == Part.Size)
+          C = &D->Inputs[0];
+        return C->isConst() &&
+               C->Provenance == ConstantAddressProvenance::Scalar &&
+               C->ConstVal == 0;
+      };
+      if (Zero(Op->Inputs[0]))
+        Op = Definition(Op->Inputs[1]);
+      else if (Zero(Op->Inputs[1]))
+        Op = Definition(Op->Inputs[0]);
+    }
+    while (Op && Op->Opcode == NdOp::INT_ZEXT && Op->NumInputs == 1 &&
+           Op->Inputs[0].Size && Op->Inputs[0].Size < Op->Output.Size) {
+      if (Op->Inputs[0].Size <= Low)
+        return true;
+      Op = Definition(Op->Inputs[0]);
+    }
+    return false;
+  }
+
   uint16_t evaluate(const MedVar &Value) const {
     const Key K{Value.Id, Value.SSAVer};
     if (const auto C = Clobbers.find(K); C != Clobbers.end())
@@ -1138,8 +1191,15 @@ class DefinedLowBytes {
       // A value XORed with itself is zero, whatever it held.
       if (Op.Opcode == NdOp::INT_XOR && !A.isConst() && A == B)
         return Value.Size;
-      if (!A.isConst() && !B.isConst())
-        return std::min((*this)(A), (*this)(B));
+      if (!A.isConst() && !B.isConst()) {
+        const uint16_t Left = (*this)(A), Right = (*this)(B);
+        const uint16_t Low = std::min(Left, Right);
+        if (Op.Opcode == NdOp::INT_AND && Low && Low < Value.Size &&
+            ((Left == Value.Size && clearsAbove(A, Low)) ||
+             (Right == Value.Size && clearsAbove(B, Low))))
+          return Value.Size;
+        return Low;
+      }
       if (A.isConst() != B.isConst()) {
         const MedVar &Read = A.isConst() ? B : A;
         const uint64_t Mask = (A.isConst() ? A : B).ConstVal;
@@ -1543,6 +1603,47 @@ branchTestedValues(const MedFunc &Func,
       }
     }
   return BranchTested;
+}
+
+TypeRef forwardedAArch64WordResult(const MedFunc &Func) {
+  if (Func.SourceTypeHint || !Func.MultiReturn.empty())
+    return {};
+  const auto X0 = getTargetRegInfo(Arch::AArch64).IntReturnReg;
+  TypeRef Result;
+  for (const auto &Block : Func.Blocks) {
+    if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
+      continue;
+    // The extension emitted by bindSourceCalls belongs to the call, not
+    // to the wrapper. A later W0 rewrite is a different result, even if
+    // its low bits happen to agree. Do not look through another call or
+    // assume what reached the exit from another block.
+    auto Ops = llvm::ArrayRef(Block.Ops).drop_back();
+    while (!Ops.empty()) {
+      const auto &Op = Ops.back();
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          !Op.IntrinsicOutputs.empty())
+        return {};
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == X0)
+        break;
+      Ops = Ops.drop_back();
+    }
+    if (Ops.size() < 2)
+      return {};
+    const auto &Extend = Ops.back();
+    const auto &Call = Ops[Ops.size() - 2];
+    if (Extend.Opcode != NdOp::INT_ZEXT || Extend.Output.Size != 8 ||
+        Extend.NumInputs != 1 || Extend.Inputs[0].Size != 4 ||
+        Call.Opcode != NdOp::CALL || !Call.SourceCallHint ||
+        Call.Addr != Extend.Addr || Call.Output.Kind != MedVar::Temp ||
+        Call.Output.Size != 4 || Call.Output != Extend.Inputs[0])
+      return {};
+    const auto &Type = Call.SourceCallHint->Signature.ReturnType;
+    if (!Type || Type->Kind != NdTypeKind::Int || Type->Size != 4 ||
+        (Result && Result->IsSigned != Type->IsSigned))
+      return {};
+    Result = Type;
+  }
+  return Result;
 }
 
 static TypeRef
@@ -2326,6 +2427,9 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       DefinedReturnBytes = Cap;
     }
   }
+  if (TheArch == Arch::AArch64 && IntSize == 4)
+    if (auto Forwarded = forwardedAArch64WordResult(Func))
+      return Forwarded;
   if (IntSize)
     return NdType::makeInt(IntSize, /*S=*/IntSize != ZeroExtendedSize);
   return NdType::makeInt(DefaultSize);
@@ -2648,6 +2752,148 @@ static void findHomeCursors(const MedFunc &F, Arch A, ParameterMemory Memory,
       Bytes.insert(H.Index);
 }
 
+// An unoptimized scan can keep the base and the index in separate frame
+// slots. Only the first visit proves the origin of the base. A later call
+// can change memory: this identifies a type, never a substitutable value.
+static std::optional<size_t>
+indexedByteScan(const MedFunc &F, Arch A, ParameterMemory Memory,
+                const EntryParameterValues &Entry) {
+  if (F.SkippedSSA || F.Params.empty() || F.SourceTypeHint ||
+      F.SourceParametersBound || F.Blocks.empty() ||
+      (F.ExceptionMetadata && F.ExceptionMetadata->hasLanguageTable()))
+    return {};
+  const auto &Start = F.Blocks.front();
+  if (Start.Succs.size() != 1 || !Start.Preds.empty() ||
+      Start.isRuntimeEntry() || !Start.ExceptionalSuccs.empty())
+    return {};
+  auto Block = [&](int Id) -> const MedBlock * {
+    if (size_t(Id) >= F.Blocks.size() || F.Blocks[Id].Id != Id ||
+        F.Blocks[Id].isRuntimeEntry() || !F.Blocks[Id].ExceptionalSuccs.empty())
+      return nullptr;
+    return &F.Blocks[Id];
+  };
+  const auto *Head = Block(Start.Succs.front());
+  if (!Head || Head->Preds.size() != 2 || Head->Succs.size() != 2 ||
+      !llvm::is_contained(Head->Preds, Start.Id))
+    return {};
+  const auto *Latch =
+      Block(Head->Preds.front() == Start.Id ? Head->Preds.back()
+                                            : Head->Preds.front());
+  if (!Latch || Latch->Succs.size() != 1 || Latch->Succs.front() != Head->Id ||
+      llvm::none_of(Head->Succs, [&](int Next) {
+        return Next == Latch->Id || llvm::is_contained(Latch->Preds, Next);
+      }))
+    return {};
+  auto Barrier = [](const MedOp &Op) {
+    return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+           Op.Opcode == NdOp::INTRINSIC ||
+           safety::detail::isAtomicMemoryAccess(Op.Opcode);
+  };
+  EntryStackOffsetProof Stack(F, A, BinaryFormat::Unknown, F.EntryKind);
+  auto Slot = [&](const MedOp &Op) {
+    return Stack.offset(Memory.address(Op.Inputs[0]));
+  };
+  // The sole non-frame read in the test is base[extended index].
+  const MedOp *Sum = nullptr;
+  llvm::SmallPtrSet<const MedOp *, 4> Loads;
+  for (const auto &Op : Head->Ops) {
+    if (Barrier(Op) || Op.Opcode == NdOp::STORE)
+      return {};
+    if (Op.Opcode != NdOp::LOAD)
+      continue;
+    if (Op.NumInputs != 1 || !plainAccess(Op))
+      return {};
+    if (Slot(Op)) {
+      Loads.insert(&Op);
+      continue;
+    }
+    if (Sum || Op.Output.Size != 1)
+      return {};
+    Sum = Memory.definition(Memory.address(Op.Inputs[0]));
+    if (!Sum || Sum->Opcode != NdOp::INT_ADD || Sum->Output.Size != Memory.Word)
+      return {};
+  }
+  if (!Sum)
+    return {};
+  auto *Base = Memory.definition(Sum->Inputs[0]);
+  auto *Ext = Memory.definition(Sum->Inputs[1]);
+  if (Loads.contains(Ext))
+    std::swap(Base, Ext);
+  if (!Loads.contains(Base) || Base->Output.Size != Memory.Word || !Ext ||
+      (Ext->Opcode != NdOp::INT_SEXT && Ext->Opcode != NdOp::INT_ZEXT) ||
+      Ext->Output.Size != Memory.Word)
+    return {};
+  const auto Width = Ext->Inputs[0].Size;
+  if (!Width || Width >= Memory.Word)
+    return {};
+  // A narrower reload may first go through its register's zero-filled view.
+  const ParameterMemory IndexMemory{Width, Memory.Defs};
+  const auto *Index = Memory.definition(IndexMemory.stored(Ext->Inputs[0]));
+  if (!Loads.contains(Index))
+    return {};
+  const auto BaseAt = *Slot(*Base), IndexAt = *Slot(*Index);
+  const int64_t Word = Memory.Word;
+  if (BaseAt > -Word || BaseAt % Word || IndexAt > -int64_t(Width) ||
+      safety::detail::stackRangesOverlap(BaseAt, Word, IndexAt, Width))
+    return {};
+
+  std::optional<size_t> Parameter;
+  bool Zero = false;
+  for (const auto &Op : Start.Ops) {
+    if (Barrier(Op))
+      return {};
+    if (Op.Opcode != NdOp::STORE)
+      continue;
+    if (!plainAccess(Op))
+      return {};
+    auto At = Slot(Op);
+    if (!At)
+      return {};
+    const auto &V = Op.Inputs[1];
+    if (safety::detail::stackRangesOverlap(*At, V.Size, BaseAt, Word)) {
+      if (Parameter || *At != BaseAt || V.Size != Word)
+        return {};
+      Parameter = Entry.parameterIndex(V);
+      if (!Parameter)
+        return {};
+    }
+    if (safety::detail::stackRangesOverlap(*At, V.Size, IndexAt, Width)) {
+      if (Zero || *At != IndexAt || V.Size != Width ||
+          safety::detail::signedStackConstant(V) != 0)
+        return {};
+      Zero = true;
+    }
+  }
+  if (!Parameter || !Zero)
+    return {};
+
+  // Require an in-place unit advance on the only back edge.
+  Loads.clear();
+  bool Advanced = false;
+  for (const auto &Op : Latch->Ops) {
+    if (Barrier(Op)) {
+      if (Advanced)
+        return {};
+      Loads.clear();
+    } else if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+               Op.Output.Size == Width && plainAccess(Op) &&
+               Slot(Op) == IndexAt) {
+      Loads.insert(&Op);
+    } else if (Op.Opcode == NdOp::STORE) {
+      if (Advanced || !plainAccess(Op) || Slot(Op) != IndexAt ||
+          Op.Inputs[1].Size != Width)
+        return {};
+      const auto *Add = Memory.definition(Op.Inputs[1]);
+      if (!Add || Add->Opcode != NdOp::INT_ADD ||
+          safety::detail::signedStackConstant(Add->Inputs[1]) != 1 ||
+          !Loads.contains(Memory.definition(Add->Inputs[0])))
+        return {};
+      Advanced = true;
+    }
+  }
+  return Advanced ? Parameter : std::nullopt;
+}
+
 // Infer the width of an integer cell from a read-modify-write through the
 // same entry pointer. A store alone might be a pointer or a record copy.
 static std::map<size_t, uint16_t>
@@ -2815,8 +3061,8 @@ byteCursorParameters(const MedFunc &F, unsigned Word,
 static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                             const EntryParameterValues &EntryValues) {
   std::map<ValueKey, const MedOp *> DefMap;
-  bool HasByteAccess = false, HasUnitStep = false, HasCellStore = false,
-       HasBitUpdate = false;
+  bool HasByteAccess = false, HasUnitStep = false, HasIndexStep = false,
+       HasCellStore = false, HasBitUpdate = false;
   for (const auto &Blk : Func.Blocks)
     for (const auto &Op : Blk.Ops) {
       if (Op.Output.Id >= 0 && Op.Output.Size > 0)
@@ -2826,9 +3072,11 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
       HasCellStore |= Op.Opcode == NdOp::STORE && !Op.Inputs[1].isConst();
       HasBitUpdate |= Op.Opcode == NdOp::INT_XOR || Op.Opcode == NdOp::INT_OR ||
                       Op.Opcode == NdOp::INT_AND;
-      HasUnitStep |= Op.Opcode == NdOp::INT_ADD &&
-                     Op.Output.Size == TRI.PointerSize &&
-                     Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 1;
+      if (Op.Opcode == NdOp::INT_ADD && Op.Inputs[1].isConst() &&
+          Op.Inputs[1].ConstVal == 1) {
+        HasUnitStep |= Op.Output.Size == TRI.PointerSize;
+        HasIndexStep |= Op.Output.Size < TRI.PointerSize;
+      }
     }
 
   ParameterMemory Memory{TRI.PointerSize, DefMap};
@@ -2838,6 +3086,9 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
           : std::set<size_t>{};
   if (HasByteAccess && HasUnitStep)
     findHomeCursors(Func, TRI.TheArch, Memory, EntryValues, ByteCursors);
+  if (HasByteAccess && HasIndexStep && HasCellStore)
+    if (auto Index = indexedByteScan(Func, TRI.TheArch, Memory, EntryValues))
+      ByteCursors.insert(*Index);
   const auto Cells = HasCellStore && HasBitUpdate
                          ? integerCells(Func, EntryValues, Memory)
                          : std::map<size_t, uint16_t>{};
@@ -3227,7 +3478,9 @@ void inferMedTypes(MedFunc &Func, Arch TheArch,
   if (Func.AArch64SVEContextRestore && Parameters.empty() &&
       Hint.ReturnType->Kind == NdTypeKind::Void) {
     // A naked continuation uses the physical register bank. The registers
-    // read by its assembly do not require C parameter bindings.
+    // read by its assembly do not require C parameter bindings. Do not
+    // promote them again when a BL forwards the bank to a boot helper.
+    Func.ExactRegisterParameters = true;
     Func.Params.clear();
     Func.TypedParams.clear();
     Func.ReturnType = Hint.ReturnType;
@@ -3413,7 +3666,20 @@ void inferMedTypes(MedFunc &Func, Arch TheArch,
   for (const auto &Call : Func.CallInfos)
     for (const auto &Argument : Call.Args)
       RecordUse(Argument);
-  if (!Func.Blocks.empty())
+  // A validated physical body with an exact register plan can use
+  // scratch live-ins outside that plan. For instance, LDG reads the old
+  // destination while replacing only its tag. The assembly preserves the
+  // entire register; the source prototype need not accept it from C.
+  const bool BoundPhysicalBank =
+      TheArch == Arch::AArch64 && Func.AArch64SVEContextRestore &&
+      Func.ExactRegisterParameters &&
+      std::equal(Parameters.begin(), Parameters.end(), Func.Params.begin(),
+                 Func.Params.end(), [](const auto &P, const MedVar &V) {
+                   return P.Location.Kind ==
+                              SourceABICarrierKind::IntegerRegister &&
+                          P.Location.RegisterOffset == V.RegOff;
+                 });
+  if (!BoundPhysicalBank && !Func.Blocks.empty())
     for (const auto &Op : Func.Blocks.front().Ops) {
       if (Op.Opcode != NdOp::COPY)
         break;

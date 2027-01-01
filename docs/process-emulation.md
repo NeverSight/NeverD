@@ -841,7 +841,7 @@ The following services require `linux_files`, which may contain an empty
 
 | Service | Guest behavior |
 |---|---|
-| `fcntl` | Descriptor-local close-on-exec, `F_DUPFD`, `F_DUPFD_CLOEXEC`, shared status flags and GKI-specific `F_DUPFD_QUERY` |
+| `fcntl` | Descriptor-local close-on-exec, `F_DUPFD`, `F_DUPFD_CLOEXEC`, shared status flags and GKI-specific `F_DUPFD_QUERY` and `F_CREATED_QUERY` |
 | `eventfd2` and x64 `eventfd` | Shared 64-bit counters, semaphore reads, saturation waits, nonblocking errors and versioned write sizes |
 | `timerfd_create/gettime/settime` | Relative or absolute realtime, monotonic and boottime timers, disarm, periodic expiry counts and virtual wakeups |
 | `close_range` | Inclusive range over existing descriptors. Supports `CLOSE_RANGE_CLOEXEC` and single-threaded `CLOSE_RANGE_UNSHARE`. |
@@ -1202,6 +1202,35 @@ Repeated separators and interior `.` components preserve the same namespace.
 File creation needs the separate policy below. Exec is unmodeled, so
 close-on-exec flags have no observable transition in this subset.
 
+**Path-only descriptors**
+
+On x86-64 and arm64, use `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)`
+to obtain a directory descriptor. For example, `openat(dir, "data", O_RDONLY)`
+then opens the catalogue file `/files/data`. Lookup still checks each
+directory component. The path descriptor itself cannot read directory entries.
+
+For [legacy open and openat](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1127-L1142),
+`O_PATH` (`0x200000`) retains only `O_DIRECTORY`, `O_NOFOLLOW` and
+`O_CLOEXEC` alongside itself. This happens before checking other flags.
+A request with `O_CREAT` cannot create a missing path, and `O_TRUNC`
+cannot change an existing file. Device paths skip device open actions.
+
+- `O_PATH | O_NOFOLLOW` can hold a final link in `symbolic_links`.
+  `readlinkat(fd, "", buf, size)` copies its target prefix. Following links
+  and synthesizing link metadata remain unsupported.
+- Duplicates retain the same object. `F_GETFL` exposes the retained flags
+  without `O_CLOEXEC` or an implicit `O_LARGEFILE`. Use `F_GETFD` and
+  `F_SETFD` for the descriptor's close-on-exec bit. `F_SETFL` returns `EBADF`.
+- `fstat`, `newfstatat` and `statx` still require the corresponding metadata.
+  An open regular-file reference follows its original identity through
+  renames and unlink. A path-only reference cannot perform data I/O,
+  `mmap`, `ioctl` or `getdents64`. These operations return `EBADF`.
+- `poll` and `ppoll` return `POLLNVAL`. As in
+  [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/fs/select.c#L430-L435)
+  and the [pinned GKI sources](android-gki-kernels.md#architecture-specific-open-flags-and-known-path-errors),
+  `pselect6` marks each requested set for this open descriptor.
+  This does not model older kernels without that behavior.
+
 Guest queries accept canonical absolute names followed by one or more `/`
 characters. Trailing separators require the final object to be a directory:
 queries of a regular file with a trailing slash return `ENOTDIR`, and missing
@@ -1288,8 +1317,8 @@ Reads and newly opened descriptors observe the resulting bytes. Missing write
 grants and exhausted reservations stop explicitly; they are not fabricated
 EACCES/ENOSPC results. `O_CREAT` can open an existing entry; `O_EXCL` returns
 EEXIST before truncation. Creating absent objects requires the separate grant
-below. `O_CREAT | O_DIRECTORY` also stops
-explicitly because its behavior depends on the Linux release.
+below. Without `O_PATH`, `O_CREAT | O_DIRECTORY` stops explicitly because
+its behavior depends on the Linux release.
 
 Use [`truncate` and `ftruncate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L66-L196)
 to set the byte length of a regular guest file by path or writable descriptor.
@@ -1303,6 +1332,28 @@ returns `EINVAL` before looking up the path or descriptor. A read-only
 descriptor returns `EINVAL`, a closed descriptor returns `EBADF`, and a
 directory path returns `EISDIR`. Exceeding the reserved extent stops with
 `unsupported_service` before changing bytes or metadata.
+
+LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324)
+works on writable memory files with `track_write_metadata` or on files
+created during the workload. It uses the same `write_limit`, virtual clock
+and 4 KiB allocation units as tracked writes. It leaves every cursor in
+place, even when the file grows. API 28 Bionic guests can also import
+`fallocate` or `fallocate64`.
+
+- Mode `0` reserves pages and extends the file as needed.
+  `FALLOC_FL_KEEP_SIZE` (`1`) reserves pages without changing the length.
+  A fresh reservation contributes to `st_blocks` and remains a hole for
+  `SEEK_DATA`. Writing to it or [reserving it again](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L2214-L2231)
+  initializes the page. A truncate to the same or a shorter length drops
+  complete pages beyond EOF.
+- `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE` (`3`) zeroes the covered
+  bytes and releases only fully covered pages, including reservations
+  beyond EOF. The length stays unchanged.
+- A closed descriptor returns `EBADF`. A negative offset or nonpositive
+  length returns `EINVAL`. Signed range overflow returns `EFBIG`. Other
+  modes return `EOPNOTSUPP` on tracked writable files. A reservation
+  exceeding the explicit limit or a writable file without tracked allocation
+  stops with `unsupported_service` before mutation.
 
 The LP64 [file transfer calls](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1240-L1636)
 copy between open regular guest files. Declare a `write_limit` on the output.
@@ -1333,6 +1384,15 @@ maintain complete size, sparse allocation and virtual timestamps after writes.
 Captured stdout/stderr keep their existing bounded output semantics.
 
 **Explicit file lifecycle**
+
+With `linux_kernel.gki` set to `android16-6.12` or `android17-6.18`,
+[`fcntl(fd, F_CREATED_QUERY)`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c)
+returns 1 when that open created a regular file under `file_creations`.
+Duplicates keep the result, including after an unlink. Opening the same
+name again returns 0 even with `O_CREAT`. A path-only handle returns 0.
+The command number is 1028 on both LP64 guests. An inherited standard
+stream lacks an observed creation history and stops explicitly. See the
+[GKI version table](android-gki-kernels.md) for older releases.
 
 Three independent `linux_files` grants enable bounded namespace changes:
 
@@ -1436,7 +1496,7 @@ also support `SEEK_DATA` and `SEEK_HOLE` through raw `lseek` or Bionic
 `lseek` and `lseek64`. They use the same 4 KiB allocation units as
 [tracked block counts](linux-live-proc.md#metadata-after-regular-file-writes).
 A page containing only zeroes still counts as data if it was written.
-A gap created by extending a file leaves whole unwritten pages as holes.
+Growing a file leaves unallocated pages as holes.
 The search includes the requested byte. A data run ending at EOF has an
 implicit hole there. A negative start, a start at or past EOF, or no data
 remaining for `SEEK_DATA` returns `ENXIO` without moving the shared cursor.

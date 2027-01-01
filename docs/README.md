@@ -6,7 +6,22 @@
 
 Project overview and build/CLI notes live in the repository README. Contributor-facing design and test references are indexed here.
 
-Install or update the standalone CLI on Linux or macOS with `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. On Windows PowerShell use `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Pin `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`, then run `neverd update`. The macOS CLI package is unsigned; if Gatekeeper blocks `neverd`, run `xattr -dr com.apple.quarantine ~/.neverd`.
+Install or update the standalone CLI on Linux or macOS with `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. On Windows PowerShell use `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Pin `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`, then run `neverd update`. Starting with nightly `v3389.0.1-nightly.20270101`, the standalone macOS CLI is signed with Developer ID and notarized by Apple. The `curl ... | sh` installer uses `neverd-<version>-cli-macos-arm64.tar.xz`, and `neverd-<version>-cli-macos-arm64.zip` is available for manual download. Installations with `curl ... | sh` work directly, and a ZIP downloaded manually in a browser no longer needs `xattr`, because macOS verifies the notarization online on first run. CLI packages do not bundle the signature database on any platform; it is downloaded on demand.
+
+**Desktop installation.** Download the desktop packages from [GitHub Releases](https://github.com/NeverSight/NeverD/releases). Starting with nightly `v3389.0.1-nightly.20270101`, macOS has two desktop packages:
+
+- **Signed and notarized (recommended):** `neverd-<version>-macos-arm64.pkg` is signed with Developer ID and notarized by Apple. Install it directly, with no Gatekeeper warning and no `xattr` step. It does not include the large signature database. The first time you apply signatures, the desktop workbench offers to download the database from GitHub into `~/Library/Application Support/NeverD/signature`; this requires an internet connection. If `NEVERD_SIGNATURE_DIR` is set to a directory containing an existing signature database, NeverD can read it from there instead.
+- **Unsigned:** `neverd-<version>-macos-arm64.tar.xz` is not signed but includes the signature database, so it works offline. Before launching it for the first time, run `xattr -dr com.apple.quarantine <path>`.
+
+On Linux and Windows, the full desktop packages continue to include the signature database.
+
+**Windows installation.** Choose `<arch>` = `x64` or `arm64` to match your computer. Both desktop packages include the signature database.
+
+- **Installer (recommended):** Run `neverd-<version>-windows-<arch>-setup.exe`. By default, it asks for administrator permission and installs for all users in `%ProgramFiles%\NeverD`. You can instead install only for the current user in `%LOCALAPPDATA%\Programs\NeverD`. It creates Start menu shortcuts for NeverD and NeverD Harness and, by default, desktop shortcuts and a PATH entry for the command-line tools. The built-in updater upgrades installed copies automatically using the newer setup package; running a newer installer also upgrades in place. To uninstall, use Windows Settings → Apps; user data in AppData is preserved.
+- **Portable ZIP:** Extract the entire `neverd-<version>-windows-<arch>.zip` into an empty folder and run `bin\neverd-gui.exe` or `bin\neverd-harness-gui.exe`. The ZIP does not create shortcuts.
+- **PowerShell CLI:** Install only the standalone command-line tools, including the terminal workspace, with `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+The Windows packages are currently unsigned. When you first run an installer downloaded in a browser, Windows SmartScreen may show an unknown-publisher warning. Select **More info → Run anyway** once. The installed applications do not show this warning again. Installing the CLI with the PowerShell command does not trigger SmartScreen.
 
 **Mobile support (experimental CLI):** `neverd mobile` supports [Android](android.md) APK, DEX, and smali inputs for Java recovery, and [iOS](ios.md) IPA, `.app`, and Mach-O inputs for native C and supported Objective-C/Swift source recovery. JSON reports describe recovery results and coverage. Start with the [mobile overview](mobile.md), then use the platform guides for commands and limitations.
 

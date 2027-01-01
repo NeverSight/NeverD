@@ -54,6 +54,9 @@
 #include <vector>
 
 namespace neverd {
+namespace libc {
+struct LibCVariadicForward;
+}
 
 /// Serves one function while recoverCallAbi goes through its calls.  Every
 /// place is the distance from the stack pointer at the function's entry.
@@ -76,11 +79,21 @@ public:
   std::optional<int64_t> frameTarget(const MedBlock &Block, size_t Index,
                                      int64_t CallStack) const;
 
+  /// A Win32 CRT output import whose stack words may include private spills.
+  const libc::LibCVariadicForward *printfRoutine(const MedCallInfo &Call) const;
+
+  /// For a composite word, count the bytes the argument scan attributed
+  /// to this exact store at its offset within the word.
+  using BytesFromStore =
+      llvm::function_ref<unsigned(size_t, unsigned, const MedVar &)>;
+
   /// The end of the Win32 CRT arguments when every following word is
   /// reloaded from a private spill to supply one of those arguments.
   std::optional<size_t> printfSpills(const AbiCallContext &C,
+                                     const libc::LibCVariadicForward &Print,
                                      llvm::ArrayRef<MedVar> Args,
-                                     llvm::ArrayRef<int64_t> Offsets) const;
+                                     llvm::ArrayRef<int64_t> Offsets,
+                                     BytesFromStore Reaching) const;
 
   /// What recovery found at the call at \p Index: the bytes of stack words it
   /// takes, where their number is fixed, and whether its callee is known to

@@ -25,13 +25,14 @@ struct TargetRegInfo;
 /// AVR, whose register pairs are narrower than its addresses, a pair's.
 unsigned pairResultWordBytes(const TargetRegInfo &TRI);
 
-/// Every return must carry a computed high word, forward a known tail
-/// call, or preserve both words of a call authenticated by ForwardsPair.
+/// KnownPair authenticates a tail call or the common provider of two
+/// checked Win32 calls at a shared exit. Other returns must compute
+/// the high word or keep both words of a call accepted by ForwardsPair.
 /// A declared pair can also return its two intact argument words.
 /// Independent entries and unmodelled calls cannot supply a missing carrier.
 bool returnsRegisterPairI64(
     const MedFunc &Func, const TargetRegInfo &TRI,
-    llvm::function_ref<bool(const MedOp &)> TailReturnsPair,
+    llvm::function_ref<bool(const MedOp &)> KnownPair,
     bool ShiftReturnsInputOnZero = false,
     llvm::function_ref<bool(const MedOp &)> ForwardsPair = nullptr,
     bool DeclaredPair = false);

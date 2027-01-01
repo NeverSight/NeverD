@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ Die übrigen Ziele haben jeweils eine eigene Anleitung:
 | **SPARC** ELF | Experimentell. SPARC32 (V8, V8+) und SPARC64 (V9), Big-Endian: eine Ganzzahl-Teilmenge mit Delay-Slots, Registerfenstern, PLT-Importen und positionsunabhängigem GCC-Code. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP-App-Image | Experimentell. Little-Endian-Code für ESP32 und ESP8266 unter dem Fenster- und dem CALL0-ABI sowie App-Images für ESP32, ESP32-S2 und ESP32-S3: Registerfenster, Literal-Pools, Zero-Overhead-Schleifen, Gleitkomma einfacher Genauigkeit, atomare Operationen und die eigenen Register des Prozessors. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Experimentell. Ausführbare Dateien für 8-Bit-AVR-Mikrocontroller der Kerne avr2 bis avr6, wie avr-gcc und Clang sie linken: 16-Bit-Operationen auf Registerpaaren, der Stack-Frame, Flags, Skip-Befehle und der Programmspeicher. | [AVR](../avr.md) |
+| Spielmodul für den **Game Boy Advance** | Experimentell. Erkennung des Headers, Einbindung des ROMs in den Adressraum und Analyse des erreichbaren ARM/Thumb-Codes. | [Spielmodulanalyse](../game-boy-advance.md) |
 | **Motorola 68000** ELF und flache Binärdateien | Experimentelle Überführung von Ganzzahlbefehlen in die IR und C-Ausgabe für Big-Endian-Objektdateien, statisch gelinkte Programme und linear abgebildete Mega-Drive-Module. Für flache Binärdateien lässt sich auch der 68010 oder 68020 auswählen. | [68000-Analyse](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | Experimentelle Unterstützung für statisch gelinkte Big-Endian-ELF32-Abbilder im lokalen Speicher. Die C-Ausgabe umfasst Ganzzahl- und Gleitkommaoperationen. Gerätezugriffe erfordern externe Hilfsfunktionen. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Alle 150 bis Fusaka vergebenen Opcodes → LLVM `i256`, C23 `_BitInt(256)` und Solidity. | [EVM](evm.md) |
@@ -160,7 +161,11 @@ Die ZIP-Archive der CLI und der Desktopversion für Windows enthalten `bin/` dir
 
 Der Standardkanal ist nightly. Legen Sie Kanal oder veröffentlichtes Tag mit `NEVERD_CHANNEL=stable` oder `NEVERD_VERSION=v3389.0.1` fest. Nach der Installation lädt `neverd update` das passende CLI-Archiv für diese Installation.
 
-Das macOS-CLI-Paket ist derzeit unsigniert. Wenn Gatekeeper `neverd` blockiert, entfernen Sie das Quarantäne-Attribut mit `xattr -dr com.apple.quarantine ~/.neverd` oder verwenden Sie den entpackten Verzeichnispfad. `install.sh` führt denselben `xattr`-Befehl unter macOS aus, wenn `xattr` vorhanden ist.
+Das CLI-Paket enthält außerdem den Terminal-Arbeitsbereich von Harness und die dafür benötigte Laufzeit. Starten Sie ihn mit `neverd-harness-tui` oder dem Kurznamen `ndh-tui`.
+
+Ab dem Nightly `v3389.0.1-nightly.20270101` ist die eigenständige CLI für macOS mit Developer ID signiert und von Apple notarisiert. Das Installationsskript mit `curl ... | sh` verwendet `neverd-<version>-cli-macos-arm64.tar.xz`; `neverd-<version>-cli-macos-arm64.zip` steht zum manuellen Herunterladen bereit. Installationen mit `curl ... | sh` funktionieren direkt. Wenn Sie die ZIP-Datei manuell im Browser herunterladen, müssen Sie `xattr` nicht mehr ausführen: macOS prüft die Notarisierung beim ersten Start online.
+
+CLI-Pakete enthalten auf keiner Plattform die Signaturdatenbank; sie wird bei Bedarf heruntergeladen.
 
 **Mit einem KI-Assistenten:** Fügen Sie den Pfad, der nach `AI skill:` angezeigt wird, in eine Anfrage wie diese ein:
 
@@ -204,6 +209,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | Die Unit-Tests bauen |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Von Unicorn abhängige semantische Tests (bei `BUILD_TESTING=ON`) |
 
+Wenn Gatekeeper einen selbst kompilierten macOS-Build wegen der Quarantäne blockiert, führen Sie vor dem Start `xattr -dr com.apple.quarantine <path>` für diesen Build aus.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## Desktop-Arbeitsumgebung
@@ -211,6 +218,21 @@ cmake --build build --target check-neverd
 Die optionale [Desktop-Arbeitsumgebung](gui.md) folgt Layout und Tastenkürzeln klassischer interaktiver Disassembler und bietet Ansichten für Disassembly, Graph, Pseudocode, IR, Hex und Listen, ein Theme im Stil von Visual Studio Code, 11 Oberflächensprachen und `.nddb`-Projektdatenbanken. Die Analyse läuft in einem separaten Worker-Prozess ohne Qt-Abhängigkeit, sodass reine CLI-Builds unabhängig von Qt bleiben. Der [Validierungsnachweis](gui-qualification.md) listet die unterstützten Workflows und die vor einem Release noch nötigen Plattformprüfungen auf.
 
 ![Desktop-Arbeitsumgebung von NeverD im dunklen Theme: Funktionsliste, AArch64-Disassembly, Pseudocode und Ausgabefenster](../assets/neverd-workbench.jpg)
+
+**Installation der Desktop-Version.** Laden Sie die Desktop-Pakete von [GitHub Releases](https://github.com/NeverSight/NeverD/releases) herunter. Ab dem Nightly `v3389.0.1-nightly.20270101` gibt es für macOS zwei Desktop-Pakete:
+
+- **Signiert und notarisiert (empfohlen):** `neverd-<version>-macos-arm64.pkg` ist mit Developer ID signiert und von Apple notarisiert. Installieren Sie es direkt, ohne Gatekeeper-Warnung und ohne `xattr`-Schritt. Es enthält nicht die umfangreiche Signaturdatenbank. Wenn Sie zum ersten Mal Signaturen anwenden, bietet die Desktop-Arbeitsumgebung an, die Datenbank von GitHub nach `~/Library/Application Support/NeverD/signature` herunterzuladen; dafür ist eine Internetverbindung erforderlich. Wenn `NEVERD_SIGNATURE_DIR` auf ein Verzeichnis mit einer vorhandenen Signaturdatenbank verweist, kann NeverD die Datenbank stattdessen von dort lesen.
+- **Unsigniert:** `neverd-<version>-macos-arm64.tar.xz` ist nicht signiert, enthält aber die Signaturdatenbank und funktioniert daher offline. Führen Sie vor dem ersten Start `xattr -dr com.apple.quarantine <path>` aus.
+
+Unter Linux und Windows enthalten die vollständigen Desktop-Pakete weiterhin die Signaturdatenbank.
+
+**Installation unter Windows.** Wählen Sie passend zu Ihrem Computer `<arch>` = `x64` oder `arm64`. Beide Desktop-Pakete enthalten die Signaturdatenbank.
+
+- **Installationsprogramm (empfohlen):** Führen Sie `neverd-<version>-windows-<arch>-setup.exe` aus. Standardmäßig werden Administratorrechte angefordert und NeverD wird für alle Benutzer in `%ProgramFiles%\NeverD` installiert. Alternativ können Sie es nur für den aktuellen Benutzer in `%LOCALAPPDATA%\Programs\NeverD` installieren. Es erstellt Startmenü-Verknüpfungen für NeverD und NeverD Harness sowie standardmäßig Desktop-Verknüpfungen und einen PATH-Eintrag für die Kommandozeilenwerkzeuge. Führen Sie ein neueres Installationsprogramm aus, um die vorhandene Installation zu aktualisieren. Zum Deinstallieren verwenden Sie Windows-Einstellungen → Apps; Benutzerdaten in AppData bleiben erhalten.
+- **Portable ZIP-Datei:** Entpacken Sie die gesamte `neverd-<version>-windows-<arch>.zip` in einen leeren Ordner und führen Sie `bin\neverd-gui.exe` oder `bin\neverd-harness-gui.exe` aus. Die ZIP-Datei erstellt keine Verknüpfungen.
+- **PowerShell-CLI:** Installieren Sie nur die eigenständigen Kommandozeilenwerkzeuge einschließlich des Terminal-Arbeitsbereichs mit `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+Die Windows-Pakete sind derzeit nicht signiert. Wenn Sie ein im Browser heruntergeladenes Installationsprogramm zum ersten Mal ausführen, zeigt Windows SmartScreen möglicherweise eine Warnung über einen unbekannten Herausgeber an. Wählen Sie einmalig **Weitere Informationen → Trotzdem ausführen**. Die installierten Anwendungen zeigen diese Warnung nicht erneut an. Die Installation der CLI mit dem PowerShell-Befehl löst SmartScreen nicht aus.
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +260,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | Zähler | Erzeugt für jede geladene Funktion Standard-C; jeder Rumpf wird nach der Prüfung verworfen |
 | `decompile --llvm` | `.c` | Über LLVM IR und den Optimierer |
 | `decompile --stack-layout` | `.c` | Im C-Text das vollständige Stacklayout statt der kompakten lokalen Variablen anzeigen, auch mit `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Eigenständige lokale Variablen nach dem [Versatz zum Stackpointer (SP) beim Funktionseintritt](../gui-stack-frame.md) benennen, z. B. `local_C` für SP − 12 |
 | `decompile --devirtualize` | `.c` + optionales JSON | Experimentelle x64-Interpreter-Rekonstruktion; erfordert `--func`; siehe [Vertrag und Beispiele](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Schneller Pseudocode zum Lesen; nicht rekompilierbar |
 | `wasm` | `.c` / JSON | [WebAssembly-Binärmodule](../wasm.md) |

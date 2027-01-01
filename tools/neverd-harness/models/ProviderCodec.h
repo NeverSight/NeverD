@@ -32,6 +32,9 @@ struct ModelTurn {
   qint64 RequestMs = 0;
   // Observed from POST, not the provider's internal queue duration.
   qint64 QueueMs = 0, BodyMs = -1;
+  // Optional observations on the same clock. Unlike QueueMs, a missing
+  // event stays missing, including on a non-streamed response.
+  qint64 PostReturnMs = -1, FirstSendMs = -1, FirstProgressMs = -1;
   bool Cancelled = false;
   bool TimedOut = false;
   bool TimedOutBeforeHeaders = false;

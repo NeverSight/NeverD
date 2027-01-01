@@ -1,0 +1,101 @@
+# Game Boy Advance cartridges
+
+NeverD recognizes a linear cartridge by its bytes, including homebrew images
+without a boot logo. The filename can have any extension.
+
+```sh
+neverd identify sample.gba
+neverd objdump --headers sample.gba
+neverd objdump --segments --json sample.gba
+neverd objdump --table=save_libraries sample.gba
+neverd sections sample.gba
+neverd funcs sample.gba
+neverd decompile --language=c sample.gba -o sample.c
+```
+
+## Image layout
+
+The [GBATEK cartridge header and memory map](https://rust-console.github.io/gbatek-gbaonly/)
+describe the fields and addresses. Detection requires an unconditional ARM
+reset branch to a complete word beyond the header, the fixed byte and main
+unit code, printable or zero-padded text fields and a valid complement byte.
+The image must fit the 32 MiB ROM window.
+
+| Address | Contents | Access |
+| --- | --- | --- |
+| `0x08000000` | Reset branch in ARM state | Read, execute |
+| `0x08000004` through `0x080000bf` | Cartridge header after the branch | Read |
+| `0x080000c0` through the last file byte | Cartridge code and data | Read, execute |
+
+The reset instruction is the entry point. The target need not be the first
+word after the header. Reachable instructions select ARM or Thumb state.
+A branch exchange can select a Thumb routine using a tagged literal or an
+address computed from the PC. The CFG builder also checks the producer in
+the current block before emitting a direct tail call. A word-aligned Thumb
+`bx pc` resumes in ARM state after the intervening halfword.
+
+## Multiboot programs in work RAM
+
+Use the binary loader to place a downloaded image at the start of external
+work RAM. Automatic detection still loads the same bytes as a cartridge.
+
+```sh
+neverd segments --loader=binary --load-base=0x02000000 --json demo.gba
+neverd objdump --raw-arch=arm --raw-map=0x02000000:0:0 --segments --json demo.gba
+neverd decompile --loader=binary --load-base=0x02000000 --language=c demo.gba -o demo.c
+neverd decompile --loader=binary --load-base=0x02000000 --load-entry=0x020000e0 --language=c joy.gba -o joy.c
+```
+
+The selected bytes must pass the cartridge header checks and contain an
+unconditional ARM branch at offset `0xc0`, the normal and multiplayer
+entry. Selecting the Joybus entry at `0x020000e0` also accepts a boot
+branch there. The branch must reach a complete ARM word at or beyond
+offset `0xe0` in the selected bytes. A recognized program must fit in
+256 KiB. An explicit entry must name a complete, aligned ARM instruction
+at offset `0xc0` or at or beyond `0xe0`.
+
+The [GBATEK multiboot layout](https://rust-console.github.io/gbatek-gbaonly/#gba-cartridge-header)
+places the program in writable memory. The loader keeps the header and
+the boot data at offsets `0xc4` through `0xdf` separate from code. It
+also keeps the word at `0xc0` as data when using the Joybus branch.
+Loads through writable literal pools can observe changes at run time.
+
+## Inspection
+
+`objdump` reports both the address of the reset instruction and its branch
+destination. The `headers` table links the title, game and maker codes,
+device information, software version and complement byte to file ranges.
+The `segments` table uses the same regions as the loader.
+
+When `--raw-map=BASE:OFFSET:SIZE` selects a recognized cartridge or
+multiboot program, the report keeps the `raw` format and gives the
+`mapping_kind` as `gba-rom` or `gba-multiboot`. Each segment records its
+writable and executable flags. File ranges include the selected offset.
+Virtual addresses start at the requested base. A size of zero selects
+all remaining bytes.
+
+Storage hardware is inferred from the backup library IDs documented by
+[GBATEK](https://rust-console.github.io/gbatek-gbaonly/). The
+`save_libraries` table records the first word-aligned occurrence of each
+recognized prefix with three version digits or the literal `nnn`, followed
+by a zero byte or the end of the file. JSON includes the inferred
+`save_type` in the summary.
+
+| ID prefix | Inferred type |
+| --- | --- |
+| `SRAM_V` | `sram` |
+| `EEPROM_V` | `eeprom`, capacity unspecified |
+| `FLASH_V` or `FLASH512_V` | `flash64`, 64 KiB |
+| `FLASH1M_V` | `flash128`, 128 KiB |
+
+The value is `unknown` when no complete marker is present and `conflicting`
+when the supported markers disagree. The file may contain unused library
+strings. The inspector creates no save memory from this evidence.
+
+## Scope
+
+This is static analysis of linear cartridges and explicitly placed
+multiboot images. Header recognition alone does not verify that a file
+boots. Code copied from ROM into RAM, hardware registers, external save
+storage and BIOS services require additional information. A flat ARM
+mapping outside these layouts keeps the supplied placement.

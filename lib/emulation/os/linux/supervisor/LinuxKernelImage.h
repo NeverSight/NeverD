@@ -20,6 +20,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/Support/JSON.h"
 
+#include <array>
 #include <memory>
 #include <set>
 
@@ -312,18 +313,43 @@ private:
   unsigned AddressBits = 64;
 };
 
-/// Ordered synchronous firmware requests. Successful calls own separate
+/// Ordered firmware requests. Successful image loads own separate
 /// read-only mappings until the module releases their descriptor.
 struct KernelFirmware {
   static constexpr uint64_t Base = 0x38000000;
+  struct Async {
+    std::string Callback, CompletionSymbol;
+    uint64_t Entry = 0, Completion = 0;
+    std::optional<uint64_t> Context;
+    uint32_t GFP = 0;
+    bool UEvent = false;
+  };
+  struct Delivery {
+    size_t Index;
+    uint64_t Entry, Address, Context, Completion;
+    std::string Wait;
+    uint64_t Timeout = 0;
+
+    bool ready() const { return !Completion || !Wait.empty(); }
+  };
   struct Request {
     std::string Function, Name;
     uint64_t Device = 0, Error = 0, Address = 0;
-    std::vector<uint8_t> Storage;
+    uint64_t Capacity = 0, Offset = 0;
+    std::vector<uint8_t> Storage, Payload;
+    std::optional<Async> Work;
     bool Active = false;
   };
   std::vector<Request> Requests;
   uint64_t Reserved = 0, Next = 0, Active = 0, Released = 0;
+  uint64_t Buffered = 0, Copied = 0;
+  uint64_t AsyncRequests = 0, Module = 0, Callbacks = 0, Missing = 0,
+           Rejected = 0;
+  bool UsesWait = false;
+  std::optional<Delivery> Pending;
+  llvm::Error bind(const modules::ModuleImage &Image,
+                   const KernelLayout &Layout, unsigned Width);
+  llvm::Error publish(ExecutionBackend &CPU, Request &R);
   static bool isRequest(llvm::StringRef Name);
   llvm::Error release(ExecutionBackend &CPU, uint64_t Address);
 };
@@ -341,6 +367,96 @@ struct KernelDelay {
 llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
              const linux_model::GKIContract *GKI, uint64_t WordMax);
+
+/// Single regulator consumers, including handles supplied by the caller
+/// and enable references owned by managed convenience functions.
+struct KernelSupplies {
+  struct Counts {
+    size_t Live = 0, Enabled = 0;
+  } Current;
+  struct Transaction {
+    std::string Function, Supply;
+    uint64_t Handle = 0;
+    std::array<uint32_t, 2> Parameters{};
+    unsigned Count = 0;
+    std::optional<uint64_t> Result;
+    Counts After;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelSupplies> decodeSupplies(const llvm::json::Value &Input,
+                                              bool I386);
+
+/// Ordered Linux regulator_bulk_data calls. Offsets and stride are
+/// selected from the exact guest layout, including the optional load field.
+struct KernelRegulators {
+  struct Supply {
+    std::string Name;
+    uint64_t Consumer = 0;
+    uint32_t Load = 0;
+  };
+  struct Group {
+    uint64_t Address = 0;
+    std::vector<Supply> Supplies;
+  };
+  struct Transaction {
+    std::string Function;
+    size_t Index = 0;
+    uint64_t Device = 0;
+    uint32_t Error = 0;
+    std::vector<uint32_t> Errors;
+    size_t Live = 0, Enabled = 0;
+  };
+  unsigned Stride = 0, Consumer = 0, Load = 0, Status = 0;
+  std::vector<Group> Groups;
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelRegulators>
+decodeRegulators(const llvm::json::Value &Input, bool I386);
+
+/// Single reset lines. Only consume a transition after matching the
+/// actual helper call, including the getter ABI and connection string.
+struct KernelResets {
+  struct Counts {
+    size_t Live = 0, Acquired = 0, DeassertCount = 0, TriggeredCount = 0;
+  } Current;
+  struct Transaction {
+    std::string Function;
+    std::optional<std::string> Connection;
+    uint64_t Handle = 0;
+    uint32_t Index = 0, Flags = 0;
+    bool Get = false;
+    std::optional<uint64_t> Result;
+    Counts After;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+  bool FlagsABI = false;
+};
+llvm::Expected<KernelResets> decodeResets(const llvm::json::Value &Input,
+                                          bool I386);
+
+/// Clock calls carry validated argument words and the reference counts
+/// that become visible only after a successful replay of each call.
+struct KernelClocks {
+  struct Counts {
+    size_t Live = 0, Prepared = 0, Enabled = 0;
+  } Current;
+  struct Transaction {
+    std::string Function;
+    std::optional<std::string> Connection;
+    std::array<uint64_t, 3> Arguments{};
+    unsigned Count = 1;
+    std::optional<uint64_t> Result;
+    Counts After;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
+                                          bool I386);
 
 /// One GPIO consumer call. Descriptor values are opaque guest identities,
 /// scoped to the acquisition and release operations in this stream.
@@ -593,6 +709,10 @@ struct KernelServices {
   /// Kernel ABI granule for helpers such as sysfs_emit. The checked
   /// execution backend still validates memory in its own mapping units.
   std::optional<uint32_t> KernelPageSize;
+  KernelSupplies Supplies;
+  KernelRegulators Regulators;
+  KernelResets Resets;
+  KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
   size_t NextGPIO = 0, LiveGPIO = 0;
   std::vector<RegmapTransaction> Regmap;
@@ -645,7 +765,13 @@ struct KernelServices {
                                         const IntegerABI &ABI,
                                         llvm::StringRef Name, uint64_t Handle,
                                         uint64_t Key, uint64_t Third);
+  llvm::Expected<uint64_t> submitFirmware(ExecutionBackend &CPU,
+                                          const IntegerABI &ABI,
+                                          KernelFirmware::Request &R,
+                                          uint64_t Module, uint64_t UEvent,
+                                          uint64_t Name);
   llvm::Expected<uint64_t> requestFirmware(ExecutionBackend &CPU,
+                                           const IntegerABI &ABI,
                                            llvm::StringRef Function,
                                            uint64_t Output, uint64_t Name,
                                            uint64_t Device);
@@ -674,6 +800,15 @@ struct KernelServices {
   llvm::Expected<uint64_t> waitQueueCall(ExecutionBackend &CPU,
                                          llvm::StringRef Name, uint64_t Head,
                                          uint64_t Entry, uint32_t State);
+  llvm::Error regulatorCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                            llvm::StringRef Name,
+                            llvm::ArrayRef<uint64_t> Args);
+  llvm::Error supplyCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Error resetCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                        llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                        llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error gpioCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                        llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Expected<uint64_t> regmapCall(ExecutionBackend &CPU,

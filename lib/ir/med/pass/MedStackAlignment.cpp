@@ -301,6 +301,22 @@ public:
                                    : std::nullopt;
   }
 
+  bool samePrivateSlot(const MedVar &A, const MedVar &B, uint16_t Bytes) {
+    if (const auto Exact = offset(A))
+      return *Exact <= -int64_t(Bytes) && offset(B) == Exact;
+    // offset() has already solved the affine equations. Equal bounds alone
+    // would let two unrelated realignments stand for the same stack word.
+    const auto Left = jointStackOffset(A);
+    if (!Left || !Left->Anchor)
+      return false;
+    const auto Range = bounds(*Left);
+    if (!Range || Range->Max > -int64_t(Bytes))
+      return false;
+    const auto Right = jointStackOffset(B);
+    return Right && Left->Anchor == Right->Anchor &&
+           Left->Offset == Right->Offset;
+  }
+
 private:
   /// Where the joint equations put a value: at \p Offset from the entry
   /// stack pointer, or from the \p Anchor a realignment of it made.
@@ -912,8 +928,8 @@ private:
   const MedVar *nativeAddressRoundTrip(const MedOp &Op) {
     if (!FollowJoins || AddressBytes != 4 || Op.Dead ||
         Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
-        Op.Output.Size != AddressBytes ||
-        !stableScalarConstant(Op.Inputs[1]) || Op.Inputs[1].ConstVal != 0 ||
+        Op.Output.Size != AddressBytes || !stableScalarConstant(Op.Inputs[1]) ||
+        Op.Inputs[1].ConstVal != 0 ||
         Op.MemoryOrdering != NdMemoryOrdering::None ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         !Op.IntrinsicOutputs.empty())
@@ -2320,6 +2336,14 @@ std::optional<int64_t> EntryStackOffsetProof::offset(const MedVar &Value) {
   if (Proof *P = proof())
     return P->offset(Value);
   return std::nullopt;
+}
+
+bool EntryStackOffsetProof::samePrivateSlot(const MedVar &A, const MedVar &B,
+                                            uint16_t Bytes) {
+  if (!Bytes)
+    return false;
+  Proof *P = proof();
+  return P && P->samePrivateSlot(A, B, Bytes);
 }
 
 std::optional<EntryStackOffsetProof::Alternatives>

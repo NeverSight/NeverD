@@ -2325,6 +2325,10 @@ Analysis revision %3 · %4</source>
         <source>Show failed calls only</source>
         <translation>失敗した呼び出しのみ表示</translation>
     </message>
+    <message>
+        <source>Waiting for expert %1…</source>
+        <translation>エキスパート %1 の応答を待機中…</translation>
+    </message>
 </context>
 <context>
     <name>FilePreview</name>
@@ -5157,6 +5161,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Signed out of %1.</source>
         <translation>%1 からログアウトしました。</translation>
+    </message>
+    <message>
+        <source>Ask or follow up by name without a file or check.</source>
+        <translation>ファイルの納品や検査なしで、名前を指定して質問または追加質問をします。</translation>
+    </message>
+    <message>
+        <source>Time limit for --ask-expert, including queue time (0: no limit).</source>
+        <translation>--ask-expert の制限時間。待ち時間を含みます（0: 無制限）。</translation>
+    </message>
+    <message>
+        <source>List active and recent expert receipts in this chat.</source>
+        <translation>このチャットで実行中および最近のエキスパートのタスク記録を一覧表示します。</translation>
+    </message>
+    <message>
+        <source>Read the latest receipt and full answer by name.</source>
+        <translation>名前を指定して最新のタスク記録と回答全文を読みます。</translation>
+    </message>
+    <message>
+        <source>Full expert answer unavailable.</source>
+        <translation>エキスパートの回答全文を取得できません。</translation>
+    </message>
+    <message>
+        <source>No such expert in this chat.</source>
+        <translation>このチャットに該当するエキスパートはいません。</translation>
     </message>
 </context>
 <context>
@@ -8295,6 +8323,66 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>一部のリクエストには使用量データがありません。</translation>
+    </message>
+    <message>
+        <source>Assigned by you</source>
+        <translation>あなたが依頼</translation>
+    </message>
+    <message>
+        <source>Assigned by the agent</source>
+        <translation>エージェントが依頼</translation>
+    </message>
+    <message>
+        <source>Updates applied: %1</source>
+        <translation>反映済みの追加指示: %1 件</translation>
+    </message>
+    <message>
+        <source>Updates pending: %1</source>
+        <translation>未反映の追加指示: %1 件</translation>
+    </message>
+    <message>
+        <source>Time limit (s)</source>
+        <translation>制限時間（秒）</translation>
+    </message>
+    <message>
+        <source>Ask an expert</source>
+        <translation>エキスパートに質問</translation>
+    </message>
+    <message>
+        <source>Deliver a file</source>
+        <translation>ファイルを納品</translation>
+    </message>
+    <message>
+        <source>Send update</source>
+        <translation>追加指示を送信</translation>
+    </message>
+    <message>
+        <source>Read full answer</source>
+        <translation>回答全文を読む</translation>
+    </message>
+    <message>
+        <source>What should this expert change?</source>
+        <translation>このエキスパートへの変更指示を入力してください</translation>
+    </message>
+    <message>
+        <source>What should this expert investigate?</source>
+        <translation>このエキスパートに何を調べてもらいますか？</translation>
+    </message>
+    <message>
+        <source>This job no longer accepts updates. Reopen the team to follow up.</source>
+        <translation>このジョブへの追加指示は終了しました。チームを開き直して追加質問をしてください。</translation>
+    </message>
+    <message>
+        <source>Only this job receives the update. Its limits stay the same.</source>
+        <translation>このジョブだけに追加指示を送ります。制限は変わりません。</translation>
+    </message>
+    <message>
+        <source>Check the expert name, question and limits.</source>
+        <translation>エキスパート名、質問、制限を確認してください。</translation>
+    </message>
+    <message>
+        <source>Receive an answer without a file or check. Time includes the queue. Model charges may apply.</source>
+        <translation>ファイルの納品や検査なしで回答を受け取ります。制限時間には待ち時間も含まれます。モデル利用料が発生する場合があります。</translation>
     </message>
 </context>
 <context>

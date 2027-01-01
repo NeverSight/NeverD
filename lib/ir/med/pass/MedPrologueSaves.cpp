@@ -1039,21 +1039,24 @@ bool homesUnreadArgument(const MedFunc &Func, const TargetRegInfo &TRI,
          isUnknownSourceInput(Func, TRI, Architecture, Format, Saved);
 }
 
-/// Whether \p Func keeps the register \p Saved names for its caller. Go code
+/// Whether a spill of \p Saved can be a private callee save. Go code
 /// keeps none but the stack and frame pointers, as its calls keep none
 /// (callRegisterContractOf): an incoming RBX, R12 or X19 is a parameter or
 /// scratch there, and a store of it, such as a closure's captured string
-/// length, is no save. A Go write barrier keeps every general-purpose register
-/// but the one it returns buffer space in (GoWriteBarrierKind).
-bool keepsRegister(const MedFunc &Func, const TargetRegInfo &TRI,
-                   Arch Architecture, BinaryFormat Convention,
-                   const BinaryImage *Image, const MedVar &Saved,
-                   bool MayPassStackWords = false) {
+/// length, is no save. Buffer barriers also save registers round a flush.
+bool privateSaveRegister(const MedFunc &Func, const TargetRegInfo &TRI,
+                         Arch Architecture, BinaryFormat Convention,
+                         const BinaryImage *Image, const MedVar &Saved,
+                         bool MayPassStackWords = false) {
   if (TRI.isFramePointer(Saved.RegOff) || TRI.isLinkRegister(Saved.RegOff))
     return true;
   if (Image && isGoCode(*Image, Func.Entry)) {
     const GoWriteBarrier *Barrier = goWriteBarrierAt(*Image, Func.Entry);
+    // A storing barrier promises to preserve *all* GPRs at the call
+    // boundary, but its explicit entry saves are the only source of the
+    // register image around the flush. Keep those reads in both C views.
     return Barrier && !MayPassStackWords &&
+           Barrier->Kind != GoWriteBarrierKind::Store &&
            goWriteBarrierKeeps(Architecture, Barrier->Kind, Saved.RegOff);
   }
   return Func.PreservesAllRegisters ||
@@ -1124,8 +1127,8 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const MedVar &Saved = Save.Op->Inputs[1];
     if (Save.Op->PrologueSave || Saved.Kind != MedVar::Reg || !Saved.Size ||
         !isEntryLiveInValue(Func, Saved, Saved.RegOff) ||
-        !(keepsRegister(Func, TRI, Architecture, Convention, Image, Saved,
-                        MayPassStackWords) ||
+        !(privateSaveRegister(Func, TRI, Architecture, Convention, Image, Saved,
+                              MayPassStackWords) ||
           (!Root && homesUnreadArgument(Func, TRI, Architecture, Convention,
                                         Layout, Save))))
       continue;
@@ -3554,6 +3557,17 @@ void markSourceStackAccesses(MedFunc &Func, Arch Architecture,
         std::max(Func.FrameHeadroom,
                  Func.EntryFrameWords.back() +
                      int64_t(getTargetRegInfo(Architecture).PointerSize));
+  // An escaped stack argument can expose words the function never loads.
+  // Its materialized homes are entry stores too. Cover their complete
+  // extent before frame partitioning, not just the last explicit load.
+  if (Architecture == Arch::X86 || Architecture == Arch::X64)
+    for (const auto &[Index, Offset] : Func.MutableStackParamHomes) {
+      if (Index < 0 || size_t(Index) >= Func.Params.size() || Offset < 0)
+        continue;
+      const auto Bytes = Func.Params[Index].Size;
+      if (Bytes && Offset <= limits::kMaxFrameSize - Bytes)
+        Func.FrameHeadroom = std::max(Func.FrameHeadroom, Offset + Bytes);
+    }
   // A word others may write is read from the frame, not as it was at entry.
   if (ReturnSlot && !llvm::is_contained(Func.EntryFrameWords, 0))
     markReturnAddressReads(getTargetRegInfo(Architecture).PointerSize, Loads,
@@ -5669,6 +5683,7 @@ static void markEH3ArgumentStores(MedFunc &Func,
   const auto IsSP = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer;
   };
+  std::optional<std::map<const MedOp *, MedVar>> Reaching;
   for (const auto &[Site, Out] : Facts.PrivateStackCalls) {
     const auto It = Ops.find(Site);
     if (It == Ops.end() || Out.Stores.empty() ||
@@ -5697,12 +5712,15 @@ static void markEH3ArgumentStores(MedFunc &Func,
     // the reserved area when this block never adjusted it.
     const MedVar *SP = nullptr;
     const size_t Window = std::min(Index, limits::kMaxCallSetupStackProofWork);
+    bool FromEntry = Window == Index;
     for (size_t J = Index; J > Index - Window;) {
       const auto &Before = Block->Ops[--J];
       if (Before.Dead)
         continue;
-      if (Before.Opcode == NdOp::CALL || Before.Opcode == NdOp::INDIR_CALL)
+      if (Before.Opcode == NdOp::CALL || Before.Opcode == NdOp::INDIR_CALL) {
+        FromEntry = false;
         break;
+      }
       if (IsSP(Before.Output)) {
         SP = &Before.Output;
         break;
@@ -5710,6 +5728,28 @@ static void markEH3ArgumentStores(MedFunc &Func,
       for (unsigned K = 0; K < Before.NumInputs && !SP; ++K)
         if (IsSP(Before.Inputs[K]))
           SP = &Before.Inputs[K];
+    }
+    // A handler can restore ESP in a predecessor. Copy propagation
+    // then leaves just the saved temporary in the address expressions.
+    // Require the same live restore on every path to this call.
+    if (!SP && FromEntry) {
+      if (!Reaching) {
+        size_t Budget = limits::ir::kSourceEntrySpillWork;
+        Reaching = sourceCallStackPointers(Func, Arch::X86, Budget);
+      }
+      const auto At = Reaching->find(Op);
+      if (At == Reaching->end())
+        continue;
+      const auto Restore = Defs.find(At->second);
+      if (Restore.Block == Block || !Restore.Op || Restore.Op->Dead ||
+          Restore.Op->Opcode != NdOp::COPY || Restore.Op->NumInputs != 1 ||
+          Restore.Op->Inputs[0].Kind != MedVar::Temp ||
+          Restore.Op->Inputs[0].Size != Word)
+        continue;
+      const auto Value = Defs.find(Restore.Op->Inputs[0]);
+      if (!Value.Op || Value.Op->Dead || Value.Op->Output.Size != Word)
+        continue;
+      SP = &At->second;
     }
     if (!SP || SP->Size != Word || SP->Id < 0)
       continue;
@@ -5884,8 +5924,8 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
     return Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 && !Op.PrologueSave &&
            Op.Inputs[1].Kind == MedVar::Reg && Op.Inputs[1].Size &&
            Joins.count(keyOf(Op.Inputs[1])) &&
-           keepsRegister(Func, TRI, Architecture, Convention, Image,
-                         Op.Inputs[1]);
+           privateSaveRegister(Func, TRI, Architecture, Convention, Image,
+                               Op.Inputs[1]);
   };
   if (Joins.empty() || llvm::none_of(Func.Blocks, [&](const MedBlock &Block) {
         return llvm::any_of(Block.Ops, Candidate);

@@ -669,6 +669,7 @@ bool CFGBuilder::copyGuardedGroupProofSnapshot(
   // This immutable image index carries no candidate or sibling proof state.
   Scratch.ExecutableCodeOwners = ExecutableCodeOwners;
   Scratch.CurrentFuncEntry = CurrentFuncEntry;
+  Scratch.CurrentLabelPart = CurrentLabelPart;
   Scratch.CurrentFuncRange = CurrentFuncRange;
   Scratch.AuthoritativeCurrentFuncRange = AuthoritativeCurrentFuncRange;
   Scratch.KnownFuncEntries = KnownFuncEntries;

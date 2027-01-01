@@ -16,6 +16,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -157,9 +158,18 @@ TEST(AArch64SystemCallSetup, SystemInstructionsKeepRegisterArguments) {
     bool SetsThird;
   } Cases[] = {
       {"mrs", 0xD53BD042u, true},        // mrs x2, tpidr_el0
+      {"rbit w", 0x5AC00062u, true},     // rbit w2, w3
+      {"rbit x", 0xDAC00062u, true},     // rbit x2, x3
       {"msr", 0xD51BD040u, false},       // msr tpidr_el0, x0
       {"isb", 0xD5033FDFu, false},       // isb
       {"dmb", 0xD5033BBFu, false},       // dmb ish
+      {"sb", 0xD50330FFu, false},        // sb
+      {"psb", 0xD503223Fu, false},       // psb csync
+      {"tsb", 0xD503225Fu, false},       // tsb csync
+      {"brb", 0xD509729Fu, false},       // brb iall
+      {"trcit", 0xD50B72E0u, false},     // trcit x0
+      {"wfet", 0xD5031000u, false},      // wfet x0
+      {"wfit", 0xD5031020u, false},      // wfit x0
       {"brk warn", 0xD4210000u, false},  // brk #0x800
       {"brk debug", 0xD43E0000u, false}, // brk #0xf000
   };
@@ -183,6 +193,109 @@ TEST(AArch64SystemCallSetup, SystemInstructionsKeepRegisterArguments) {
     if (!Case.SetsThird)
       EXPECT_EQ(Arguments[2], "7") << Source;
   }
+}
+
+TEST(AArch64SystemCallSetup, BitReverseNeedsOneMatchingScalarResult) {
+  for (const auto Id : {Intrinsic::ArmRbit, Intrinsic::A64_Rbit}) {
+    SCOPED_TRACE(unsigned(Id));
+    MedOp Op;
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Output.Kind = MedVar::Reg;
+    Op.Output.TheArch = Id == Intrinsic::ArmRbit ? Arch::ARM : Arch::AArch64;
+    Op.addInput(MedVar::makeConst(unsigned(Id), 2));
+    Op.addInput(MedVar::makeConst(3, 4));
+    const auto Check = [&](bool Barrier) {
+      EXPECT_EQ(endsCallArgumentSetup(Op, /*RegistersOnly=*/true), Barrier);
+      EXPECT_EQ(endsCallStackSetup(Op), Barrier);
+    };
+    for (unsigned Bytes : {1, 2, 4, 8, 16}) {
+      Op.Output.Size = Op.Inputs[1].Size = Bytes;
+      Check(Bytes != 4 &&
+            !(Id == Intrinsic::A64_Rbit && (Bytes == 1 || Bytes == 8)));
+    }
+    Op.Output.Size = 4;
+    Check(true);
+    Op.Inputs[1].Size = 4;
+    Op.IntrinsicOutputs.push_back(Op.Output);
+    Check(true);
+    Op.IntrinsicOutputs.clear();
+    Op.MemoryOrdering = NdMemoryOrdering::Acquire;
+    Check(true);
+    Op.MemoryOrdering = NdMemoryOrdering::None;
+    Op.DoesNotReturn = true;
+    Check(true);
+    Op.DoesNotReturn = false;
+    Op.Output.TheArch = Arch::X64;
+    Check(true);
+    Op.Output.TheArch = Arch::Unknown;
+    Op.Output.Kind = MedVar::Const;
+    Check(true);
+    Op.Output.Kind = MedVar::Temp;
+    Op.NumInputs = 1;
+    Check(true);
+  }
+}
+
+TEST(AArch64SystemCallSetup, AtomicUpdatesKeepOnlyRegisterSetup) {
+  MedOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.Output.Size = 8;
+  Op.addInput(MedVar::makeConst(unsigned(Intrinsic::A64_AtomicOr), 2));
+  Op.addInput(MedVar::makeConst(32, 8));
+  Op.addInput(MedVar::makeConst(0x1000, 8));
+  Op.addInput(MedVar::makeConst(8, 2));
+  Op.addInput(MedVar::makeConst(4, 1));
+  Op.MemoryOrdering = NdMemoryOrdering::AcquireRelease;
+  const auto Barrier = [&] {
+    return endsCallArgumentSetup(Op, /*RegistersOnly=*/true);
+  };
+  EXPECT_FALSE(Barrier());
+  EXPECT_TRUE(endsCallStackSetup(Op));
+  Op.MemoryOrdering = NdMemoryOrdering::Relaxed;
+  EXPECT_TRUE(Barrier());
+  Op.Inputs[4] = MedVar::makeConst(0, 1);
+  EXPECT_FALSE(Barrier());
+  Op.Inputs[2].Size = 4;
+  EXPECT_TRUE(Barrier());
+  Op.Inputs[2].Size = 8;
+  Op.NumInputs = 4;
+  EXPECT_TRUE(Barrier());
+  Op.Inputs[0] = MedVar::makeConst(unsigned(Intrinsic::A64_Stxr), 2);
+  EXPECT_TRUE(Barrier()); // status must be a W register
+  Op.Output.Size = 4;
+  EXPECT_FALSE(Barrier());
+  EXPECT_TRUE(endsCallStackSetup(Op));
+  Op.Inputs[1].Size = 4;
+  EXPECT_TRUE(Barrier());
+  Op.NumInputs = 3;
+  Op.Inputs[0] = MedVar::makeConst(unsigned(Intrinsic::A64_Ldaxp), 2);
+  Op.Inputs[1] = Op.Inputs[2];
+  Op.Inputs[2] = MedVar::makeConst(16, 2);
+  Op.Output.Size = 16;
+  Op.MemoryOrdering = NdMemoryOrdering::Acquire;
+  EXPECT_FALSE(Barrier());
+  Op.Inputs[2] = MedVar::makeConst(4, 2);
+  Op.Output.Size = 4;
+  EXPECT_TRUE(Barrier());
+  Op.Inputs[0] = MedVar::makeConst(unsigned(Intrinsic::A64_Ldaxr), 2);
+  EXPECT_FALSE(Barrier());
+  Op.IntrinsicOutputs.push_back(Op.Output);
+  EXPECT_TRUE(Barrier());
+  Op.IntrinsicOutputs.clear();
+  Op.DoesNotReturn = true;
+  EXPECT_TRUE(Barrier());
+}
+
+TEST(AArch64SystemCallSetup, SpeculationBarrierRequiresTheActualSystemField) {
+  MedOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.NumInputs = 2;
+  Op.Inputs[0] = MedVar::makeConst(unsigned(Intrinsic::A64_Sb), 2);
+  Op.Inputs[1] = MedVar::makeConst(0x1987, 2);
+  EXPECT_FALSE(endsCallArgumentSetup(Op, /*RegistersOnly=*/true));
+  EXPECT_TRUE(endsCallStackSetup(Op));
+  Op.Inputs[1] = MedVar::makeConst(0x1911, 2);
+  EXPECT_TRUE(endsCallArgumentSetup(Op, /*RegistersOnly=*/true));
 }
 
 TEST(AArch64SystemCallSetup, ResumableBreakKeepsOnlyRegisterSetup) {
@@ -255,7 +368,24 @@ TEST(AArch64SystemCallSetup, VariadicCallTakesTheArgumentsItsFormatNames) {
     // The format, what it names, and nothing else the registers hold: a
     // prototype that declares every saved register gets zero in the rest.
     ASSERT_GT(Arguments.size(), Named) << Source;
-    EXPECT_NE(Arguments[0].find("\\n"), std::string::npos) << Source;
+    // A short format can remain a pointer into the read-only image rather
+    // than a literal. Require the actual bytes at the actual offset.
+    if (Arguments[0].find('"') != std::string::npos) {
+      EXPECT_NE(Arguments[0].find(Named ? "\"%d\\n\"" : "\"hello\\n\""),
+                std::string::npos)
+          << Source;
+    } else {
+      const auto Array = "g_" + llvm::utohexstr(RoData) + "_bytes";
+      const auto Offset = "[" + std::to_string(Format - RoData) + "]";
+      EXPECT_EQ(Arguments[0], "(uintptr_t)&" + Array + Offset) << Source;
+      const auto Data = Source.find("const unsigned char " + Array + "[256] =");
+      ASSERT_NE(Data, std::string::npos) << Source;
+      const auto Bytes =
+          Named ? "'%', 'd', 0xA," : "'h', 'e', 'l', 'l', 'o', 0xA,";
+      EXPECT_LT(Source.find(Offset + " = " + Bytes, Data),
+                Source.find("};", Data))
+          << Source;
+    }
     if (Named)
       EXPECT_EQ(Arguments[1], "5") << Source;
     for (size_t I = 1 + Named; I < Arguments.size(); ++I)

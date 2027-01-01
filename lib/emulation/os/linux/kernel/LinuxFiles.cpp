@@ -19,7 +19,7 @@ LinuxFiles::descriptorStatus(uint32_t FD, ProcessResult &Result) const {
     unsupported(Result, FileInputsMissing);
     return std::nullopt;
   }
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return uint32_t(BadDescriptor);
   if (const auto *File = std::get_if<OpenFile>(I->second.get()))
@@ -46,8 +46,12 @@ LinuxFiles::descriptorStatus(uint32_t FD, ProcessResult &Result) const {
   return std::nullopt;
 }
 
+bool LinuxFiles::hasIODescriptor(uint32_t FD) const {
+  return findIO(FD) != Descriptors.end();
+}
+
 std::optional<uint64_t> LinuxFiles::outputError(uint32_t FD) const {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
   if (std::holds_alternative<ProcessDescriptor>(*I->second) ||
@@ -107,6 +111,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Truncate:
   case ServiceKind::Ftruncate:
     return truncateFile(Kind, A0, A1, Result);
+  case ServiceKind::Fallocate:
+    return fallocateFile(A0, A1, A2, A3, Result);
   case ServiceKind::Close:
     return close(A0, Result);
   case ServiceKind::CloseRange:

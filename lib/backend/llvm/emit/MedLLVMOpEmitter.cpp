@@ -54,6 +54,23 @@ namespace neverd {
 
 namespace {
 
+// A single stack adjustment fans out to all six arithmetic flags. Share
+// the native address in the entry prologue even in an unoptimized view;
+// the per-use offset computations stay at their original instructions.
+llvm::Value *stackFlagBase(llvm::Function &F) {
+  constexpr auto Id = llvm::Intrinsic::addressofreturnaddress;
+  auto &Entry = F.getEntryBlock();
+  const auto At = Entry.getFirstNonPHIOrDbgOrAlloca();
+  llvm::IRBuilder<> Setup(&Entry, At);
+  if (At != Entry.end())
+    if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&*At);
+        Call && Call->getIntrinsicID() == Id &&
+        Call->getType() == Setup.getPtrTy())
+      return Call;
+  Setup.SetCurrentDebugLocation({});
+  return Setup.CreateIntrinsic(Id, {Setup.getPtrTy()}, {});
+}
+
 unsigned llvmMemoryAddressSpace(NdMemoryAddressSpace AddressSpace) {
   return llvmX86MemoryAddressSpace(AddressSpace);
 }
@@ -159,7 +176,9 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
 
   if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
     llvm::report_fatal_error("MedIR contains an unknown memory address space");
-  if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
+  const bool IsSegmentRelative =
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default;
+  if (IsSegmentRelative) {
     if (TargetArch != Arch::X86 && TargetArch != Arch::X64)
       llvm::report_fatal_error(
           "FS/GS memory address spaces require an x86 target");
@@ -167,6 +186,14 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       llvm::report_fatal_error(
           "memory address space is attached to a non-memory operation");
   }
+
+  // ELF FS/GS offsets can name per-CPU state. An intervening reader can
+  // observe even two updates that cancel. Preserve each ordinary access
+  // through LLVM optimization, without adding a lock or changing the FS
+  // chain operations that Windows registration recovery authenticates.
+  const bool ObserveSegment = IsSegmentRelative &&
+                              TargetFormat == BinaryFormat::ELF &&
+                              Op.MemoryOrdering == NdMemoryOrdering::None;
 
   // A Darwin va_list can walk beyond all the named arguments. With no
   // materialized overflow parameters, those bytes belong to the caller.
@@ -274,6 +301,19 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       return GetInput(Idx);
     if (Idx >= Op.NumInputs)
       return llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), 0);
+    const auto &V = Op.Inputs[Idx];
+    if (PreserveUnknownSourceValues && Img && CurMedFunc &&
+        x86StackFlagCandidate(Op, V) &&
+        x86LinuxStackAdjustmentFlags(*Img, *CurMedFunc, Op, V.Size)) {
+      if (auto Slot =
+              canonicalFrameSlotKey(V, /*RequireEntryStackPointer=*/true)) {
+        CurFunc->addFnAttr(llvm::Attribute::NoInline);
+        auto *SP =
+            Builder.CreatePtrToInt(stackFlagBase(*CurFunc), sizeToType(V.Size));
+        return Builder.CreateAdd(
+            SP, llvm::ConstantInt::get(SP->getType(), Slot->second));
+      }
+    }
     if (llvm::Value *Code =
             tryResolveCodeIdentityOperand(Op.Inputs[Idx], Builder))
       return Code;
@@ -628,41 +668,42 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     Result = Builder.CreateXor(L, R, "xor");
     break;
   }
-  case NdOp::INT_LEFT: {
+  case NdOp::INT_LEFT:
+  case NdOp::INT_RIGHT:
+  case NdOp::INT_ASHR: {
     // Shift operands are bit patterns, but an explicitly relocatable code
     // occurrence must first become ptrtoint(function/blockaddress).  The
     // occurrence-aware helper leaves ordinary ARM MOVT immediates raw even
     // when their numeric value collides with a relocation VA.
-    auto [L, R] =
-        Coerce(GetRelocatableIdentityInput(0), GetRelocatableIdentityInput(1));
-    unsigned Bits = L->getType()->getIntegerBitWidth();
-    auto *Zero = llvm::ConstantInt::get(L->getType(), 0);
+    auto ShiftInput = [&](uint8_t Idx) {
+      auto *V = GetRelocatableIdentityInput(Idx);
+      return V->getType()->isPointerTy()
+                 ? Builder.CreatePtrToInt(V, sizeToType(Op.Inputs[Idx].Size))
+                 : V;
+    };
+    auto *L = ShiftInput(0);
+    auto *R = ShiftInput(1);
+    // Only the left operand sets the width and sign bit. Check the complete
+    // unsigned count before narrowing it to LLVM's required operand type.
+    auto *Ty = L->getType();
+    const unsigned Bits = Ty->getIntegerBitWidth();
+    if (R->getType()->getIntegerBitWidth() < Bits)
+      R = Builder.CreateZExt(R, Ty);
     auto *Limit = llvm::ConstantInt::get(R->getType(), Bits);
-    auto *Safe = Builder.CreateICmpULT(R, Limit);
-    auto *Shifted = Builder.CreateShl(L, Builder.CreateURem(R, Limit), "shl");
-    Result = Builder.CreateSelect(Safe, Shifted, Zero);
-    break;
-  }
-  case NdOp::INT_RIGHT: {
-    auto [L, R] =
-        Coerce(GetRelocatableIdentityInput(0), GetRelocatableIdentityInput(1));
-    unsigned Bits = L->getType()->getIntegerBitWidth();
-    auto *Zero = llvm::ConstantInt::get(L->getType(), 0);
-    auto *Limit = llvm::ConstantInt::get(R->getType(), Bits);
-    auto *Safe = Builder.CreateICmpULT(R, Limit);
-    auto *Shifted = Builder.CreateLShr(L, Builder.CreateURem(R, Limit), "lshr");
-    Result = Builder.CreateSelect(Safe, Shifted, Zero);
-    break;
-  }
-  case NdOp::INT_ASHR: {
-    auto [L, R] =
-        Coerce(GetRelocatableIdentityInput(0), GetRelocatableIdentityInput(1));
-    unsigned Bits = L->getType()->getIntegerBitWidth();
-    auto *MaxShift = llvm::ConstantInt::get(R->getType(), Bits - 1);
-    auto *Limit = llvm::ConstantInt::get(R->getType(), Bits);
-    auto *Safe = Builder.CreateICmpULT(R, Limit);
-    auto *ClampedR = Builder.CreateSelect(Safe, R, MaxShift);
-    Result = Builder.CreateAShr(L, ClampedR, "ashr");
+    auto *InRange = Builder.CreateICmpULT(R, Limit);
+    if (Op.Opcode == NdOp::INT_ASHR) {
+      auto *Last = llvm::ConstantInt::get(R->getType(), Bits - 1);
+      auto *Count = Builder.CreateSelect(InRange, R, Last);
+      Result =
+          Builder.CreateAShr(L, Builder.CreateZExtOrTrunc(Count, Ty), "ashr");
+      break;
+    }
+    auto *Count = Builder.CreateZExtOrTrunc(Builder.CreateURem(R, Limit), Ty);
+    auto *Shifted = Op.Opcode == NdOp::INT_LEFT
+                        ? Builder.CreateShl(L, Count, "shl")
+                        : Builder.CreateLShr(L, Count, "lshr");
+    Result =
+        Builder.CreateSelect(InRange, Shifted, llvm::ConstantInt::get(Ty, 0));
     break;
   }
   case NdOp::INT_EQUAL: {
@@ -1108,8 +1149,6 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       }
     llvm::Value *Ptr = nullptr;
     const MedVar &AddrVar = Op.Inputs[0];
-    const bool IsSegmentRelative =
-        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default;
     if (!IsSegmentRelative && Op.MemoryOrdering == NdMemoryOrdering::None &&
         Img) {
       const auto VA = AddrVar.isConst()
@@ -1242,7 +1281,7 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       LI->setAlignment(llvm::Align(Op.Output.Size));
       LI->setAtomic(toLLVMAtomicOrdering(Op.MemoryOrdering));
     }
-    if (IsGlobalData || Op.SourceObserved)
+    if (IsGlobalData || Op.SourceObserved || ObserveSegment)
       LI->setVolatile(true);
     if (IsGlobalData && Op.SourceObserved)
       LI->setMetadata(llvm_value_provenance::ObservedLoadAttachment,
@@ -1301,8 +1340,6 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     llvm::Value *Ptr = nullptr;
     const MedVar &AddrVar = Op.Inputs[0];
-    const bool IsSegmentRelative =
-        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default;
     if (!IsSegmentRelative && Op.NumInputs >= 1 && Img) {
       uint16_t Hint = 0;
       if (Val->getType()->isSized()) {
@@ -1538,8 +1575,11 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       SI->setAlignment(llvm::Align(Op.Inputs[1].Size));
       SI->setAtomic(toLLVMAtomicOrdering(Op.MemoryOrdering));
     }
-    if (IsGlobalData || Op.SourceObserved)
+    if (IsGlobalData || Op.SourceObserved || ObserveSegment)
       SI->setVolatile(true);
+    if (Op.SourceObserved)
+      SI->setMetadata(llvm_value_provenance::ObservedStoreAttachment,
+                      llvm::MDNode::get(SI->getContext(), {}));
     return;
   }
   case NdOp::ATOMIC_XCHG:

@@ -21,7 +21,7 @@ neverd objdump Example.dll --table=version --json
 ```
 
 - `summary.unreal_file` identifies an exact SHA-256 file match in the
-  [fingerprint database](../signatures/engines/unreal/fingerprints.json).
+  [fingerprint database](https://github.com/NeverSight/signatures/blob/439771a8a48f512bda1cd4870a57cb8a018dae40/engines/unreal/fingerprints.json).
   UE1 and UE2 controls are marked `out_of_scope`. Matching a file never
   identifies other files in its directory.
 - `summary.unreal_serialization` lists candidate series for a little-endian
@@ -63,6 +63,16 @@ neverd objdump contract.json --input-kind=evm --profile=compiler-json --table=re
 neverd objdump weights.gguf --table=tensors --limit=20 --json
 neverd objdump --capabilities
 ```
+
+The version 1 inspection API accepts `tables` in place of `table`.
+For example, `{"tables":["headers","segments"],"limit":10}` returns a
+`pages` array in request order, with the first table's summary and table
+list at the top level. Use 1 to 32 distinct, nonempty table names.
+Sorting, filters, offset and limit apply to each page. An error in any
+page fails the request. The single-table response is unchanged.
+
+Native multi-table inspection opens the file once. When inspecting a
+GBA cartridge, the pages share the save library scan for that request.
 
 The summary lists the tables available for the selected input. Use
 `--section` or `--segment` to filter a structural table and

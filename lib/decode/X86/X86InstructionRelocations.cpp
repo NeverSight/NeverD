@@ -13,6 +13,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
@@ -95,19 +96,41 @@ void addFixedImageDisplacement(const BinaryImage &Img, const DecodedInsn &DI,
       InvalidVA, /*PCRelativeFromInstructionEnd=*/false});
 }
 
-void addLinkedDataImmediate(const BinaryImage &Img, const DecodedInsn &DI,
-                            InstructionRelocations &Result) {
+// A runtime method need not have a static initializer. On the equality
+// edge of CMP reg, method; JNE next, require an immediate direct transfer
+// to that same method. The CMP still needs its own named ELF relocation.
+bool directDispatchArm(const BinaryImage &Img, const DecodedInsn &DI,
+                       va_t Target) {
+  const auto *Text = Img.getSectionFor(DI.Addr);
+  const auto Next = DI.Addr + DI.Size;
+  const auto Span = 2 + getDirectBranchLength(Img.Arch);
+  if (!Text || DI.Size + Span > Text->Size - (DI.Addr - Text->VA) ||
+      !Img.isCodeRange(Next, Span) || Img.hasBytePatchIn(Next, Span))
+    return false;
+  const auto *P = Img.readVA(Next, Span);
+  if (!P || P[0] != 0x75 || P[1] < Span - 2 || P[1] >= 0x80 ||
+      !Img.isCodeAddress(Next + 2 + P[1]))
+    return false;
+  const auto Arm = decodeDirectBranch(Img.Arch, Img.Mode, P + 2, Span - 2,
+                                      Next + 2, {.Jumps = true, .Calls = true});
+  return Arm && Arm->target() == Target;
+}
+
+void addLinkedImmediate(const BinaryImage &Img, const DecodedInsn &DI,
+                        InstructionRelocations &Result) {
   // A register seed can participate in address subtraction to form a
   // segment offset. Unlike direct stores and in-place comparisons, it
   // needs an independent object identity, not just a section addend.
   const bool Push = DI.Id == X86_INS_PUSH;
-  if ((!Push && DI.Id != X86_INS_MOV && DI.Id != X86_INS_CMP) || !DI.Raw ||
-      !DI.Raw->detail)
+  const bool Add = DI.Id == X86_INS_ADD && Img.Arch == Arch::X64;
+  const bool Subtract = DI.Id == X86_INS_SUB;
+  if ((!Push && !Add && !Subtract && DI.Id != X86_INS_MOV &&
+       DI.Id != X86_INS_CMP) ||
+      !DI.Raw || !DI.Raw->detail)
     return;
   const auto &X86 = DI.Raw->detail->x86;
   const unsigned Operand = Push ? 0 : 1;
-  const bool Register = DI.Id == X86_INS_MOV && X86.op_count == 2 &&
-                        X86.operands[0].type == X86_OP_REG;
+  const bool Register = X86.op_count == 2 && X86.operands[0].type == X86_OP_REG;
   const auto &Encoding = X86.encoding;
   if (X86.op_count != Operand + 1 || X86.operands[Operand].type != X86_OP_IMM ||
       X86.operands[0].size != Img.getPointerSize() ||
@@ -120,17 +143,111 @@ void addLinkedDataImmediate(const BinaryImage &Img, const DecodedInsn &DI,
       return;
   const auto Bits = static_cast<uint64_t>(X86.operands[Operand].imm);
   const va_t Target = Img.Arch == Arch::X86 ? uint32_t(Bits) : Bits;
-  if (Register) {
-    const auto Size = Img.X86LinuxSites->PointerArrays.lookup(Target);
-    if (!Size || Img.hasBytePatchIn(Target, Size))
+  if (Add) {
+    // A symbol in arithmetic need not be an address. The direct copy
+    // must consume this exact full-width result, without another write.
+    if (Register && X86.operands[0].reg == X86_REG_RSI &&
+        Encoding.imm_size == 4)
+      if (auto Owner =
+              Img.X86LinuxSites->copySourceOwner(Img, DI.Addr, DI.Size, Target))
+        Result.Addresses.push_back(
+            {Field, uint32_t(Bits), Target, Encoding.imm_size,
+             ConstantAddressProvenance::DataAddress, *Owner,
+             /*PCRelativeFromInstructionEnd=*/false});
+    return;
+  }
+  const bool Callback = Img.X86LinuxSites->CallbackEntries.contains(Target);
+  // Only a named function relocation can make the subtrahend
+  // symbolic. The resulting difference is not itself an address.
+  if (Subtract && (!Register || !Callback))
+    return;
+  const bool Member = Callback && DI.Id == X86_INS_CMP && !Register;
+  if (Callback) {
+    if (Member) {
+      // A callback inside a runtime object has no static initializer.
+      // Require the comparison's own named function relocation. Absolute
+      // and IP-relative slots still need the initializer proof.
+      const auto &Mem = X86.operands[0].mem;
+      if (X86.addr_size != Img.getPointerSize() ||
+          Mem.segment != X86_REG_INVALID || Mem.base == X86_REG_INVALID ||
+          Mem.base == X86_REG_EIP || Mem.base == X86_REG_RIP ||
+          Mem.base == X86_REG_ESP || Mem.base == X86_REG_RSP ||
+          Mem.base == X86_REG_EBP || Mem.base == X86_REG_RBP || Mem.disp < 0)
+        return;
+      // For a runtime callback array, the index selects one whole
+      // pointer. Do not generalize to an arbitrary scaled address.
+      if (Mem.index != X86_REG_INVALID &&
+          (Mem.index == Mem.base || Mem.index == X86_REG_EBP ||
+           Mem.index == X86_REG_RBP || Mem.scale != Img.getPointerSize() ||
+           Mem.disp))
+        return;
+    } else if (DI.Id == X86_INS_CMP) {
+      if (!directDispatchArm(Img, DI, Target))
+        return;
+    } else if (DI.Id != X86_INS_MOV && !Subtract &&
+               !(Push && Img.Arch == Arch::X86)) {
+      // A cdecl caller can push the callback directly.
+      return;
+    }
+    if (Img.functionHasBytePatch(Target))
       return;
   }
-  if (const auto Owner = Img.X86LinuxSites->dataImmediateOwner(
-          Img, DI.Addr, DI.Size, Encoding.imm_size, Target))
-    Result.Addresses.push_back({Field, uint32_t(Bits), Target,
-                                Encoding.imm_size,
-                                ConstantAddressProvenance::DataAddress, *Owner,
-                                /*PCRelativeFromInstructionEnd=*/false});
+  // A label in assembly text need not be an ELF function. A direct
+  // store also needs independent evidence for the pointer destination.
+  const bool Label = !Callback && Img.isCodeAddress(Target);
+  if (Label) {
+    if (DI.Id != X86_INS_MOV)
+      return;
+    if (!Register) {
+      const auto &Mem = X86.operands[0].mem;
+      if (Img.Arch != Arch::X86 || X86.addr_size != 4 ||
+          Mem.segment != X86_REG_INVALID || Mem.base != X86_REG_INVALID ||
+          Mem.index != X86_REG_INVALID || Encoding.disp_size != 4 ||
+          Encoding.disp_offset + 4 != Encoding.imm_offset ||
+          !Img.X86LinuxSites->assemblyStoreDestination(
+              Img, DI.Addr, DI.Size, uint32_t(Mem.disp), Target))
+        return;
+    }
+  }
+  const auto KeepLiteral = [&] {
+    if (Encoding.imm_size == 4 &&
+        Img.X86LinuxSites->hasUnrelocatedInstruction(Img, DI.Addr, DI.Size))
+      Result.Scalars.push_back(
+          {Field, uint32_t(Bits), Encoding.imm_size,
+           RelocatedScalarOperand::Kind::X86ELFUnrelocatedImmediate});
+  };
+  if (Register && !Label && !Callback) {
+    // A comparison with a loaded cursor still needs its matching
+    // initializer. Only a separately proved callback record supplies
+    // object identity for a register comparison here.
+    auto Size = Img.X86LinuxSites->CallbackRecords.lookup(Target);
+    if (!Size && DI.Id == X86_INS_MOV)
+      Size = Img.X86LinuxSites->PointerArrays.lookup(Target);
+    if (!Size) {
+      // A logging call may select between two numbers that also spell
+      // addresses of strings. A retained text table can disprove that
+      // reading of this particular MOV, not all uses of the same bits.
+      if (DI.Id == X86_INS_MOV && Target && Encoding.imm_size == 4 &&
+          isX86LinuxLogData(Img, Target, 1))
+        KeepLiteral();
+      return;
+    }
+    if (Img.hasBytePatchIn(Target, Size))
+      return;
+  }
+  if (const auto Owner = Img.X86LinuxSites->immediateOwner(
+          Img, DI.Addr, DI.Size, Encoding.imm_size, Target, InvalidVA,
+          Member || (Register && (Callback || DI.Id == X86_INS_MOV))))
+    Result.Addresses.push_back(
+        {Field, uint32_t(Bits), Target, Encoding.imm_size,
+         Callback || Label ? ConstantAddressProvenance::CodeAddress
+                           : ConstantAddressProvenance::DataAddress,
+         *Owner,
+         /*PCRelativeFromInstructionEnd=*/false});
+  else if (Label || Member || (Callback && (Register || Push)))
+    // Another operand with the same bits but no relocation must stay a
+    // literal, even when this output includes the target's definition.
+    KeepLiteral();
 }
 
 /// An unlinked ELF object's immediate field no relocation writes: every
@@ -233,7 +350,7 @@ std::optional<unsigned> maxAdjacentX86RelocatedFields(Arch A, unsigned Width) {
 void addX86Fields(const BinaryImage &Img, const DecodedInsn &DI,
                   InstructionRelocations &Result) {
   if (Img.X86LinuxSites && !Img.X86LinuxSites->CodeRelocations.empty())
-    addLinkedDataImmediate(Img, DI, Result);
+    addLinkedImmediate(Img, DI, Result);
   if (Img.isELF())
     addUnrelocatedImmediate(Img, DI, Result);
   if (Img.Arch == Arch::X86 && Img.isELF())

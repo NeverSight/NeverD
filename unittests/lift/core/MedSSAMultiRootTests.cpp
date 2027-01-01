@@ -4040,9 +4040,16 @@ TEST(Win64Forwarder, SelectOfAFrameAddressUsesItsIntegerValue) {
   Options.Image = &Img;
   ASSERT_TRUE(HighCEmitter().emit({Result.HighFuncs.front()}, Stream, Options));
   Stream.flush();
-  // The condition prints as a truth value however it is spelled; the arms
-  // are what this checks.
-  EXPECT_NE(Source.find(" ? arg1 : (int64_t)(&var_"), std::string::npos)
+  // A shared address choice is materialized once. Require the integer
+  // cast of the initialized slot (which may live in the frame record),
+  // then both the store and the load through that same selected value.
+  EXPECT_EQ(llvm::StringRef(Source).count(" ? "), 1u) << Source;
+  EXPECT_TRUE(std::regex_search(
+      Source, std::regex(R"(((?:stack_storage\.)?var_\w+) = 0;\s+)"
+                         R"((\w+) = [^;]* \? arg1 : \(int64_t\)\()"
+                         R"((?:\(uintptr_t\))?&\1\)\);\s+)"
+                         R"(\*\(uint16_t \*\)\2 = 0x14;\s+)"
+                         R"(return \*\(uint16_t \*\)\2;)")))
       << Source;
 }
 

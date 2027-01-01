@@ -1,18 +1,17 @@
-//===- JumpTableSourceExecution.h - Run native table projections -*- C++
-//-*-===//
+//===- LinuxSourceExecution.h - Run generated C on Linux ------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Execute unchanged jump-table C on the input architecture, including the
+/// Execute unchanged generated C on the input architecture, including the
 /// original memory instructions retained beside recovered control flow.
 ///
 //===----------------------------------------------------------------------===//
 
-#ifndef NEVERD_UNITTESTS_LIFT_CORE_JUMPTABLESOURCEEXECUTION_H
-#define NEVERD_UNITTESTS_LIFT_CORE_JUMPTABLESOURCEEXECUTION_H
+#ifndef NEVERD_UNITTESTS_LIFT_CORE_LINUXSOURCEEXECUTION_H
+#define NEVERD_UNITTESTS_LIFT_CORE_LINUXSOURCEEXECUTION_H
 
 #include "NeverDLiftFixture.h"
 
@@ -26,7 +25,7 @@
 #include <string>
 #include <vector>
 
-class JumpTableSourceExecution : public NeverDLiftTest {
+class LinuxSourceExecution : public NeverDLiftTest {
 protected:
   static std::optional<std::string> executor(const std::string &Arch) {
     const llvm::Triple Host(llvm::sys::getDefaultTargetTriple());
@@ -40,7 +39,7 @@ protected:
 
   void expectSourceRuns(const fs::path &Source, const std::string &Arch,
                         const std::string &Emulator,
-                        const std::vector<std::string> &Objects = {}) {
+                        const std::vector<std::string> &ExtraArgs = {}) {
     std::ifstream Input(Source);
     ASSERT_TRUE(Input.good());
     const std::string SourceText((std::istreambuf_iterator<char>(Input)), {});
@@ -84,7 +83,7 @@ __asm__(".global _start\n_start:\nbl main\nmov x8, #93\nsvc #0\n");
 __asm__(".global _start\n_start:\nandq $-16, %rsp\ncall main\n"
         "movl %eax, %edi\nmovl $60, %eax\nsyscall\n");
 #else
-#error Unsupported jump-table execution target
+#error Unsupported source execution target
 #endif
 )C";
     Out.close();
@@ -111,7 +110,7 @@ __asm__(".global _start\n_start:\nandq $-16, %rsp\ncall main\n"
                                     Runtime.string(),
                                     "-o",
                                     Product.string()};
-      Args.insert(Args.end(), Objects.begin(), Objects.end());
+      Args.insert(Args.end(), ExtraArgs.begin(), ExtraArgs.end());
       const auto Built = exec(NEVERD_TEST_CLANG, Args);
       ASSERT_TRUE(Built.ok()) << Built.err << "\n" << SourceText;
       const auto Run = Emulator.empty() ? exec(Product.string(), {})
@@ -121,4 +120,4 @@ __asm__(".global _start\n_start:\nandq $-16, %rsp\ncall main\n"
   }
 };
 
-#endif // NEVERD_UNITTESTS_LIFT_CORE_JUMPTABLESOURCEEXECUTION_H
+#endif // NEVERD_UNITTESTS_LIFT_CORE_LINUXSOURCEEXECUTION_H

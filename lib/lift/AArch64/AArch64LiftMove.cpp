@@ -39,6 +39,10 @@ bool liftMove(AArch64Lifter &L, AArch64Lifter::LiftState &S,
       case AARCH64_INS_ALIAS_SEVL:
         S.emitVoidIntrinsic(Intrinsic::Sevl);
         break;
+      case AARCH64_INS_ALIAS_PSB:
+        S.emitVoidIntrinsic(Intrinsic::A64_Psb,
+                            {NdVar::scalar(systemInstructionField(Insn), 2)});
+        break;
       default:
         S.emit(NdOp::NOP, {}, {});
         break;

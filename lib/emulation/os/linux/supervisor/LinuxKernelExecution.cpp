@@ -111,6 +111,10 @@ struct Configuration {
   std::vector<uint8_t> UserPages;
   std::vector<uint8_t> RandomBytes;
   std::vector<KernelDelay> Delays;
+  KernelSupplies Supplies;
+  KernelRegulators Regulators;
+  KernelResets Resets;
+  KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
   std::vector<RegmapTransaction> Regmap;
   std::vector<I2CTransaction> I2C;
@@ -253,6 +257,10 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "raw_ns",
                          "jiffies",
                          "tick_hz",
+                         "regulators",
+                         "regulator_bulk",
+                         "reset_controls",
+                         "clocks",
                          "gpio",
                          "regmap",
                          "i2c",
@@ -581,6 +589,10 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "io_mappings",
                            "port_io",
                            "device_tree",
+                           "regulators",
+                           "regulator_bulk",
+                           "reset_controls",
+                           "clocks",
                            "gpio",
                            "regmap",
                            "i2c",
@@ -620,6 +632,38 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return Tree.takeError();
     C.Tree = std::move(*Tree);
     C.Tree.EmptyOFStringIsMalformed = C.GKI && C.GKI->EmptyOFStringIsMalformed;
+  }
+  if (const auto *Records = O->get("regulators")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("regulators requires a module without kernel_id");
+    auto Plan = decodeSupplies(*Records, I386);
+    if (!Plan)
+      return Plan.takeError();
+    C.Supplies = std::move(*Plan);
+  }
+  if (const auto *Records = O->get("regulator_bulk")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("regulator_bulk requires a module without kernel_id");
+    auto Plan = decodeRegulators(*Records, I386);
+    if (!Plan)
+      return Plan.takeError();
+    C.Regulators = std::move(*Plan);
+  }
+  if (const auto *Records = O->get("reset_controls")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("reset_controls requires a module without kernel_id");
+    auto Resets = decodeResets(*Records, I386);
+    if (!Resets)
+      return Resets.takeError();
+    C.Resets = std::move(*Resets);
+  }
+  if (const auto *Records = O->get("clocks")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("clocks requires a module without kernel_id");
+    auto Clocks = decodeClocks(*Records, I386);
+    if (!Clocks)
+      return Clocks.takeError();
+    C.Clocks = std::move(*Clocks);
   }
   if (const auto *Records = O->get("gpio")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -827,6 +871,8 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return failure("rwlock_layout requires qrwlock");
     C.QRWLocks = true;
   }
+  if (C.Firmware.UsesWait && !C.QSpinlocks)
+    return failure("firmware on_wait requires spinlock_layout");
   if (C.DriverPolicy && C.DriverPolicy->ExpireCompletionTimeouts &&
       !C.QSpinlocks)
     return failure("completion_timeouts requires spinlock_layout");
@@ -1250,12 +1296,25 @@ struct Observation {
                                    {"properties", hex(Tree.Properties)},
                                    {"bytes", hex(Tree.Bytes)},
                                    {"mapped_bytes", hex(Tree.Data.size())}};
-    if (const auto &F = Services.Firmware; !F.Requests.empty())
-      O["firmware"] = j::Object{{"requests", hex(F.Requests.size())},
-                                {"consumed", hex(F.Next)},
-                                {"active", hex(F.Active)},
-                                {"released", hex(F.Released)},
-                                {"reserved_bytes", hex(F.Reserved)}};
+    if (const auto &F = Services.Firmware; !F.Requests.empty()) {
+      j::Object Info{{"requests", hex(F.Requests.size())},
+                     {"consumed", hex(F.Next)},
+                     {"active", hex(F.Active)},
+                     {"released", hex(F.Released)},
+                     {"reserved_bytes", hex(F.Reserved)}};
+      if (F.Buffered) {
+        Info["buffer_requests"] = hex(F.Buffered);
+        Info["copied_bytes"] = hex(F.Copied);
+      }
+      if (F.AsyncRequests) {
+        Info["async_requests"] = hex(F.AsyncRequests);
+        Info["pending"] = F.Pending.has_value();
+        Info["callbacks"] = hex(F.Callbacks);
+        Info["missing"] = hex(F.Missing);
+        Info["rejected"] = hex(F.Rejected);
+      }
+      O["firmware"] = std::move(Info);
+    }
     if (!Services.IOMappings.empty())
       O["io_mappings"] = Services.IOMappings.report();
     if (!Services.CPUID.empty())
@@ -1306,6 +1365,40 @@ struct Observation {
           O["kstrtobool"] = Label;
     if (GKI.empty() && Services.StackMatchNumber)
       O["match_number"] = *Services.StackMatchNumber ? "stack" : "heap";
+    if (!Services.Supplies.Transactions.empty()) {
+      const auto &S = Services.Supplies;
+      O["regulators"] = j::Object{{"transactions", hex(S.Transactions.size())},
+                                  {"consumed", hex(S.Next)},
+                                  {"live", hex(S.Current.Live)},
+                                  {"enabled", hex(S.Current.Enabled)}};
+    }
+    if (!Services.Regulators.Transactions.empty()) {
+      const auto &R = Services.Regulators;
+      const auto *Last = R.Next ? &R.Transactions[R.Next - 1] : nullptr;
+      O["regulator_bulk"] =
+          j::Object{{"transactions", hex(R.Transactions.size())},
+                    {"consumed", hex(R.Next)},
+                    {"live", hex(Last ? Last->Live : 0)},
+                    {"enabled", hex(Last ? Last->Enabled : 0)}};
+    }
+    if (!Services.Resets.Transactions.empty()) {
+      const auto &R = Services.Resets;
+      O["reset_controls"] =
+          j::Object{{"transactions", hex(R.Transactions.size())},
+                    {"consumed", hex(R.Next)},
+                    {"live", hex(R.Current.Live)},
+                    {"acquired", hex(R.Current.Acquired)},
+                    {"deassert_count", hex(R.Current.DeassertCount)},
+                    {"triggered_count", hex(R.Current.TriggeredCount)}};
+    }
+    if (!Services.Clocks.Transactions.empty()) {
+      const auto &C = Services.Clocks;
+      O["clocks"] = j::Object{{"transactions", hex(C.Transactions.size())},
+                              {"consumed", hex(C.Next)},
+                              {"live", hex(C.Current.Live)},
+                              {"prepared", hex(C.Current.Prepared)},
+                              {"enabled", hex(C.Current.Enabled)}};
+    }
     if (!Services.GPIO.empty())
       O["gpio"] = j::Object{{"transactions", hex(Services.GPIO.size())},
                             {"consumed", hex(Services.NextGPIO)},
@@ -1591,6 +1684,10 @@ public:
     if (!Config.KernelPageSize)
       State->Services.KernelPageSize =
           (State->Provider ? State->Provider : State->Layout)->KernelPageSize;
+    State->Services.Supplies = std::move(Config.Supplies);
+    State->Services.Regulators = std::move(Config.Regulators);
+    State->Services.Resets = std::move(Config.Resets);
+    State->Services.Clocks = std::move(Config.Clocks);
     State->Services.GPIO = std::move(Config.GPIO);
     State->Services.Regmap = std::move(Config.Regmap);
     State->Services.I2C = std::move(Config.I2C);
@@ -1625,6 +1722,9 @@ public:
     State->Services.RandomBytes = std::move(Config.RandomBytes);
     State->Services.Delays = std::move(Config.Delays);
     State->Services.Tree = std::move(Config.Tree);
+    if (auto E = Config.Firmware.bind(*Instance->Source, *State->Layout,
+                                      ABI.info().WordSize))
+      return E;
     State->Services.Firmware = std::move(Config.Firmware);
     State->Services.IOMappings = std::move(Config.IOMappings);
     State->Services.Ports = std::move(Config.Ports);
@@ -2075,6 +2175,8 @@ public:
           return Queue.takeError();
         Wake = (*Queue)[0];
       }
+      if ((Callback || ParentCallback) && Name == "request_firmware_nowait")
+        return failure("nested firmware callback submission");
       if (auto E = State->Services.enter(CPU, ABI, Name))
         return E;
       Gate->Serviced = true;
@@ -2233,21 +2335,27 @@ private:
     auto &Services = State->Services;
     const auto &DMI = Services.DMI;
     const auto &Call = Services.Drivers.pendingCall();
+    const auto &Work = Services.Firmware.Pending;
+    const bool Deliver = Work && Work->ready();
     if (Callback || ParentCallback) {
       // Ordinary helper calls may run inside the one suspended gate.
-      if (Call && DMI && DMI->pending())
+      if ((Call && DMI && DMI->pending()) ||
+          (Deliver && (Call || (DMI && DMI->pending()))))
         return failure("nested kernel callback");
       return llvm::Error::success();
     }
+    if (Deliver)
+      return beginCallback(CPU, Work->Entry, {Work->Address, Work->Context});
     if (Call)
-      return beginCallback(CPU, Call->Entry, Call->Argument);
+      return beginCallback(CPU, Call->Entry, {Call->Argument});
     if (DMI && DMI->pending())
-      return beginCallback(CPU, DMI->pending()->Entry, DMI->pending()->Object);
+      return beginCallback(CPU, DMI->pending()->Entry,
+                           {DMI->pending()->Object});
     return llvm::Error::success();
   }
 
   llvm::Error beginCallback(ExecutionBackend &CPU, uint64_t Entry,
-                            uint64_t Object) {
+                            llvm::ArrayRef<uint64_t> Arguments) {
     if (!canEnter(Entry))
       return failure("non-executable kernel callback");
     const auto &Info = ABI.info();
@@ -2275,7 +2383,7 @@ private:
       Shadow = *X18;
     }
     auto Frame =
-        ABI.prepareCall(CPU, Base, Top - Base, CallbackReturnPC, {Object});
+        ABI.prepareCall(CPU, Base, Top - Base, CallbackReturnPC, Arguments);
     if (!Frame)
       return Frame.takeError();
     Callback.emplace(
@@ -2300,7 +2408,21 @@ private:
     if (auto E = CPU.writeRegister(Info.StackPointer, {Callback->SP, 0}))
       return E;
     auto &Services = State->Services;
-    if (Services.DMI && Services.DMI->pending()) {
+    auto &F = Services.Firmware;
+    if (F.Pending && F.Pending->ready()) {
+      // The continuation returns void. Resume the saved wait or restore
+      // the successful submission result at the original import gate.
+      auto Work = std::move(*F.Pending);
+      F.Pending.reset();
+      ++F.Callbacks;
+      F.Missing += Work.Address == 0;
+      if (Work.Completion) {
+        if (auto E = Services.completionCall(CPU, ABI, Work.Wait,
+                                             Work.Completion, Work.Timeout))
+          return E;
+      } else if (auto E = CPU.writeRegister(Info.Result, {0, 0}))
+        return E;
+    } else if (Services.DMI && Services.DMI->pending()) {
       auto Value = CPU.readRegister(Info.Result);
       if (!Value)
         return Value.takeError();

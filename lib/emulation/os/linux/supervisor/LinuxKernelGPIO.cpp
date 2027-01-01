@@ -85,8 +85,15 @@ llvm::Error decode(const j::Object &O, GPIOTransaction &T, Owners &Live,
     return llvm::Error::success();
   }
 
-  if (auto E = positive(O, "descriptor", T.Descriptor, MaxHandle))
-    return E;
+  auto Descriptor = number(O.get("descriptor"), "descriptor");
+  if (!Descriptor)
+    return Descriptor.takeError();
+  T.Descriptor = *Descriptor;
+  // Drivers can unconditionally put a missing optional GPIO on unwind.
+  if (!T.Descriptor && !Managed && Op == "gpiod_put") {
+    T.Operation = Kind::Put;
+    return keys(O, {"op", "descriptor"});
+  }
   auto It = Live.find(T.Descriptor);
   if (It == Live.end())
     return failure("GPIO operation requires a live descriptor");
@@ -218,7 +225,7 @@ llvm::Error KernelServices::gpioCall(ExecutionBackend &CPU,
       return E;
   if (T.Operation == Kind::Get && !T.Error)
     ++LiveGPIO;
-  if (T.Operation == Kind::Put)
+  if (T.Operation == Kind::Put && T.Descriptor)
     --LiveGPIO;
   ++NextGPIO;
   return llvm::Error::success();

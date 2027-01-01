@@ -547,6 +547,11 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                   It->second.UserStore == X86LinuxCall::Store::Checked &&
                   It->second.Arguments == *Op.IntegerCallSignature;
     }
+    // The i386 Xen inline wrapper declares all payload registers clobbered,
+    // including unused ones. BX, SI and DI normally survive an i386 C call.
+    const bool ScratchXen = TargetArch == Arch::X86 && LinuxCalls &&
+                            LinuxCalls->XenTrampoline &&
+                            LinuxCalls->i386XenCall(Op);
     bool SharesTOC = false;
     if (PPC64 && Op.Opcode == NdOp::CALL && Op.NumInputs &&
         Op.Inputs[0].isConst()) {
@@ -568,6 +573,9 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         if (const auto It = RegVarOfId.find(Id);
             It != RegVarOfId.end() && !(SharesTOC && RegOff == TOCRegister) &&
             ((ScratchBX && RegOff / 8 == x86reg::RBX / 8) ||
+             (ScratchXen &&
+              (RegOff / 8 == x86reg::RBX / 8 || RegOff / 8 == x86reg::RSI / 8 ||
+               RegOff / 8 == x86reg::RDI / 8)) ||
              callClobbersRegister(Op, RegOff, It->second.Size, TRI,
                                   TargetFormat)))
           Result.push_back(Id);
@@ -741,6 +749,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     // answer membership queries as uses cross definitions.
     std::vector<llvm::SmallDenseSet<int>> VarKill(N);
     std::map<int, MedVar> VarOfId;
+    const auto Regparm = i386LinuxRegparmRegisters();
     for (int B = 0; B < N; ++B) {
       auto &Kill = VarKill[B];
       for (auto &Op : Func.Blocks[B].Ops) {
@@ -795,12 +804,14 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               for (int Id : It->second) {
                 // A partial write (`mov r9w, ...`) leaves the upper bytes of
                 // a wider view live: a later full read still takes them from
-                // the caller.  Only x64 takes such a value as incoming; an
-                // i386 register live on entry would become a regparm
-                // parameter that a cdecl caller never passes.
+                // the caller. On i386 only preserve those incoming bytes
+                // in the kernel's argument registers. An ordinary cdecl
+                // caller supplies no such word.
                 auto View = RegVarOfId.find(Id);
-                if (TargetArch != Arch::X64 || View == RegVarOfId.end() ||
-                    View->second.Size <= Op.Output.Size)
+                if (View == RegVarOfId.end() ||
+                    View->second.Size <= Op.Output.Size ||
+                    (TargetArch != Arch::X64 &&
+                     !llvm::is_contained(Regparm, Op.Output.RegOff)))
                   Kill.insert(Id);
               }
           }

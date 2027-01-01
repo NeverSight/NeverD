@@ -34,6 +34,7 @@
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86LinuxThunk.h"
 #include "../render/X86/X86NativeFeatures.h"
+#include "../render/X86/X86SystemState.h"
 #include "../render/X86/X86UD0.h"
 #include "HighCWriter.h"
 #include "X86/HighCWindowsStartup.h"
@@ -66,6 +67,7 @@
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariadicArguments.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -313,16 +315,21 @@ std::string x86CIntrinsicTargetFeatures(const HighFunc &Func) {
 
 uint16_t pointerBytes(Arch A) { return getTargetRegInfo(A).PointerSize; }
 
-uint16_t countedBytes(const HighExpr &Operand) {
-  if (Operand.Type)
+uint16_t countedBytes(const HighExpr &Operand, Arch A) {
+  if (Operand.Type) {
+    // A tagged address can retain its pointer type through a shift or
+    // mask. A pointer type's default size need not match the target.
+    if (Operand.Type->Kind == NdTypeKind::Ptr)
+      return pointerBytes(A);
     return Operand.Type->Kind == NdTypeKind::Int ? Operand.Type->Size : 0;
+  }
   return Operand.Kind == ExprKind::Var || Operand.Kind == ExprKind::Phi
              ? Operand.Var.Size
              : 0;
 }
 
-unsigned countedBits(const HighExpr &Operand) {
-  switch (countedBytes(Operand)) {
+unsigned countedBits(uint16_t Bytes) {
+  switch (Bytes) {
   case 1:
   case 2:
   case 4:
@@ -341,6 +348,10 @@ HighCWriter::conventionPrefix(const HighFunc &Func,
     return sourceConventionAttribute(Func.SourceTypeHint->Convention).str();
   if (Func.I386Regparm)
     return i386RegparmAttribute(*Func.I386Regparm).str();
+  if (Opts.TheArch == Arch::X86 && Opts.Image && Func.Params.size() == 1 &&
+      !Func.IsVariadic &&
+      !i386LinuxECXFrame(*Opts.Image, Func.Entry, Func.Name).empty())
+    return I386ECXConvention.str();
   if (Opts.Image &&
       isX86LinuxPreemptDefinition(*Opts.Image, Func.Entry, Func.Name))
     return X86LinuxPreemptConvention.str();
@@ -367,6 +378,16 @@ HighCWriter::conventionPrefix(const HighFunc &Func,
   }
   if (DebugFn && DebugFn->CallConv != DebugCallConv::Unknown)
     return debugCallConvAttribute(DebugFn->CallConv).str();
+  // Materialized variadic words make a fixed C signature. Keep the whole
+  // proven stack prefix there even under the i386 kernel's -mregparm=3.
+  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::ELF &&
+      Func.IsVariadic && !Func.UsesNativeVariadicStack &&
+      !Func.Params.empty() && Opts.Image &&
+      isLinuxKernelTypeImage(*Opts.Image) &&
+      llvm::all_of(Func.Params, [](const HighParam &P) {
+        return P.MedIndex >= 0 && P.RegOff == kNoParamReg;
+      }))
+    return i386RegparmAttribute(0).str();
   return std::string();
 }
 
@@ -1329,7 +1350,8 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
   // survives (for example, a third arm still reads an earlier definition).
   std::string ChoiceLocal;
   if (const auto *Join = finalJoinControl(Func.Body);
-      Join && Join->Kind == StmtKind::IfElse) {
+      Join && (Join->Kind == StmtKind::IfElse ||
+               Join->Kind == StmtKind::While)) {
     const auto &Value = Func.Body.back().RetVal;
     if (Value && Value->Kind == ExprKind::Var &&
         (Value->Var.Kind == MedVar::Temp || Value->Var.Kind == MedVar::Reg))
@@ -6397,16 +6419,27 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   }
   // A piece's name, `result` or a source name such as `arg1` can meet another
   // parameter's name; every parameter keeps its machine name then.
-  std::set<std::string> Spelled;
-  for (size_t PI = 0; PI < Func.Params.size(); ++PI) {
+  const auto NameAt = [&](size_t PI) {
     const std::string &Machine = Func.Params[PI].Name;
-    const std::string Name = !ParamDebugNames[PI].empty() ? ParamDebugNames[PI]
-                             : !Machine.empty() ? Machine
-                                                : "arg" + std::to_string(PI);
-    if (!Spelled.insert(Name).second) {
+    return !ParamDebugNames[PI].empty() ? ParamDebugNames[PI]
+           : !Machine.empty()           ? Machine
+                                        : "arg" + std::to_string(PI);
+  };
+  std::set<std::string> Spelled;
+  for (size_t PI = 0; PI < Func.Params.size(); ++PI)
+    if (!Spelled.insert(NameAt(PI)).second) {
       ParamDebugNames.assign(Func.Params.size(), {});
       break;
     }
+  // A machine name chosen by the fallback can also shadow a type.
+  CProjectionIdentifierAllocator Identifiers;
+  if (!reserveParameterTypeNames(Identifiers, *DebugFn))
+    return;
+  for (size_t PI = 0; PI < Func.Params.size(); ++PI) {
+    const auto Name = NameAt(PI);
+    if (auto Identifier = Identifiers.allocateVerbatim(Name);
+        Identifier != Name)
+      ParamDebugNames[PI] = std::move(Identifier);
   }
 }
 
@@ -7285,31 +7318,56 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
 /// Only the x87 effects survive dead register elimination. Replace them
 /// with the compiler's complete register-clearing contract, not a set of
 /// temporary stores. Keep any ordinary computation or alternate exit.
-static llvm::ArrayRef<HighStmt> callRegisterScrub(const HighFunc &Func,
+static llvm::ArrayRef<HighStmt> callRegisterScrub(HighCWriter &W,
+                                                  const HighFunc &Func,
                                                   const BinaryImage &Image) {
   constexpr unsigned Slots = 8;
-  if (Image.Arch != Arch::X64 || Func.Body.size() < 2 * Slots + 1 ||
-      !Func.ReturnsNoValue)
+  if (Image.Arch != Arch::X64 || Func.Body.size() < 2 * Slots + 1)
     return {};
   const auto &Ret = Func.Body.back();
-  if (Ret.Kind != StmtKind::Return || Ret.RetVal ||
-      !Ret.CxxContinuationReturnTargets.empty())
+  const bool HasResult = Ret.RetVal != nullptr;
+  if (Ret.Kind != StmtKind::Return ||
+      !Ret.CxxContinuationReturnTargets.empty() ||
+      HasResult == Func.ReturnsNoValue)
     return {};
-  const auto Start = x64CallRegisterScrub(Image, Ret.Addr);
+  // A value already in RAX can survive the exact same scrub minus
+  // XOR EAX,EAX. Do not move a computation past the scrub or assume
+  // that a second return register, a vector or x87 value survives it.
+  const auto *Value =
+      HasResult ? W.peelIntegerViewOps(Ret.RetVal.get()) : nullptr;
+  if (HasResult && !Value)
+    return {};
+  if (Value &&
+      ((Value->Kind != ExprKind::Var && Value->Kind != ExprKind::Const) ||
+       !Value->Type || Value->Type->Kind != NdTypeKind::Int ||
+       !Value->Type->Size || Value->Type->Size > sizeof(uint64_t)))
+    return {};
+  const auto Start = x64CallRegisterScrub(Image, Ret.Addr,
+                                          Value ? X64ScrubResult::Preserved
+                                                : X64ScrubResult::Cleared);
   if (!Start || Image.functionHasBytePatch(Func.Entry))
     return {};
   const auto Tail = llvm::ArrayRef(Func.Body).drop_back().take_back(2 * Slots);
   for (unsigned I = 0; I != Slots; ++I) {
     const auto &Read = Tail[2 * I];
     const auto &Push = Tail[2 * I + 1];
+    // A discarded x87 result may still have its original SSA name
+    // until statement rendering. A live destination must remain explicit.
+    const bool Discarded =
+        Push.Kind == StmtKind::ExprStmt ||
+        (Push.Kind == StmtKind::Assign && !Push.KeepsName && Push.Dst &&
+         Push.Dst->Kind == ExprKind::Var &&
+         W.Analysis.DeadVars.count(W.varName(Push.Dst->Var)));
     if (Read.Addr != *Start + 2 * I || Push.Addr != Read.Addr ||
         Read.Kind != StmtKind::Assign || Read.KeepsName || !Read.Val ||
         Read.Val->Kind != ExprKind::Call ||
         Read.Val->IntrinsicId != Intrinsic::X87ReadControl ||
         !Read.Val->Operands.empty() || !Read.Dst ||
         Read.Dst->Kind != ExprKind::Var || Read.Dst->Var.Kind != MedVar::Temp ||
-        Push.Kind != StmtKind::ExprStmt || !Push.Val ||
-        Push.Val->Kind != ExprKind::Call ||
+        (Value && Value->Kind == ExprKind::Var &&
+         highSourceLocalIdentity(Value->Var) ==
+             highSourceLocalIdentity(Read.Dst->Var)) ||
+        !Discarded || !Push.Val || Push.Val->Kind != ExprKind::Call ||
         Push.Val->IntrinsicId != Intrinsic::X87LoadConstant)
       return {};
     const auto &Args = Push.Val->Operands;
@@ -7370,6 +7428,7 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   CallResultTypes.clear();
   UnknownOnlyNames.clear();
   CapturedEntryRegisters.clear();
+  HasInterruptedEntry = false;
   DeferredUnknownFlags.clear();
   DeferredPartialWidths.clear();
   DeferredFlagConstants.clear();
@@ -7393,11 +7452,18 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   // names before any body analysis so the declaration, uses and local-variable
   // exclusion all observe the same identifier. Debug declarations retain
   // their separate parameter mapping (including hidden result parameters).
-  if (Func.SourceTypeHint && !debugFunction(Func)) {
+  if (Func.SourceTypeHint) {
     CProjectionIdentifierAllocator Identifiers;
+    reserveParameterTypeNames(Identifiers, Func.SourceTypeHint->ReturnType);
     for (const auto &Param : Func.Params)
-      if (!Param.Name.empty())
-        Identifiers.allocate(Param.Name, "nd_arg");
+      reserveParameterTypeNames(Identifiers, Param.Type);
+    for (size_t I = 0; I < Func.Params.size(); ++I) {
+      const auto &Name = Func.Params[I].Name;
+      if (!Name.empty())
+        if (auto Identifier = Identifiers.allocate(Name, "nd_arg");
+            Identifier != Name)
+          ParamDisplayNames[static_cast<int>(I)] = std::move(Identifier);
+    }
     for (size_t I = 0; I < Func.Params.size(); ++I)
       if (Func.Params[I].Name.empty())
         ParamDisplayNames[static_cast<int>(I)] =
@@ -7944,6 +8010,9 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
         "where no entry can move it");
   const std::string ResultEntryName = FName;
   std::string ResultEntry;
+  if (ResultRegister &&
+      *ResultRegister >= kAArch64CallWithResultIntegerArguments)
+    noteAArch64ABISupport(Opts);
   if (ResultRegister)
     FName = kAArch64IndirectResultBodyPrefix + FName;
 
@@ -7954,11 +8023,15 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   const auto RestoreConstants =
       llvm::scope_exit([&] { LocalConstants.writeEnd(OS); });
   llvm::ArrayRef<HighStmt> Scrub;
-  if (EmitFunctionWrapper && InferredVoid && !PortableInterface && Opts.Image &&
+  const bool ScalarResult =
+      FuncReturnType && FuncReturnType->Kind == NdTypeKind::Int &&
+      FuncReturnType->Size && FuncReturnType->Size <= sizeof(uint64_t);
+  if (EmitFunctionWrapper && InferredVoid == Func.ReturnsNoValue &&
+      (InferredVoid || ScalarResult) && !PortableInterface && Opts.Image &&
       GotoTargets.empty() && GotoTargetUses.empty() && !currentVaStart() &&
       !GoLowered && ItaniumInvokes.empty() && MsvcInvokes.empty() &&
       SEHLandings.empty() && !PrecallEntry)
-    Scrub = callRegisterScrub(Func, *Opts.Image);
+    Scrub = callRegisterScrub(*this, Func, *Opts.Image);
   if (EmitFunctionWrapper && Func.Entry && !PortableInterface)
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
   if (EmitFunctionWrapper && !PortableInterface && !Func.SourceTypeHint &&
@@ -8061,7 +8134,14 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       OS << "/* Physical Linux entry: incoming registers and stack, not a C "
             "call. */\n"
             "__attribute__((naked)) ";
-    if (UD0Entry || Func.AArch64SVEContextRestore)
+    if (Func.AArch64SVEContextRestore && Opts.Image &&
+        Opts.Image->AArch64LinuxKernel &&
+        Opts.Image->AArch64LinuxKernel->isExceptionVectorTable(Func.Entry))
+      OS << "__attribute__((aligned("
+         << AArch64LinuxKernelMetadata::VectorAlignment << "))) ";
+    const bool VariadicBridge =
+        Func.AArch64SVEContextRestore && Func.IsVariadic;
+    if (UD0Entry || (Func.AArch64SVEContextRestore && !VariadicBridge))
       OS << "__attribute__((naked)) ";
     if (RecordEntry) {
       OS << RecordEntry->Declaration << ";\n";
@@ -8242,6 +8322,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         ResultRegister ? ResultEntryName + Declarator.substr(FName.size())
                        : std::string();
     llvm::raw_string_ostream EntryOS(ResultEntry);
+    std::string BridgeSymbol;
     if (linksSelectedDefinition(Func.Entry) && Opts.Image && Func.Entry &&
         !PrecallEntry && !RecordEntry && !HeaderRoutineCopies.count(&Func))
       if (const std::string &Symbol = imageFunctionNameAt(Func.Entry);
@@ -8258,6 +8339,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
           OS << declaredAs(ReturnType, Declarator + ")") << " __asm__(\"";
           OS.write_escaped(symbolOfCName(CName, Opts.Format, Opts.TheArch));
           OS << "\");\n";
+          if (VariadicBridge)
+            BridgeSymbol = symbolOfCName(CName, Opts.Format, Opts.TheArch);
         }
       }
     if (ResultRegister)
@@ -8269,13 +8352,46 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     if (ResultRegister)
       OS << "static __attribute__((used)) ";
     const auto Signature = declaredAs(ReturnType, Declarator + ")");
+    // The snapshot thunk forwards platform arguments. Go assembly can
+    // preserve the same registers but uses its own entry contract.
+    if (Opts.TheArch == Arch::X64 && !CapturedEntryRegisters.empty() &&
+        (!Opts.Image || !isGoCode(*Opts.Image, Func.Entry)) && !EntryStack &&
+        !Indirect && !RecordEntry && !PrecallEntry && !Func.DoesNotReturn &&
+        !Func.UsesNativeVariadicStack && TargetFeatures.empty() &&
+        conventionPrefix(Func, DebugFn).empty() &&
+        Emitted == ParamIndices.size() && ReturnType) {
+      auto Word = [](const TypeRef &T) {
+        return T &&
+               (T->Kind == NdTypeKind::Int || T->Kind == NdTypeKind::Ptr) &&
+               T->Size <= 8;
+      };
+      if ((ReturnType->Kind == NdTypeKind::Void || Word(ReturnType)) &&
+          llvm::all_of(ParamIndices, [&](size_t I) {
+            return Word(emittedParamType(Func, I));
+          })) {
+        llvm::SmallVector<uint64_t, 8> Registers(CapturedEntryRegisters.begin(),
+                                                 CapturedEntryRegisters.end());
+        HasInterruptedEntry =
+            writeX64InterruptedEntry(OS, Signature, FName, typeToC(ReturnType),
+                                     Declarator + ")", Emitted, Registers);
+      }
+    }
     const auto *First =
         Func.Body.empty() ? nullptr : Func.Body.front().Val.get();
-    if (First && Opts.Format == BinaryFormat::COFF &&
-        c_stub::isStartupCapture(Opts.TheArch, Func, *First))
+    if (VariadicBridge) {
+      if (BridgeSymbol.empty()) {
+        OS << Signature << ";\n";
+        BridgeSymbol = FName;
+      }
+      writeAArch64VariadicBridge(OS,
+                                 GlobalIdentifierAllocator.allocate(
+                                     "__neverd_tail_" + FName, "nd_tail"),
+                                 BridgeSymbol);
+    } else if (First && Opts.Format == BinaryFormat::COFF &&
+               c_stub::isStartupCapture(Opts.TheArch, Func, *First))
       c_stub::writeStartupEntry(OS, Opts.TheArch, Signature, FName,
                                 typeToC(ReturnType));
-    else
+    else if (!HasInterruptedEntry)
       OS << Signature << " {\n";
     if (auto It = Win32CxxBodies.find(&Func);
         It != Win32CxxBodies.end() &&
@@ -8746,7 +8862,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   {
     llvm::raw_string_ostream BodyOS(Body);
     llvm::raw_ostream *Saved = OS.redirect(&BodyOS);
-    if (Scrub.empty())
+    if (Scrub.empty() || !InferredVoid)
       Fallthrough = writeStmts(Func.Body, 1);
     else {
       writeStmts(Func.Body, 1, Scrub.data() - Func.Body.data());

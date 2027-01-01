@@ -19,6 +19,7 @@
 #include "neverd/backend/codegen/MachO/MachORegisterResults.h"
 #include "neverd/backend/codegen/SourcePatch.h"
 #include "neverd/backend/llvm/AArch64/LLVMEntryABI.h"
+#include "neverd/backend/llvm/LLVMDivisorGuard.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
@@ -139,28 +140,27 @@ void canonicalizeDarwinDivision(llvm::SelectInst &Result) {
   bool GuardsOverflow = false;
   while (Guarded != Denominator) {
     // Replacing a zero divisor by one can also be canonicalized to umax(d, 1).
-    llvm::Value *Base, *Guard;
+    llvm::Value *Base;
     if (match(Guarded, m_UMax(m_Value(Base), m_One())) ||
         match(Guarded, m_UMax(m_One(), m_Value(Base)))) {
       Guarded = Base;
       continue;
     }
-    if (!match(Guarded, m_Select(m_Value(Guard), m_One(), m_Value(Base))))
+    auto *Choice = llvm::dyn_cast<llvm::SelectInst>(Guarded);
+    if (!Choice)
       return;
-    const auto Zero = m_c_SpecificICmp(llvm::ICmpInst::ICMP_EQ,
-                                       m_Specific(Base), m_ZeroInt());
-    const auto Minimum = m_c_SpecificICmp(llvm::ICmpInst::ICMP_EQ,
-                                          m_Specific(Numerator), m_SignMask());
-    const auto MinusOne = m_c_SpecificICmp(llvm::ICmpInst::ICMP_EQ,
-                                           m_Specific(Base), m_AllOnes());
-    const auto Overflow = m_c_And(Minimum, MinusOne);
-    if (!match(Guard, Zero)) {
-      if (!Signed ||
-          !(match(Guard, Overflow) || match(Guard, m_c_Or(Zero, Overflow))))
+    switch (classifyDivisorGuard(Numerator, *Choice)) {
+    case LLVMDivisorGuard::None:
+      return;
+    case LLVMDivisorGuard::ZeroOnly:
+      break;
+    case LLVMDivisorGuard::CoversSignedOverflow:
+      if (!Signed)
         return;
       GuardsOverflow = true;
+      break;
     }
-    Guarded = Base;
+    Guarded = Choice->getFalseValue();
   }
   if (Signed && !GuardsOverflow)
     return;

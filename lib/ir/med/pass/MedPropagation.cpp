@@ -24,6 +24,7 @@
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedPhiRecomposition.h"
 #include "neverd/ir/med/MedScalarShapes.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
@@ -1012,15 +1013,14 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         uint64_t Result = 0;
         switch (Op.Opcode) {
         case NdOp::INT_LEFT:
-          Result = B->Value >= InBits ? 0 : A->Value << B->Value;
-          break;
         case NdOp::INT_RIGHT:
-          Result = B->Value >= InBits ? 0 : Unsigned(A->Value) >> B->Value;
+        case NdOp::INT_ASHR: {
+          const auto Shifted = medConstantShift(Op, A->Value, B->Value);
+          if (!Shifted)
+            continue;
+          Result = *Shifted;
           break;
-        case NdOp::INT_ASHR:
-          Result = static_cast<uint64_t>(
-              Signed(A->Value) >> (B->Value >= InBits ? InBits - 1 : B->Value));
-          break;
+        }
         case NdOp::INT_EQUAL:
           Result = Unsigned(A->Value) == Unsigned(B->Value);
           break;
@@ -1105,7 +1105,12 @@ void LowToMedConverter::propagate(MedFunc &Func) {
                 (A->HasAddressOrigin || A->HasAddressFragment) &&
                 B->IsStableScalar)) &&
               OutputIsPointerWidth && Image &&
-              Image->isPotentiallyRelocatableAddress(Result);
+              // An ADRP + ADD reaching a verified linker symbol at VA
+              // zero is complete. Keep this occurrence-local: ordinary
+              // integer zero in the same image remains a null constant.
+              (Image->isPotentiallyRelocatableAddress(Result) ||
+               (!Result && Image->AArch64LinuxKernel &&
+                Image->AArch64LinuxKernel->LinkerAddresses.contains(Result)));
           // The bits that a branch clears are clear in the address of a
           // function already, wherever a rebuilt image places it.
           const auto KeepsFunction = [&](const ConstantInfo &Address,

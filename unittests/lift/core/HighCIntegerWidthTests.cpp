@@ -366,6 +366,44 @@ TEST(HighCIntegerWidths, UnsignedMachineWidthArithmeticUsesDeclaredType) {
                     /*CheckArithmeticUB=*/true);
 }
 
+TEST(HighCIntegerWidths, SignedWordArithmeticNeedsOnlyIntegerTypes) {
+  // A function copied out of a translation unit should not need a
+  // compiler-specific bit-cast prelude to wrap ordinary integer words.
+  std::vector<HighFunc> Functions;
+  for (uint16_t Bytes : {4, 8}) {
+    auto Word = NdType::makeInt(Bytes, true);
+    HighFunc F;
+    F.Name = Bytes == 4 ? "negative_word" : "negative_long";
+    F.Params = {{"a", Word}, {"b", Word}};
+    F.ReturnType = NdType::makeInt(4, true);
+    auto Value = HighExpr::makeBinop(NdOp::INT_ADD, parameter(0, Word),
+                                     parameter(1, Word));
+    Value->Type = Word;
+    auto Less = HighExpr::makeBinop(NdOp::INT_SLESS, Value,
+                                    HighExpr::makeConst(0, Bytes));
+    Less->Type = NdType::makeInt(1, false);
+    returnValue(F, Less);
+    Functions.push_back(std::move(F));
+  }
+  const auto Source = emitFunctions(Functions);
+  EXPECT_EQ(Source.find("__builtin_bit_cast"), std::string::npos) << Source;
+  const auto Program = Source + R"c(
+int main(void) {
+  if (!negative_word(INT32_MAX, 1)) return 1;
+  if (negative_word(INT32_MIN, -1)) return 2;
+  if (!negative_long(INT64_MAX, 1)) return 3;
+  if (negative_long(INT64_MIN, -1)) return 4;
+  return negative_long(-1, 1) != 0;
+}
+)c";
+  auto GCC = llvm::sys::findProgramByName("gcc");
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    compileAndExecute(Program, false, true, Level);
+    if (GCC)
+      compileAndExecute(Program, false, false, Level, {}, *GCC);
+  }
+}
+
 TEST(HighCIntegerWidths, ArithmeticWrapsBeforeWideningWithoutSignedOverflow) {
   std::vector<HighFunc> Functions;
   std::string Checks;
@@ -899,6 +937,96 @@ TEST(HighCIntegerWidths, ExtensionsFollowOpcodeAndSourceWidthAtRuntime) {
   compileAndExecute(emitFunctions(Functions) + executionHarness(Checks), false);
 }
 
+TEST(HighCIntegerWidths, IntegerUseOfPointerShiftKeepsUnsignedProduct) {
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  const auto Word = NdType::makeInt(8, false);
+  std::vector<HighFunc> Functions;
+  for (bool Arithmetic : {false, true}) {
+    auto &Func = Functions.emplace_back();
+    Func.Name = Arithmetic ? "asr_index" : "lsr_index";
+    Func.ReturnType = Word;
+    Func.Params = {{"arg0", Pointer}, {"arg1", Word}};
+    auto Bits =
+        HighExpr::makeBinop(Arithmetic ? NdOp::INT_ASHR : NdOp::INT_RIGHT,
+                            parameter(0, Pointer), parameter(1, Word));
+    // An inferred record pointer can survive in the intermediate type of
+    // an array-index calculation, even past the division by element size.
+    Bits->Type = Pointer;
+    auto Product = HighExpr::makeBinop(
+        NdOp::INT_MULT, Bits,
+        HighExpr::makeConst(0x5555555555555555ULL, 8,
+                            ConstantAddressProvenance::Scalar));
+    Product->Type = Pointer;
+    returnValue(Func, Product);
+    auto &Slice = Functions.emplace_back();
+    Slice.Name = Arithmetic ? "asr_low" : "lsr_low";
+    Slice.ReturnType = NdType::makeInt(4, false);
+    Slice.Params = {{"arg0", Pointer}, {"arg1", Word}};
+    auto Low =
+        HighExpr::makeBinop(NdOp::SUBBYTES, Bits, HighExpr::makeConst(0, 4));
+    Low->Type = Slice.ReturnType;
+    returnValue(Slice, Low);
+    // A page-index calculation sign-extends a tagged record address,
+    // then adds a byte displacement or subtracts the mapping origin.
+    // Do not re-create an element-scaled pointer between the operations.
+    auto &Offset = Functions.emplace_back();
+    Offset.Name = Arithmetic ? "asr_offset" : "lsr_offset";
+    Offset.ReturnType = Word;
+    auto Record = NdType::makePtr(NdType::makeNamedRecord("opaque_page"));
+    Offset.Params = {{"arg0", Record}, {"arg1", Word}};
+    auto Shift =
+        HighExpr::makeBinop(Arithmetic ? NdOp::INT_ASHR : NdOp::INT_RIGHT,
+                            parameter(0, Record), parameter(1, Word));
+    Shift->Type = Record;
+    auto Delta = HighExpr::makeConst(256, 8);
+    auto Result = Arithmetic ? HighExpr::makeBinop(NdOp::INT_SUB, Shift, Delta)
+                             : HighExpr::makeBinop(NdOp::INT_ADD, Delta, Shift);
+    Result->Type = Word;
+    returnValue(Offset, Result);
+
+    // A packed address field is also an integer when compared to a mask
+    // result. Cover both operand orders and both equality operators.
+    auto &Compare = Functions.emplace_back();
+    Compare.Name = Arithmetic ? "asr_ne" : "lsr_eq";
+    Compare.ReturnType = NdType::makeInt(4, false);
+    Compare.Params = {{"arg0", Pointer}, {"arg1", Word}, {"arg2", Word}};
+    auto Field = parameter(2, Word);
+    returnValue(Compare,
+                Arithmetic
+                    ? HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Field, Bits)
+                    : HighExpr::makeBinop(NdOp::INT_EQUAL, Bits, Field));
+  }
+  const std::string Source = emitFunctions(Functions) + R"(
+int main(void) {
+  const uint64_t values[] = {0, 1, 31, (uint64_t)1 << 63, UINT64_MAX - 32};
+  const uint64_t mul = UINT64_C(0x5555555555555555);
+  for (unsigned i = 0; i < 5; ++i) {
+    uint64_t v = values[i];
+    for (unsigned n = 0; n <= 64; ++n) {
+      uint64_t logical = n < 64 ? v >> n : 0;
+      uint64_t signed_bits = logical;
+      if (n && (v >> 63)) signed_bits |= UINT64_MAX << (64 - n);
+      if (lsr_index((void *)(uintptr_t)v, n) != logical * mul) return 1;
+      if (asr_index((void *)(uintptr_t)v, n) != signed_bits * mul) return 2;
+      if (lsr_low((void *)(uintptr_t)v, n) != (uint32_t)logical) return 3;
+      if (asr_low((void *)(uintptr_t)v, n) != (uint32_t)signed_bits) return 4;
+      if (lsr_offset((void *)(uintptr_t)v, n) != logical + 256) return 5;
+      if (asr_offset((void *)(uintptr_t)v, n) != signed_bits - 256) return 6;
+      if (!lsr_eq((void *)(uintptr_t)v, n, logical)) return 7;
+      if (lsr_eq((void *)(uintptr_t)v, n, logical ^ 1)) return 8;
+      if (asr_ne((void *)(uintptr_t)v, n, signed_bits)) return 9;
+      if (!asr_ne((void *)(uintptr_t)v, n, signed_bits ^ 1)) return 10;
+    }
+  }
+  return 0;
+}
+)";
+  for (llvm::StringRef Optimization : {"-O0", "-O2"})
+    compileAndExecute(
+        Source, true, true, Optimization,
+        {"-Werror=pointer-to-int-cast", "-Werror=pointer-integer-compare"});
+}
+
 TEST(HighCIntegerWidths, ConcatAndLeftShiftExecuteWithoutSignedShiftUB) {
   std::vector<HighFunc> Functions;
   std::string Checks;
@@ -1255,6 +1383,7 @@ TEST(HighCIntegerWidths, AlignmentGuardMasksThePrintedPointerAsAnInteger) {
   F.Body.push_back(std::move(Guard));
   returnValue(F, HighExpr::makeConst(17, 4));
   const auto Source = emitFunctions({F});
+  EXPECT_EQ(Source.find("<immintrin.h>"), std::string::npos) << Source;
   EXPECT_NE(Source.find("__builtin_trap()"), std::string::npos) << Source;
   compileAndExecute(Source + executionHarness(R"(
     _Alignas(8) unsigned char storage[8];
@@ -1953,9 +2082,11 @@ TEST(HighCIntegerWidths, ArmBarriersDoNotRequireNeon) {
         std::string::npos)
         << Source;
   EXPECT_NE(Source.find("__neverd_arm_load_x(\"ldrex\", ptr)"),
-            std::string::npos) << Source;
+            std::string::npos)
+      << Source;
   EXPECT_NE(Source.find("__neverd_arm_store_x(\"strex\", value, ptr)"),
-            std::string::npos) << Source;
+            std::string::npos)
+      << Source;
   const auto Errors = compileForTarget(Source, "thumbv7m-none-eabi");
   EXPECT_FALSE(Errors) << *Errors << Source;
 }
@@ -2401,8 +2532,15 @@ TEST(HighCIntegerWidths, TruthTestsPreserveTheOperandAndNormalizeValues) {
     }
     const std::string Source = emitFunctions({Func});
     const llvm::StringRef Text(Source);
-    const auto Expr = InBranch ? Text.rsplit("if (").second.split(") {").first
-                               : Text.rsplit("return ").second.split(';').first;
+    llvm::StringRef Expr;
+    if (InBranch) {
+      // A short guard can share a line with its return. Use the last
+      // parenthesis before that return to keep casts inside the test.
+      const auto Head = Text.rsplit("if (").second.split("return ").first;
+      Expr = Head.rsplit(')').first;
+    } else {
+      Expr = Text.rsplit("return ").second.split(';').first;
+    }
     ASSERT_FALSE(Expr.empty()) << Source;
     source_call_execution_test::checkSyntax(
         Source + "\n#define RESULT(arg0) (" + Expr.str() +

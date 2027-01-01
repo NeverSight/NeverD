@@ -13,15 +13,22 @@
 namespace neverd {
 
 std::optional<va_t> x64CallRegisterScrub(const BinaryImage &Image, va_t Ret) {
+  return x64CallRegisterScrub(Image, Ret, X64ScrubResult::Cleared);
+}
+
+std::optional<va_t> x64CallRegisterScrub(const BinaryImage &Image, va_t Ret,
+                                         X64ScrubResult Result) {
   // GCC -fzero-call-used-regs=all. A function returning zero clears
   // EAX *before* FLDZ, not with the other discarded registers. Require
   // the entire sequence, not just a run of XORs.
+  constexpr llvm::StringLiteral EAX = "\x31\xc0";
   constexpr llvm::StringLiteral LowGPRs =
-      "\x31\xc0\x31\xd2\x31\xc9\x31\xf6\x31\xff"; // eax, edx, ecx, esi, edi
+      "\x31\xd2\x31\xc9\x31\xf6\x31\xff"; // edx, ecx, esi, edi
   constexpr llvm::StringLiteral HighGPRs =
       "\x45\x31\xc0\x45\x31\xc9\x45\x31\xd2\x45\x31\xdb"; // r8d..r11d
-  constexpr unsigned Size =
-      8 * (2 + 2) + LowGPRs.size() + HighGPRs.size() + 8 * (4 + 5);
+  const bool Clears = Result == X64ScrubResult::Cleared;
+  const unsigned Size = 8 * (2 + 2) + (Clears ? EAX.size() : 0) +
+                        LowGPRs.size() + HighGPRs.size() + 8 * (4 + 5);
   if (Image.Arch != Arch::X64 || Image.abiFormat() != BinaryFormat::ELF ||
       Ret < Size || !Image.isCodeRange(Ret - Size, Size + 1))
     return std::nullopt;
@@ -45,8 +52,9 @@ std::optional<va_t> x64CallRegisterScrub(const BinaryImage &Image, va_t Ret) {
     }
     return true;
   };
-  if (!Bytes.consume_front(LowGPRs) || !ClearXMM("\x66\x0f\xef") ||
-      !Bytes.consume_front(HighGPRs) || !ClearXMM("\x66\x45\x0f\xef"))
+  if ((Clears && !Bytes.consume_front(EAX)) || !Bytes.consume_front(LowGPRs) ||
+      !ClearXMM("\x66\x0f\xef") || !Bytes.consume_front(HighGPRs) ||
+      !ClearXMM("\x66\x45\x0f\xef"))
     return std::nullopt;
   return Ret - Size;
 }

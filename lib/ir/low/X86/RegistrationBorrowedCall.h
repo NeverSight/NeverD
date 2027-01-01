@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Track a private parent slot through a single indirect callback.
+/// Track values passed through a single indirect callback.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -47,6 +47,14 @@ checkedBorrowedCall(const BinaryImage &Image, const LowOp &Call,
                     const CallbackArgument &Callback,
                     llvm::ArrayRef<std::optional<int32_t>> Arguments,
                     int32_t Slot, int32_t Initial, size_t &Work);
+
+/// Check one forwarding wrapper and its fixed callback with scalar words
+/// only. Both must produce full EDX:EAX results. Return the registers that
+/// may still hold a private stack address when an exception is raised.
+std::optional<std::set<uint64_t>>
+checkedForwardedPair(const BinaryImage &Image, const LowOp &Call,
+                     const CallbackArgument &Callback, size_t Count,
+                     size_t &Work);
 
 } // namespace x86_registration
 } // namespace neverd

@@ -209,7 +209,8 @@ if(BUILD_TESTING)
   if(APPLE)
     target_link_libraries(NeverDHarnessAppearanceTests PRIVATE "-framework AppKit")
   elseif(MSVC)
-    target_compile_options(NeverDHarnessAppearanceTests PRIVATE /utf-8)
+    # The appearance suite exceeds the standard COFF section limit.
+    target_compile_options(NeverDHarnessAppearanceTests PRIVATE /utf-8 /bigobj)
   endif()
   # On Windows the CTest output pipe can be empty even on assertion failure.
   add_test(NAME NeverDHarness.Appearance COMMAND NeverDHarnessAppearanceTests
@@ -261,6 +262,18 @@ if(BUILD_TESTING)
   set_tests_properties(NeverDHarness.Update PROPERTIES
     LABELS "NeverDHarness;Update" TIMEOUT 30
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  qt_add_executable(NeverDHarnessLifecycleTests tests/DesktopLifecycleTests.cpp)
+  target_compile_features(NeverDHarnessLifecycleTests PRIVATE cxx_std_20)
+  target_include_directories(NeverDHarnessLifecycleTests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+  target_link_libraries(NeverDHarnessLifecycleTests PRIVATE Qt6::Core Qt6::Gui)
+  if(MSVC)
+    target_compile_options(NeverDHarnessLifecycleTests PRIVATE /utf-8)
+  endif()
+  add_test(NAME NeverDHarness.DesktopLifecycle COMMAND NeverDHarnessLifecycleTests)
+  set_tests_properties(NeverDHarness.DesktopLifecycle PROPERTIES
+    LABELS "NeverDHarness" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   if(WIN32)
     qt_add_executable(NeverDHarnessFrameTests tests/WindowFrameTests.cpp
       platform/HarnessWindowFrame.cpp ../neverd-gui/app/platform/WindowFrameWindows.cpp)

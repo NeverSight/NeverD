@@ -3073,6 +3073,376 @@ int main(void) {
   }
 }
 
+TEST(HighSourceExpressions, LoopAndNestedGuardsReuseClonedReturns) {
+  const auto T = NdType::makeInt(4, false);
+  auto Param = [&](int I) { return parameter(I, T, Arch::ARM); };
+  auto Result = temporary(9, T, Arch::ARM);
+  Result->Var.Kind = MedVar::Reg;
+  Result->Var.RegOff = 50009;
+  auto Finish = [&](unsigned N) {
+    auto E = HighExpr::makeCall("finish", 0x2000, {Param(N)});
+    E->Type = T;
+    E->CallSiteAddr = 0x1050;
+    return std::vector<HighStmt>{assign(Result, E), returning(Result)};
+  };
+  auto Example = [&] {
+    HighStmt End;
+    End.Kind = StmtKind::If;
+    End.Cond = Param(1);
+    End.Body = Finish(0);
+    End.Body.front().Addr = 0x1050;
+    End.Body.back().Addr = 0x1054;
+    HighStmt Empty;
+    Empty.Kind = StmtKind::If;
+    Empty.Cond = Param(2);
+    Empty.Body.emplace_back().Kind = StmtKind::Break;
+    HighStmt Retry;
+    Retry.Kind = StmtKind::While;
+    Retry.Cond = HighExpr::makeConst(1, 1);
+    Retry.Body = {End, Empty, store(Param(0), Param(3))};
+    HighFunc F;
+    F.Body = Finish(0);
+    F.Body.insert(F.Body.begin(), Retry);
+    return F;
+  };
+  auto F = Example();
+  ASSERT_TRUE(foldDuplicateTerminalContinuations(F));
+  ASSERT_EQ(F.Body.size(), 3u);
+  ASSERT_EQ(F.Body.front().Body.front().Body.size(), 1u);
+  EXPECT_EQ(F.Body.front().Body.front().Body.front().Kind, StmtKind::Break);
+  EXPECT_EQ(F.Body[1].Addr, 0x1050u);
+  EXPECT_EQ(F.Body[1].Val->CallSiteAddr, 0x1050u);
+  EXPECT_EQ(F.Body.back().Addr, 0x1054u);
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+
+  auto Latch = Example();
+  auto &Steps = Latch.Body.front().Body;
+  Steps[1].Body = {Steps.back()};
+  Steps.back() = {};
+  Steps.back().Kind = StmtKind::Break;
+  EXPECT_TRUE(foldDuplicateTerminalContinuations(Latch));
+  EXPECT_EQ(Steps.front().Body.front().Kind, StmtKind::Break);
+
+  for (int Variant : {0, 1, 2, 3, 4, 5}) {
+    auto G = Example();
+    if (Variant == 0)
+      G.Body[1].Val->Operands[0] = Param(1);
+    if (Variant == 1)
+      G.Body.front().Body[0].Body[0].LeavesTry = true;
+    if (Variant == 2) {
+      auto &Jump = G.Body.front().Body.emplace_back();
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = 0x1050;
+    }
+    if (Variant == 3)
+      G.Body[1].Val->CallSiteAddr = 0x2000;
+    if (Variant == 4)
+      G.Body[1].Addr = 0x1080;
+    if (Variant == 5)
+      G.Body[1].IsPhiCopy = true;
+    EXPECT_FALSE(foldDuplicateTerminalContinuations(G)) << Variant;
+  }
+  HighStmt Inner;
+  Inner.Kind = StmtKind::If;
+  Inner.Cond = Param(2);
+  Inner.Body = {assign(Result, Param(0)), returning(Result)};
+  HighStmt Outer;
+  Outer.Kind = StmtKind::IfElse;
+  Outer.Cond = Param(1);
+  Outer.Body = {Inner};
+  Outer.ElseBody = Inner.Body;
+  F.Body = {Outer};
+  ASSERT_TRUE(foldDuplicateTerminalContinuations(F));
+  EXPECT_EQ(F.Body[0].Kind, StmtKind::If);
+  ASSERT_EQ(F.Body[0].Cond->Op, NdOp::BOOL_OR);
+  ASSERT_EQ(F.Body[0].Cond->Operands.size(), 2u);
+  const auto &Miss = F.Body[0].Cond->Operands.front();
+  ASSERT_EQ(Miss->Op, NdOp::BOOL_NOT);
+  EXPECT_TRUE(Miss->Operands.front()->structuralEq(*Param(1)));
+  EXPECT_TRUE(F.Body[0].Cond->Operands[1]->structuralEq(*Param(2)));
+  EXPECT_TRUE(F.Body[0].ElseBody.empty());
+  EXPECT_EQ(F.Body[0].Body.size(), 2u);
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+  Outer.Body.front().Body[0].Val = Param(3);
+  F.Body = {Outer};
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+}
+
+TEST(HighSourceExpressions, FirstTripEstablishesTheLastValue) {
+  const auto T = NdType::makeInt(4, false);
+  auto Index = temporary(7, T, Arch::ARM);
+  auto Last = temporary(8, T, Arch::ARM);
+  auto Out = temporary(9, T, Arch::ARM);
+  auto Word = [](uint64_t N) { return HighExpr::makeConst(N, 4); };
+  auto Example = [&] {
+    auto Init = assign(Index, Word(0));
+    auto Empty = assign(Last, HighExpr::makeUndef(4));
+    Empty.Addr = 0x1010;
+    Init.IsPhiCopy = Empty.IsPhiCopy = true;
+    auto Call = HighExpr::makeCall("next_element", 0x2000, {Index});
+    Call->Type = T;
+    auto Step = HighExpr::makeBinop(NdOp::INT_ADD, Index, Word(1));
+    Step->Type = T;
+    HighStmt Limit;
+    Limit.Kind = StmtKind::IfElse;
+    Limit.Cond = HighExpr::makeBinop(NdOp::INT_SLESS, Word(3), Index);
+    Limit.Addr = 0x1020;
+    Limit.Body = {assign(Out, Last)};
+    Limit.ElseBody = {assign(Last, Call), assign(Index, Step)};
+    Limit.ElseBody.emplace_back().Kind = StmtKind::Continue;
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    Loop.Body = {Limit};
+    Loop.Body.emplace_back().Kind = StmtKind::Break;
+    HighFunc F;
+    F.Body = {Init, Empty, Loop};
+    return F;
+  };
+  auto F = Example();
+  ASSERT_TRUE(recoverHighLoopTests(F, {}));
+  ASSERT_EQ(F.Body.size(), 4u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::Nop);
+  EXPECT_EQ(F.Body[1].Addr, 0x1010u);
+  auto &Loop = F.Body[2];
+  ASSERT_EQ(Loop.Kind, StmtKind::DoWhile);
+  EXPECT_EQ(Loop.sourceAddress(), 0x1020u);
+  ASSERT_EQ(Loop.Body.size(), 2u);
+  EXPECT_EQ(Loop.Body[0].Val->CallTarget, "next_element");
+  EXPECT_EQ(Loop.Body[1].Val->Op, NdOp::INT_ADD);
+  EXPECT_EQ(Loop.Cond->Op, NdOp::BOOL_NOT);
+  EXPECT_TRUE(F.Body.back().Val->structuralEq(*Last));
+  EXPECT_FALSE(recoverHighLoopTests(F, {}));
+
+  F.Name = "last_element";
+  F.Entry = 0x1000;
+  F.ReturnType = T;
+  F.Body.push_back(returning(Out));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::ARM;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  const auto At = Source.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  const auto C = Source.substr(At);
+  EXPECT_EQ(C.find("_known"), std::string::npos);
+  EXPECT_EQ(C.find("__builtin_trap"), std::string::npos);
+  compileAndRun(R"(
+#include <stdint.h>
+static uint32_t calls;
+static uint32_t next_element(uint32_t i) {
+  if (calls++ != i) __builtin_trap();
+  return 16 + i;
+}
+)" + C + R"(
+int main(void) {
+  return last_element() != 19 || calls != 4;
+}
+)");
+
+  for (int Variant : {0, 1, 2, 3, 4, 5, 6}) {
+    auto G = Example();
+    auto &Test = G.Body.back().Body[0];
+    auto &Work = Test.ElseBody;
+    if (Variant == 0)
+      Test.Cond->Operands[0] = Word(UINT32_MAX);
+    if (Variant == 1)
+      G.Body[0].Val = Word(4);
+    if (Variant == 2)
+      Work[0].Val->Operands[0] = Last;
+    if (Variant == 3)
+      Work[0].Dst = Out;
+    if (Variant == 4)
+      Work[0].Kind = StmtKind::Continue;
+    if (Variant == 5)
+      Test.Cond->Operands[1] = Out;
+    if (Variant == 6)
+      G.Body[1].KeepsName = true;
+    EXPECT_FALSE(recoverHighLoopTests(G, {})) << Variant;
+    EXPECT_EQ(G.Body[1].Val->Kind, ExprKind::Undef);
+  }
+}
+
+TEST(HighSourceExpressions, ClonedLiteralKeepsTheOriginalReturn) {
+  const auto T = NdType::makeInt(4, false);
+  auto Flag = parameter(0, T, Arch::X64);
+  auto Example = [&] {
+    auto Result = temporary(9, T, Arch::X64);
+    HighStmt Skip;
+    Skip.Kind = StmtKind::IfElse;
+    Skip.Cond =
+        HighExpr::makeBinop(NdOp::INT_EQUAL, Flag, HighExpr::makeConst(0, 4));
+    auto Set = assign(Result, HighExpr::makeConst(7, 4));
+    Set.IsPhiCopy = true;
+    Set.Addr = 0x1010;
+    Skip.Body = {Set};
+    Skip.ElseBody = {store(parameter(1, T, Arch::X64), Flag),
+                     returning(HighExpr::makeConst(7, 8))};
+    auto Extend = HighExpr::makeUnary(NdOp::INT_ZEXT, Result);
+    Extend->Type = NdType::makeInt(8, false);
+    HighFunc F;
+    F.Body = {Skip, returning(Extend)};
+    F.Body.back().Addr = 0x1020;
+    return F;
+  };
+  auto F = Example();
+  ASSERT_TRUE(foldDuplicateTerminalContinuations(F));
+  ASSERT_EQ(F.Body.size(), 2u);
+  EXPECT_EQ(F.Body.front().Kind, StmtKind::If);
+  EXPECT_EQ(F.Body.front().Cond->Op, NdOp::INT_NOTEQUAL);
+  ASSERT_EQ(F.Body.front().Body.size(), 1u);
+  EXPECT_EQ(F.Body.front().Body.front().Kind, StmtKind::Store);
+  EXPECT_EQ(F.Body.back().Addr, 0x1020u);
+  ASSERT_TRUE(F.Body.back().RetVal);
+  EXPECT_EQ(F.Body.back().RetVal->ConstVal, 7u);
+  // A deeper, unrelated prefix does not justify splitting the exit.
+  EXPECT_FALSE(flattenHighReturnGuards(F, /*Deep=*/true));
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+
+  for (int Variant : {0, 1, 2, 3, 4, 5, 6, 7}) {
+    auto G = Example();
+    auto &Guard = G.Body.front();
+    auto &Copy = Guard.ElseBody.back();
+    if (Variant == 0)
+      Copy.RetVal = HighExpr::makeConst(8, 8);
+    if (Variant == 1)
+      Guard.Body.front().KeepsName = true;
+    if (Variant == 2)
+      G.Body.back().RetVal->Operands[0] = Flag;
+    if (Variant == 3)
+      Guard.Body.front().Val = HighExpr::makeCall("read", 0x2000, {});
+    if (Variant == 4)
+      Copy.Addr = 0x1040;
+    if (Variant == 5) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = 0x1020;
+      G.Body.insert(G.Body.begin(), Jump);
+    }
+    if (Variant == 6)
+      Copy.RetVal->ConstProvenance = ConstantAddressProvenance::DataAddress;
+    if (Variant == 7)
+      G.Body.back().RetVal->Op = NdOp::INT_SEXT;
+    EXPECT_FALSE(foldDuplicateTerminalContinuations(G)) << Variant;
+  }
+}
+
+TEST(HighSourceExpressions, TheEarlyReleaseReturnsOnItsOwnEdge) {
+  const auto T = NdType::makeInt(8, false);
+  auto Source = parameter(0, T, Arch::X64);
+  auto Result = parameter(1, T, Arch::X64);
+  auto Local = [&](int N) { return temporary(N, T, Arch::X64); };
+  auto P = Local(1);
+  auto R = Local(2);
+  auto Release = [&](ExprPtr Ptr, unsigned I) {
+    auto Call = HighExpr::makeCall("release", 0x2000, {Ptr});
+    Call->Type = T;
+    Call->CallSiteAddr = 0x1100 + I;
+    auto S = assign(Local(I), Call);
+    S.Addr = Call->CallSiteAddr;
+    return S;
+  };
+  auto Example = [&] {
+    HighStmt Success;
+    Success.Kind = StmtKind::IfElse;
+    Success.Cond = Result;
+    Success.Body = {Release(Source, 3), assign(P, parameter(2, T, Arch::X64)),
+                    assign(R, parameter(3, T, Arch::X64))};
+    Success.ElseBody = {assign(P, Source), assign(R, Result)};
+    for (auto &S : Success.ElseBody)
+      S.IsPhiCopy = true;
+    HighFunc F;
+    F.Body = {Success, Release(P, 4), returning(R)};
+    F.Body.back().Addr = 0x1120;
+    return F;
+  };
+  auto F = Example();
+  ASSERT_TRUE(foldDuplicateTerminalContinuations(F));
+  ASSERT_EQ(F.Body.front().ElseBody.size(), 4u);
+  const auto &Arm = F.Body.front().ElseBody;
+  EXPECT_EQ(Arm[2].Val->CallSiteAddr, 0x1104u);
+  EXPECT_EQ(Arm[2].Addr, 0u);
+  EXPECT_EQ(Arm[2].sourceAddress(), 0x1104u);
+  EXPECT_EQ(Arm.back().Kind, StmtKind::Return);
+  EXPECT_EQ(Arm.back().Addr, 0u);
+  EXPECT_EQ(Arm.back().sourceAddress(), 0x1120u);
+  EXPECT_EQ(F.Body.back().Addr, 0x1120u);
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+
+  F.Entry = 0x1000;
+  F.Name = "complete";
+  F.Params = {{"arg0", T}, {"arg1", T}, {"arg2", T}, {"arg3", T}};
+  F.ReturnType = T;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  std::string SourceText;
+  llvm::raw_string_ostream OS(SourceText);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  const auto At = SourceText.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  compileAndRun(R"(
+#include <stdint.h>
+static unsigned log_value;
+static uint64_t release(uint64_t p) {
+  log_value = 10 * log_value + p;
+  return 0;
+}
+)" + SourceText.substr(At) +
+                R"(
+int main(void) {
+  if (complete(3, 0, 4, 5) || log_value != 3) return 1;
+  log_value = 0;
+  return complete(3, 1, 4, 5) != 5 || log_value != 34;
+}
+)");
+
+  for (int Variant : {0, 1, 2, 3, 4}) {
+    auto G = Example();
+    if (Variant == 0)
+      G.Body[1].Val->CallTarget = "different";
+    if (Variant == 1)
+      G.Body.front().ElseBody[0].Val = Local(7);
+    if (Variant == 2)
+      G.Body[1].Val->DoesNotReturn = true;
+    if (Variant == 3)
+      G.Body.front().ElseBody[1].IsPhiCopy = false;
+    if (Variant == 4)
+      G.Body[1].Val->IntrinsicOutputs.push_back(P->Var);
+    EXPECT_FALSE(foldDuplicateTerminalContinuations(G)) << Variant;
+  }
+}
+
+TEST(HighSourceExpressions, AGuardedActionSharesItsLiteralExit) {
+  const auto T = NdType::makeInt(4, false);
+  auto Flag = parameter(0, T, Arch::X64);
+  auto Out = parameter(1, T, Arch::X64);
+  HighStmt Branch;
+  Branch.Kind = StmtKind::Goto;
+  Branch.GotoTarget = 0x1060;
+  HighStmt Test;
+  Test.Kind = StmtKind::If;
+  Test.Cond = Flag;
+  Test.Body = {Branch};
+  HighStmt Work;
+  Work.Kind = StmtKind::If;
+  Work.Addr = 0x1060;
+  Work.Cond = parameter(2, T, Arch::X64);
+  Work.Body = {store(Out, Flag)};
+  HighFunc F;
+  F.Body = {Test, returning(HighExpr::makeConst(3, 4)), Work,
+            returning(HighExpr::makeConst(7, 4))};
+  F.Body.back().Addr = 0x1070;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  ASSERT_EQ(F.Body.size(), 3u);
+  ASSERT_EQ(F.Body[1].Kind, StmtKind::If);
+  ASSERT_EQ(F.Body[1].Body.size(), 1u);
+  EXPECT_EQ(F.Body[1].Body.front().Kind, StmtKind::Store);
+  ASSERT_EQ(F.Body[2].Kind, StmtKind::Return);
+  ASSERT_TRUE(F.Body[2].RetVal);
+  EXPECT_EQ(F.Body[2].sourceAddress(), 0x1070u);
+  EXPECT_EQ(F.Body[2].RetVal->ConstVal, 7u);
+}
+
 TEST(HighSourceExpressions, SeparateVoidReturnsKeepTheirInstructionSites) {
   const auto T = NdType::makeInt(8);
   HighStmt Guard;

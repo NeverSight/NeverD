@@ -1,6 +1,6 @@
 **Languages**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
+<!-- i18n-source: cbdc66ef1a09cd8e8565d7759ca60d16820599b261e2f9ee49966a6f74af175b -->
 
 [← NeverD プロジェクト](project.md)
 
@@ -8,7 +8,22 @@
 
 プロジェクト概要・ビルド・CLI はリポジトリ README にあります。コントリビューター向けの設計・テスト資料をここにまとめています。
 
-Linux または macOS では `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh` でスタンドアロン CLI をインストールまたは更新します。Windows PowerShell では `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` を使います。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` で固定し、続けて `neverd update` を実行できます。macOS の CLI パッケージは未署名です。Gatekeeper が `neverd` を止める場合は `xattr -dr com.apple.quarantine ~/.neverd` を実行してください。
+Linux または macOS では `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh` でスタンドアロン CLI をインストールまたは更新します。Windows PowerShell では `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` を使います。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` で固定し、続けて `neverd update` を実行できます。nightly `v3389.0.1-nightly.20270101` 以降、macOS 用のスタンドアロン CLI は Developer ID で署名され、Apple の公証を受けています。`curl ... | sh` インストーラーは `neverd-<version>-cli-macos-arm64.tar.xz` を使用し、`neverd-<version>-cli-macos-arm64.zip` は手動でダウンロードできます。`curl ... | sh` でインストールした場合は、そのまま使用できます。ブラウザーで手動ダウンロードした ZIP も、初回実行時に macOS がオンラインで公証を確認するため、`xattr` を実行する必要はありません。CLI パッケージには、どのプラットフォームでもシグネチャデータベースは含まれておらず、必要に応じてダウンロードされます。
+
+**デスクトップ版のインストール。** デスクトップ版パッケージは [GitHub Releases](https://github.com/NeverSight/NeverD/releases) からダウンロードできます。nightly `v3389.0.1-nightly.20270101` 以降、macOS では 2 種類のデスクトップ版パッケージを提供しています。
+
+- **署名・公証済み（推奨）：** `neverd-<version>-macos-arm64.pkg` は Developer ID で署名され、Apple の公証を受けています。Gatekeeper の警告は表示されず、`xattr` を実行せずにそのままインストールできます。サイズの大きいシグネチャデータベースは含まれていません。初めてシグネチャを適用するときに、デスクトップワークベンチが GitHub からデータベースをダウンロードして `~/Library/Application Support/NeverD/signature` に保存するかどうかを確認します。このダウンロードにはインターネット接続が必要です。`NEVERD_SIGNATURE_DIR` に既存のシグネチャデータベースがあるディレクトリを設定すると、NeverD はそこから読み込むこともできます。
+- **未署名：** `neverd-<version>-macos-arm64.tar.xz` は署名されていませんが、シグネチャデータベースが同梱されているため、オフラインで使用できます。初回起動前に `xattr -dr com.apple.quarantine <path>` を実行してください。
+
+Linux と Windows の完全なデスクトップ版パッケージには、引き続きシグネチャデータベースが同梱されています。
+
+**Windows へのインストール。** お使いのコンピューターに合わせて、`<arch>` に `x64` または `arm64` を選択してください。どちらのデスクトップ版パッケージにもシグネチャデータベースが含まれています。
+
+- **インストーラー（推奨）：** `neverd-<version>-windows-<arch>-setup.exe` を実行します。既定では管理者権限を要求し、すべてのユーザー向けに `%ProgramFiles%\NeverD` へインストールします。現在のユーザーのみを対象に `%LOCALAPPDATA%\Programs\NeverD` へインストールすることもできます。NeverD と NeverD Harness のスタートメニューショートカットが作成され、既定ではデスクトップショートカットの作成と、コマンドラインツールの PATH への追加も行われます。新しいインストーラーを実行すると上書きアップグレードできます。アンインストールするには、Windows の設定 → アプリを使用します。AppData 内のユーザーデータは保持されます。
+- **ポータブル ZIP：** `neverd-<version>-windows-<arch>.zip` の内容をすべて空のフォルダーに展開し、`bin\neverd-gui.exe` または `bin\neverd-harness-gui.exe` を実行します。ZIP 版ではショートカットは作成されません。
+- **PowerShell CLI：** `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` を実行すると、ターミナルワークスペースを含むスタンドアロンのコマンドラインツールのみがインストールされます。
+
+Windows パッケージは現在署名されていません。ブラウザーでダウンロードしたインストーラーを初めて実行すると、Windows SmartScreen が不明な発行元の警告を表示することがあります。一度だけ **詳細情報 → 実行** を選択してください。インストール済みのアプリケーションでは、この警告は再び表示されません。PowerShell コマンドによる CLI のインストールでは SmartScreen の警告は表示されません。
 
 **モバイル対応（実験的 CLI）：** `neverd mobile` は [Android](android.md) の APK、DEX、smali から Java を、[iOS](ios.md) の IPA、`.app`、Mach-O からネイティブ C と対応する Objective-C/Swift ソースを復元します。JSON レポートは結果とカバレッジを示します。[モバイル概要](mobile.md)から始め、各プラットフォームのガイドでコマンドと制約を確認してください。
 

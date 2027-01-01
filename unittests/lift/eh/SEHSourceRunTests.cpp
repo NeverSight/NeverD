@@ -613,6 +613,23 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
     }
 }
 
+/// A returned pointer and a slot overwritten by the same call can name
+/// different strings or the same bytes inside a writable character array.
+TEST(SEHSourceRuns, ACallbackWritesThroughARelocatedTable) {
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"callback_text.c"},
+                                  "1 1 0 AXpha brMvo AXpha\n"
+                                  "0 1 1 BrMvo AYNha AYNha\n"
+                                  "1 1 1 CZOvo CZOvo CZOvo",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
+}
+
 /// An indirect callee may replace a pointer in its caller's frame. Exercise
 /// both choices with two words and with all three pointers aliasing one.
 TEST(SEHSourceRuns, ACallbackCanReplaceThePointerInItsCallersFrame) {
@@ -657,31 +674,36 @@ TEST(SEHSourceRuns, AnAlignedFilterSeesTheSlotAtTheFaultingLoad) {
 }
 
 TEST(SEHSourceRuns, TheFifthArgumentCanBeANullCallback) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"callback_optional.c"},
-                                "17 3 1 11223344550f7788 990bbbccddeeff00\n"
-                                "17 7 0 110b3344550f7788 99aabbccddeeff00",
-                                Level,
-                                Machine::X64,
-                                /*CheckFormat=*/true});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"callback_optional.c"},
+                                  "17 3 1 11223344550f7788 990bbbccddeeff00\n"
+                                  "17 7 0 110b3344550f7788 99aabbccddeeff00",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
 }
 
 TEST(SEHSourceRuns, TwoCallbacksShareASlotAcrossAFault) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"callback_repeat.c", "callback_slot.c"},
-                                "0 6 3 0 1130334418663399 74a318ccddecff0b\n"
-                                "0 15 15 0 7439184418643392 99aabbccddeeff00\n"
-                                "51 6 42 0 11d3334418a57799 74a318ccddebff00\n"
-                                "24 15 42 0 74d3184418a57799 99aabbccddeeff00\n"
-                                "151 6 42 1 1122334418667799 74d3bbccdda5ff00\n"
-                                "51 15 42 0 74d3334418a57799 99aabbccddeeff00",
-                                Level,
-                                Machine::X64,
-                                /*CheckFormat=*/true});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal(
+          {{"callback_repeat.c", "callback_slot.c"},
+           "0 6 3 0 1130334418663399 74a318ccddecff0b\n"
+           "0 15 15 0 7439184418643392 99aabbccddeeff00\n"
+           "51 6 42 0 11d3334418a57799 74a318ccddebff00\n"
+           "24 15 42 0 74d3184418a57799 99aabbccddeeff00\n"
+           "151 6 42 1 1122334418667799 74d3bbccdda5ff00\n"
+           "51 15 42 0 74d3334418a57799 99aabbccddeeff00",
+           Level,
+           For,
+           /*CheckFormat=*/true});
+    }
 }
 
 /// On a fault in the callback, read the updated slot from the filter
@@ -704,17 +726,19 @@ TEST(SEHSourceRuns, AFilterReadsTheSlotTheCallbackReplaced) {
 }
 
 TEST(SEHSourceRuns, OnlyOnePrintfPathPassesAStackWord) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"printf_paths.c"},
-                                "wide   -31 42 110b334455667788\n"
-                                "short   -7 23\n"
-                                "wide  81 127 11d0334455667788\n"
-                                "counts 36 18 33",
-                                Level,
-                                Machine::X64,
-                                /*CheckFormat=*/true});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"printf_paths.c"},
+                                  "wide   -31 42 110b334455667788\n"
+                                  "short   -7 23\n"
+                                  "wide  81 127 11d0334455667788\n"
+                                  "counts 36 18 33",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
 }
 
 /// A byte result can follow a call that did not define RAX. The same byte
@@ -731,7 +755,16 @@ TEST(SEHSourceRuns, AByteWriteKeepsExactlyTheResultItsCallerReads) {
 /// Both the guarded read and the handler hand four integers and a callback
 /// to a function that uses the return value of its one indirect call.
 TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {
-  expectExportsRunAsOriginal({{"seh_forward_result.c"}, "86 269"});
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"seh_forward_result.c"},
+                                  "86 269 1234567900000000 800000000000010d",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
 }
 
 /// The ordinary call and the handler leave three words in place. Two

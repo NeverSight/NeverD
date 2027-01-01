@@ -172,9 +172,10 @@ protected:
     if (!LinuxX64Entry.empty()) {
       // The forwarder uses C's va_start. Its callee reads the System V
       // register-save and overflow areas from that same va_list.
-      RunFlags.insert(RunFlags.end(),
-                      {"--target=x86_64-linux-gnu", "-ffreestanding",
-                       "-fno-stack-protector"});
+      // This program runs as ELF, not as a host executable. In particular,
+      // Darwin's -arch is not a valid option for the Linux target.
+      RunFlags = {"--target=x86_64-linux-gnu", "-ffreestanding",
+                  "-fno-stack-protector"};
       std::ofstream(HostSource, std::ios::app)
           << "extern unsigned long linux_service(unsigned long, unsigned long,"
              " unsigned long, unsigned long);\n"

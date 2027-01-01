@@ -176,7 +176,7 @@ void orderPlaces(std::vector<Place> &Places, Field Key, Compare Less) {
     auto End = First + 1;
     while (End != Places.end() && Key(*End) == Key(*First))
       ++End;
-    if (End != First + 1)
+    if (End != First + 1 && !std::is_sorted(First, End, Less))
       llvm::sort(First, End, Less);
     First = End;
   }

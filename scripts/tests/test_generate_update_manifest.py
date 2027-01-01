@@ -196,5 +196,25 @@ class GenerateUpdateManifestTests(unittest.TestCase):
             ["WindowsPortableZip"])
 
 
+    def test_windows_installers_are_selected_only_for_installed_copies(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for arch in ("x64", "arm64"):
+                for version in ("1.2.3", "1.2.3-nightly.20270101"):
+                    installer = root / f"neverd-{version}-windows-{arch}-setup.exe"
+                    installer.write_bytes(b"MZ installer")
+                    asset = gen.parse_asset(str(installer), "https://example.test")
+                    self.assertEqual(asset["install_modes"], ["WindowsInstaller"])
+                    self.assertEqual(asset["name"], installer.name)
+                    self.assertEqual(asset["size"], len(b"MZ installer"))
+                    self.assertEqual(asset["sha256"], hashlib.sha256(b"MZ installer").hexdigest())
+                self.assertEqual(gen.infer_modes(f"neverd-1.2.3-windows-{arch}.zip"),
+                                 ["WindowsPortableZip"])
+            for name in ("other-setup.exe", "neverd-1.2.3-linux-x64-setup.exe",
+                         "neverd-cli-1.2.3-windows-x64-setup.exe"):
+                self.assertEqual(gen.infer_modes(name), [])
+
+
 if __name__ == "__main__":
     unittest.main()

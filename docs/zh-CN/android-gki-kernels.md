@@ -6,7 +6,7 @@ NeverD 优先支持已发布的 Android GKI 5.10–6.18 分支，再扩展其他
 {"linux_kernel":{"gki":"android17-6.18"},"linux_files":{"files":[],"descriptor_limit":16}}
 ```
 
-Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版本。选择 GKI 会影响进程描述符、向量导入、编码的进程 CPU 时钟、扩展属性查询、事件计数器写入长度和 `F_DUPFD_QUERY`。该选择不会加载镜像或推断设备、凭据及任务清单。需要读取镜像或调用内核函数时，参见[内核镜像与模块](linux-kernel.md)。发布背景见官方 [GKI 发布策略](https://source.android.com/docs/core/architecture/kernel/gki-releases)。
+Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版本。选择 GKI 会影响进程描述符、向量导入、编码的进程 CPU 时钟、扩展属性查询、事件计数器写入长度、`F_DUPFD_QUERY` 和 `F_CREATED_QUERY`。该选择不会加载镜像或推断设备、凭据及任务清单。需要读取镜像或调用内核函数时，参见[内核镜像与模块](linux-kernel.md)。发布背景见官方 [GKI 发布策略](https://source.android.com/docs/core/architecture/kernel/gki-releases)。
 
 ## 固定源码版本
 
@@ -104,7 +104,17 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 各版本 `lib/kstrtox.c` 中的 `kstrtobool` 都按前缀识别 `y/n`、`1/0` 和 `on/of`，忽略大小写。6.1、6.6 和 6.12 还识别 `t/f`。6.18 在此基础上增加 `e/d`。本地修改版可以按[实测输入](linux-kernel.md#模块参数转换)选择对应的 `kstrtobool` 模式。
 
+## 打开文件时的创建记录
+
+Android 16 的 6.12 内核和 Android 17 的 6.18 内核支持 [`F_CREATED_QUERY`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c)（1028）和 `F_DUPFD_QUERY`（1027）。前者检查这次打开是否创建了文件，后者比较两个描述符是否共用同一打开对象。较早的固定版本对普通描述符返回 `EINVAL`，对 `O_PATH` 返回 `EBADF`。失效的描述符始终返回 `EBADF`。对有效描述符发起这些查询时，必须显式选择 GKI。
+
+## 路径描述符
+
+`open` 和 `openat` 收到 `O_PATH`（`0x200000`）时只保留路径、目录、不跟随链接和执行时关闭这四个标志。`O_NOFOLLOW` 在 arm64 上为 `0x8000`，在 x86-64 上为 `0x20000`。可以用[路径描述符](process-emulation.md#显式内存文件)进行相对目录查找，或引用已声明的末级符号链接。`poll` 返回 `POLLNVAL`。八个固定版本的 `pselect6` 在三个结果集合中都包含此位，见 [5.10 的回移实现](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/select.c)和 [6.18 的实现](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/select.c)。
+
 ## 复制普通文件
+
+LP64 客户程序在 x86-64 和 arm64 上调用 `fallocate` 的系统调用号分别为 285 和 47。API 28 支持按名称导入 `fallocate` 和 `fallocate64`，可在[跟踪分配的内存文件](process-emulation.md#显式内存文件)中预留或释放指定区间。
 
 LP64 客户程序在 x86-64 和 arm64 上调用 `sendfile` 的系统调用号分别为 40 和 71，`copy_file_range` 分别为 326 和 285。两者共用 [Linux 的文件游标和写入额度](process-emulation.md#显式内存文件)。API 28 的 Bionic 可以按名称导入 `sendfile` 和 `sendfile64`。调用 `copy_file_range` 时使用 `syscall` 或原始系统调用。
 

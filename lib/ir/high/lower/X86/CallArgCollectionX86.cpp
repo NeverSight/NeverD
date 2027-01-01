@@ -16,6 +16,7 @@
 #include "../CallArgCollectionDetail.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
@@ -154,7 +155,8 @@ bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info,
   return true;
 }
 
-void collectCallArgsX86(const CallArgScan &Scan, std::vector<ExprPtr> &Found,
+void collectCallArgsX86(const CallArgScan &Scan, const MedBlock &Block,
+                        std::vector<ExprPtr> &Found,
                         std::vector<ExprPtr> &Args) {
   const BinaryFormat Format =
       Scan.Image ? Scan.Image->abiFormat() : BinaryFormat::Unknown;
@@ -259,6 +261,28 @@ void collectCallArgsX86(const CallArgScan &Scan, std::vector<ExprPtr> &Found,
       }
       return true;
     });
+    // A push can dominate the call without belonging to its block or a
+    // linear predecessor window. Ask the ABI scan for common whole words
+    // only where the local scan left a measured stack position empty.
+    if (Format == BinaryFormat::ELF && Scan.CalleeInImage &&
+        Scan.CalleeRegisterArgs >= 0 && !Scan.HeaderVariadic &&
+        !Scan.TailJump && Scan.Function && Scan.CallStackOffsetOf &&
+        !Block.Preds.empty() &&
+        Block.Ops[Scan.CallIdx].CalleeVariadicRegisterFrom < 0 &&
+        static_cast<size_t>(Scan.CalleeStackArgs) <= Found.size() &&
+        std::find(Found.begin() + RegisterPositions,
+                  Found.begin() + Scan.CalleeStackArgs,
+                  nullptr) != Found.begin() + Scan.CalleeStackArgs) {
+      for (const auto &[Offset, Value] : reachingDirectCallStores(
+               *Scan.Function, Block, Scan.CallIdx, *Scan.Image, StackSlots,
+               Scan.CallStackOffsetOf)) {
+        auto &Slot = Found[RegisterPositions + Offset / SlotBytes];
+        if (!Slot && Value.Size == SlotBytes) {
+          Slot = Scan.ToExpr(Value);
+          PlacedByCallOffset = true;
+        }
+      }
+    }
   }
   // A summarized callee reads no stack slot past the last one its body, or
   // a tail call it makes, reads: an outgoing-area store beyond that belongs

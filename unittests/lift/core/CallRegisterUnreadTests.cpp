@@ -19,6 +19,7 @@
 #include "neverd/ir/low/DirectTailCall.h"
 #include "neverd/ir/low/RetainedCallReads.h"
 #include "neverd/ir/low/X86/X64HomeSlots.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -50,6 +51,119 @@ LocalRegisterEffect body(std::vector<RegisterStep> Steps) {
 bool unread(const std::map<va_t, GPRFamilyMask> &Proof, va_t Entry) {
   const auto It = Proof.find(Entry);
   return It != Proof.end() && (It->second & ScratchBit);
+}
+
+TEST(CallRegisterUnread, AArch64FixedCallDoesNotKillAForwardedWord) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  LowFunc F;
+  F.Entry = 0x1000;
+  LowBlock &B = F.Blocks.emplace_back();
+  B.Id = 0;
+  B.StartAddr = F.Entry;
+  LowOp Call;
+  Call.Addr = F.Entry;
+  Call.Opcode = NdOp::CALL;
+  Call.addInput(NdVar::address(0x2000, 8));
+  LowOp Write;
+  Write.Addr = F.Entry + 4;
+  Write.Opcode = NdOp::COPY;
+  Write.Output = NdVar::reg(a64reg::X2, 8);
+  Write.addInput(NdVar::scalar(1, 8));
+  LowOp Return;
+  Return.Addr = F.Entry + 8;
+  Return.Opcode = NdOp::RETURN;
+  B.Ops = {Call, Write, Return};
+  constexpr GPRFamilyMask Node = 1u << 2;
+  const std::map<va_t, GPRFamilyMask> Unary = {{0x2000, 1}};
+  const auto Proof = unreadAArch64Arguments(Image, F, Unary);
+  EXPECT_EQ(Proof & Node, Node);
+  EXPECT_EQ(Proof & 3, 0u); // X0/X1 can still carry implicit results.
+  EXPECT_EQ(unreadAArch64Arguments(Image, F, {}) & Node, 0u);
+  EXPECT_EQ(unreadAArch64Arguments(Image, F, {{0x2000, Node}}) & Node, 0u);
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F) & Node, 0u);
+  // A void result permits proving X0 unread, but only a known direct
+  // call contract can exclude an observation by the helper.
+  const std::map<va_t, GPRFamilyMask> NoArgs = {{0x2000, 0}};
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F, &NoArgs) & 1, 1u);
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F, &Unary) & 1, 0u);
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F) & 1, 0u);
+  // AAPCS64 permits the unary callee to preserve x2. Reading even w2
+  // afterwards still observes part of the entry word.
+  B.Ops[1].Opcode = NdOp::INT_ZEXT;
+  B.Ops[1].Inputs[0] = NdVar::reg(a64reg::X2, 4);
+  EXPECT_EQ(unreadAArch64Arguments(Image, F, Unary) & Node, 0u);
+  B.Ops[1].Inputs[0] = NdVar::reg(a64reg::X0, 4);
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F, &NoArgs) & 1, 0u);
+  // A verified callee writes X0 before the caller reads W0. Its entry
+  // precedes the caller; the proof must still be for the caller's body.
+  B.Ops[0].Inputs[0] = NdVar::address(0x800, 8);
+  RegisterStep Overwrite;
+  Overwrite.Kills = 1;
+  auto Leaf = body({Overwrite});
+  const LocalRegisterEffectRefs Callees = {{0x800, &Leaf}};
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F, nullptr, Callees) & 1, 1u);
+  Leaf.Blocks.front().Steps.front().Reads[0] = 4;
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F, nullptr, Callees) & 1, 0u);
+  Leaf = body({Overwrite});
+  B.Ops[1].Inputs[0] = NdVar::reg(a64reg::X1, 4);
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F, nullptr, Callees) & 2, 0u);
+  Leaf.Incomplete = true;
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F, nullptr, Callees) & 1, 0u);
+  B.Ops[1] = Write;
+  B.Ops[0].Opcode = NdOp::INDIR_CALL;
+  B.Ops[0].Inputs[0] = NdVar::reg(a64reg::X9, 8);
+  EXPECT_EQ(unreadAArch64Arguments(Image, F, Unary) & Node, 0u);
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F, &NoArgs) & 1, 0u);
+  B.Ops[0] = Call;
+  F.UnsafeIndirectBranchAddresses.insert(F.Entry);
+  EXPECT_EQ(unreadAArch64Arguments(Image, F, Unary), 0u);
+}
+
+TEST(CallRegisterUnread, AArch64ResultIsObservedOnEveryExit) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  LowFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(3);
+  auto &Entry = F.Blocks.front();
+  Entry.Id = 0;
+  Entry.StartAddr = F.Entry;
+  Entry.Succs = {1, 2};
+  LowOp Branch;
+  Branch.Addr = F.Entry;
+  Branch.Opcode = NdOp::COND_BR;
+  Branch.addInput(NdVar::address(0x1020, 8));
+  Branch.addInput(NdVar::reg(a64reg::X2, 4));
+  Entry.Ops.push_back(Branch);
+  for (int I : {1, 2}) {
+    auto &Arm = F.Blocks[I];
+    Arm.Id = I;
+    Arm.StartAddr = I == 1 ? F.Entry + 4 : 0x1020;
+    Arm.Preds = {0};
+    LowOp Write;
+    Write.Addr = Arm.StartAddr;
+    Write.Opcode = NdOp::COPY;
+    Write.Output = NdVar::reg(a64reg::X0, 8);
+    Write.addInput(NdVar::scalar(I, 8));
+    LowOp Return;
+    Return.Addr = Arm.StartAddr + 4;
+    Return.Opcode = NdOp::RETURN;
+    Arm.Ops = {Write, Return};
+  }
+  // X0 is replaced on both arms. X1 can be an implicit second result.
+  EXPECT_EQ(unreadAArch64Arguments(Image, F, {}) & 7, 1u);
+  auto &Second = F.Blocks[2].Ops.front();
+  Second.Inputs[0] = NdVar::reg(a64reg::X0, 4);
+  Second.Opcode = NdOp::INT_ZEXT;
+  EXPECT_EQ(unreadAArch64Arguments(Image, F, {}) & 1, 0u);
+  F.Blocks[2].Ops.erase(F.Blocks[2].Ops.begin());
+  EXPECT_EQ(unreadAArch64Arguments(Image, F, {}) & 1, 0u);
+  EXPECT_EQ(unreadAArch64VoidArguments(Image, F) & 1, 1u);
 }
 
 TEST(CallRegisterUnread, AFullOverwriteStopsReadsAcrossEmptySteps) {

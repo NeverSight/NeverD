@@ -64,15 +64,19 @@ bool CFGBuilder::isValidTarget(const BinaryImage &Img, va_t Target,
   if (!Seg || !Img.hasExecutableCodeOwnerAt(Target, ExecutableCodeOwners))
     return false;
 
+  auto OwnsFragment = [&] {
+    return FuncEntry == CurrentFuncEntry && CurrentImg == &Img
+               ? isCurrentOwnedFragment(Target)
+               : isExplicitlyOwnedFunctionFragment(Img, FuncEntry, Target,
+                                                   ExecutableCodeOwners);
+  };
   // Distance is only a heuristic for ownership; a chained/cold fragment that
   // runtime unwind metadata links back to this exact function may lie farther
   // away (MSVC moves cold switch arms to the end of the section).
   uint64_t Dist = Target > FuncEntry ? Target - FuncEntry : FuncEntry - Target;
   const bool LeafColdPart =
       FuncEntry == CurrentFuncEntry && isFramelessLeafColdPart(Img, Target);
-  if (Dist > limits::kMaxJumpTargetDistance && !LeafColdPart &&
-      !isExplicitlyOwnedFunctionFragment(Img, FuncEntry, Target,
-                                         ExecutableCodeOwners))
+  if (Dist > limits::kMaxJumpTargetDistance && !LeafColdPart && !OwnsFragment())
     return false;
 
   uint32_t Align = getInsnAlignment();
@@ -89,9 +93,7 @@ bool CFGBuilder::isValidTarget(const BinaryImage &Img, va_t Target,
   // A chained unwind fragment has its own runtime range start, but is still
   // part of the current function's control flow.  That explicit ownership
   // takes precedence over the generic entry boundary.
-  if (isKnownFunctionEntry(Target) && Target != FuncEntry &&
-      !isExplicitlyOwnedFunctionFragment(Img, FuncEntry, Target,
-                                         ExecutableCodeOwners))
+  if (isKnownFunctionEntry(Target) && Target != FuncEntry && !OwnsFragment())
     return false;
 
   // Once the detector has a symbol/unwind/next-entry boundary, distance is no
@@ -106,9 +108,7 @@ bool CFGBuilder::isValidTarget(const BinaryImage &Img, va_t Target,
   if (CurrentFuncRange &&
       (Target < CurrentFuncRange->first ||
        Target >= CurrentFuncRange->second) &&
-      !LeafColdPart &&
-      !isExplicitlyOwnedFunctionFragment(Img, FuncEntry, Target,
-                                         ExecutableCodeOwners)) {
+      !LeafColdPart && !OwnsFragment()) {
     const auto Decoded = Insns.find(Target);
     const bool DecodedHere =
         AllowDecodedContinuation && Decoded != Insns.end() &&
@@ -135,8 +135,8 @@ CFGBuilder::targetCheckWork(const BinaryImage &Img) const {
     return Work;
   };
   // An index of this image finds an owner by search; the image itself walks
-  // the whole list, and looks up the storage of each import on its way. The
-  // bytes of an instruction wider than one are always asked of the image.
+  // the whole list, and looks up the storage of each import on its way.
+  // The index proves containment by one owner at every instruction width.
   const bool Indexed =
       ExecutableCodeOwners && ExecutableCodeOwners->fragmentLookupWork(Img);
   const auto Owners = [&](size_t Count) {
@@ -148,11 +148,8 @@ CFGBuilder::targetCheckWork(const BinaryImage &Img) const {
       !detail::addLinearComparisonWork(Work, Img.Segments.size(), 19) ||
       !detail::addLinearComparisonWork(Work, Img.Sections.size(), 12) ||
       !detail::addLinearComparisonWork(Work, Img.ImportStubRanges.size(), 3) ||
-      !detail::addLinearComparisonWork(Work,
-                                       getInsnAlignment() == 1
-                                           ? Owners(Img.Symbols.size())
-                                           : Img.Symbols.size(),
-                                       4) ||
+      !detail::addLinearComparisonWork(Work, Owners(Img.Symbols.size()),
+                                       Indexed ? 5 : 4) ||
       !detail::addLinearComparisonWork(Work, Owners(Img.KnownCodeRanges.size()),
                                        2) ||
       !detail::addLinearComparisonWork(Work, Owners(Img.Imports.size()),
@@ -195,8 +192,7 @@ bool CFGBuilder::sanityCheckTargets(const BinaryImage &Img,
     if (Dist > limits::kMaxJumpTargetDistance &&
         EntryDist > limits::kMaxJumpTargetDistance &&
         !isFramelessLeafColdPart(Img, Targets[I]) &&
-        !isExplicitlyOwnedFunctionFragment(Img, CurrentFuncEntry, Targets[I],
-                                           ExecutableCodeOwners)) {
+        !isCurrentOwnedFragment(Targets[I])) {
       TruncAt = I;
       break;
     }
@@ -223,8 +219,7 @@ bool CFGBuilder::sanityCheckTargets(const BinaryImage &Img,
       ++InvalidCount;
 
     if (isKnownFunctionEntry(Targets[I]) && Targets[I] != CurrentFuncEntry &&
-        !isExplicitlyOwnedFunctionFragment(Img, CurrentFuncEntry, Targets[I],
-                                           ExecutableCodeOwners))
+        !isCurrentOwnedFragment(Targets[I]))
       ++InvalidCount;
   }
 

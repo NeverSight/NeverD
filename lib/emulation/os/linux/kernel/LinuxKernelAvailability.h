@@ -16,7 +16,7 @@ struct GKIRules {
   uint32_t PidFDNonLeaderError;
   LinuxXAttrQueryImport XAttrQueryImport;
   bool EventFDExactWrite;
-  bool DupFDQuery;
+  bool DescriptorQueries;
   // A zero value means this release predates pidfd signal scopes.
   int32_t PidFDSelfGroup;
   FutexABI Futex;

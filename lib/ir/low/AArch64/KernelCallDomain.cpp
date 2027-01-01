@@ -15,6 +15,7 @@
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -23,6 +24,12 @@
 #include <optional>
 
 namespace neverd::aarch64 {
+
+unsigned kernelGuardOffset(const BinaryImage &Img, va_t Entry) {
+  const auto *Bytes = Img.readVA(Entry, 4);
+  return Bytes && readLE<uint32_t>(Bytes) == kBTI_C ? 8 : 4;
+}
+
 namespace {
 
 // A linked ELF records global and weak functions as exports (including
@@ -116,31 +123,24 @@ bool frameReference(const BinaryImage &Img, const Segment &S, size_t At,
 // Read the current mapped words, not a cached list from before a byte edit.
 // In particular, an ADRP of the same page is ambiguous unless a neighboring
 // ADD consumes and replaces that base with a different address.
-bool collect(const BinaryImage &Img, va_t Entry, bool Forwarded,
-             llvm::SmallVectorImpl<CallSite> &Calls) {
-  if (!privateEntry(Img, Entry))
-    return false;
+bool checkReferences(const BinaryImage &Img, va_t Entry,
+                     const KernelTableUse *Table, const auto &Exposed,
+                     const auto &Page, const auto &DirectEdge) {
   const auto &K = *Img.AArch64LinuxKernel;
-  const va_t Linked = K.LinkedTextBase.value_or(Img.Base) + (Entry - Img.Base);
-  auto Exposed = [&](va_t VA) {
-    return VA == Entry || VA == Linked || VA == Entry + 4 || VA == Linked + 4;
-  };
   for (const auto &R : Img.Relocations)
     if (R.HasExplicitAddend && Exposed(static_cast<va_t>(R.Addend)))
       return false;
   for (const auto &A : K.Alternatives)
-    if (Exposed(A.DirectTarget) || (Entry - 4 - A.Site < A.Size) ||
-        Entry - A.Site < A.Size || Entry + 4 - A.Site < A.Size)
+    if (Exposed(A.DirectTarget) || Exposed(A.Site) ||
+        (Entry != InvalidVA && Entry - 4 - A.Site < A.Size))
       return false;
   for (const auto &T : K.ReplacementTransfers)
     if (Exposed(T.Target))
       return false;
   for (const auto &J : K.JumpLabels)
-    if (Exposed(J.Target) || J.Site == Entry - 4 || J.Site == Entry ||
-        J.Site == Entry + 4)
+    if (Exposed(J.Target) || (Entry != InvalidVA && J.Site == Entry - 4) ||
+        Exposed(J.Site))
       return false;
-  std::optional<va_t> Forward;
-  const auto Count = Calls.size();
   for (const Segment &S : Img.Segments) {
     const auto *Bytes = S.Data.data();
     for (size_t I = 0; I + 4 <= S.Data.size(); I += 4) {
@@ -149,15 +149,17 @@ bool collect(const BinaryImage &Img, va_t Entry, bool Forwarded,
       const va_t PC = S.VA + I;
       const uint32_t Word = readLE<uint32_t>(Bytes + I);
       const va_t Relative = PC + static_cast<int32_t>(Word);
-      if ((Relative == Entry || Relative == Entry + 4) &&
-          !frameReference(Img, S, I, Entry))
+      if (Exposed(Relative) &&
+          (Entry == InvalidVA || !frameReference(Img, S, I, Entry)))
         return false;
       if (!S.isExecutable() && Img.isELF())
         continue;
       if (auto Addr = decodePCRelativeAddress(Word, PC)) {
-        if (Exposed(*Addr))
+        // Only the proved self-relative ADR in the dispatch is a local
+        // numeric anchor. In particular an ADR elsewhere still escapes.
+        if (Exposed(*Addr) && !(Table && PC == Table->Anchor && *Addr == PC))
           return false;
-        if ((Word & kADRP_Mask) == kADRP_Op && *Addr == (Entry & kPageMask)) {
+        if ((Word & kADRP_Mask) == kADRP_Op && Page(*Addr)) {
           if (I + 8 > S.Data.size())
             return false;
           const uint32_t Add = readLE<uint32_t>(Bytes + I + 4);
@@ -174,40 +176,92 @@ bool collect(const BinaryImage &Img, va_t Entry, bool Forwarded,
                  : branch::a64ConditionalBranchDisplacement(Word);
       if (!Offset || !Exposed(PC + *Offset))
         continue;
-      if (PC + *Offset != Entry || !S.isExecutable() ||
-          K.isReplacementStorage(PC))
+      if (!DirectEdge(S, I, PC, Word, PC + *Offset))
         return false;
-      const auto From = owner(Img, PC);
-      if (!From || *From == Entry)
-        return false;
-      if (branch::A64BranchLink.matches(Word)) {
-        if (Calls.size() == limits::kMaxScalarBranchFiniteValues)
-          return false;
-        Calls.push_back({*From, PC, Entry});
-        continue;
-      }
-      // CMP Wn,#imm; B.cond next_function. This entry writes only NZCV.
-      // Recheck its private callers, including any bypass of the CMP, and
-      // union their inputs. A tail jump or a second forwarding hop is unknown.
-      if (Forwarded || Forward || !branch::A64ConditionalBranch.matches(Word) ||
-          PC != *From + 4 || I < 4 ||
-          (readLE<uint32_t>(Bytes + I - 4) & 0xff80001fu) != 0x7100001fu)
-        return false;
-      Forward = *From;
     }
   }
-  return Calls.size() != Count &&
-         (!Forward || collect(Img, *Forward, true, Calls));
+  return true;
+}
+
+bool collect(const BinaryImage &Img, va_t Entry, bool Forwarded,
+             llvm::SmallVectorImpl<CallSite> &Calls,
+             const KernelTableUse *Table) {
+  if (!privateEntry(Img, Entry))
+    return false;
+  const auto &K = *Img.AArch64LinuxKernel;
+  const va_t Linked = K.LinkedTextBase.value_or(Img.Base) + (Entry - Img.Base);
+  const auto Last =
+      Table ? Table->Branch - Entry : kernelGuardOffset(Img, Entry);
+  auto Exposed = [&](va_t VA) {
+    return VA - Entry <= Last || VA - Linked <= Last;
+  };
+  std::optional<va_t> Forward;
+  const auto Count = Calls.size();
+  auto DirectEdge = [&](const Segment &S, size_t I, va_t PC, uint32_t Word,
+                        va_t Target) {
+    if (Target != Entry || !S.isExecutable() || K.isReplacementStorage(PC))
+      return false;
+    const auto From = owner(Img, PC);
+    if (!From || *From == Entry)
+      return false;
+    if (branch::A64BranchLink.matches(Word)) {
+      if (Calls.size() == limits::kMaxScalarBranchFiniteValues)
+        return false;
+      Calls.push_back({*From, PC, Entry});
+      return true;
+    }
+    // CMP Wn,#imm; B.cond next_function. This entry writes only NZCV.
+    // Recheck its private callers, including any bypass of the CMP, and
+    // union their inputs. A tail jump or a second forwarding hop is unknown.
+    if (Table || Forwarded || Forward ||
+        !branch::A64ConditionalBranch.matches(Word) ||
+        PC != *From + kernelGuardOffset(Img, *From) || I < 4 ||
+        (readLE<uint32_t>(S.Data.data() + I - 4) & 0xff80001fu) != 0x7100001fu)
+      return false;
+    Forward = *From;
+    return true;
+  };
+  auto Page = [&](va_t VA) { return VA == (Entry & kPageMask); };
+  return checkReferences(Img, Entry, Table, Exposed, Page, DirectEdge) &&
+         Calls.size() != Count &&
+         (!Forward || collect(Img, *Forward, true, Calls, Table));
 }
 
 } // namespace
 
+bool KernelCallerInputs::closed() const {
+  if (Sites.empty())
+    return false;
+  const auto &K = *Img.AArch64LinuxKernel;
+  llvm::SmallDenseSet<va_t, 8> Pages;
+  for (va_t PC : Sites) {
+    if (PC == Img.Entry || Img.RuntimeFunctionAddrs.count(PC) ||
+        llvm::binary_search(K.EmbeddedTextStarts, PC))
+      return false;
+    Pages.insert(PC & kPageMask);
+  }
+  // Reject address-taken slices and direct entries not seen by the
+  // reaching-definition walk. A normal call to the owner's entry is fine.
+  const auto [First, Last] = std::minmax_element(Sites.begin(), Sites.end());
+  const va_t Slide = K.LinkedTextBase.value_or(Img.Base) - Img.Base;
+  auto Contains = [&](va_t VA) {
+    return VA - *First <= *Last - *First && Sites.contains(VA);
+  };
+  return checkReferences(
+      Img, InvalidVA, nullptr,
+      [&](va_t VA) { return Contains(VA) || (Slide && Contains(VA - Slide)); },
+      [&](va_t VA) { return Pages.contains(VA); },
+      [&](const Segment &, size_t, va_t PC, uint32_t, va_t Target) {
+        return LocalEdges.contains({PC, Target});
+      });
+}
+
 bool visitKernelCalls(
     const BinaryImage &Img, va_t Entry, CallerLift Lift,
-    llvm::function_ref<bool(const LowFunc &, const LowBlock &, unsigned)>
-        Visit) {
+    llvm::function_ref<bool(const LowFunc &, const LowBlock &, unsigned)> Visit,
+    const KernelTableUse *Table) {
   llvm::SmallVector<CallSite, 8> Calls;
-  if (!collect(Img, Entry, false, Calls))
+  if (!collect(Img, Entry, false, Calls, Table))
     return false;
   llvm::sort(Calls, [](const CallSite &A, const CallSite &B) {
     return A.Owner < B.Owner;

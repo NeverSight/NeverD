@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ Gli altri target hanno ciascuno una propria guida:
 | **SPARC** ELF | Sperimentale. SPARC32 (V8, V8+) e SPARC64 (V9), big-endian: un sottoinsieme di istruzioni intere con delay slot, finestre di registri, import PLT e codice indipendente dalla posizione di GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, immagine applicativa ESP | Sperimentale. Codice little-endian ESP32 ed ESP8266 con le ABI a finestre e CALL0, e immagini applicative di ESP32, ESP32-S2 ed ESP32-S3: finestre di registri, literal pool, cicli a overhead zero, virgola mobile a precisione singola, operazioni atomiche e i registri propri del processore. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Sperimentale. Eseguibili per microcontrollori AVR a 8 bit dei core da avr2 ad avr6, come li collegano avr-gcc e Clang: operazioni a 16 bit su coppie di registri, stack frame, flag, istruzioni di salto condizionato e memoria di programma. | [AVR](../avr.md) |
+| Cartuccia per **Game Boy Advance** | Sperimentale. Rilevamento dell’intestazione, mappatura della ROM e analisi del codice ARM/Thumb raggiungibile. | [Analisi delle cartucce](../game-boy-advance.md) |
 | **Motorola 68000** ELF e binari piatti | Conversione sperimentale delle istruzioni su interi in IR e generazione di C per file oggetto big-endian, eseguibili statici e cartucce Mega Drive con mappatura lineare. Per i binari piatti si può scegliere anche il 68010 o il 68020. | [Analisi del 68000](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | Supporto sperimentale per immagini ELF32 big-endian con collegamento statico nella memoria locale. Il codice C copre le operazioni intere e in virgola mobile. L’accesso ai dispositivi richiede funzioni esterne. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Tutti i 150 opcode assegnati fino a Fusaka → LLVM `i256`, C23 `_BitInt(256)` e Solidity. | [EVM](evm.md) |
@@ -160,7 +161,11 @@ Gli archivi ZIP della CLI e della versione desktop per Windows contengono `bin/`
 
 Il canale predefinito è nightly. Fissare un canale o un tag pubblicato con `NEVERD_CHANNEL=stable` o `NEVERD_VERSION=v3389.0.1`. Dopo l’installazione, `neverd update` scarica l’archivio CLI corrispondente a questa installazione.
 
-Il pacchetto CLI per macOS non è ancora firmato. Se Gatekeeper blocca `neverd`, rimuovere l’attributo di quarantena con `xattr -dr com.apple.quarantine ~/.neverd` oppure usare il percorso della directory estratta. `install.sh` esegue lo stesso comando `xattr` su macOS quando `xattr` è disponibile.
+Il pacchetto CLI include anche l’area di lavoro da terminale di Harness e il runtime necessario. Eseguire `neverd-harness-tui` o il suo alias breve `ndh-tui` per aprirla.
+
+A partire dalla versione nightly `v3389.0.1-nightly.20270101`, la CLI autonoma per macOS è firmata con Developer ID e autenticata da Apple (notarizzazione). L’installazione con `curl ... | sh` usa `neverd-<version>-cli-macos-arm64.tar.xz`, mentre `neverd-<version>-cli-macos-arm64.zip` è disponibile per il download manuale. Le installazioni con `curl ... | sh` funzionano direttamente. Se si scarica manualmente lo ZIP con un browser, non è più necessario eseguire `xattr`: macOS verifica online la notarizzazione al primo avvio.
+
+I pacchetti CLI non includono il database delle firme su nessuna piattaforma; il database viene scaricato quando serve.
 
 **Con un assistente IA:** inserire il percorso visualizzato dopo `AI skill:` in una richiesta come questa:
 
@@ -204,6 +209,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | Compila i test unitari |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Test semantici che dipendono da Unicorn (con `BUILD_TESTING=ON`) |
 
+Se Gatekeeper blocca una build macOS compilata autonomamente a causa della quarantena, eseguire `xattr -dr com.apple.quarantine <path>` su tale build prima di avviarla.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## Ambiente desktop
@@ -211,6 +218,21 @@ cmake --build build --target check-neverd
 L’[ambiente desktop](gui.md) opzionale segue il layout e le scorciatoie dei classici disassemblatori interattivi, con viste di disassemblaggio, grafo, pseudocodice, IR, esadecimale ed elenchi, un tema in stile Visual Studio Code, 11 lingue dell’interfaccia e database di progetto `.nddb`. L’analisi viene eseguita in un processo worker separato che non dipende da Qt, quindi le build solo CLI restano indipendenti da Qt. Il [registro di validazione](gui-qualification.md) elenca i flussi di lavoro supportati e le verifiche di piattaforma ancora necessarie prima del rilascio.
 
 ![Ambiente desktop di NeverD con tema scuro: elenco delle funzioni, disassemblato AArch64, pseudocodice e finestra Output](../assets/neverd-workbench.jpg)
+
+**Installazione della versione desktop.** Scaricare i pacchetti desktop da [GitHub Releases](https://github.com/NeverSight/NeverD/releases). A partire dalla versione nightly `v3389.0.1-nightly.20270101`, macOS offre due pacchetti desktop:
+
+- **Firmato e autenticato da Apple (consigliato):** `neverd-<version>-macos-arm64.pkg` è firmato con Developer ID e autenticato da Apple. Installarlo direttamente, senza avvisi di Gatekeeper e senza eseguire `xattr`. Non include il voluminoso database delle firme. La prima volta che si applicano le firme, l’ambiente desktop propone di scaricare il database da GitHub in `~/Library/Application Support/NeverD/signature`; è necessaria una connessione a Internet. Se `NEVERD_SIGNATURE_DIR` indica una directory contenente un database delle firme esistente, NeverD può leggerlo da lì.
+- **Non firmato:** `neverd-<version>-macos-arm64.tar.xz` non è firmato, ma include il database delle firme e quindi funziona offline. Prima del primo avvio, eseguire `xattr -dr com.apple.quarantine <path>`.
+
+Su Linux e Windows, i pacchetti desktop completi continuano a includere il database delle firme.
+
+**Installazione su Windows.** Scegliere `<arch>` = `x64` o `arm64` in base al proprio computer. Entrambi i pacchetti desktop includono il database delle firme.
+
+- **Programma di installazione (consigliato):** Eseguire `neverd-<version>-windows-<arch>-setup.exe`. Per impostazione predefinita richiede i permessi di amministratore e installa NeverD per tutti gli utenti in `%ProgramFiles%\NeverD`. In alternativa, è possibile installarlo solo per l'utente corrente in `%LOCALAPPDATA%\Programs\NeverD`. Crea collegamenti nel menu Start per NeverD e NeverD Harness e, per impostazione predefinita, collegamenti sul desktop e una voce PATH per gli strumenti da riga di comando. Eseguire un programma di installazione più recente per aggiornare l'installazione esistente. Per disinstallare, usare Impostazioni di Windows → App; i dati utente in AppData vengono conservati.
+- **ZIP portabile:** Estrarre l'intero contenuto di `neverd-<version>-windows-<arch>.zip` in una cartella vuota ed eseguire `bin\neverd-gui.exe` o `bin\neverd-harness-gui.exe`. Il file ZIP non crea collegamenti.
+- **CLI con PowerShell:** Installare solo gli strumenti da riga di comando autonomi, incluso l'ambiente di lavoro nel terminale, con `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+I pacchetti Windows attualmente non sono firmati. Al primo avvio di un programma di installazione scaricato tramite browser, Windows SmartScreen potrebbe mostrare un avviso relativo a un autore sconosciuto. Selezionare una sola volta **Ulteriori informazioni → Esegui comunque**. Le applicazioni installate non mostrano nuovamente questo avviso. L'installazione della CLI con il comando PowerShell non attiva SmartScreen.
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +260,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | conteggi | Elabora ogni funzione caricata con il C predefinito; ogni corpo viene scartato dopo il controllo |
 | `decompile --llvm` | `.c` | Tramite LLVM IR e l’ottimizzatore |
 | `decompile --stack-layout` | `.c` | Nel codice C mostra la disposizione completa dello stack anziché la vista compatta delle variabili locali, anche con `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Assegna i nomi alle variabili locali indipendenti in base allo [scostamento dal puntatore dello stack (SP) all’ingresso della funzione](../gui-stack-frame.md), ad esempio `local_C` per SP − 12 |
 | `decompile --devirtualize` | `.c` + JSON opzionale | Recupero sperimentale di interpreti x64; richiede `--func`; vedi il [contratto e gli esempi](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudocodice veloce per la lettura; non ricompilabile |
 | `wasm` | `.c` / JSON | [Moduli binari WebAssembly](../wasm.md) |

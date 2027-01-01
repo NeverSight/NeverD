@@ -100,7 +100,7 @@ LinuxFiles::readDescriptor(ServiceKind Kind, uint32_t FD, uint64_t Address,
                            const std::optional<LinuxKernelOptions> &Kernel,
                            ProcessResult &Result, ThreadContext *Thread) {
   using Reply = std::optional<uint64_t>;
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   auto &D = *I->second;
@@ -170,7 +170,7 @@ LinuxFiles::readDescriptor(ServiceKind Kind, uint32_t FD, uint64_t Address,
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::seekDescriptor(uint32_t FD, uint64_t Offset, uint32_t Whence,
                            ProcessResult &Result) {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
   if (Whence > SeekHole)
@@ -299,7 +299,7 @@ LinuxFiles::positionedIO(ServiceKind Kind, const ProcessServiceEvent &Event,
   // nonseekable provider before touching any guest iovec.
   if (Offset > MaxSignedIOSize)
     return Reply(uint64_t(0) - InvalidArgument);
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   const auto &D = *I->second;
@@ -358,7 +358,7 @@ LinuxFiles::mappingFile(uint32_t FD, ProcessResult &Result) const {
     unsupported(Result, FileInputsMissing);
     return std::monostate{};
   }
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
   if (const auto *File = std::get_if<OpenFile>(I->second.get())) {
@@ -433,11 +433,12 @@ uint64_t LinuxFiles::seek(OpenFile &File, uint64_t Offset, uint32_t Whence) {
       File.Offset = Whence == SeekData ? Offset : Size;
       return File.Offset;
     }
-    const auto &Pages = I->second.AllocatedPages;
+    const auto &Pages = I->second.DataPages;
     uint64_t Page = Offset / MemoryFilePageSize;
     auto Next = Pages.lower_bound(Page);
     if (Whence == SeekData) {
-      if (Next == Pages.end())
+      // Repeated KEEP_SIZE allocations can initialize pages past EOF.
+      if (Next == Pages.end() || *Next * MemoryFilePageSize >= Size)
         return uint64_t(0) - NoDeviceOrAddress;
       File.Offset = std::max(Offset, *Next * MemoryFilePageSize);
     } else {

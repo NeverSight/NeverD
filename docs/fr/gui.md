@@ -88,6 +88,8 @@ Un double-clic sur un nom de fonction dans une vue de code la suit dans la même
 
 Dans le pseudo-code, double-cliquez sur le nom d’une fonction auxiliaire intégrée à NeverD, comme `neverd_x86_write_mxcsr`. Les déclarations se déplient et la vue affiche la définition dans le même volet. Appuyez sur **Esc** pour revenir à l’emplacement exact de l’appel. La vue retrouve sa position de défilement et les déclarations leur état initial, replié ou déplié. Pour revoir la définition, choisissez **Aller à la position suivante** dans la barre d’outils ou appuyez sur **Ctrl+Enter**.
 
+Les flèches en pointillés du graphe indiquent les transferts sur exception vers le code de reprise du noyau, et non les branchements ordinaires ou la poursuite en séquence.
+
 ## Disposition
 
 Un démarrage sans fichier n’affiche que le démarrage rapide, et **Afficher au démarrage** décide si le démarrage suivant l’affiche encore ; **Fichier → Démarrage rapide** l’affiche à tout moment. Chaque fichier récent montre son format (ELF, PE, Mach-O, base de données NeverD ou binaire brut), son nom, son dossier et sa dernière ouverture. La position, la taille et l’état agrandi de la fenêtre ne sont restaurés qu’une fois au démarrage, le plein écran F11 dure le temps de l’exécution en cours, et **Fenêtres → Charger le bureau** restaure aussi la géométrie de fenêtre enregistrée. Le bureau par défaut contient :
@@ -183,7 +185,7 @@ Les informations de débogage sont proposées avant le chargement du fichier, un
 
 - Un PE qui nomme un PDB dans son enregistrement CodeView demande **Charger un fichier PDB**. **Oui** charge une copie correspondante ou la télécharge depuis le premier serveur de symboles du chemin de recherche (`_NT_ALT_SYMBOL_PATH` et `_NT_SYMBOL_PATH`, par défaut le serveur public de Microsoft), en n’envoyant que le nom et l’identité de build du PDB ; la CLI utilise `--symbol-path` et `--download-symbols`.
 - Une image ELF ou Mach-O avec DWARF demande **Informations DWARF trouvées**. La boîte de dialogue nomme le fichier qui les contient, trouvé dans l’ordre de GDB (`.dSYM`, le répertoire build-ID, `.gnu_debuglink` et les fichiers `.debug` séparés) ; la CLI le refuse avec `--no-dwarf`.
-- Une MAP d’éditeur de liens ne se charge que pour une image qu’aucun PDB ni DWARF ne décrit, après avoir demandé **Fichier MAP trouvé** ; `--map`, `--no-map` et `--map-unchecked` la contrôlent.
+- Une MAP d’éditeur de liens ne se charge que pour une image qu’aucun PDB ni DWARF ne décrit, après avoir demandé **Fichier MAP trouvé** ; `--map`, `--no-map` et `--map-unchecked` la contrôlent. Si la compilation diffère, la boîte de dialogue compare les horodatages ou les positions de la section, ou indique le nombre de fonctions hors du code. **Sans MAP** ouvre par défaut le fichier sans ces noms. **Charger quand même** les ajoute sans vérification.
 - Une image avec une table de symboles statique demande d’abord **Table des symboles trouvée**, puisque n’importe qui peut y écrire des noms trompeurs ; `--no-symtab` ignore la table.
 
 **Fichier → Charger un fichier** permet plus tard de charger un **Fichier PDB**, un **Fichier DWARF** ou un **Fichier MAP** dans l’image ouverte, et **Fichier d’en-tête C** (Ctrl+F9) ouvre l’éditeur de types locaux avec les déclarations d’un en-tête. Un PE sans identité CodeView peut faire confirmer pour l’analyse un PDB choisi après des contrôles de machine et de disposition des sections, et `--pdb <file> --pdb-unverified` fait de même en ligne de commande.

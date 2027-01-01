@@ -10,6 +10,8 @@
 
 #include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 
+#include "XenCall.h"
+
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <capstone/capstone.h>
 #include <cstdint>
+#include <iterator>
 #include <string>
 
 namespace neverd {
@@ -724,6 +727,116 @@ std::string entryAssembly(const BinaryImage &Image, const Symbol &S,
     Text += "\n\tjmp " + Fallthrough->Name;
   return Text;
 }
+
+std::string physicalReturn(const BinaryImage &Image, va_t PC, uint64_t Size) {
+  const auto Len = getDirectBranchLength(Image.Arch);
+  if ((Size != 1 && Size != Len) || !isX86LinuxPlainReturn(Image, PC))
+    return {};
+  const auto *Code = Image.readVA(PC, Size);
+  if (!Code)
+    return {};
+  if (Size == 1)
+    return Code[0] == 0xc3 ? "ret" : "";
+  const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Code, Len, PC,
+                                       {.Jumps = true});
+  if (Jump && Jump->target())
+    if (const auto *To = linked(Image, *Jump->target());
+        To && To->Name == "__x86_return_thunk")
+      return "jmp __x86_return_thunk";
+  return {};
+}
+
+// arch/x86/kernel/cpu/amd.c: the empty side of ALTERNATIVE is not a
+// pure operation. Prove the register setup and the replacement together,
+// then retain the linked choice instead of picking a CPU feature at lift time.
+std::string dividerFrame(const BinaryImage &Image, const Symbol &Entry) {
+  const auto Alt = x86LinuxSingleAlternative(Image, Entry);
+  // Only a feature test (possibly inverted), never a direct-call fixup.
+  if (!Alt || Alt->Feature >> 17 || Alt->SiteSize != Alt->ReplacementSize)
+    return {};
+  const va_t After = Alt->Site + Alt->SiteSize;
+  const auto Return =
+      physicalReturn(Image, After, Entry.Addr + Entry.Size - After);
+  auto *Replacement = Image.readVA(Alt->Replacement, Alt->ReplacementSize);
+  auto *Code = Image.readVA(Entry.Addr, Entry.Size);
+  if (!Replacement || !Code || Return.empty())
+    return {};
+  const bool Wide = Image.Arch == Arch::X64;
+  FrameDecoder D(Wide ? CS_MODE_64 : CS_MODE_32);
+  size_t Left = Alt->ReplacementSize;
+  uint64_t PC = Alt->Replacement;
+  const auto *Div = D.read(Replacement, Left, PC);
+  if (!Div || Left || Div->id != X86_INS_DIV)
+    return {};
+  const auto &X = Div->detail->x86;
+  if (X.op_count != 1 || X.operands[0].type != X86_OP_REG ||
+      X.operands[0].size != 4)
+    return {};
+  const auto Divisor = X.operands[0].reg;
+  if (Divisor != X86_REG_ECX &&
+      !(Wide && (Divisor == X86_REG_EDI || Divisor == X86_REG_ESI ||
+                 (Divisor >= X86_REG_R8D && Divisor <= X86_REG_R11D))))
+    return {};
+  std::string Selected;
+  appendInstruction(Selected, *Div);
+
+  // FrameDecoder uses AT&T operand order. Only full 32-bit writes can
+  // establish the three inputs. A value read before its definition is
+  // unknown, not an implicit zero.
+  llvm::SmallDenseMap<unsigned, uint32_t, 4> Values;
+  std::string Text;
+  PC = Entry.Addr;
+  Left = Alt->Site - PC;
+  while (Left) {
+    const auto *I = D.read(Code, Left, PC);
+    if (!I)
+      return {};
+    if (I->address != Entry.Addr ||
+        I->id != (Wide ? X86_INS_ENDBR64 : X86_INS_ENDBR32)) {
+      const auto &Args = I->detail->x86;
+      if (Args.op_count != 2 || Args.operands[1].type != X86_OP_REG ||
+          Args.operands[1].size != 4)
+        return {};
+      const auto Dest = Args.operands[1].reg;
+      if ((Dest != X86_REG_EAX && Dest != X86_REG_EDX && Dest != Divisor) ||
+          Values.contains(Dest))
+        return {};
+      const auto &Src = Args.operands[0];
+      if (I->id == X86_INS_XOR && Src.type == X86_OP_REG && Src.reg == Dest)
+        Values[Dest] = 0;
+      else if (I->id == X86_INS_MOV && Src.type == X86_OP_IMM)
+        Values[Dest] = uint32_t(Src.imm);
+      else if (I->id == X86_INS_MOV && Src.type == X86_OP_REG &&
+               Values.contains(Src.reg))
+        Values[Dest] = Values.lookup(Src.reg);
+      else
+        return {};
+    }
+    appendInstruction(Text, *I);
+    Text += "\n\t";
+  }
+  if (Values.size() != 3 || Values.lookup(X86_REG_EAX) ||
+      Values.lookup(X86_REG_EDX) || Values.lookup(Divisor) != 1)
+    return {};
+  Left = Alt->SiteSize;
+  Text += "661:";
+  while (Left) {
+    const auto *I = D.read(Code, Left, PC);
+    if (!I || I->id != X86_INS_NOP)
+      return {};
+    // A two-byte NOP can disassemble as just 'nop'. Retain the precise
+    // patch span, even when the assembler would choose a shorter encoding.
+    for (unsigned J = 0; J < I->size; ++J)
+      Text += "\n\t.byte " + std::to_string(I->bytes[J]);
+  }
+  Text += "\n662:\n\t.pushsection .altinstructions,\"a\""
+          "\n\t.long 661b - .\n\t.long 663f - .\n\t";
+  Text += Alt->FeatureBytes == 2 ? ".short " : ".long ";
+  Text += std::to_string(Alt->Feature);
+  Text += "\n\t.byte 662b-661b, 664f-663f\n\t.popsection"
+          "\n\t.pushsection .altinstr_replacement,\"ax\"\n663:\n\t";
+  return Text + Selected + "\n664:\n\t.popsection\n\t" + Return;
+}
 } // namespace
 
 bool x86LinuxVerwSelector(const BinaryImage &Image, va_t Entry,
@@ -744,8 +857,69 @@ bool x86LinuxVerwSelector(const BinaryImage &Image, va_t Entry,
                      [](uint8_t V) { return V == 0xcc; });
 }
 
+// arch/x86/lib/atomic64_cx8_32.S: EBX is not a second argument. It
+// supplies both low halves of a locked self-compare/exchange. Preserve
+// the physical scratch value and the memory operation, including on a
+// compare hit; a plain load or a made-up expected value would not do.
+std::string i386LinuxECXFrame(const BinaryImage &Image, va_t Entry,
+                              llvm::StringRef Name) {
+  if (Name != "atomic64_read_cx8" || Image.Arch != Arch::X86 ||
+      !Image.isELF() || Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
+    return {};
+  constexpr uint8_t Read[] = {0x89, 0xd8, 0x89, 0xca, 0xf0, 0x0f, 0xc7, 0x09};
+  const auto *S = linked(Image, Entry);
+  if (!S || S->Name != Name || !S->IsFunc || S->Size <= sizeof(Read) ||
+      !Image.isCodeRange(Entry, S->Size) ||
+      Image.hasBytePatchIn(Entry, S->Size))
+    return {};
+  const auto *Code = Image.readVA(Entry, sizeof(Read));
+  if (!Code || !std::equal(std::begin(Read), std::end(Read), Code))
+    return {};
+  const auto Return =
+      physicalReturn(Image, Entry + sizeof(Read), S->Size - sizeof(Read));
+  if (Return.empty())
+    return {};
+  return "movl %ebx, %eax\n\tmovl %ecx, %edx\n\tlock cmpxchg8b (%ecx)\n\t" +
+         Return;
+}
+
+// The i386 variadic projection uses cdecl, even under -mregparm=3. Save
+// nonvolatile registers before loading the selector and the mandatory first
+// payload. Never read past the caller's argument list for a short operation.
+static std::string i386XenFrame(llvm::StringRef Target) {
+  std::string Code = "pushl %ebx\n\tpushl %esi\n\tpushl %edi"
+                     "\n\tmovl 16(%esp), %eax\n\tmovl 20(%esp), %ebx";
+  const auto FinishAt = [&](unsigned Words) {
+    for (unsigned Op = 0; Op <= xen::Mca; ++Op)
+      if (xen::payloadWords(Arch::X86, Op) == Words)
+        Code += "\n\tcmpl $" + std::to_string(Op) + ", %eax\n\tje 1f";
+  };
+  FinishAt(1);
+  Code += "\n\tmovl 24(%esp), %ecx";
+  FinishAt(2);
+  Code += "\n\tcmpl $" + std::to_string(xen::SchedOp) +
+          ", %eax\n\tjne 2f"
+          "\n\tcmpl $" +
+          std::to_string(xen::Shutdown) +
+          ", %ebx\n\tje 2f"
+          "\n\tcmpl $" +
+          std::to_string(xen::PinOverride) +
+          ", %ebx\n\tjbe 1f\n2:\n\tmovl 28(%esp), %edx";
+  FinishAt(3);
+  // Unknown selectors retain all five words. A local call keeps the
+  // trampoline's jump and marker adjacent and gives us a restore point.
+  return Code +
+         "\n\tmovl 32(%esp), %esi\n\tmovl 36(%esp), %edi"
+         "\n1:\n\tcall 3f\n\tpopl %edi\n\tpopl %esi\n\tpopl %ebx"
+         "\n\tret\n3:\n\tjmp " +
+         Target.str() + "\n\tud1l %esp, %ecx";
+}
+
 std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
                                 llvm::StringRef Name) {
+  if (Image.Arch == Arch::X86)
+    if (auto Read = i386LinuxECXFrame(Image, Entry, Name); !Read.empty())
+      return Read;
   const bool Restore = Image.Arch == Arch::X86 && Name == "identity_mapped";
   const bool StackJump =
       Image.Arch == Arch::X64 && (Name == "__x86_indirect_its_thunk_rsp" ||
@@ -758,41 +932,30 @@ std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
        Name == "ftrace_regs_caller_jmp");
   const auto Frame =
       Image.Arch == Arch::X64 ? entryFrame(Name) : EntryFrame::None;
-  const bool Xen = Image.Arch == Arch::X64 && Name == "__SCT__xen_hypercall";
+  const bool Xen = Name == "__SCT__xen_hypercall";
+  const bool Divider = Name == "amd_clear_divider";
   const bool Probe = Name == "__fentry__" && Image.X86LinuxSites &&
                      Image.X86LinuxSites->hasFtraceSites(Image);
-  if ((!Restore && !StackJump && !Trace && !Xen && !Probe &&
+  if ((!Restore && !StackJump && !Trace && !Xen && !Probe && !Divider &&
        Frame == EntryFrame::None) ||
       !Image.isELF() || Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
     return {};
   const auto *S = linked(Image, Entry);
   if (!S || S->Name != Name)
     return {};
+  if (Divider)
+    return dividerFrame(Image, *S);
   // CONFIG_DYNAMIC_FTRACE initially uses a bare return. A C empty body
   // lets a compiler delete calls to the probe in the same translation
   // unit. Keep the actual register-preserving return or its linked thunk.
-  if (Probe) {
-    const auto Len = getDirectBranchLength(Image.Arch);
-    if (!S->IsFunc || (S->Size != 1 && S->Size != Len) ||
-        !isX86LinuxPlainReturn(Image, Entry))
-      return {};
-    const auto *Code = Image.readVA(Entry, S->Size);
-    if (!Code)
-      return {};
-    if (S->Size == 1)
-      return Code[0] == 0xc3 ? "ret" : "";
-    const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Code, Len,
-                                         Entry, {.Jumps = true});
-    if (Jump && Jump->target())
-      if (const auto *To = linked(Image, *Jump->target());
-          To && To->Name == "__x86_return_thunk")
-        return "jmp __x86_return_thunk";
-    return {};
-  }
+  if (Probe)
+    return S->IsFunc ? physicalReturn(Image, Entry, S->Size) : std::string{};
   if (Xen) {
     const auto Target = x86LinuxXenTarget(Image, *S);
     if (Target.empty())
       return {};
+    if (Image.Arch == Arch::X86)
+      return i386XenFrame(Target);
     // Translate the C projection (selector, ...) to the Xen register
     // order. MOVs do not disturb flags or the caller's return address.
     // The static-call UD1 signature stays immediately after the jump.

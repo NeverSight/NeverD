@@ -68,6 +68,7 @@ The other targets each have their own guide:
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) and SPARC64 (V9), big-endian: an integer subset with delay slots, register windows, PLT imports and GCC’s position-independent code. | [SPARC](docs/sparc.md) |
 | **Xtensa** ELF, ESP app image | Experimental. Little-endian ESP32 and ESP8266 code under the windowed and CALL0 ABIs, and ESP32, ESP32-S2 and ESP32-S3 app images: register windows, literal pools, zero-overhead loops, single-precision floating point, atomics and the processor's own registers. | [Xtensa](docs/xtensa.md) |
 | **AVR** ELF | Experimental. 8-bit AVR microcontroller executables for the avr2 to avr6 cores, as avr-gcc and Clang link them: 16-bit register-pair operations, the stack frame, flags, skips and program memory. | [AVR](docs/avr.md) |
+| **Game Boy Advance** cartridge | Experimental header detection, ROM mapping and reachable ARM/Thumb code analysis. | [Cartridge analysis](docs/game-boy-advance.md) |
 | **Motorola 68000** ELF and flat binaries | Experimental integer lifting and C output for big-endian objects, static executables and linear Mega Drive cartridges. Flat images also support explicit 68010 and 68020 selection. | [68000 analysis](docs/architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | Experimental support for static big-endian ELF32 images in local storage. C output covers integer and floating-point operations. Device access requires external helpers. | [Cell SPU](docs/architecture-details.md#cell-spu) |
 | **EVM** | All 150 assigned opcodes through Fusaka → LLVM `i256`, C23 `_BitInt(256)` and Solidity. | [EVM](docs/evm.md) |
@@ -158,7 +159,11 @@ Windows CLI and desktop ZIPs contain `bin/` at the archive root. For a manual in
 
 The default channel is nightly. Pin a channel or a published tag with `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`. After install, `neverd update` downloads the matching CLI archive for this install.
 
-The macOS CLI package is currently unsigned. If Gatekeeper blocks `neverd`, clear the quarantine attribute with `xattr -dr com.apple.quarantine ~/.neverd`, or use the extracted directory path. `install.sh` also runs that `xattr` command on macOS when `xattr` is available.
+The CLI package also includes the Harness terminal workspace and the runtime it needs. Run `neverd-harness-tui` or its short alias `ndh-tui` to open it.
+
+Starting with nightly `v3389.0.1-nightly.20270101`, the standalone macOS CLI is signed with Developer ID and notarized by Apple. The `curl ... | sh` installer uses `neverd-<version>-cli-macos-arm64.tar.xz`, and `neverd-<version>-cli-macos-arm64.zip` is available for manual download. Installations with `curl ... | sh` work directly. If you download the ZIP manually in a browser, you no longer need to run `xattr`: macOS verifies the notarization online on first run.
+
+CLI packages do not bundle the signature database on any platform; it is downloaded on demand.
 
 **Using an AI assistant:** Paste the path printed after `AI skill:` into a prompt like this:
 
@@ -202,6 +207,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | Build the unit tests |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Unicorn-dependent semantic tests (when `BUILD_TESTING=ON`) |
 
+If Gatekeeper blocks a self-compiled macOS build because of quarantine, run `xattr -dr com.apple.quarantine <path>` on that build before launching it.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## Desktop workbench
@@ -209,6 +216,21 @@ cmake --build build --target check-neverd
 The optional [desktop workbench](docs/gui.md) follows the classic interactive-disassembler layout and shortcuts, with disassembly, graph, pseudocode, IR, hex and list views, a Visual Studio Code-style theme, 11 UI languages and `.nddb` project databases. Analysis runs in a separate Qt-free worker, so CLI-only builds stay independent. The [qualification record](docs/gui-qualification.md) lists supported workflows and the platform validation still required before release.
 
 ![NeverD desktop workbench in the dark theme: function list, AArch64 disassembly, pseudocode and Output window](docs/assets/neverd-workbench.jpg)
+
+**Desktop installation.** Download the desktop packages from [GitHub Releases](https://github.com/NeverSight/NeverD/releases). Starting with nightly `v3389.0.1-nightly.20270101`, macOS has two desktop packages:
+
+- **Signed and notarized (recommended):** `neverd-<version>-macos-arm64.pkg` is signed with Developer ID and notarized by Apple. Install it directly, with no Gatekeeper warning and no `xattr` step. It does not include the large signature database. The first time you apply signatures, the desktop workbench offers to download the database from GitHub into `~/Library/Application Support/NeverD/signature`; this requires an internet connection. If `NEVERD_SIGNATURE_DIR` is set to a directory containing an existing signature database, NeverD can read it from there instead.
+- **Unsigned:** `neverd-<version>-macos-arm64.tar.xz` is not signed but includes the signature database, so it works offline. Before launching it for the first time, run `xattr -dr com.apple.quarantine <path>`.
+
+On Linux and Windows, the full desktop packages continue to include the signature database.
+
+**Windows installation.** Choose `<arch>` = `x64` or `arm64` to match your computer. Both desktop packages include the signature database.
+
+- **Installer (recommended):** Run `neverd-<version>-windows-<arch>-setup.exe`. By default, it asks for administrator permission and installs for all users in `%ProgramFiles%\NeverD`. You can instead install only for the current user in `%LOCALAPPDATA%\Programs\NeverD`. It creates Start menu shortcuts for NeverD and NeverD Harness and, by default, desktop shortcuts and a PATH entry for the command-line tools. The built-in updater upgrades installed copies automatically using the newer setup package; running a newer installer also upgrades in place. To uninstall, use Windows Settings → Apps; user data in AppData is preserved.
+- **Portable ZIP:** Extract the entire `neverd-<version>-windows-<arch>.zip` into an empty folder and run `bin\neverd-gui.exe` or `bin\neverd-harness-gui.exe`. The ZIP does not create shortcuts.
+- **PowerShell CLI:** Install only the standalone command-line tools, including the terminal workspace, with `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+The Windows packages are currently unsigned. When you first run an installer downloaded in a browser, Windows SmartScreen may show an unknown-publisher warning. Select **More info → Run anyway** once. The installed applications do not show this warning again. Installing the CLI with the PowerShell command does not trigger SmartScreen.
 
 <!-- i18n-section: cli -->
 

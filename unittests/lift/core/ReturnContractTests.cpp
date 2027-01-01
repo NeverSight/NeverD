@@ -16,8 +16,10 @@
 #include "gtest/gtest.h"
 
 #include "neverd/backend/LLVMSourceUnknownValue.h"
+#include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/decode/Decoder.h"
@@ -35,13 +37,16 @@
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/Endian.h"
@@ -49,6 +54,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -646,6 +652,430 @@ TEST(ReturnContracts, AArch64IncomingResultRegisterRequiresACallerRead) {
   EXPECT_FALSE(Result.MedFuncs.front().ReturnsNoValue);
 }
 
+TEST(ReturnContracts, AArch64KernelResultStorageDoesNotReturnScratchX0) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  MedVar X8 = inRegister(TRI.indirectResultReg(), 8, 8, 0);
+  MedVar X0 = inRegister(TRI.IntReturnReg, 8, 0, 1);
+  MedVar Field = temporary(11), Link = temporary(12);
+  X8.TheArch = X0.TheArch = Field.TheArch = Link.TheArch = Image.Arch;
+  MedVar Buffer = X8;
+  Buffer.Kind = MedVar::Param;
+  const auto Save = operation(NdOp::STORE, {}, {X8, X0});
+  const auto Next =
+      operation(NdOp::INT_ADD, Field, {X8, MedVar::makeConst(16, 8)});
+  const auto Last = operation(NdOp::STORE, {}, {Field, X0});
+  MedFunc Writer =
+      function(CalleeEntry,
+               {block({operation(NdOp::COPY, X8, {X8}),
+                       operation(NdOp::COPY, X0, {MedVar::makeConst(7, 8)})},
+                      {}, {1, 2}),
+                block({Save}, {0}, {3}), block({Next, Last, Save}, {0}, {3}),
+                block({returning(Link)}, {1, 2})});
+  Writer.CC = CallingConv::ARM_AAPCS;
+  Writer.CompleteLiftCoverage = true;
+  Writer.Blocks.front().StartAddr = CalleeEntry;
+  Writer.Params.push_back(Buffer);
+  const auto IsVoid = [&](MedFunc Callee, bool Read = false) {
+    PipelineResult R;
+    R.MedFuncs.push_back(std::move(Callee));
+    if (Read)
+      R.MedFuncs.push_back(function(
+          CallerEntry,
+          {block(
+              {operation(NdOp::CALL, X0, {MedVar::makeConst(CalleeEntry, 8)}),
+               operation(NdOp::STORE, {}, {Field, X0}), returning(Link)})}));
+    settleReturnContracts(Image, R, nullptr, MedStackProjection::Source);
+    return R.MedFuncs.front().ReturnsNoValue;
+  };
+  EXPECT_TRUE(IsVoid(Writer));
+  EXPECT_FALSE(IsVoid(Writer, true));
+  auto Partial = Writer;
+  Partial.Blocks[1].Ops.clear();
+  EXPECT_FALSE(IsVoid(Partial));
+  auto Other = Writer;
+  ++Other.Blocks[1].Ops.front().Inputs[0].SSAVer;
+  EXPECT_FALSE(IsVoid(Other));
+  auto Status = Writer;
+  MedVar W0 = inRegister(TRI.IntReturnReg, 4, 2, 2);
+  W0.TheArch = Image.Arch;
+  Status.Blocks[1].Ops.push_back(
+      operation(NdOp::COPY, W0, {MedVar::makeConst(39, 4)}));
+  EXPECT_FALSE(IsVoid(Status));
+  // A nested constructor has two destinations: a private temporary and
+  // the forwarded result area. Only the actual X8 slot proves the latter.
+  auto Nested = Writer;
+  Nested.ReturnValueEvidence = MedReturnValueEvidence::ReturnsAggregate;
+  Nested.Blocks[2].Ops = {Save};
+  const auto Target = CallerEntry + 80;
+  auto &Calls = Nested.Blocks[1].Ops;
+  Calls = {Next, operation(NdOp::CALL, X0, {MedVar::makeConst(Target, 8)})};
+  ++Calls.back().Output.SSAVer;
+  auto &Construct = Nested.CallInfos.emplace_back();
+  Construct.BlockId = 1;
+  Construct.OpIdx = 1;
+  Construct.TargetAddr = Target;
+  Construct.IndirectResultArgument = true;
+  Construct.Args = {Field, X8};
+  EXPECT_TRUE(IsVoid(Nested));
+  EXPECT_FALSE(IsVoid(Nested, true));
+  std::swap(Construct.Args.front(), Construct.Args.back());
+  EXPECT_FALSE(IsVoid(Nested));
+  Status.ReturnValueEvidence = MedReturnValueEvidence::ReturnsAggregate;
+  EXPECT_FALSE(IsVoid(Status));
+  // Reading the low word of a call result for the next field is not a
+  // second machine write to W0. A new W0 or X0 definition still counts.
+  auto View = Writer;
+  View.Blocks.front().Ops.back() = operation(NdOp::INDIR_CALL, X0, {Link});
+  View.Blocks[1].Ops.push_back(
+      operation(NdOp::SUBBYTES, W0, {X0, MedVar::makeConst(0, 8)}));
+  MedVar LowField = Field;
+  ++LowField.SSAVer;
+  View.Blocks[1].Ops.push_back(
+      operation(NdOp::INT_ADD, LowField, {X8, MedVar::makeConst(8, 8)}));
+  View.Blocks[1].Ops.push_back(operation(NdOp::STORE, {}, {LowField, W0}));
+  EXPECT_TRUE(IsVoid(View));
+  EXPECT_FALSE(IsVoid(View, true));
+  auto Changed = View;
+  Changed.Blocks[1].Ops[1].Inputs[0] = X8;
+  EXPECT_FALSE(IsVoid(Changed));
+  Changed = View;
+  Changed.Blocks[1].Ops[1].Inputs[1] = MedVar::makeConst(4, 8);
+  EXPECT_FALSE(IsVoid(Changed));
+  Changed = View;
+  MedVar NewX0 = X0;
+  ++NewX0.SSAVer;
+  Changed.Blocks[1].Ops.push_back(operation(NdOp::INT_ZEXT, NewX0, {W0}));
+  EXPECT_FALSE(IsVoid(Changed));
+  // The sole return leaves X0 as it entered. Only the non-returning
+  // branch writes it, so the whole-function write flag is insufficient.
+  auto Entry = Writer;
+  MedVar In = X0;
+  In.SSAVer = 0;
+  MedVar Arg = In;
+  Arg.Kind = MedVar::Param;
+  Entry.Params.insert(Entry.Params.begin(), Arg);
+  Entry.Blocks.front().Ops.back() = operation(NdOp::COPY, In, {In});
+  Entry.Blocks[1].Ops = {operation(NdOp::STORE, {}, {X8, In}), returning(Link)};
+  Entry.Blocks[1].Succs.clear();
+  auto Stop =
+      operation(NdOp::CALL, {}, {MedVar::makeConst(CallerEntry + 16, 8)});
+  Stop.DoesNotReturn = true;
+  Entry.Blocks[2].Ops = {Writer.Blocks.front().Ops.back(), Stop};
+  Entry.Blocks[2].Succs.clear();
+  Entry.Blocks.resize(3);
+  EXPECT_TRUE(IsVoid(Entry));
+  EXPECT_FALSE(IsVoid(Entry, true));
+  Entry.Blocks[1].Ops.erase(Entry.Blocks[1].Ops.begin());
+  EXPECT_FALSE(IsVoid(Entry));
+  // A call with an implicit clobber leaves no fresh result after the
+  // caller's buffer is filled, even when the return joins several paths.
+  auto Clobbered = Writer;
+  Clobbered.Blocks[0].Ops.back() =
+      operation(NdOp::CALL, {}, {MedVar::makeConst(CallerEntry + 32, 8)});
+  for (unsigned I : {1u, 2u})
+    Clobbered.Blocks[I].Ops = {
+        operation(NdOp::STORE, {}, {X8, MedVar::makeConst(I, 8)})};
+  EXPECT_TRUE(IsVoid(Clobbered));
+  EXPECT_FALSE(IsVoid(Clobbered, true));
+
+  // Both arms must identify the very same field through complete,
+  // full-width definitions. The second arm spells the add in reverse.
+  auto Joined = Writer;
+  MedVar Saved = inRegister(TRI.IntReturnRegs[1], 8, 17, 1);
+  MedVar Left = temporary(21), Right = temporary(22);
+  Saved.TheArch = Left.TheArch = Right.TheArch = Image.Arch;
+  Joined.Blocks[1].Ops = {
+      operation(NdOp::COPY, Saved, {X8}),
+      operation(NdOp::INT_ADD, Left, {Saved, MedVar::makeConst(8, 4)})};
+  Joined.Blocks[2].Ops = {
+      operation(NdOp::INT_ADD, Right, {MedVar::makeConst(8, 8), X8})};
+  Joined.Blocks[3].Phis.push_back({Field, {{1, Left}, {2, Right}}, {}});
+  Joined.Blocks[3].Ops = {Last, returning(Link)};
+  // A field store alone cannot decide whether the function also returns
+  // X0. The same address at offset zero is the base on every path.
+  EXPECT_FALSE(IsVoid(Joined));
+  auto Base = Joined;
+  Base.Blocks[1].Ops[1].Inputs[1].ConstVal = 0;
+  Base.Blocks[2].Ops[0].Inputs[0].ConstVal = 0;
+  EXPECT_TRUE(IsVoid(Base));
+  // A terminal memory copy explicitly returns its destination. Its
+  // address can be a field, but only for a proven nonempty write.
+  MedCallInfo Fill;
+  Fill.BlockId = 3;
+  Fill.OpIdx = 0;
+  Fill.TargetAddr = CallerEntry + 48;
+  Fill.TargetName = "memcpy";
+  Fill.Args = {Field, X0, MedVar::makeConst(8, 8)};
+  Joined.CallInfos.push_back(Fill);
+  Joined.Blocks[3].Ops[0] =
+      operation(NdOp::CALL, NewX0, {MedVar::makeConst(Fill.TargetAddr, 8)});
+  EXPECT_TRUE(IsVoid(Joined));
+  EXPECT_FALSE(IsVoid(Joined, true));
+  auto Bad = Joined;
+  Bad.CallInfos[0].Args.back().ConstVal = 0;
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.CallInfos[0].TargetAddr++;
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.Blocks[1].Ops[0].Opcode = NdOp::LOAD;
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.Blocks[1].Ops[0].Inputs[0] = Left; // unrooted cycle
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.Blocks[1].Ops[0].Inputs[0].Size = 4;
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.Blocks[2].Ops[0].Inputs[1] = X0;
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.Blocks[2].Ops[0].Inputs[0].ConstVal = 16;
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.Blocks[2].Ops[0].Inputs[0].Provenance =
+      ConstantAddressProvenance::Address;
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.Blocks[2].Ops.push_back(operation(NdOp::COPY, Left, {X0}));
+  EXPECT_FALSE(IsVoid(Bad));
+  Bad = Joined;
+  Bad.Blocks[3].Phis.front().Args.pop_back();
+  EXPECT_FALSE(IsVoid(Bad));
+  for (uint64_t Offset : {uint64_t{INT64_MAX}, UINT64_MAX}) {
+    Bad = Joined;
+    Bad.Blocks[1].Ops[1].Inputs[1] = MedVar::makeConst(Offset, 8);
+    Bad.Blocks[2].Ops[0].Inputs[0] = MedVar::makeConst(Offset, 8);
+    EXPECT_FALSE(IsVoid(Bad));
+  }
+  auto Observed = Writer;
+  Observed.CallersReadIntegerResult = true;
+  EXPECT_FALSE(IsVoid(Observed));
+  Writer.CompleteLiftCoverage = false;
+  EXPECT_FALSE(IsVoid(Writer));
+}
+
+TEST(ReturnContracts, AArch64KernelResultStorageInAnOmittedCallee) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  MedVar X8 = inRegister(TRI.indirectResultReg(), 8, 8, 0);
+  MedVar X0 = inRegister(TRI.IntReturnReg, 8, 0, 1);
+  MedVar Link = temporary(12);
+  X8.TheArch = X0.TheArch = Link.TheArch = Image.Arch;
+  MedVar Buffer = X8;
+  Buffer.Kind = MedVar::Param;
+  const auto Store = operation(NdOp::STORE, {}, {X8, X0});
+  MedFunc Writer = function(
+      CalleeEntry, {block({operation(NdOp::COPY, X8, {X8}),
+                           operation(NdOp::COPY, X0, {MedVar::makeConst(7, 8)}),
+                           Store, returning(Link)})});
+  MedFunc Wrapper = function(
+      CallerEntry,
+      {block({operation(NdOp::CALL, X0, {MedVar::makeConst(CalleeEntry, 8)}),
+              returning(X0)})});
+  for (MedFunc *F : {&Writer, &Wrapper}) {
+    F->CC = CallingConv::ARM_AAPCS;
+    F->CompleteLiftCoverage = true;
+    F->Blocks.front().StartAddr = F->Entry;
+    F->Params.push_back(Buffer);
+  }
+  auto &Call = Wrapper.CallInfos.emplace_back();
+  Call.BlockId = Call.OpIdx = 0;
+  Call.TargetAddr = CalleeEntry;
+  Call.Args.push_back(Buffer);
+  Call.IndirectResultArgument = true;
+  const auto IsVoid = [&](const MedFunc &Callee, bool Read, bool Omit) {
+    PipelineResult R;
+    R.MedFuncs.push_back(Wrapper);
+    if (Omit) {
+      auto Bodies = std::make_shared<OmittedCalleeBodies>();
+      Bodies->Bodies.push_back(std::make_shared<const MedFunc>(Callee));
+      R.OmittedCallees = std::move(Bodies);
+    } else {
+      R.MedFuncs.push_back(Callee);
+    }
+    if (Read)
+      R.MedFuncs.push_back(function(
+          CallerEntry + 16,
+          {block(
+              {operation(NdOp::CALL, X0, {MedVar::makeConst(CallerEntry, 8)}),
+               Store, returning(Link)})}));
+    settleReturnContracts(Image, R, nullptr, MedStackProjection::Source);
+    return R.MedFuncs.front().ReturnsNoValue;
+  };
+  auto Status = Writer;
+  auto &Ops = Status.Blocks.front().Ops;
+  auto W0 = sized(X0, 4);
+  ++W0.SSAVer;
+  Ops.insert(Ops.end() - 1,
+             operation(NdOp::COPY, W0, {MedVar::makeConst(39, 4)}));
+  for (const bool Omit : {false, true}) {
+    EXPECT_TRUE(IsVoid(Writer, false, Omit)) << Omit;
+    EXPECT_FALSE(IsVoid(Writer, true, Omit)) << Omit;
+    EXPECT_FALSE(IsVoid(Status, false, Omit)) << Omit;
+  }
+  Wrapper.CallInfos.front().IndirectResultArgument = false;
+  EXPECT_FALSE(IsVoid(Writer, false, true));
+}
+
+TEST(ReturnContracts, AArch64KernelResultStorageSurvivesAPartialLookup) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  auto X8 = inRegister(TRI.indirectResultReg(), 8, 8, 0);
+  auto Out = inRegister(TRI.IntReturnReg, 8, 0, 1);
+  auto Mid = temporary(1), Last = temporary(2), Link = temporary(3);
+  X8.TheArch = Out.TheArch = Mid.TheArch = Last.TheArch = Link.TheArch =
+      Image.Arch;
+  MedVar Buffer = X8;
+  Buffer.Kind = MedVar::Param;
+  const auto Zero = MedVar::makeConst(0, 8);
+  const auto Target = MedVar::makeConst(CallerEntry + 64, 8);
+  const auto Lookup = operation(NdOp::CALL, Out, {Target});
+  auto Value = Out;
+  Value.SSAVer += 2;
+  const auto Save = operation(NdOp::STORE, {}, {X8, Value});
+  // The empty result is initialized on entry. A failed lookup only
+  // records a diagnostic. Another arm populates the result itself.
+  MedFunc Writer = function(
+      CalleeEntry,
+      {block({operation(NdOp::COPY, X8, {X8}),
+              operation(NdOp::INT_ADD, Last, {X8, MedVar::makeConst(16, 8)}),
+              operation(NdOp::STORE, {}, {Last, Zero}),
+              operation(NdOp::INT_ADD, Mid, {X8, MedVar::makeConst(8, 8)}),
+              operation(NdOp::STORE, {}, {Mid, Zero}),
+              operation(NdOp::STORE, {}, {X8, Zero})},
+             {}, {1, 2}),
+       block({Lookup,
+              operation(NdOp::STORE, {},
+                        {MedVar::makeConst(CallerEntry + 80, 8), Out}),
+              returning(Out)},
+             {0}),
+       block({operation(NdOp::COPY, Value, {MedVar::makeConst(21, 8)}), Save,
+              returning(Value)},
+             {0})});
+  Writer.CC = CallingConv::ARM_AAPCS;
+  Writer.CompleteLiftCoverage = true;
+  Writer.Blocks.front().StartAddr = CalleeEntry;
+  Writer.Params.push_back(Buffer);
+  const auto IsVoid = [&](MedFunc F) {
+    PipelineResult R;
+    R.MedFuncs.push_back(std::move(F));
+    settleReturnContracts(Image, R, nullptr, MedStackProjection::Source);
+    return R.MedFuncs.front().ReturnsNoValue;
+  };
+  EXPECT_TRUE(IsVoid(Writer));
+  auto Partial = Writer;
+  Partial.Blocks.front().Ops[4].Inputs[0] = Last;
+  EXPECT_FALSE(IsVoid(Partial));
+  auto Forwarded = Writer;
+  auto &Ops = Forwarded.Blocks[1].Ops;
+  Ops.erase(Ops.begin() + 1);
+  EXPECT_FALSE(IsVoid(Forwarded));
+  auto Read = Writer;
+  Read.CallersReadIntegerResult = true;
+  EXPECT_FALSE(IsVoid(Read));
+  auto Status = Writer;
+  auto W0 = sized(Out, 4);
+  ++W0.SSAVer;
+  auto &Branch = Status.Blocks[1].Ops;
+  Branch.insert(Branch.end() - 1,
+                operation(NdOp::COPY, W0, {MedVar::makeConst(39, 4)}));
+  EXPECT_FALSE(IsVoid(Status));
+
+  // A loop carries the length in X0 over a comparison. Only the same
+  // full-width SSA value, saved before the call, is transparent.
+  auto Restored = Writer;
+  auto Saved = inRegister(a64reg::X19, 8, 19, 1);
+  Saved.TheArch = Image.Arch;
+  auto Compared = Out, Resume = Out;
+  Compared.SSAVer += 3;
+  Resume.SSAVer += 4;
+  Restored.Blocks[1].Ops.pop_back();
+  Restored.Blocks[1].Succs.push_back(3);
+  auto Compare =
+      block({operation(NdOp::COPY, Saved, {Out}),
+             operation(NdOp::CALL, Compared,
+                       {MedVar::makeConst(CallerEntry + 96, 8)}),
+             operation(NdOp::STORE, {}, {Last, Compared}),
+             operation(NdOp::COPY, Resume, {Out}), returning(Resume)},
+            {1});
+  Compare.Id = 3;
+  Restored.Blocks.push_back(std::move(Compare));
+  EXPECT_TRUE(IsVoid(Restored));
+  auto Rewritten = Restored;
+  Rewritten.Blocks.back().Ops[3].Inputs[0] = Compared;
+  EXPECT_FALSE(IsVoid(Rewritten));
+  Restored.Blocks.back().Ops.front().Output = sized(Saved, 4);
+  EXPECT_FALSE(IsVoid(Restored));
+
+  // A void final helper can populate the cleared storage through
+  // an ordinary pointer argument. Not a license to swallow a scalar call.
+  auto Delegate = Writer;
+  Delegate.Blocks.resize(1);
+  auto &Entry = Delegate.Blocks.front();
+  Entry.Succs.clear();
+  auto &Info = Delegate.CallInfos.emplace_back();
+  Info.BlockId = 0;
+  Entry.Ops.push_back(operation(NdOp::COPY, Out, {Target}));
+  Info.OpIdx = static_cast<int>(Entry.Ops.size());
+  Info.TargetAddr = Target.ConstVal;
+  Info.Args = {Out, X8};
+  Entry.Ops.push_back(operation(NdOp::CALL, {}, {Target}));
+  Entry.Ops.push_back(returning(Link));
+  EXPECT_TRUE(IsVoid(Delegate));
+  Info.Args.back() = Last;
+  EXPECT_FALSE(IsVoid(Delegate));
+  Info.Args.back() = X8;
+  auto StatusResult = Out;
+  ++StatusResult.SSAVer;
+  Entry.Ops[Info.OpIdx].Output = StatusResult;
+  EXPECT_FALSE(IsVoid(Delegate));
+}
+
+TEST(ReturnContracts, AArch64KernelResultStorageKeepsTheNativeReturnContract) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("native-entry", Context);
+  Module.setTargetTriple(llvm::Triple("aarch64-unknown-linux-gnu"));
+  llvm::IRBuilder<> Builder(Context);
+  auto *FT = llvm::FunctionType::get(Builder.getInt64Ty(), {Builder.getPtrTy()},
+                                     false);
+  for (const bool Void : {false, true}) {
+    auto *Body = llvm::Function::Create(FT, llvm::GlobalValue::ExternalLinkage,
+                                        Void ? "writes" : "status", Module);
+    Body->addFnAttr(kAArch64IndirectResultParam, "0");
+    if (Void)
+      llvm_value_provenance::markReturnsNoValue(*Body);
+    Builder.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Body));
+    Builder.CreateRet(Builder.getInt64(1));
+  }
+  ASSERT_TRUE(stateAArch64IndirectResults(Module).empty());
+  for (const bool Void : {false, true}) {
+    const char *Name = Void ? "writes" : "status";
+    const auto *Entry = Module.getFunction(Name);
+    const auto *Body = Module.getFunction(
+        std::string(kAArch64IndirectResultBodyPrefix) + Name);
+    ASSERT_NE(Entry, nullptr);
+    ASSERT_NE(Body, nullptr);
+    EXPECT_EQ(llvm_value_provenance::returnsNoValue(*Entry), Void);
+    EXPECT_EQ(llvm_value_provenance::returnsNoValue(*Body), Void);
+    EXPECT_EQ(Entry->getFunctionType(), FT);
+  }
+  EXPECT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+}
+
 TEST(ReturnContracts, DefinitionsAndCallsUseTheSameRuntimePrototype) {
   for (const char *Name : {"__cxa_end_catch", "_Unwind_Resume", "free"}) {
     MedFunc Runtime = function(
@@ -823,6 +1253,136 @@ TEST(ReturnContracts, AChoiceBeforeAConditionalAdjustmentSelectsAValue) {
                  {4}, {6}),
            std::move(Shared), block({returning(rax(0))}, {0})})}),
       std::vector<bool>{false});
+}
+
+TEST(ReturnContracts, MaskedStatusUsesTheMatchingPhiEdge) {
+  const auto literal = [](uint64_t N) { return MedVar::makeConst(N, 8); };
+  const auto argument = [](int Id) {
+    constexpr uint64_t Registers[] = {x86reg::RDI, x86reg::RSI, x86reg::RDX,
+                                      x86reg::R8};
+    auto V = temporary(Id);
+    V.Kind = MedVar::Param;
+    V.RegOff = Registers[Id - 6];
+    return V;
+  };
+  const auto Scratch = inRegister(x86reg::RBX, 8, 1, 0);
+  const auto Selected = inRegister(x86reg::RBX, 8, 1, 1);
+  const auto Joined = inRegister(x86reg::RBX, 8, 1, 2);
+  const auto Bit = inRegister(x86reg::RCX, 8, 2, 1);
+  const auto Status = inRegister(x86reg::RCX, 8, 2, 2);
+  const auto Choose = sized(temporary(3), 1), Take = sized(temporary(4), 1);
+  const auto Masked = temporary(5);
+  auto F = function(
+      CalleeEntry,
+      {block({operation(NdOp::COND_BR, {},
+                        {literal(CalleeEntry + 8), sized(argument(6), 1)})},
+             {}, {1, 2}),
+       block(
+           {operation(NdOp::INT_AND, Bit, {argument(7), literal(1)}),
+            operation(NdOp::INT_NOTEQUAL, Choose, {Bit, literal(0)}),
+            operation(NdOp::SELECT, Selected, {Choose, argument(8), Scratch})},
+           {0}, {3}),
+       block({}, {0}, {3}),
+       block({operation(NdOp::INT_AND, Masked, {Status, literal(3)}),
+              operation(NdOp::INT_NOTEQUAL, Take, {Masked, literal(0)}),
+              operation(NdOp::COND_BR, {}, {literal(CalleeEntry + 20), Take})},
+             {1, 2}, {4, 5}),
+       block({}, {3}, {5}), block({returning(rax(1))}, {3, 4})});
+  F.CompleteLiftCoverage = true;
+  for (auto &B : F.Blocks)
+    B.StartAddr = CalleeEntry + 4 * B.Id;
+  // The result and its status list their predecessors in opposite orders.
+  F.Blocks[3].Phis = {{Status, {{1, Bit}, {2, literal(4)}}, std::nullopt},
+                      {Joined, {{2, Scratch}, {1, Selected}}, std::nullopt}};
+  F.Blocks[5].Phis = {{rax(1), {{3, Joined}, {4, argument(9)}}, std::nullopt}};
+  const auto Project = [](MedFunc Body, MedStackProjection Mode =
+                                            MedStackProjection::Source) {
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(Body));
+    settleReturnContracts(Image, Result, nullptr, Mode);
+    return Result.MedFuncs.front().Blocks[5].Phis.front().Args;
+  };
+  EXPECT_EQ(Project(F)[0].second, argument(8));
+  EXPECT_EQ(Project(F)[1].second, argument(9));
+  EXPECT_EQ(Project(F, MedStackProjection::Machine)[0].second, Joined);
+  EXPECT_EQ(settle({F}), std::vector<bool>{false});
+  auto &Tags = F.Blocks[3].Phis[0].Args;
+  std::swap(Tags[0], Tags[1]);
+  EXPECT_EQ(settle({F}), std::vector<bool>{false});
+  EXPECT_EQ(Project(F)[0].second, argument(8));
+
+  auto WithOr = F;
+  auto &Check = WithOr.Blocks[3].Ops;
+  Check[0].Opcode = NdOp::INT_OR;
+  Check[0].Inputs[1] = Check[1].Inputs[1] = literal(4);
+  EXPECT_EQ(Project(WithOr)[0].second, argument(8));
+  Check[1].Inputs[1] = literal(0);
+  EXPECT_EQ(Project(WithOr)[0].second, Joined);
+  Check[0].Inputs[1] = Check[1].Inputs[1] = literal(5);
+  EXPECT_EQ(Project(WithOr)[0].second, Joined);
+
+  // A value defined only on the selecting arm does not dominate the test.
+  // A different version or an incomplete peer PHI is not an edge witness.
+  auto Local = F;
+  const auto OnlyHere = inRegister(x86reg::RDX, 8, 10, 1);
+  auto &Ops = Local.Blocks[1].Ops;
+  Ops.back().Inputs[1] = OnlyHere;
+  Ops.insert(Ops.begin(),
+             operation(NdOp::INT_ADD, OnlyHere, {argument(8), literal(1)}));
+  EXPECT_EQ(Project(Local)[0].second, Joined);
+  const auto Other = inRegister(x86reg::RDX, 8, 10, 2);
+  Local.Blocks[5].Phis.push_back({inRegister(x86reg::RDX, 8, 10, 3),
+                                  {{3, Other}, {4, OnlyHere}},
+                                  std::nullopt});
+  EXPECT_EQ(Project(Local)[0].second, Joined);
+  Local.Blocks[5].Phis.back().Args = {{3, OnlyHere}};
+  EXPECT_EQ(Project(Local)[0].second, Joined);
+
+  // Even with no peer at the return, a PHI at the common split is
+  // available on both arms. A second entry to the skip arm breaks this.
+  auto Diamond = F;
+  auto &Blocks = Diamond.Blocks;
+  Blocks.push_back(block({}, {0}, {7}));
+  Blocks.push_back(block(Blocks[0].Ops, {0, 6}, {1, 2}));
+  for (int Id : {6, 7}) {
+    Blocks[Id].Id = Id;
+    Blocks[Id].StartAddr = CalleeEntry + 4 * Id;
+  }
+  Blocks[0].Succs = {6, 7};
+  Blocks[0].Ops.back().Inputs[0] = literal(Blocks[7].StartAddr);
+  Blocks[1].Preds = Blocks[2].Preds = {7};
+  Blocks[7].Phis = {
+      {OnlyHere, {{0, argument(8)}, {6, literal(1)}}, std::nullopt}};
+  Blocks[1].Ops.back().Inputs[1] = OnlyHere;
+  EXPECT_EQ(Project(Diamond)[0].second, OnlyHere);
+  Blocks[6].Ops = {
+      operation(NdOp::COND_BR, {},
+                {literal(Blocks[2].StartAddr), sized(argument(7), 1)})};
+  Blocks[6].Succs.push_back(2);
+  Blocks[2].Preds.push_back(6);
+  EXPECT_EQ(Project(Diamond)[0].second, Joined);
+
+  const auto Reject = [&](auto Change) {
+    auto Bad = F;
+    Change(Bad.Blocks);
+    EXPECT_EQ(settle({std::move(Bad)}), std::vector<bool>{true});
+  };
+  Reject([&](auto &B) { B[3].Phis[0].Args[0].second = literal(1); });
+  Reject([&](auto &B) { B[3].Ops[0].Inputs[1] = literal(7); });
+  Reject([&](auto &B) { B[3].Ops[0].Inputs[1] = literal(2); });
+  Reject([](auto &B) { B[1].Ops[1].Opcode = NdOp::INT_EQUAL; });
+  Reject([](auto &B) { B[3].Ops[1].Opcode = NdOp::INT_EQUAL; });
+  Reject([](auto &B) { B[1].Ops[1].Inputs[0].SSAVer = 0; });
+  Reject([&](auto &B) { B[1].Ops[2].Inputs[1] = Scratch; });
+  Reject([](auto &B) { B[3].Phis[0].Args[0].first = 1; });
+  Reject([&](auto &B) { B[3].Phis[0].ExceptionalEntry = literal(1); });
+  // A separate use of the same pair is not covered by the taken edge.
+  Reject([&](auto &B) { B[5].Phis[0].Args[1].second = Joined; });
+  F.Blocks[5].Phis[0].Args[1].second = Joined;
+  EXPECT_EQ(Project(F)[1].second, Joined);
 }
 
 TEST(ReturnContracts, ACallerThatReadsTheResultKeepsAValue) {
@@ -3430,7 +3990,7 @@ TEST(ReturnContract, IncomingRegisterNeedsAnEntryPathWithNoClobber) {
 
 void runIntegerReturnSources(Arch Target, std::vector<uint8_t> Bytes,
                              const char *Oracle, const char *Preamble = "",
-                             bool NoOpt = false) {
+                             bool NoOpt = false, bool RequireDefined = false) {
   BinaryImage Image;
   Image.Arch = Target;
   Image.Format = BinaryFormat::ELF;
@@ -3471,6 +4031,10 @@ void runIntegerReturnSources(Arch Target, std::vector<uint8_t> Bytes,
       ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, COptions));
     }
     OS.flush();
+    if (RequireDefined) {
+      EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+      source_call_execution_test::compileAndRun(Source + Oracle, {"-O0"});
+    }
     source_call_execution_test::compileAndRun(Source + Oracle, {"-O2"});
   }
 }
@@ -4080,6 +4644,72 @@ static std::vector<uint8_t> instructionBytes(llvm::ArrayRef<uint32_t> Words,
   return Code;
 }
 
+TEST(ReturnContract, MaskedStatusGuardsTheReturnedSelection) {
+  // cbz w0,skip; ands w8,w1,#1; csel w9,w3,w9,ne; b check;
+  // skip: mov w8,#4; check: tst w8,#~4; b.ne done; mov w9,w2;
+  // done: mov w0,w9; ret
+  // W9 need not be initialized on either arm that falls through to MOV.
+  const uint32_t Words[] = {0x34000080, 0x72000028, 0x1a891069, 0x14000002,
+                            0x52800088, 0x721d791f, 0x54000041, 0x2a0203e9,
+                            0x2a0903e0, 0xd65f03c0};
+  for (bool NoOpt : {false, true})
+    runIntegerReturnSources(Arch::AArch64, instructionBytes(Words, true), R"(
+int main(void) {
+    for (unsigned gate = 0; gate < 2; ++gate)
+        for (unsigned flags = 0; flags < 8; ++flags) {
+            unsigned expected = gate && (flags & 1) ? 29 : 17;
+            if (choose_result(gate, flags, 17, 29) != expected) return 1;
+        }
+    return 0;
+}
+)",
+                            "", NoOpt, /*RequireDefined=*/true);
+}
+
+TEST(ReturnContract, MaskedStatusCarriesTheCurrentIterationToTheExit) {
+  for (bool Or : {false, true}) {
+    SCOPED_TRACE(Or);
+    // cbz w0,none; mov w10,#0; loop: lsr w11,w1,w10; cbz w11,skip;
+    // ands w8,w11,#1; csel w9,w10,w9,ne; b join; skip: mov w8,#4;
+    // join: cbz w1,test; add w12,w10,#1
+    std::vector<uint32_t> Words = {Or ? 0x34000200u : 0x340001e0u,
+                                   0x5280000a,
+                                   0x1aca242b,
+                                   0x3400008b,
+                                   0x72000168,
+                                   0x1a891149,
+                                   0x14000002,
+                                   0x52800088,
+                                   0x34000041,
+                                   0x1100054c};
+    // test: orr w8,w8,#4; cmp w8,#4  or  tst w8,#~4
+    if (Or)
+      Words.insert(Words.end(), {0x321e0108, 0x7100111f});
+    else
+      Words.push_back(0x721d791f);
+    // b.ne done; add w10,w10,#1; cmp w10,w0; b.ne loop;
+    // none: mov w9,w2; done: mov w0,w9; ret
+    Words.insert(Words.end(), {0x540000a1, 0x1100054a, 0x6b00015f,
+                               Or ? 0x54fffe61u : 0x54fffe81u, 0x2a0203e9,
+                               0x2a0903e0, 0xd65f03c0});
+    for (bool NoOpt : {false, true})
+      runIntegerReturnSources(Arch::AArch64, instructionBytes(Words, true), R"(
+int main(void) {
+    for (unsigned n = 0; n <= 4; ++n)
+        for (unsigned flags = 0; flags < 16; ++flags) {
+            unsigned expected = 0xdac73215u;
+            for (unsigned i = 0; i < n; ++i)
+                if ((flags >> i) & 1) { expected = i; break; }
+            if ((unsigned)choose_result(n, flags, 0xdac73215u) != expected)
+                return 1;
+        }
+    return 0;
+}
+)",
+                              "", NoOpt, /*RequireDefined=*/true);
+  }
+}
+
 TEST(ReturnContract, LeftShiftReadsOnlyLanesReachingTheConsumer) {
   const auto Input = rax(1), Output = temporary(8);
   const auto Read = [&](MedVar Count, MedByteMask Bytes) {
@@ -4608,6 +5238,56 @@ int main(void) {
   }
 }
 
+TEST(ReturnContract, ReadingTheLowLaneDoesNotReplaceTheReturnedWord) {
+  // A byte store or a test of AX reads a view of the new value. It must
+  // not select the previous block's RAX, or turn the read into a write.
+  for (unsigned Width : {1u, 2u, 4u}) {
+    SCOPED_TRACE(Width);
+    const MedVar View = inRegister(x86reg::RAX, Width, 1, 1);
+    auto F = function(
+        CalleeEntry,
+        {block({operation(NdOp::COPY, rax(1), {MedVar::makeConst(13, 8)})}, {},
+               {1}),
+         block({operation(NdOp::COPY, rax(2),
+                          {MedVar::makeConst(0x123456789abcdef0, 8)}),
+                operation(NdOp::SUBBYTES, View,
+                          {rax(2), MedVar::makeConst(0, 4)}),
+                returning(rax(2))},
+               {0})});
+    F.Name = "read_lane";
+    F.Blocks.front().StartAddr = F.Entry;
+    F.Blocks.back().StartAddr = F.Entry + 4;
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      if (LLVM) {
+        llvm::LLVMContext Context;
+        MedLLVMEmitter Emitter;
+        Emitter.setPreserveUnknownSourceValues(true);
+        auto Module = Emitter.emit({F}, Context, "lane", Arch::X64, {}, nullptr,
+                                   Options.Format);
+        ASSERT_TRUE(Module);
+        ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+        ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options));
+      } else {
+        auto HighIR = MedToHighConverter().convert(F, Arch::X64);
+        ASSERT_TRUE(HighCEmitter().emit({HighIR}, Out, Options));
+      }
+      Out.flush();
+      ASSERT_FALSE(llvm::StringRef(Source).contains("__builtin_trap"))
+          << Source;
+      Source += "int main(void) { return read_lane() != "
+                "UINT64_C(0x123456789abcdef0); }\n";
+      for (const char *Opt : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(Source, {Opt});
+    }
+  }
+}
+
 TEST(ReturnContract, PairHighWordSurvivesALowRegisterView) {
   // A comparison can read DX after a full RDX definition. It does not
   // replace the other six bytes of an independently established pair.
@@ -4898,6 +5578,40 @@ TEST(ReturnContract, TheWidestReturnPathTypesAnInferredResult) {
       8, "uint64_t");
 }
 
+TEST(ReturnContract, ZeroExtendedAndMaskDefinesTheReturnWord) {
+  // test rdi,rdi; setne cl; test rsi,rsi; setne al. Either zero extension
+  // makes the upper bytes of the AND zero, even when its other operand
+  // still carries incoming register bytes.
+  expectReturnWidth(
+      {
+          // movzx eax,al; and eax,ecx; ret
+          {"clear_left",
+           {0x48, 0x85, 0xff, 0x0f, 0x95, 0xc1, 0x48, 0x85, 0xf6, 0x0f, 0x95,
+            0xc0, 0x0f, 0xb6, 0xc0, 0x21, 0xc8, 0xc3},
+           "a && b"},
+          // movzx ecx,cl; and eax,ecx; ret
+          {"clear_right",
+           {0x48, 0x85, 0xff, 0x0f, 0x95, 0xc1, 0x48, 0x85, 0xf6, 0x0f, 0x95,
+            0xc0, 0x0f, 0xb6, 0xc9, 0x21, 0xc8, 0xc3},
+           "a && b"},
+          // OR preserves ECX's upper bytes (the fourth argument).
+          {"unmasked_or",
+           {0x48, 0x85, 0xff, 0x0f, 0x95, 0xc1, 0x48, 0x85, 0xf6, 0x0f, 0x95,
+            0xc0, 0x0f, 0xb6, 0xc0, 0x09, 0xc8, 0xc3},
+           nullptr},
+      },
+      4, "uint32_t");
+  // A word extension, unlike the byte mask, still leaves a hole.
+  expectReturnWidth(
+      {
+          {"partial_word",
+           {0x48, 0x85, 0xff, 0x0f, 0x95, 0xc1, 0x48, 0x85, 0xf6, 0x0f, 0x95,
+            0xc0, 0x0f, 0xb7, 0xc9, 0x21, 0xc8, 0xc3},
+           nullptr},
+      },
+      1, "uint8_t");
+}
+
 TEST(ReturnContract, AnAddressOneReturnPathLeavesIsAPointer) {
   // The address is a small number in this image, and one a 32-bit move can
   // write.  It is a pointer all the same: relinked, it need not fit 32 bits.
@@ -4963,7 +5677,9 @@ LowFunc liftedCode(Arch Target, std::vector<uint8_t> Bytes) {
 TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
   // GCC -fzero-call-used-regs=all, SysV x64. A real return of zero
   // clears EAX before the x87 stack, not among the discarded registers.
-  for (bool ZeroResult : {false, true}) {
+  enum class Tail { Void, Zero, Word, Partial };
+  for (auto Kind : {Tail::Void, Tail::Zero, Tail::Word, Tail::Partial}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
     BinaryImage Image;
     Image.Arch = Arch::X64;
     Image.Format = BinaryFormat::ELF;
@@ -4974,13 +5690,15 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
     auto &B = Code.Data;
     B = {0x89, 0x37}; // *rdi = esi
-    if (ZeroResult)
+    if (Kind == Tail::Zero)
       B.insert(B.end(), {0x31, 0xc0});
+    if (Kind == Tail::Word || Kind == Tail::Partial)
+      B.insert(B.end(), {0x89, 0xf0}); // mov eax, esi
     for (int I = 0; I < 8; ++I)
       B.insert(B.end(), {0xd9, 0xee}); // fldz
     for (int I = 0; I < 8; ++I)
       B.insert(B.end(), {0xdd, 0xd8}); // fstp st(0)
-    if (!ZeroResult)
+    if (Kind == Tail::Void)
       B.insert(B.end(), {0x31, 0xc0});
     B.insert(B.end(), {0x31, 0xd2, 0x31, 0xc9, 0x31, 0xf6, 0x31, 0xff});
     for (unsigned I = 0; I < 8; ++I)
@@ -4990,6 +5708,8 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     for (unsigned I = 0; I < 8; ++I)
       B.insert(B.end(),
                {0x66, 0x45, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    if (Kind == Tail::Partial)
+      B.resize(B.size() - 5); // XMM15 left intact
     B.push_back(0xc3);
     Code.Size = Code.FileSz = B.size();
     auto Function = Symbol::makeFunc(CalleeEntry, B.size());
@@ -5003,7 +5723,7 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     auto Result = Pipeline().run(Image, Context, Options);
     ASSERT_TRUE(Result.Success) << Result.Error;
     ASSERT_EQ(Result.MedFuncs.size(), 1u);
-    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, !ZeroResult);
+    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, Kind == Tail::Void);
     CEmitterOptions COptions;
     COptions.TheArch = Image.Arch;
     COptions.Format = Image.Format;
@@ -5011,10 +5731,16 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     std::string Source;
     llvm::raw_string_ostream Out(Source);
     ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions));
-    EXPECT_EQ(Source.find("void set_value(") != std::string::npos, !ZeroResult);
+    EXPECT_EQ(Source.find("void set_value(") != std::string::npos,
+              Kind == Tail::Void);
     EXPECT_EQ(Source.find("zero_call_used_regs(\"all\")") != std::string::npos,
-              !ZeroResult);
-    EXPECT_EQ(Source.find("fldz") != std::string::npos, ZeroResult);
+              Kind != Tail::Partial);
+    EXPECT_EQ(Source.find("fldz") != std::string::npos, Kind == Tail::Partial);
+    if (Kind != Tail::Void) {
+      const auto At = Source.find(" set_value(");
+      ASSERT_NE(At, std::string::npos);
+      EXPECT_NE(Source.find("return ", At), std::string::npos);
+    }
   }
 }
 

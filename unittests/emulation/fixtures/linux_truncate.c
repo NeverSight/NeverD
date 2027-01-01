@@ -8,6 +8,10 @@
 #if defined(__x86_64__)
 enum {
   OpenAt = 257,
+  Fcntl = 72,
+  Getdents = 217,
+  Directory = 00200000,
+  NoFollow = 00400000,
   Close = 3,
   Dup = 32,
   Seek = 8,
@@ -15,6 +19,7 @@ enum {
   Write = 1,
   Truncate = 76,
   Ftruncate = 77,
+  Fallocate = 285,
   UnlinkAt = 263,
   RenameAt2 = 316,
   CopyRange = 326,
@@ -26,6 +31,10 @@ enum {
 #else
 enum {
   OpenAt = 56,
+  Fcntl = 25,
+  Getdents = 61,
+  Directory = 040000,
+  NoFollow = 0100000,
   Close = 57,
   Dup = 23,
   Seek = 62,
@@ -33,6 +42,7 @@ enum {
   Write = 64,
   Truncate = 45,
   Ftruncate = 46,
+  Fallocate = 47,
   UnlinkAt = 35,
   RenameAt2 = 276,
   CopyRange = 285,
@@ -124,6 +134,171 @@ static long seek(U Route, int FD, long Offset, int Whence) {
   }
 #endif
   return checkedCall(Route, Seek, FD, Offset, Whence, 0, 0, 0);
+}
+
+static long allocate(U Route, int FD, int Mode, long Offset, long Length) {
+#ifdef __ANDROID__
+  if (Route >= 2) {
+    extern int *__errno(void);
+    extern int fallocate(int, int, long, long),
+        fallocate64(int, int, long, long);
+    *__errno() = 74;
+    int R = Route == 2 ? fallocate(FD, Mode, Offset, Length)
+                       : fallocate64(FD, Mode, Offset, Length);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Fallocate, FD, Mode, Offset, Length, 0, 0);
+}
+
+static long open_path(U Route, int Dir, const char *Path, int Flags) {
+#ifdef __ANDROID__
+  if (Route >= 2) {
+    extern int *__errno(void);
+    extern int open(const char *, int, ...), open64(const char *, int, ...);
+    extern int openat(int, const char *, int, ...),
+        openat64(int, const char *, int, ...);
+    *__errno() = 74;
+    int R;
+    if (Dir == -100)
+      R = Route == 2 ? open(Path, Flags, 0600) : open64(Path, Flags, 0600);
+    else
+      R = Route == 2 ? openat(Dir, Path, Flags, 0600)
+                     : openat64(Dir, Path, Flags, 0600);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, OpenAt, Dir, (U)Path, Flags, 0600, 0, 0);
+}
+
+static long created(U Route, int FD) {
+  enum { Query = 1028 };
+#ifdef __ANDROID__
+  if (Route == 2) {
+    extern int *__errno(void);
+    extern int fcntl(int, int, ...);
+    *__errno() = 74;
+    int R = fcntl(FD, Query, 0);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Fcntl, FD, Query, 123, 0, 0, 0);
+}
+
+U creation_query(U Route, U Available) {
+  const char *Path = "/fixture/data";
+  long Existing = open_path(Route, -100, Path, 0102);
+  if (Existing < 0 || created(Route, Existing) != (Available ? 0 : -22))
+    return 1;
+  if (call6(UnlinkAt, -100, (U)Path, 0, 0, 0, 0))
+    return 2;
+  long New = open_path(Route, -100, Path, 0302);
+  long Copy = call6(Dup, New, 0, 0, 0, 0, 0);
+  long Again = open_path(Route, -100, Path, 0102);
+  long Name = open_path(Route, -100, Path, 010000000);
+  if (New < 0 || Copy < 0 || Again < 0 || Name < 0)
+    return 3;
+  if (created(Route, New) != (Available ? 1 : -22) ||
+      created(Route, Existing) != (Available ? 0 : -22) ||
+      created(Route, Again) != (Available ? 0 : -22) ||
+      created(Route, Name) != (Available ? 0 : -9))
+    return 4;
+  if (call6(Close, New, 0, 0, 0, 0, 0) || created(Route, New) != -9 ||
+      call6(Fcntl, Copy, 4, 02000, 0, 0, 0) ||
+      created(Route, Copy) != (Available ? 1 : -22))
+    return 5;
+  return 0;
+}
+
+U path_only(U Route) {
+  enum { Path = 010000000, Cloexec = 02000000, GetFlags = 3 };
+  long Dir =
+      open_path(Route, -100, "/fixture", Path | Directory | Cloexec | 0100);
+  if (Dir < 0 ||
+      call6(Fcntl, Dir, GetFlags, 0, 0, 0, 0) != (Path | Directory) ||
+      call6(Fcntl, Dir, 1, 0, 0, 0, 0) != 1)
+    return 1;
+  long Alias = call6(Dup, Dir, 0, 0, 0, 0, 0);
+  if (Alias < 0 || call6(Close, Dir, 0, 0, 0, 0, 0) ||
+      call6(Fcntl, Alias, 1, 0, 0, 0, 0) ||
+      call6(Getdents, Alias, 0, 64, 0, 0, 0) != -9)
+    return 2;
+  long File = open_path(Route, Alias, "data", Path | NoFollow | 01002);
+  U Status[18];
+  if (File < 0 ||
+      call6(Fcntl, File, GetFlags, 0, 0, 0, 0) != (Path | NoFollow) ||
+      call6(Fcntl, File, 4, 02000, 0, 0, 0) != -9 ||
+      call6(Stat, File, (U)Status, 0, 0, 0, 0) || Status[1] != 42 ||
+      Status[6] != 6 || call6(ReadAt, File, (U)Status, 1, 0, 0, 0) != -9 ||
+      call6(Seek, File, 0, 0, 0, 0, 0) != -9 ||
+      call6(Write, File, (U)Status, 1, 0, 0, 0) != -9)
+    return 3;
+  if (open_path(Route, File, ".", Path) != -20 ||
+      open_path(Route, Alias, "data", Path | Directory) != -20 ||
+      open_path(Route, Alias, "absent", Path | 0100) != -2)
+    return 4;
+  long Link = open_path(Route, Alias, "link", Path | NoFollow);
+  char Buf[5] = {0, 0, 0, 0, '!'};
+  if (Link < 0 ||
+      checkedCall(Route, ReadlinkAt, Link, (U) "", (U)Buf, sizeof(Buf), 0, 0) !=
+          4 ||
+      Buf[0] != 'd' || Buf[1] != 'a' || Buf[2] != 't' || Buf[3] != 'a' ||
+      Buf[4] != '!' ||
+      checkedCall(Route, ReadlinkAt, File, (U) "", (U)Buf, 1, 0, 0) != -2)
+    return 5;
+  long Reader = open_path(Route, Alias, "./data", 0);
+  if (Reader < 0 || call6(ReadAt, Reader, (U)Buf, 1, 5, 0, 0) != 1 ||
+      Buf[0] != 0x5a)
+    return 6;
+  return 0;
+}
+
+U allocate_extents(U Route) {
+  enum { Keep = 1, Punch = 3, Data = 3, Hole = 4 };
+  const U Path = (U) "/fixture/data";
+  long Reader = call6(OpenAt, -100, Path, 0, 0, 0, 0);
+  long FD = call6(OpenAt, -100, Path, 2, 0, 0, 0);
+  long Alias = call6(Dup, FD, 0, 0, 0, 0, 0);
+  U Status[18];
+  unsigned char Buf[6];
+  if (Reader < 0 || FD < 0 || Alias < 0 ||
+      call6(Seek, FD, 51, 0, 0, 0, 0) != 51 ||
+      allocate(Route, Alias, Keep, 8191, 2) ||
+      call6(Stat, Reader, (U)Status, 0, 0, 0, 0) || Status[6] != 6 ||
+      Status[8] != 24)
+    return 1;
+  if (allocate(Route, FD, 0, 12288, 4096) ||
+      call6(Stat, Reader, (U)Status, 0, 0, 0, 0) || Status[6] != 16384 ||
+      Status[8] != 32 || call6(Seek, Reader, 4096, Data, 0, 0, 0) != -6)
+    return 2;
+  if (allocate(Route, FD, Keep, 8192, 1) ||
+      call6(Seek, Reader, 4096, Data, 0, 0, 0) != 8192 ||
+      call6(Seek, Reader, 8192, Hole, 0, 0, 0) != 12288)
+    return 3;
+  if (allocate(Route, Alias, Punch, 1, 2) ||
+      call6(ReadAt, Reader, (U)Buf, 6, 0, 0, 0) != 6 || Buf[0] != 0 || Buf[1] ||
+      Buf[2] || Buf[3] != 10 || Buf[4] != 128 || Buf[5] != 0x5a)
+    return 4;
+  if (allocate(Route, FD, Punch, 4095, 8194) ||
+      call6(Stat, Reader, (U)Status, 0, 0, 0, 0) || Status[6] != 16384 ||
+      Status[8] != 16 || call6(Seek, Reader, 4096, Data, 0, 0, 0) != -6 ||
+      call6(Seek, Alias, 0, 1, 0, 0, 0) != 51)
+    return 5;
+  if (allocate(Route, -1, 0, -1, 0) != -9 ||
+      allocate(Route, Reader, 0, 0, 4096) != -9 ||
+      allocate(Route, FD, 0, -1, 1) != -22 ||
+      allocate(Route, FD, 0, 0, 0) != -22 ||
+      allocate(Route, FD, 2, 0, 1) != -95 ||
+      allocate(Route, FD, 16, 0, 1) != -95 ||
+      allocate(Route, FD, Keep, 0x7fffffffffffffffL, 2) != -27)
+    return 6;
+  return 0;
 }
 
 U seek_extents(U Route) {
@@ -350,7 +525,11 @@ U file_transfer(U Route) {
 #ifndef __ANDROID__
 void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
-  U Status = Mode == 's'   ? seek_extents(0)
+  U Status = Mode == 'q'
+                 ? creation_query(0, Stack[0] > 2 && *(char *)Stack[3] == '1')
+             : Mode == 's' ? seek_extents(0)
+             : Mode == 'p' ? path_only(0)
+             : Mode == 'a' ? allocate_extents(0)
              : Mode == 'u' ? unlink_open(0)
              : Mode == 'r' ? rename_replace(0)
              : Mode == 'c' ? file_transfer(0)

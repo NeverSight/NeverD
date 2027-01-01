@@ -40,6 +40,18 @@
 #include <vector>
 
 namespace neverd {
+namespace {
+
+/// `push ebp; mov ebp, esp` (55 8B EC or 55 89 E5): the frame setup itself,
+/// not just a push of EBP followed by some move.
+bool isX86EbpFrameSetup(llvm::ArrayRef<uint8_t> Bytes) {
+  return Bytes.size() >= 3 && Bytes[0] == 0x55 &&
+         ((Bytes[1] == 0x8B && Bytes[2] == 0xEC) ||
+          (Bytes[1] == 0x89 && Bytes[2] == 0xE5));
+}
+
+} // namespace
+
 namespace func_detect_detail {
 
 std::map<va_t, va_t> checkedUnwindTailTargetsX64(
@@ -283,8 +295,16 @@ void scanCodePointersX64(const BinaryImage &Img, Decoder &Dec,
   Dec.setText(KeptText);
 }
 
+bool isX86StackReload(const BinaryImage &Img, va_t Addr) {
+  const uint8_t *Bytes = Img.readVA(Addr, 4);
+  // mov r32, [esp+disp8]
+  return Bytes && Bytes[0] == 0x8B && (Bytes[1] & 0xC7) == 0x44 &&
+         Bytes[2] == 0x24;
+}
+
 void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
                                   std::vector<std::pair<va_t, va_t>> &Out,
+                                  std::vector<std::pair<va_t, va_t>> &FrameUses,
                                   const Cancellation *Control) {
   const auto &Fields = Img.CodeAddressRelocOperands;
   if (Fields.empty())
@@ -333,9 +353,22 @@ void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
                 It->first == Cur + Encoding.imm_offset &&
                 It->second.Width == 4 &&
                 !It->second.PCRelativeFromInstructionEnd &&
-                It->second.Kind == RelocatedAddressFieldKind::Generic)
-              Out.emplace_back(Cur, normalizeCodeAddress(It->second.TargetVA,
-                                                         Img.Arch, Img.Mode));
+                It->second.Kind == RelocatedAddressFieldKind::Generic) {
+              const auto &Operand = It->second;
+              const va_t Target =
+                  normalizeCodeAddress(Operand.TargetVA, Img.Arch, Img.Mode);
+              Out.emplace_back(Cur, Target);
+              if (Encoding.imm_offset + sizeof(uint32_t) == Next - Cur &&
+                  Operand.EncodedValue == Target &&
+                  readLE<uint32_t>(Bytes + Encoding.imm_offset) == Target &&
+                  isX86EscapingCodeImmediate(Img, Cur)) {
+                const uint8_t *Start = Img.readVA(Target, 3);
+                if (Start && isX86EbpFrameSetup({Start, 3}) &&
+                    Img.relocatedTargetBelongsToOwner(Target,
+                                                      Operand.TargetOwnerVA))
+                  FrameUses.emplace_back(Cur, Target);
+              }
+            }
         }
       }
       Cur = Next;
@@ -648,14 +681,6 @@ bool isX86StrongFramePrologue(llvm::ArrayRef<uint8_t> Bytes) {
       Bytes[2] == 0x55)
     return true;
   return false;
-}
-
-/// `push ebp; mov ebp, esp` (55 8B EC or 55 89 E5): the frame setup itself,
-/// not just a push of EBP followed by some move.
-bool isX86EbpFrameSetup(llvm::ArrayRef<uint8_t> Bytes) {
-  return Bytes.size() >= 3 && Bytes[0] == 0x55 &&
-         ((Bytes[1] == 0x8B && Bytes[2] == 0xEC) ||
-          (Bytes[1] == 0x89 && Bytes[2] == 0xE5));
 }
 
 bool isX86StackAdjustPrologue(llvm::ArrayRef<uint8_t> Bytes) {
