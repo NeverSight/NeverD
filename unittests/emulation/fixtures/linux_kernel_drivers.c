@@ -881,20 +881,29 @@ Word guest_bus_type(void) {
 // before writing any fields, including the last slot of each array.
 Word guest_serial(Word mode, Word layout) {
   const unsigned wide = layout == 2, legacy = layout == 0;
-  const unsigned flags = wide ? 112 : 104, ops = wide ? 168 : 160;
-  const unsigned arrays = wide ? 136 : 128;
+  const unsigned ilp32 = sizeof(Word) == 4;
+  const unsigned cdevs = ilp32 && !legacy ? 4 : 8;
+  const unsigned major = ilp32 ? (legacy ? 28 : 24) : 44;
+  const unsigned settings =
+      ilp32 ? (legacy || wide ? 44 : 40) : (wide ? 64 : 60);
+  const unsigned flags =
+      ilp32 ? (legacy || wide ? 88 : 84) : (wide ? 112 : 104);
+  const unsigned arrays =
+      ilp32 ? (legacy || wide ? 100 : 96) : (wide ? 136 : 128);
+  const unsigned ops =
+      ilp32 ? (legacy || wide ? 116 : 112) : (wide ? 168 : 160);
   const Word requested = mode == 16 ? 524 : 12;
   unsigned char *p = __tty_alloc_driver(4, mode == 1 ? sensor : &__this_module,
                                         legacy ? 0 : requested);
   if ((Word)p >= (Word)-4095)
     return 0 - (Word)p;
-  if (!p || *(Word *)(p + 16) != (Word)&__this_module ||
-      *(unsigned *)(p + 52) != 4 || *(unsigned *)(p + 4 * legacy) != 1 ||
+  if (!p || *(Word *)(p + cdevs + sizeof(Word)) != (Word)&__this_module ||
+      *(unsigned *)(p + major + 8) != 4 || *(unsigned *)(p + 4 * legacy) != 1 ||
       (legacy && *(unsigned *)p != 0x5402) ||
       *(Word *)(p + flags) != (legacy ? 0 : requested) || *(Word *)(p + ops))
     return 101;
   for (unsigned i = 0; i < 4; ++i) {
-    Word *array = *(Word **)(p + (i ? arrays + (i - 1) * 8 : 8));
+    Word *array = *(Word **)(p + (i ? arrays + (i - 1) * sizeof(Word) : cdevs));
     if (!array || array[0] || array[3])
       return 102;
   }
@@ -905,25 +914,25 @@ Word guest_serial(Word mode, Word layout) {
   if (mode == 4)
     *(unsigned *)(p + 4 * legacy) = 2;
   if (mode == 5)
-    *(Word *)(p + arrays + 8) = 0;
+    *(Word *)(p + arrays + sizeof(Word)) = 0;
   if (mode == 6)
-    *(Word *)(p + 16) = (Word)sensor;
+    *(Word *)(p + cdevs + sizeof(Word)) = (Word)sensor;
   int error = bus_register(serial_bus);
   if (error)
     goto put;
-  *(const char **)(p + 24) = "serial";
-  *(const char **)(p + 32) = mode == 7 ? "badS" : "ttyS";
-  *(unsigned *)(p + 44) = mode == 14 ? 0 : 4;
-  *(unsigned *)(p + 48) = 64;
+  *(const char **)(p + cdevs + 2 * sizeof(Word)) = "serial";
+  *(const char **)(p + cdevs + 3 * sizeof(Word)) = mode == 7 ? "badS" : "ttyS";
+  *(unsigned *)(p + major) = mode == 14 ? 0 : 4;
+  *(unsigned *)(p + major + 4) = 64;
   if (wide) {
-    *(unsigned *)(p + 56) = 2;
-    *(unsigned *)(p + 60) = mode == 8 ? 2 : 1;
+    *(unsigned *)(p + major + 12) = 2;
+    *(unsigned *)(p + major + 16) = mode == 8 ? 2 : 1;
   } else {
-    *(unsigned short *)(p + 56) = 3;
-    *(unsigned short *)(p + 58) = mode == 8 ? 2 : 1;
+    *(unsigned short *)(p + major + 12) = 3;
+    *(unsigned short *)(p + major + 14) = mode == 8 ? 2 : 1;
   }
   *(Word *)(p + flags) = mode == 9 ? 4 : requested;
-  unsigned *termios = (unsigned *)(p + (wide ? 64 : 60));
+  unsigned *termios = (unsigned *)(p + settings);
   if (mode == 17)
     tty_termios_encode_baud_rate(termios + 1, 9600, 9600);
   if (mode == 16) {
@@ -950,7 +959,7 @@ Word guest_serial(Word mode, Word layout) {
   error = tty_register_driver(p);
   if (!error) {
     if (*(Word *)(p + flags) != (requested | 1) ||
-        *(unsigned *)(p + 44) != (mode == 14 ? 244 : 4))
+        *(unsigned *)(p + major) != (mode == 14 ? 244 : 4))
       return 103;
     if (mode == 11)
       return 42;
@@ -964,7 +973,7 @@ Word guest_serial(Word mode, Word layout) {
     if (mode == 13)
       tty_unregister_driver(p);
   } else if (*(Word *)(p + flags) != requested ||
-             *(unsigned *)(p + 44) != (mode == 14 ? 0 : 4))
+             *(unsigned *)(p + major) != (mode == 14 ? 0 : 4))
     return 104;
   bus_unregister(serial_bus);
 put:

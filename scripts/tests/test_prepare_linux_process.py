@@ -1700,6 +1700,29 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "SERIAL_TYPE_NORMAL"):
                     driver_layouts(records[:-1], names)
             self.assertEqual(driver_layouts(records, names), {"tty_driver": layout})
+            # Explicit field offsets for each i386 ABI, including the 124-byte
+            # layout without magic and the two 128-byte forms.
+            offsets = {
+                "lp64-magic": (0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 42, 44, 88, 100, 104, 108, 116, 120),
+                "lp64-short": (0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 38, 40, 84, 96, 100, 104, 112, 116),
+                "lp64-enum": (0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 88, 100, 104, 108, 116, 120),
+            }[layout]
+            narrow = [(key, spelling.replace("uint64_t", "uint32_t"), pos,
+                       size // 2 if size in (8, 16) else size)
+                      for (key, spelling, _, size), pos in zip(fields, offsets, strict=True)]
+            small = record("tty_driver", offsets[-1] + 8, *narrow)
+            rows = [small, *records[1:]]
+            self.assertEqual(driver_layouts(rows, names, i386=True),
+                             {"tty_driver": layout.replace("lp64-", "ilp32-")})
+            for other, x86 in ((rows, False), (records, True)):
+                with self.assertRaises(ValueError):
+                    driver_layouts(other, names, i386=x86)
+            for field in small["members"]:
+                with self.subTest(i386=layout, field=field["name"]):
+                    field["bitOffset"] += 1
+                    with self.assertRaises(ValueError):
+                        driver_layouts(rows, names, i386=True)
+                    field["bitOffset"] -= 1
             for item in records[:3]:
                 for field in item["members"]:
                     with self.subTest(layout=layout, field=field["name"]):
@@ -1713,6 +1736,11 @@ class ModuleImageTests(unittest.TestCase):
         idr = record("idr", 24, ("idr_rt", "struct xarray", 0, 16),
                      ("idr_base", "uint32_t", 16, 4), ("idr_next", "uint32_t", 20, 4))
         self.assertEqual(driver_layouts([idr], ["idr"]), {})
+        idr32 = record("idr", 20, ("idr_rt", "struct xarray", 0, 12),
+                       ("idr_base", "uint32_t", 12, 4), ("idr_next", "uint32_t", 16, 4))
+        self.assertEqual(driver_layouts([idr32], ["idr"], i386=True), {})
+        with self.assertRaises(ValueError):
+            driver_layouts([idr], ["idr"], i386=True)
         with self.assertRaisesRegex(ValueError, "24-byte IDR"):
             driver_layouts([dict(idr, size=88)], ["idr"])
 
@@ -2081,6 +2109,46 @@ class ModuleImageTests(unittest.TestCase):
                                         lambda a, n: bytes(n) if a == 0 else self.fail())
         self.assertEqual(block["size"], 8192)
         self.assertEqual(slots, {})
+
+    def test_i386_tty_preparation_checks_guest_width_and_ordered_records(self):
+        kernel, module = dict(self.kernel, arch="x86"), dict(self.module, arch="x86")
+        name = "tty_std_termios"
+        imp = dict(arch="x86", versions=[], imports=[
+            dict(name=name, kind="object", branches=0, addresses=2, other=0),
+            dict(name="__tty_alloc_driver", kind="function", branches=1, addresses=0, other=0)])
+        alloc = dict(tty_alloc=4, flags=12, errno=0)
+        reg = dict(tty="ttyS", driver_name="serial", ops="serial_ops", major=0,
+                   assigned_major=244, minor_start=64, errno=0)
+
+        def initial(address):
+            table = dict(arch="x86", exports=[dict(name=name, addr=hex(address))])
+            return tty_termios("x86", imp, table, lambda a, n: bytes(n))
+
+        def prepare(a=alloc, r=reg):
+            env = dict(driver_registrations=[a, r])
+            driver = lambda: {"tty_driver": "ilp32-short"}
+            return module_options(kernel, module, dict(environment=env),
+                                  import_reader=lambda: imp, driver_reader=driver,
+                                  driver_objects=lambda group: None,
+                                  termios_reader=lambda table: initial(4096))["environment"]
+
+        types = driver_types(dict(driver_registrations=[alloc, reg]), "x86", lambda: imp)
+        self.assertEqual(driver_btf_types(types, "x86", module_btf=True), ["tty_driver", "kref", "ktermios"])
+        result = prepare()
+        self.assertEqual(result["driver_registrations"], [dict(alloc, layout="ilp32-short"), reg])
+        self.assertEqual(result["import_data"], {name: initial(4096)})
+        self.assertEqual(initial(2**32 - 44), initial(4096))
+        for invalid in (0, 4097, 2**32 - 40, 2**32):
+            with self.assertRaises(ValueError):
+                initial(invalid)
+        for bad in (dict(alloc, flags=4), dict(alloc, tty_alloc=4097), dict(alloc, layout="lp64-short"),
+                    dict(alloc, layout="ilp32-magic"), dict(alloc, errno=-1), dict(alloc, layout=None)):
+            with self.assertRaises(ValueError):
+                prepare(a=bad)
+        for bad in (dict(reg, assigned_major=0), dict(reg, errno=5),
+                    dict(reg, minor_start=1 << 20), dict(reg, ops=""), dict(reg, extra=0)):
+            with self.assertRaises(ValueError):
+                prepare(r=bad)
 
     def test_tty_data_is_paired_with_the_selected_image(self):
         name = "tty_std_termios"

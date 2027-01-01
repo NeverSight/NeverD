@@ -285,6 +285,11 @@ protected:
   void checkMissingSymbols();
   void checkSimpleLED();
   void checkSerial();
+  std::string serialRegistration(unsigned Mode, unsigned Layout,
+                                 unsigned Fail = 0, bool Heap = true);
+  void checkTTYDriverLifetime();
+  void checkTTYDriverFailures();
+  void checkTTYDriverBaud();
   void checkPlatformDelete();
   void checkCPUID();
   void checkX86CPUIds();
@@ -1978,14 +1983,16 @@ TEST_P(LinuxKernelExecution, DriverRegistrationRejectsUndeclaredCPUCallbacks) {
   }
 }
 
-std::string serialRegistration(unsigned Mode, unsigned Layout,
-                               unsigned Fail = 0, bool Heap = true) {
+std::string LinuxKernelExecution::serialRegistration(unsigned Mode,
+                                                     unsigned Layout,
+                                                     unsigned Fail, bool Heap) {
   std::string Fields = R"(,"symbol":"guest_serial","arguments":[)";
   Fields += std::to_string(Mode) + "," + std::to_string(Layout) + "]";
   if (Heap)
     Fields += R"(,"heap":{"size":4096,"fill":165})";
-  const char *Layouts[] = {"lp64-magic", "lp64-short", "lp64-enum"};
+  const char *Layouts[] = {"magic", "short", "enum"};
   Fields += R"(,"driver_registrations":[{"tty_alloc":4,"layout":")";
+  Fields += GetParam().ISA == GuestArchitecture::X86 ? "ilp32-" : "lp64-";
   Fields += Layouts[Layout];
   Fields += Mode == 16 ? R"(","flags":524)"
             : Layout   ? R"(","flags":12)"
@@ -2003,6 +2010,14 @@ std::string serialRegistration(unsigned Mode, unsigned Layout,
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverLifetime) {
+  checkTTYDriverLifetime();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationSerialDriverLifetime) {
+  checkTTYDriverLifetime();
+}
+
+void LinuxKernelExecution::checkTTYDriverLifetime() {
   for (auto Fixture : {"drivers-O0.ko", "drivers-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     for (unsigned Layout : {0, 1, 2}) {
@@ -2033,6 +2048,10 @@ TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverLifetime) {
         ASSERT_EQ(Records->size(), 3u);
         const auto &A = *(*Records)[0].getAsObject();
         EXPECT_EQ(A.getInteger("tty_alloc"), 4);
+        const char *Suffix[] = {"magic", "short", "enum"};
+        const bool ILP32 = GetParam().ISA == GuestArchitecture::X86;
+        EXPECT_EQ(A.getString("layout"),
+                  std::string(ILP32 ? "ilp32-" : "lp64-") + Suffix[Layout]);
         EXPECT_EQ(A.getString("flags"), Layout ? "0xC" : "0x0");
         EXPECT_EQ(bool(A.get("address")), Fail != 1);
         EXPECT_EQ((*Records)[1].getAsObject()->getString("bus_type"),
@@ -2066,6 +2085,22 @@ TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverLifetime) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverRejectsInvalidUse) {
+  checkTTYDriverFailures();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationSerialDriverRejectsInvalidUse) {
+  checkTTYDriverFailures();
+}
+
+void LinuxKernelExecution::checkTTYDriverFailures() {
+  const bool ILP32 = GetParam().ISA == GuestArchitecture::X86;
+  auto Wrong = serialRegistration(0, 1);
+  const std::string Prefix = ILP32 ? "ilp32-" : "lp64-";
+  Wrong.replace(Wrong.find(Prefix), Prefix.size(), ILP32 ? "lp64-" : "ilp32-");
+  auto BadWidth = create("drivers-O2.ko", Wrong);
+  ASSERT_FALSE(bool(BadWidth));
+  EXPECT_NE(llvm::toString(BadWidth.takeError()).find("pointer width"),
+            std::string::npos);
   const char *Why[] = {"explicit heap",
                        "owner or flags",
                        "or allocator",
@@ -2125,6 +2160,14 @@ TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverRejectsInvalidUse) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationSerialInitialSpeeds) {
+  checkTTYDriverBaud();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationSerialInitialSpeeds) {
+  checkTTYDriverBaud();
+}
+
+void LinuxKernelExecution::checkTTYDriverBaud() {
   for (unsigned Layout : {1, 2}) {
     for (unsigned Mode : {16, 17, 18}) {
       SCOPED_TRACE(Layout);

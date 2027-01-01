@@ -1328,8 +1328,8 @@ python3 scripts/prepare_linux_kernel.py --kernel "$fixtures/X64-linked-bus.elf" 
 
 用 `drivers` 测试模块运行会返回 `0x2A`。分配与注册记录指向同一个来宾地址，总线记录对应传给 `bus_register` 的另一个对象。模块依次调用 `tty_unregister_driver`、`bus_unregister` 和 `tty_driver_kref_put`。改为 `"arguments": [11, 1]` 可以查看三个仍活动的记录和一块尚未释放的堆内存。
 
-* [分配](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3156-L3208)时检查线路数、`__this_module` 和标志，线路数范围为 1 到 4096。正的 `errno` 让分配返回错误指针。成功时需要在来宾堆中容纳 256 字节的驱动区以及四个指针数组，每条线路共需 32 字节。整块分配向上取整到 2 的幂。
-* `lp64-magic` 在引用计数前保留旧版魔数，`lp64-short` 去掉魔数，`lp64-enum` 使用更宽的类型和子类型字段。用配套内核和 `--driver-layouts` 填入或检查布局。测试模块的第二个参数分别取 0、1 或 2。旧包装函数可以先传零，再由调用方写入标志。
+* [分配](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3156-L3208)时检查线路数、`__this_module` 和标志，线路数范围为 1 到 4096。正的 `errno` 让分配返回错误指针。成功时需要在来宾堆中容纳 256 字节的驱动区以及四个指针数组，每条线路在 i386 上共需 16 字节，在 x86-64 和 arm64 上共需 32 字节。整块分配向上取整到 2 的幂。
+* `lp64-magic` 在引用计数前保留旧版魔数，`lp64-short` 去掉魔数，`lp64-enum` 使用更宽的类型和子类型字段。i386 上相应的布局是 `ilp32-magic`、`ilp32-short` 和 `ilp32-enum`。用配套内核和 `--driver-layouts` 填入或检查布局。使用 `--module-btf` 时，模块中须有 `tty_driver`、`kref` 和 `ktermios` 的定义。测试模块的第二个参数分别取 0、1 或 2。旧包装函数可以先传零，再由调用方写入标志。
 * [注册](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3252-L3290)支持普通串口类型，标志为 `REAL_RAW | DYNAMIC_DEV`（`0xC`），也可加上 `RESET_SAVED_TERMIOS`（`0x20C`）。会核对驱动名、设备名、操作表、所有者和设备号范围。申请主设备号零并预期成功时要给出 `assigned_major`。已安装标志保留到最后一次释放引用。这里不创建端口，不打开设备，也不执行串口 I/O。
 * 在注册前可以给已分配驱动的 `init_termios` [设置波特率](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c#L119-L183)。数值速率和控制标志里的编码分别保留。
 

@@ -768,14 +768,15 @@ j::Object KernelDriverPolicy::report() const {
 bool KernelDrivers::supportsI386Helper(llvm::StringRef Name) {
   if (ioRegionHelper(Name) || directoryHelper(Name) || platformHelper(Name) ||
       traceHelper(Name) || irqDomainHelper(Name) || irqActionHelper(Name) ||
-      KernelDriverPolicy::deletesTimer(Name) || waitsForQueue(Name) ||
-      Name == "alloc_workqueue" || Name == "alloc_workqueue_noprof" ||
-      Name == "destroy_workqueue" || Name == "__register_blkdev" ||
-      Name == "unregister_blkdev" || Name == "device_create" ||
-      Name == "device_destroy" || Name == "__register_chrdev" ||
-      Name == "__unregister_chrdev" || Name == "register_chrdev_region" ||
-      Name == "unregister_chrdev_region" || Name == "alloc_chrdev_region" ||
-      Name == "__class_register" || Name == "driver_for_each_device")
+      ttyHelper(Name) || KernelDriverPolicy::deletesTimer(Name) ||
+      waitsForQueue(Name) || Name == "alloc_workqueue" ||
+      Name == "alloc_workqueue_noprof" || Name == "destroy_workqueue" ||
+      Name == "__register_blkdev" || Name == "unregister_blkdev" ||
+      Name == "device_create" || Name == "device_destroy" ||
+      Name == "__register_chrdev" || Name == "__unregister_chrdev" ||
+      Name == "register_chrdev_region" || Name == "unregister_chrdev_region" ||
+      Name == "alloc_chrdev_region" || Name == "__class_register" ||
+      Name == "driver_for_each_device")
     return true;
   return llvm::any_of(Registrations, [&](const RegistrationAPI &API) {
     return API.supportsI386() && API.matches(Name);
@@ -1162,6 +1163,8 @@ llvm::Error KernelDrivers::bind(const KernelDriverModules &Modules,
             std::holds_alternative<TraceInstance>(R.Resource) ||
             std::holds_alternative<IRQController>(R.Resource) ||
             std::holds_alternative<IRQAction>(R.Resource) ||
+            std::holds_alternative<TTYAllocation>(R.Resource) ||
+            std::holds_alternative<TTYRegistration>(R.Resource) ||
             std::holds_alternative<PlatformDevice>(R.Resource) ||
             std::holds_alternative<PlatformGroup>(R.Resource) ||
             std::holds_alternative<CharacterDevice>(R.Resource) ||
@@ -1366,8 +1369,11 @@ llvm::Error KernelDrivers::bind(const KernelDriverModules &Modules,
         H->Stop = *A;
       }
     }
+    if (const auto *A = std::get_if<TTYAllocation>(&R.Resource);
+        A && A->I386 != I386)
+      return failure("TTY layout does not match the guest pointer width");
     if (auto *T = std::get_if<TTYRegistration>(&R.Resource)) {
-      auto Ops = resolve(Image, Layout, T->Operations);
+      auto Ops = resolve(Image, Layout, T->Operations, WordSize);
       if (!Ops)
         return Ops.takeError();
       if (Ops->Address < Owner + Module->Size &&

@@ -1367,9 +1367,36 @@ def i386_character(record, key):
             (not major and isinstance(record["devt"], str) and bool(record["devt"])))
 
 
+def i386_tty(record, infer):
+    error = i386_word(record.get("errno"))
+    if error is None or error > 4095:
+        return False
+    if "tty_alloc" in record:
+        lines = i386_word(record["tty_alloc"])
+        return (not record.keys() - {"tty_alloc", "flags", "layout", "errno"} and
+                lines is not None and 1 <= lines <= 4096 and
+                i386_word(record.get("flags")) in (0, 12, 524) and
+                (("layout" not in record and infer) or
+                 record.get("layout") in ("ilp32-magic", "ilp32-short", "ilp32-enum")))
+    fields = {"tty", "driver_name", "ops", "major", "minor_start", "errno"}
+    major = i386_word(record.get("major"))
+    minor = i386_word(record.get("minor_start"))
+    if (major is None or major >= 512 or minor is None or minor >= 1 << 20 or
+            not all(kernel_name(record.get(k)) for k in ("tty", "driver_name", "ops"))):
+        return False
+    if not major and not error:
+        assigned = i386_word(record.get("assigned_major"))
+        if assigned is None or not 0 < assigned < 512:
+            return False
+        fields.add("assigned_major")
+    return record.keys() == fields
+
+
 def i386_registration(record, *, infer=False):
     if not isinstance(record, dict):
         return False
+    if "tty_alloc" in record or "tty" in record:
+        return i386_tty(record, infer)
     if "trace_array" in record:
         return valid_trace_instance("x86", record)
     if "irq_action" in record:
@@ -1711,6 +1738,10 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
     requested = list(MUTEX_TYPES) if "mutex" in names else []
     if "urb" in names:
         requested.extend(URB_TYPES)
+    if "tty_driver" in names:
+        requested.extend(("tty_driver", "kref", "ktermios"))
+        if "idr" in names:
+            requested.append("idr")
     if module_btf:
         environment = environment or {}
         if "work_struct" in names:
@@ -1725,7 +1756,7 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
         if "rwlock_layout" in environment:
             requested.extend(RWLOCK_TYPES)
     if set(names).difference(fixed, requested) or (module_btf and not requested):
-        raise ValueError("i386 driver BTF supports locks, USB requests, timers and deferred work")
+        raise ValueError("i386 driver BTF supports locks, TTYs, USB requests, timers and deferred work")
     return list(dict.fromkeys(requested))
 
 
@@ -2025,7 +2056,7 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     return names
 
 
-def tty_layout(records):
+def tty_layout(records, *, i386=False):
     """Identify the guest fields used by the serial driver lifecycle."""
     driver, ref, settings = (records[name] for name in ("tty_driver", "kref", "ktermios"))
     for record, size in ((ref, 4), (settings, 44)):
@@ -2042,24 +2073,30 @@ def tty_layout(records):
     members = driver["members"]
     magic = any(m["name"] == "magic" for m in members)
     wide = any(m["name"] == "type" and m["size"] == 4 for m in members)
-    extra = 8 if wide else 0
-    # Android KABI reserves extra space after the list head.
-    if not 184 + extra <= driver["size"] <= 256 or (wide and magic):
+    word = 4 if i386 else 8
+    # Removing magic shifts the i386 pointers. LP64 has padding after kref.
+    cdevs = 8 if magic else word
+    name_base = cdevs + 4 * word
+    kind = name_base + 16
+    termios = kind + (8 if wide else 4)
+    flags = (termios + 44 + word - 1) & -word
+    # Android KABI may reserve additional space after the list head.
+    if not flags + 10 * word <= driver["size"] <= 256 or (wide and magic):
         raise ValueError("unsupported tty_driver size or layout in kernel BTF")
     if magic:
         require_field(members, "magic", 0, 4, "int32_t")
     require_field(members, "kref", 4 if magic else 0, 4, "struct kref")
-    require_field(members, "cdevs", 8, 8, "struct cdev **")
-    require_field(members, "owner", 16, 8, "struct module *")
-    require_field(members, "driver_name", 24, 8, "const char *")
-    require_field(members, "name", 32, 8, "const char *")
-    require_field(members, "name_base", 40, 4, "int32_t")
-    require_field(members, "major", 44, 4, "int32_t")
-    require_field(members, "minor_start", 48, 4, "int32_t")
-    require_field(members, "num", 52, 4, "uint32_t")
+    require_field(members, "cdevs", cdevs, word, "struct cdev **")
+    require_field(members, "owner", cdevs + word, word, "struct module *")
+    require_field(members, "driver_name", cdevs + 2 * word, word, "const char *")
+    require_field(members, "name", cdevs + 3 * word, word, "const char *")
+    require_field(members, "name_base", name_base, 4, "int32_t")
+    require_field(members, "major", name_base + 4, 4, "int32_t")
+    require_field(members, "minor_start", name_base + 8, 4, "int32_t")
+    require_field(members, "num", name_base + 12, 4, "uint32_t")
     if wide:
-        for field, offset, enumerator, value in (("type", 56, "TTY_DRIVER_TYPE_SERIAL", 2),
-                                                  ("subtype", 60, "SERIAL_TYPE_NORMAL", 1)):
+        for field, offset, enumerator, value in (("type", kind, "TTY_DRIVER_TYPE_SERIAL", 2),
+                                                  ("subtype", kind + 4, "SERIAL_TYPE_NORMAL", 1)):
             name = "tty_driver_" + field
             require_field(members, field, offset, 4, "enum " + name)
             enum = records.get(name, {})
@@ -2067,16 +2104,16 @@ def tty_layout(records):
                     [x["value"] for x in enum.get("values", []) if x["name"] == enumerator] != [value]):
                 raise ValueError(f"unsupported {enumerator} in kernel BTF")
     else:
-        require_field(members, "type", 56, 2, "int16_t")
-        require_field(members, "subtype", 58, 2, "int16_t")
-    require_field(members, "init_termios", 64 if wide else 60, 44, "struct ktermios")
-    require_field(members, "flags", 104 + extra, 8, "uint64_t")
-    require_field(members, "ttys", 128 + extra, 8, "struct tty_struct **")
-    require_field(members, "ports", 136 + extra, 8, "struct tty_port **")
-    require_field(members, "termios", 144 + extra, 8, "struct ktermios **")
-    require_field(members, "ops", 160 + extra, 8, "const struct tty_operations *")
-    require_field(members, "tty_drivers", 168 + extra, 16, "struct list_head")
-    return "lp64-enum" if wide else "lp64-magic" if magic else "lp64-short"
+        require_field(members, "type", kind, 2, "int16_t")
+        require_field(members, "subtype", kind + 2, 2, "int16_t")
+    require_field(members, "init_termios", termios, 44, "struct ktermios")
+    require_field(members, "flags", flags, word, "uint32_t" if i386 else "uint64_t")
+    require_field(members, "ttys", flags + 3 * word, word, "struct tty_struct **")
+    require_field(members, "ports", flags + 4 * word, word, "struct tty_port **")
+    require_field(members, "termios", flags + 5 * word, word, "struct ktermios **")
+    require_field(members, "ops", flags + 7 * word, word, "const struct tty_operations *")
+    require_field(members, "tty_drivers", flags + 8 * word, 2 * word, "struct list_head")
+    return ("ilp32-" if i386 else "lp64-") + ("enum" if wide else "magic" if magic else "short")
 
 
 def matched_kernel_export(imports, exports, name):
@@ -2162,7 +2199,8 @@ def per_cpu_template(arch, imports, exports, read_bytes):
 def tty_termios(arch, imports, exports, read_bytes):
     """Copy the exact exported ktermios after checking import identity and version."""
     address = data_export_address(arch, imports, exports, "tty_std_termios")
-    if not 0 < address <= (1 << 64) - 44 or address % 4:
+    limit = 1 << (32 if arch == "x86" else 64)
+    if not 0 < address <= limit - 44 or address % 4:
         raise ValueError("invalid tty_std_termios export address")
     data = read_bytes(address, 44)
     if len(data) != 44:
@@ -2629,15 +2667,16 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
             layouts["usb_serial_driver"] = {"driver_offset": embedded,
                                              "usb_driver_offset": parent}
     if "tty_driver" in names:
-        struct("tty_driver")
-        layouts["tty_driver"] = tty_layout(records)
+        struct("tty_driver", 4 if i386 else 8)
+        layouts["tty_driver"] = tty_layout(records, i386=i386)
     if "idr" in names:
-        idr = struct("idr")
-        if idr["size"] != 24:
-            raise ValueError("expected a 24-byte IDR with a four-byte lock")
-        require_field(idr["members"], "idr_rt", 0, 16, "struct xarray")
-        require_field(idr["members"], "idr_base", 16, 4, "uint32_t")
-        require_field(idr["members"], "idr_next", 20, 4, "uint32_t")
+        idr = struct("idr", 4 if i386 else 8)
+        tree_size = 12 if i386 else 16
+        if idr["size"] != tree_size + 8:
+            raise ValueError(f"expected a {tree_size + 8}-byte IDR with a four-byte lock")
+        require_field(idr["members"], "idr_rt", 0, tree_size, "struct xarray")
+        require_field(idr["members"], "idr_base", tree_size, 4, "uint32_t")
+        require_field(idr["members"], "idr_next", tree_size + 4, 4, "uint32_t")
     if "xarray" in names:
         array, ida = struct("xarray"), struct("ida")
         if array["size"] != 16 or ida["size"] != 16:
@@ -3245,7 +3284,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             registrations = env.get("driver_registrations", [])
             driver_fields = ("xarray_mark_shift", "deferred_work", "x86_cpu", "module_timers",
                              "rwsem_layout", "usb_urb_size", "mutex_layout", "rwlock_layout")
-            if (gki_from_image or termios_reader or
+            if (gki_from_image or
                     (driver_reader and (not driver_objects or
                                         not registrations and not any(k in env for k in driver_fields)))):
                 raise ValueError("i386 layout queries require a supported registration, "

@@ -2991,12 +2991,15 @@ records and the single live heap allocation.
 * [Allocation](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3156-L3208)
   requires 1–4096 lines, `__this_module` and matching flags. A positive
   `errno` returns an error pointer. Success needs a guest heap large
-  enough for 256 bytes plus four arrays of eight-byte pointers per line,
-  rounded up to a power of two.
+  enough for 256 bytes plus four pointer arrays with one entry per line,
+  rounded up to a power of two. Each line uses 16 bytes on i386 or 32 bytes
+  on x86-64 and arm64.
 * `lp64-magic` keeps the legacy magic before the reference count.
   `lp64-short` has no magic. `lp64-enum` has wider type and subtype
-  fields. Use `--driver-layouts` with a matching image to fill or check
-  the layout. For this fixture the second argument selects 0, 1 or 2
+  fields. The i386 counterparts are `ilp32-magic`, `ilp32-short` and
+  `ilp32-enum`. Use `--driver-layouts` with a matching image to fill or check
+  the layout. With `--module-btf` the module needs definitions of
+  `tty_driver`, `kref` and `ktermios`. For this fixture the second argument selects 0, 1 or 2
   respectively. The legacy wrapper can pass zero and set flags later.
 * [Registration](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3252-L3290)
   accepts a normal serial driver using `REAL_RAW | DYNAMIC_DEV` (`0xC`)

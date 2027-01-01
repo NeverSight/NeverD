@@ -376,6 +376,7 @@ private:
     enum class Layout { Magic, Short, Enum };
     Layout Format;
     uint32_t Lines, Flags;
+    bool I386 = false;
     bool Installed = false;
     llvm::StringRef layoutName() const;
   };
@@ -667,6 +668,7 @@ private:
                                    llvm::ArrayRef<uint64_t> Args);
 
   static bool irqActionHelper(llvm::StringRef Name);
+  static bool ttyHelper(llvm::StringRef Name);
   llvm::Error decodeIRQAction(const llvm::json::Object &O);
   llvm::Expected<bool> handleIRQAction(KernelServices &Services,
                                        ExecutionBackend &CPU,
