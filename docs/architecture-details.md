@@ -26469,6 +26469,12 @@ After recovering the original loop tests, a saved choice that guards a
 final unconditional loop can double as its pretest. Keep the prefix and
 its edge transfers on entry only. Neither the prefix nor any retry may
 change the choice or leave a declaration out of scope.
+When a zero index cannot exceed the literal bound on entry, the body
+can establish its last value on the first trip. Drop the initial
+unavailable value only if every path to the latch overwrites that
+private name before any read. A post-test still uses the original
+comparison on each retry, and the exit copy runs only once, on loop
+exit. No trip count or freedom from overflow is assumed.
 A saved choice can also select an inner retry or a short outer latch.
 When the inner loop has one final exit test and cannot observe the
 choice, that test can set the choice for the next trip. Keep the latch
