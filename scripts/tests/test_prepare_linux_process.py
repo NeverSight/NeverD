@@ -4345,8 +4345,18 @@ class ModuleImageTests(unittest.TestCase):
             queue_layout(small, wait=True)
         with self.assertRaisesRegex(ValueError, "completion"):
             queue_layout(swait + [completion], completion=True, arch="x86")
-        with self.assertRaisesRegex(ValueError, "LP64"):
+        small_links = [field("next", "struct sk_buff *", 0, 4), field("prev", "struct sk_buff *", 4, 4)]
+        small_packet = record("sk_buff", 192, *small_links)
+        small_head = record("sk_buff_head", 16, *small_links, field("qlen", "uint32_t", 8, 4),
+                            field("lock", "spinlock_t", 12, 4))
+        packet_types = [small_head, small_packet] + types[2:]
+        self.assertEqual(queue_layout(packet_types, skb=True, arch="x86"), "qspinlock")
+        with self.assertRaises(ValueError):
             queue_layout(types, skb=True, arch="x86")
+        with self.assertRaises(ValueError):
+            queue_layout(packet_types, skb=True, arch="aarch64")
+        with self.assertRaises(ValueError):
+            queue_layout([head, small_packet] + types[2:], skb=True, arch="x86")
         for bad in (None, {}, dict(abi, wake_returns_count=0), dict(abi, priority_flag=17),
                     dict(abi, more=True), dict(abi, separate_exclusive=True),
                     dict(abi, priority_flag=16, separate_exclusive=True)):
@@ -4437,6 +4447,31 @@ class ModuleImageTests(unittest.TestCase):
             module_options(images("x86_64")[0], None, {}, task_reader=lambda: self.fail())
         with self.assertRaisesRegex(ValueError, "module"):
             module_options(self.kernel, None, {}, gki_from_image=True)
+
+    def test_i386_packet_cursors_are_four_byte_pointers(self):
+        offsets = dict(len=84, data_len=88, tail=160, end=164, head=168, data=172)
+        alias = dict(name="sk_buff_data_t", origin="btf", kind="typedef", target="uint8_t *", size=4)
+        fields = [dict(kind="field", name=k, offset=v, bitOffset=v * 8, size=4,
+                       type="sk_buff_data_t" if k in ("tail", "end") else
+                       "uint8_t *" if k in ("head", "data") else "uint32_t") for k, v in offsets.items()]
+        packet = dict(self.record, size=192, members=fields)
+        layout = socket_buffer_layout([packet, alias], arch="x86")
+        self.assertEqual(layout, dict(offsets, size=192))
+        kernel, _ = images("x86")
+        result = module_options(kernel, dict(self.module, arch="x86"), {}, layout_reader=lambda: layout)
+        self.assertEqual(result["environment"]["sk_buff_layout"], layout)
+        module = dict(self.module, arch="x86")
+        self.assertEqual(module_options(kernel, module, result, layout_reader=lambda: layout), result)
+        with self.assertRaisesRegex(ValueError, "sk_buff_layout"):
+            module_options(kernel, module, result, layout_reader=lambda: dict(layout, size=196))
+        for bad in ([packet], [packet, dict(alias, size=8)], [packet, dict(alias, target="uint32_t")],
+                    [packet, dict(alias, kind="struct")], [self.record]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                socket_buffer_layout(bad, arch="x86")
+        fields[2]["type"] = fields[3]["type"] = "uint8_t *"
+        self.assertEqual(socket_buffer_layout([packet], arch="x86"), layout)
+        with self.assertRaises(ValueError):
+            socket_buffer_layout([packet], arch="x86_64")
 
     def test_no_layout_from_ambiguous_incomplete_or_wrong_width_types(self):
         fields = self.record["members"]

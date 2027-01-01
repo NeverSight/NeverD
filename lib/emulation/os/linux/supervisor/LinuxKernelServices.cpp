@@ -145,6 +145,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool Completion = Name == "complete" || Name == "complete_all" ||
                           Name == "try_wait_for_completion" ||
                           Name == "completion_done" || isCompletionWait(Name);
+  const bool Packet = Name == "skb_put" || Name == "skb_push" ||
+                      Name == "skb_pull" || Name == "skb_trim";
+  const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
+  const bool Dequeue = Name == "skb_dequeue" || Name == "skb_dequeue_tail";
   const bool Queue =
       Name == "__init_waitqueue_head" || Name == "__init_swait_queue_head" ||
       Name == "__wake_up" || Name == "__wake_up_sync" ||
@@ -153,7 +157,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "add_wait_queue_priority_exclusive" ||
       Name == "remove_wait_queue";
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
-      !Completion && !Queue && !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      !Completion && !Queue && !Packet && !Enqueue && !Dequeue &&
+      Name != "skb_unlink" && !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
@@ -629,18 +634,17 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return rwsemCall(CPU, Info, Name, Args[0]);
   if (Name.starts_with("mutex_") || Name == "__mutex_init")
     return mutexCall(CPU, ABI, Name, Args[0]);
-  if (Name == "skb_put" || Name == "skb_push" || Name == "skb_pull" ||
-      Name == "skb_trim") {
+  if (Packet) {
     auto Result = socketBufferCall(CPU, Name, Args[0], uint32_t(Args[1]));
     if (Name == "skb_trim")
       return Result.takeError();
     return Return(std::move(Result));
   }
-  if (Name == "skb_queue_head" || Name == "skb_queue_tail")
+  if (Enqueue)
     return socketQueueCall(CPU, Name, Args[0], Args[1]).takeError();
   if (Name == "skb_unlink")
     return socketQueueCall(CPU, Name, Args[1], Args[0]).takeError();
-  if (Name == "skb_dequeue" || Name == "skb_dequeue_tail")
+  if (Dequeue)
     return Return(socketQueueCall(CPU, Name, Args[0], 0));
   if (Completion)
     return completionCall(CPU, ABI, Name, Args[0], Args[1]);

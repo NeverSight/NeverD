@@ -3527,7 +3527,7 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 ### 调整数据包缓冲区
 
-独立模块的[缓冲区助手](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2437-L2527)只读写来宾内存中的 `struct sk_buff`。LP64 内核把 `head` 和 `data` 存为 64 位指针，[`tail` 和 `end`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L666-L674) 存为相对 `head` 的 32 位偏移量。配置中填写结构大小和各字段在结构中的**字节偏移**。同一版本的不同构建也可能不同。可用 `neverd types --no-debug --layout --type=sk_buff --json IMAGE` 查阅，或用[准备脚本](#用匹配的内核准备独立模块环境)自动填写。
+独立模块的[缓冲区助手](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2437-L2527)只读写来宾内存中的 `struct sk_buff`。LP64 内核把 `head` 和 `data` 存为 64 位指针，[`tail` 和 `end`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L666-L674) 存为相对 `head` 的 32 位偏移量。i386 的这四个字段都直接存放 32 位指针。遇到 `sk_buff_data_t` 时，准备脚本还会核对其底层类型。三种架构的配置中都填写结构大小和各字段在结构中的**字节偏移**。同一版本的不同构建也可能不同。可用 `neverd types --no-debug --layout --type=sk_buff --json IMAGE` 查阅，或用[准备脚本](#用匹配的内核准备独立模块环境)自动填写。
 
 下面的布局适用于仓库生成的 `X64-skb-O2.ko` 和 `AArch64-skb-O2.ko`。任选一份绑定为 `demo`。`guest_packet` 会核对返回指针、相邻字节、超长请求和带分片缓冲区的线性前缀，成功时返回 `0x2A`。
 
@@ -3550,11 +3550,13 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 - `skb_pull` 移动数据指针。请求超过总长时返回空指针，跨入分片内容时停止执行。
 - `skb_trim` 缩短线性缓冲区，目标长度大于或等于原长度时保持不变。
 
+换成 `I386-skb-O2.ko` 时，将 `size` 设为 192，其余字段按上例顺序依次填入 84、88、160、164、168 和 172。其他模块需按各自的构建核对。
+
 报告包含布局、调用次数和计入预算的头部字节数。字段关系不一致、空间不足、长度溢出或尝试缩短带分片的缓冲区时会报错。助手仅移动游标，不复制负载、不管理分片存储，也不发送网络数据。
 
 ### 将缓冲区加入和移出队列
 
-把 `X64-skb_queue-O2.ko` 或 `AArch64-skb_queue-O2.ko` 绑定为 `demo`。例程从两端入队，移除中间节点，再次使用已移除的缓冲区。成功返回 `0x2A`。
+把 `I386-skb_queue-O2.ko`、`X64-skb_queue-O2.ko` 或 `AArch64-skb_queue-O2.ko` 绑定为 `demo`。例程从两端入队，移除中间节点，再次使用已移除的缓冲区。成功返回 `0x2A`。
 
 ```json
 {
@@ -3571,7 +3573,14 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 在 `prepare_linux_kernel.py` 中加 `--skb-queue` 可从配套内核的 BTF 核对队列头、节点、锁偏移和锁类型。仅符合下述布局时才会写入 `"spinlock_layout": "qspinlock"`。它可单独使用，也可和 `--sk-buff` 一起查询，后者另外提供数据游标偏移。
 
-独立模块需先核对对应内核的 [LP64 队列布局](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L2135-L2147)。空队列 `sk_buff_head` 在偏移 0、8 的两个 64 位指针都指向自身，偏移 16 的 32 位 `qlen` 为零，偏移 20 是未上锁的四字节 qspinlock。新节点开头的两个指针都应为空。队列操作不访问负载，无需提供 `sk_buff_layout`。
+独立模块需先核对对应内核的 [队列布局](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L2135-L2147)。空队列 `sk_buff_head` 的两个指针都指向自身，32 位的 `qlen` 为零，四字节 qspinlock 未上锁。下表中的大小和偏移量均以字节计。
+
+| 来宾 | 大小 | `next` | `prev` | `qlen` | 锁 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| i386 | 16 | 0 | 4 | 8 | 12 |
+| x86-64、arm64 | 24 | 0 | 8 | 16 | 20 |
+
+新节点开头的两个指针都应为空。队列操作不访问负载，无需提供 `sk_buff_layout`。
 
 - `skb_queue_head` 和 `skb_queue_tail` 分别从队首、队尾入队。
 - `skb_dequeue` 和 `skb_dequeue_tail` 分别从队首、队尾移除并返回节点。空队列返回空指针。
@@ -3600,7 +3609,7 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 使用 `I386-wait-O2.ko` 时，把示例里的 `gki` 字段换成 `"waitqueue_abi":{"priority_flag":16,"wake_returns_count":true,"separate_exclusive":true}`。i386 的分支差异需要显式指定。
 
-给[配置脚本](../../scripts/prepare_linux_kernel.py)加上 `--wait-queue`，可从配套内核的 BTF 核对两种队列头、等待项、链表和锁类型。LP64 可与 `--sk-buff`、`--skb-queue` 一次查询。独立模块的 `__init_waitqueue_head` 和 `__init_swait_queue_head` 都将队列头起始处的四字节 qspinlock 清零，再建立自环。i386 队列头占 12 字节，链表偏移 4。LP64 队列头占 24 字节，链表偏移 8。简单等待队列还可用于下文的完成量。调试锁和 RT 锁不适用。
+给[配置脚本](../../scripts/prepare_linux_kernel.py)加上 `--wait-queue`，可从配套内核的 BTF 核对两种队列头、等待项、链表和锁类型。三种架构都可与 `--sk-buff`、`--skb-queue` 一起查询结构布局。独立模块的 `__init_waitqueue_head` 和 `__init_swait_queue_head` 都将队列头起始处的四字节 qspinlock 清零，再建立自环。i386 队列头占 12 字节，链表偏移 4。LP64 队列头占 24 字节，链表偏移 8。简单等待队列还可用于下文的完成量。调试锁和 RT 锁不适用。
 
 [普通等待项](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L7-L66)起始处为 32 位标志。i386 等待项占 20 字节，两个链表指针从偏移 12 开始。LP64 等待项占 40 字节，指针从偏移 24 开始。首次插入时链接可以全零或指向自身，也可以复用 `remove_wait_queue` 移除的节点。移除时保留标志，写入 [Linux 链表的失效标记](https://github.com/torvalds/linux/blob/v6.12/include/linux/poison.h#L15-L22)。[i386](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig#L1540-L1543) 对应的值为 `0x100` 和 `0x122`。更新前先核对节点归属、双向链接和所有写入目标。锁忙或链表异常会停止执行。
 

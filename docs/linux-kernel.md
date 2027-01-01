@@ -1063,7 +1063,8 @@ layout. For [wait queues](#manage-a-wait-queue), use `--wait-queue` to
 check both queue heads, the entry, the list links and both lock types.
 For [completions](#signal-and-consume-a-completion), use `--completion`
 to check the counter and the embedded simple wait queue. The four
-layout options can share a single type query. Omit them when
+layout options share the structure query. If the cursor type is
+`sk_buff_data_t`, the script also checks its underlying type. Omit them when
 the driver needs none of these layouts. The command rejects
 conflicting settings. To use a [linked kernel](#bind-a-bus-driver-to-a-linked-kernel),
 pass `--kernel-id` and omit standalone layouts and synthetic imports.
@@ -1608,7 +1609,7 @@ functions never service a call.
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
-| `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [LP64 packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
+| `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
 | `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest LP64 lists |
@@ -6174,7 +6175,9 @@ Standalone [socket buffer helpers](https://github.com/torvalds/linux/blob/v6.12/
 operate on a guest `struct sk_buff` in ordinary RAM. For LP64 kernels
 [tail and end](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L666-L674)
 are 32-bit offsets from `head`. The `head` and `data` fields are 64-bit
-pointers. Supply the struct size and each field's **byte offset**. They
+pointers. On i386 all four fields are 32-bit pointers. The guest stores
+addresses directly in `tail` and `end`. Supply the struct size and each
+field's **byte offset** in `sk_buff_layout` on all three architectures. They
 can differ between builds of one kernel release. Inspect the type with
 `neverd types --no-debug --layout --type=sk_buff --json IMAGE` or use the
 [preparation script](#prepare-a-standalone-module-environment-from-a-matching-kernel).
@@ -6199,6 +6202,10 @@ movement of the linear prefix of a fragmented buffer. It returns `0x2A`.
 }
 ```
 
+For `I386-skb-O2.ko`, use the same call with `size` 192 and offsets
+84, 88, 160, 164, 168 and 172 in the order shown above. For another
+module, check the layout against its own build.
+
 * `skb_put` extends a linear buffer and returns the old tail pointer.
   `skb_push` consumes headroom and returns the new data pointer.
 * `skb_pull` returns null when the requested count exceeds the total
@@ -6214,7 +6221,8 @@ do not copy payloads, manage fragment storage or send network traffic.
 
 ### Queue packet buffers
 
-Bind `X64-skb_queue-O2.ko` or `AArch64-skb_queue-O2.ko` as `demo`.
+Bind `I386-skb_queue-O2.ko`, `X64-skb_queue-O2.ko` or
+`AArch64-skb_queue-O2.ko` as `demo`.
 The driver inserts packets at both ends, removes a middle packet,
 and reuses an unlinked packet. Success returns `0x2A`.
 
@@ -6231,11 +6239,18 @@ and reuses an unlinked packet. Success returns `0x2A`.
 }
 ```
 
-For this standalone LP64 module, verify the [queue layout](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L2135-L2147)
-against the matching build. An empty `sk_buff_head` has two 64-bit links
-to itself at offsets 0 and 8, a zero 32-bit `qlen` at 16, and an unlocked
-four-byte qspinlock at 20. Each detached packet starts with two null links.
-Queue operations need no payload offsets or `sk_buff_layout`.
+Verify the [queue layout](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L2135-L2147)
+against the matching build. Both links of an empty `sk_buff_head` point
+to itself. Its 32-bit `qlen` is zero and its four-byte qspinlock is
+unlocked. The table gives sizes and offsets in bytes.
+
+| Guest | Size | `next` | `prev` | `qlen` | Lock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| i386 | 16 | 0 | 4 | 8 | 12 |
+| x86-64, arm64 | 24 | 0 | 8 | 16 | 20 |
+
+Each detached packet starts with two null links. Queue operations need
+no payload offsets or `sk_buff_layout`.
 
 `skb_queue_head` and `skb_queue_tail` insert a packet. `skb_dequeue` and
 `skb_dequeue_tail` return the removed packet or null for an empty queue.

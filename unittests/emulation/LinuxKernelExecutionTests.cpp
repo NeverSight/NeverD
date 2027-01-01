@@ -227,6 +227,10 @@ protected:
   void checkDriverFieldWidth();
   void checkFirmwarePolicy();
   void checkAccessories();
+  void checkPacketCursors();
+  void checkPacketCursorRefusals();
+  void checkPacketQueues();
+  void checkPacketQueueRefusals();
   void checkWaitQueueRefusals();
   void checkCompletionCounts();
   void checkCompletionTimeouts();
@@ -8889,14 +8893,25 @@ TEST_P(LinuxKernelExecution, GuestInterruptMaskRoundTripsWithoutHelpers) {
   }
 }
 
+constexpr char PacketLayoutI386[] =
+    R"(,"sk_buff_layout":{"size":192,"len":84,"data_len":88,"tail":160,"end":164,"head":168,"data":172})";
 constexpr char PacketLayout[] =
     R"(,"sk_buff_layout":{"size":232,"len":112,"data_len":116,"tail":188,"end":192,"head":200,"data":208})";
 
 TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
+  checkPacketCursors();
+}
+
+TEST_P(LinuxI386Execution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
+  checkPacketCursors();
+}
+
+void LinuxKernelExecution::checkPacketCursors() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto Fixture : {"skb-O0.ko", "skb-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene =
-        create(Fixture, std::string(PacketLayout) +
+        create(Fixture, std::string(Small ? PacketLayoutI386 : PacketLayout) +
                             R"(,"symbol":"guest_packet","arguments":[0])");
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto Stop = llvm::cantFail(Scene->Run->run());
@@ -8904,11 +8919,11 @@ TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
     auto Snapshot = report(*Scene);
     auto &O = *Snapshot.getAsObject();
     EXPECT_EQ(O.getString("return_value"), "0x2A");
-    EXPECT_EQ(O.getString("helper_bytes"), "0x108");
+    EXPECT_EQ(O.getString("helper_bytes"), Small ? "0xC8" : "0x108");
     const auto *Layout = O.getObject("sk_buff_layout");
     ASSERT_TRUE(Layout);
-    EXPECT_EQ(Layout->getInteger("tail"), 188);
-    EXPECT_EQ(Layout->getInteger("data"), 208);
+    EXPECT_EQ(Layout->getInteger("tail"), Small ? 160 : 188);
+    EXPECT_EQ(Layout->getInteger("data"), Small ? 172 : 208);
     const auto *Calls = O.getObject("kernel_calls");
     ASSERT_TRUE(Calls);
     EXPECT_EQ(Calls->getString("skb_put"), "0x1");
@@ -8919,6 +8934,15 @@ TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
 }
 
 TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
+  checkPacketCursorRefusals();
+}
+
+TEST_P(LinuxI386Execution, PacketCursorRejectsIncompleteOrInvalidState) {
+  checkPacketCursorRefusals();
+}
+
+void LinuxKernelExecution::checkPacketCursorRefusals() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto [Mode, Why] : {std::pair{"1", "tailroom"},
                            {"2", "headroom"},
                            {"3", "fragmented data"},
@@ -8929,9 +8953,9 @@ TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
                            {"8", "data_len exceeds len"}}) {
     SCOPED_TRACE(Mode);
     auto Scene =
-        create("skb-O2.ko", std::string(PacketLayout) +
-                                R"(,"symbol":"guest_packet","arguments":[)" +
-                                Mode + "]");
+        create("skb-O2.ko",
+               std::string(Small ? PacketLayoutI386 : PacketLayout) +
+                   R"(,"symbol":"guest_packet","arguments":[)" + Mode + "]");
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto Stop = llvm::cantFail(Scene->Run->run());
     EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
@@ -8944,6 +8968,15 @@ TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
   EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
   EXPECT_NE(Stop.Diagnostic.find("sk_buff_layout"), std::string::npos);
   EXPECT_EQ(report(*Missing).getAsObject()->getString("helper_bytes"), "0x0");
+  if (Small) {
+    auto Bad = create(
+        "skb-O2.ko",
+        R"(,"sk_buff_layout":{"size":192,"len":84,"data_len":88,"tail":160,"end":164,"head":168,"data":170})");
+    ASSERT_FALSE(bool(Bad));
+    EXPECT_NE(llvm::toString(Bad.takeError()).find("sk_buff_layout"),
+              std::string::npos);
+    return;
+  }
   for (
       auto Field :
       {R"(,"sk_buff_layout":{})",
@@ -9007,6 +9040,14 @@ TEST_P(LinuxKernelExecution, PacketCursorChecksRoomBeforeWritingEitherField) {
 }
 
 TEST_P(LinuxKernelExecution, PacketQueuesPreservePayloadLinksAndInterruptMask) {
+  checkPacketQueues();
+}
+
+TEST_P(LinuxI386Execution, PacketQueuesPreservePayloadLinksAndInterruptMask) {
+  checkPacketQueues();
+}
+
+void LinuxKernelExecution::checkPacketQueues() {
   for (auto Fixture : {"skb_queue-O0.ko", "skb_queue-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene = create(
@@ -9037,17 +9078,33 @@ TEST_P(LinuxKernelExecution, PacketQueuesPreservePayloadLinksAndInterruptMask) {
 }
 
 TEST_P(LinuxKernelExecution, PacketQueueRejectsInvalidLinksBeforeAnyStore) {
+  checkPacketQueueRefusals();
+}
+
+TEST_P(LinuxI386Execution, PacketQueueRejectsInvalidLinksBeforeAnyStore) {
+  checkPacketQueueRefusals();
+}
+
+void LinuxKernelExecution::checkPacketQueueRefusals() {
   // Head at 0, three packets at 64, 128 and 192, detached node at 256.
   constexpr auto A = HeapBase + 64, B = HeapBase + 128, C = HeapBase + 192;
   constexpr auto Detached = HeapBase + 256;
   std::vector<uint8_t> Good(288, 0xa5);
+  const unsigned W = GetParam().ISA == GuestArchitecture::X86 ? 4 : 8;
+  const unsigned Length = 2 * W;
+  auto Write = [W](uint8_t *Out, uint64_t Value) {
+    if (W == 4)
+      write32le(Out, uint32_t(Value));
+    else
+      write64le(Out, Value);
+  };
   auto Link = [&](unsigned Offset, uint64_t Next, uint64_t Prev) {
-    write64le(Good.data() + Offset, Next);
-    write64le(Good.data() + Offset + 8, Prev);
+    Write(Good.data() + Offset, Next);
+    Write(Good.data() + Offset + W, Prev);
   };
   Link(0, A, C);
-  write32le(Good.data() + 16, 3);
-  write32le(Good.data() + 20, 0);
+  write32le(Good.data() + Length, 3);
+  write32le(Good.data() + Length + 4, 0);
   Link(64, B, HeapBase);
   Link(128, C, A);
   Link(192, HeapBase, B);
@@ -9063,7 +9120,7 @@ TEST_P(LinuxKernelExecution, PacketQueueRejectsInvalidLinksBeforeAnyStore) {
     auto &R = *Scene->Run;
     ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
     auto Bytes = Good;
-    write64le(Bytes.data() + Offset, Value);
+    Write(Bytes.data() + Offset, Value);
     ASSERT_EQ(llvm::toString(R.writeMemory(HeapBase, Bytes)), "");
     GuestInvocationRequest Call;
     Call.ABI = ABI;
@@ -9077,19 +9134,20 @@ TEST_P(LinuxKernelExecution, PacketQueueRejectsInvalidLinksBeforeAnyStore) {
     EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
     EXPECT_EQ(llvm::cantFail(R.readMemory(HeapBase, Bytes.size())), Bytes);
   };
-  Reject(0, Detached, 16, 0x100000003ULL, "uncontended");
-  Reject(1, Detached, 16, UINT32_MAX, "length overflow");
-  Reject(1, A, 16, 3, "detached");
-  Reject(0, HeapBase + 16, 16, 3, "packet address");
-  Reject(0, Detached + 1, 16, 3, "packet address");
-  Reject(0, ~uint64_t(7), 16, 3, "packet address");
-  Reject(1, 0, 16, 3, "not writable");
-  Reject(2, Detached, 16, 0, "empty");
-  Reject(3, Detached, 16, 1, "endpoints");
-  Reject(2, Detached, 72, B, "sentinel");
+  Reject(0, Detached, Length + 4, 1, "uncontended");
+  Reject(1, Detached, Length, UINT32_MAX, "length overflow");
+  Reject(1, A, Length, 3, "detached");
+  Reject(0, HeapBase + Length, Length, 3, "packet address");
+  Reject(0, Detached + 1, Length, 3, "packet address");
+  Reject(0, W == 4 ? uint64_t(UINT32_MAX - 3) : ~uint64_t(7), Length, 3,
+         "packet address");
+  Reject(1, 0, Length, 3, "not writable");
+  Reject(2, Detached, Length, 0, "empty");
+  Reject(3, Detached, Length, 1, "endpoints");
+  Reject(2, Detached, 64 + W, B, "sentinel");
   Reject(2, Detached, 64, A, "neighbours");
   Reject(3, Detached, 128, A, "backlinks");
-  Reject(4, Detached, 16, 3, "not in the queue");
+  Reject(4, Detached, Length, 3, "not in the queue");
   Reject(4, B, 64, A, "chain");
 }
 

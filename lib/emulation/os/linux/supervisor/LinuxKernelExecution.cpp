@@ -585,6 +585,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "smbus",
                            "usb_control",
                            "x86_cpuid",
+                           "sk_buff_layout",
                            "spinlock_layout",
                            "rwlock_layout",
                            "waitqueue_abi",
@@ -857,7 +858,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   if (const auto *Layout = O->get("sk_buff_layout")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("sk_buff_layout requires a module without kernel_id");
-    auto Fields = KernelSocketBufferLayout::decode(*Layout);
+    auto Fields = KernelSocketBufferLayout::decode(*Layout, I386 ? 4 : 8);
     if (!Fields)
       return Fields.takeError();
     C.SocketBuffer = *Fields;

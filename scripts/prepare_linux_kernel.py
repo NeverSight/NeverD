@@ -30,30 +30,38 @@ else:
                              kernel_parameters, module_imports, unique_object)
 
 
-def socket_buffer_layout(types):
-    """Extract just the six fields accessed by the LP64 cursor helpers."""
-    if not isinstance(types, list) or len(types) != 1:
-        raise ValueError("expected a unique sk_buff layout")
-    record = types[0]
+def socket_buffer_layout(types, arch="x86_64"):
+    """Check the six cursor fields, including the architecture's sk_buff_data_t."""
+    word = 4 if arch == "x86" else 8
+    records = btf_records(types, ("sk_buff",))
+    record = records["sk_buff"]
     if (record.get("origin") != "btf" or record.get("kind") != "struct" or
             record.get("name") != "sk_buff" or record.get("defined") is not True):
         raise ValueError("expected a defined sk_buff from kernel BTF")
     size = record["size"]
-    if type(size) is not int or not 0 < size <= 0xffffffff or size % 8:
-        raise ValueError("invalid LP64 sk_buff size")
+    if type(size) is not int or not 0 < size <= 0xffffffff or size % word:
+        raise ValueError("invalid sk_buff size")
     layout = {"size": size}
     end = 0
     for name, width in (("len", 4), ("data_len", 4), ("tail", 4), ("end", 4),
-                        ("head", 8), ("data", 8)):
+                        ("head", word), ("data", word)):
         matches = [m for m in record["members"] if m.get("name") == name]
         if len(matches) != 1:
             raise ValueError(f"expected one sk_buff.{name} member")
         field = matches[0]
         offset = field["offset"]
+        spelling = field["type"]
+        cursor = name in ("tail", "end")
+        if cursor and spelling == "sk_buff_data_t":
+            alias = records.get(spelling, {})
+            if alias.get("kind") != "typedef" or alias.get("size") != 4:
+                raise ValueError("expected a four-byte sk_buff_data_t")
+            spelling = alias["target"]
+        pointer = name in ("head", "data") or (cursor and word == 4)
         if (field["kind"] != "field" or field["size"] != width or
                 type(offset) is not int or field["bitOffset"] != 8 * offset or
                 offset % width or offset < end or offset + width > size or
-                (width == 8) != field["type"].rstrip().endswith("*")):
+                pointer != spelling.rstrip().endswith("*")):
             raise ValueError(f"unsupported sk_buff.{name} layout")
         layout[name] = offset
         end = offset + width
@@ -2572,8 +2580,6 @@ def check_qrwlock(records):
 def queue_layout(types, *, skb=False, wait=False, completion=False, arch="x86_64"):
     """Validate guest list layouts and the lock typedef chains in BTF."""
     word = 4 if arch == "x86" else 8
-    if skb and word == 4:
-        raise ValueError("sk_buff_head requires LP64")
     records = btf_records(types, queue_types(skb, wait, completion))
 
     def check(name, size, expected):
@@ -2581,13 +2587,13 @@ def queue_layout(types, *, skb=False, wait=False, completion=False, arch="x86_64
 
     aliases = [("spinlock_t", "spinlock")]
     if skb:
-        links = [("next", 0, 8, "struct sk_buff *"), ("prev", 8, 8, "struct sk_buff *")]
+        links = [("next", 0, word, "struct sk_buff *"), ("prev", word, word, "struct sk_buff *")]
         size = records["sk_buff"]["size"]
-        if type(size) is not int or size < 16 or size % 8:
+        if type(size) is not int or size < 2 * word or size % word:
             raise ValueError("invalid sk_buff size for skb queues")
         check("sk_buff", size, links)
-        check("sk_buff_head", 24, links + [("qlen", 16, 4, "uint32_t"),
-                                          ("lock", 20, 4, "spinlock_t")])
+        check("sk_buff_head", 2 * word + 8, links + [
+            ("qlen", 2 * word, 4, "uint32_t"), ("lock", 2 * word + 4, 4, "spinlock_t")])
     if wait:
         check("wait_queue_head", 3 * word, [
             ("lock", 0, 4, "spinlock_t"), ("head", word, 2 * word, "struct list_head")])
@@ -2977,7 +2983,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             page = 4096
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
-            if (gki_from_image or layout_reader or termios_reader or
+            if (gki_from_image or termios_reader or
                     per_cpu_reader or (driver_reader and
                                        (not driver_objects or
                                         not registrations and "xarray_mark_shift" not in env and
@@ -3032,7 +3038,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
                        "deferred_work", "kernel_thread", "module_timers", "kernel_warnings", "jiffies",
                        "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "waitqueue_abi",
-                       "xarray_mark_shift", "share_imports",
+                       "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control", "i2c", "regmap", "smbus"}
             extra = env.keys() - allowed
@@ -3315,7 +3321,7 @@ def main():
                         help="use standalone module BTF or combine split BTF with the kernel for layouts")
     parser.add_argument("--sk-buff", action="store_true", help="require sk_buff offsets from kernel BTF")
     parser.add_argument("--skb-queue", action="store_true",
-                        help="require an LP64 sk_buff_head with a four-byte qspinlock in BTF")
+                        help="require a matching sk_buff_head with a four-byte qspinlock in BTF")
     parser.add_argument("--wait-queue", action="store_true",
                         help="require wait and swait queues with a four-byte qspinlock in BTF")
     parser.add_argument("--completion", action="store_true",
@@ -3368,8 +3374,6 @@ def main():
             env = base["environment"]
             if env.setdefault("xarray_mark_shift", shift) != shift:
                 raise ValueError("module initializer conflicts with xarray_mark_shift")
-        if kernel["arch"] == "x86" and args.skb_queue:
-            raise ValueError("--skb-queue requires LP64")
         queues = args.skb_queue or args.wait_queue or args.completion
 
         @cache
@@ -3406,6 +3410,10 @@ def main():
                                         list(dict.fromkeys(names)), paired)
             extra = []
             for t in records:
+                if args.sk_buff and t["name"] == "sk_buff" and any(
+                        m["name"] in ("tail", "end") and m["type"] == "sk_buff_data_t"
+                        for m in t["members"]):
+                    extra.append("sk_buff_data_t")
                 if t["name"] == "rwlock_t" and t["kind"] == "typedef" and t["target"] == "struct rwlock":
                     extra.append("rwlock")
                 if t["name"] == "tty_driver" and any(
@@ -3425,7 +3433,8 @@ def main():
             return records
 
         def layout():
-            return socket_buffer_layout([t for t in types() if t["name"] == "sk_buff"])
+            return socket_buffer_layout([t for t in types() if t["name"] in ("sk_buff", "sk_buff_data_t")],
+                                        arch=kernel["arch"])
 
         def queue():
             return queue_layout(types(), skb=args.skb_queue, wait=args.wait_queue,
