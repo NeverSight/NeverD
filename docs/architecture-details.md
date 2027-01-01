@@ -7452,6 +7452,12 @@ A dynamic AND mask can define the upper bytes too: after
 32-bit EAX. Either side can provide the zeroes. This requires a fully
 defined zero extension that clears every byte above the common prefix,
 not just one that extends a wider source containing an unknown byte.
+For example, after a call, `test eax, eax; setne dl; xor eax, eax;
+test ebx, ebx; sete al; and eax, edx` defines all of EAX even though
+only DL is known in EDX. The merge of AL into the cleared parent can
+leave `OR(COPY 0, ZEXT(byte))`. A scalar zero of the full width is
+transparent; clearing only AX, or seeing zero in a relocated address,
+is not enough.
 
 By default a write that leaves the upper bytes of a call result in place
 does not define them (`DefinedLowBytes::callResult`). After `call g; mov

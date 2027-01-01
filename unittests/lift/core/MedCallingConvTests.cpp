@@ -8306,6 +8306,45 @@ TEST(MedTypePass, BytesJoinedBitwiseAreOneByteWhereEitherIs) {
   EXPECT_EQ(Func.ReturnType->Size, 1u);
 }
 
+TEST(MedTypePass, AZeroMaskArmMustBelongToTheSameValue) {
+  // Only the low byte of the other operand is defined. A word-wide
+  // mask can prove the rest are zero, unless the kept bytes survive.
+  constexpr Arch A = Arch::X86;
+  enum Kept { Literal, Copied, Nonzero, Address, Parameter };
+  for (auto K : {Literal, Copied, Nonzero, Address, Parameter}) {
+    SCOPED_TRACE(K);
+    MedFunc F;
+    auto &B = F.Blocks.emplace_back();
+    const MedVar Byte = MedVar::makeConst(1, 1);
+    const MedVar Partial = temp(10, 0, 4, A);
+    B.Ops.push_back(
+        binary(NdOp::CONCAT, Partial, MedVar::makeUnspecified(3, A), Byte));
+    const MedVar Extended = temp(11, 0, 4, A);
+    B.Ops.push_back(unary(NdOp::INT_ZEXT, Extended, Byte));
+    MedVar Arm = temp(0, 0, 4, A);
+    MedVar Value = MedVar::makeConst(0, 4, ConstantAddressProvenance::Scalar);
+    if (K == Nonzero)
+      Value.ConstVal = 0x100;
+    if (K == Address)
+      Value.Provenance = ConstantAddressProvenance::DataAddress;
+    if (K == Literal)
+      Arm = Value;
+    else
+      B.Ops.push_back(unary(NdOp::COPY, Arm, Value));
+    if (K == Parameter) {
+      // Parameter indices and SSA temporary IDs are different namespaces.
+      Arm.Kind = MedVar::Param;
+      F.Params.push_back(Arm);
+    }
+    const MedVar Mask = temp(12, 0, 4, A);
+    B.Ops.push_back(binary(NdOp::INT_OR, Mask, Extended, Arm));
+    const MedVar Result = reg(13, 1, 4, x86reg::RAX, A);
+    B.Ops.push_back(binary(NdOp::INT_AND, Result, Partial, Mask));
+    const unsigned Width = K == Literal || K == Copied ? 4 : 1;
+    EXPECT_EQ(definedIntegerResultBytes(F, A, {Result}, {}), Width);
+  }
+}
+
 TEST(MedTypePass, BytesJoinedBitwiseOverArgumentsKeepTheirWidth) {
   // The same `sete al; setnp cl; and eax, ecx; ret` where RAX and RCX each
   // carry an argument: every byte the byte writes keep is defined, so the

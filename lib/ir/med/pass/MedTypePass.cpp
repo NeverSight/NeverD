@@ -1064,7 +1064,9 @@ class DefinedLowBytes {
         return nullptr;
       const Key K{Part.Id, Part.SSAVer};
       const auto D = Defs.find(K);
+      // A parameter index can coincide with the ID of a temporary.
       if (D == Defs.end() || D->second->Dead ||
+          D->second->Output.Kind != Part.Kind ||
           D->second->Output.Size != Part.Size || Clobbers.count(K) ||
           Phis.count(K))
         return nullptr;
