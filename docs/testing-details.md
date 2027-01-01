@@ -14195,6 +14195,10 @@ wrong-mode markers, own labels and definite decode/ownership failures do not.
 `ALeafCallbackCanFollowTheFrameThatPassesIt` checks a Win64 register
 copy into a call, with controls for a clipped call, a partial unwind
 range, handlers, overwritten registers and jumps within the frame.
+`TheCalleeCallsThroughTheOutgoingStackWord` checks the fifth and sixth
+arguments across the return PC, a saved register and a stack allocation.
+Changing either offset, overlapping the slot, using a segment override
+or contradicting the unwind description must prevent recovery.
 `X64FunctionAddresses.AForwarderThroughAWritableWordIsACallback` takes the
 address of a lone `jmp [pointer]` for a function, and not where the word is an
 import's, is read-only, lies in code or has an index.
@@ -27496,6 +27500,12 @@ the callback writes anything or after it changes a byte and replaces
 the slot. The filter records what it reads and changes another byte.
 The handler writes through the same slot. Check both complete words
 and the pointer identity after recovery and after a normal return.
+
+`SEHSourceRuns.TwoCallbacksShareASlotAcrossAFault` calls the same
+wrapper twice on Win64 with different callbacks in the fifth argument.
+The second call can fault before or after it replaces the pointer.
+Compare both results, the selected pointer and every byte of both
+objects with the original, for separate objects and for aliases.
 
 `SEHSourceRuns.AFilterReadsTheSlotTheCallbackReplaced` borrows the two
 words from the caller on Win32 and Win64. The normal return and both

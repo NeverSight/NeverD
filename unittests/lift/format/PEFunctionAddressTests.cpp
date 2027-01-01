@@ -190,6 +190,143 @@ TEST(X64FunctionAddresses, ALeafCallbackCanFollowTheFrameThatPassesIt) {
   }
 }
 
+TEST(X64FunctionAddresses, TheCalleeCallsThroughTheOutgoingStackWord) {
+  enum Change {
+    Fifth,
+    Sixth,
+    ProtectedCaller,
+    WrongWord,
+    Home,
+    Unaligned,
+    Partial,
+    Overwrite,
+    OtherSource,
+    StoreThroughAlias,
+    OffsetChanged,
+    ShortCall,
+    NoCall,
+    UnknownHandler,
+    Continuation,
+    Incomplete,
+    NoReturn,
+    TooSmall,
+    BadPush,
+    BadAlloc,
+    Index,
+    Address32,
+    SegmentOverride,
+    CutScope,
+    Count
+  };
+  for (int I = Fifth; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    auto Img = peImage();
+    const va_t Target = Img.Entry + 0x40;
+    const va_t Callee = Img.Entry + 0x80;
+    auto *Code = Img.Segments.front().Data.data() + (Img.Entry - Img.Base);
+    const uint8_t Frame[] = {0x48, 0x83, 0xec, 0x38}; // sub rsp,56
+    std::copy(std::begin(Frame), std::end(Frame), Code);
+    addressInsn(Img, Img.Entry + 4, Target);
+    uint8_t Send[] = {
+        0x48, 0x89, 0x44, 0x24, 32,  // mov [rsp+32],rax
+        0xb8, 1,    0,    0,    0,   // mov eax,1
+        0xe8, 0,    0,    0,    0,   // call Callee
+        0x48, 0x83, 0xc4, 0x38, 0xc3 // add rsp,56; ret
+    };
+    if (Edit == Sixth)
+      Send[4] = 40;
+    if (Edit == Home)
+      Send[4] = 24;
+    if (Edit == Unaligned)
+      Send[4] = 33;
+    if (Edit == Partial)
+      Send[0] = 0x90; // mov [rsp+32],eax
+    if (Edit == OtherSource)
+      Send[2] = 0x54; // mov [rsp+32],rdx
+    if (Edit == Overwrite) {
+      const uint8_t Byte[] = {0xc6, 0x44, 0x24, 39, 0};
+      std::copy(std::begin(Byte), std::end(Byte), Send + 5);
+    }
+    writeLE<int32_t>(Send + 11, int32_t(Callee - (Img.Entry + 26)));
+    std::copy(std::begin(Send), std::end(Send), Code + 11);
+    auto *Leaf = Code + (Target - Img.Entry);
+    Leaf[0] = 0x31;
+    Leaf[1] = 0xc0;
+    Leaf[2] = Edit == NoReturn ? 0xcc : 0xc3;
+    // The return PC, a saved register and 32 local bytes separate the two
+    // RSP values. The caller's fifth argument is now at RSP+80.
+    uint8_t Receive[] = {
+        0x53,                              // push rbx
+        0x48, 0x83, 0xec, 32,              // sub rsp,32
+        0x48, 0x89, 0x4c, 0x24, 8,         // mov [rsp+8],rcx
+        0xff, 0x54, 0x24, 80,              // call [rsp+80]
+        0x48, 0x83, 0xc4, 32,   0x5b, 0xc3 // add rsp,32; pop rbx; ret
+    };
+    if (Edit == Sixth || Edit == WrongWord)
+      Receive[13] = 88;
+    if (Edit == Home || Edit == Unaligned)
+      Receive[13] = Send[4] + 48;
+    if (Edit == StoreThroughAlias)
+      Receive[9] = 79;
+    if (Edit == OffsetChanged)
+      Receive[4] = 48;
+    if (Edit == NoCall)
+      Receive[11] = 0x64; // jmp [rsp+80]
+    if (Edit == Index)
+      Receive[12] = 0x44; // call [rsp+rax*2+80]
+    if (Edit == Address32 || Edit == SegmentOverride) {
+      std::fill_n(Receive + 5, 4, 0x90);
+      Receive[9] = Edit == Address32 ? 0x67 : 0x65;
+    }
+    std::copy(std::begin(Receive), std::end(Receive),
+              Code + (Callee - Img.Entry));
+    auto &F = Img.ExceptionMetadata.Functions.emplace_back();
+    F.Encoding = ExceptionEncoding::X64UnwindV1;
+    F.CodeRange = {Img.Entry, Img.Entry + 11 + sizeof(Send)};
+    F.PrologueSize = sizeof(Frame);
+    auto &Space = F.UnwindOperations.emplace_back();
+    Space.Kind = UnwindOperationKind::AllocateSmall;
+    Space.StackOffset = Edit == TooSmall ? 32 : 56;
+    Space.CodeOffset = F.PrologueSize;
+    if (Edit == ProtectedCaller || Edit == Continuation ||
+        Edit == UnknownHandler || Edit == CutScope) {
+      F.UnwindFlags = 3;
+      F.Personality = Edit == UnknownHandler
+                          ? ExceptionPersonality::Unknown
+                          : ExceptionPersonality::CSpecificHandler;
+      F.PersonalityVA = Callee + 32;
+      F.HandlerDataVA = Img.Base + 0x4000;
+      auto &Scope = F.SEH.emplace().Scopes.emplace_back();
+      Scope.GuardedRange = {Img.Entry + 21, Img.Entry + 26};
+      Scope.FilterOrFinallyVA = Callee + 48;
+      Scope.HandlerVA = Edit == Continuation ? Target : Img.Entry + 26;
+      Scope.ContinuationVA = Scope.HandlerVA;
+      if (Edit == CutScope)
+        Scope.GuardedRange.End = Target;
+    }
+    auto &G = Img.ExceptionMetadata.Functions.emplace_back();
+    G.Encoding = ExceptionEncoding::X64UnwindV1;
+    G.CodeRange = {Callee, Callee + (Edit == ShortCall ? 13 : sizeof(Receive))};
+    G.PrologueSize = 5;
+    auto &Alloc = G.UnwindOperations.emplace_back();
+    Alloc.Kind = UnwindOperationKind::AllocateSmall;
+    Alloc.StackOffset = Edit == BadAlloc ? 40 : 32;
+    Alloc.CodeOffset = 5;
+    auto &Push = G.UnwindOperations.emplace_back();
+    Push.Kind = UnwindOperationKind::PushNonVolatile;
+    Push.CodeOffset = 1;
+    Push.Register = Edit == BadPush ? 7 : 3;
+    if (Edit == Incomplete)
+      G.ParseStatus = ExceptionParseStatus::Partial;
+    Img.ExceptionMetadata.rebuildIndex();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    EXPECT_EQ(hasEntry(FuncDetector().detect(Img, Dec), Target),
+              Edit == Fifth || Edit == Sixth || Edit == ProtectedCaller);
+  }
+}
+
 TEST(X64FunctionAddresses, RequiresPointerInstructionOwnershipAndCallableExit) {
   enum class Shape {
     Before,

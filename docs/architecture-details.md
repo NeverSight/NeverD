@@ -2069,9 +2069,16 @@ An ENDBR32 or a marker on the namer's own label supplies no such evidence.
 In a linked x64 PE, the next known entry can follow a stackless callback.
 An ordinary primary unwind range can place a full-width LEA target beyond
 the frame that takes its address. Follow exact register copies to a
-direct call and require the address in an argument register. The LEA
-must be reachable, and the frame must have no path or unresolved jump
-to the target. The target still needs the usual callable-exit check.
+direct call. An argument register is evidence in a frame without a
+handler. For a stack argument, require a whole word beyond the home
+area within the caller's allocation. The callee must call through that
+word. Convert the offset to the callee's entry RSP and match each push
+and allocation against the unwind codes. A branch, a possible overwrite
+or an unaccounted stack change ends this check. A caller with a complete
+C scope table can also pass the word when the target has no role in
+those scopes. The LEA must be reachable, and the frame must have no
+path or unresolved jump to the target. The target still needs the usual
+callable-exit check.
 
 After admission, reachable instruction ownership can disprove padding and
 unrelocated-data guesses, including immediate bytes mistaken for INT3 padding.

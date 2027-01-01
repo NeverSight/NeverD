@@ -27,6 +27,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallSet.h"
+#include "llvm/Support/Win64EH.h"
 
 #include <algorithm>
 #include <capstone/x86.h>
@@ -344,6 +345,143 @@ void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
   Dec.setText(KeptText);
 }
 
+static bool primaryX64Frame(const ExceptionFunction &F, va_t Entry) {
+  return F.CodeRange.isValid() && F.Kind == RuntimeFunctionKind::Primary &&
+         F.ParseStatus == ExceptionParseStatus::Complete &&
+         (F.Encoding == ExceptionEncoding::X64UnwindV1 ||
+          F.Encoding == ExceptionEncoding::X64UnwindV2) &&
+         F.CodeRange.Begin == Entry &&
+         (!F.FunctionEntry || F.FunctionEntry == Entry) &&
+         F.FragmentRanges.empty();
+}
+
+static bool plainX64Frame(const ExceptionFunction &F) {
+  return !F.UnwindFlags && F.Personality == ExceptionPersonality::None &&
+         !F.PersonalityVA && !F.HandlerDataVA && !F.SEH;
+}
+
+static bool x64StackWord(const cs_x86 &X, const cs_x86_op &Op) {
+  return Op.type == X86_OP_MEM && Op.size == sizeof(uint64_t) &&
+         X.addr_size == sizeof(uint64_t) && Op.mem.segment == X86_REG_INVALID &&
+         Op.mem.base == X86_REG_RSP && Op.mem.index == X86_REG_INVALID;
+}
+
+/// The sender's outgoing word must be beyond the register home area
+/// and inside its allocation. Convert to the receiver's entry RSP.
+static std::optional<int64_t>
+stackArgumentAtEntry(const ExceptionFunction &F, va_t Insn, int64_t At,
+                     const IntegerArgumentLayout &Args) {
+  if (Insn - F.CodeRange.Begin < F.PrologueSize || !Args.SlotBytes ||
+      At < Args.CallStackBase)
+    return std::nullopt;
+  const auto Displacement = At - Args.CallStackBase;
+  if (Displacement % Args.SlotBytes ||
+      Args.Registers.size() + Displacement / Args.SlotBytes >=
+          limits::kMaxCallArgs)
+    return std::nullopt;
+  for (const auto &Op : F.UnwindOperations)
+    if ((Op.Kind == UnwindOperationKind::AllocateSmall ||
+         Op.Kind == UnwindOperationKind::AllocateLarge) &&
+        Op.CodeOffset && Op.CodeOffset <= F.PrologueSize &&
+        Op.StackOffset >= uint64_t(At) + Args.SlotBytes)
+      return Args.EntryStackBase + Displacement;
+  return std::nullopt;
+}
+
+/// Decode a complete instruction within one executable unwind range.
+static bool decodeX64FrameInsn(const BinaryImage &Img, Decoder &Dec, va_t PC,
+                               va_t End, DecodedInsn &DI) {
+  const auto *Bytes = Img.readVA(PC, End - PC);
+  return Bytes && Dec.decodeOneLight(Bytes, End - PC, PC, DI) > 0 && DI.Raw &&
+         DI.Raw->detail && DI.Size && DI.Size <= End - PC &&
+         Img.hasExecutableCodeOwnerRange(PC, DI.Size);
+}
+
+/// Verify the actual use at the receiving end. A word after the home area
+/// could just as well hold a local. Follow a straight-line callee through
+/// its described pushes and allocation to a call through that same word.
+static bool callsThroughStackWord(const BinaryImage &Img, Decoder &Dec,
+                                  va_t Entry, int64_t Offset,
+                                  const Cancellation *Control) {
+  const auto *F = Img.ExceptionMetadata.findFunction(Entry);
+  if (!F || !primaryX64Frame(*F, Entry) || !plainX64Frame(*F) ||
+      F->FrameRegister || F->FrameOffset || !F->PrologueSize ||
+      F->PrologueSize >= F->CodeRange.End - Entry)
+    return false;
+
+  auto Unwind = F->UnwindOperations.rbegin();
+  va_t PC = Entry;
+  for (int I = 0; PC < F->CodeRange.End && I < limits::kMaxVerifyInsns; ++I) {
+    checkCancellation(Control);
+    DecodedInsn DI;
+    if (!decodeX64FrameInsn(Img, Dec, PC, F->CodeRange.End, DI))
+      return false;
+    const cs_x86 &X = DI.Raw->detail->x86;
+    const auto &Dst = X.operands[0];
+    const auto &Src = X.operands[1];
+    const bool InPrologue = PC - Entry < F->PrologueSize;
+    PC += DI.Size;
+    if (InPrologue) {
+      if (Unwind == F->UnwindOperations.rend() ||
+          Unwind->CodeOffset != PC - Entry || PC - Entry > F->PrologueSize)
+        return false;
+      if (DI.Id == X86_INS_PUSH && X.op_count == 1 && Dst.type == X86_OP_REG &&
+          Dst.size == sizeof(uint64_t) &&
+          Unwind->Kind == UnwindOperationKind::PushNonVolatile &&
+          x86reg::generalReg(Unwind->Register) ==
+              mapCapstoneReg(Dst.reg).Offset)
+        Offset += sizeof(uint64_t);
+      else if (DI.Id == X86_INS_SUB && X.op_count == 2 &&
+               Dst.type == X86_OP_REG && Dst.reg == X86_REG_RSP &&
+               Src.type == X86_OP_IMM && Src.imm > 0 &&
+               Src.imm <= limits::kMaxFrameSize &&
+               (Unwind->Kind == UnwindOperationKind::AllocateSmall ||
+                Unwind->Kind == UnwindOperationKind::AllocateLarge) &&
+               Unwind->StackOffset == uint64_t(Src.imm))
+        Offset += Src.imm;
+      else
+        return false;
+      ++Unwind;
+      continue;
+    }
+    if (Unwind != F->UnwindOperations.rend())
+      return false;
+    if (DI.Id == X86_INS_CALL)
+      return X.op_count == 1 && x64StackWord(X, Dst) && Dst.mem.disp == Offset;
+    if (DI.Id == X86_INS_NOP)
+      continue;
+    if (DI.Id != X86_INS_MOV || X.op_count != 2)
+      return false;
+    if (Dst.type == X86_OP_REG) {
+      const auto Reg = mapCapstoneReg(Dst.reg);
+      if (!x86reg::isGeneralRegOffset(Reg.Offset) || Reg.Offset == x86reg::RSP)
+        return false;
+    } else if (!x64StackWord(X, Dst) ||
+               (Dst.mem.disp > Offset - int64_t(sizeof(uint64_t)) &&
+                Dst.mem.disp < Offset + int64_t(sizeof(uint64_t))))
+      return false;
+  }
+  return false;
+}
+
+/// An exception scope can make a label reachable without a machine branch.
+static bool stackCallbackOwner(const ExceptionFunction &F, va_t Target) {
+  if (plainX64Frame(F))
+    return true;
+  constexpr auto HandlerFlags =
+      llvm::Win64EH::UNW_ExceptionHandler | llvm::Win64EH::UNW_TerminateHandler;
+  if (F.Personality != ExceptionPersonality::CSpecificHandler ||
+      !F.PersonalityVA || !F.HandlerDataVA || !F.UnwindFlags ||
+      (F.UnwindFlags & ~HandlerFlags) || !F.SEH || F.SEH->Scopes.empty())
+    return false;
+  return llvm::all_of(F.SEH->Scopes, [&](const SEHScopeRecord &S) {
+    return S.ParseStatus == ExceptionParseStatus::Complete &&
+           getSemanticSEHGuardedRange(S, Arch::X64, F.CodeRange) &&
+           Target != S.FilterOrFinallyVA && Target != S.NormalizedFilterVA &&
+           Target != S.HandlerVA && Target != S.ContinuationVA;
+  });
+}
+
 bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
                           va_t Insn, va_t Target, const std::set<va_t> &Calls,
                           const Cancellation *Control) {
@@ -351,21 +489,15 @@ bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
       Img.IsRelocatable)
     return false;
   const auto *F = Img.ExceptionMetadata.findFunction(Insn);
-  if (!F || F->Kind != RuntimeFunctionKind::Primary ||
-      F->ParseStatus != ExceptionParseStatus::Complete ||
-      (F->Encoding != ExceptionEncoding::X64UnwindV1 &&
-       F->Encoding != ExceptionEncoding::X64UnwindV2) ||
-      F->CodeRange.Begin != Entry ||
-      (F->FunctionEntry && F->FunctionEntry != Entry) || F->UnwindFlags ||
-      F->Personality != ExceptionPersonality::None || F->PersonalityVA ||
-      F->HandlerDataVA || !F->FragmentRanges.empty() ||
-      Target < F->CodeRange.End || Img.ExceptionMetadata.findFunction(Target))
+  if (!F || !primaryX64Frame(*F, Entry) || Target < F->CodeRange.End ||
+      Img.ExceptionMetadata.findFunction(Target))
     return false;
 
   // Each walk stops at the first call or another address calculation.
   // This keeps the walks disjoint even in a large frame with many LEAs.
   const auto &TRI = getTargetRegInfo(Img.Arch);
-  const auto Args = TRI.integerParamRegs(Img.Format);
+  const auto Args = TRI.integerArgumentLayout(Img.Format);
+  std::optional<int64_t> Slot;
   const bool Detail = Dec.detailEnabled(), Text = Dec.textEnabled();
   llvm::scope_exit Restore([&] {
     Dec.setDetail(Detail);
@@ -376,24 +508,34 @@ bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
   llvm::SmallSet<uint64_t, 4> Copies;
   for (va_t PC = Insn; PC < F->CodeRange.End;) {
     checkCancellation(Control);
-    const auto Remaining = F->CodeRange.End - PC;
-    const auto *Bytes = Img.readVA(PC, Remaining);
-    if (!Bytes)
-      return false;
     DecodedInsn DI;
-    const int Size = Dec.decodeOneLight(Bytes, Remaining, PC, DI);
-    if (Size <= 0 || !DI.Raw || !DI.Raw->detail ||
-        !Img.hasExecutableCodeOwnerRange(PC, Size))
+    if (!decodeX64FrameInsn(Img, Dec, PC, F->CodeRange.End, DI))
       return false;
     const cs_x86 &X = DI.Raw->detail->x86;
     const bool First = PC == Insn;
-    PC += Size;
-    if (!First && DI.Id == X86_INS_CALL)
-      return Calls.count(Dec.directCallTarget(DI)) &&
-             llvm::any_of(Args,
+    PC += DI.Size;
+    if (!First && DI.Id == X86_INS_CALL) {
+      const auto Callee = Dec.directCallTarget(DI);
+      if (!Calls.count(Callee))
+        return false;
+      if (Slot)
+        return callsThroughStackWord(Img, Dec, Callee, *Slot, Control) &&
+               stackCallbackOwner(*F, Target);
+      return plainX64Frame(*F) &&
+             llvm::any_of(Args.Registers,
                           [&](uint64_t Reg) { return Copies.count(Reg); });
+    }
     if (!First && DI.Id == X86_INS_NOP)
       continue;
+    if (!First && !Slot && DI.Id == X86_INS_MOV && X.op_count == 2 &&
+        x64StackWord(X, X.operands[0]) && X.operands[1].type == X86_OP_REG &&
+        X.operands[1].size == TRI.PointerSize &&
+        Copies.count(mapCapstoneReg(X.operands[1].reg).Offset)) {
+      Slot = stackArgumentAtEntry(*F, Insn, X.operands[0].mem.disp, Args);
+      if (!Slot)
+        return false;
+      continue;
+    }
     if (X.op_count != 2 || X.operands[0].type != X86_OP_REG)
       return false;
     const auto Dst = mapCapstoneReg(X.operands[0].reg);
@@ -403,7 +545,8 @@ bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
     if (First) {
       if (DI.Id != X86_INS_LEA || Dst.Size != TRI.PointerSize ||
           X.operands[1].type != X86_OP_MEM ||
-          !x86::isRipRelativeAddressInstruction(llvm::ArrayRef(Bytes, Size)) ||
+          !x86::isRipRelativeAddressInstruction(
+              llvm::ArrayRef(DI.Raw->bytes, DI.Size)) ||
           PC + static_cast<va_t>(X.operands[1].mem.disp) != Target)
         return false;
       Copies.insert(Dst.Offset);
@@ -422,7 +565,7 @@ bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
       Copies.insert(Dst.Offset);
     else
       Copies.erase(Dst.Offset);
-    if (Copies.empty())
+    if (Copies.empty() && !Slot)
       return false;
   }
   return false;
