@@ -285,6 +285,8 @@ def exercise(tui, cli, root, server):
         project = ws.state["activeId"]
         main = ws.state["activeProject"]["sessionId"]
         assert ws.invoke("updateToolAccess", "full")
+        # Keep idle memory generation out of the chat and peer request count.
+        assert ws.invoke("updateMemorySettings", True, False)
         ws.ask("First question")
         ws.invoke("renameSession", project, main, "", "Primary journal")
         ws.invoke("setDraft", "private draft")

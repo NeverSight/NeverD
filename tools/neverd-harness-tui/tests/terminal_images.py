@@ -34,6 +34,8 @@ def exercise(tui, cli, root, server):
     try:
         ws.create({"model": "vision-fixture", "imageInput": "disabled"},
                   title="Review photos")
+        # Reviewing a preview can outlast the idle timer for memory generation.
+        assert ws.invoke("updateMemorySettings", True, False)
         session = ws.state["activeProject"]["sessionId"]
         ws.ask("Original question")
         ws.invoke("setDraft", draft)
