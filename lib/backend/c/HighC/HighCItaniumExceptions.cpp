@@ -1022,6 +1022,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     if (Calls.empty())
       return false;
     ItaniumExit Exit{Body, 0, 0, ItaniumExit::OnFailure};
+    const llvm::SaveAndRestore Broken(ItaniumBreakLoop, &S);
     WithExit(Exit, [&] { writeStmt(S, Indent); });
     return true;
   }

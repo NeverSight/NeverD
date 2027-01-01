@@ -2351,6 +2351,69 @@ TEST(ItaniumHandlerBodies, AnEmptyPadCanPointAcrossOtherEmptyEntries) {
   EXPECT_NE(Back.rfind("goto L_401040;"), std::string::npos) << Back;
 }
 
+TEST(ItaniumHandlerBodies, AnInvokeDoesNotPreventAnOrdinaryLoopExit) {
+  for (bool Named : {false, true}) {
+    SCOPED_TRACE(Named);
+    HighStmt Repeat, Stop;
+    Repeat.Kind = StmtKind::Continue;
+    Stop.Kind = StmtKind::Break;
+    auto Step = statement(callAt("step", kRisky, kCall, true), kCall);
+    std::vector<HighStmt> Take{Step, Repeat};
+    if (Named) {
+      Take.back().Addr = kOther;
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kOther;
+      Take.insert(Take.begin(),
+                  branch(call("skip_step", kRelease, {}), {Jump}));
+    }
+    auto Loop =
+        branch(call("has_more", kRisky2, {}),
+               {branch(call("ready", kDtor, {}), std::move(Take)), Stop});
+    Loop.Kind = StmtKind::While;
+    const auto Func = located(cleanupFunction(cleanupSites({{kCall, kPad}}),
+                                              {Loop, ret(constant(7))}));
+    const auto C = body(emit(Func, false));
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 1u) << C;
+    EXPECT_EQ(Text.count("ready("), 1u) << C;
+    EXPECT_EQ(Text.count("break;"), 1u) << C;
+    EXPECT_EQ(Text.count("continue;"), Named ? 1u : 0u) << C;
+    EXPECT_LT(C.find("ready("), C.find("neverd_eh_invoke(")) << C;
+    if (Named)
+      EXPECT_LT(C.find("neverd_eh_invoke("), C.find("break;")) << C;
+    else
+      EXPECT_LT(C.find("break;"), C.find("neverd_eh_invoke(")) << C;
+  }
+}
+
+TEST(ItaniumHandlerBodies, AnEarlyReturnCannotBypassTheOtherArmsWork) {
+  for (bool FallsThrough : {false, true}) {
+    SCOPED_TRACE(FallsThrough);
+    auto Check = branch(call("nested", kDtor, {}), {ret(constant(3))});
+    std::vector<HighStmt> Path{Check,
+                               statement(call("consume", kRelease, {}, true))};
+    if (!FallsThrough)
+      Path.push_back(ret(constant(2)));
+    auto Split = branch(call("ready", kRisky2, {}), std::move(Path));
+    auto Work = statement(callAt("step", kRisky, kCall, true), kCall);
+    auto Gate =
+        branch(call("scheduled", kBeginCatch, {}), {Split, ret(constant(1))});
+    const auto Func = located(cleanupFunction(cleanupSites({{kCall, kPad}}),
+                                              {Gate, Work, ret(constant(7))}));
+    const auto C = body(emit(Func, false));
+    EXPECT_EQ(llvm::StringRef(C).count("ready("), 1u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("return 1;"), 1u) << C;
+    EXPECT_LT(C.find("nested("), C.find("consume(")) << C;
+    if (FallsThrough)
+      EXPECT_LT(C.find("consume("), C.find("return 1;")) << C;
+    else {
+      EXPECT_LT(C.find("return 1;"), C.find("nested(")) << C;
+      EXPECT_LT(C.find("consume("), C.find("return 2;")) << C;
+    }
+  }
+}
+
 TEST(ItaniumHandlerBodies, OnlyTheFailingBridgeSuppliesAPrivateCleanupCopy) {
   constexpr va_t Other = kPad + 0x10, Finish = kPad + 0x30;
   enum class Entry { Private, Shared, Ordinary, Interior, Work, Missing };

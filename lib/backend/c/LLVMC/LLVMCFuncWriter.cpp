@@ -14511,17 +14511,19 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // Outside the tries, one arm can simply skip the following
     // straight action. The two incoming arms must be bare jumps;
     // the action retains its own copies on the edge to the join.
-    auto Guarded = [&](PrintedBlock &Test, const PrintedBlock &Action) {
-      if (!DirectExits || !Test.Branch || !Test.Scopes->empty() ||
-          !Action.Scopes->empty() || Test.BodyJumps.size() != 2 ||
-          Action.BodyJumps.size() != 1 || Action.OnlyJump ||
-          Action.BB->hasAddressTaken() ||
-          Action.BB->getSinglePredecessor() != Test.BB ||
-          !llvm::isa<llvm::UncondBrInst>(Action.BB->getTerminator()))
+    auto Guarded = [&](const llvm::BasicBlock *After) {
+      if (!DirectExits || Printed.size() < 2)
+        return false;
+      auto &Test = Printed[Printed.size() - 2];
+      const auto &Action = Printed.back();
+      if (!Test.Branch || !Test.Scopes->empty() || !Action.Scopes->empty() ||
+          Test.BodyJumps.size() != 2 || Action.BodyJumps.size() != 1 ||
+          Action.OnlyJump || Action.BB->hasAddressTaken() ||
+          Action.BB->getSinglePredecessor() != Test.BB)
         return false;
       const auto &Finish = Action.BodyJumps.front();
       const auto *Join = Finish.To;
-      if (Join != Action.BB->getNextNode() || !Finish.endsBody(Action.Body))
+      if (Join != After || !Finish.endsBody(Action.Body))
         return false;
       const auto &Arms = *Test.Branch;
       const auto &Yes = Test.BodyJumps.front();
@@ -14548,6 +14550,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       PartJumps = &Test.BodyJumps;
       PartBase = Text.size();
       Text += PrintApart([&] { Jump(Join, 1); });
+      Printed.pop_back();
       return true;
     };
     const llvm::BasicBlock *Returned = nullptr;
@@ -14844,8 +14847,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           Block.OnlyJump = To;
       }
       InCleanup = false;
-      if (Printed.size() >= 2 && Guarded(Printed[Printed.size() - 2], Block))
-        Printed.pop_back();
+      // Two guards may share the same continuation. After folding the
+      // inner one, its test and work form a single action ending in
+      // that same jump. Keep the outer guard private too; do not
+      // recursively indent a longer ladder.
+      if (llvm::isa<llvm::UncondBrInst>(BB.getTerminator()) &&
+          Guarded(BB.getNextNode()))
+        Guarded(BB.getNextNode());
     }
 
     // Every clause stays in the text: one whose blocks all print only a jump

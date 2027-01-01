@@ -2249,6 +2249,91 @@ TEST(CSourcePresentation, ALoopLatchGuardKeepsTheWorkAtBodyDepth) {
   EXPECT_LT(Both.find("if (ready)"), Both.find("break;")) << Both;
 }
 
+TEST(CSourcePresentation, AResultCopyCanStayInsideTheShortExitGuard) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x4000;
+  F.Name = "select_value";
+  F.ReturnType = Word;
+  F.Params = {{"done", Word}, {"ready", Word}, {"fallback", Word}};
+  HighStmt Choose, Next, Work, Value, Result;
+  Choose.Kind = Next.Kind = StmtKind::If;
+  Choose.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, flowWord(0, 8, true));
+  Next.Cond = flowWord(1, 8, true);
+  Work.Kind = StmtKind::Call;
+  Work.CallExpr = HighExpr::makeCall("observe", 0x6000, {});
+  Next.Body = {Work};
+  Value.Kind = Result.Kind = StmtKind::Return;
+  Value.RetVal = HighExpr::makeConst(7, 8);
+  Choose.Body = {Next, Value};
+  auto Copy = flowAssign(flowWord(12), flowWord(2, 8, true));
+  Copy.Addr = 0x4040;
+  Result.RetVal = flowWord(12);
+  Result.Addr = 0x4044;
+  F.Body = {Choose, Copy, Result};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  HighSourceMap Origins = {
+      observeHighStatement(F.Entry, {Copy.Addr, 0}, Copy),
+      observeHighStatement(F.Entry, {Result.Addr, 0}, Result)};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  const auto C = Emit(&Map);
+  EXPECT_EQ(Emit(), C);
+  const auto Head = C.find("if (done)");
+  const auto Saved = C.find(" = fallback;");
+  const auto Guarded = C.find("return ", Head);
+  const auto Check = C.find("if (ready)");
+  ASSERT_NE(Check, std::string::npos) << C;
+  EXPECT_LT(Head, Saved) << C;
+  EXPECT_LT(Saved, Guarded) << C;
+  EXPECT_LT(Guarded, Check) << C;
+  EXPECT_EQ(Head - C.rfind('\n', Head), Check - C.rfind('\n', Check)) << C;
+  ASSERT_EQ(Map.Anchors.size(), 2u) << C;
+  const auto &First = Map.Anchors[0].Span;
+  const auto &Last = Map.Anchors[1].Span;
+  EXPECT_LE(First.Begin, Saved);
+  EXPECT_LT(Saved, First.End);
+  EXPECT_EQ(C.find_first_not_of(" \t", Last.Begin), Guarded);
+
+  // Without the other return the fallback must also run on success.
+  F.Body.front().Body.pop_back();
+  const auto Both = Emit();
+  ASSERT_NE(Both.find(" = fallback;"), std::string::npos) << Both;
+  EXPECT_LT(Both.find("observe();"), Both.find(" = fallback;")) << Both;
+  // Another path can enter at the copy. Preserve that entry.
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = Copy.Addr;
+  F.Body = {Choose, Copy, Result};
+  F.Body.front().Body.front().Body = {Jump};
+  const auto Shared = Emit();
+  EXPECT_LT(Shared.find("if (ready)"), Shared.find("L_4040:")) << Shared;
+  EXPECT_LT(Shared.find("L_4040:"), Shared.find(" = fallback;")) << Shared;
+
+  // Only a real child inherits the test's site. An unlocated sibling
+  // is still a top-level return after it moves inside the new guard.
+  Choose.Addr = 0x4050;
+  Choose.Body.back().RetVal = HighExpr::makeBinop(
+      NdOp::INT_ADD, flowWord(2, 8, true), HighExpr::makeUndef(8));
+  Result.Addr = 0;
+  Result.RetVal = HighExpr::makeBinop(NdOp::INT_ADD, flowWord(2, 8, true),
+                                      HighExpr::makeUndef(8));
+  F.Body = {Choose, Result};
+  const auto Sites = Emit();
+  auto Parent = Sites.find("no recovered semantics at 0x0 ");
+  auto Inside = Sites.find("no recovered semantics at 0x4050 ");
+  ASSERT_NE(Inside, std::string::npos) << Sites;
+  EXPECT_LT(Parent, Sites.find("if (ready)")) << Sites;
+  EXPECT_LT(Sites.find("if (ready)"), Inside) << Sites;
+}
+
 TEST(CSourcePresentation, ALeafReturnStaysWithItsGuardAndKeepsItsOwnSpan) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;

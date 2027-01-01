@@ -1685,6 +1685,93 @@ catch:
   }
 }
 
+TEST(SEHSharedTryLayout, TwoPostTryGuardsCanSkipTheSameWork) {
+  enum class Entry { Direct, Shared, Longer };
+  for (Entry Via : {Entry::Direct, Entry::Shared, Entry::Longer}) {
+    for (bool Take : {false, true}) {
+      for (bool Run : {false, true}) {
+        const auto Name = "after_guards_" +
+                          std::to_string(static_cast<int>(Via)) + "_" +
+                          std::to_string(Take) + "_" + std::to_string(Run);
+        SCOPED_TRACE(Name);
+        const auto IR =
+            std::string(R"ir(
+define i32 @)ir") +
+            Name +
+            R"ir((i1 %late, i1 %pre, i1 %ready, i1 %more) personality ptr @__C_specific_handler {
+entry:
+  br i1 %late, label %second, label %first
+first:
+  invoke void @llvm.seh.try.begin() to label %early unwind label %pad
+second:
+  invoke void @llvm.seh.try.begin() to label %guard unwind label %pad
+early:
+  invoke void @work(i32 8) to label %guard unwind label %pad
+guard:
+  invoke void @work(i32 1) to label %stop unwind label %pad
+stop:
+  invoke void @llvm.seh.try.end() to label %start unwind label %pad
+start:
+  )ir" +
+            (Via == Entry::Direct   ? "br label %check"
+             : Via == Entry::Shared ? "br i1 %pre, label %probe, label %check"
+                                    : "br i1 %pre, label %done, label %check") +
+            R"ir(
+check:
+  br i1 %ready, )ir" +
+            (Take ? "label %probe, label %done" : "label %done, label %probe") +
+            R"ir(
+probe:
+  call void @work(i32 2)
+  br i1 %more, )ir" +
+            (Run ? "label %action, label %done"
+                 : "label %done, label %action") +
+            R"ir(
+action:
+  call void @work(i32 3)
+  br label %done
+done:
+  call void @work(i32 4)
+  ret i32 5
+handler:
+  ret i32 6
+pad:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir";
+        const auto Text = printedFunction(IR.c_str(), Name);
+        EXPECT_EQ(jumpIntoATry(Text), "") << Text;
+        EXPECT_EQ(countOf(Text, "__try {"), 2u) << Text;
+        EXPECT_EQ(countOf(Text, "__except ("), 2u) << Text;
+        for (int N = 1; N <= 4; ++N)
+          EXPECT_EQ(countOf(Text, "work(" + std::to_string(N) + ");"), 1u)
+              << Text;
+        EXPECT_LT(Text.find("work(1);"), Text.rfind("} __except (")) << Text;
+        EXPECT_LT(Text.rfind("} __except ("), Text.find("work(2);")) << Text;
+        EXPECT_LT(Text.find("work(2);"), Text.find("work(3);")) << Text;
+        EXPECT_LT(Text.find("work(3);"), Text.find("work(4);")) << Text;
+        if (Via == Entry::Shared) {
+          EXPECT_NE(Text.find("goto L_probe;"), std::string::npos) << Text;
+          EXPECT_NE(Text.find("L_probe:"), std::string::npos) << Text;
+          continue;
+        }
+        const auto Ready = Text.find(Take ? "if (ready) {" : "if (!(ready)) {");
+        const auto More = Text.find(Run ? "if (more) {" : "if (!(more)) {");
+        EXPECT_LT(Ready, Text.find("work(2);")) << Text;
+        EXPECT_LT(Text.find("work(2);"), More) << Text;
+        EXPECT_LT(More, Text.find("work(3);")) << Text;
+        EXPECT_EQ(countOf(Text, "goto L_done;"), Via == Entry::Longer ? 1u : 0u)
+            << Text;
+        EXPECT_EQ(countOf(Text, "L_done:"), Via == Entry::Longer ? 1u : 0u)
+            << Text;
+      }
+    }
+  }
+}
+
 TEST(SEHSharedTryLayout, APrivatePathCanLeaveFromInsideItsGuard) {
   for (bool Shared : {false, true}) {
     for (bool Skip : {false, true}) {

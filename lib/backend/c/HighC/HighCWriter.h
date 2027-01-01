@@ -2247,6 +2247,8 @@ public:
   std::map<const HighStmt *, unsigned> SEHLandingsAtTest;
   /// The loop whose body is printing, which a `continue` goes on with.
   const HighStmt *ContinuedLoop = nullptr;
+  /// Keep the success continue opposite the break of a failing bridge.
+  const HighStmt *ItaniumBreakLoop = nullptr;
   /// While the protected body of a __try prints: the labels where that try
   /// falls through.  A goto there leaves the body as `__leave` does.
   std::vector<va_t> LeaveTargets;

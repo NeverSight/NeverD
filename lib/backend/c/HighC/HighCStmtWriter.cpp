@@ -6320,37 +6320,75 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     if (!Printed && FunctionBody && S.Kind == StmtKind::SEHTry &&
         End == Stmts.size())
       Printed = tryWriteSEHReturn(I, Indent);
-    // At the end of this loop, falling through and continuing are
-    // the same edge. Test the exit first rather than indenting all
-    // the work of the next iteration under the opposite condition.
-    if (!Printed && I + 2 == End && ContinuedLoop &&
-        &ContinuedLoop->Body == &Stmts && End == Stmts.size() &&
+    // If both paths end here, guard the short exit and leave the
+    // working path at the current depth. At a loop latch a final
+    // continue can fall through, but a return must stay on its arm.
+    if (!Printed && (I + 2 == End || I + 3 == End) && End == Stmts.size() &&
         S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty() &&
-        !S.Body.empty() && S.Body.back().Kind == StmtKind::Continue &&
-        Stmts.back().Kind == StmtKind::Break && !GoLowered && !FinallyTest &&
-        !InCxxCleanupBody && !InEHClauseBody && ItaniumInvokes.empty() &&
-        MsvcInvokes.empty() && SEHLandings.empty() &&
+        !S.Body.empty() && !GoLowered && !FinallyTest && !InCxxCleanupBody &&
+        !InEHClauseBody && MsvcInvokes.empty() && SEHLandings.empty() &&
         SEHLandingsBehind.empty() && SEHLandingsAtTest.empty() &&
         LeaveTargets.empty()) {
+      const auto &Taken = S.Body.back();
+      const auto &Other = Stmts.back();
+      const HighStmt *Copy = I + 3 == End ? &Stmts[I + 1] : nullptr;
+      const bool Latch =
+          !Copy && ContinuedLoop && ContinuedLoop != ItaniumBreakLoop &&
+          &ContinuedLoop->Body == &Stmts && Taken.Kind == StmtKind::Continue &&
+          Other.Kind == StmtKind::Break;
+      // One plain result copy can accompany its return. A load, call
+      // or independently entered statement stays at its own position.
+      const bool ResultCopy =
+          !Copy || (Copy->Kind == StmtKind::Assign && Copy->Dst &&
+                    Copy->Dst->Kind == ExprKind::Var && Copy->Val &&
+                    (Copy->Val->Kind == ExprKind::Const ||
+                     Copy->Val->Kind == ExprKind::Var) &&
+                    Other.RetVal && Other.RetVal->Kind == ExprKind::Var &&
+                    Copy->Dst->Var == Other.RetVal->Var);
+      const bool Returns =
+          ResultCopy && Taken.Kind == StmtKind::Return &&
+          Other.Kind == StmtKind::Return && !FinallyReturns &&
+          !currentVaStart() && llvm::any_of(S.Body, [](const HighStmt &T) {
+            return !T.Body.empty() || !T.ElseBody.empty() || !T.Cases.empty();
+          });
       auto Plain = [&](const HighStmt &T) {
         return !T.AbnormalExit && !T.LeavesTry &&
                T.CxxContinuationReturnTargets.empty() &&
                !isLabelAddress(T.Addr) && !BitFieldStatements.count(&T) &&
-               !stmtHiddenFromC(T) && !stmtSuppressedAsDead(T);
+               !ItaniumInvokes.count(&T) && !stmtHiddenFromC(T) &&
+               !stmtSuppressedAsDead(T);
       };
-      if (Plain(S) && Plain(S.Body.back()) && Plain(Stmts.back())) {
+      if ((Latch || Returns) && Plain(S) && Plain(Taken) && Plain(Other) &&
+          (!Copy || Plain(*Copy))) {
+        const auto ParentSite = EmittingAddr;
         writeMappedStmt(S, [&] {
-          writeObserved(S.Body.back(), [&] {
+          auto Test = [&] {
             emitIndent(Indent);
             OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
-          });
-          writeStmt(Stmts.back(), Indent + 1);
+          };
+          if (Latch)
+            writeObserved(Taken, Test);
+          else
+            Test();
+          // The new guard contains siblings of the original test.
+          // Neither their origin nor their bindings come from its body.
+          llvm::SaveAndRestore Parent(EmittingAddr, ParentSite);
+          if (Copy) {
+            llvm::SaveAndRestore Ptrs(ReachingCatchPtrs);
+            llvm::SaveAndRestore Fields(ReachingCatchFields);
+            llvm::SaveAndRestore Proved(DeferredFlagConstants);
+            writeStmts(Stmts, Indent + 1, End, I + 1);
+          } else {
+            writeStmt(Other, Indent + 1);
+          }
           emitIndent(Indent);
           OS << "}\n";
         });
+        const llvm::SaveAndRestore Origin(
+            EmittingAddr, S.sourceAddress() ? S.sourceAddress() : ParentSite);
         writeStmtsIsolated(S.Body, Indent, /*FreshEntry=*/false,
-                           S.Body.size() - 1);
-        ++I;
+                           S.Body.size() - (Latch ? 1 : 0));
+        I = End - 1;
         Printed = true;
       }
     }

@@ -311,6 +311,31 @@ void releaseLinearArm(List &Code, List::iterator At) {
   }
 }
 
+// A case can have two explicit exits. Keep the straight-line
+// transfers with their break; release the nested decisions on the
+// opposite path. A continue here still goes to the enclosing loop.
+void guardCaseExit(List &Arm) {
+  if (Arm.empty() || Arm.back().K != Region::Break)
+    return;
+  auto Leave = std::prev(Arm.end());
+  while (Leave != Arm.begin() && (std::prev(Leave)->K == Region::Copies ||
+                                  std::prev(Leave)->K == Region::Set))
+    --Leave;
+  if (Leave == Arm.begin() || std::next(Leave) == Arm.end())
+    return;
+  auto &Choice = *std::prev(Leave);
+  if (Choice.K != Region::If || !Choice.Arms.back().empty())
+    return;
+  auto &Work = Choice.Arms.front();
+  if (Work.empty() ||
+      (Work.back().K != Region::Break && Work.back().K != Region::Continue) ||
+      !guardsNestedWork(Choice, 1))
+    return;
+  Choice.Condition = Choice.Condition.inverted();
+  Arm.splice(Leave, Work);
+  Work.splice(Work.end(), Arm, Leave, Arm.end());
+}
+
 // A body or a copy cannot read a decision made by this planner.
 // Stop at the first nested choice: only a straight-line overwrite
 // can prove the old value unnecessary on the entire arm.
@@ -1073,6 +1098,9 @@ public:
         if (!finish(Arm, CanShare, Depth + 1, Exit,
                     It->K == Region::If ? Known : nullptr))
           return false;
+      if (CanShare && It->K == Region::Switch)
+        for (auto &Arm : It->Arms)
+          guardCaseExit(Arm);
       if (CanShare && It->K == Region::If) {
         joinTransfers(Code, It, Known);
         releaseLinearArm(Code, It);

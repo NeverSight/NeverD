@@ -1539,6 +1539,28 @@ TEST(SourceRegions, AGuardWithAnExitAssignmentCanStillReleaseTheNextCopy) {
   }
 }
 
+TEST(SourceRegions, ExitCopiesCanStayWithTheirCaseBreak) {
+  // In the middle case, 2 -> 5 copies and leaves the switch. Put
+  // that path under the guard so the choice at 3 is not nested in
+  // it. A retry must still reach its loop, not the next case.
+  std::vector<Block> G(6);
+  G[0].Edges = {{4}, {1}};
+  G[1].Switch = true;
+  G[1].Edges = {{5}, {2}, {4}};
+  G[2].Edges = {{5, true}, {3}};
+  G[3].Edges = {{4}, {0}};
+  G[4].Edges = {{1}, {5}};
+  for (unsigned Arm : {0u, 1u}) {
+    SCOPED_TRACE(Arm);
+    if (Arm)
+      std::reverse(G[2].Edges.begin(), G[2].Edges.end());
+    auto P = build(G, 0);
+    ASSERT_TRUE(P);
+    EXPECT_LE(depth(P->Code), 5u);
+    compare(G, *P);
+  }
+}
+
 TEST(SourceRegions, LoopEndCanGuardTheShortArm) {
   // Both edges of the nested test lead back to the head. There is no
   // extra step at the latch, so 1 can continue without enclosing 2/3.
