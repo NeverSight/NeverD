@@ -102,7 +102,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "rtc_tm_to_time64" || Name == "rtc_valid_tm" ||
       Name == "rtc_month_days" || Name == "rtc_year_days";
   const bool Delay = !Delays.empty() &&
-                     (Name == "msleep" || Name.starts_with("usleep_range") ||
+                     (Name == "msleep" || Name == "msleep_interruptible" ||
+                      Name.starts_with("usleep_range") ||
                       Name.ends_with("delay") || KernelDelay::isTimeout(Name));
   const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
   const bool DeviceLog = Name.starts_with("_dev_") || netDeviceLog(Name) ||

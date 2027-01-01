@@ -272,6 +272,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "user_buffer",
                          "random_bytes_hex",
                          "delays",
+                         "msleep_extra_tick",
                          "device_tree",
                          "firmware",
                          "io_mappings",
@@ -534,11 +535,18 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   if (!ABI)
     return ABI.takeError();
   if (const auto *Records = O->get("delays")) {
-    auto Delays = decodeDelays(*Records, C.Time, C.GKI, ABI->info().wordMax());
+    if (C.GKI && O->get("msleep_extra_tick"))
+      return failure("choose gki or msleep_extra_tick");
+    bool ExtraSleepTick = C.GKI && C.GKI->ExtraSleepTick;
+    if (auto E = boolean(*O, "msleep_extra_tick", ExtraSleepTick))
+      return std::move(E);
+    auto Delays =
+        decodeDelays(*Records, C.Time, ExtraSleepTick, ABI->info().wordMax());
     if (!Delays)
       return Delays.takeError();
     C.Delays = std::move(*Delays);
-  }
+  } else if (O->get("msleep_extra_tick"))
+    return failure("msleep_extra_tick requires delays");
   for (auto [Value, Wide] : Arguments) {
     if (Wide) {
       auto Words = ABI->u64Words(C.Arguments.size(), Value);
@@ -571,6 +579,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "tai_ns",
                            "raw_ns",
                            "delays",
+                           "msleep_extra_tick",
                            "kernel_page_size",
                            "memory_pages",
                            "bitmap_abi",

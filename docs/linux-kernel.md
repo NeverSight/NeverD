@@ -1936,7 +1936,7 @@ functions never service a call.
 | `request_firmware_into_buf`, `request_partial_firmware_into_buf` | [Load firmware into a driver buffer](#load-firmware-into-a-driver-buffer) |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
 | `schedule_timeout`, `schedule_timeout_interruptible`, `schedule_timeout_uninterruptible`, `schedule_timeout_killable`, `schedule_timeout_idle` | [Observed waits](#replay-driver-delays) returning the remaining ticks |
-| `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
+| `msleep`, `msleep_interruptible`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
 | `sysfs_emit`, `sysfs_emit_at`, `sysfs_streq` | Page-bounded driver attributes and trailing newline comparisons |
 
 A standalone x86-64 [indirect thunk](https://github.com/torvalds/linux/blob/v6.12/arch/x86/lib/retpoline.S)
@@ -8510,7 +8510,7 @@ take `msecs` in the range 0 through 2,147,483,647. Range sleeps take
 `min_us` and `max_us` in ascending order, including equal bounds.
 For a range sleep, only `usleep_range_state` takes `state`, either 2 (uninterruptible)
 or 1026 (idle). The observed `elapsed_ns` must cover the requested
-milliseconds or minimum microseconds. It can exceed the range's upper
+milliseconds for `msleep` or minimum microseconds for a range sleep. It can exceed the range's upper
 bound when rescheduling takes longer. For busy waits, record the actual
 `usecs`, `nsecs` or `xloops` argument. Both
 [x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/lib/delay.c)
@@ -8533,6 +8533,36 @@ retain their full width. Reading `jiffies` gives the low word of
 `jiffies_64`. For x86-64 or arm64 you can also set `"gki":"android16-6.12"`
 in this example. Some earlier [GKI versions](android-gki-kernels.md#module-parameters)
 require one more tick for `msleep`.
+
+`msleep_interruptible` can return early. Supply `tick_hz`, `jiffies` and
+the observed `remaining_ticks` in addition to the elapsed time and ticks.
+The return value is the guest's `jiffies_to_msecs(remaining_ticks)`.
+Rounding can make this larger than the original request. A pending signal
+can prevent the first wait. Use zero remaining ticks for a completed wait.
+
+With `delay-O2.ko`, this example returns 12 milliseconds. At 250 Hz the
+request rounds to three ticks. The extra tick gives a four-tick timeout,
+of which one has elapsed.
+
+```json
+{
+  "environment": {
+    "symbol": "guest_interruptible",
+    "tick_hz": 250, "jiffies": 7, "msleep_extra_tick": true,
+    "delays": [
+      {"op":"msleep_interruptible","msecs":10,"elapsed_ns":4000000,"ticks":1,"remaining_ticks":3}
+    ]
+  }
+}
+```
+
+Set `msleep_extra_tick` for non-GKI builds such as
+[Linux 6.1](https://github.com/torvalds/linux/blob/v6.1/kernel/time/timer.c#L1957-L1977)
+that add one tick. It defaults to false, as in
+[Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timer.c#L2602-L2622).
+When `gki` selects the rule, omit `msleep_extra_tick`. Both helpers use the
+same rule. The remaining ticks must fit the initial timeout, and `ticks`
+must cover the decrease in the remaining count.
 
 The [timeout wrappers](https://github.com/torvalds/linux/blob/v5.10/kernel/time/timer.c#L1690-L1800)
 `schedule_timeout_interruptible`, `schedule_timeout_uninterruptible`,
@@ -8588,8 +8618,8 @@ direct call cannot share `schedule_task` with `wait_event` or `kernel_thread`.
 
 Nested calls share the cursor. Inspect `delays.consumed`, clock samples
 and `jiffies` after each call. A mismatch or exhaustion stops the run
-without consuming a record or advancing time. `msleep_interruptible`,
-scheduler activity and asynchronous device completion remain unmodeled.
+without consuming a record or advancing time. Scheduler activity and
+asynchronous device completion remain unmodeled.
 
 ### Allocate whole pages in the guest heap
 

@@ -244,6 +244,8 @@ struct KernelTime {
   std::optional<uint64_t> Jiffies, TickHz;
   std::optional<uint64_t> MonotonicNS, RealtimeNS, BoottimeNS, TAINs, RawNS;
   uint64_t minimumSleepTicks(uint32_t Msecs, uint64_t WordMax) const;
+  llvm::Expected<uint64_t> sleepMilliseconds(uint64_t Ticks,
+                                             uint64_t WordMax) const;
 };
 
 /// One closed Open Firmware property set per node. A device, its fwnode
@@ -363,12 +365,14 @@ struct KernelDelay {
   uint64_t First = 0, Second = 0;
   uint32_t State = 0;
   KernelTime After;
+  /// Guest return value in ticks for schedule_timeout*, milliseconds for
+  /// msleep_interruptible.
   std::optional<uint64_t> Remaining;
   static bool isTimeout(llvm::StringRef Name);
 };
 llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
-             const linux_model::GKIContract *GKI, uint64_t WordMax);
+             bool ExtraSleepTick, uint64_t WordMax);
 
 /// Single regulator consumers, including handles supplied by the caller
 /// and enable references owned by managed convenience functions.

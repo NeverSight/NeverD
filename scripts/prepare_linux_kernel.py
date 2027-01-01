@@ -3791,7 +3791,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -4050,7 +4050,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             allowed = {"kind", "cpu", "module_id", "kernel_id", "dependency_ids",
                        "resolve_dependencies", "dependency_lifecycle",
                        "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz", "per_cpu",
-                       "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays",
+                       "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays", "msleep_extra_tick",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
                        "deferred_work", "kernel_thread", "wait_event", "schedule_task", "module_timers", "kernel_warnings", "jiffies",
@@ -4101,6 +4101,11 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 raise ValueError("unknown kstrtobool prefix set")
         if gki_from_image or (branch and "gki" in env):
             declare("gki", branch)
+        if "msleep_extra_tick" in env:
+            if "gki" in env:
+                raise ValueError("choose gki or msleep_extra_tick")
+            if type(env["msleep_extra_tick"]) is not bool or "delays" not in env:
+                raise ValueError("msleep_extra_tick requires a boolean and delays")
         if "bitmap_abi" in env:
             if "gki" in env:
                 raise ValueError("choose gki or bitmap_abi")

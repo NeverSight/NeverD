@@ -4842,9 +4842,27 @@ i386 的[范围上下界](https://github.com/torvalds/linux/blob/v6.12/include/l
 }
 ```
 
-数组接受 1 到 4096 条记录。`op` 必须与实际导入的函数名相同。`msleep` 使用 0 到 2,147,483,647 之间的 `msecs`。范围等待要求 `min_us` 不超过 `max_us`。范围等待中只有 `usleep_range_state` 需要 `state`，可选 2（不可中断）或 1026（空闲）。`elapsed_ns` 必须覆盖请求的毫秒数或最短微秒数。重新调度可能使实测时间超过范围上界。忙等待需要记录实际参数 `usecs`、`nsecs` 或 `xloops`，无法从循环计数推算耗时。
+数组接受 1 到 4096 条记录。`op` 必须与实际导入的函数名相同。`msleep` 使用 0 到 2,147,483,647 之间的 `msecs`。范围等待要求 `min_us` 不超过 `max_us`。范围等待中只有 `usleep_range_state` 需要 `state`，可选 2（不可中断）或 1026（空闲）。`elapsed_ns` 必须覆盖 `msleep` 请求的毫秒数或范围等待的最短微秒数。重新调度可能使实测时间超过范围上界。忙等待需要记录实际参数 `usecs`、`nsecs` 或 `xloops`，无法从循环计数推算耗时。
 
 匹配成功后，每个已声明的时钟都增加 `elapsed_ns`，假定期间时钟同速、没有挂起和校时。任意一步会使时钟溢出的序列都会在执行前被拒绝。提供 `jiffies` 时，每步都须声明 `ticks`，否则省略。这个增量会更新来宾可读的 64 位无符号计数器。正数 `msleep` 至少需要一个节拍。提供 `tick_hz` 时会按毫秒换算下限，[所选 GKI](android-gki-kernels.md#模块参数) 可能额外要求一个节拍。
+
+`msleep_interruptible` 可以提前返回。环境中提供 `tick_hz` 和 `jiffies`，记录中除了实际经过的时间和节拍，还要填写剩余的 `remaining_ticks`。返回值按来宾的 `jiffies_to_msecs(remaining_ticks)` 换算。由于舍入，它可能大于最初请求的毫秒数。调用时已有信号可能完全跳过等待。正常到期时填零个剩余节拍。
+
+在 `delay-O2.ko` 中，下面的调用返回 12 毫秒。在 250 Hz 下，10 毫秒向上取整为三个节拍，额外增加一个节拍后超时值为四，实际已过一个节拍。
+
+```json
+{
+  "environment": {
+    "symbol": "guest_interruptible",
+    "tick_hz": 250, "jiffies": 7, "msleep_extra_tick": true,
+    "delays": [
+      {"op":"msleep_interruptible","msecs":10,"elapsed_ns":4000000,"ticks":1,"remaining_ticks":3}
+    ]
+  }
+}
+```
+
+对 [Linux 6.1](https://github.com/torvalds/linux/blob/v6.1/kernel/time/timer.c#L1957-L1977) 等额外增加一个节拍的普通内核，设置 `msleep_extra_tick` 为 true。默认值为 false，与 [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timer.c#L2602-L2622) 一致。指定 `gki` 后需省略 `msleep_extra_tick`。两个毫秒等待函数共用同一规则。剩余节拍不能大于初始超时值，`ticks` 要覆盖已消耗的节拍。
 
 [定时等待包装函数](https://github.com/torvalds/linux/blob/v5.10/kernel/time/timer.c#L1690-L1800) `schedule_timeout_interruptible`、`schedule_timeout_uninterruptible`、`schedule_timeout_killable` 和 `schedule_timeout_idle` 接受以节拍计的来宾有符号 `long`。环境中须提供 `jiffies`，记录中分别填写请求的 `timeout` 和两个计数器的实际增量。例如，下面这条记录向驱动返回剩余的两个节拍。
 
@@ -4873,7 +4891,7 @@ i386 的[范围上下界](https://github.com/torvalds/linux/blob/v6.12/include/l
 
 `state` 支持 0（运行）、1、2、3、258（可终止）、1026（空闲）、8193 或 8450（可冻结）。状态不匹配或字段只读会在推进时钟之前停止。成功时状态随节拍更新一起恢复为 `TASK_RUNNING`（零）。`schedule_task` 不能与 `wait_event` 或 `kernel_thread` 同时使用。
 
-嵌套调用共享同一游标。可以逐次查询 `delays.consumed`、各个时钟和 `jiffies`。遇到参数不符或记录用尽会停止，不推进时间或游标。`msleep_interruptible`、调度器和异步设备完成仍未模拟。
+嵌套调用共享同一游标。可以逐次查询 `delays.consumed`、各个时钟和 `jiffies`。遇到参数不符或记录用尽会停止，不推进时间或游标。调度器和异步设备完成仍未模拟。
 
 ### 模块参数转换
 

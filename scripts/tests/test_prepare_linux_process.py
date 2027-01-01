@@ -4175,6 +4175,23 @@ class ModuleImageTests(unittest.TestCase):
         for key, value in values.items():
             self.assertEqual(result["environment"][key], value)
 
+    def test_interruptible_sleep_extra_tick_is_a_single_kernel_setting(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            row = dict(op="msleep_interruptible", msecs=10, elapsed_ns=0, ticks=0, remaining_ticks=4)
+            env = dict(msleep_extra_tick=True, jiffies=0, delays=[row])
+            result = module_options(kernel, module, {"environment": env})["environment"]
+            self.assertIs(result["msleep_extra_tick"], True)
+            self.assertEqual(result["delays"], [row])
+            for invalid in (dict(env, msleep_extra_tick=1), dict(msleep_extra_tick=True)):
+                with self.assertRaisesRegex(ValueError, "msleep_extra_tick"):
+                    module_options(kernel, module, {"environment": invalid})
+            if arch != "x86":
+                with self.assertRaisesRegex(ValueError, "msleep_extra_tick"):
+                    module_options(dict(kernel, linux_identity=dict(android_branch="android14-6.1")),
+                                   module, {"environment": env}, gki_from_image=True)
+
     def test_i386_module_services_have_explicit_policy_and_layouts(self):
         kernel, _ = images("x86")
         module = dict(self.module, arch="x86")

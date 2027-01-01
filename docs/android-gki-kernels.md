@@ -187,8 +187,9 @@ The [`memscan` import](linux-kernel.md#parse-driver-strings) follows
 low byte of the argument. For example, searching for `0x161` in
 `"ab"` over two bytes returns the end on 5.10 and the start on 5.15.
 
-The same selection sets the minimum tick count for a [recorded
-`msleep`](linux-kernel.md#replay-driver-delays). Through 6.6 the timeout
+The same selection sets the initial timeout for [recorded `msleep` and
+`msleep_interruptible` calls](linux-kernel.md#replay-driver-delays).
+Omit `msleep_extra_tick` when selecting a GKI. Through 6.6 the timeout
 is `msecs_to_jiffies(msecs) + 1`. In 6.12 and 6.18 it is the converted
 value alone. Check `kernel/time/timer.c` through 6.12 and
 `kernel/time/sleep_timeout.c` in 6.18. The range helpers use the states

@@ -63,6 +63,20 @@ unsigned long long guest_wait_ticks(Word loops) {
 
 Word guest_interruptible(void) { return msleep_interruptible(10); }
 
+Word guest_interruptible_ms(unsigned msecs) {
+  return msleep_interruptible(msecs);
+}
+
+Word guest_interruptible_series(void) {
+  if (msleep_interruptible(7) != 8 || jiffies != 0 || ktime_get() != 4000003)
+    return 1;
+  if (msleep_interruptible(7) != 12 || jiffies != 0 || ktime_get() != 4000003)
+    return 2;
+  if (msleep_interruptible(12) || jiffies_64 != 4 || ktime_get() != 20000003)
+    return 3;
+  return 42;
+}
+
 extern long schedule_timeout(long);
 
 Word guest_schedule(volatile unsigned *state, Word width, Word value,

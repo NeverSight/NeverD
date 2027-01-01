@@ -284,6 +284,7 @@ protected:
   void checkDeviceErrors();
   void checkDelays();
   void checkTimeouts();
+  void checkInterruptibleSleep();
   void checkScheduleTask();
   void checkDelayMismatch();
   void checkCalendar();
@@ -13156,6 +13157,69 @@ void LinuxKernelExecution::checkScheduleTask() {
     auto Invalid = create("delay-O2.ko", Fields);
     ASSERT_FALSE(bool(Invalid)) << Fields;
     llvm::consumeError(Invalid.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, InterruptibleSleepReturnsMilliseconds) {
+  checkInterruptibleSleep();
+}
+TEST_P(LinuxI386Execution, InterruptibleSleepReturnsMilliseconds) {
+  checkInterruptibleSleep();
+}
+
+void LinuxKernelExecution::checkInterruptibleSleep() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Fields = R"(,"symbol":"guest_interruptible_series",
+    "jiffies":"0xffffffffffffffff","monotonic_ns":3,"tick_hz":250,
+    "delays":[
+      {"op":"msleep_interruptible","msecs":7,"elapsed_ns":4000000,"ticks":1,"remaining_ticks":2},
+      {"op":"msleep_interruptible","msecs":7,"elapsed_ns":0,"ticks":0,"remaining_ticks":3},
+      {"op":"msleep_interruptible","msecs":12,"elapsed_ns":16000000,"ticks":4,"remaining_ticks":0}])";
+  for (auto File : {"delay-O0.ko", "delay-O2.ko"}) {
+    auto Scene = create(File, Fields + (Small ? R"(,"msleep_extra_tick":true)"
+                                              : R"(,"gki":"android15-6.6")"));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x3");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 4u);
+  }
+  const std::string Call = R"(,"symbol":"guest_interruptible")";
+  const std::string Start =
+      R"(,"delays":[{"op":"msleep_interruptible","msecs":10,"elapsed_ns":4000000,)";
+  auto Partial = Call + Start + R"("ticks":1,"remaining_ticks":2}])";
+  auto Base = Partial + R"(,"tick_hz":300,"jiffies":7)";
+  auto Valid =
+      create("delay-O2.ko", Base + (Small ? "" : R"(,"gki":"android16-6.12")"));
+  ASSERT_TRUE(bool(Valid)) << llvm::toString(Valid.takeError());
+  auto Stop = llvm::cantFail(Valid->Run->run());
+  ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+  EXPECT_EQ(report(*Valid).getAsObject()->getString("return_value"), "0x7");
+  for (
+      const auto &Bad :
+      {Fields, Base + R"(,"msleep_extra_tick":true)",
+       Base + R"(,"msleep_extra_tick":1)",
+       Call + R"(,"msleep_extra_tick":false)", Partial + R"(,"tick_hz":300)",
+       Partial + R"(,"jiffies":2)",
+       Call + Start + R"("ticks":8}],"tick_hz":250,"jiffies":7)",
+       Call + Start +
+           R"("ticks":0,"remaining_ticks":4}],"jiffies":7,"tick_hz":250)",
+       Call +
+           R"(,"delays":[{"op":"msleep","msecs":0,"remaining_ticks":0,"elapsed_ns":0}])"}) {
+    auto Invalid = create("delay-O0.ko", Bad);
+    ASSERT_FALSE(bool(Invalid)) << Bad;
+    llvm::consumeError(Invalid.takeError());
+  }
+  if (!Small) {
+    auto Conflict =
+        create("delay-O0.ko",
+               Base + R"(,"gki":"android16-6.12","msleep_extra_tick":false)");
+    ASSERT_FALSE(bool(Conflict));
+    EXPECT_NE(llvm::toString(Conflict.takeError()).find("choose gki"),
+              std::string::npos);
   }
 }
 
