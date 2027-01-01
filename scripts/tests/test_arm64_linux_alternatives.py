@@ -1959,9 +1959,9 @@ def write_cfi_check(data, step, first, public, check, fail):
 
 def unlabelled_cfi_group(step, second="Tpm_generic_resume", extra=(),
                          version="5.10.209-android12-9-fixture", *, first="Tpm_generic_suspend",
-                         banner_offset=BANNER_OFFSET):
+                         banner_offset=BANNER_OFFSET, third="tlocal_callback"):
     check, fail, jt = 0x400, 0x450, 0x600
-    names = (first, second, "tlocal_callback", "Toutside_group")
+    names = (first, second, third, "Toutside_group")
     symbols = [(check, "T__cfi_check"), (fail, "t__cfi_check_fail"),
                (jt, "T__cfi_jt_start"), (jt + 5 * step, "T__cfi_jt_end")]
     for i, name in enumerate(names):
@@ -1977,6 +1977,24 @@ def unlabelled_cfi_group(step, second="Tpm_generic_resume", extra=(),
             site += 4
         struct.pack_into("<I", data, site, branch(site, at))
     return write_cfi_check(data, step, jt + step, True, check, fail)
+
+
+def cfi_alternative_owner(step, *, offset=8, binding="T", alias=False, changed=False):
+    extras = [(0x240, "Tcallback_alias")] if alias else ()
+    data = unlabelled_cfi_group(step, third=binding + "handle_event", extra=extras)
+    # A branch selects one of two constant results. A patch at the second
+    # instruction can instead change the test of an incoming register.
+    struct.pack_into("<5I", data, 0x240, BTI, 0x528000E0, NOP, 0x52800100, RET)
+    record = 0x1000 + TABLE_OFFSET
+    replacement = 0x1000 + REPLACEMENT_OFFSET
+    site = 0x240 + offset
+    struct.pack_into("<iiHBB", data, record, site - record,
+                     replacement - record - 4, 37, 4, 4)
+    word = 0xB4000042 if offset == 4 else branch(site, site + 8)
+    struct.pack_into("<I", data, replacement, word)
+    if changed:
+        struct.pack_into("<I", data, 0x400 + 20, NOP)
+    return data
 
 
 def btf_cfi_group(step, *, conflicting=False, second="Tpublic_two", extra=()):
@@ -3095,6 +3113,14 @@ def check_cfi_scalar_groups(neverd, folder):
             assert re.search(r"\bint32_t local_callback\(void\s*\*", text), text
             text = listing(image, mode, 0x260)
             assert "outside_group(void *" not in text, text
+            # A patch can publish the body before the CFI check has
+            # supplied its type. Only the unique, stable entry qualifies.
+            for opts in ({}, dict(offset=4), dict(binding="t"), dict(binding="W"),
+                         dict(alias=True), dict(changed=True)):
+                patched = cfi_alternative_owner(step, **opts)
+                item = listing(patched, mode, 0x240)
+                typed = re.search(r"\bint32_t handle_event\(void\s*\*", item)
+                assert bool(typed) == (not opts), (step, opts, item)
             # The BTF names remain exclusive to their original functions.
             image = btf_cfi_group(step)
             text = listing(image, mode, 0x240)

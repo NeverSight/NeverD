@@ -1166,8 +1166,8 @@ void bindFrameDefinitions(const BinaryImage &Image,
 void applyCFITypes(const BinaryImage &Image, AArch64LinuxKernelMetadata &Kernel,
                    llvm::ArrayRef<CFIGroup> Groups,
                    llvm::ArrayRef<std::pair<va_t, va_t>> Forwarders,
-                   const llvm::DenseMap<va_t, size_t> &Published,
-                   const TextLabels &Labels) {
+                   const TextLabels &Labels,
+                   llvm::function_ref<bool(va_t, size_t)> Reserved) {
   if (Groups.empty())
     return;
   // Map the ordered function starts to their existing text indices.
@@ -1189,14 +1189,14 @@ void applyCFITypes(const BinaryImage &Image, AArch64LinuxKernelMetadata &Kernel,
       break;
     const auto *G = &Groups.front();
     if (Slot < G->Start || (Slot - G->Start) % G->Stride || !G->Signature ||
-        !G->Constraints.empty() || Published.contains(Body) ||
-        Kernel.RoutineABIs.contains(Body) || Kernel.RoutineABIs.contains(Slot))
+        !G->Constraints.empty() || Kernel.RoutineABIs.contains(Body) ||
+        Kernel.RoutineABIs.contains(Slot))
       continue;
     const auto Pad = readLE<uint32_t>(Image.readVA(Slot, 4)) == aarch64::kBTI_C;
     if ((Pad ? 8u : 4u) != G->Stride)
       continue;
     const auto Found = Labels.find(Body);
-    if (!Found || !IsFunction[*Found])
+    if (!Found || !IsFunction[*Found] || Reserved(Body, *Found))
       continue;
     const size_t Index = *Found;
     std::string Spelling;
@@ -2802,6 +2802,21 @@ bool stableInstructions(const ExtentEvidence &E, va_t Begin, uint64_t Size,
   return true;
 }
 
+// The alternative pass publishes extents before the declaration walk. Its
+// symbol can still receive a type if the same unique global names it, and
+// neither word used by contradictsEntryTest can be replaced at boot.
+bool stableAlternativeOwner(const ExtentEvidence &E, const Symbol &S,
+                            size_t Index,
+                            llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches) {
+  const auto &Names = *E.Kernel.EmbeddedTextNames;
+  return S.Size >= 8 && !E.Kernel.RoutineABIs.contains(S.Addr) &&
+         Names.fits(Index, S.Addr, 8) &&
+         stableInstructions(E, S.Addr, 8, DataPatches) &&
+         Names.anyName(Index, [&](llvm::StringRef Name, bool Global) {
+           return Global && Name == S.Name;
+         });
+}
+
 bool stableCaller(const ExtentEvidence &E, const Symbol &Body,
                   llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches,
                   ExtentEvidence::Sites *Controls = nullptr) {
@@ -3142,10 +3157,6 @@ bool matchesBuildConfig(const BinaryImage &Image,
              android12::ConfigDigest;
 }
 
-// Alternative processing can publish a name and extent without a type.
-// For a matching build, accept the same verified entry and sole global
-// spelling as for a new body. Never relax an earlier symbol, a routine ABI
-// or an entry whose initial register test can change at boot.
 void allowAlternativeOwners(const ExtentEvidence &E, size_t First, size_t Last,
                             llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches,
                             llvm::DenseMap<va_t, size_t> &Reserved) {
@@ -3154,19 +3165,11 @@ void allowAlternativeOwners(const ExtentEvidence &E, size_t First, size_t Last,
   for (size_t I = First; I < Last; ++I) {
     const Symbol &S = E.Image.Symbols[I];
     const auto Existing = Reserved.find(S.Addr);
-    if (Existing == Reserved.end() || Existing->second != I || S.Size < 8 ||
-        Kernel.RoutineABIs.contains(S.Addr) ||
-        !stableInstructions(E, S.Addr, 8, DataPatches))
+    if (Existing == Reserved.end() || Existing->second != I)
       continue;
     const auto Pos = llvm::lower_bound(Starts, S.Addr);
-    if (Pos == Starts.end() || *Pos != S.Addr)
-      continue;
-    const auto &Names = *Kernel.EmbeddedTextNames;
-    if (Names.fits(Pos - Starts.begin(), S.Addr, 8) &&
-        Names.anyName(Pos - Starts.begin(),
-                      [&](llvm::StringRef N, bool Global) {
-                        return Global && N == S.Name;
-                      }))
+    if (Pos != Starts.end() && *Pos == S.Addr &&
+        stableAlternativeOwner(E, S, Pos - Starts.begin(), DataPatches))
       Reserved.erase(Existing);
   }
 }
@@ -6781,8 +6784,20 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                                         Definitions, android12::HeaderTypes);
   }
 #endif
-  applyCFITypes(Image, Kernel, Groups, Forwarders, Published,
-                Definitions.ByAddress);
+  // Only the names added by publishAlternativeEntries can be reconsidered.
+  // Earlier symbols, including user-supplied names, keep precedence.
+  const auto ReservedBody = [&](va_t Entry, size_t Index) {
+    const auto It = Published.find(Entry);
+    if (It == Published.end())
+      return false;
+    return !FlatImage || !FirstAlternativeSymbol ||
+           It->second < *FirstAlternativeSymbol || Image.IsRelocatable ||
+           !Image.BytePatchRanges.empty() ||
+           !stableAlternativeOwner(Evidence, Image.Symbols[It->second], Index,
+                                   DataPatches);
+  };
+  applyCFITypes(Image, Kernel, Groups, Forwarders, Definitions.ByAddress,
+                ReservedBody);
   bindLocalCFITypes(
       Image, Kernel, Groups, Forwarders, Definitions,
       llvm::ArrayRef(Image.Symbols).slice(OriginalCount, RecoveredCount));
