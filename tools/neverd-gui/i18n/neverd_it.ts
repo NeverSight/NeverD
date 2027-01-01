@@ -9850,8 +9850,56 @@ Destinazione originale: %1</translation>
         <translation>Trovato un file MAP</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>Caricare comunque il file MAP?</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>Il file MAP proviene da un’altra build</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>Ignora MAP</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>Carica comunque</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>Carica MAP</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · Nomi: %2</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>Marca temporale MAP</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>Marca temporale input</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 B</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>Sezione</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>File MAP</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>File di input</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>Funzioni fuori dal codice</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 su %2</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>

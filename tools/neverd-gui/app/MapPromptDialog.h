@@ -22,9 +22,8 @@ class MapPromptDialog final : public LoadQuestionDialog {
   Q_OBJECT
 public:
   /// \p reference is the "map" of the worker's map_reference for the input.
-  /// Yes accepts the dialog; No, Escape and closing it reject it, which
-  /// loads the input without the MAP.  No is the default for a MAP of
-  /// another build.
+  /// Skip, Escape and closing the dialog load the input without the MAP.
+  /// Skip is the default for a MAP of another build.
   explicit MapPromptDialog(const QJsonObject &reference,
                            QWidget *parent = nullptr);
 

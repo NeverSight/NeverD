@@ -26,6 +26,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -35,6 +36,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSizePolicy>
+#include <QStyle>
 #include <QStyleOptionComboBox>
 #include <QTextDocument>
 #include <QVBoxLayout>
@@ -44,20 +46,6 @@
 namespace neverd::gui {
 namespace {
 enum Format { Hex, SpacedHex, String, HexArray, DecimalArray, Raw };
-
-// WrapLongRows decides whether a row fits before subtracting the
-// horizontal spacing. Include that gap in the label column instead,
-// so the longest format fits right up to the wrap point in either direction.
-class FieldLabel final : public QLabel {
-public:
-  using QLabel::QLabel;
-
-  QSize sizeHint() const override {
-    constexpr int gap =
-        ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
-    return QLabel::sizeHint() + QSize(gap + gap / 2, 0);
-  }
-};
 
 // Keep the format icons in the menu. An icon with zero size still shifts
 // the closed label in Qt, clipping its first characters in mirrored layouts.
@@ -89,12 +77,12 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   // Track the translated button row even when a resize immediately follows
   // a label change. WrappingDialog still owns the height at each width.
   layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
-  auto *form = new QFormLayout;
-  form->setVerticalSpacing(gap);
-  form->setHorizontalSpacing(0);
-  // Let a long translation take the next line rather than cutting off
-  // the file-only qualifier or squeezing an address down to a few digits.
-  form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  Form = new QFormLayout;
+  Form->setVerticalSpacing(gap);
+  Form->setHorizontalSpacing(gap + gap / 2);
+  Form->setLabelAlignment(Qt::AlignLeading | Qt::AlignVCenter);
+  Form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  Form->setRowWrapPolicy(QFormLayout::WrapLongRows);
   Start = new QLineEdit(hexAddress(first), this);
   Start->setObjectName(QStringLiteral("exportStart"));
   End = new QLineEdit(hexAddress(last), this);
@@ -121,16 +109,16 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   Start->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   End->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   Format->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
-  const auto addField = [this, form](QWidget *field) {
-    auto *label = new FieldLabel(this);
+  const auto addField = [this](QWidget *field) {
+    auto *label = new QLabel(this);
     label->setBuddy(field);
-    form->addRow(label, field);
+    Form->addRow(label, field);
     return label;
   };
   StartLabel = addField(Start);
   EndLabel = addField(End);
-  auto *formatLabel = addField(Format);
-  layout->addLayout(form);
+  FormatLabel = addField(Format);
+  layout->addLayout(Form);
 
   // Keep the byte count or diagnostic closer to the preview than the form.
   layout->addSpacing(gap);
@@ -195,11 +183,11 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   scheduleRead();
   // Rename the existing choices in place. Replacing the selection would
   // discard a save result or reset the reader's position in the preview.
-  keepTranslated(*this, [this, formatLabel] {
+  keepTranslated(*this, [this] {
     setWindowTitle(tr("Export data"));
     StartLabel->setText(tr("Start address:"));
     EndLabel->setText(tr("End address (inclusive):"));
-    formatLabel->setText(tr("Format:"));
+    FormatLabel->setText(tr("Format:"));
     Format->setItemText(Hex, tr("Hex string"));
     Format->setItemText(SpacedHex, tr("Spaced hex string"));
     Format->setItemText(String, tr("C string literal"));
@@ -210,6 +198,41 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
     Save->setText(tr("Save as..."));
     updateStatusText();
   });
+}
+
+bool ExportDataDialog::event(QEvent *event) {
+  if (event->type() == QEvent::LayoutDirectionChange)
+    alignLabels();
+  if (event->type() == QEvent::Show || event->type() == QEvent::Resize ||
+      event->type() == QEvent::LayoutRequest) {
+    // Switch all three rows together. WrapLongRows alone can indent just
+    // one address and shortchange the format by the column gap. Measure
+    // the translated fields before WrappingDialog sets the height.
+    const int labels =
+        std::max({StartLabel->sizeHint().width(), EndLabel->sizeHint().width(),
+                  FormatLabel->sizeHint().width()});
+    const int fields =
+        std::max({Start->sizeHint().width(), End->sizeHint().width(),
+                  Format->sizeHint().width()});
+    const int room =
+        contentsRect().marginsRemoved(layout()->contentsMargins()).width();
+    const auto wrap = labels + Form->horizontalSpacing() + fields > room
+                          ? QFormLayout::WrapAllRows
+                          : QFormLayout::WrapLongRows;
+    if (Form->rowWrapPolicy() != wrap)
+      Form->setRowWrapPolicy(wrap);
+  }
+  return WrappingDialog::event(event);
+}
+
+void ExportDataDialog::alignLabels() {
+  // A caption in the opposite script otherwise paints into the column gap,
+  // and a diagnostic can end up at the far edge from its glyph.
+  const auto leading =
+      QStyle::visualAlignment(layoutDirection(), Qt::AlignLeading);
+  for (auto *label : {StartLabel, EndLabel, FormatLabel})
+    label->setAlignment(leading | Qt::AlignVCenter);
+  Status->setAlignment(leading | Qt::AlignTop);
 }
 
 void ExportDataDialog::setStatus(std::function<QString()> text,
@@ -234,6 +257,7 @@ void ExportDataDialog::updateStatusText() {
   mark(Start, StartLabel, RangeError::First);
   mark(End, EndLabel, RangeError::Last);
   setStatusMessage(*Status, *StatusIcon, text);
+  alignLabels();
   Preview->setAccessibleDescription(text);
 }
 

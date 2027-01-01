@@ -9926,8 +9926,56 @@ Original target: %1</source>
         <translation>تم العثور على ملف MAP</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>هل تريد تحميل ملف MAP رغم ذلك؟</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>ملف MAP من بناء مختلف</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>تخطّي MAP</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>تحميل على أي حال</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>تحميل MAP</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · عدد الأسماء: %2</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>ختم بناء MAP</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>ختم بناء ملف الإدخال</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 بايت</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>القسم</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>ملف MAP</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>ملف الإدخال</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>الدوال خارج نطاق الشيفرة</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 من %2</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>

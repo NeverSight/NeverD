@@ -2196,6 +2196,10 @@ action for both replacement and deletion.
   contrast frame, never both. Check the interval between edits, not just
   the settled result: clear the gutter with the old preview and show the
   next resolved destination even if the list is still loading.
+  Check the count while moving through history with a narrow footer.
+  A pending address should not move the buttons. Drag the divider until
+  the empty prompt wraps. Its first and last lines should remain visible;
+  let the space go again as the pane widens.
 - Jump anywhere must preview what Return would use: an explicit selection,
   otherwise the text. A typed address need not match a name. Invalidate old
   responses before the typing delay, including on clear. Check ↓ then ↑,
@@ -2357,7 +2361,14 @@ action for both replacement and deletion.
 - Use one small leading glyph and a medium-weight question, not a colored
   banner. Align supporting text with the question. Use the symbols, DWARF,
   MAP and PDB glyphs; reserve the warning triangle for a mismatch and keep
-  **No** as its default. Paths elide in the middle, sample names at the end.
+  the safe answer as its default. Paths elide in the middle, sample names
+  at the end. For MAP, name the actions: **Skip MAP** still opens the
+  input; **Load anyway** uses the mismatched file. Lead with the mismatch
+  and align the two build stamps or section placements by owner. A long
+  label may wrap in its own column. Shorten a long section name in the
+  middle with its full name on hover, never truncate the two numbers.
+  Use ordinary body ink for the values and secondary ink for their labels.
+  Keep the complete comparison before the example names in speech.
   Keep the symbol table name with the question, outside those samples.
   On either answer, check the accessible description for the complete
   detail and any mismatch. Never leave an empty path line in a PDB
@@ -2368,6 +2379,9 @@ action for both replacement and deletion.
   Fit the height after polish. Enlarge and then shrink a warning while
   its question is open: it must fit at both sizes, without an empty strip
   left behind. Check RTL, large text and narrow screens.
+  Show the actual dialog at its normal width and reading size first.
+  Keep whole-dialog zoom and the one-label stress case separate. Do not
+  shrink the warning to hide a wrapping error.
 - Switch the theme while the question is visible. Its `IconLabel` should
   match a fresh window. Check the focused button and what Return activates,
   not just the fill. Restyling a button box must not change the answer,
@@ -2395,10 +2409,14 @@ action for both replacement and deletion.
   clear the icon in the collapsed style option. A zero-size icon alone
   can still clip the start of text in RTL. Compare the closed label with
   a plain item at the same width.
-  Resize across the wrap point in both directions. Qt's WrapLongRows
-  can leave a field short by the column gap. Include the gap in the
-  label's width hint rather than fixing the width of a translated field
-  or letting it extend into the outside margin.
+  Resize across the wrap point in both directions. Measure the widest
+  translated caption, the column gap and the widest preferred field.
+  When that width does not fit, put **all three** fields underneath
+  their captions, not just the longest one. Recheck after a language
+  change. Widening should restore the two columns and preserve focus.
+- Mirror a form with text in the opposite direction. The leading edge of
+  its captions belongs to the form, not to the script of the first word.
+  Keep the status beside its glyph, even for a Latin diagnostic in RTL.
 - In Export data, wait for range validation to finish before trying a
   longer Save caption and immediately dragging to the minimum. A pending
   status update can hide a stale width. Constrain the horizontal layout,
