@@ -198,10 +198,10 @@ static bool projectScalar(const types::BTFScalarDefinition &D,
   Function.ResultSigned = D.Result.Signed;
   Function.Arguments.reserve(D.Parameters.size());
   for (const auto &[I, P] : llvm::enumerate(D.Parameters))
-    Function.Arguments.push_back({StatedArgument::Place::IntegerRegister,
-                                  P.Type.Bytes,
-                                  static_cast<uint32_t>(Layout.Registers[I]),
-                                  P.Name, P.Type.Pointer, P.Type.Signed});
+    Function.Arguments.push_back(
+        {StatedArgument::Place::IntegerRegister, P.Type.Bytes,
+         static_cast<uint32_t>(Layout.Registers[I]), P.Name, P.Type.Pointer,
+         P.Type.Signed, P.Type.RecordPointer});
   return true;
 }
 

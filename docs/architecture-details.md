@@ -33055,6 +33055,12 @@ the signed maximum. The selection must test the same sum against zero
 and each input using signed comparisons. This affects the displayed
 signature of the leaf alone. An image edit disables this inference.
 
+Fast preserves whether a BTF parameter points directly to a struct or
+union, including through qualifiers and typedefs. A load of one width
+at offset zero can read just the first field. In that case the parameter
+remains an opaque pointer and the access carries the load type. This
+does not establish a record layout or extend to a pointer to a pointer.
+
 An unaliased public caller with a declaration can corroborate a local
 definition when parameters point to the same complete named BTF record.
 If the positions differ, also require the same nonempty parameter name
