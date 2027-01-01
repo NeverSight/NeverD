@@ -223,8 +223,11 @@ std::optional<size_t> PushedCallWords::printfSpills(
     } else if (Args[Slot].Size != Word || Args[Slot] != Value)
       return std::nullopt;
     State.Stored = true;
-    if (Slot < Required) {
-      const auto Source = Deltas.definitions().find(Op.Inputs[1]);
+    // The register allocator can copy a local through another spill
+    // before loading the argument. Follow only intact words. An edited
+    // copy does not show that the earlier slot supplied the same value.
+    if (!State.EditedBytes) {
+      const auto Source = Deltas.definitions().find(Value);
       if (!Source.Ambiguous && Source.Block == &C.Blk && Source.Op)
         Sources.insert(Source.Op);
     }
