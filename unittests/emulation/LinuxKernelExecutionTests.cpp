@@ -269,6 +269,7 @@ protected:
   void checkManagedDevice();
   void checkDeviceProbeErrors();
   void checkNetworkLogs();
+  void checkClocks();
   void checkGPIO();
   void checkTreeCells();
   void checkTreeStrings();
@@ -5868,6 +5869,130 @@ void LinuxKernelExecution::checkDynamicDebug() {
     auto E = llvm::cantFail(Scene->Run->run());
     EXPECT_EQ(E.State, ExecutionRunState::Failed);
     EXPECT_NE(E.Diagnostic.find("debug descriptor"), std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, ClockTransactionsCheckReferencesAndABI) {
+  checkClocks();
+}
+TEST_P(LinuxI386Execution, ClockTransactionsCheckReferencesAndABI) {
+  checkClocks();
+}
+
+void LinuxKernelExecution::checkClocks() {
+  auto Create = [&](const char *File, const std::string &Rows,
+                    const std::string &Initial = "[]",
+                    const std::string &Symbol = "guest_clocks") {
+    return create(
+        File,
+        R"(,"symbol":")" + Symbol +
+            R"(","arguments":["0x1230","0x7000",24000000],"clocks":{"initial":)" +
+            Initial + R"(,"transactions":[)" + Rows + "]}");
+  };
+  const std::string Get =
+      R"({"op":"devm_clk_get_optional","device":"0x1230","connection":"bus",)";
+  const std::string Acquire = Get + R"("clock":33})";
+  const std::string Put =
+      R"({"op":"devm_clk_put","device":"0x1230","clock":33})";
+  const std::string Prepare = R"({"op":"clk_prepare","clock":33})";
+  const std::string Start = Acquire + R"(,
+    {"op":"clk_round_rate","clock":33,"rate":24000001,"result":24000000},
+    {"op":"clk_set_rate","clock":33,"rate":24000000},
+    {"op":"clk_get_rate","clock":33,"rate":24000000},)" +
+                            Prepare;
+  const std::string End = R"(,{"op":"clk_unprepare","clock":33},)" + Put;
+  const std::string Pair = R"(
+    {"op":"devm_clk_get_optional_enabled_with_rate","device":"0x1230",
+     "connection":"ref","rate":24000000,"core":7,"clock":33},
+    {"op":"clk_get","device":"0x1230","clock":34},
+    {"op":"clk_is_match","clock":33,"other":"0x7000"},
+    {"op":"clk_is_match","clock":33,"other":34},
+    {"op":"clk_put","clock":34},)" +
+                           Put;
+  for (auto File : {"clocks-O0.ko", "clocks-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value, bool Borrowed = false) {
+      auto Scene =
+          Borrowed
+              ? Create(
+                    File, Rows,
+                    R"([{"clock":"0x7000","core":7,"prepared":2,"enabled":1}])",
+                    "guest_clock_pair")
+              : Create(File, Rows);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("clocks");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"), Borrowed ? "0x1" : "0x0");
+      EXPECT_EQ(State->getString("prepared"), Borrowed ? "0x2" : "0x0");
+      EXPECT_EQ(State->getString("enabled"), Borrowed ? "0x1" : "0x0");
+    };
+    Check(
+        Start +
+            R"(,{"op":"clk_enable","clock":33},{"op":"clk_disable","clock":33})" +
+            End,
+        "0x9", "0x2A");
+    Check(Get + R"("errno":517})", "0x1", "0x2B");
+    Check(Get + R"("clock":0},{"op":"clk_get_rate","clock":0,"rate":0})", "0x2",
+          "0x2C");
+    Check(
+        Acquire +
+            R"(,{"op":"clk_round_rate","clock":33,"rate":24000001,"errno":22},)" +
+            Put,
+        "0x3", "0x2D");
+    Check(Start + R"(,{"op":"clk_enable","clock":33,"errno":5})" + End, "0x8",
+          "0x2E");
+    Check(Pair, "0x6", "0x2A", true);
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          "", Acquire + "," + Acquire, Put, Acquire + "," + Put + "," + Prepare,
+          Acquire + R"(,{"op":"clk_put","clock":33})",
+          Acquire + R"(,{"op":"devm_clk_put","clock":33,"device":1})",
+          Get + R"("errno":517,"clock":33})", Get + R"("errno":4096})",
+          Get + R"("errno":2})", Get + R"("clock":"0xffffffffffffffff"})",
+          R"({"op":"clk_get","device":0,"clock":0})",
+          R"({"op":"clk_get_rate","clock":0,"rate":1})",
+          Acquire + R"(,{"op":"clk_enable","clock":33})",
+          Acquire + R"(,{"op":"clk_disable","clock":33})",
+          Acquire + R"(,{"op":"clk_unprepare","clock":33})",
+          Acquire + R"(,{"op":"clk_is_match","clock":33,"other":34})",
+          Acquire +
+              R"(,{"op":"clk_round_rate","clock":33,"rate":9,"errno":1,"result":7})",
+          Start + "," + Put,
+          Start + R"(,{"op":"clk_enable","clock":33})" + End}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("clocks-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          Acquire, Acquire + "," + Put,
+          Acquire +
+              R"(,{"op":"clk_round_rate","clock":33,"rate":99,"result":0})",
+          R"({"op":"devm_clk_get_optional","device":1,"connection":"bus","errno":517})",
+          R"({"op":"devm_clk_get_optional","device":"0x1230","connection":"aux","errno":517})",
+          R"({"op":"devm_clk_get_optional","device":"0x1230","errno":517})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("clocks-O2.ko", Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("clock"))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("clocks");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"),
+              Rows.starts_with(Acquire) ? "0x1" : "0x0");
   }
 }
 
