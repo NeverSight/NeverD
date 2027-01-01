@@ -1535,34 +1535,52 @@ bool hasMIPSSourceReturnTargets(
               const unsigned End = std::min(Begin + Size, First + Bytes);
               if (Start >= End)
                 return true;
-              if (!Remaining)
-                return false;
-              --Remaining;
-              const unsigned MemoryByte = archLittleEndian(Target)
-                                              ? Begin
-                                              : Op.Output.Size - Begin - Size;
-              const auto Reaching = [&](auto Preserves) {
-                return safety::detail::reachingStackValues(
-                    StackGraph(), D.Block->Id, int(&Op - D.Block->Ops.data()),
-                    *At + MemoryByte, Size, Offset,
-                    [&](const MedVar &Address) { return !IsNonFrame(Address); },
-                    [](const MedVar &) { return true; }, true, true, Preserves);
-              };
-              const auto Preserved = [&](const MedOp &, int64_t At,
-                                         uint16_t Width) {
-                return At >= *ConfinedStart && At <= -int64_t(Width);
-              };
-              if (HasStore(*At + MemoryByte, Size)) {
+              const bool Little = archLittleEndian(Target);
+              const unsigned MemoryByte =
+                  Little ? Begin : Op.Output.Size - Begin - Size;
+              const int64_t Address = *At + MemoryByte;
+              // A narrower reload may select part of an aligned GPR spill.
+              // Check the whole enclosing slot at the load, then translate
+              // the memory displacement to the stored value's byte order.
+              const unsigned MaxWidth =
+                  CheckSpilledLeaf && Size == Op.Output.Size &&
+                          llvm::isPowerOf2_32(Size)
+                      ? std::max<unsigned>(TRI.FullRegWidth, Size)
+                      : Size;
+              for (unsigned Width = Size; Width <= MaxWidth; Width *= 2) {
+                if (!Remaining)
+                  return false;
+                --Remaining;
+                const unsigned Skip =
+                    Width == Size ? 0 : uint64_t(Address) % Width;
+                const int64_t Slot = Address - Skip;
+                if (Skip + Size > Width || !HasStore(Slot, Width))
+                  continue;
+                const auto Reaching = [&](auto Preserves) {
+                  return safety::detail::reachingStackValues(
+                      StackGraph(), D.Block->Id, int(&Op - D.Block->Ops.data()),
+                      Slot, Width, Offset,
+                      [&](const MedVar &Address) {
+                        return !IsNonFrame(Address);
+                      },
+                      [](const MedVar &) { return true; }, true, true,
+                      Preserves);
+                };
+                const auto Preserved = [&](const MedOp &, int64_t At,
+                                           uint16_t Width) {
+                  return At >= *ConfinedStart && At <= -int64_t(Width);
+                };
                 const auto Reached =
                     ConfinedStart ? Reaching(Preserved) : Reaching(nullptr);
                 if (!Reached.Reachable)
                   return false;
-                if (Reached.Complete)
-                  return llvm::all_of(Reached.Values,
-                                      [&](const MedVar &Stored) {
-                                        return NonFrameBytes(
-                                            Stored, Start - Begin, End - Start);
-                                      });
+                if (!Reached.Complete)
+                  continue;
+                const unsigned Lane = Little ? Skip : Width - Skip - Size;
+                return llvm::all_of(Reached.Values, [&](const MedVar &Stored) {
+                  return NonFrameBytes(Stored, Lane + Start - Begin,
+                                       End - Start);
+                });
               }
               // GCC can assemble one double from separate word stores.
               // Prove every requested byte on every predecessor, retaining

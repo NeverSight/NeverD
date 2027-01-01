@@ -1589,8 +1589,11 @@ remains the default for r19 and r20 inputs.
   frame and reload it into `v0`. All memory accesses must stay within
   the active frame, and every return must restore the stack pointer.
   Each byte read from a spill needs a reaching store on every path.
-  The same origin checks apply to the stored values and to branch
-  conditions. A private slot alone does not establish what it contains.
+  A narrower reload can select bytes of a naturally aligned integer
+  spill. The entire containing store must reach the load on all paths
+  with no partial overwrite. Its byte offset follows the target byte
+  order. The same origin checks apply to the stored values and to
+  branch conditions. A private slot alone does not establish what it contains.
   On n32 and n64, a direct call with an unknown stack argument count can
   still leave the caller's saved frame pointer private. The original leaf
   must have closed control flow. All loads and stores must fit between its

@@ -5228,6 +5228,20 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   enum class Case {
     Argument,
     Spill,
+    SliceFirst,
+    SliceLast,
+    SliceByte,
+    SliceWord,
+    SliceHalf,
+    SliceClobber,
+    SliceFrame,
+    SliceGap,
+    SliceJoin,
+    SliceJoinOnly,
+    SliceJoinFrame,
+    SliceJoinMissing,
+    SliceJoinSaved,
+    SliceJoinClobber,
     SpillOmitted,
     SpillPatched,
     SpillPartial,
@@ -5322,6 +5336,20 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                    Case::JoinedResult,
                    Case::JoinedStack,
                    Case::Spill,
+                   Case::SliceFirst,
+                   Case::SliceLast,
+                   Case::SliceByte,
+                   Case::SliceWord,
+                   Case::SliceHalf,
+                   Case::SliceClobber,
+                   Case::SliceFrame,
+                   Case::SliceGap,
+                   Case::SliceJoin,
+                   Case::SliceJoinOnly,
+                   Case::SliceJoinFrame,
+                   Case::SliceJoinMissing,
+                   Case::SliceJoinSaved,
+                   Case::SliceJoinClobber,
                    Case::SpillOmitted,
                    Case::SpillPatched,
                    Case::SpillPartial,
@@ -5373,12 +5401,13 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       const bool Wide = isMIPS64(A);
       const bool Omitted =
           C == Case::SpillOmitted || C == Case::SpillPatched ||
-          C == Case::SpillJoinOnly || C == Case::SplitOmitted ||
-          C == Case::SplitPatched || C == Case::SplitDataOmitted ||
-          C == Case::SplitDataPatched || C == Case::Omitted ||
-          C == Case::OmittedLiteral || C == Case::OmittedDataRead ||
-          C == Case::OmittedPatchedRead || C == Case::OmittedScratch ||
-          C == Case::OmittedPatched || C == Case::OmittedOutside;
+          C == Case::SliceJoinOnly || C == Case::SpillJoinOnly ||
+          C == Case::SplitOmitted || C == Case::SplitPatched ||
+          C == Case::SplitDataOmitted || C == Case::SplitDataPatched ||
+          C == Case::Omitted || C == Case::OmittedLiteral ||
+          C == Case::OmittedDataRead || C == Case::OmittedPatchedRead ||
+          C == Case::OmittedScratch || C == Case::OmittedPatched ||
+          C == Case::OmittedOutside;
       // Publish the first result, then call again. A terminal store proof
       // cannot cover this. The executed delay slots supply both arguments.
       std::array<uint32_t, 10> Caller{
@@ -5395,7 +5424,8 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       std::vector<uint32_t> Callee{
           0x00041040, 0x03e00008,
           0x00441021}; // sll v0,a0,1; jr ra; addu v0,v0,a0
-      if (C == Case::Spill || C == Case::SpillOmitted ||
+      if ((C >= Case::SliceFirst && C <= Case::SliceJoinClobber) ||
+          C == Case::Spill || C == Case::SpillOmitted ||
           C == Case::SpillPatched || C == Case::SpillPartial ||
           C == Case::SpillMissing || C == Case::SpillFrame ||
           C == Case::SpillSaved || C == Case::SpillEscaped ||
@@ -5409,6 +5439,26 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         const auto Reload = Wide ? 0xdfa20008u : 0x8fa20008u; // reload v0
         const auto SaveSP = Wide ? 0xffbd0008u : 0xafbd0008u;
         Callee = {Push, Save, 0, Reload, 0x03e00008, Pop};
+        if (C == Case::SliceFirst)
+          Callee[3] = 0x97a20008; // lhu v0,8(sp)
+        if (C == Case::SliceLast)
+          Callee[3] = Wide ? 0x87a2000eu : 0x87a2000au; // lh at end
+        if (C == Case::SliceByte)
+          Callee[3] = 0x83a20009; // lb v0,9(sp)
+        if (C == Case::SliceWord)
+          Callee[3] = Wide ? 0x8fa2000cu : 0x93a2000bu; // lw or lbu
+        if (C == Case::SliceHalf) {
+          Callee[1] = 0xa7a40008; // sh a0,8(sp)
+          Callee[3] = 0x93a20009; // lbu v0,9(sp)
+        }
+        if (C == Case::SliceClobber || C == Case::SliceFrame ||
+            C == Case::SliceGap) {
+          Callee[3] = 0x97a2000a; // lhu v0,10(sp)
+          if (C == Case::SliceClobber)
+            Callee[2] = 0xa3bd000a; // sb sp,10(sp)
+          else
+            Callee[1] = C == Case::SliceFrame ? SaveSP : 0xa7a40008u;
+        }
         if (C == Case::SpillPartial)
           Callee[2] = 0xa3bd0009; // sb sp,9(sp)
         if (C == Case::SpillMissing)
@@ -5425,7 +5475,9 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
           Callee.back() = 0;
         if (C == Case::SpillAbove)
           Callee[3] = Wide ? 0xdfa20010u : 0x8fa20010u;
-        if (C == Case::SpillJoin || C == Case::SpillJoinOnly ||
+        const bool JoinedSlice =
+            C >= Case::SliceJoin && C <= Case::SliceJoinClobber;
+        if (JoinedSlice || C == Case::SpillJoin || C == Case::SpillJoinOnly ||
             C == Case::SpillJoinFrame || C == Case::SpillJoinMissing ||
             C == Case::SpillJoinSaved) {
           // Both paths reach the same reload. The fallthrough replaces
@@ -5438,11 +5490,15 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                     Reload,
                     0x03e00008,
                     Pop};
-          if (C == Case::SpillJoinFrame)
+          if (JoinedSlice)
+            Callee[5] = 0x97a2000a; // lhu v0,10(sp)
+          if (C == Case::SliceJoinClobber)
+            Callee[4] = 0xa3bd000b; // sb sp,11(sp)
+          if (C == Case::SpillJoinFrame || C == Case::SliceJoinFrame)
             Callee[4] = SaveSP;
-          if (C == Case::SpillJoinMissing)
+          if (C == Case::SpillJoinMissing || C == Case::SliceJoinMissing)
             Callee[1] = 0;
-          if (C == Case::SpillJoinSaved)
+          if (C == Case::SpillJoinSaved || C == Case::SliceJoinSaved)
             Callee[2] = 0x12200002; // beq s1,zero,reload
         }
       }
@@ -5616,18 +5672,22 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         Options.EmitDumpOutput = false;
         auto Result = Pipeline().run(*Image, Context, Options);
         EXPECT_EQ(Result.Success,
-                  C == Case::Spill || C == Case::SpillOmitted ||
-                      C == Case::SpillJoin || C == Case::SpillJoinOnly ||
-                      C == Case::SplitResult || C == Case::SplitOmitted ||
-                      C == Case::JoinedResult || C == Case::SplitOverwritten ||
-                      C == Case::SplitData || C == Case::SplitDataOmitted ||
-                      C == Case::JoinedData || C == Case::Argument ||
-                      C == Case::Literal || C == Case::LogicalShift ||
-                      C == Case::ArithmeticShift || C == Case::Compare ||
-                      C == Case::SignedCompare || C == Case::MoveZero ||
-                      C == Case::MoveNonzero || C == Case::DataRead ||
-                      C == Case::DataChain || C == Case::OmittedDataRead ||
-                      C == Case::Omitted || C == Case::OmittedLiteral)
+                  C == Case::SliceFirst || C == Case::SliceLast ||
+                      C == Case::SliceByte || C == Case::SliceWord ||
+                      C == Case::SliceHalf || C == Case::SliceJoin ||
+                      C == Case::SliceJoinOnly || C == Case::Spill ||
+                      C == Case::SpillOmitted || C == Case::SpillJoin ||
+                      C == Case::SpillJoinOnly || C == Case::SplitResult ||
+                      C == Case::SplitOmitted || C == Case::JoinedResult ||
+                      C == Case::SplitOverwritten || C == Case::SplitData ||
+                      C == Case::SplitDataOmitted || C == Case::JoinedData ||
+                      C == Case::Argument || C == Case::Literal ||
+                      C == Case::LogicalShift || C == Case::ArithmeticShift ||
+                      C == Case::Compare || C == Case::SignedCompare ||
+                      C == Case::MoveZero || C == Case::MoveNonzero ||
+                      C == Case::DataRead || C == Case::DataChain ||
+                      C == Case::OmittedDataRead || C == Case::Omitted ||
+                      C == Case::OmittedLiteral)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),
