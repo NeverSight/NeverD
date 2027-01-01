@@ -1522,6 +1522,10 @@
         <translation>Longueur</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>Taille</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>Noms</translation>
     </message>
@@ -6059,6 +6063,10 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Appliquer automatiquement les signatures fournies à l’ouverture</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>Aucun dossier de signatures fournies dans %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>Rechercher les signatures dans le dossier signature à côté de l’exécutable.</translation>
     </message>
@@ -8051,6 +8059,18 @@ Cible d’origine : %1</translation>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>Aucun dossier de signatures fournies dans %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>Impossible d’ouvrir %1 : %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>Ouvrez un fichier avant d’appliquer les signatures fournies</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>erreur inconnue</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17257,6 +17277,10 @@ Installer avec : %2</translation></message></context>
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>Aucune bibliothèque de signatures trouvée. La télécharger ici ?</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>Aucune bibliothèque de signatures trouvée. La télécharger ici ? (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

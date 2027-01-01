@@ -1522,6 +1522,10 @@
         <translation>Длина</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>Имена</translation>
     </message>
@@ -6065,6 +6069,10 @@ Double-click to go to the declaration.</source>
         <translation>Автоматически применять встроенные сигнатуры при открытии файла</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>Нет папки встроенных сигнатур в %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>Искать сигнатуры в папке signature рядом с исполняемым файлом.</translation>
     </message>
@@ -8057,6 +8065,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>Нет папки встроенных сигнатур в %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>Не удалось открыть %1: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>Перед применением встроенных сигнатур откройте файл</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>неизвестная ошибка</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17294,6 +17314,10 @@ Install with: %2</source><translation>Загруженный пакет: %1
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>Библиотека сигнатур не найдена. Скачать её сюда?</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>Библиотека сигнатур не найдена. Скачать её сюда? (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

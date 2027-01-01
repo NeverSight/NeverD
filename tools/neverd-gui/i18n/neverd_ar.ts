@@ -1522,6 +1522,10 @@
         <translation>الطول</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>الحجم</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>الأسماء</translation>
     </message>
@@ -6083,6 +6087,10 @@ Double-click to go to the declaration.</source>
         <translation>تطبيق التوقيعات المرفقة تلقائيًا عند فتح ملف</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>لا يوجد مجلد توقيعات مرفقة في %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>مطابقة التوقيعات من مجلد signature بجانب الملف التنفيذي.</translation>
     </message>
@@ -8075,6 +8083,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>لا يوجد مجلد توقيعات مرفقة في %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>تعذر فتح %1: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>افتح ملفًا قبل تطبيق التوقيعات المرفقة</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>خطأ غير معروف</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17405,6 +17425,10 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>لم يتم العثور على مكتبة التوقيعات. هل تريد تنزيلها هنا؟</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>لم يتم العثور على مكتبة التوقيعات. هل تريد تنزيلها هنا؟ (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>
