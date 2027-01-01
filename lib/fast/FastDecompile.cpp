@@ -847,6 +847,9 @@ public:
   /// Write the text after analyzeReturns, mapping it to the current walk.
   void print(llvm::StringRef Name, std::string &Text, FastFunctionText *Page,
              FastViewPages::ShortMap *Map);
+  llvm::ArrayRef<va_t> voidResultReads() const {
+    return Printer.voidResultReads();
+  }
   /// Analyze the final argument reads with the proposed return convention:
   /// \p Nothing is returned, or \p Bytes of the integer result cell, zero
   /// where nothing says how many.
@@ -8955,6 +8958,11 @@ llvm::Error run(const BinaryImage &Image,
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
   TodoWeight.clear();
+  // A provisional void result can become a value in a later round.
+  // Only texts that referred to the residual register need to follow
+  // that change. Keep those dependencies sparse, like the result worklist.
+  using ResultUse = std::pair<va_t, size_t>;
+  llvm::DenseMap<va_t, llvm::SmallVector<size_t, 1>> VoidUsers;
   for (bool First = true; !Todo.empty(); First = false) {
     if (!First)
       Rewritten += Todo.size();
@@ -8969,6 +8977,7 @@ llvm::Error run(const BinaryImage &Image,
       // contents while the next function uses the same spare room.
       std::string Rendered;
       llvm::SmallVector<va_t, 8> Used;
+      llvm::SmallVector<ResultUse, 4> Printed;
       size_t Left = 0;
       uint64_t Insns = 0, Ops = 0, Seen = 0;
       for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
@@ -9126,6 +9135,8 @@ llvm::Error run(const BinaryImage &Image,
             std::string &Buffer = RenderLargeBody ? Output : Rendered;
             Buffer.clear();
             W.print(Name, Buffer, Page, Maps ? &(*Maps)[I] : nullptr);
+            for (va_t Target : W.voidResultReads())
+              Printed.emplace_back(Target, I);
             if (!RenderLargeBody)
               Output = Rendered;
             // Every text is kept until the last is written: each keeps no
@@ -9186,9 +9197,11 @@ llvm::Error run(const BinaryImage &Image,
       }
       if (Local)
         KeepWorker(std::move(Local));
-      if (!Used.empty()) {
+      if (!Used.empty() || !Printed.empty()) {
         std::lock_guard Guard(NeededLock);
         Needed.insert(Used.begin(), Used.end());
+        for (auto [Target, By] : Printed)
+          VoidUsers[Target].push_back(By);
       }
       if (First) {
         LeftOut += Left;
@@ -9223,13 +9236,23 @@ llvm::Error run(const BinaryImage &Image,
       break;
     // A result can only become live. Revisit its producer, whose own
     // return may in turn expose an earlier call's result.
-    for (va_t Entry : Needed)
+    llvm::SmallDenseSet<size_t, 4> Reprint;
+    for (va_t Entry : Needed) {
       Facts.VoidResults.erase(Entry);
+      auto It = VoidUsers.find(Entry);
+      if (It == VoidUsers.end())
+        continue;
+      for (size_t By : It->second)
+        if (!Needed.contains(Entries[By]))
+          Reprint.insert(By);
+      VoidUsers.erase(It);
+    }
     if (Grown.empty() && Widened.empty()) {
       // A chain of forwarded results need not rescan the whole image
       // at every step. These entries came from VoidResults itself.
       for (va_t Entry : Needed)
         Todo.push_back(IndexOf.find(Entry)->second);
+      llvm::append_range(Todo, Reprint);
       llvm::sort(Todo);
       for (size_t I : Todo)
         TodoWeight.push_back(Weight[I]);
@@ -9238,6 +9261,7 @@ llvm::Error run(const BinaryImage &Image,
     SelectCallers([&](size_t I) {
       return (Calls[I].Read || Calls[I].Listed) &&
              (Needed.contains(Entries[I]) ||
+              (!Reprint.empty() && Reprint.contains(I)) ||
               llvm::any_of(
                   Calls[I].Callees,
                   [&](va_t Callee) { return Grown.contains(Callee); }) ||

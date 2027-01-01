@@ -1342,6 +1342,48 @@ TEST(FastPrototype, KernelVoidPathThroughTerminalCallsNeedsAnAnchor) {
   }
 }
 
+TEST(FastPrototype, KernelTailResultFollowsTheFinalCalleeType) {
+  constexpr va_t Source = 0x401000, Bridge = Source + 16, Adapter = Bridge + 16,
+                 Reader = Adapter + 16;
+  constexpr uint32_t Nop = 0xd503201f, Ret = 0xd65f03c0;
+  uint8_t Code[64]{};
+  size_t Offset = 0;
+  for (uint32_t Word :
+       {// source: nop; nop; nop; ret
+        Nop, Nop, Nop, Ret,
+        // bridge: b source
+        0x17fffffcu, Ret, Nop, Ret,
+        // adapter: cbz w19,other; b bridge; other: mov w0,#7; ret
+        0x34000053u, 0x17fffffbu, 0x528000e0u, Ret,
+        // consume: bl adapter; add w0,w0,#1; nop; ret
+        0x97fffffcu, 0x11000400u, Nop, Ret}) {
+    writeLE<uint32_t>(Code + Offset, Word);
+    Offset += 4;
+  }
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = Reader;
+  Image.Format = BinaryFormat::Raw;
+  fasttest::mapBytes(Image, ".text", Source,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->ScalarDefinitions.emplace_back(Source, types::BTFScalarDefinition{});
+  Image.AArch64LinuxKernel = std::move(Kernel);
+  const auto Text = fasttest::decompile(Image, {{Source, "source"},
+                                                {Bridge, "bridge"},
+                                                {Adapter, "adapter"},
+                                                {Reader, "consume"}});
+  // The read in consume establishes a result for both adapter and bridge.
+  // Only source has no result. Its final x0 is still a physical value.
+  expectHas(Text, "source", {"void source()"});
+  expectHas(Text, "bridge",
+            {"uint32_t bridge()", "return (source(), __left_by_call(x0));"});
+  expectHas(Text, "adapter", {"return bridge();", "return 7;"});
+  expectHas(Text, "consume", {"adapter()", "+ 1"});
+}
+
 TEST(FastPrototype, KernelConstantSelectorExcludesOnlyTheImpossibleExit) {
   constexpr va_t Entry = 0x401000, Wrapper = Entry + 8, Reader = Entry + 32;
   const std::vector<std::pair<va_t, std::string>> Functions{

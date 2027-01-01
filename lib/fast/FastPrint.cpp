@@ -1834,8 +1834,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     // A call its block's test alone reads is written where it is read.
     if (N.B == 0 && llvm::is_contained(CallsInTests, N.A)) {
       const Statement &Call = Body->Statements[N.A];
-      callee(Call, /*AsBits=*/true);
-      arguments(Call);
+      callExpression(Call, /*AsBits=*/true);
       return typed(N.Size, PrecPrimary);
     }
     Out->append("__result_");
@@ -3749,6 +3748,27 @@ llvm::StringRef FunctionPrinter::importCalled(const Statement &S) const {
   return {};
 }
 
+/// An instruction can carry x0 on to another block even when the call
+/// returns nothing. Print that register as the machine value left after
+/// the call. A source-level void expression cannot supply it.
+void FunctionPrinter::callExpression(const Statement &S, bool AsBits) {
+  const bool LeftInRegister = AsBits && Image.Arch == Arch::AArch64 &&
+                              Image.AArch64LinuxKernel && S.A == NoValue &&
+                              !S.ThroughSlot && Flow->facts() &&
+                              Flow->facts()->VoidResults.contains(S.Target);
+  if (LeftInRegister)
+    Out->push_back('(');
+  callee(S, AsBits && !LeftInRegister);
+  arguments(S);
+  if (LeftInRegister) {
+    if (!Dry)
+      VoidResultReads.push_back(S.Target);
+    Out->append(", __left_by_call(");
+    cellName(Registers.IntegerResult);
+    Out->append("))");
+  }
+}
+
 void FunctionPrinter::callee(const Statement &S, bool AsBits) {
   if (Image.Arch == Arch::SPU && S.Kind == StatementKind::Call &&
       S.A != NoValue) {
@@ -4281,8 +4301,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       indent();
       Assign(S.Size);
     }
-    callee(S, /*AsBits=*/Stored || AssignsPrimary());
-    arguments(S);
+    callExpression(S, /*AsBits=*/Stored || AssignsPrimary());
     Out->push_back(';');
     if (S.NeverReturns)
       Out->append(" // does not return");
@@ -4457,8 +4476,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       ReturnsCalled = true;
       Out->append("return ");
     }
-    callee(S, /*AsBits=*/!Flow->returnsNothing());
-    arguments(S);
+    callExpression(S, /*AsBits=*/!Flow->returnsNothing());
     Out->append(jumpNote(S.Target));
     if (Flow->returnsNothing()) {
       indent();
@@ -6531,8 +6549,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             ReturnsCalled = true;
             Out->append("return ");
           }
-          callee(*End, /*AsBits=*/!Flow->returnsNothing());
-          arguments(*End);
+          callExpression(*End, /*AsBits=*/!Flow->returnsNothing());
           Out->append(jumpNote(End->Target));
           if (Flow->returnsNothing()) {
             indent();
@@ -8699,6 +8716,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   nameVectors();
   Temps = 0;
   BitTemps.clear();
+  VoidResultReads.clear();
   Homes.clear();
   RegisterPointers.clear();
   PointerRegisters.clear();

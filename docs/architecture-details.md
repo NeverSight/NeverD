@@ -32301,6 +32301,15 @@ original evidence for a later read. A terminal direct call can carry a
 declared void exit through several wrappers. Follow the return edges
 back from an image declaration, stopping at a conflicting write, read,
 unknown exit or external override. A cycle alone supplies no evidence.
+
+A direct call that returns nothing can still leave bits in x0. If the
+machine code carries those bits into another expression, Fast prints
+`(callee(...), __left_by_call(x0))`. The call runs once. The second
+expression denotes the physical register after the call. Keep track of
+the listings that used this spelling while the return type was provisional.
+When a caller proves that the callee returns a value, render those listings
+again with the final return type.
+
 After checking the inputs to a complete arm64 kernel body with direct
 branches, fold conditional jumps whose evaluated condition is constant.
 The graph keeps the block and statement indices and recomputes reachable

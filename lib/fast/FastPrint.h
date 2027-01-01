@@ -86,6 +86,10 @@ public:
     return NarrowedFrom;
   }
 
+  /// Direct calls whose result register the last text read despite a
+  /// provisional finding that the callee returns nothing.
+  llvm::ArrayRef<va_t> voidResultReads() const { return VoidResultReads; }
+
   static void typeName(std::string &To, unsigned Size, bool Signed);
 
 private:
@@ -437,6 +441,7 @@ private:
   /// The body's calls and jumps to named destinations, by statement.
   std::vector<uint32_t> NamedTransfers;
   llvm::SmallVector<std::pair<va_t, bool>, 4> NarrowedFrom;
+  llvm::SmallVector<va_t, 2> VoidResultReads;
   /// What is stated of the function printed, or null.
   const StatedFunction *Stated = nullptr;
   /// The source argument in this arm64 kernel register, if known.
@@ -744,6 +749,7 @@ private:
   static const char *widthPrefix(unsigned Size, unsigned Float);
   void statement(const Statement &S, uint32_t Index, size_t &NextUsedResult);
   void followingTransfer(const Statement &S);
+  void callExpression(const Statement &S, bool AsBits);
   void callee(const Statement &S, bool AsBits = false);
   /// The comment after a jump that leaves the function for \p Target.
   llvm::StringRef jumpNote(va_t Target) const;

@@ -19499,6 +19499,10 @@ Invert the test or use a runtime counter to check the other path. The
 constant path must not assign a void call to a temporary. At a shared
 return, check both branch directions and a second entry into the arm
 that would otherwise be unreachable.
+Add a caller that reads a value through two tail calls and a conditional
+return. Check that the middle function prints a direct return of the
+now typed call. Only the call that still returns void can leave an
+untyped register value in `__left_by_call(x0)`.
 Kallsyms also compares split and
 mixed EFI permissions with the flat file layout. The EFI strings fixture
 requires both linker bounds, excludes neighboring bytes in executable
