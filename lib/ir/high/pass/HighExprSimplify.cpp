@@ -128,6 +128,64 @@ static uint64_t literalBits(const ExprPtr &C) {
   return C->ConstVal & llvm::maskTrailingOnes<uint64_t>(C->Type->Size * 8);
 }
 
+// A bitwise immediate applied to one slice updates exactly those bits
+// in the reconstructed value. Keep the neighbouring slice unchanged
+// with the operation's identity (ones for AND, zero for OR and XOR).
+// Reuse the adjacency and local-identity proof above before moving bits.
+static ExprPtr joinUpdatedSlices(const ExprPtr &E) {
+  if (E->Kind != ExprKind::BinOp || E->Op != NdOp::CONCAT ||
+      E->Operands.size() != 2 || !isPlainInteger(E) || E->Type->Size > 8)
+    return nullptr;
+  const auto &High = E->Operands[0], &Low = E->Operands[1];
+  auto Update = [](const ExprPtr &Part) {
+    return Part && Part->Kind == ExprKind::BinOp &&
+           (Part->Op == NdOp::INT_OR || Part->Op == NdOp::INT_XOR ||
+            Part->Op == NdOp::INT_AND) &&
+           Part->Operands.size() == 2 && isPlainInteger(Part) &&
+           isPlainInteger(Part->Operands[0]) &&
+           isScalarLiteral(Part->Operands[1]) &&
+           Part->Type->Size == Part->Operands[0]->Type->Size &&
+           Part->Type->Size == Part->Operands[1]->Type->Size;
+  };
+  const bool UpdateHigh = Update(High), UpdateLow = Update(Low);
+  if ((!UpdateHigh && !UpdateLow) ||
+      (UpdateHigh && UpdateLow && High->Op != Low->Op))
+    return nullptr;
+  const auto &Hi = UpdateHigh ? High->Operands[0] : High;
+  const auto &Lo = UpdateLow ? Low->Operands[0] : Low;
+  auto Local = [](const ExprPtr &Part) {
+    if (!isPlainInteger(Part) || Part->Kind != ExprKind::BinOp ||
+        Part->Op != NdOp::SUBBYTES || Part->Operands.size() != 2 ||
+        !isScalarLiteral(Part->Operands[1]))
+      return false;
+    const auto &V = Part->Operands[0];
+    return isPlainInteger(V) && V->Kind == ExprKind::Var &&
+           (V->Var.Kind == MedVar::Temp || V->Var.Kind == MedVar::Reg ||
+            V->Var.Kind == MedVar::Param);
+  };
+  if (!Local(Hi) || !Local(Lo))
+    return nullptr;
+  auto Joined = HighExpr::makeBinop(NdOp::CONCAT, Hi, Lo);
+  Joined->Type = E->Type;
+  auto Word = joinLocalSlices(Joined);
+  if (!Word)
+    return nullptr;
+  const auto Op = UpdateHigh ? High->Op : Low->Op;
+  auto Bits = [&](const ExprPtr &Part, bool Changed) -> uint64_t {
+    if (Changed)
+      return literalBits(Part->Operands[1]);
+    return Op == NdOp::INT_AND
+               ? llvm::maskTrailingOnes<uint64_t>(Part->Type->Size * 8)
+               : 0;
+  };
+  const auto Mask =
+      (Bits(High, UpdateHigh) << (Lo->Type->Size * 8)) | Bits(Low, UpdateLow);
+  auto Value = HighExpr::makeBinop(Op, std::move(Word),
+                                   HighExpr::makeConst(Mask, E->Type->Size));
+  Value->Type = E->Type;
+  return Value;
+}
+
 static bool isZeroConst(const ExprPtr &E) {
   return isScalarLiteral(E) && E->ConstVal == 0;
 }
@@ -522,6 +580,24 @@ static ExprPtr foldDifferenceZeroTest(const ExprPtr &E) {
          Zero->ConstProvenance != ConstantAddressProvenance::Unknown) ||
         !Plain(Input) || Zero->Type->Size != Input->Type->Size)
       continue;
+    // A low slice after mixed zero- and sign-extensions tests exactly
+    // its source if the chain reaches the width of the slice. A wider
+    // source could instead have zero low bytes and nonzero upper bytes.
+    if (Input->Kind == ExprKind::BinOp && Input->Op == NdOp::SUBBYTES &&
+        Input->Operands.size() == 2 && isZeroConst(Input->Operands[1])) {
+      auto View = Input->Operands[0];
+      while (Plain(View) && View->Kind == ExprKind::UnaryOp &&
+             (View->Op == NdOp::INT_ZEXT || View->Op == NdOp::INT_SEXT) &&
+             View->Operands.size() == 1 && Plain(View->Operands.front()) &&
+             View->Operands.front()->Type->Size < View->Type->Size &&
+             View->Operands.front()->Type->Size >= Input->Type->Size) {
+        View = View->Operands.front();
+        if (View->Type->Size == Input->Type->Size) {
+          Input = View;
+          break;
+        }
+      }
+    }
     // Widening and same-width integer views preserve zero. Stop at a
     // truncation: a nonzero machine word can have an all-zero low part.
     for (unsigned Depth = 0;
@@ -2049,6 +2125,11 @@ static void simplifyExprNode(ExprPtr &E,
   }
 
   if (auto Joined = joinLocalSlices(E)) {
+    Replace(std::move(Joined));
+    return;
+  }
+
+  if (auto Joined = joinUpdatedSlices(E)) {
     Replace(std::move(Joined));
     return;
   }
