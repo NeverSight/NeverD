@@ -257,7 +257,9 @@ ENUM = re.compile(
 )
 ENUM_ITEM = re.compile(rf"({IDENTIFIER})(?:\s*=\s*(.+))?", re.DOTALL)
 ENUM_LITERAL = re.compile(r"(-?)(0[xX][0-9a-fA-F]{1,9}|0|[1-9][0-9]{0,9})([uU]?)")
-ENUM_OFFSET = re.compile(rf"({IDENTIFIER})\s*\+\s*(0|[1-9][0-9]{{0,9}})")
+ENUM_OFFSET = re.compile(
+    rf"({IDENTIFIER})\s*\+\s*({IDENTIFIER}|0|[1-9][0-9]{{0,9}})"
+)
 ENUM_SHIFT = re.compile(
     r"(?P<paren>\(\s*)?(0|[1-9][0-9]{0,9})([uU]?)\s*<<\s*(0|[1-9][0-9]?)(?(paren)\s*\))"
 )
@@ -302,12 +304,13 @@ def enum_register(values):
             # An alias can reset the following implicit sequence.
             value = previous[expr]
         elif offset := ENUM_OFFSET.fullmatch(expr):
-            # CPU hotplug states reserve ranges from a previous value.
-            # Require both operands and their sum to fit a signed int.
+            # A range can start at a previous state plus a constant
+            # or another state from this enum. Keep the sum in int.
             base = previous.get(offset[1])
-            if base is None or base < 0:
+            delta = int(offset[2]) if offset[2].isdigit() else previous.get(offset[2])
+            if base is None or delta is None or base < 0 or delta < 0:
                 return None
-            value = base + int(offset[2])
+            value = base + delta
             if value >= 1 << 31:
                 return None
         elif "|" in expr:
@@ -490,6 +493,24 @@ def prototype_groups(text):
     return "\n".join(lines)
 
 
+UAPI_ENDINGS = re.compile(
+    rf"(?m)^([ \t]*enum\s+{IDENTIFIER}\s*\{{)([^#;{{}}]*,)\s*"
+    r"^[ \t]*#[ \t]*ifn?def[ \t]+__KERNEL__[ \t]*\n([^#;{}]+)"
+    r"^[ \t]*#[ \t]*else[ \t]*\n([^#;{}]+)"
+    r"^[ \t]*#[ \t]*endif[ \t]*\n(?=\s*}\s*;)"
+)
+
+
+def common_uapi_layout(match):
+    # Only the register code leaves this parser. Require both complete
+    # declarations to yield it independently, without choosing a target.
+    tag, prefix, left, right = match.groups()
+    code = enum_register(prefix + left)
+    if code and code == enum_register(prefix + right):
+        return tag + prefix + left
+    return match[0]
+
+
 def uapi_enums(path, aliases):
     """Read plain file-scope enum tags behind a conventional include guard."""
     raw = path.read_text(encoding="utf-8", errors="replace").replace("\\\n", "")
@@ -504,7 +525,7 @@ def uapi_enums(path, aliases):
     # Ignore nested branches and keep directives as declaration boundaries.
     lines = []
     depth = 0
-    for line in guard[2].splitlines():
+    for line in UAPI_ENDINGS.sub(common_uapi_layout, guard[2]).splitlines():
         if line.lstrip().startswith("#"):
             directive = line.lstrip()[1:].lstrip()
             if re.match(r"if(?:n?def)?\b", directive):

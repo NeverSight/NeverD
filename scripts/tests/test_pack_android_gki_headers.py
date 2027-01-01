@@ -295,6 +295,55 @@ int no_mixed(enum mixed input);
                 self.assertIsNone(enum_register(flags.replace("HIGH = 1U << 31", "NEG = -1") +
                                                 "X = " + expr + ", LATER"))
 
+    def test_enum_sum_requires_two_nonnegative_local_operands(self):
+        self.assertEqual(enum_register("FIRST, NEXT, REPLY = NEXT + FIRST, N"), "j")
+        self.assertEqual(enum_register("BAD = -1, A = 4, B = A+A"), "i")
+        for values in ("A, B = A + C, C", "A, B = B + A", "A, B = OUTSIDE + A",
+                       "A = -1, B, C = A + B", "A = -1, B, C = B + A",
+                       "A = 0x40000000, B = A + A", "A, B = A + A + A"):
+            with self.subTest(values=values):
+                self.assertIsNone(enum_register(values))
+
+    def test_uapi_enum_requires_the_same_register_in_both_endings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder)
+            include = build / "source/include"
+            api = include / "uapi/linux"
+            api.mkdir(parents=True)
+            (include / "local.h").write_text(
+                "#include <uapi/linux/types.h>\nint process(enum event id);\n")
+            header = api / "types.h"
+            text = """
+#ifndef _UAPI_LINUX_TYPES_H
+#define _UAPI_LINUX_TYPES_H
+enum event {
+    FIRST, NEXT, REPLY, ANSWER = NEXT + REPLY, LIMIT,
+#ifndef __KERNEL__
+    EXTRA = LIMIT,
+#else
+    UNTRACKED = 7,
+#endif
+};
+#endif
+"""
+
+            def signatures(source):
+                header.write_text(source)
+                return list(public_declarations(build, (), True))
+
+            expected = [("process", 0, "ij", True, "")]
+            self.assertEqual(signatures(text), expected)
+            self.assertEqual(signatures(text.replace("ifndef __KERNEL__", "ifdef __KERNEL__")),
+                             expected)
+            for old, new in (("= LIMIT", "= -1"), ("= 7", "= -1"), ("= 7", "= LIMIT + OTHER"),
+                             ("= 7", "= 0x100000000"), ("#else", "#elif OTHER"),
+                             ("#else", "#else\n#if X\n    MAYBE,\n#endif"),
+                             ("__KERNEL__", "CONFIG_LOCAL"), ("};", "} __packed;"),
+                             ("#endif\n};", "#endif\n    LAST,\n};"),
+                             ("UNTRACKED = 7,", "UNTRACKED = EXTRA,")):
+                with self.subTest(change=new):
+                    self.assertEqual(signatures(text.replace(old, new)), [])
+
     def test_enum_offsets_require_a_local_base_and_signed_int_range(self):
         self.assertEqual(enum_register("BAD = -1, BASE, LAST = BASE + 20, NEXT"), "i")
         self.assertEqual(enum_register("A, B = A+5, C = B +\n 2147483642"), "j")
