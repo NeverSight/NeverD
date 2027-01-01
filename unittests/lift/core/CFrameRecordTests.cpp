@@ -135,23 +135,42 @@ TEST(CFrameRecordLayout, ItsPaddingIsTheCompilers) {
 }
 
 TEST(CFrameRecordLayout, M68KElidesOnlyCommonCompilerPadding) {
-  auto Pointer = NdType::makePtr();
-  Pointer->Size = 4;
-  for (const auto &Type : {integer(2), integer(4), Pointer}) {
-    CFrameRecordLayout Layout(Arch::M68K, BinaryFormat::ELF);
-    Layout.add(integer(1), 1);
-    EXPECT_TRUE(Layout.pads(2, Type));
-    EXPECT_FALSE(Layout.pads(4, Type));
-    Layout.add(Type, 2 + Type->Size);
-    Layout.add(integer(1), 3 + Type->Size);
-    EXPECT_TRUE(Layout.rounds(4 + Type->Size));
-  }
   CFrameRecordLayout Layout(Arch::M68K, BinaryFormat::ELF);
   Layout.add(integer(1), 1);
+  EXPECT_TRUE(Layout.pads(2, integer(2)));
+  EXPECT_FALSE(Layout.pads(4, integer(2)));
   for (const auto &Type :
        {integer(8), NdType::makeFloat(4), NdType::makeFloat(8)}) {
     EXPECT_FALSE(Layout.pads(2, Type));
     EXPECT_FALSE(Layout.pads(Type->Size, Type));
+  }
+  Layout.add(integer(2), 4);
+  Layout.add(integer(1), 5);
+  EXPECT_TRUE(Layout.rounds(6));
+}
+
+TEST(CFrameRecordLayout, MemberAndTailPaddingMustAgreeAcrossCompilers) {
+  auto Pointer = NdType::makePtr();
+  Pointer->Size = 4;
+  const auto TwoBytes = NdType::makeArray(integer(1), 2, 2);
+  for (const auto &Type :
+       {integer(4), Pointer, NdType::makeArray(integer(4), 3, 12)}) {
+    CFrameRecordLayout Layout(Arch::M68K, BinaryFormat::ELF);
+    // After one byte the compiler can place the member at two or four.
+    // After three bytes both alignments put it at four.
+    Layout.add(integer(1), 1);
+    EXPECT_FALSE(Layout.pads(2, Type));
+    EXPECT_FALSE(Layout.pads(4, Type));
+    Layout.add(TwoBytes, 3);
+    EXPECT_TRUE(Layout.pads(4, Type));
+
+    const uint64_t End = 4 + Type->Size;
+    Layout.add(Type, End);
+    Layout.add(integer(1), End + 1);
+    EXPECT_FALSE(Layout.rounds(End + 2));
+    EXPECT_FALSE(Layout.rounds(End + 4));
+    Layout.add(TwoBytes, End + 3);
+    EXPECT_TRUE(Layout.rounds(End + 4));
   }
 }
 
