@@ -6,13 +6,61 @@
 
 ### 交接检查点：同一基线上的两次 Release
 
-比较 `ddd218c74a` 和 `302f77d14f`。这是下列数字的测量点，不是要求接手者把 `dev` 退回该版本。后续集成要单独看两点之间的上游变化。
+修前 `e39f09e671` 是修后 `f957ecd73b` 的第一父提交。以下数值取自这一对 Release；较早的 `ddd218c74a` → `302f77d14f` 对照在同一批 376 行机器帧分解上结果一致。后续主线变化单独核对，不记入修复收益。
 
 - **已核对**：Windows x64 样本的 47 个入口，两路、两种布局，各自按仅 `-O2` 和下文固定选项回编。每套 188 对，184 对相等、4 对减少 16 字节、没有增栈。整文件另计，不能把内联或未独立发射的函数记成零栈。实际 F5 的 94 页也与 CLI 对照了；切换 Intel / AT&T 后，命令行 384 对、页面 376 对均没有栈或机器代码差异。78 个短调用中有 76 个能唯一对应原指令；不要给只有跳转或同时有两条候选指令的位置猜一条注释。
 - **和原 PE 的比较是另一个问题**：仅用 `-O2` 时，默认布局有 7 个入口至少一路高于原栈，完整布局有 9 个。两路共有的 `0x11000`、`0x111E0`、`0x12480`、`0x12AE0` 先查寄存器保存和机器对齐；仅 LLVMC 超出的 `0x11850`、`0x119C0`、`0x11A30` 都没有局部对象。完整布局另查 `0x12360` 的溢出和 `0x12E20` 的借用对齐。所有超出项的局部对象与调用区之和均未超过 PE 固定区。不能从这个总数反推某段填充可以删。
-- **跨平台**：23 个目标的 558 对普通样例、722 个命名栈结果相同。异常处理另计：960 份的语法或诊断状态未变化；对变化及既有关注项中的 249 对可比较对象，202 对同栈、42 对降低、5 对升高。14 份已知仅供分析且无法生成对象的输出不计入 249。两处增加 16 字节是为了保持传出的地址低位，分别是 AArch64 ELF 的余数 8 和 x64 PE 的余数 4。
+- **跨平台**：23 个目标的 558 对普通样例、722 个命名栈结果相同。异常处理另计：960 份的语法或诊断状态未变化；对变化及既有关注项中的 255 对可比较对象，208 对同栈、42 对降低、5 对升高。14 份已知仅供分析且无法生成对象的输出不计入 255。两处增加 16 字节是为了保持传出的地址低位，分别是 AArch64 ELF 的余数 8 和 x64 PE 的余数 4。
 - **未收紧**：另三处来自同一个 Windows ARM64 异常处理样例的不同编译器版本，均为仅供分析的 HighC。单独撤掉末尾 32 字节就能把 176 还原为 144；差额确在输出，不是 Clang 自行多保存了寄存器。索引经掩码后写进栈，第二次重载跨过异常分派。可见的处理器直接写入没有命中该槽，但当前分析没有排除所有间接写。下一步应同时证明各路径到达的存储、别名和处理器写入，配上会改写索引的反例。不能把保存区当成索引上界；保留 `MedFrameRegions.AnIndexCanSelectAStoredWordBelowItsUpperBound`。
-- **集成时复验**：上述测量不表示其余套件全绿。再跑 32 位回调栈入口、Win64 传参及 C++ 异常继续执行、macOS 跨翻译单元的原生异常用例和长时 dispatcher 用例。历史记录中的失败、超时和跳过不能当作通过。
+- **本机复验**：11 组 CTest 共 2,364 项，2,334 项通过、28 项跳过、2 项 `HighDispatcherEntries` 超过 120 秒；用同一二进制单独运行通过。额外的短调用等测试首次有一个模拟读用例在编译时超时，未改时限，整组重跑 108 项通过、9 项跳过。另跑的 `NeverDItaniumSourceEHTests` 有 15 项跳过。各组有重叠，不要合计或把跳过记成通过。
+
+### 当前交付与下一步
+
+- **接手范围**：下面的数字分别绑定到 `f957ecd73b` 和 `ebeb23f490`。合入 `a8bcc969ac` 中的 `f5bb685c3c` 后，默认显示还可能因独立对象和嵌套清零证据而变化。比较新输出要分别记录默认与 `--stack-layout`，不要把旧版本的栈数字直接当作新主线结果。
+- **合并点**：[借用分析](lib/ir/med/pass/MedFrameSuffix.cpp)逐项核实实际指令的实参位置、SSA 值和宽度。字节复制有边界，不代表每个元素都有全宽访问。即使每个字都能独立访问，只要 `BorrowAlignment` 表明地址低位可能被观察，就不能重新分配对齐或沿用上一次返回的拆分结果。复验 `SourceFrameAlignment.SeparateWordsRequireIndependentFixedBounds`、`SourceFrameObjects.UnusedPrefixDoesNotRebaseBorrowedObjects` 和 `SourceFrameObjects.RecheckEveryUseOfAnImportedBorrow`。
+
+- **集成版本**：在 `dev` 的 `becdc94959` 上集成为 `ebeb23f490`（`codex/frame-storage-bounds`）。重新构建 Release。相对 `f957ecd73b`，188 份单函数导出中 34 份文本有变化，包括 24 份 LLVMC 的局部变量重编号。用两套选项回编这 34 份，68 对 COFF 中 56 对去掉时间戳后相同。其余 12 对的汇编差异只有两种：`0x12750` HighC 的掩码指令调度，以及 `0x12D30` 两路按实际读取宽度复制 32 位形参。复核 376 条栈记录的总数与六个分项，全部一致。再次核对 94 页实际 F5、384 对命令行和 376 对界面汇编方言，以及 960 份异常语法或诊断结果。
+- **接手时先看调用信息**：[直接调用读取](lib/pipeline/PipelineCallAbi.cpp)先收集全部签名需求，再单列只为确认栈借用范围而读取的函数。既传局部地址又取浮点返回值时，不能把签名降成仅判断借用，原先的浮点结果缓存也要保留。独立样例把单精度、双精度和整数各测两路、两种布局，调用方与被调方分开回编。浮点调用两路都从 XMM0 读取返回值。按各自导出原型在 macOS x86-64 下核对了 44 个运算结果，这不验证入口与原 PE 的 ABI 一致。另跑 `Win64FloatCallTest` 3 项，CTest 的 `MedVariadic` 筛选命中 2 项。
+- **先看共用规则**：[显示层](tools/common/reading/StackLayout.cpp)只有能证明字段偏移、记录大小和对象对齐都不受影响，才用对齐隐藏内部填充；否则保留必要字节，紧跟前一字段显示。[记录布局](lib/backend/c/CFrameRecord.h)同时检查成员和尾部填充。遇到 M68K 上各编译器自然对齐不同，不能用一种编译器的结果替代另一种。回归 `CFrameRecordLayout.MemberAndTailPaddingMustAgreeAcrossCompilers`。
+- **样本复核**：`0x12270` 原始栈 392 字节，默认 HighC / LLVMC 为 376 / 392，完整布局都是 392。`0x126D0` 两路正文都是 `v1 = __inbyte(arg0);`。机器指令的 Intel / AT&T 格式和 C 的编译兼容层是两件事；没有接收返回值也必须保留实际读取。
+- **F5 指令注释**：集成后的 HighC 会在实参里生成 `__builtin_bit_cast`。旧规则把它和嵌套调用一起拒绝，唯一匹配的指令少显示一条。现在[两路共用的显示层](lib/sdk/capi/X86/InlineAssemblyView.cpp)识别完整的转换名称，并继续检查转换里的每层实参，不接纳相似名字或嵌套的另一条指令。两套 worker 都在冷启动和函数发现后对过 47 个入口的两路输出，78 个短调用中 76 处唯一匹配，另两处不猜。94 页原文、映射及复制内容无变化。按两种布局、编译器目标和方言检查，744 份编译输入完全相同；新增注释的 8 份重新编译，去除时间戳后 COFF 完全相同。
+- **跨架构差异**：更新主线后，MIPS n32 两种字节序的 8 份 HighC 从 48 增到 64。只降低对齐没有改善。[绑定的指针实参](lib/ir/high/lower/CallArgCollection.cpp)先在[完整地址寄存器](lib/ir/high/lower/MedToHigh.cpp)上确认对应局部变量，再取 32 位指针，8 份均回到 48；不把普通低位整数当指针。用 `MIPSScalarCalls.N32BoundBufferNamesTheWordReadAfterTheCall` 同时检查地址宽度和变量名。与 `e39f09e671` 相比，23 个目标的 558 对样例有 554 对同栈，4 对 LLVMC 从 64 降至 48，没有增栈。
+- **集成检查**：帧用例 228 项通过；回调栈与调用契约等 581 项通过、6 项跳过。MIPS 管线和栈坐标各 362、18 项通过。短调用及页面等 120 项通过、9 项跳过。模拟读取的宿主编译步骤曾超时。保留原始记录，同一测试程序只将链接器换成 LLD 后通过。macOS 的 `NativeAndTranslatedFramesShareTheUnwind` 通过。[Windows、Linux、macOS 真引擎联测](https://github.com/NeverSight/NeverD/actions/runs/53055182157) 对应 `ebeb23f490`，不替代对后续主线提交的检查。
+- **两项测试修正**：[Win64 调用测试](unittests/lift/x86_64/Win64CallContractTests.cpp)初跑时，标量解包样例在 Apple Silicon 上把 x86 头文件交给了 ARM64 编译器。改为复用现有的 x86-64 编译目标。另一项的 `checked` 有一条路径不写 RAX。把 `void` 函数当作有返回值来调用会使 Clang 删除后续断言，改测回调参数、次数和应跳过的分支。保留两路和原始指令。上面的调用测试总数以重建后的 188 项 Win64 结果替换原结果，没有重复计算。另跑变参套件 16 项全部通过。
+- **未做**：驱动只做静态分析和编译到对象文件，未链接、加载或运行。下一步若继续压缩 Windows ARM64 的三个仅分析样例，先补上异常路径改写索引的反例，证明处理器和别名均不改变其取值范围。未证明时保留空间。
+
+### 待办：Win64 标量浮点形参（独立于栈修复）
+
+LLVMC 在 `e343049152` 和 `ebeb23f490` 上都把本例的标量形参声明为 16 字节向量。Clang 按 Win64 向量传参规则把入口改成经指针传入。区别在**入参**，不是栈对象大小，也不是读取返回值的位置。
+
+把以下内容保存为 `scalar.c`。在空目录里用带 x86 目标的 Clang、LLD 和待测的 Release 版 `neverd` 运行，不需要 PDB，也不用加载 DLL。
+
+```c
+int _fltused = 1;
+__declspec(noinline) SCALAR read_x(const SCALAR *p) { return p[2]; }
+__declspec(dllexport) __declspec(noinline) SCALAR wrap(SCALAR x) {
+    SCALAR a[4];
+    a[2] = x;
+    return read_x(a) + x;
+}
+```
+
+```bash
+set -eu
+for t in float double; do
+    clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -funwind-tables \
+        -DSCALAR="$t" -c scalar.c -o "$t.obj"
+    lld-link /dll /noentry /nodefaultlib /noimplib "$t.obj" "/out:$t.dll"
+    llvm-objdump -d --x86-asm-syntax=intel "$t.dll" > "$t.original.s"
+    neverd decompile --no-debug --llvm --func=wrap "$t.dll" -o "$t.c"
+    clang --target=x86_64-w64-windows-gnu -O2 -ffreestanding \
+        -fno-strict-aliasing -std=c17 -S -masm=intel "$t.c" -o "$t.s"
+done
+```
+
+- 对照 `float.original.s` 和 `float.s` 的 `wrap`，再看 `double`。只看调用 `read_x` **之前**的取参：原函数从 `xmm0` 取得标量，LLVMC 回编从 `[rcx]` 读取。不要把 `read_x` 本来就应经指针取数的 `[rcx + 8]` 或 `[rcx + 16]` 算进来。去掉 `--llvm` 可对照 HighC。
+- 另外检查调用后的 `addss` 或 `addsd`：在 `ebeb23f490`，两路都从 `xmm0` 取被调方结果。按导出原型运行算术样例只能验证这一部分及被借用的内存，不能证明导出入口与原 PE 的标量 ABI 兼容。
+- 下一步先检查 [LLVM 参数 ABI](lib/backend/llvm/emit/MedLLVMEmitter.cpp)。只在标量宽度和使用范围都已证明时收窄，保留真实向量和调用者使用高位的反例，不能只改显示文本。
 
 ### 异常路径上的额外存储
 
@@ -74,7 +122,7 @@ Linux 和 macOS 的嵌套异常样例暴露出另一类增栈：多个调用共�
 
 - `ddc8540fa8` 对 `b9bc5b80d9`：默认 CLI、普通 F5 和完整布局都重新核对 47 个入口的两路输出。默认与完整各 94 份独立 C，只有 `0x12D30` 的两路从 120 变为 104；没有增栈。这里是相邻版本比较，不代表所有函数都等于原始 PE。
 - `0x12480` 的两个句柄、两个描述符和共享宽字符缓冲区是新主线已经有的拆分。共 84 个宽字符，第二段相对起点偏移 40 个元素（80 字节）。第二个地址不是新数组。默认 HighC / LLVMC 为 296 / 296，完整为 312 / 296。整文件默认仍保留共享记录，不能拿它代替单函数输出。
-- `frame_views.zeros` 必须绑定当前原始字节。上例的两句柄清零可以展开；`0x12AE0` 嵌套字段上的 16 字节清零不能套用这条改写。复验全选还原原文、两种方言和开关布局后的行映射。
+- `frame_views.zeros` 必须绑定当前原始字节。在这对旧版本中，上例的两句柄清零可以展开，但不能直接套用到 `0x12AE0` 的嵌套字段。自 `f5bb685c3c` 起，嵌套清零还须核实原始零写、非易失填充、所属成员和完整的连续指针布局；不能跨过填充或删除父记录。复验全选还原原文、两种方言和开关布局后的行映射。
 - 交叉回编发现：若一律按合成栈的 16 字节对齐，ARMv7 的 8 份异常处理输出会多用栈。借用地址的低位约束应来自 `guaranteedEntryStackAlignment`，不是合成缓冲区或字段大小。由 MedIR 在 `FrameRegion::BorrowAlignment` 记录，LLVM 元数据传递，两路仍取实际访问和借用所需对齐的较大值。检查 `MedFrameRegions.BorrowedAddressesKeepTheEntryABIsLowBits`，再对照 `HighCFrameStorage.AnObservedByteNeedsOnlyTheBorrowedResidue` 和 `LLVMFrameRegions.TheBorrowedResidueSurvivesTheMetadata`。
 
 ### 共享显示接入后的逐函数对照

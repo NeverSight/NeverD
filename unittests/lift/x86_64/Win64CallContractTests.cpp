@@ -1382,6 +1382,16 @@ int main(void) {
   }
 }
 
+// The generated floating-point helpers use x86 intrinsics, including MXCSR
+// access. On Apple silicon compile those sources for the translated process.
+llvm::SmallVector<llvm::StringRef, 4> x86FloatingPointTargetFlags() {
+#if defined(__APPLE__) && defined(__aarch64__)
+  return {"-arch", "x86_64"};
+#else
+  return {};
+#endif
+}
+
 TEST(Win64CallContract, AMathImportNoHeaderDeclaresTakesItsFloat) {
   // An MSVC image's UCRT math names `log` by its import alone, and no
   // header NeverD reads declares it for COFF: each call passed it no
@@ -1405,11 +1415,7 @@ TEST(Win64CallContract, AMathImportNoHeaderDeclaresTakesItsFloat) {
     CallThunk.push_back(B);
   Put(G, framed({CallThunk}));
   const BinaryImage Img = makeImage(Code, {{F, "f"}, {G, "g"}}, {"log"});
-  llvm::SmallVector<llvm::StringRef, 4> TargetFlags;
-#if defined(__APPLE__) && defined(__aarch64__)
-  // The generated FP helpers read and write the x86 MXCSR register.
-  TargetFlags.append({"-arch", "x86_64"});
-#endif
+  const auto TargetFlags = x86FloatingPointTargetFlags();
   for (const bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     llvm::LLVMContext Ctx;
@@ -14289,7 +14295,9 @@ TEST(Win64CallContract, ADispatchersCallPassesWhatOneWaySetsForIt) {
     EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
     source_call_execution_test::compileAndRun(
         Source + R"(
-static uint64_t same(uint64_t a) { return a; }
+static uint64_t seen;
+static unsigned calls;
+static uint64_t same(uint64_t a) { ++calls; seen = a; return a; }
 static uint64_t join(uint64_t a, uint64_t b, uint64_t c) {
   return a * 10000 + b * 100 + (c & 63);
 }
@@ -14299,8 +14307,15 @@ int main(void) {
   if (ASK(masked, (uint64_t)0x1003) != 0x1000) return 1;
   if (ASK(masked, (uint64_t)0x1004) != 0x1004) return 2;
   if (ASK(handler, (uint64_t)0x1006) != 0x1004) return 5;
-  if (ASK(checked, (uint64_t)0x1007) != 0x1004) return 6;
-  if (ASK(checked, (uint64_t)0x1008) != 0x1008) return 7;
+  // The path past the call does not define RAX. Observe the callback's
+  // argument rather than calling a possibly void function for a result.
+  calls = 0;
+  checked(0x1007);
+  if (calls != 1 || seen != 0x1004) return 6;
+  checked(0x1008);
+  if (calls != 2 || seen != 0x1008) return 7;
+  checked(1);
+  if (calls != 2) return 8;
   ((void (*)())(void *)install)(join, (uint64_t)5);
   if (ASK(later, (uint64_t)0, (uint64_t)7, (uint64_t)8) != 50708) return 3;
   return ASK(later, (uint64_t)0, (uint64_t)7, (uint64_t)-8) == 50757 ? 0 : 4;
@@ -14479,9 +14494,10 @@ TEST(Win64CallContract, ScalarUnpackPreservesPreparedIntegerAndStackArguments) {
   for (const auto &[View, Source] : bothViews(Img, {Text})) {
     SCOPED_TRACE(View);
     ASSERT_EQ(pointerCallArguments(body(Source, "pass_product")), 5) << Source;
-    for (llvm::StringRef Level : {"-O0", "-O2"})
-      source_call_execution_test::compileAndRun(
-          Source + R"(
+    for (llvm::StringRef Level : {"-O0", "-O2"}) {
+      auto Flags = x86FloatingPointTargetFlags();
+      Flags.append({Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
+      source_call_execution_test::compileAndRun(Source + R"(
 static uint64_t check_product(uint64_t self, double product, uint64_t a,
                               uint64_t b, uint64_t c) {
     return self && product == -6.5 && a == 9 && b == 10 && c == 11;
@@ -14493,7 +14509,8 @@ int main(void) {
     return ((uint64_t (*)(void *,void *))(void *)pass_product)(&receiver,pair) != 1;
 }
 )",
-          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
+                                                Flags);
+    }
   }
 }
 

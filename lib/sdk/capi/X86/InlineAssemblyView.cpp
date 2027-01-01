@@ -77,9 +77,16 @@ const X86ScalarSystemNative *scalarCall(llvm::StringRef &Line) {
   }
   auto [Name, Args] = Line.split('(');
   if (!Name.starts_with("__") || !Args.consume_back(");") || Args.empty() ||
-      Args.contains("__") || Args.contains("/*") || Args.contains("//") ||
+      Args.contains("/*") || Args.contains("//") ||
       Args.find_first_of("\"'{}") != llvm::StringRef::npos)
     return nullptr;
+  // A bit-preserving cast is part of the operand, not a second operation.
+  // Check every reserved spelling, including those inside the cast itself.
+  for (size_t At = Args.find("__"); At != llvm::StringRef::npos;
+       At = Args.find("__", At + 1))
+    if ((At && isCProjectionIdentifierByte(Args[At - 1])) ||
+        !Args.drop_front(At).starts_with("__builtin_bit_cast("))
+      return nullptr;
   // Exclude a longer expression ending in some other call, or a second
   // effect folded onto the same row. Casts can have nested parentheses.
   unsigned Depth = 0, Count = 1;
