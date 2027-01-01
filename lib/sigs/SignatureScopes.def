@@ -23,6 +23,17 @@ NEVERD_SIGNATURE_SCOPE(COFF, "supplemental-mfc", WindowsCE, Unknown, Unknown)
 // exclude the primitives from kernel code without splitting its records.
 NEVERD_SIGNATURE_SCOPE(COFF, "winsdk", Windows, Unknown, Unknown)
 NEVERD_SIGNATURE_SCOPE(COFF, "masm32", Windows, Unknown, Unknown)
+// User-mode libraries generated from OpenSSL, curl, Lua, Boost and protobuf
+// objects. They are not compiler helpers and do not belong in kernel images.
+NEVERD_SIGNATURE_SCOPE(COFF, "boost-msvc", Windows, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(COFF, "libcurl-msvc", Windows, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(COFF, "lua-win", Windows, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(COFF, "mingw-libcurl", Windows, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(COFF, "mingw-lua", Windows, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(COFF, "mingw-lua50", Windows, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(COFF, "mingw-openssl", Windows, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(COFF, "openssl-msvc", Windows, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(COFF, "protobuf-msvc", Windows, User, Unknown)
 NEVERD_SIGNATURE_SCOPE(COFF, "supplemental-bdsboost", Windows, Unknown, Unknown)
 NEVERD_SIGNATURE_SCOPE(COFF, "supplemental-bds", Windows, User, Unknown)
 NEVERD_SIGNATURE_SCOPE(COFF, "supplemental-bds2006", Windows, User, Unknown)
@@ -83,8 +94,11 @@ NEVERD_SIGNATURE_SCOPE(ELF, "ubuntu-openssl", Linux, User, GNU)
 NEVERD_SIGNATURE_SCOPE(ELF, "ubuntu-zlib", Linux, User, GNU)
 NEVERD_SIGNATURE_SCOPE(ELF, "fedora-zlib", Linux, User, GNU)
 
+NEVERD_SIGNATURE_SCOPE(MachO, "homebrew-boost", MacOS, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(MachO, "homebrew-openssl", MacOS, User, Unknown)
 NEVERD_SIGNATURE_SCOPE(MachO, "homebrew-pcre2", MacOS, User, Unknown)
 NEVERD_SIGNATURE_SCOPE(MachO, "homebrew-xz", MacOS, User, Unknown)
 NEVERD_SIGNATURE_SCOPE(MachO, "homebrew-zlib", MacOS, User, Unknown)
+NEVERD_SIGNATURE_SCOPE(MachO, "macos-lua", MacOS, User, Unknown)
 
 #undef NEVERD_SIGNATURE_SCOPE
