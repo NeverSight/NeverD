@@ -6222,6 +6222,44 @@ TEST_P(MIPSPipeline, AccumulatorPhiChecksOnlyReadJoinsAndRejectsAbsentEdges) {
   }
 }
 
+TEST(MIPSSourceFrame, AShortLoadReadsTheStartOfTheStoredWord) {
+  // On big-endian targets a cast of the stored integer would instead
+  // select the bytes at the other end of the slot.
+  for (Arch A : {Arch::MIPS32, Arch::MIPS64})
+    for (bool Signed : {false, true}) {
+      SCOPED_TRACE(getArchName(A));
+      SCOPED_TRACE(Signed);
+      const bool Wide = isMIPS64(A);
+      mips_test::ELFBytes File(A);
+      File.put(0x100, Wide ? 0x67bdfff0u : 0x27bdfff0u, 4);
+      File.put(0x104, Wide ? 0xffa40008u : 0xafa40008u, 4);   // save a0
+      File.put(0x108, Signed ? 0x87a20008u : 0x97a20008u, 4); // lh or lhu
+      File.put(0x10c, 0x03e00008, 4);
+      File.put(0x110, Wide ? 0x67bd0010u : 0x27bd0010u, 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, 20));
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.OnlyFunctionEntries = {Image->Entry};
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.HighFuncs.size(), 1u);
+      CEmitterOptions Emit;
+      Emit.TheArch = A;
+      Emit.Format = BinaryFormat::ELF;
+      Emit.Image = &*Image;
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+      EXPECT_NE(
+          Text.find(Signed ? "(int16_t *)&var_m8" : "(uint16_t *)&var_m8"),
+          std::string::npos)
+          << Text;
+    }
+}
+
 TEST(MIPSSourceFrame, N32WordStackAdjustmentDoesNotExposeTheFrame) {
   for (bool Little : {false, true}) {
     SCOPED_TRACE(Little);

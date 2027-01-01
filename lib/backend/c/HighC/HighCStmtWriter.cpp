@@ -5713,13 +5713,18 @@ HighCWriter::namedSlotLoadDisplay(const HighExpr &E) const {
   unsigned Access = 0;
   if (P->Type && P->Type->Size)
     Access = P->Type->Size;
-  // Synthetic `var_10` / `var_mN` homes are pointer-sized leftovers, not
-  // CStringT objects. Only a source/PDB slot name may project offset-0.
-  if (Access && Disp && !llvm::StringRef(*Slot).starts_with("var_")) {
+  if (Access && Disp) {
     auto It = FrameSlots.find(*Disp);
     if (It != FrameSlots.end() && It->second.Type) {
       const TypeRef &Ty = It->second.Type;
-      if (Ty->Kind == NdTypeKind::Struct && !Ty->IsEnum && Ty->Size >= Access)
+      // A narrower integer load reads the bytes at the slot's address.
+      // Casting the entire slot takes the other end on big-endian targets.
+      if (Ty->Kind == NdTypeKind::Int && P->Type->Kind == NdTypeKind::Int &&
+          Access < Ty->Size)
+        return namedFrameSlot(*P->Operands[0], P->Type);
+      // Only a named source object can supply a field at offset zero.
+      if (Ty->Kind == NdTypeKind::Struct && !Ty->IsEnum && Ty->Size >= Access &&
+          !llvm::StringRef(*Slot).starts_with("var_"))
         if (auto Field =
                 Ty->displayFieldNameAt(0, static_cast<uint16_t>(Access)))
           return *Slot + "." + *Field;
