@@ -20,6 +20,16 @@ extern void __seq_puts(struct seq_file *, const char *);
 extern int seq_write(struct seq_file *, const void *, Word);
 extern int memcmp(const void *, const void *, Word);
 
+// Let the same host-side verifier call real kernel exports and module imports.
+void guest_seq_putc(struct seq_file *m, char c) { seq_putc(m, c); }
+void guest_seq_puts(struct seq_file *m, const char *s) { seq_puts(m, s); }
+void guest_seq_puts_internal(struct seq_file *m, const char *s) {
+  __seq_puts(m, s);
+}
+int guest_seq_write(struct seq_file *m, const void *data, Word n) {
+  return seq_write(m, data, n);
+}
+
 char records[64];
 struct seq_file output;
 

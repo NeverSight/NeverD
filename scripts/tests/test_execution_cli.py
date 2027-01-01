@@ -30,7 +30,7 @@ from linux_driver_callbacks import prepare_driver_objects
 from prepare_linux_kernel import read_kernel_types
 from trace_linux_driver import prepare as prepare_driver_trace, trace as trace_driver
 from verify_linux_kernel import (KERNEL_ABI, check_bit_counts, check_calendar, check_memory_ops,
-                                 check_mount_options, check_ticks, check_unary_source)
+                                 check_mount_options, check_seq_file, check_ticks, check_unary_source)
 
 if __package__:
     from .test_linux_module_package import newc, vendor_boot
@@ -867,6 +867,44 @@ class ExecutionCLI(unittest.TestCase):
                     self.assertEqual(report["kernel_calls"][fn], count)
                     if "driver_policy" in fields:
                         self.assertEqual(report["driver_policy"]["expired_completions"], "0x2")
+
+    def test_module_seq_file_imports_match_the_kernel_writer_checks(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa, arch in (("I386", "x86"), ("X64", "x86_64"), ("AArch64", "aarch64")):
+            for level in ("O0", "O2"):
+                with self.subTest(isa=isa, level=level):
+                    path = directory / f"{isa}-seq-{level}.ko"
+                    modules = {"modules": [{"id": "core", "image": str(path)}]}
+                    cfg = {"environment": {"kind": "linux-kernel", "module_id": "core",
+                                           "cpu": {"backend": "unicorn"}, "symbol": "guest_seq"},
+                           "run": {"pause_stages": ["loaded"]}}
+                    with Execution(cfg, modules=modules, host=self.api) as guest:
+                        self.assertEqual(guest.command("run")["stage"], "loaded")
+
+                        def wrapper(op, **params):
+                            if op == "lookup":
+                                name = params["symbol"]
+                                params["symbol"] = ("guest_seq_puts_internal" if name == "__seq_puts"
+                                                    else "guest_" + name)
+                            return guest.command(op, **params)
+
+                        self.assertEqual(check_seq_file(wrapper, arch), {
+                            "seq_putc": 9, "seq_write": 17, "seq_puts": 17, "__seq_puts": 17})
+
+                        def corrupt(op, **params):
+                            event = wrapper(op, **params)
+                            if op == "run":
+                                data = event["invocation"]["buffers"][1]
+                                data["bytes_hex"] = data["bytes_hex"][:-2] + "ff"
+                            return event
+
+                        with self.assertRaisesRegex(ValueError, "wrong destination"):
+                            check_seq_file(corrupt, arch)
+        with self.assertRaisesRegex(ValueError, "missing seq_write"):
+            check_seq_file(lambda op, **kw: {"found": kw["symbol"] != "seq_write",
+                                             "address": "0x1000"}, "x86")
 
     def test_module_calendar_imports_match_the_kernel_calendar_checks(self):
         if not OPTIONS.kernel_fixtures:

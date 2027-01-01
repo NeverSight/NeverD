@@ -7532,6 +7532,23 @@ directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
 
+Use `--seq-file` with `--backend` to call the image's
+[`seq_file` writers](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c).
+The image must provide `seq_putc`, `seq_write` and at least one of `seq_puts`
+or [`__seq_puts`](https://github.com/torvalds/linux/blob/v6.12/include/linux/seq_file.h#L110-L121).
+The verifier checks each available spelling. It compares the entire
+structure prefix, destination, source and guard bytes across empty, full,
+exact-fit and short buffers. A character can occupy the final byte.
+A binary write needs one extra byte of room, or it returns −1 and sets
+the overflow marker without copying data. The `seq_file` result lists
+the number of calls per writer. The same cases cover
+[module imports](#write-a-seq_file-record) on i386, x86-64 and arm64.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --seq-file /images/kernel
+```
+
 Use `--calendar` with `--backend` to call the kernel's
 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)
 and [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c).
