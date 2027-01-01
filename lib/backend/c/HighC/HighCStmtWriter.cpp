@@ -4057,19 +4057,10 @@ static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
   return nullptr;
 }
 
-// A predicated set/clear feeding one store is also a choice with an
-// empty join. Require complementary masks on the same integer. Do not
-// move an observable access or an address computation across the test.
-static bool isFlagUpdateChoice(const HighStmt &S) {
+static bool plainFlagStore(const HighStmt &S) {
   if (!S.StoreAddr || !S.StoreVal || S.ObservedStore ||
       S.MemoryOrdering != NdMemoryOrdering::None ||
       S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
-    return false;
-  const auto &Choice = *S.StoreVal;
-  if (Choice.Kind != ExprKind::BinOp || Choice.Op != NdOp::SELECT ||
-      Choice.Operands.size() != 3 || !Choice.Operands[0] || !Choice.Type ||
-      Choice.Type->Kind != NdTypeKind::Int || !Choice.Type->Size ||
-      Choice.Type->Size > sizeof(uint64_t) || highEvaluationActs(Choice))
     return false;
   const auto &Addr = *S.StoreAddr;
   if (Addr.Kind != ExprKind::Var &&
@@ -4078,10 +4069,15 @@ static bool isFlagUpdateChoice(const HighStmt &S) {
         Addr.Operands[0]->Kind == ExprKind::Var &&
         Addr.Operands[1]->Kind == ExprKind::Const))
     return false;
+  return true;
+}
+
+static bool complementaryFlagUpdates(const HighExpr *First,
+                                     const HighExpr *Second, unsigned Bytes) {
   auto Arm = [&](const HighExpr *E) -> const HighExpr * {
     auto Word = [&](const HighExpr *V) {
       return V && V->Type && V->Type->Kind == NdTypeKind::Int &&
-             V->Type->Size == Choice.Type->Size;
+             V->Type->Size == Bytes;
     };
     if (Word(E) && E->Kind == ExprKind::Cast && E->Operands.size() == 1)
       E = E->Operands[0].get();
@@ -4091,8 +4087,8 @@ static bool isFlagUpdateChoice(const HighStmt &S) {
       return nullptr;
     return E;
   };
-  const auto *Set = Arm(Choice.Operands[1].get());
-  const auto *Clear = Arm(Choice.Operands[2].get());
+  const auto *Set = Arm(First);
+  const auto *Clear = Arm(Second);
   if (Set && Set->Op == NdOp::INT_AND)
     std::swap(Set, Clear);
   if (!Set || !Clear || Set->Op != NdOp::INT_OR || Clear->Op != NdOp::INT_AND ||
@@ -4100,7 +4096,7 @@ static bool isFlagUpdateChoice(const HighStmt &S) {
       Set->Operands[1]->Kind != ExprKind::Const)
     return false;
   const auto Bit = Set->Operands[1]->ConstVal;
-  const auto Bits = llvm::maskTrailingOnes<uint64_t>(8 * Choice.Type->Size);
+  const auto Bits = llvm::maskTrailingOnes<uint64_t>(8 * Bytes);
   if (!llvm::isPowerOf2_64(Bit) || !(Bit & Bits))
     return false;
   const auto &Mask = *Clear->Operands[1];
@@ -4111,6 +4107,140 @@ static bool isFlagUpdateChoice(const HighStmt &S) {
          Mask.Operands.size() == 1 && Mask.Operands[0] &&
          Mask.Operands[0]->Kind == ExprKind::Const &&
          Mask.Operands[0]->ConstVal == Bit;
+}
+
+// A predicated set/clear feeding one store is also a choice with an
+// empty join. Require complementary masks on the same integer. Do not
+// move an observable access or an address computation across the test.
+static bool isFlagUpdateChoice(const HighStmt &S) {
+  if (!plainFlagStore(S))
+    return false;
+  const auto &Choice = *S.StoreVal;
+  if (Choice.Kind != ExprKind::BinOp || Choice.Op != NdOp::SELECT ||
+      Choice.Operands.size() != 3 || !Choice.Operands[0] || !Choice.Type ||
+      Choice.Type->Kind != NdTypeKind::Int || !Choice.Type->Size ||
+      Choice.Type->Size > sizeof(uint64_t) || highEvaluationActs(Choice))
+    return false;
+  return complementaryFlagUpdates(Choice.Operands[1].get(),
+                                  Choice.Operands[2].get(), Choice.Type->Size);
+}
+
+// With complementary flag stores and a common status value, keep the
+// two effects in their arms and map both exits to the single return.
+static bool writeJoinedFlags(HighCWriter &W, llvm::ArrayRef<HighStmt> Rest,
+                             int Indent) {
+  if (Rest.size() < 2 || Rest.size() > 4 || Rest.front().Kind != StmtKind::If ||
+      Rest.back().Kind != StmtKind::Return || W.InferredVoid ||
+      W.FinallyReturns || !W.IndirectReturnName.empty())
+    return false;
+  // A final success arm can contain the whole update. Show its
+  // constant error exit as a guard rather than nesting the choice.
+  const HighStmt *Guard = nullptr, *Failure = nullptr, *ErrorAnchor = nullptr;
+  auto Anchor = [](const HighStmt &S) {
+    return (S.Kind == StmtKind::Nop ||
+            (S.Kind == StmtKind::Block && S.Body.empty())) &&
+           !S.KeepsName && !S.LeavesTry && !S.AbnormalExit;
+  };
+  if ((Rest.size() == 2 || (Rest.size() == 3 && Anchor(Rest[1]))) &&
+      Rest.front().Cond && Rest.front().Body.size() >= 3 &&
+      Rest.back().RetVal && Rest.back().RetVal->Kind == ExprKind::Const) {
+    Guard = &Rest.front();
+    Failure = &Rest.back();
+    if (Rest.size() == 3)
+      ErrorAnchor = &Rest[1];
+    Rest = Guard->Body;
+    while (!Rest.empty() && Rest.front().Kind == StmtKind::Assign)
+      Rest = Rest.drop_front();
+  }
+  if ((Rest.size() != 3 && Rest.size() != 4) || Rest[0].Kind != StmtKind::If ||
+      !Rest[0].Cond || Rest[0].Body.size() != 2 ||
+      (Rest.size() == 4 && !Anchor(Rest[1])) || W.GoLowered || W.FinallyTest ||
+      W.InCxxCleanupBody || W.InEHClauseBody || !W.GotoTargets.empty() ||
+      !W.GotoTargetUses.empty() || !W.SEHLandings.empty() ||
+      !W.SEHLandingsBehind.empty() || !W.LeaveTargets.empty() ||
+      !W.ItaniumInvokes.empty() || !W.MsvcInvokes.empty() ||
+      !W.DeferredUnknownFlags.empty())
+    return false;
+  const auto &Test = Rest.front(), &ThenStore = Test.Body.front(),
+             &ThenExit = Test.Body.back();
+  const auto &ElseStore = Rest[Rest.size() - 2], &ElseExit = Rest.back();
+  if (ThenStore.Kind != StmtKind::Store || ElseStore.Kind != StmtKind::Store ||
+      ThenExit.Kind != StmtKind::Return || ElseExit.Kind != StmtKind::Return ||
+      !ThenExit.RetVal || !ElseExit.RetVal || !ThenExit.RetVal->Type ||
+      !ThenExit.CxxContinuationReturnTargets.empty() ||
+      !ElseExit.CxxContinuationReturnTargets.empty() ||
+      !ThenExit.RetVal->structuralEq(*ElseExit.RetVal) ||
+      !plainScalarCarrier(W, *ThenExit.RetVal, ThenExit.RetVal->Type->Size) ||
+      !plainFlagStore(ThenStore) || !plainFlagStore(ElseStore) ||
+      !ThenStore.StoreAddr->structuralEq(*ElseStore.StoreAddr) ||
+      !ThenStore.StoreVal->Type || !ThenStore.StoreVal->Type->Size ||
+      ThenStore.StoreVal->Type->Size > sizeof(uint64_t) ||
+      !complementaryFlagUpdates(ThenStore.StoreVal.get(),
+                                ElseStore.StoreVal.get(),
+                                ThenStore.StoreVal->Type->Size) ||
+      W.formatReturnExpr(*ThenExit.RetVal) !=
+          W.formatReturnExpr(*ElseExit.RetVal))
+    return false;
+  auto Ordinary = [&](const HighStmt &S) {
+    return !S.KeepsName && !S.IsPhiCopy && !S.LeavesTry && !S.AbnormalExit &&
+           !W.BitFieldStatements.count(&S) && !W.stmtHiddenFromC(S) &&
+           !W.stmtSuppressedAsDead(S);
+  };
+  if (!Ordinary(Test) || !Ordinary(ThenStore) || !Ordinary(ThenExit) ||
+      !Ordinary(ElseStore) || !Ordinary(ElseExit))
+    return false;
+  if (Guard) {
+    if (!Failure->CxxContinuationReturnTargets.empty() || !Ordinary(*Guard) ||
+        !Ordinary(*Failure))
+      return false;
+    W.writeMappedStmt(*Guard, [&] {
+      W.emitIndent(Indent);
+      W.OS << "if (" << W.invertCondStr(*Guard->Cond) << ") {\n";
+      auto WriteFailure = [&] { W.writeStmt(*Failure, Indent + 1); };
+      if (ErrorAnchor)
+        W.writeObserved(*ErrorAnchor, WriteFailure);
+      else
+        WriteFailure();
+      W.emitIndent(Indent);
+      W.OS << "}\n";
+    });
+    if (Guard->Body.size() > Rest.size())
+      W.writeStmts(Guard->Body, Indent, Guard->Body.size() - Rest.size());
+  }
+  W.writeMappedStmt(Test, [&] {
+    W.emitIndent(Indent);
+    W.OS << "if (";
+    // Spell out the test of the old word alongside the request;
+    // it is a nonzero check, not a test of the bit being changed.
+    const auto &C = *Test.Cond;
+    if (C.Kind == ExprKind::BinOp && C.Op == NdOp::BOOL_AND &&
+        C.Operands[1]->Kind == ExprKind::BinOp &&
+        C.Operands[1]->Op == NdOp::INT_NOTEQUAL &&
+        C.Operands[1]->Operands[1]->Kind == ExprKind::Const &&
+        !C.Operands[1]->Operands[1]->ConstVal &&
+        ThenStore.StoreVal->Kind == ExprKind::BinOp &&
+        C.Operands[1]->Operands[0]->structuralEq(
+            *ThenStore.StoreVal->Operands[0]))
+      W.OS << logicalConditionOperand(W.condStr(*C.Operands[0]), /*IsAnd=*/true)
+           << " && "
+           << logicalConditionOperand(W.exprStr(*C.Operands[1]),
+                                      /*IsAnd=*/true);
+    else
+      W.OS << W.condStr(C);
+    W.OS << ") {\n";
+    W.writeStmt(ThenStore, Indent + 1);
+    W.emitIndent(Indent);
+    auto WriteElse = [&] { W.OS << "} else {\n"; };
+    if (Rest.size() == 4)
+      W.writeObserved(Rest[1], WriteElse);
+    else
+      WriteElse();
+    W.writeStmt(ElseStore, Indent + 1);
+    W.emitIndent(Indent);
+    W.OS << "}\n";
+  });
+  W.writeObserved(ElseExit, [&] { W.writeStmt(ThenExit, Indent); });
+  return true;
 }
 
 const HighStmt *
@@ -4975,6 +5105,13 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
                          Indent)) {
       I += 3;
       AfterNoReturn = Closed = false;
+      continue;
+    }
+    if (!EmittedLabel &&
+        writeJoinedFlags(*this, llvm::ArrayRef(Stmts).slice(I, End - I),
+                         Indent)) {
+      I = End - 1;
+      AfterNoReturn = Closed = true;
       continue;
     }
     if (!EmittedLabel && I + 1 < End &&

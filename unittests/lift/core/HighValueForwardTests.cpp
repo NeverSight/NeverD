@@ -1509,6 +1509,93 @@ int main(void) {
   EXPECT_EQ(emit({F}).find("for (", At), std::string::npos);
 }
 
+TEST(HighValueForward, ComplementaryWritesShareTheirScalarExit) {
+  auto Word = local(1), Status = local(2);
+  auto A = result(Status), B = result(Status);
+  A.Addr = 0x1030;
+  B.Addr = 0x1040;
+  auto Nonzero = [](ExprPtr E) {
+    return op(NdOp::INT_NOTEQUAL, E, constant(0), true);
+  };
+  auto Both = op(NdOp::BOOL_AND, Nonzero(Status), Nonzero(Word), true);
+  auto Yes = store(input(), op(NdOp::INT_OR, Word, constant(8)));
+  auto No = store(input(), op(NdOp::INT_AND, Word, constant(~uint64_t(8))));
+  auto Test = when(Both, {Yes, A});
+  HighStmt Anchor;
+  Anchor.Kind = StmtKind::Block;
+  Anchor.Addr = 0x1038;
+  auto F = function(
+      "update",
+      {assign(Status,
+              HighExpr::makeLoad(op(NdOp::INT_ADD, input(), constant(8)),
+                                 NdType::makeInt(8, true))),
+       assign(Word, HighExpr::makeLoad(input(), NdType::makeInt(8, true))),
+       Test, Anchor, No, B});
+  const HighSourceMap Sources = {observeHighStatement(F.Entry, {A.Addr, 1}, A),
+                                 observeHighStatement(F.Entry, {B.Addr, 1}, B)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  auto C = emit({F}, Arch::X64, &Map);
+  const auto At = C.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  SCOPED_TRACE(C.substr(At));
+  EXPECT_NE(C.find("} else {", At), std::string::npos);
+  EXPECT_NE(C.find("&& t1 != 0", At), std::string::npos);
+  const auto Exit = C.find("return ", At);
+  ASSERT_NE(Exit, std::string::npos);
+  EXPECT_EQ(C.find("return ", Exit + 1), std::string::npos);
+  for (va_t Site : {A.Addr, B.Addr}) {
+    bool Found = false;
+    for (const auto &Span : Map.Anchors)
+      for (const auto &Occ : Span.Occurrences)
+        Found |= Occ.Address == Site && Span.Span.Begin <= Exit &&
+                 Span.Span.End > Exit;
+    EXPECT_TRUE(Found);
+  }
+  compileAndRun(C + R"(
+int main(void) {
+  int64_t p[] = {1, 4};
+  if (update((uintptr_t)p) != 4 || p[0] != 9) return 1;
+  p[1] = 0;
+  if (update((uintptr_t)p) != 0 || p[0] != 1) return 2;
+  p[0] = 0; p[1] = 7;
+  return update((uintptr_t)p) != 7 || p[0];
+}
+)");
+  Test.Cond = op(NdOp::BOOL_AND, Nonzero(input()), Nonzero(Word), true);
+  auto Guard = when(op(NdOp::INT_EQUAL, Status, constant(0), true),
+                    {F.Body[1], Test, Anchor, No, B});
+  auto G =
+      function("checked", {F.Body.front(), Guard, Anchor, result(constant(3))});
+  const auto Early = emit({G});
+  const auto OnError = Early.find("return 3;", At);
+  ASSERT_NE(OnError, std::string::npos) << Early.substr(At);
+  const auto Choice = Early.find("} else {", At);
+  ASSERT_NE(Choice, std::string::npos);
+  EXPECT_LT(OnError, Choice);
+  compileAndRun(Early + R"(
+int main(void) {
+  int64_t p[]={27,19};
+  if(checked((uintptr_t)p)!=3 || p[0]!=27)return 1;
+  p[0]=1; p[1]=0;
+  if (checked((uintptr_t)p)!=0 || p[0]!=9) return 2;
+  p[0]=0;
+  return checked((uintptr_t)p)!=0 || p[0];
+}
+)");
+  auto Other = F;
+  Other.Body[4].StoreAddr = op(NdOp::INT_ADD, input(), constant(8));
+  EXPECT_EQ(emit({Other}).find("} else {", At), std::string::npos);
+  Other = F;
+  Other.Body[4].ObservedStore = true;
+  EXPECT_EQ(emit({Other}).find("} else {", At), std::string::npos);
+  Other = F;
+  Other.Body[4].StoreVal = op(NdOp::INT_AND, Word, constant(~uint64_t(16)));
+  EXPECT_EQ(emit({Other}).find("} else {", At), std::string::npos);
+  F.Body.back().RetVal = constant(0);
+  EXPECT_EQ(emit({F}).find("} else {", At), std::string::npos);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});

@@ -26415,6 +26415,10 @@ At the end of a void function a single predicated word store can show
 both arms of a flag update. Require a single bit and its complement on
 the same integer, an ordinary store and a simple destination. Each arm
 writes once with its original width and maps to the same instruction.
+When the arms instead have separate stores and identical scalar exits,
+keep each store in its arm and map both exits to one return. An enclosing
+constant error exit can guard the update. Keep the word load after that
+guard and distinguish a test of the whole old word from a bit test.
 
 HighC can return the value on each edge of a final if/else tree when
 every leaf assigns the same full-width integer result carrier. Check the
