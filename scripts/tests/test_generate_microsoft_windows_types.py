@@ -105,6 +105,8 @@ class MicrosoftWindowsTypes(unittest.TestCase):
                 "function(add_neverd_component_library target)\n"
                 '  add_library(${target} OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/HeaderLibrary.cpp")\n'
                 "endfunction()\n"
+                "function(neverd_embed_bytes input output description)\n"
+                "endfunction()\n"
                 f'add_subdirectory("{types.as_posix()}" types)\n')
             build = root / "build"
             subprocess.run(["cmake", "-S", str(root), "-B", str(build),

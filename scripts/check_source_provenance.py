@@ -89,8 +89,8 @@ RULES: tuple[Rule, ...] = (
         name="private-path",
         explanation="an absolute path from a developer's machine",
         pattern=re.compile(
-            r"(?:/Users/[^/\r\n]+|/home/[^/\r\n]+"
-            r"|[Cc]:\\\\?Users\\\\?[^\\/\r\n]+)"
+            r"(?:/Users/[^/\r\n$%][^/\r\n]*|/home/[^/\r\n$%][^/\r\n]*"
+            r"|[Cc]:\\\\?Users\\\\?[^\\/\r\n$%][^\\/\r\n]*)"
         ),
     ),
     Rule(
