@@ -422,6 +422,9 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       {"__sve_save_state", ABI::SVEStatePair},
       {"__sve_restore_state", ABI::SVEStatePair},
       {"sve_load_from_fpsimd_state", ABI::SVELoadFromFPSIMD},
+      // arch/arm64/kernel/fpsimd.c: bitmap_copy can leave its destination
+      // in X0. The boot initializer takes and returns nothing.
+      {"sve_init_vq_map", ABI::NullaryVoidHook},
       {"sve_get_vl", ABI::UnsignedFunction},
       {"sme_get_vl", ABI::UnsignedFunction},
       {"sve_set_vq", ABI::SetVectorQuads},

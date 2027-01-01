@@ -32428,8 +32428,11 @@ parameters. The same declaration controls the argument conversions. Every
 selected call must fit and none may read a machine result. A name or an
 unused return register alone does not establish a void declaration.
 
-The KVM timer run update takes one
-vCPU pointer and returns void, not the preceding timer predicate.
+The boot initializer `sve_init_vq_map` takes no arguments and returns void.
+It probes the global bitmap and copies it to the partial map. The copy's
+destination in X0 is not a result of the initializer. The later
+`vec_init_vq_map` has a different interface. The KVM timer run update takes
+one vCPU pointer and returns void, not the preceding timer predicate.
 
 For an untyped wrapper that forwards a declared W0 result on every exit,
 both C projections keep the callee's 32-bit source type. The extension
