@@ -202,6 +202,10 @@ inline constexpr uint64_t kPipelineLowIRMinParallelBytes = 4096;
 // affects the decoded result.
 inline constexpr uint64_t kPipelineLowIRMaxDecodeWeight = 1ull << 20;
 
+/// Additional signature conversions for direct tail result proofs per
+/// settlement. Already retained bodies require no extra lift.
+inline constexpr size_t kOmittedTailResultReads = 32;
+
 // lib/pipeline/PipelineReturnContracts.cpp
 // Each function's answer reads its callees' and its callers'.  The callers
 // taken to return no value only shrink from round to round; the bound stops

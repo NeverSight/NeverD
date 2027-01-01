@@ -7717,6 +7717,15 @@ as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
 
+On the x86-64 ELF source route, a direct tail transfer can hand back
+the result of a definition outside the selection. An argument summary
+does not say whether that result is just a stack check. Reuse the saved
+callee body or ask the bounded signature reader for that entry alone.
+Require a complete, undeclared integer candidate and a guard value
+at every normal return. An unknown exit, a byte patch or a different
+return value prevents the proof. It applies only to the forwarding
+transfer, not to ordinary calls, and adds no function to the selection.
+
 HighC uses the same thread-word description for a direct ELF stack check.
 When the mismatch path only calls the non-returning library routine
 `__stack_chk_fail`, the C spells that test as `neverd_check_stack_guard`.

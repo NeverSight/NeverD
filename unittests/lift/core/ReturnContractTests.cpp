@@ -393,6 +393,100 @@ TEST(ReturnContracts, ALocalAboveTheResultDoesNotDefineIt) {
       settle({Allocated(4), Wrapper, Reader}, BinaryFormat::COFF).front());
 }
 
+TEST(ReturnContracts, ATailCanForwardAnOmittedStackCheck) {
+  auto Body = [](uint64_t Field) {
+    auto TLS =
+        operation(NdOp::LOAD, temporary(3), {MedVar::makeConst(Field, 8)});
+    TLS.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    const auto Check =
+        operation(NdOp::INT_SUB, rax(2), {temporary(4), temporary(3)});
+    auto F = function(CalleeEntry, {block({TLS, Check, returning(rax(2))})});
+    F.CompleteLiftCoverage = true;
+    return F;
+  };
+  auto Run = [&](MedFunc Callee, bool Tail, MedStackProjection Projection) {
+    auto Jump = callTo(CalleeEntry, 1);
+    Jump.IsTailCall = Tail;
+    auto Caller = function(CallerEntry, {block({Jump, returning(rax(1))})});
+    Caller.CompleteLiftCoverage = true;
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Arch::X64;
+    PipelineResult Result;
+    Result.MedFuncs.push_back(Caller);
+    auto Read = std::make_shared<OmittedCalleeBodies>();
+    Read->Functions = {CallerEntry};
+    Read->IncludesSourceParameterReads = true;
+    Read->Bodies.push_back(std::make_shared<const MedFunc>(std::move(Callee)));
+    Result.OmittedCallees = Read;
+    settleReturnContracts(Image, Result, nullptr, Projection);
+    EXPECT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_FALSE(Read->Bodies.front()->ReturnsNoValue);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  const auto Source = MedStackProjection::Source;
+  EXPECT_TRUE(settle({Body(0x28)}).front());
+  EXPECT_TRUE(Run(Body(0x28), true, Source));
+  EXPECT_FALSE(Run(Body(0x30), true, Source));
+  EXPECT_FALSE(Run(Body(0x28), false, Source));
+  EXPECT_FALSE(Run(Body(0x28), true, MedStackProjection::Machine));
+  auto Other = Body(0x28);
+  Other.Blocks.front().Ops.back() = returning(MedVar::makeConst(1, 8));
+  EXPECT_FALSE(Run(Other, true, Source));
+  auto Mixed = Body(0x28);
+  Mixed.Blocks.push_back(block({returning(MedVar::makeConst(7, 8))}));
+  Mixed.Blocks.back().Id = 1;
+  EXPECT_FALSE(Run(Mixed, true, Source));
+  Mixed.Blocks.back().Ops.back() = operation(NdOp::RETURN, {}, {});
+  EXPECT_FALSE(Run(Mixed, true, Source));
+  auto Declared = Body(0x28);
+  Declared.Name = "strcmp";
+  EXPECT_FALSE(Run(Declared, true, Source));
+  auto Incomplete = Body(0x28);
+  Incomplete.CompleteLiftCoverage = false;
+  EXPECT_FALSE(Run(Incomplete, true, Source));
+  Incomplete.CompleteLiftCoverage = true;
+  Incomplete.SkippedSSA = true;
+  EXPECT_FALSE(Run(Incomplete, true, Source));
+}
+
+TEST(ReturnContracts, OnlyTheTailTargetIsReadForItsCheck) {
+  auto Forward = [](uint8_t Field) {
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = Image.Entry = CalleeEntry;
+    Segment Code;
+    Code.VA = CalleeEntry;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Code.Data = {
+        0x64, 0x48, 0x8b, 0x04, 0x25, Field, 0, 0, 0, // mov rax,fs:[field]
+        0x48, 0x89, 0x44, 0x24, 0xf8,                 // mov [rsp-8],rax
+        0x48, 0x8b, 0x44, 0x24, 0xf8,                 // mov rax,[rsp-8]
+        0x64, 0x48, 0x2b, 0x04, 0x25, Field, 0, 0, 0, // sub rax,fs:[field]
+        0x75, 1,                                      // jne failure
+        0xc3,                                         // ret
+        0x0f, 0x0b                                    // failure: ud2
+    };
+    Code.Size = Code.FileSz = Code.Data.size();
+    Image.Symbols.push_back(Symbol::makeFunc(CalleeEntry, Code.Size));
+    Image.Segments.push_back(std::move(Code));
+    auto Call = callTo(CalleeEntry, 1);
+    Call.IsTailCall = true;
+    auto Caller = function(CallerEntry, {block({Call, returning(rax(1))})});
+    Caller.CompleteLiftCoverage = true;
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(Caller));
+    settleReturnContracts(Image, Result, nullptr, MedStackProjection::Source);
+    EXPECT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_FALSE(Result.OmittedCallees);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  EXPECT_TRUE(Forward(0x28));
+  EXPECT_FALSE(Forward(0x30));
+}
+
 /// A function that links an exception registration and returns with the link in
 /// EAX: the one its prologue read from fs:[0], or the one its epilogue put back
 /// there. \p Field is the thread block's field it reads instead.

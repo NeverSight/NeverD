@@ -56,6 +56,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "PipelineCallAbiDetail.h"
 #include "PipelineReturnModelingDetail.h"
 
 #include "neverd/Common.h"
@@ -1747,6 +1748,9 @@ public:
       keepObservedCallBytes(ArgumentSources);
     if (Projection == MedStackProjection::Source)
       bindEmbeddedReturns();
+    if (!OmittedBodyDemand && Projection == MedStackProjection::Source &&
+        Img.Arch == Arch::X64 && Img.isELF() && !Img.IsRelocatable)
+      checkTailReturns();
     for (size_t I = 0; I < States.size(); ++I) {
       if (Projection == MedStackProjection::Source && States[I].Settles)
         States[I].PreservesInput = returnsIncomingX0(States[I].Facts);
@@ -1940,6 +1944,65 @@ private:
     const auto Body = LowBodies.find(Entry);
     return Body == LowBodies.end() ? nullptr : Body->second;
   }
+  // A signature summary can already account for all the arguments. It
+  // says nothing about the word in the result register. Look at the
+  // definition only for a direct tail that hands that word straight back.
+  std::set<const MedOp *> GuardTails;
+  void checkTailReturns() {
+    std::map<va_t, llvm::SmallVector<const MedOp *, 1>> Calls;
+    std::set<va_t> Targets;
+    for (const auto &S : States) {
+      if (!S.Settles || !S.IntegerResult || S.Func->SkippedSSA ||
+          !S.Func->CompleteLiftCoverage ||
+          Img.functionHasBytePatch(S.Func->Entry))
+        continue;
+      for (const auto &Ret : S.Facts.Returns) {
+        if (!Ret.Value || Ret.Value->isConst())
+          continue;
+        const auto Def = S.Facts.Defs.find(keyOf(*Ret.Value));
+        if (Def == S.Facts.Defs.end())
+          continue;
+        const auto &Call = *Def->second;
+        if (Call.Opcode != NdOp::CALL || !Call.IsTailCall ||
+            Call.DoesNotReturn || !Call.NumInputs ||
+            !Call.Inputs[0].isConst() || Call.SourceCallHint ||
+            Call.RegisterContract != CallRegisterContract::Platform)
+          continue;
+        const auto Target = Call.Inputs[0].ConstVal;
+        if (IndexOf.contains(Target) || importAt(Target) ||
+            Img.functionHasBytePatch(Target))
+          continue;
+        Targets.insert(Target);
+        Calls[Target].push_back(&Call);
+      }
+    }
+    visitOmittedReturnBodies(
+        Img, Result, std::move(Targets), [&](const MedFunc &Body) {
+          bool NameOnly = false;
+          if (!Body.CompleteLiftCoverage || Body.SkippedSSA ||
+              Body.DoesNotReturn ||
+              !Body.UnsafeIndirectBranchAddresses.empty() || !settles(Body) ||
+              declaredNoValue(Body, NameOnly).has_value())
+            return;
+          const MedStackGuard Guard(Body, Img);
+          if (Guard.empty())
+            return;
+          // An unresolved exit must not disappear from the proof. Inspect
+          // every RETURN rather than filtering out unknown register values.
+          bool SawReturn = false;
+          for (const auto &Block : Body.Blocks)
+            for (const auto &Op : Block.Ops)
+              if (Op.Opcode == NdOp::RETURN) {
+                if (Op.NumInputs != 1 || !Guard.holds(Op.Inputs[0]))
+                  return;
+                SawReturn = true;
+              }
+          if (SawReturn)
+            for (auto *Tail : Calls.at(Body.Entry))
+              GuardTails.insert(Tail);
+        });
+  }
+
   /// What each declared function's declaration says: true for none.
   std::map<va_t, bool> Declared;
   std::map<va_t, std::string> Names;
@@ -2660,6 +2723,8 @@ private:
         if (const std::optional<bool> None =
                 namedNoValue(Name->second, /*ByProgramPrototype=*/false))
           return Known(*None);
+      if (GuardTails.contains(&Call))
+        return Known(true);
       // A function whose type is not this pass's to settle returns a value.
       if (Function != IndexOf.end())
         return States[Function->second].Settles
