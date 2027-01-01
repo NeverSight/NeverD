@@ -668,7 +668,7 @@ darwinRuntimeGlobalAddressHint(const BinaryImage &Image, va_t ImportSlot) {
         break;
       }
   if (FrameworkData.empty() && !SwiftEmptyStorage && !SwiftIsaMask &&
-      SwiftMetadata.empty() && *Import != "___stack_chk_guard")
+      SwiftMetadata.empty() && *Import != kDarwinStackGuardSymbol)
     return darwinDeclaredSourceGlobalAddressHint(Image, ImportSlot);
 
   SourceCallTypeHint Result;

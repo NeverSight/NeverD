@@ -48,6 +48,7 @@
 #include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/MedScalarShapes.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
@@ -862,15 +863,28 @@ ExprPtr MedToHighConverter::memoryAddressExpr(const MedVar &V,
   // The latter can have other users that observe the sign extension.
   if (CurMed && hasMIPS32BitAddressIn64BitGPR(TargetArch) && !V.isConst()) {
     indexMedDefinitions();
-    if (auto At = EntryStackOffsets->wordStackOffset(V);
+    const auto &TRI = getTargetRegInfo(TargetArch);
+    // A bound n32 pointer can already be the low word consumed by the
+    // call. Prove the stack coordinate on its complete register, not on
+    // arbitrary narrow arithmetic or on the other uses of that register.
+    const MedVar *Carrier = &V;
+    if (V.Size == TRI.PointerSize) {
+      const auto *Slice = EntryStackOffsets->uniqueDefinition(V);
+      if (Slice && !Slice->Dead && Slice->Opcode == NdOp::SUBBYTES &&
+          medScalarByteProjectionIsValid(*Slice) &&
+          !Slice->Inputs[1].ConstVal && Slice->Output.Size == V.Size &&
+          Slice->Inputs[0].Size == TRI.addressRegisterBytes())
+        Carrier = &Slice->Inputs[0];
+    }
+    if (auto At = EntryStackOffsets->wordStackOffset(*Carrier);
         At && *At < 0 && *At >= -CurMed->FrameSize) {
       MedVar SP;
       SP.Kind = MedVar::Reg;
       SP.TheArch = TargetArch;
-      SP.RegOff = getTargetRegInfo(TargetArch).StackPointer;
-      SP.Size = V.Size;
+      SP.RegOff = TRI.StackPointer;
+      SP.Size = Carrier->Size;
       return HighExpr::makeBinop(NdOp::INT_SUB, HighExpr::makeVar(SP),
-                                 HighExpr::makeConst(-*At, V.Size));
+                                 HighExpr::makeConst(-*At, Carrier->Size));
     }
   }
   if (CurMed && TargetArch == Arch::X86 && Image &&
