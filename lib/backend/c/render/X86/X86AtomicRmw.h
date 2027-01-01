@@ -25,6 +25,12 @@ namespace neverd {
 /// declaration must stay in the caller: an out-of-line helper has its own slot.
 std::string renderX86ReturnSlotAddress(const std::string &IntrinsicName);
 
+/// An unread fetch-add with an encodable constant can update memory
+/// directly without a temporary register.
+bool fitsX86AtomicAddImmediate(const X86AtomicRmwPlan &Plan, uint64_t Value);
+std::string renderX86AtomicAddImmediate(const X86AtomicRmwPlan &Plan,
+                                        const std::string &Address,
+                                        uint64_t Value);
 std::string renderX86AtomicRmw(const X86AtomicRmwPlan &Plan,
                                const std::string &Address,
                                const std::string &Value);

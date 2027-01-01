@@ -15,6 +15,7 @@
 #include "../COFFSEHStates.h"
 #include "../COFFSEHTransfer.h"
 #include "../render/X86/I386SegmentPair.h"
+#include "../render/X86/X86AtomicRmw.h"
 #include "../render/X86/X86ReturnTransfer.h"
 #include "../render/X86/X86SystemState.h"
 #include "HighCWriter.h"
@@ -3345,6 +3346,36 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
 
   case StmtKind::ExprStmt:
     if (Stmt.Val) {
+      // With no observer of the old value an immediate locked add needs
+      // neither a scratch register nor a synthetic result. Preserve the
+      // memory transaction even at an unaligned address.
+      const auto &Value = *Stmt.Val;
+      if (Value.Kind == ExprKind::BinOp && Value.Op == NdOp::ATOMIC_ADD &&
+          Value.Type && Value.Type->Kind == NdTypeKind::Int &&
+          Value.MemoryOrdering != NdMemoryOrdering::None &&
+          Value.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          !Value.SourceReturnSlotOffset && Value.Operands.size() == 2 &&
+          Value.Operands[1]->Kind == ExprKind::Const &&
+          (Value.Operands[1]->ConstProvenance ==
+               ConstantAddressProvenance::Scalar ||
+           Value.Operands[1]->ConstProvenance ==
+               ConstantAddressProvenance::Unknown)) {
+        if (const auto Plan =
+                x86AtomicRmwPlan(Opts.TheArch, Value.Op, Value.Type->Size,
+                                 Value.MemoryAddressSpace);
+            Plan &&
+            fitsX86AtomicAddImmediate(*Plan, Value.Operands[1]->ConstVal)) {
+          auto Text = renderX86AtomicAddImmediate(
+              *Plan, memoryAddress(*Value.Operands[0]),
+              Value.Operands[1]->ConstVal);
+          if (SourceRecorder && CurrentFunc)
+            Text = SourceRecorder->expression(CurrentFunc->Entry, Value,
+                                              std::move(Text));
+          emitIndent(Indent);
+          OS << Text << ";\n";
+          break;
+        }
+      }
       if (isCxxThrowExpr(Stmt.Val.get())) {
         emitIndent(Indent);
         writeCxxThrowExpr(Stmt, *Stmt.Val);

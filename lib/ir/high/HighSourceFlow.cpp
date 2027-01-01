@@ -107,8 +107,8 @@ class SourceFlow {
     const HighStmt *ExpressionStatement = nullptr;
     ExprPtr Test;
     bool PhiCopy = false;
-    /// Assigns a call's result to a local.
-    bool CallResult = false;
+    /// Retain the evaluation when only its result is dead.
+    bool KeepEvaluation = false;
     std::optional<size_t> Definition;
     bool Returns = false;
     va_t Address = 0;
@@ -560,7 +560,7 @@ class SourceFlow {
         Nodes[Index].Writes.push_back(Written);
         if (!entryValue(Statement.Dst->Var))
           Nodes[Index].Definition = Written;
-        Nodes[Index].CallResult = callResult(Statement);
+        Nodes[Index].KeepEvaluation = discardedResult(Statement, DeadResults);
         Nodes[Index].PhiCopy =
             Statement.IsPhiCopy && Statement.Body.empty() &&
             Statement.ElseBody.empty() && Statement.Cases.empty() &&
@@ -1465,8 +1465,7 @@ class SourceFlow {
   void deadPhiCopies(const std::vector<bool> &Reachable, size_t Words) {
     std::map<const HighStmt *, std::vector<size_t>> Candidates;
     for (size_t I = 0; I < Nodes.size(); ++I)
-      if (Reachable[I] &&
-          (Nodes[I].PhiCopy || (DeadResults && Nodes[I].CallResult)) &&
+      if (Reachable[I] && (Nodes[I].PhiCopy || Nodes[I].KeepEvaluation) &&
           Nodes[I].Definition && !AddressTaken.count(*Nodes[I].Definition) &&
           !ExceptionUses.count(*Nodes[I].Definition))
         Candidates[Nodes[I].Statement].push_back(I);
@@ -1530,8 +1529,8 @@ class SourceFlow {
         }
         DeadCopies->insert(It->first);
         for (size_t Index : It->second) {
-          // The call still reads its operands.
-          if (!Nodes[Index].CallResult)
+          // An effectful operation still reads its operands.
+          if (!Nodes[Index].KeepEvaluation)
             Nodes[Index].Uses.clear();
           Nodes[Index].Definition.reset();
         }
@@ -2003,6 +2002,23 @@ public:
            S.MemoryAddressSpace == NdMemoryAddressSpace::Default;
   }
 
+  // Removing the destination never removes the effects. A fetch-add can
+  // update memory without keeping the old value. Calls keep their result
+  // until the C projection settles the return contract.
+  static bool discardedResult(const HighStmt &S, bool Calls) {
+    if (Calls && callResult(S))
+      return true;
+    return S.Kind == StmtKind::Assign && !S.IsPhiCopy && !S.KeepsName &&
+           S.Dst && S.Dst->Kind == ExprKind::Var &&
+           S.Dst->Var.Kind == MedVar::Temp && S.Val &&
+           S.Val->Kind == ExprKind::BinOp && S.Val->Op == NdOp::ATOMIC_ADD &&
+           S.Val->IntrinsicOutputs.empty() && S.Body.empty() &&
+           S.ElseBody.empty() && S.Cases.empty() && S.DefaultBody.empty() &&
+           S.EHClauses.empty() && S.EHClauseBodies.empty() &&
+           S.MemoryOrdering == NdMemoryOrdering::None &&
+           S.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  }
+
   void coalescing(
       std::map<HighSourceLocalIdentity, HighSourceLocalIdentity> &Result) {
     Merges = &Result;
@@ -2156,7 +2172,7 @@ bool eliminateDeadDefinitions(HighFunc &Function, bool Results) {
       return false;
     Statements.push_back(S);
     Any |= S->Kind == StmtKind::Assign &&
-           (S->IsPhiCopy || (Results && SourceFlow::callResult(*S)));
+           (S->IsPhiCopy || SourceFlow::discardedResult(*S, Results));
     auto Append = [&](auto &Body) {
       for (auto &Child : Body)
         Pending.emplace_back(&Child, Depth + 1);
@@ -2176,7 +2192,7 @@ bool eliminateDeadDefinitions(HighFunc &Function, bool Results) {
     return false;
   for (auto *S : Statements)
     if (Dead.count(S)) {
-      if (SourceFlow::callResult(*S)) {
+      if (SourceFlow::discardedResult(*S, Results)) {
         S->Kind = StmtKind::ExprStmt;
         S->Dst.reset();
         continue;
