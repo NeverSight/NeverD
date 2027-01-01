@@ -16,7 +16,6 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
-#include <QLocalServer>
 #include <QProcess>
 #include <QScreen>
 #include <QSettings>
@@ -26,6 +25,10 @@
 
 #ifndef Q_OS_WIN
 #include <csignal>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -138,8 +141,12 @@ bool exists(const QString &path) {
 }
 
 void cleanupTests() {
-  QTemporaryDir root;
+  // macOS TMPDIR plus the default test name and socket suffix can exceed
+  // sockaddr_un::sun_path. Keep the socket fixtures under a short private root.
+  QTemporaryDir root(QStringLiteral("/tmp/nd-lifecycle-XXXXXX"));
   check(root.isValid(), "cleanup test root");
+  if (!root.isValid())
+    return;
   const QString temporary = root.filePath("tmp");
   const QString runtime = root.filePath("run");
   QDir().mkpath(temporary);
