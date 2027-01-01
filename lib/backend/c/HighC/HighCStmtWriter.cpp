@@ -4440,6 +4440,145 @@ static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
   return nullptr;
 }
 
+// Select a call result or a memory word into one scalar. Keep the call
+// assignment in its operand: the temporary may still have other readers.
+// In particular there is no unconditional read of the fallback address.
+static bool writeCallOrWord(HighCWriter &W, const HighStmt &Choice,
+                            int Indent) {
+  auto Plain = [&](const HighStmt &S) {
+    return !S.AbnormalExit && !S.LeavesTry && !S.KeepsName &&
+           !W.stmtHiddenFromC(S) && !W.stmtSuppressedAsDead(S) &&
+           !W.BitFieldStatements.count(&S);
+  };
+  if (!Choice.Cond || Choice.Body.size() < 2 || Choice.ElseBody.empty() ||
+      !Plain(Choice) || !W.DeferredUnknownFlags.empty() ||
+      !W.GotoTargets.empty() || !W.GotoTargetUses.empty() || W.FinallyTest ||
+      W.InCxxCleanupBody || W.InEHClauseBody || !W.ItaniumInvokes.empty() ||
+      !W.MsvcInvokes.empty() || W.GoLowered || !W.SEHLandings.empty() ||
+      !W.SEHLandingsBehind.empty() || !W.LeaveTargets.empty())
+    return false;
+  auto Empty = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Nop && !S.KeepsName;
+  };
+  if (!llvm::all_of(llvm::ArrayRef(Choice.Body).drop_front(2), Empty) ||
+      !llvm::all_of(llvm::ArrayRef(Choice.ElseBody).drop_front(), Empty))
+    return false;
+  const auto &Capture = Choice.Body[0], &Copy = Choice.Body[1],
+             &Read = Choice.ElseBody.front();
+  if (Read.Kind != StmtKind::Assign || !Read.Val ||
+      Read.Val->Kind != ExprKind::Load || !Read.Val->Type ||
+      Read.Val->SourceObservedLoad ||
+      Read.Val->MemoryOrdering != NdMemoryOrdering::None ||
+      Read.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const auto Width = Read.Val->Type->Size;
+  auto Word = [&](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && S.Dst && S.Val && S.Val->Type &&
+           S.Val->Type->Kind == NdTypeKind::Int && !S.Val->Type->IsEnum &&
+           S.Val->Type->Size == Width && Plain(S) &&
+           plainScalarCarrier(W, *S.Dst, Width);
+  };
+  if ((Width != 4 && Width != 8) || !Word(Capture) || !Word(Copy) ||
+      !Word(Read) ||
+      highSourceLocalIdentity(Copy.Dst->Var) !=
+          highSourceLocalIdentity(Read.Dst->Var) ||
+      W.varName(Copy.Dst->Var) != W.varName(Read.Dst->Var) ||
+      !W.lowBytesSource(*Copy.Val, Width).structuralEq(*Capture.Dst))
+    return false;
+  const auto *Call = Capture.Val.get();
+  if (Call->Kind == ExprKind::BinOp && Call->Op == NdOp::SUBBYTES &&
+      Call->Operands[1]->Kind == ExprKind::Const &&
+      !Call->Operands[1]->ConstVal)
+    Call = Call->Operands[0].get();
+  if (Call->Kind != ExprKind::Call || Call->IntrinsicId != Intrinsic::None ||
+      Call->IsIndirectCall || Call->IsTailCall || W.knownVoidCall(*Call) ||
+      W.isVoidSelfCall(*Call) || isNoreturnCallExpr(*Call))
+    return false;
+  const auto Result = W.varName(Copy.Dst->Var),
+             Temp = W.varName(Capture.Dst->Var);
+  if (Result == Temp)
+    return false;
+  auto Value = [&](const HighStmt &S, const std::string &Name) {
+    return W.assignedText(W.declaredTypeNamed(Name), *S.Val, W.exprStr(*S.Val));
+  };
+  W.writeMappedStmt(Choice, [&] {
+    W.emitIndent(Indent);
+    W.OS << Result << " = (" << W.condStr(*Choice.Cond) << ") ? ";
+    W.writeObserved(Copy, [&] {
+      W.writeMappedStmt(Capture, [&] {
+        W.OS << "(" << Temp << " = " << Value(Capture, Temp) << ")";
+      });
+    });
+    W.OS << " : ";
+    W.writeMappedStmt(Read, [&] { W.OS << Value(Read, Result); });
+    W.OS << ";\n";
+  });
+  return true;
+}
+
+// A guarded retry can recurse along either arm. Make the empty path
+// an early return, then close each arm after its last action. A check
+// must still run once for each activation, after any recursive call.
+static bool writeCheckedRetry(HighCWriter &W, llvm::ArrayRef<HighStmt> Rest,
+                              int Indent) {
+  const auto &Guard = Rest.front();
+  if (Rest.size() < 3 || !W.InferredVoid || !Guard.Cond ||
+      !Guard.ElseBody.empty() || W.StackCheckHelper.empty() || W.FinallyTest ||
+      !W.DeferredUnknownFlags.empty() || !W.SEHLandingsBehind.empty() ||
+      !W.LeaveTargets.empty() || beforeAnchors(Rest.drop_front(2).drop_back()))
+    return false;
+  const auto &Check = Rest[1], &Ret = Rest.back();
+  auto Plain = [&](const HighStmt &S) {
+    return !S.KeepsName && !S.AbnormalExit && !S.LeavesTry &&
+           !W.stmtHiddenFromC(S) && !W.stmtSuppressedAsDead(S);
+  };
+  if (!Plain(Guard) || !Plain(Check) || !Plain(Ret) ||
+      Ret.Kind != StmtKind::Return || Ret.RetVal ||
+      !Ret.CxxContinuationReturnTargets.empty() || Check.Kind != StmtKind::If ||
+      !Check.Cond || Check.Cond->Kind != ExprKind::BinOp ||
+      Check.Cond->Op != NdOp::INT_NOTEQUAL || Check.Body.size() != 1 ||
+      !Check.ElseBody.empty() || !isStackFailure(W, Check, Check.Body.front()))
+    return false;
+  const auto *Fork = beforeAnchors(Guard.Body);
+  if (!Fork || Fork->Kind != StmtKind::IfElse || !Fork->Cond || !Plain(*Fork))
+    return false;
+  auto Retry = [&](const std::vector<HighStmt> &Body) {
+    bool Found = false;
+    walkStmts(Body, [&](const HighStmt &S) {
+      if (const auto *Call = stmtCallExpr(S);
+          Call && W.isVoidSelfCall(*Call) && !Call->IsIndirectCall &&
+          !Call->IsTailCall && !isNoreturnCallExpr(*Call))
+        Found = true;
+    });
+    return Found;
+  };
+  if (!Retry(Fork->Body) || !Retry(Fork->ElseBody))
+    return false;
+  auto Finish = [&](int Level) {
+    writeStackComparison(W, Check, Check.Body.front(), Level);
+    W.writeStmt(Ret, Level);
+  };
+  W.writeMappedStmt(Guard, [&] {
+    W.emitIndent(Indent);
+    W.OS << "if (" << W.invertCondStr(*Guard.Cond) << ") {\n";
+  });
+  Finish(Indent + 1);
+  W.emitIndent(Indent);
+  W.OS << "}\n";
+  W.writeStmts(Guard.Body, Indent, Fork - Guard.Body.data());
+  W.writeMappedStmt(*Fork, [&] {
+    W.emitIndent(Indent);
+    W.OS << "if (" << W.condStr(*Fork->Cond) << ") {\n";
+  });
+  W.writeStmtsIsolated(Fork->Body, Indent + 1);
+  Finish(Indent + 1);
+  W.emitIndent(Indent);
+  W.OS << "}\n";
+  W.writeStmtsIsolated(Fork->ElseBody, Indent);
+  Finish(Indent);
+  return true;
+}
+
 static bool plainFlagStore(const HighStmt &S) {
   if (!S.StoreAddr || !S.StoreVal || S.ObservedStore ||
       S.MemoryOrdering != NdMemoryOrdering::None ||
@@ -5503,6 +5642,15 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     if (CanCloseFunction && !EmittedLabel && S.Kind == StmtKind::While &&
         writeJoinedCount(*this, llvm::ArrayRef(Stmts).slice(I, End - I),
                          Indent))
+      return nullptr;
+    if (!EmittedLabel && S.Kind == StmtKind::IfElse &&
+        writeCallOrWord(*this, S, Indent)) {
+      AfterNoReturn = Closed = false;
+      continue;
+    }
+    if (CanCloseFunction && !EmittedLabel && S.Kind == StmtKind::If &&
+        writeCheckedRetry(*this, llvm::ArrayRef(Stmts).slice(I, End - I),
+                          Indent))
       return nullptr;
     if (!EmittedLabel && I + 1 < End &&
         writeGuardedFlag(*this, S, Stmts[I + 1], Indent)) {

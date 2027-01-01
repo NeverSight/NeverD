@@ -17586,7 +17586,10 @@ proof can drop a temporary holding the unread old value of a fetch-add.
 Its address and addend remain live and the update still runs exactly once.
 Adjacent byte slices of the same local are simplified in HighIR before this
 analysis, preserving their result type. This identity does not merge
-independent loads or calls.
+independent loads or calls. When a slice is ANDed, ORed or XORed with a
+constant, place its mask at the slice's position, leaving neighbouring
+bits unchanged. Use ones for the untouched bits of AND and zeros for OR
+and XOR. Do not combine updates from different operations.
 Repeated single-bit tests also share a fact: `x & 2` and `(x >> 1) & 1`
 observe the same original bit when their integer widths agree. Narrowing,
 promoted byte operands and sign-extension bits do not establish this identity.
@@ -26437,6 +26440,14 @@ address, not its value: another trip can change the backing count
 even when the call returns zero. The full path must not read storage
 again. Keep the empty-count failure path and both source mappings.
 
+When both final paths of a guarded void function can retry recursively,
+the initial guard can return early and each arm can finish independently.
+Perform the stack check once on each exit, after any recursive calls.
+A choice of an integer call result or a plain load may use a conditional
+expression. Keep the capture in the call operand and leave the fallback
+read in the other. The immediate status-test rule also accepts the low
+word of a wider call, preserving both the slice and the capture type.
+
 HighC can return the value on each edge of a final if/else tree when
 every leaf assigns the same full-width integer result carrier. Check the
 whole tree first: an inherited value still needs the join. Keep each RHS
@@ -26850,6 +26861,9 @@ HighIR can remove a repeated guard only if it tests the same bits. Testing a
 low word for zero does not establish that the full register is zero, even
 when both views name the same SSA value or field load. A widening integer
 extension preserves a zero test, but may change a signed comparison.
+A low slice of successive sign or zero extensions can test the original
+value directly only if the chain reaches the exact width of the slice.
+A wider source may be nonzero even when all the selected bytes are zero.
 
 A final conditional break in an unconditional HighIR loop can become its
 trailing test only if no `continue` bypasses the test. For a strong exchange,

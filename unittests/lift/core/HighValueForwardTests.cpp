@@ -1843,6 +1843,135 @@ int main(void) {
   EXPECT_EQ(emit({F}).find("count_source"), std::string::npos);
 }
 
+TEST(HighValueForward, GuardedRetryChecksEachWayOutAfterItsActions) {
+  auto Read = [](ExprPtr P) {
+    return HighExpr::makeLoad(P, NdType::makeInt(8, false));
+  };
+  auto Cookie = Read(constant(0x28));
+  Cookie->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  auto Action = [](const char *Name, va_t Target, ExprPtr Arg) {
+    HighStmt S;
+    S.Kind = StmtKind::ExprStmt;
+    S.Val = HighExpr::makeCall(Name, Target, {Arg});
+    S.Val->Type = NdType::makeVoid();
+    return S;
+  };
+  auto Choose = [](ExprPtr C, std::vector<HighStmt> Yes,
+                   std::vector<HighStmt> No) {
+    auto S = when(C, std::move(Yes));
+    S.Kind = StmtKind::IfElse;
+    S.ElseBody = std::move(No);
+    return S;
+  };
+  auto Equal = [](ExprPtr V, uint64_t N) {
+    return op(NdOp::INT_EQUAL, V, constant(N), true);
+  };
+  HighStmt Fail;
+  Fail.Kind = StmtKind::Call;
+  Fail.CallExpr = HighExpr::makeCall("__stack_chk_fail", 0x2400, {});
+  auto Protection =
+      when(op(NdOp::INT_NOTEQUAL, local(6), Cookie, true), {Fail});
+  auto Attempt = Action("try_next", 0x1000, constant(0));
+  auto First = Action("log_value", 0x2900, constant(5));
+  auto Last = Action("log_value", 0x2900, local(4));
+  auto Value = HighExpr::makeCall("new_value", 0x2700, {input()});
+  Value->Type = NdType::makeInt(8, true);
+  auto Pick = Choose(Equal(input(), 1),
+                     {assign(local(3), Value), assign(local(4), local(3))},
+                     {assign(local(4), Read(input()))});
+  auto Fork =
+      Choose(Equal(local(4), 4), {when(Equal(input(), 1), {Attempt}), Last},
+             {Last, Attempt});
+  auto Guard = when(op(NdOp::INT_NOTEQUAL, input(), constant(0), true),
+                    {First, Pick, Fork});
+  auto F = function("try_next", {assign(local(6), Cookie), Guard, Protection,
+                                 result(nullptr)});
+  F.ReturnsNoValue = true;
+  F.ReturnType = NdType::makeVoid();
+  auto Print = [&](const HighFunc &Body) {
+    CEmitterOptions O;
+    O.TheArch = Arch::X64;
+    O.Format = BinaryFormat::ELF;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({Body}, OS, O));
+    const auto At = C.find("/* neverd.entry:");
+    EXPECT_NE(At, std::string::npos);
+    return At == std::string::npos ? std::string() : C.substr(At);
+  };
+  const auto C = Print(F);
+  SCOPED_TRACE(C);
+  ASSERT_EQ(llvm::StringRef(C).count("neverd_check_stack_guard("), 3u);
+  EXPECT_EQ(llvm::StringRef(C).count("return;"), 3u);
+  EXPECT_EQ(llvm::StringRef(C).count(" ? "), 1u);
+  compileAndRun(R"(
+#include <stdint.h>
+static unsigned events, reads, checks;
+static uint64_t neverd_mem_load_fs_u64(uintptr_t off) {
+  if (off != 0x28) __builtin_trap();
+  ++reads;
+  return 33;
+}
+static void neverd_check_stack_guard(int ok) {
+  if (!ok) __builtin_trap();
+  ++checks;
+  events = 10 * events + 1;
+}
+static int64_t new_value(uint64_t x) {
+  if (x != 1) __builtin_trap();
+  events = 10 * events + 2;
+  return 4;
+}
+static void log_value(uint64_t n) { events = 10 * events + n; }
+)" + C + R"(
+int main(void) {
+  try_next(0);
+  if (events != 1 || reads != 2 || checks != 1) return 1;
+  events = 0;
+  try_next(1);
+  if (events != 52141 || reads != 6 || checks != 3) return 2;
+  events = 0;
+  uint64_t x = 7;
+  try_next((uintptr_t)&x);
+  return events != 5711 || reads != 10 || checks != 5;
+}
+)");
+  F.Body[2].Body.front() = First;
+  EXPECT_EQ(llvm::StringRef(Print(F)).count("return;"), 0u);
+}
+
+TEST(HighValueForward, StatusTestKeepsTheLowPartOfACall) {
+  auto Call = HighExpr::makeCall("read_status", 0x2100, {input()});
+  Call->Type = NdType::makeInt(8, true);
+  auto Word = NdType::makeInt(4, false);
+  auto Low = op(NdOp::SUBBYTES, Call, constant(0));
+  Low->Type = Word;
+  auto V = local(5, Word);
+  V->Var.Size = 4;
+  auto Match = op(NdOp::INT_EQUAL, V, HighExpr::makeConst(UINT32_MAX, 4), true);
+  auto F = function("narrow_test",
+                    {assign(V, Low), when(Match, {result(constant(1))}),
+                     result(constant(0))});
+  const auto C = emit({F});
+  EXPECT_EQ(C.find("t5 ="), std::string::npos) << C;
+  EXPECT_NE(C.find("read_status(arg0)", C.find("if (")), std::string::npos)
+      << C;
+  compileAndRun(C + R"(
+static unsigned calls;
+int64_t read_status(uint64_t x) { ++calls; return x; }
+int main(void) {
+  if (narrow_test(0x1ffffffffULL) != 1 || calls != 1) return 1;
+  if (narrow_test(0xffffffff00000000ULL) != 0 || calls != 2) return 2;
+  return narrow_test(0x7fffffff) || calls != 3;
+}
+)");
+  auto UsedAgain = F;
+  UsedAgain.Body.back() = result(V);
+  EXPECT_NE(emit({UsedAgain}).find("t5 ="), std::string::npos);
+  Low->Operands[1] = constant(4);
+  EXPECT_NE(emit({F}).find("t5 ="), std::string::npos);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});
