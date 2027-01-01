@@ -34915,6 +34915,12 @@ low 32 bits with the required signedness, then pass `long` or
 `unsigned long` through the ellipsis. A typed load of `int32_t` alone
 does not satisfy `%ld`.
 
+A narrow format that passes the full argument check and the image
+literal checks can print as a string at that operand. Its terminator
+bounds what the CRT reads. A separate use of the address, even as a
+`%p` argument in the same call, still refers to the original object
+and keeps the bytes after the terminator.
+
 The call pass uses the same complete format from `libc::windowsFormatText`
 for an eager Win32 CRT import. A realigned frame can lose its distance
 from the entry stack pointer while slots relative to the call remain

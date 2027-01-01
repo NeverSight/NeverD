@@ -28227,6 +28227,11 @@ also checks a dynamic width, a second pair, a pointer-sized integer and
 a pointer, along with an intact 64-bit operand and a surplus argument.
 Truncate a pair, pass a pointer in its upper half or use a writable
 format and verify that neither C writer applies a partial mapping.
+`CSourcePresentation.WindowsPrintfCanAlsoPrintTheFormatAddress` uses
+one address twice. Check the format literal and the pointer to the full
+array separately. Run `SEHSourceRuns.ACallbackCanReplaceThePointerInItsCallersFrame`
+with format checks on both machines. Passing the whole array as the
+format can trigger an embedded NUL diagnostic despite identical output.
 
 `X86SEHDisplay.ALeafCanKeepThePointerItReadBeforeReplacingIt` checks
 the old address in a register and in a private spill. Move the store

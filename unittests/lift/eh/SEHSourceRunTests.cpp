@@ -474,7 +474,8 @@ TEST(SEHSourceRuns, OutOfLineFiltersReadOnlyTheirInstallersFrame) {
          "first 6 5\ngood 17 0 0\ncaught 1122a744 1122a744 1122a744\n"
          "plain 11 11223344 0\npair 55667788 4433ee11 4433ee11",
          Level,
-         Machine::X86});
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
@@ -625,7 +626,8 @@ TEST(SEHSourceRuns, ACallbackCanReplaceThePointerInItsCallersFrame) {
                                   "4 15 0 1130184455613383 99aabbccddeeff00\n"
                                   "6 15 0 1130184455613383 99aabbccddeeff00",
                                   Level,
-                                  For});
+                                  For,
+                                  /*CheckFormat=*/true});
     }
 }
 
@@ -642,7 +644,7 @@ static void checkCallbackFilter(Machine For) {
                                 "51 42 0 11d3334455a57788 99aabbccddeeff00",
                                 Level,
                                 For,
-                                /*CheckFormat=*/For == Machine::X86});
+                                /*CheckFormat=*/true});
   }
 }
 
@@ -661,7 +663,8 @@ TEST(SEHSourceRuns, TheFifthArgumentCanBeANullCallback) {
                                 "17 3 1 11223344550f7788 990bbbccddeeff00\n"
                                 "17 7 0 110b3344550f7788 99aabbccddeeff00",
                                 Level,
-                                Machine::X64});
+                                Machine::X64,
+                                /*CheckFormat=*/true});
   }
 }
 
@@ -676,7 +679,8 @@ TEST(SEHSourceRuns, TwoCallbacksShareASlotAcrossAFault) {
                                 "151 6 42 1 1122334418667799 74d3bbccdda5ff00\n"
                                 "51 15 42 0 74d3334418a57799 99aabbccddeeff00",
                                 Level,
-                                Machine::X64});
+                                Machine::X64,
+                                /*CheckFormat=*/true});
   }
 }
 

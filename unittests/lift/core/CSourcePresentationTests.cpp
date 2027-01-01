@@ -1316,6 +1316,56 @@ TEST(CSourcePresentation, WindowsPrintfSeparatesTextFromPointerArguments) {
   }
 }
 
+TEST(CSourcePresentation, WindowsPrintfCanAlsoPrintTheFormatAddress) {
+  // A short format shares storage with other bytes. The first operand
+  // reads to NUL. The second one still observes the original address.
+  auto Image = windowsPrintfImage(std::u16string(u"%p\n") + u'\0' + u"more",
+                                  false, SegmentFlags::None);
+  auto Address = HighExpr::makeConst(
+      0x2000, 8, ConstantAddressProvenance::DataAddress, 0x2000);
+  HighFunc Function;
+  Function.Entry = 0x1000;
+  Function.Name = "render";
+  Function.ReturnType = NdType::makeVoid();
+  HighStmt Statement;
+  Statement.Kind = StmtKind::Call;
+  Statement.CallExpr = HighExpr::makeCall("printf", 0x5000, {Address, Address});
+  Function.Body.push_back(std::move(Statement));
+
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i32 @printf(ptr, ...)
+    define void @render() {
+      call i32 (ptr, ...) @printf(ptr inttoptr (i64 8192 to ptr),
+                                  ptr inttoptr (i64 8192 to ptr))
+      ret void
+    })",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    Options.EmitComments = false;
+    Options.WholeProgram = true;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(
+        LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+             : HighCEmitter().emit({Function}, Out, Options));
+    const auto Start = Source.rfind("printf(");
+    ASSERT_NE(Start, std::string::npos) << Source;
+    auto Call = llvm::StringRef(Source).drop_front(Start).split(';').first;
+    EXPECT_EQ(Call.split(',').first, "printf(\"%p\\n\"") << Call.str();
+    EXPECT_TRUE(Call.split(',').second.contains("g_2000_bytes")) << Call.str();
+    EXPECT_NE(Source.find("g_2000_bytes[9]"), std::string::npos) << Source;
+  }
+}
+
 TEST(CSourcePresentation, Win32PrintfConsumesBothWordsBeforeTheNextArgument) {
   auto Check = [](std::u16string_view Format, llvm::ArrayRef<unsigned> Widths,
                   unsigned Pairs, bool Typed,

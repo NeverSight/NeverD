@@ -4318,6 +4318,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
+    // At a proved CRT format operand only the bytes through NUL are
+    // read. The same address can also escape, including via %p in this
+    // call. Keep the complete object at those other uses.
+    if (Source == I && I + 1 == Printf.Fixed && NarrowStringAt(I))
+      if (auto Addr = constAddress(*Op))
+        if (auto Text = imageStringLiteral(
+                Opts.Image, *Addr, /*AllowEmpty=*/false,
+                /*Narrow=*/true, SharedRelocations, &SymbolSizes)) {
+          S += SourceRecorder && CurrentFunc
+                   ? SourceRecorder->expression(CurrentFunc->Entry, *Op, *Text)
+                   : *Text;
+          continue;
+        }
     // A Go string passes its address and then its length, and has no
     // terminator: the length the call passes beside the address ends the
     // text the note reads, which would otherwise run on into the next
