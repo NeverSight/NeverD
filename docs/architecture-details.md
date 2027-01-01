@@ -17731,6 +17731,22 @@ even when its address is a stack argument. The last object retains the
 entire unused tail. A byte offset may then select a local only if the
 complete access is within the same verified word.
 
+`guarded_size` describes two successive uses of one Win64 word, not two
+non-overlapping allocations. Its upper half first has a synchronous
+`ulong` borrow. A fresh four-byte reload after writeback must select the
+whole borrow on the zero edge alone. A reaching low-half write then gives
+the exact initial value `(uint64_t)(uint32_t)low`. Only that later call
+receives the address of the new 64-bit object. Every old-value use of
+the early carrier must already be accounted for. In particular a second
+copy is not the result of the first call. The shared reading plan in
+`StackLifetime.cpp` matches natural offsets, pointer arguments, complete
+`object_attributes`, `unicode` and `large_integer` layouts and the retained
+descriptor link. `unobserved` preserves named storage and grants no access.
+Keep shared storage on a failed proof or text match, or if a user
+prototype overrides the current function, a borrower or its import slot.
+The SDK checks the active declaration of the displayed entry, including
+an isolated type preview. An entry need not appear in any call summary.
+
 Each `zeros` entry matches adjacent ordinary stores in MedIR to a
 nonvolatile LLVM zero fill at the same record offset and byte count.
 The LLVMC recorder publishes its half-open UTF-8 statement span only

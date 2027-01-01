@@ -17,6 +17,7 @@
 #include "neverd/Common.h"
 #include "neverd/ir/FrameRegion.h"
 #include "neverd/ir/med/MedProbingLoads.h"
+#include "neverd/ir/med/SourceFrameObject.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -65,27 +66,6 @@ struct SourceFrameAlignment {
   int64_t Bytes;
   unsigned Alignment;
   unsigned ElementBytes;
-};
-
-/// One proven start in a single settled record, in ascending byte order.
-/// A wide view is an interior address of the preceding wide storage, not
-/// permission to shorten the latter at this offset.
-struct SourceFrameObject {
-  enum class Kind {
-    Handle,
-    UnicodeString,
-    WideBuffer,
-    WideView,
-    PointerOutput,
-    ByteOutput,
-    LinuxX64Stat,
-    Word
-  };
-  Kind Type;
-  int64_t Offset;
-  /// When the partition ends at an independently proved saved stack guard,
-  /// its signed entry-SP offset. Not part of the record's byte count.
-  std::optional<int64_t> FollowingGuard = std::nullopt;
 };
 
 /// The same walk can separately prove independent address-taken words.

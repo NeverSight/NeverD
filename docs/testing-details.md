@@ -9003,7 +9003,18 @@ a single function's separation proof. `SourceFrameAlignment.*` checks whole
 objects, register and stack arguments, bounded byte transfers and rejection
 of escapes, invalid bindings, misaligned displacements and stack reloads.
 `SeparateWordsRequireIndependentFixedBounds` checks the stronger per-word
-proof. `independentWordsRetainAllBytesAndPartialAccesses` checks byte
+proof. For phase changes, run `SourceFrameObjects.*`,
+`LifetimeBorrowsRequireTheWritableWin64Views`,
+`FrameLifetimesUseTheActiveEntryDeclaration` and
+`guardedSizeReusesOnlyTheDeadCarrier`. Check both branch polarities,
+the post-call reload, actual outgoing argument stores, surviving aliases,
+prototype overrides at the caller, veneer or slot, natural record fields
+and the hidden copy's navigation. Preview, state and clear an entry
+declaration with the original ABI. Only the automatic split should change
+for an otherwise identical declaration. Compile both
+routes' projected and full C. Compare CLI text with F5 and check that
+raw rows, stack facts, IR and optimized and unoptimized objects remain
+unchanged. `independentWordsRetainAllBytesAndPartialAccesses` checks byte
 offsets, retained capacity and use rows. `aNamedTailCanBelongToOneProvedAddressOnlyArray`
 requires a uniform element proof, not just an address of the first field.
 For nested fills run `AZeroCarriesOnlyItsActualContainingMember`,

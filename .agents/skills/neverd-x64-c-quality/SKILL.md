@@ -80,6 +80,33 @@ actual command, not only the pages the SDK returns.
   a type. Confine every consumer to its word. Keep partial stores
   in the same word, with their original byte offsets, and keep any unused
   final bytes in the last array. A cross-word copy rules this out.
+- **Overlap is a lifetime question, not a naming rule.** In Win64
+  `sourceFrameObjects`, match the module and complete call bindings in
+  `SourceFrameObject.h`, including register-only call operands backed by
+  verified outgoing stores. An explicit user prototype for the current
+  function, the borrower or its import slot rules out this automatic split.
+  Check the active entry declaration in the local type context, including a
+  Set Type preview: call summaries need not cover the displayed function.
+  A `guarded_size` is a real 8-byte in/out object.
+  Its high 4 bytes may first be borrowed separately only when a fresh
+  post-call load of those bytes is tested against zero, the zero edge
+  alone enters the whole borrow, and the low write reaches that edge.
+  Keep the low 32 bits on **every** write. Elide a re-extension only
+  around a single proven low read, never around arithmetic that can wrap.
+  Never pass a pointer to a shift or use a 32-bit lvalue over the new
+  64-bit scalar. A live pointer mirror, unrelated observer, unknown
+  borrower, volatile access, stale test or bypassing path keeps the record.
+  `StackLifetime.cpp` is part of the same reversible `StackLayout.cpp`
+  plan, not a writer or an IR pass. A 32-bit load may initially live in
+  a wider temporary. Reuse its name only after accounting for the
+  definition and every old-value copy. Give the early borrow an actual
+  Win64 `unsigned long`; equal widths do not prove that a `uint32_t *`
+  is compatible with `ULONG *`. Keep independent copies made before
+  writeback. Match natural offsets, actual emitted types and every
+  argument use. Keep typed records and internal pointer links intact,
+  including when expanding nested zeros. Retain unobserved named
+  storage. Check the compact text itself, full layout, raw source/rows,
+  navigation and both object modes.
 - A formatter count bounds writes, not the allocation or a subsequent
   NUL scan. Check the immutable UTF-16 format and the promoted operand.
   `_snwprintf` can fill its count without terminating. When the result

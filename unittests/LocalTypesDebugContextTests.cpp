@@ -880,6 +880,76 @@ TEST(LocalTypesDebugContext, NewTypesNoPrototypeReachesKeepABISignatures) {
   ASSERT_TRUE(Context.library().find("Unrelated"));
 }
 
+TEST(LocalTypesDebugContext, LifetimeBorrowsRequireTheWritableWin64Views) {
+  using namespace neverd;
+  using K = SourceFrameObject::Kind;
+  const std::string Declarations = R"(
+    typedef void *PVOID;
+    typedef PVOID Handle;
+    struct _UNICODE_STRING {
+      unsigned short Length, MaximumLength;
+      unsigned short *Buffer;
+    };
+    typedef struct _UNICODE_STRING *Link;
+    struct _OBJECT_ATTRIBUTES {
+      unsigned Length;
+      Handle RootDirectory;
+      Link ObjectName;
+      unsigned Attributes;
+      PVOID SecurityDescriptor, SecurityQualityOfService;
+    };
+    union _LARGE_INTEGER {
+      struct { unsigned LowPart; int HighPart; };
+      long long QuadPart;
+    };
+  )";
+  auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);
+  ASSERT_TRUE(types::parseCTypes(Declarations, *Library).ok());
+  NamesOnlyDebugContext Names;
+  const SourceFrameObject Views[] = {{K::GuardedSize, 0},
+                                     {K::LargeInteger, 8},
+                                     {K::ObjectAttributes, 16},
+                                     {K::UnicodeString, 64}};
+  sdk::LocalTypesDebugContext Context(Names, Library);
+  EXPECT_TRUE(Context.supportsFrameLifetimes(0x1000, Views));
+
+  const auto Reject = [&](K Kind, std::string From, std::string To) {
+    std::string Changed = Declarations;
+    const auto At = Changed.find(From);
+    ASSERT_NE(At, std::string::npos);
+    Changed.replace(At, From.size(), To);
+    auto Other = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);
+    ASSERT_TRUE(types::parseCTypes(Changed, *Other).ok()) << Changed;
+    sdk::LocalTypesDebugContext Bad(Names, Other);
+    EXPECT_FALSE(Bad.supportsFrameLifetimes(0x1000, {{Kind, 0}})) << Changed;
+  };
+  Reject(K::UnicodeString, "unsigned short *", "char *");
+  Reject(K::ObjectAttributes, "Link ObjectName", "PVOID ObjectName");
+  Reject(K::ObjectAttributes, "PVOID Handle", "PVOID const Handle");
+  Reject(K::ObjectAttributes, "SecurityDescriptor", "OtherPointer");
+  Reject(K::LargeInteger, "unsigned LowPart", "int LowPart");
+  Reject(K::LargeInteger, "long long QuadPart", "volatile long long QuadPart");
+}
+
+TEST(LocalTypesDebugContext, FrameLifetimesUseTheActiveEntryDeclaration) {
+  using namespace neverd;
+  constexpr va_t Entry = 0x2300;
+  const SourceFrameObject Views[] = {{SourceFrameObject::Kind::GuardedSize, 0}};
+  NamesOnlyDebugContext Names;
+  BinaryImage Image;
+  auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);
+  const std::map<va_t, std::string> Stated{{Entry, "int work(void *data)"}};
+  sdk::LocalTypesDebugContext Preview(Names, Library, Stated, &Image);
+  sdk::LocalTypesDebugContext Live(Names, Library, {}, &Image);
+  EXPECT_FALSE(Preview.supportsFrameLifetimes(Entry, Views));
+  EXPECT_TRUE(Live.supportsFrameLifetimes(Entry, Views));
+  Live.takeDeclarations(Stated);
+  EXPECT_FALSE(Live.supportsFrameLifetimes(Entry, Views));
+  EXPECT_TRUE(Live.supportsFrameLifetimes(Entry + 32, Views));
+  Live.takeDeclarations({});
+  EXPECT_TRUE(Live.supportsFrameLifetimes(Entry, Views));
+}
+
 TEST(LocalTypesDebugContext, SourcePointerFieldsCoverTheWholeInterval) {
   using namespace neverd;
   types::TypeLibrary Library(types::DataModel::LLP64);

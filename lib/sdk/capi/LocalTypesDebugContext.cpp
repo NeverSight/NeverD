@@ -743,6 +743,112 @@ bool membersAgree(const NdType &Record, const types::RecordDef &Def) {
   return true;
 }
 
+bool sourceFrameRecord(const types::TypeLibrary &Library,
+                       SourceFrameObject::Kind Kind) {
+  using K = SourceFrameObject::Kind;
+  using E = types::TypeExprKind;
+  using Field = win64::AttributeField;
+  const auto Name = win64::recordName(Kind);
+  if (Name.empty() || Library.dataModel() != types::DataModel::LLP64)
+    return false;
+  const auto *Local = Library.find(llvm::StringRef(Name));
+  const auto *R = Local ? Local->Record.get() : nullptr;
+  if (!R || !R->Defined || R->Pack || R->MemberPointer ||
+      R->Union != (Kind == K::LargeInteger) ||
+      R->Size != win64::borrowBytes(Kind) || Library.alignOf(*R) != 8)
+    return false;
+
+  // Reject qualifiers on the aliases too. Width alone does not make a
+  // pointer, or a signed integer used in unsigned arithmetic, interchangeable.
+  const auto Plain = [&](const types::TypeExpr *T) -> const types::TypeExpr * {
+    for (unsigned I = 0; T && I <= kMaxLocalTypeConversionDepth; ++I) {
+      if (T->Const || T->Volatile || T->Reference)
+        return nullptr;
+      if (T->Kind != E::Named || T->NamedKind != types::TypeKind::Typedef)
+        return T;
+      const auto *Alias = Library.find(T->Name);
+      T = Alias ? Alias->Target.get() : nullptr;
+    }
+    return nullptr;
+  };
+  const auto Integer = [&](const types::TypeExpr *T, unsigned Bytes,
+                           bool Signed) {
+    if (!T || T->Kind != E::Builtin || Library.sizeOf(*T) != Bytes)
+      return false;
+    const auto &Info = types::builtinInfo(T->TheBuiltin);
+    return Info.Class == types::BuiltinClass::Integer && Info.Signed == Signed;
+  };
+  const auto Member = [&](const types::Member &M, std::string_view Name,
+                          unsigned Offset) {
+    return M.Name == Name && !M.isBitfield() && M.BitOffset == Offset * 8
+               ? Plain(M.Type.get())
+               : nullptr;
+  };
+  const auto Pointee = [&](const types::TypeExpr *T) {
+    return T && T->Kind == E::Pointer && T->PointerBytes == 8
+               ? Plain(T->Element.get())
+               : nullptr;
+  };
+  const auto &Fields = R->Members;
+  if (Kind == K::LargeInteger) {
+    // Unions are not complete value layouts in sourceCallTypeOf. Require
+    // both exact views here, including the anonymous low word.
+    bool Low = false, Whole = false;
+    for (const auto &M : Fields) {
+      if (M.Name == "QuadPart") {
+        if (Whole || !Integer(Member(M, M.Name, 0), 8, true))
+          return false;
+        Whole = true;
+      } else if (M.isAnonymous()) {
+        const auto *T = Member(M, "", 0);
+        const auto *Parts = T ? T->Record.get() : nullptr;
+        if (Low || !Parts || !Parts->Defined || Parts->Union || Parts->Pack ||
+            Parts->Size != 8 || Parts->Members.size() != 2 ||
+            !Integer(Member(Parts->Members[0], "LowPart", 0), 4, false) ||
+            !Integer(Member(Parts->Members[1], "HighPart", 4), 4, true))
+          return false;
+        Low = true;
+      }
+    }
+    return Low && Whole;
+  }
+  if (Kind == K::UnicodeString) {
+    if (Fields.size() != 3)
+      return false;
+    const auto *Unit = Pointee(Member(Fields[2], "Buffer", 8));
+    // Windows WCHAR can be a distinct builtin in the local header library.
+    // Require the actual two-byte representation, not the host wchar_t.
+    return Integer(Member(Fields[0], "Length", 0), 2, false) &&
+           Integer(Member(Fields[1], "MaximumLength", 2), 2, false) &&
+           (Integer(Unit, 2, false) ||
+            (Unit && Unit->Kind == E::Builtin &&
+             Unit->TheBuiltin == types::Builtin::WChar &&
+             Library.sizeOf(*Unit) == 2));
+  }
+  if (Fields.size() != win64::kAttributeFields.size())
+    return false;
+  for (size_t I = 0; I < Fields.size(); ++I) {
+    const auto &F = win64::kAttributeFields[I];
+    const auto *T = Member(Fields[I], F.Name, F.Offset);
+    if (F.Type == Field::DWord) {
+      if (!Integer(T, 4, false))
+        return false;
+      continue;
+    }
+    const auto *P = Pointee(T);
+    if (!P)
+      return false;
+    if (F.Type == Field::Descriptor) {
+      if (P->Kind != E::Named || P->NamedKind != types::TypeKind::Struct ||
+          P->Name != win64::recordName(K::UnicodeString))
+        return false;
+    } else if (P->Kind != E::Builtin || P->TheBuiltin != types::Builtin::Void) {
+      return false;
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 TypeRef decompilerTypeOf(const types::TypeLibrary &Library,
@@ -753,6 +859,22 @@ TypeRef decompilerTypeOf(const types::TypeLibrary &Library,
 TypeRef sourceCallTypeOf(const types::TypeLibrary &Library,
                          const types::TypeExpr &Type) {
   return Converter(Library, nullptr, true).convert(Type, 0);
+}
+
+bool LocalTypesDebugContext::supportsFrameLifetimes(
+    va_t Entry, llvm::ArrayRef<SourceFrameObject> Objects) const {
+  // Call summaries describe callees. The displayed entry may have no
+  // callers and its active declaration can be just a Set Type preview.
+  if (Declarations.contains(Entry))
+    return false;
+  // HighC may request definitions more than once. The last request need
+  // not include all records. The reader checks the printed definitions too.
+  using K = SourceFrameObject::Kind;
+  for (auto Kind : {K::LargeInteger, K::UnicodeString, K::ObjectAttributes})
+    if (llvm::any_of(Objects, [&](const auto &O) { return O.Type == Kind; }) &&
+        !sourceFrameRecord(*Types, Kind))
+      return false;
+  return true;
 }
 
 std::vector<std::string> sourcePointerFields(const types::TypeLibrary &Library,
