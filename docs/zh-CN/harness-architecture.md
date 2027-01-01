@@ -29,6 +29,8 @@
 
 独立版 Harness 默认使用[完整权限](../../tools/neverd-harness/README.md#host-access)。模型无需逐次确认即可访问网址、以当前系统账号执行命令，范围不限于项目目录。输出可能发送给模型服务商。工作台聊天、委派的子任务和 MCP 网关不会继承这两项工具。
 
+在 GUI 或 TUI 中用 `/experts`，或在 CLI 中用 `run --ask-expert`，即可直接向具名专家提问，不需要检查脚本。运行时记录任务由谁指派，补充说明按 `job_id` 只发给指定的排队或运行中任务，不会误发给同名的新任务。主代理可以用 `read_subagent` 加 `wait=true` 等待结果，无需轮询。中断等待不会停止专家。普通回答不等于通过验收。
+
 两个客户端分别恢复各自的聊天。[HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) 收齐大消息的所有分帧后才交给界面，插件只收到聊天记录中供展示的字段。桌面私有协议不是 MCP。网关和 `neverd-mcp` 共用[版本协商规则](../../tools/common/transport/McpProtocol.h)，不共享工具和权限。
 
 **自动推理强度。** 在自动模式下，用 `ultrathink` 或“请仔细思考”开头，可要求本轮对话使用已确认支持的最高档。引用这句话不会触发指令。其他情况先在本地判断任务、关联上下文和工具结果。多项约束可直接用高档，翻译长文则可以用低档。

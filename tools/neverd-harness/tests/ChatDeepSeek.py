@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 import sys
+import threading
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -329,8 +330,19 @@ def panels(cli, model, server):
 
 
 def submit_pair(c, prompt, queued):
-    c.submit(prompt)
-    c.submit(queued)
+    # The loopback model can finish before the driver gets its second turn.
+    # Prove that the follow-up really queued, even on the success path.
+    if c.server is not None:
+        c.server.reply_gate = threading.Event()
+    try:
+        c.submit(prompt)
+        c.submit(queued)
+        if c.server is not None:
+            assert [item["text"] for item in c.state["pendingInputs"]] == [queued]
+    finally:
+        if c.server is not None:
+            c.server.reply_gate.set()
+            del c.server.reply_gate
     # A queued row can arrive before the next running=true update.
     while len(c.rows) < 4 or c.rows[-1]["status"] == "running" or c.state["running"]:
         if c.state["queuePaused"] and not c.state["running"]:

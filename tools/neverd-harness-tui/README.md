@@ -244,6 +244,24 @@ requires an attachment. GUI aliases include `/attach`, `/chat`, `/config`,
 writing to the terminal clipboard via OSC 52. If the terminal blocks OSC 52,
 use Markdown export or the terminal's own text selection.
 
+## Ask an expert
+
+In a main or side chat choose **`/experts` → Ask an expert**. Enter a name
+and question. **F5** saves a multiline field; **F5** on the form dispatches
+the question. The optional token and time limits default to 0 (unlimited).
+Time includes the queue. The expert uses the configured model and its
+own history; it does not consume the draft. On a wide terminal the heading
+shows the active count or the latest question's status.
+
+Select an active question to **Send update**, inspect **Details** or
+**Cancel** just that job. Choose **Refresh** to reload the team. Press **F6**
+on a question in the list for its JSON receipt. Select a
+finished question to read the answer and press **Enter** to follow up by
+name. No file is checked or published. For a checked delivery instead,
+choose **New assignment** and provide the trusted checker and destination.
+See [expert questions and checks](../neverd-harness/README.md#ask-and-redirect-an-expert)
+for the shared runtime requirements and the equivalent CLI options.
+
 ## Cross-machine collaboration
 
 In a full-access main chat, open **Ctrl-P → /collab** to

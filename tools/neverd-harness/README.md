@@ -117,16 +117,24 @@ By default the caller waits for the result. With `background=true`, a named
 spawn or follow-up returns a **dispatch receipt**, not a result. For example:
 
 ```text
-spawn_subagent(task_name="rows", task="Check the row numbers", background=true)
+job = spawn_subagent(task_name="rows", task="Check the row numbers", background=true)
+read_subagent(task_name="rows")                         # snapshot, never blocks
+read_subagent(task_name="rows", job_id=job.job_id, wait=true)
 followup_subagent(task_name="rows", task="Now check the codes", background=true)
-read_subagent(task_name="rows")
 ```
 
 Send a follow-up only after the previous job finishes. The parent can finish
 its answer, take another question or switch chats while the team works.
-`list_subagents` includes queued names and recent job states; `read_subagent`
-returns the latest background receipt for one name in scope without polling
-or starting a model request. Each conversation reserves one foreground slot.
+`list_subagents` includes queued names and recent job states. If the parent
+needs a result, one `read_subagent` with `wait=true` waits for that job's
+receipt, not for the whole team. It does not poll or start another model
+request. A foreground correction interrupts the wait (`wait_interrupted`);
+stopping that turn also releases the wait. Neither stops the expert. To read
+a longer answer, pass the returned `next_offset` as `offset` with the same
+`task_name` and `job_id`. Do not calculate offsets from rendered text.
+An old ID never resolves to a newer job, and object scope still applies.
+
+Each conversation reserves one foreground slot.
 Other slots are shared with synchronous children. A retry goes behind peers
 already waiting. Each expert has its own run and token accounting; its use
 also contributes to the conversation total. Background dispatch is for
@@ -1617,6 +1625,26 @@ For [optional cross-machine work](#cross-machine-collaboration-optional)
 use `ndh collab listen`, `ndh collab assign`, `ndh collab divide`, or give
 a normal `ndh run` an explicit `--collab FILE`. No command connects by default.
 
+To ask a question without a checker, use a stable name. These commands
+operate on the project's selected main conversation. As with other
+one-shot runs, close any other Harness instance using the data directory.
+
+```sh
+ndh run --project /path/to/test-project --ask-expert rows \
+  --prompt 'Which rows have missing identifiers?' --expert-seconds 90 --expert-tokens 24000
+ndh run --project /path/to/test-project --list-experts
+ndh run --project /path/to/test-project --read-expert rows
+ndh run --project /path/to/test-project --ask-expert rows --prompt 'Explain the first one.'
+```
+
+`--ask-expert` returns a JSON receipt on stdout; exit 0 means `succeeded`,
+not acceptance of a file. Both limits default to 0 (unlimited). The clock
+starts at dispatch, including time in the queue. `--list-experts` prints a
+JSON array of active and recent receipts. `--read-expert` prints the latest
+receipt for that name, including the full answer if available. These two
+commands take no prompt and do not call the model. If the receipt or full
+answer is missing, `--read-expert` exits nonzero instead of starting over.
+
 For a direct, checked assignment from a repository checkout, use the
 [example script](examples/accept_rows.py) with a **test** project:
 
@@ -2843,11 +2871,39 @@ receipt includes `thread_id`, `source_thread_id`, `through_message_id`,
 desktop selection. Neither mode automatically sends a new prompt. This is
 different from `fork_turns`, which seeds a worker that starts work immediately.
 
+### Ask and redirect an expert
+
+In a standalone main or side chat, open **`/experts`**. As with a checked
+assignment, use Full access, at least two agents and delegation depth one
+or greater. Choose **New assignment** if the team is already visible,
+then enter a name and question and select **Ask an expert**. No script,
+file or separate parent turn is needed. A new expert starts with completed
+public chat history only. Reuse the name in that chat to continue the
+expert's own history, including after reopening the project. The same name
+in a side chat is independent. Drafts stay in the composer.
+
+The team distinguishes assignments from you and from the agent using the
+dispatch path, not the wording. Open a queued or running question and use
+**Send update** to change just that job. A queued expert gets the updates
+in order before its first request. A live expert can discard an in-flight
+model draft; a running tool finishes first. The team shows pending and
+applied updates separately. Updating does not change limits or redirect
+another job if the original has finished. A checked delivery still uses
+its original assignment and checker. Use **Read full answer** for a long
+answer; this reads the corresponding saved turn, not private tool exchanges.
+
+For clients of `neverd-harness serve --stdio` in workspace mode, invoke
+`askExpert(side, spec)` with `projectId`, `sessionId`, `taskName`, `task`
+and optional `timeLimitSeconds` and `tokenBudget`. Use the row's `task_name`
+and `job_id` for `steerExpert(side, name, job, text)`,
+`cancelExpert(side, name, job)` and `expertAnswer(side, name, job)`.
+Read `expertTeam` for receipts and `expertActivity[job]` for live state.
+
 ### Expert checks
 
 In standalone main or side chat, enter **`/experts`**. Use Full access,
-at least two agents and delegation depth one or greater. Select **New
-assignment** if there are existing jobs. Enter the expert name, assignment,
+at least two agents and delegation depth one or greater. Select **Deliver
+a file**. Enter the expert name, assignment,
 project-relative UTF-8 output and absolute path of a **trusted local checker**.
 Choose **Start expert** for direct dispatch, even during an ordinary foreground
 turn. A new direct expert receives only the chat's completed public text as
@@ -10254,6 +10310,9 @@ settings, and preservation of completed tool results after interruption.
 The `NeverDHarness.subagent_threads` loopback test checks the history sent
 by all three protocols, separate main and side threads, and recovery across
 process exits both before the first reply and after a report write.
+`NeverDHarness.expert_questions` exercises direct questions, targeted updates,
+queue and running limits, result joins, interruption, answer paging, chat
+isolation and reopening through the real CLI with a loopback model.
 `NeverDHarness.expert_team` exercises the real CLI and local scripts, including
 parallel workers, foreground independence, queued cancellation, same-name
 rework, file conflicts, forged model claims and interrupted jobs.

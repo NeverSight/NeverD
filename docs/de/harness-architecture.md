@@ -29,6 +29,8 @@ Unter „Eigene API“ (Standard) kannst du Protokoll, URL und Schlüssel eingeb
 
 In der eigenständigen Harness-Anwendung ist [Vollzugriff](../../tools/neverd-harness/README.md#host-access) voreingestellt. Das Modell kann ohne Rückfrage URLs abrufen und unter Ihrem Benutzerkonto auch außerhalb des Projekts Befehle ausführen. Die Ausgabe kann an den Modellanbieter gehen. Der Workbench-Chat, Teilaufgaben und das MCP-Gateway erben diese Werkzeuge nicht.
 
+Mit `/experts` in GUI und TUI oder `run --ask-expert` in der CLI stellen Sie einem benannten Experten eine Frage ohne Prüfskript. Die Laufzeit hält fest, wer den Auftrag erteilt hat. Ergänzungen gehen anhand der `job_id` an genau einen wartenden oder laufenden Auftrag, nicht nur an einen Namen. Der übergeordnete Agent kann mit `read_subagent` und `wait=true` ohne wiederholte Abfragen auf das Ergebnis warten. Ein Abbruch des Wartens stoppt den Auftrag nicht. Eine Antwort ist keine geprüfte Lieferung.
+
 Jeder Client stellt seinen eigenen Chat wieder her. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) setzt große Aktualisierungen vor der Anzeige vollständig zusammen. Das Plugin erhält nur die zur Anzeige bestimmten Chatfelder. Das interne Desktop-Protokoll ist kein MCP. Gateway und `neverd-mcp` nutzen dieselbe [Versionsaushandlung](../../tools/common/transport/McpProtocol.h), teilen aber weder Werkzeuge noch Berechtigungen.
 
 **Automatischer Denkaufwand.** Beginnen Sie im Automatikmodus die Chatnachricht mit `ultrathink`, um für diese Runde die höchste bestätigte Stufe anzufordern. Ein Zitat ist kein Befehl. Sonst bewertet Harness Aufgabe, Kontext und Werkzeugergebnisse lokal. Mehrere Bedingungen können direkt hohen Aufwand rechtfertigen, eine lange Übersetzung dagegen geringen.

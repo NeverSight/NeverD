@@ -173,6 +173,11 @@ public:
   bool hasExperts() const;
   bool armExpertCheck(bool side, const QVariantMap &settings);
   bool startExpert(bool side, const QVariantMap &settings);
+  bool askExpert(bool side, const QVariantMap &settings);
+  bool steerExpert(bool side, const QString &name, const QString &job,
+                   const QString &text);
+  QJsonObject expertReceipt(const QString &name) const;
+  QString expertAnswer(bool side, const QString &name, const QString &job);
   bool cancelExpert(bool side, const QString &name, const QString &job);
   QVariantMap contextUsage() const;
   SideChat *sideChat() const;
@@ -405,7 +410,7 @@ private:
   }
   ResearchRuntime *chatRuntime(bool side) const;
   ResearchRuntime *ensureRuntime(const SessionKey &session);
-  enum class Assignment { Arm, Direct, Batch };
+  enum class Assignment { Arm, Direct, Question, Batch };
   bool prepareExpert(bool side, const QVariantMap &settings, Assignment mode,
                      SeriesChannel *channel = nullptr);
   QJsonArray completedHistory(bool side) const;

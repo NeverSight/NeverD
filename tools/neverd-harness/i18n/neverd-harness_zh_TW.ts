@@ -2325,6 +2325,10 @@ Analysis revision %3 · %4</source>
         <source>Show failed calls only</source>
         <translation>僅顯示失敗</translation>
     </message>
+    <message>
+        <source>Waiting for expert %1…</source>
+        <translation>正在等候專家 %1…</translation>
+    </message>
 </context>
 <context>
     <name>FilePreview</name>
@@ -5157,6 +5161,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Signed out of %1.</source>
         <translation>已登出 %1。</translation>
+    </message>
+    <message>
+        <source>Ask or follow up by name without a file or check.</source>
+        <translation>依名稱向專家提問或追問，無須交付檔案或執行檢查。</translation>
+    </message>
+    <message>
+        <source>Time limit for --ask-expert, including queue time (0: no limit).</source>
+        <translation>--ask-expert 的時限，含排隊時間（0 表示不限）。</translation>
+    </message>
+    <message>
+        <source>List active and recent expert receipts in this chat.</source>
+        <translation>列出此交談中進行中及最近的專家任務回條。</translation>
+    </message>
+    <message>
+        <source>Read the latest receipt and full answer by name.</source>
+        <translation>依名稱讀取最新回條和完整回答。</translation>
+    </message>
+    <message>
+        <source>Full expert answer unavailable.</source>
+        <translation>無法讀取專家的完整回答。</translation>
+    </message>
+    <message>
+        <source>No such expert in this chat.</source>
+        <translation>此交談中沒有這位專家。</translation>
     </message>
 </context>
 <context>
@@ -8295,6 +8323,66 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>部分請求未回傳用量資料。</translation>
+    </message>
+    <message>
+        <source>Assigned by you</source>
+        <translation>由你指派</translation>
+    </message>
+    <message>
+        <source>Assigned by the agent</source>
+        <translation>由代理程式指派</translation>
+    </message>
+    <message>
+        <source>Updates applied: %1</source>
+        <translation>已套用的補充說明：%1 則</translation>
+    </message>
+    <message>
+        <source>Updates pending: %1</source>
+        <translation>待套用的補充說明：%1 則</translation>
+    </message>
+    <message>
+        <source>Time limit (s)</source>
+        <translation>時限（秒）</translation>
+    </message>
+    <message>
+        <source>Ask an expert</source>
+        <translation>詢問專家</translation>
+    </message>
+    <message>
+        <source>Deliver a file</source>
+        <translation>交付檔案</translation>
+    </message>
+    <message>
+        <source>Send update</source>
+        <translation>補充說明</translation>
+    </message>
+    <message>
+        <source>Read full answer</source>
+        <translation>查看完整回答</translation>
+    </message>
+    <message>
+        <source>What should this expert change?</source>
+        <translation>這位專家需要調整什麼？</translation>
+    </message>
+    <message>
+        <source>What should this expert investigate?</source>
+        <translation>想請這位專家研究什麼？</translation>
+    </message>
+    <message>
+        <source>This job no longer accepts updates. Reopen the team to follow up.</source>
+        <translation>此任務已不再接收補充說明。重新開啟專家團隊即可追問。</translation>
+    </message>
+    <message>
+        <source>Only this job receives the update. Its limits stay the same.</source>
+        <translation>補充說明只會送給目前的任務，原有額度和時限不變。</translation>
+    </message>
+    <message>
+        <source>Check the expert name, question and limits.</source>
+        <translation>請檢查專家名稱、問題和限制。</translation>
+    </message>
+    <message>
+        <source>Receive an answer without a file or check. Time includes the queue. Model charges may apply.</source>
+        <translation>直接取得回答，無須交付檔案或執行檢查。排隊時間計入時限，使用模型可能產生費用。</translation>
     </message>
 </context>
 <context>
