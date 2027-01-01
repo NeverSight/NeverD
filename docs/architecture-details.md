@@ -26176,8 +26176,9 @@ inside guards. Verify the entire path to the return first. The operations
 before each test stay before it; each report runs only on its original
 edge. A reporting function that can return does not end a failure path.
 
-HighC can return the value on each edge of a final if/else when both
-edges assign the same full-width integer result carrier. Keep each RHS
+HighC can return the value on each edge of a final if/else tree when
+every leaf assigns the same full-width integer result carrier. Check the
+whole tree first: an inherited value still needs the join. Keep each RHS
 at its assignment and map it to both the assignment and the shared
 return. Keep conversions, named objects and addressable storage explicit.
 For a void function, an empty final return after structured control can

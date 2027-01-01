@@ -3293,49 +3293,59 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       frameSlotVarText(Read))
     return false;
 
-  auto Result = [&](llvm::ArrayRef<HighStmt> Arm) -> const HighStmt * {
-    const auto *Last = beforeAnchors(Arm);
-    if (!Last)
-      return nullptr;
+  // Check the entire tree before printing. An arm that inherits the
+  // result from an earlier definition still needs the join.
+  auto Defines = [&](auto &Self, const HighStmt *Last) -> bool {
+    if (!Last || stmtHiddenFromC(*Last) || Last->AbnormalExit ||
+        Last->LeavesTry || BitFieldStatements.count(Last))
+      return false;
+    if (Last->Kind == StmtKind::IfElse)
+      return Last->Cond && Self(Self, beforeAnchors(Last->Body)) &&
+             Self(Self, beforeAnchors(Last->ElseBody));
     const auto &Set = *Last;
     if (Set.Kind != StmtKind::Assign || Set.KeepsName || !Set.Dst ||
         Set.Dst->Kind != ExprKind::Var || !Word(Set.Dst->Type) ||
         highSourceLocalIdentity(Set.Dst->Var) !=
             highSourceLocalIdentity(Read.Var) ||
-        !Set.Val || !Word(Set.Val->Type) || Set.Val->Kind == ExprKind::Undef ||
-        stmtHiddenFromC(Set) || BitFieldStatements.count(&Set))
-      return nullptr;
+        !Set.Val || !Word(Set.Val->Type) || Set.Val->Kind == ExprKind::Undef)
+      return false;
     if (const auto *Call = returnedCall(*Set.Val);
         Call && (knownVoidCall(*Call) || isNoreturnCallExpr(*Call) ||
                  Call->IntrinsicId != Intrinsic::None))
-      return nullptr;
-    return &Set;
+      return false;
+    return true;
   };
-  const auto *Yes = Result(Choice.Body);
-  const auto *No = Result(Choice.ElseBody);
-  if (!Yes || !No)
+  if (!Defines(Defines, &Choice))
     return false;
 
   // Emit the prefix on its own path and evaluate the RHS exactly where
   // the original edge assigned it. Keep both instruction mappings.
-  auto Arm = [&](const std::vector<HighStmt> &Body, const HighStmt &Set) {
-    writeStmtsIsolated(Body, Indent + 1, false, &Set - Body.data());
-    writeMappedStmt(Ret, [&] {
-      emitIndent(Indent + 1);
-      OS << "return ";
-      writeMappedStmt(Set, [&] { OS << formatReturnExpr(*Set.Val); });
-      OS << ";\n";
+  auto Emit = [&](auto &Self, const HighStmt &S, int Level) -> void {
+    if (S.Kind == StmtKind::Assign) {
+      writeMappedStmt(Ret, [&] {
+        emitIndent(Level);
+        OS << "return ";
+        writeMappedStmt(S, [&] { OS << formatReturnExpr(*S.Val); });
+        OS << ";\n";
+      });
+      return;
+    }
+    auto Arm = [&](const std::vector<HighStmt> &Body) {
+      const auto *Last = beforeAnchors(Body);
+      writeStmtsIsolated(Body, Level + 1, false, Last - Body.data());
+      Self(Self, *Last, Level + 1);
+      emitIndent(Level);
+    };
+    writeMappedStmt(S, [&] {
+      emitIndent(Level);
+      OS << "if (" << condStr(*S.Cond) << ") {\n";
+      Arm(S.Body);
+      OS << "} else {\n";
+      Arm(S.ElseBody);
+      OS << "}\n";
     });
-    emitIndent(Indent);
   };
-  writeMappedStmt(Choice, [&] {
-    emitIndent(Indent);
-    OS << "if (" << condStr(*Choice.Cond) << ") {\n";
-    Arm(Choice.Body, *Yes);
-    OS << "} else {\n";
-    Arm(Choice.ElseBody, *No);
-    OS << "}\n";
-  });
+  Emit(Emit, Choice, Indent);
   return true;
 }
 

@@ -997,6 +997,38 @@ int main(void) {
 )");
 }
 
+TEST(HighValueForward, EveryLeafMustDefineTheReturnedWord) {
+  auto Word = NdType::makeInt(8, false);
+  auto Set = [&](uint64_t N) { return assign(local(3, Word), constant(N)); };
+  auto Inner = when(local(4, Word), {Set(11)});
+  Inner.Kind = StmtKind::IfElse;
+  Inner.ElseBody = {Set(7)};
+  auto Load = assign(local(4, Word), HighExpr::makeLoad(input(), Word));
+  auto Outer = when(input(), {Load, Inner});
+  Outer.Kind = StmtKind::IfElse;
+  Outer.ElseBody = {Set(17)};
+  auto F = function("nested", {Outer, result(local(3, Word))});
+  const auto C = emit({F});
+  EXPECT_TRUE(declarationOf(C, "t3").empty()) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("    return "), 3u) << C;
+  const std::string Check = R"(
+int main(void) {
+  uint64_t a = 0, b = 1;
+  return nested(0) != 17 || nested((uintptr_t)&a) != 7 ||
+         nested((uintptr_t)&b) != 11;
+}
+)";
+  compileAndRun(C + Check);
+
+  // A leaf can inherit a value from before the tree. Don't return
+  // another local on that path, or partially rewrite its siblings.
+  F.Body.front().Body.back().ElseBody = {assign(local(4, Word), constant(2))};
+  F.Body.insert(F.Body.begin(), Set(7));
+  const auto Inherited = emit({F});
+  EXPECT_EQ(llvm::StringRef(Inherited).count("    return "), 1u) << Inherited;
+  compileAndRun(Inherited + Check);
+}
+
 TEST(HighValueForward, OnlyTheEmptyFinalVoidJoinCanFallThrough) {
   HighStmt Write;
   Write.Kind = StmtKind::Store;
