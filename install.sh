@@ -342,6 +342,82 @@ install_payload() {
   rm -rf "$backup"
 }
 
+detect_login_shell() {
+  if [ -n "${SHELL:-}" ]; then
+    printf '%s\n' "$SHELL"
+    return
+  fi
+  login_user=$(id -un 2>/dev/null || true)
+  login_user=${login_user:-${USER:-}}
+  login_record=""
+  login_shell=""
+  if [ -n "$login_user" ]; then
+    if [ "$(uname -s)" = "Darwin" ] && command -v dscl > /dev/null 2>&1; then
+      login_shell=$(dscl . -read "/Users/$login_user" UserShell 2>/dev/null |
+        awk '$1 == "UserShell:" { print $2; exit }') || login_shell=""
+    else
+      if command -v getent > /dev/null 2>&1; then
+        login_record=$(getent passwd "$login_user" 2>/dev/null || true)
+      fi
+      if [ -z "$login_record" ] && [ -r /etc/passwd ]; then
+        login_record=$(awk -F: -v user="$login_user" '$1 == user { print; exit }' /etc/passwd)
+      fi
+      login_shell=$(printf '%s\n' "$login_record" | awk -F: -v user="$login_user" '
+        $1 == user && NF >= 7 { print $7; exit }')
+    fi
+  fi
+  case "${login_shell##*/}" in
+    nologin|false|"") ;;
+    *) printf '%s\n' "$login_shell"; return ;;
+  esac
+
+  # Some environments have no account entry. Look for the shell that started
+  # the installer; with curl | sh the installer itself is only an intermediate.
+  if command -v ps > /dev/null 2>&1; then
+    parent_pid=${PPID:-}
+    parent_hops=0
+    case "$parent_pid" in ''|*[!0-9]*) parent_pid=1 ;; esac
+    while [ "$parent_pid" -gt 1 ] && [ "$parent_hops" -lt 12 ]; do
+      parent_info=$(ps -o ppid= -o comm= -p "$parent_pid" 2>/dev/null || true)
+      [ -n "$parent_info" ] || break
+      parent_name=$(printf '%s\n' "$parent_info" | awk '{ $1=""; sub(/^[ \t]+/, ""); print; exit }')
+      parent_name=${parent_name##*/}
+      parent_name=${parent_name#-}
+      case "$parent_name" in
+        bash|zsh|fish) printf '%s\n' "$parent_name"; return ;;
+      esac
+      parent_pid=$(printf '%s\n' "$parent_info" | awk '{ print $1; exit }')
+      case "$parent_pid" in ''|*[!0-9]*) break ;; esac
+      parent_hops=$((parent_hops + 1))
+    done
+  fi
+  printf '%s\n' /bin/sh
+}
+
+append_path_profile() {
+  profile_file=$1
+  profile_kind=$2
+  if [ -f "$profile_file" ] && grep -F "$path_bin_dir" "$profile_file" > /dev/null 2>&1; then
+    return
+  fi
+  say "Adding ${path_bin_dir} to PATH in ${profile_file}"
+  # Keep PATH literal so the shell expands it when it starts.
+  # shellcheck disable=SC2016
+  case "$profile_kind" in
+    fish)
+      mkdir -p "$(dirname "$profile_file")"
+      printf '\n# NeverD\nset -gx PATH "%s" $PATH\n' "$path_bin_dir" >> "$profile_file"
+      ;;
+    bash-login)
+      printf '\n# NeverD\ncase ":$PATH:" in\n  *:"%s":*) ;;\n  *) export PATH="%s:$PATH" ;;\nesac\n' \
+        "$path_bin_dir" "$path_bin_dir" >> "$profile_file"
+      ;;
+    *)
+      printf '\n# NeverD\nexport PATH="%s:$PATH"\n' "$path_bin_dir" >> "$profile_file"
+      ;;
+  esac
+}
+
 add_to_path() {
   path_bin_dir=$1
   if [ "${NEVERD_NO_MODIFY_PATH:-0}" = "1" ]; then
@@ -350,19 +426,37 @@ add_to_path() {
   case ":${PATH}:" in
     *":${path_bin_dir}:"*) return ;;
   esac
-  path_shell_name=$(basename "${SHELL:-/bin/sh}")
+  path_shell=$(detect_login_shell)
+  path_shell_name=$(basename "$path_shell")
   case "$path_shell_name" in
-    zsh)  path_profile="$HOME/.zshrc" ;;
-    bash) path_profile="$HOME/.bashrc" ;;
-    *)    path_profile="$HOME/.profile" ;;
+    zsh)
+      append_path_profile "$HOME/.zshrc" posix
+      ;;
+    bash)
+      # Interactive non-login shells read .bashrc. Login shells (including
+      # macOS Terminal) read the first of these files, so do not create a new
+      # .bash_profile that would hide an existing profile.
+      append_path_profile "$HOME/.bashrc" posix
+      if [ -f "$HOME/.bash_profile" ]; then
+        path_profile="$HOME/.bash_profile"
+      elif [ -f "$HOME/.bash_login" ]; then
+        path_profile="$HOME/.bash_login"
+      elif [ -f "$HOME/.profile" ]; then
+        path_profile="$HOME/.profile"
+      elif [ "$(uname -s)" = "Darwin" ]; then
+        path_profile="$HOME/.bash_profile"
+      else
+        path_profile="$HOME/.profile"
+      fi
+      append_path_profile "$path_profile" bash-login
+      ;;
+    fish)
+      append_path_profile "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" fish
+      ;;
+    *)
+      append_path_profile "$HOME/.profile" posix
+      ;;
   esac
-  if [ -f "$path_profile" ] && grep -F "$path_bin_dir" "$path_profile" > /dev/null 2>&1; then
-    return
-  fi
-  say "Adding ${path_bin_dir} to PATH in ${path_profile}"
-  # Keep $PATH literal so the profile expands it when the shell starts.
-  # shellcheck disable=SC2016
-  printf '\n# NeverD\nexport PATH="%s:$PATH"\n' "$path_bin_dir" >> "$path_profile"
 }
 
 main() {

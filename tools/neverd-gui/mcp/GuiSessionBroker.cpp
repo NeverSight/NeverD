@@ -3,6 +3,8 @@
 #include "../ResourceLimits.h"
 #include "SharedReads.h"
 
+#include <QByteArray>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -64,6 +66,7 @@ void GuiSessionBroker::setStatus(const char *source, const QString &detail) {
 bool GuiSessionBroker::start() {
   if (enabled())
     return true;
+  // Keep the original short name: Unix socket paths have a small length limit.
   directory_ = std::make_unique<QTemporaryDir>(QDir::tempPath() +
                                                "/neverd-session-XXXXXX");
   if (!directory_->isValid()) {
@@ -73,6 +76,16 @@ bool GuiSessionBroker::start() {
   }
   QFile::setPermissions(directory_->path(),
                         QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+  QFile owner(directory_->filePath(QStringLiteral(".neverd-owner")));
+  const QByteArray pid = QByteArray::number(QCoreApplication::applicationPid());
+  if (!owner.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+      owner.write(pid) != pid.size()) {
+    setStatus(QT_TR_NOOP("Cannot create private session directory"));
+    directory_.reset();
+    emit changed();
+    return false;
+  }
+  owner.close();
   QByteArray tokenBytes(32, '\0');
   for (int index = 0; index < tokenBytes.size(); index += 4) {
     const auto random = QRandomGenerator::system()->generate();
