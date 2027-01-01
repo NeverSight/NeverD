@@ -37588,6 +37588,11 @@ redundant writebacks and complete-overwrite proofs within independent regions
 and bounded acyclic branches. Calls, uncertain aliases, partial writes, cycles
 and exceptional/ordered observations retain their memory effects. Forwarding
 retains an unchanged call expression's instruction-navigation identity.
+A captured load and an immediate add or subtract stored by the same
+instruction to the same private cell are one in-place update. Keep that
+cell across successive steps rather than folding the entire counter into
+the final read. Separate instructions and dynamic addends still use the
+ordinary forwarding proofs.
 The integer comparisons with equally wide operands are among the operations
 it replays, so a comparison spilled inside its register's stale bytes
 (`seta al; mov [rbp-0x40], rax`) reaches the mask that reads it.

@@ -199,6 +199,68 @@ TEST(HighFrameStoreForwarding, ForwardsExactIntegerReadsAcrossArchitectures) {
       }
 }
 
+TEST(HighFrameStoreForwarding, RetainsTheHomeOfSuccessiveInPlaceUpdates) {
+  const auto A = Arch::X64;
+  const auto T = NdType::makeInt(8, false);
+  const auto Make = [&](bool SameInstruction, bool SameHome) {
+    auto F = roundTrip(A, T);
+    F.Body.pop_back();
+    for (int I = 0; I < 2; ++I) {
+      const auto Old = temporary(I, T, A);
+      auto Read = assign(Old, HighExpr::makeLoad(frameSlot(A), T));
+      Read.Addr = 0x1000 + 8 * I;
+      auto Add = HighExpr::makeBinop(NdOp::INT_ADD, Old,
+                                     HighExpr::makeConst(I + 2, 8));
+      Add->Type = T;
+      auto Write = store(frameSlot(A, SameHome ? 16 : 24), Add);
+      Write.Addr = Read.Addr + (SameInstruction ? 0 : 4);
+      F.Body.push_back(Read);
+      F.Body.push_back(Write);
+    }
+    F.Body.push_back(returning(HighExpr::makeLoad(frameSlot(A), T)));
+    return F;
+  };
+  auto F = Make(true, true);
+  F.Body.front().StoreVal = HighExpr::makeConst(0, 8);
+  for (int Pass = 0; Pass < 2; ++Pass) {
+    forwardPrivateFrameLoads(F, A);
+    EXPECT_EQ(F.Body.front().Kind, StmtKind::Store);
+    EXPECT_TRUE(hasLoad(F.Body[1].Val));
+    EXPECT_TRUE(hasLoad(F.Body[3].Val));
+    EXPECT_TRUE(hasLoad(F.Body.back().RetVal));
+  }
+  // An already named parameter can supply the first read. The second
+  // update and final read still belong to the accumulated value.
+  auto FromArgument = Make(true, true);
+  forwardPrivateFrameLoads(FromArgument, A);
+  EXPECT_TRUE(hasLoad(FromArgument.Body[3].Val));
+  EXPECT_TRUE(hasLoad(FromArgument.Body.back().RetVal));
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions Options;
+  Options.TheArch = A;
+  ASSERT_TRUE(HighCEmitter().emit({FromArgument}, Out, Options));
+  compileAndRun(Source + R"(
+int main(void) {
+    return frame_round_trip(3) != 8 || frame_round_trip(UINT64_MAX) != 4;
+}
+)");
+  auto Dynamic = Make(true, true);
+  for (int I : {2, 4})
+    Dynamic.Body[I].StoreVal->Operands[1] = parameter(0, T, A);
+  auto Reverse = Make(true, true);
+  for (int I : {2, 4}) {
+    auto &Value = Reverse.Body[I].StoreVal;
+    Value->Op = NdOp::INT_SUB;
+    std::swap(Value->Operands[0], Value->Operands[1]);
+  }
+  for (auto G : {Make(false, true), Make(true, false), Dynamic, Reverse}) {
+    forwardPrivateFrameLoads(G, A);
+    EXPECT_FALSE(hasLoad(G.Body[1].Val));
+    EXPECT_FALSE(hasLoad(G.Body.back().RetVal));
+  }
+}
+
 TEST(HighFrameStoreForwarding,
      FrameAliasesUseAddressWidthRatherThanPointerWidth) {
   for (const Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64,
