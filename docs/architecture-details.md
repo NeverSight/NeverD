@@ -21359,6 +21359,13 @@ evaluation newly reads has to be added there. The words a function takes on
 the stack come to be known only after its callers were evaluated, and are
 added to the kept calls (`tellStackArguments`).
 
+On a full arm64 Linux image, the first evaluation can provisionally
+treat x0 as overwritten by a call. If the walk says that register
+survives, the listing can keep the initial instructions in place of
+the evaluated body. It evaluates them again with the final call facts.
+A new summary discards this copy. Guessed jumps, inferred ends, gaps
+and calls that stop a path prevent this reuse.
+
 Walks and bodies are kept packed (`ItemPacking.h`): each 32-bit word of an
 item as the bits it differs in from the same word of the item before it, in
 none, one, two or four bytes. That is about a third of what the arrays take,

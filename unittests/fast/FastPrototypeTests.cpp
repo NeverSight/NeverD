@@ -2971,6 +2971,45 @@ TEST(FastPrototype, KernelCallReplacesANarrowInputBeforeTheReturn) {
     expectHas(Wide, "*reserve", {"void *reserve(uint64_t x0 /* count */)"});
 }
 
+TEST(FastPrototype, KernelVoidCallLeavesAPointerForALaterLoad) {
+  constexpr va_t Entry = 0x401000;
+  constexpr uint32_t Words[] = {
+      0xb900001f, // str wzr, [x0]
+      0xd65f03c0, // ret
+      0xd503201f, // nop
+      0x97fffffd, // bl clear_first
+      0xb9400400, // ldr w0, [x0, #4]
+      0xd65f03c0, // ret
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned Shift = 0; Shift != 32; Shift += 8)
+      Code.push_back(static_cast<uint8_t>(Word >> Shift));
+
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Entry = Entry + 8;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  types::BTFScalarDefinition D;
+  D.Parameters = {{{8, false, true}, "ptr"}};
+  Kernel->ScalarDefinitions.emplace_back(Entry, D);
+  D.Result = {4, false, false};
+  Kernel->ScalarDefinitions.emplace_back(Entry + 8, std::move(D));
+  Image.AArch64LinuxKernel = std::move(Kernel);
+
+  // The summary first allows a call to replace x0. With the final facts
+  // the argument survives the call and supplies the address of the load.
+  const auto Text = fasttest::decompile(
+      Image, {{Entry, "clear_first"}, {Entry + 8, "read_second"}});
+  expectHas(Text, "read_second", {"clear_first(x0);", "x0 + 4"});
+  EXPECT_EQ(Text.find("= clear_first("), std::string::npos) << Text;
+}
+
 TEST(FastPrototype, KernelInputsCanSurviveADirectCall) {
   constexpr va_t Entry = 0x401000;
   const std::vector<std::pair<va_t, std::string>> Functions{
