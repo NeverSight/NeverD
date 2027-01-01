@@ -637,6 +637,57 @@ TEST(HighControlFlowSemantics, RejectingCallsGuardTheSuccessfulContinuation) {
   EXPECT_EQ(F.Body.front().Body.front().Addr, 0x1010u);
 }
 
+TEST(HighControlFlowSemantics, OnlyOneLatchArmRetriesTheHeader) {
+  auto Next = assign(0x24, 1, 0);
+  Next.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(1, 8));
+  HighStmt Leave, Retry, Last, Header, Loop;
+  Leave.Kind = StmtKind::Break;
+  Retry.Kind = StmtKind::Continue;
+  Last.Kind = StmtKind::IfElse;
+  Last.Addr = 0x28;
+  Last.Cond =
+      HighExpr::makeBinop(NdOp::INT_EQUAL, local(1), HighExpr::makeConst(4, 8));
+  Last.Body = {assign(0x2C, 1, 40)};
+  Last.ElseBody = {Next, Retry};
+  Header.Kind = StmtKind::If;
+  Header.Addr = 0x20;
+  Header.Cond = HighExpr::makeBinop(NdOp::INT_LESS, local(1), local(0));
+  Loop.Kind = StmtKind::While;
+  for (bool Flip : {false, true}) {
+    Header.Body = {assign(0x22, 2, 5), Last};
+    Loop.Body = {Header, Leave};
+    HighFunc F;
+    F.Body = {assign(0x10, 1, 0), Loop, result(0x30, local(1))};
+    const auto Before = F;
+    ASSERT_TRUE(recoverHighSourceRegions(F));
+    ASSERT_EQ(F.Body[1].Kind, StmtKind::While);
+    EXPECT_EQ(F.Body[1].Cond, Header.Cond);
+    EXPECT_EQ(F.Body[1].sourceAddress(), Header.Addr);
+    const auto &Body = F.Body[1].Body;
+    ASSERT_EQ(Body.size(), 3u);
+    ASSERT_EQ(Body[1].Kind, StmtKind::If);
+    ASSERT_EQ(Body[1].Body.size(), 2u);
+    EXPECT_EQ(Body[1].Body.back().Kind, StmtKind::Break);
+    EXPECT_EQ(Body.back().Addr, Next.Addr);
+    for (unsigned I : {0, 1, 4, 5, 41}) {
+      EXPECT_EQ(execute(F, I), execute(Before, I)) << I;
+      EXPECT_EQ(execute(F, I), I <= 4 ? I : 40u) << I;
+    }
+    EXPECT_FALSE(recoverHighSourceRegions(F));
+    if (!Flip) {
+      std::swap(Last.Body, Last.ElseBody);
+      Last.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Last.Cond);
+    }
+  }
+  // A prefix executes even on the last trip. It cannot move below the test.
+  Loop.Body.insert(Loop.Body.begin(), assign(0x18, 1, 9));
+  HighFunc F;
+  F.Body = {Loop};
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  EXPECT_FALSE(F.Body.front().Cond);
+}
+
 TEST(HighControlFlowSemantics, LeadingExitStillTestsZeroTripsAndContinues) {
   auto Increment = assign(0x24, 1, 0);
   Increment.Val =
@@ -15482,6 +15533,42 @@ TEST(HighControlFlowSemantics, ArmThatAlwaysLeavesForTheFollowTakesTheRest) {
   EXPECT_EQ(F.Body[1].Body[1].Kind, StmtKind::IfElse);
   for (size_t I = 0; I < 5; ++I)
     EXPECT_EQ(execute(F, Inputs[I]), Results[I]) << Inputs[I];
+}
+
+TEST(HighControlFlowSemantics, UpdatedResultKeepsItsSharedReload) {
+  // if (x) { *out = 5; goto done; } *out = 8; done: return *out;
+  const auto Cell = HighExpr::makeConst(0x5000, 8);
+  HighStmt Set;
+  Set.Kind = StmtKind::Store;
+  Set.Addr = 0x1004;
+  Set.StoreAddr = Cell;
+  Set.StoreVal = HighExpr::makeConst(5, 8);
+  HighStmt Branch;
+  Branch.Kind = StmtKind::If;
+  Branch.Addr = 0x1000;
+  Branch.Cond = local(0);
+  Branch.Body = {Set, jump(0x1008, 0x1020)};
+  Set.Addr = 0x1010;
+  Set.StoreVal = HighExpr::makeConst(8, 8);
+  const auto Read = HighExpr::makeLoad(Cell, NdType::makeInt(8));
+  for (bool Named : {false, true}) {
+    HighFunc F;
+    F.Body = {Branch, Set};
+    if (Named) {
+      F.Body.push_back(assign(0x1020, 1, 0));
+      F.Body.back().Val = Read;
+      F.Body.push_back(result(0x1024, local(1)));
+    } else {
+      F.Body.push_back(result(0x1020, Read));
+    }
+    for (bool Printed : {false, true})
+      EXPECT_FALSE(duplicateSmallReturnTails(F.Body, Printed));
+    EXPECT_EQ(countKind(F, StmtKind::Return), 1u);
+    EXPECT_EQ(execute(F, 0), 8u);
+    EXPECT_EQ(execute(F, 1), 5u);
+    F.Body.front().Body.front().StoreAddr = HighExpr::makeConst(0x5100, 8);
+    EXPECT_TRUE(duplicateSmallReturnTails(F.Body));
+  }
 }
 
 TEST(HighControlFlowSemantics, FallthroughKeepsOneFinalOutputStore) {

@@ -1029,6 +1029,62 @@ int main(void) {
   compileAndRun(Inherited + Check);
 }
 
+TEST(HighValueForward, AGuardedRetryCallsOnlyForPresentCells) {
+  const auto Word = NdType::makeInt(8, false);
+  auto Cursor = [&] { return local(7, Word); };
+  auto Read = HighExpr::makeLoad(Cursor(), Word);
+  auto Next =
+      HighExpr::makeLoad(op(NdOp::INT_ADD, Cursor(), constant(8)), Word);
+  auto Check = HighExpr::makeCall("keep_searching", 0x2100, {local(3, Word)});
+  Check->Type = NdType::makeInt(8, true);
+  auto Nonzero = [](ExprPtr V) {
+    return op(NdOp::INT_NOTEQUAL, V, constant(0), true);
+  };
+  HighStmt Retry, Leave;
+  Retry.Kind = StmtKind::Continue;
+  Leave.Kind = StmtKind::Break;
+  auto Again = when(Nonzero(local(4)), {assign(Cursor(), Next), Retry});
+  Again.Addr = 0x1020;
+  auto Present = when(Nonzero(Cursor()), {assign(local(3, Word), Read),
+                                          assign(local(4), Check), Again});
+  Present.Addr = 0x1010;
+  auto F = function("scan_cells",
+                    {assign(Cursor(), input()),
+                     loop(constant(1), {Present, Leave}), result(Cursor())});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1010, 1}, Present),
+      observeHighStatement(F.Entry, {0x1020, 1}, Again)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  const auto And = C.find(" && ");
+  EXPECT_NE(And, std::string::npos) << C;
+  bool Mapped = false;
+  for (const auto &A : Map.Anchors)
+    for (const auto &Occurrence : A.Occurrences)
+      if (Occurrence.Address == 0x1020 && A.Span.Begin > And)
+        Mapped = true;
+  EXPECT_TRUE(Mapped);
+  compileAndRun(C + R"(
+static unsigned calls;
+int64_t keep_searching(uint64_t x) { ++calls; return x != 3; }
+int main(void) {
+  uint64_t end[] = {3, 0}, start[] = {2, (uintptr_t)end};
+  if (scan_cells(0) || calls) return 1;
+  if (scan_cells((uintptr_t)start) != (uintptr_t)end || calls != 2) return 2;
+  end[0] = 9;
+  return scan_cells((uintptr_t)end) != 0 || calls != 3;
+}
+)");
+  auto &Arm = F.Body[1].Body.front().Body;
+  HighStmt Write;
+  Write.Kind = StmtKind::Store;
+  Write.StoreAddr = Cursor();
+  Write.StoreVal = constant(2);
+  Arm.insert(Arm.begin(), Write);
+  EXPECT_EQ(emit({F}).find(" && "), std::string::npos);
+}
+
 TEST(HighValueForward, ALoopGuardKeepsTheSentinelReadAfterTheNullCheck) {
   HighStmt Break;
   Break.Kind = StmtKind::Break;
