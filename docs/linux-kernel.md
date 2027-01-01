@@ -1347,8 +1347,8 @@ unexpected context write fails without a partial report.
 By default, use an ordinary suite without setup or teardown callbacks.
 The script requires a four-byte `spinlock_t` and the supported
 `struct kunit` fields. It skips module initialization and provides no
-KUnit scheduler, current-test registration, log stream or assertion
-recovery. By default it requires an empty resource list on return.
+KUnit scheduler, log stream or assertion recovery. The current test
+pointer is unset unless requested. By default it requires an empty resource list on return.
 A returned status describes this isolated call. Run the kernel's KUnit
 runner for a complete test result.
 
@@ -1396,6 +1396,30 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
   --modules resource-modules.json --run-case kunit_resource_test_init_resources \
   --with-fixture --cleanup-resources resource-heap.json
 ```
+
+### Set the current KUnit test
+
+Some [resource callbacks](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L469-L497)
+read `current->kunit_test`. With `--current-test` the script checks the
+module and kernel BTF, then uses `inspect` to bind the first buffer to
+this task field for each test, fixture and cleanup call. Parameter
+generators run separately. Reuse the catalogue and heap above.
+
+```sh
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_action_ordering \
+  --with-fixture --current-test --cleanup-resources resource-heap.json
+```
+
+On arm64, `SP_EL0` names the guest task block. On x86, the kernel must
+have a matching per-CPU `current_task` or a `pcpu_hot` structure beginning
+with that pointer. The script checks that CPU 0 points to `init_task`.
+The `current_test` result records the source, task size and field offset.
+The field must start empty. The script clears it after a return unless
+[guest cleanup](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L840-L870)
+already did so. A changed task or a different nonzero pointer stops
+verification. This option leaves scheduler state, static keys and log
+storage unchanged.
 
 ### Release KUnit resources in the guest
 

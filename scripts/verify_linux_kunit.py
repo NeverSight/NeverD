@@ -22,10 +22,12 @@ from neverd_plugin.ffi import HostAPI
 if __package__:
     from .linux_image import unique_object
     from .linux_kunit_case import prepare, prepare_resources, run_case
+    from .linux_kunit_current import prepare_current
     from .linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select, stop_detail
 else:
     from linux_image import unique_object
     from linux_kunit_case import prepare, prepare_resources, run_case
+    from linux_kunit_current import prepare_current
     from linux_kunit_params import ABIS, catalogue, check, invoke, lookup, probe, select, stop_detail
 
 
@@ -69,6 +71,8 @@ def main(argv=None):
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--case", help="check only the array generator of this case")
     modes.add_argument("--run-case", help="run this test body with verified parameters, if any")
+    parser.add_argument("--current-test", action="store_true",
+                        help="with --run-case, bind the active context to current->kunit_test")
     parser.add_argument("--with-fixture", action="store_true",
                         help="with --run-case, invoke the registered per-test init and exit callbacks")
     parser.add_argument("--cleanup-resources", type=Path, metavar="HEAP.json",
@@ -81,6 +85,8 @@ def main(argv=None):
                         help="KUnit example ABI and expected parameter set")
     parser.add_argument("--backend", default="unicorn", choices=("unicorn", "kvm", "hvf", "whp"))
     args = parser.parse_args(argv)
+    if args.current_test and not args.run_case:
+        parser.error("--current-test requires --run-case")
     if args.with_fixture and not args.run_case:
         parser.error("--with-fixture requires --run-case")
     if args.cleanup_resources and not args.run_case:
@@ -99,7 +105,7 @@ def main(argv=None):
         host = HostAPI(ctypes.CDLL(str(args.library.resolve(strict=True))))
         modules = args.modules
         arch = args.arch
-        resources = None
+        resources = current_test = None
         if name:
             modules, module, kernel = catalogue(args.modules)
             with Session.open(host=host) as session:
@@ -108,6 +114,8 @@ def main(argv=None):
                 if args.run_case:
                     body = prepare(session, kernel, args.suite, name, with_fixture=args.with_fixture)
                     arch = body.arch
+                    if args.current_test:
+                        current_test = prepare_current(session, kernel, body)
                     if args.cleanup_resources:
                         heap = json.loads(args.cleanup_resources.read_text(encoding="utf-8"),
                                           object_pairs_hook=unique_object)
@@ -128,7 +136,8 @@ def main(argv=None):
         if resources is not None:
             environment["heap"] = heap
         if arch == "aarch64":
-            environment.update(current_task={"size": 16384}, shadow_call_stack=True)
+            size = max(16384, (current_test.size + 4095) & ~4095) if current_test else 16384
+            environment.update(current_task={"size": size}, shadow_call_stack=True)
         config = {"environment": environment, "run": {
             "pause_stages": ["loaded"], "limits": {"timeout_microseconds": 120000000},
         }}
@@ -138,7 +147,7 @@ def main(argv=None):
                 raise ValueError(stop_detail(loaded))
             if args.run_case:
                 result = run_case(guest, body, array=args.array, limit=args.max_params,
-                                  resources=resources)
+                                  resources=resources, current_test=current_test)
             elif args.case:
                 result = probe(guest, selection, array=args.array, limit=args.max_params or 256)
             else:

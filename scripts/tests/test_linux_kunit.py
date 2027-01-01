@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import list_linux_kunit as kunit
 import linux_kunit_params as params
 import linux_kunit_case as isolated
+import linux_kunit_current as current
 
 
 class Module:
@@ -459,6 +460,99 @@ class IsolatedCases(unittest.TestCase):
                 result = isolated.run_case(guest, plan)
             self.assertEqual([row["index"] for row in result["results"]], [1, 2] if modern else [0, 1])
             self.assertEqual(result["calls"], 2)
+
+    def test_current_test_checks_module_and_per_cpu_layouts(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            m = self.module(arch)
+            w = m.width
+            case = isolated.prepare(m, None, None, "sample")
+            m.load = lambda path: self.assertEqual(path, "kernel")
+            field = dict(kind="field", name="kunit_test", type="struct kunit *",
+                         offset=32, bitOffset=256, size=w)
+            m.types["task_struct"] = dict(origin="btf", name="task_struct", kind="struct",
+                                          defined=True, size=128, members=[field])
+            slot = dict(name="current_task", size=w, offset=16)
+            export = dict(name="current_task", addr="0x10")
+            m.linux_kernel_exports = dict(exports=[export], per_cpu=dict(addr="0x0", size=4096, variables=[slot]))
+            plan = current.prepare_current(m, "kernel", case)
+            self.assertEqual(plan.source, "sp_el0" if arch == "aarch64" else "current_task")
+            self.assertEqual((plan.width, plan.size, plan.offset), (w, 128, 32))
+            field["type"] = "void *"
+            with self.assertRaisesRegex(ValueError, "task_struct.kunit_test"):
+                current.prepare_current(m, "kernel", case)
+            field["type"] = "struct kunit *"
+            if arch != "aarch64":
+                slot["size"] = 4 if w == 8 else 8
+                with self.assertRaisesRegex(ValueError, "pointer width"):
+                    current.prepare_current(m, "kernel", case)
+                slot.update(name="pcpu_hot", size=64)
+                export.update(name="pcpu_hot")
+                member = dict(kind="field", name="current_task", type="struct task_struct *",
+                              offset=0, bitOffset=0, size=w)
+                nested = dict(kind="struct", name="", offset=0, bitOffset=0, size=32, members=[member])
+                union = dict(nested, kind="union", size=64, members=[nested])
+                m.types["pcpu_hot"] = dict(origin="btf", name="pcpu_hot", kind="struct",
+                                           defined=True, size=64, members=[union])
+                self.assertEqual(current.prepare_current(m, "kernel", case).source, "pcpu_hot")
+                member.update(offset=w, bitOffset=8 * w)
+                with self.assertRaisesRegex(ValueError, "start with current_task"):
+                    current.prepare_current(m, "kernel", case)
+                export.update(addr="0x20")
+                with self.assertRaisesRegex(ValueError, "per-CPU export"):
+                    current.prepare_current(m, "kernel", case)
+
+    def test_current_test_binds_only_the_installed_context(self):
+        for w, source, base in ((4, "current_task", 0), (8, "current_task", 0x5000),
+                                (8, "pcpu_hot", 0), (8, "sp_el0", 0)):
+            memory = {0x5010: 0x8000, 0x8020: 0}
+            invocation = {"buffer_addresses": ["0x1000", "0x2000"]}
+            env = dict(current_task_base="0x8000", current_task_size="0x1000")
+            if not base:
+                env.update(per_cpu_base="0x5000", per_cpu_size="0x1000")
+
+            class Guest:
+                def command(self, op, **args):
+                    if op == "inspect":
+                        return dict(environment_report=env, invocation=invocation)
+                    if op == "lookup":
+                        assert args["instance_id"] == "linux.core"
+                        return dict(found=True, address={source: "0x5010", "init_task": "0x8000"}[args["symbol"]])
+                    if op == "read":
+                        assert args["size"] == w
+                        return dict(bytes_hex=memory[int(args["address"], 16)].to_bytes(w, "little").hex())
+                    if op == "write":
+                        assert args["address"] == "0x8020"
+                        memory[0x8020] = int.from_bytes(bytes.fromhex(args["bytes_hex"]), "little")
+                        return
+                    if op == "invoke":
+                        assert not memory[0x8020]
+                        return
+                    assert op == "run" and memory[0x8020] == 0x1000
+                    return dict(reason="invocation_complete", invocation=dict(buffers=[dict(address="0x1000")]))
+
+            guest = Guest()
+            slot = current.CurrentTest(256, 32, w, source, base, 4096, 16).locate(guest)
+            params.call(guest, "test", "0x40", [], [], current_test=slot)
+            self.assertEqual(memory[0x8020], 0)
+            outputs = [{"address": "0x1000"}]
+            address = slot.attach(guest)
+            with self.assertRaisesRegex(ValueError, "already has"):
+                slot.attach(guest)
+            memory[0x8020] = 0x6000
+            with self.assertRaisesRegex(ValueError, "replaced"):
+                slot.detach(guest, address, outputs)
+            self.assertEqual(memory[0x8020], 0x6000)
+            memory[0x8020] = 0  # cleared in the guest by kunit_cleanup
+            slot.detach(guest, address, outputs)
+            with self.assertRaisesRegex(ValueError, "moved"):
+                slot.detach(guest, address, [{"address": "0x2000"}])
+            if source != "sp_el0":
+                memory[0x5010] += w
+                with self.assertRaisesRegex(ValueError, "changed the current task"):
+                    slot.attach(guest)
+            invocation.clear()
+            with self.assertRaisesRegex(ValueError, "invocation buffer addresses"):
+                slot.attach(guest)
 
     def test_fixture_must_be_local_and_explicit(self):
         m = self.module(init=True)

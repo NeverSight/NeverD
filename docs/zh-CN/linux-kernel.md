@@ -4392,7 +4392,7 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 `results` 逐项给出下标、返回时的状态和可选说明。说明不是 UTF-8 时使用 `comment_hex`。出现 `KUNIT_FAILURE` 时输出 JSON 并以状态码 1 退出。`KUNIT_SKIPPED` 会保留在结果中。若来宾异常停止、状态未知、父对象被修改、资源链表未清空或上下文有意外改动，命令会报错并且不输出部分结果。
 
-默认只接受没有初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、当前测试注册、日志流和断言恢复。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+默认只接受没有初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、日志流和断言恢复，默认不设置当前用例指针。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
 
 ### 调用 KUnit 的用例级初始化与退出回调
 
@@ -4426,6 +4426,18 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
   --modules resource-modules.json --run-case kunit_resource_test_init_resources \
   --with-fixture --cleanup-resources resource-heap.json
 ```
+
+### 设置当前 KUnit 用例
+
+部分[资源回调](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L469-L497)会读取 `current->kunit_test`。指定 `--current-test` 时，脚本核对测试模块与内核的 BTF。每次调用初始化、正文、退出和清理函数时，脚本先用 `inspect` 取得第一个缓冲区的来宾地址，再把它写入当前任务的对应字段。参数生成器单独执行。可复用上面的清单和堆配置。
+
+```sh
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_action_ordering \
+  --with-fixture --current-test --cleanup-resources resource-heap.json
+```
+
+arm64 使用 `SP_EL0` 指向的任务块。x86 需要匹配的每 CPU 变量 `current_task`，或以该指针开头的 `pcpu_hot` 结构。脚本会验证 CPU 0 的指针指向 `init_task`。结果中的 `current_test` 记录指针来源、任务大小和字段偏移。该字段初始必须为空。函数返回后，若[来宾清理函数](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L840-L870)尚未清空该字段，脚本会将其清零。若当前任务改变或该字段被替换为其他非零指针，验证会停止。此选项不改变调度状态、静态键和日志存储。
 
 ### 在来宾中释放 KUnit 资源
 
