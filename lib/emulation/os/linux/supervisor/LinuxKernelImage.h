@@ -343,6 +343,26 @@ llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
              const linux_model::GKIContract *GKI, uint64_t WordMax);
 
+/// Single regulator consumers, including handles supplied by the caller
+/// and enable references owned by managed convenience functions.
+struct KernelSupplies {
+  struct Counts {
+    size_t Live = 0, Enabled = 0;
+  } Current;
+  struct Transaction {
+    std::string Function, Supply;
+    uint64_t Handle = 0;
+    std::array<uint32_t, 2> Parameters{};
+    unsigned Count = 0;
+    std::optional<uint64_t> Result;
+    Counts After;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelSupplies> decodeSupplies(const llvm::json::Value &Input,
+                                              bool I386);
+
 /// Ordered Linux regulator_bulk_data calls. Offsets and stride are
 /// selected from the exact guest layout, including the optional load field.
 struct KernelRegulators {
@@ -642,6 +662,7 @@ struct KernelServices {
   /// Kernel ABI granule for helpers such as sysfs_emit. The checked
   /// execution backend still validates memory in its own mapping units.
   std::optional<uint32_t> KernelPageSize;
+  KernelSupplies Supplies;
   KernelRegulators Regulators;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
@@ -728,6 +749,8 @@ struct KernelServices {
   llvm::Error regulatorCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                             llvm::StringRef Name,
                             llvm::ArrayRef<uint64_t> Args);
+  llvm::Error supplyCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error gpioCall(ExecutionBackend &CPU, const IntegerABI &ABI,

@@ -2506,6 +2506,41 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 可选的 `events` 按调用顺序列出 1 至 64 次 [`trace_array_set_clr_event`](https://github.com/torvalds/linux/blob/v6.1/kernel/trace/trace_events.c#L1063-L1085) 操作。省略 `event` 表示整个系统。匹配一次就消费一条并返回 `errno` 的相反数，`errno` 范围为 0 至 4095。未声明或参数不符时停止，不消费该条目。`trace_array_put` 只释放一次来宾引用。这些操作不采集跟踪缓冲区，也不配置宿主跟踪。
 
+### 回放单路供电调用
+
+将 `I386-supplies-O2.ko`、`X64-supplies-O2.ko` 或 `AArch64-supplies-O2.ko` 绑定为 `demo`。驱动先给 `vdd` 设置电压范围和负载，启用后读到 1.8 V，然后停用并释放句柄。样例完成七次调用，返回 `0x2A`，没有剩余引用。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_supplies",
+    "arguments": ["0x1230"],
+    "regulators": {
+      "transactions": [
+        {"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd","consumer":33},
+        {"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000},
+        {"op":"regulator_set_load","consumer":33,"load_uA":8000},
+        {"op":"regulator_enable","consumer":33},
+        {"op":"regulator_get_voltage","consumer":33,"value":1800000},
+        {"op":"regulator_disable","consumer":33},
+        {"op":"devm_regulator_put","consumer":33}
+      ]
+    }
+  }
+}
+```
+
+独立模块不填 `kernel_id`，用 `regulators` 依次记录 1 至 4096 次调用。[单路消费者](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)和 `regulator_bulk` 各自记录调用顺序和引用。
+
+- `initial` 最多借入 4096 个句柄，例如 `[{"consumer":88,"enabled":1}]`。初始启用次数默认为零，最多 4096。模块不能释放借入的句柄。
+- `regulator_get`、`regulator_get_optional`、`regulator_get_exclusive` 及其 `devm_` 版本核对设备指针和电源名。只有非托管接口允许设备指针为零。成功时填唯一的非零 `consumer`，失败时填 1 至 4095 的 `errno`。独占获取成功时可以用 `"enabled":1` 继承一次启用引用。
+- `regulator_set_voltage` 使用 `min_uV` 和 `max_uV`。`regulator_set_current_limit` 使用 `min_uA` 和 `max_uA`。`regulator_set_load` 使用 `load_uA`。这些参数限非负的 32 位有符号数。`regulator_get_voltage`、`regulator_get_current_limit` 的 `value` 分别以微伏、微安为单位。`regulator_is_enabled` 单独记录设备状态 0 或 1。读取失败用 `errno` 代替 `value`。
+- `regulator_enable` 成功时增加一次引用，`regulator_disable` 成功时减一次。`regulator_put` 和 `devm_regulator_put` 要求获取方式匹配，且已归还所有启用引用。
+- [托管接口](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/devres.c) `devm_regulator_get_enable`、`devm_regulator_get_enable_optional` 和 `devm_regulator_get_enable_read_voltage` 不填写消费者指针。最后一个成功时还需指定电压读数 `value`。每次成功都保留一个已启用的消费者，计入报告的 `live` 和 `enabled`，直到会话结束。回放不改动宿主机供电状态。
+
 ### 回放批量供电调用
 
 将 `I386-regulators-O2.ko`、`X64-regulators-O2.ko` 或 `AArch64-regulators-O2.ko` 绑定为 `demo`。这个独立模块一次申请两路电源。启用时两个 `ret` 分别写入 `-5` 和 `-22`，函数返回第一个错误。整组仍处于停用状态，驱动可以直接释放它。两个消费者指针清零后，样例返回 `0x2C`。

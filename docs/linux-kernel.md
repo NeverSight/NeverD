@@ -1856,6 +1856,7 @@ functions never service a call.
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
 | `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
+| Regulator lookup, voltage, current, load and enable counts | [Replay a regulator consumer](#replay-a-regulator-consumer) |
 | `regulator_bulk_*` and `devm_regulator_bulk_get*` | [Replay bulk regulator calls](#replay-bulk-regulator-calls) |
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
@@ -4713,6 +4714,64 @@ Omit `event` for the whole system. Each match returns the negative of
 undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
+
+### Replay a regulator consumer
+
+Bind `I386-supplies-O2.ko`, `X64-supplies-O2.ko` or `AArch64-supplies-O2.ko`
+as `demo`. The driver checks a voltage range and a load, enables `vdd`,
+reads 1.8 V, disables it and releases the consumer. This example returns
+`0x2A` with seven calls consumed and no outstanding references.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_supplies",
+    "arguments": ["0x1230"],
+    "regulators": {
+      "transactions": [
+        {"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd","consumer":33},
+        {"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000},
+        {"op":"regulator_set_load","consumer":33,"load_uA":8000},
+        {"op":"regulator_enable","consumer":33},
+        {"op":"regulator_get_voltage","consumer":33,"value":1800000},
+        {"op":"regulator_disable","consumer":33},
+        {"op":"devm_regulator_put","consumer":33}
+      ]
+    }
+  }
+}
+```
+
+Use `regulators` for a standalone module without `kernel_id`. Supply
+1–4096 calls in order. [Single consumers](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)
+and `regulator_bulk` groups have independent histories.
+
+- Supply up to 4096 borrowed handles as `initial`, for example
+  `[{"consumer":88,"enabled":1}]`. The initial enable count defaults to zero
+  and is limited to 4096. The caller retains ownership.
+- `regulator_get`, `regulator_get_optional`, `regulator_get_exclusive` and
+  their `devm_` forms check the device and the supply name. Only unmanaged
+  lookups allow device zero. Return a distinct nonzero consumer or a positive
+  `errno` through 4095. Successful exclusive lookups may inherit one enable
+  reference via `"enabled":1`.
+- `regulator_set_voltage` takes `min_uV` and `max_uV`. For
+  `regulator_set_current_limit` use `min_uA` and `max_uA`. For
+  `regulator_set_load` use `load_uA`. These are nonnegative signed 32-bit
+  values. Record the actual `value` for `regulator_get_voltage` and
+  `regulator_get_current_limit` in the same units. `regulator_is_enabled`
+  reports a separate observed 0 or 1. A failed read takes `errno` only.
+- Successful `regulator_enable` and `regulator_disable` calls change the
+  consumer’s count by one. `regulator_put` and `devm_regulator_put` require
+  a matching owner and zero outstanding enables.
+- The [managed helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/devres.c)
+  `devm_regulator_get_enable`, `devm_regulator_get_enable_optional` and
+  `devm_regulator_get_enable_read_voltage` each keep one enabled consumer
+  on success. They take no consumer handle. The last also needs a voltage
+  `value` on success. The report includes these references in `live` and
+  `enabled` until the session ends. The host’s power state never changes.
 
 ### Replay bulk regulator calls
 

@@ -269,6 +269,7 @@ protected:
   void checkManagedDevice();
   void checkDeviceProbeErrors();
   void checkNetworkLogs();
+  void checkSupplies();
   void checkRegulators();
   void checkClocks();
   void checkGPIO();
@@ -5870,6 +5871,117 @@ void LinuxKernelExecution::checkDynamicDebug() {
     auto E = llvm::cantFail(Scene->Run->run());
     EXPECT_EQ(E.State, ExecutionRunState::Failed);
     EXPECT_NE(E.Diagnostic.find("debug descriptor"), std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, RegulatorConsumersTrackOwnershipAndRanges) {
+  checkSupplies();
+}
+TEST_P(LinuxI386Execution, RegulatorConsumersTrackOwnershipAndRanges) {
+  checkSupplies();
+}
+
+void LinuxKernelExecution::checkSupplies() {
+  auto Create = [&](const char *File, const std::string &Rows,
+                    bool Limit = false) {
+    return create(File,
+                  (Limit ? std::string(R"(,"symbol":"guest_supply_limit")")
+                         : std::string(R"(,"symbol":"guest_supplies")")) +
+                      R"(,"arguments":["0x1230",88],"regulators":{"initial":)" +
+                      (Limit ? R"([{"consumer":88,"enabled":1}])" : "[]") +
+                      R"(,"transactions":[)" + Rows + "]}");
+  };
+  const std::string Get =
+      R"({"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd",)";
+  const std::string Acquire = Get + R"("consumer":33})";
+  const std::string Range =
+      R"(,{"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000})";
+  const std::string Load =
+      R"(,{"op":"regulator_set_load","consumer":33,"load_uA":8000})";
+  const std::string Enable = R"(,{"op":"regulator_enable","consumer":33})";
+  const std::string Disable = R"(,{"op":"regulator_disable","consumer":33})";
+  const std::string Release = R"(,{"op":"devm_regulator_put","consumer":33})";
+  const std::string Limit = R"(
+    {"op":"regulator_get_exclusive","device":"0x1230","supply":"io","consumer":34,"enabled":1},
+    {"op":"regulator_is_enabled","consumer":34,"value":1},
+    {"op":"regulator_set_current_limit","consumer":34,"min_uA":1000,"max_uA":2000},
+    {"op":"regulator_get_current_limit","consumer":34,"value":1500},
+    {"op":"regulator_disable","consumer":34},
+    {"op":"regulator_put","consumer":34},
+    {"op":"regulator_disable","consumer":88,"errno":16},
+    {"op":"regulator_disable","consumer":88},
+    {"op":"devm_regulator_get_enable_read_voltage","device":"0x1230","supply":"adc","value":3300000})";
+  for (auto File : {"supplies-O0.ko", "supplies-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value, bool Extra = false) {
+      auto Scene = Create(File, Rows, Extra);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("regulators");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"), Extra ? "0x2" : "0x0");
+      EXPECT_EQ(State->getString("enabled"), Extra ? "0x1" : "0x0");
+    };
+    Check(
+        Acquire + Range + Load + Enable +
+            R"(,{"op":"regulator_get_voltage","consumer":33,"value":1800000})" +
+            Disable + Release,
+        "0x7", "0x2A");
+    Check(Get + R"("errno":517})", "0x1", "0x2B");
+    Check(Acquire + Range + Load +
+              R"(,{"op":"regulator_enable","consumer":33,"errno":5})" + Release,
+          "0x5", "0x2C");
+    Check(Limit, "0x9", "0x2A", true);
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          "", Get + R"("consumer":0})", Get + R"("consumer":33,"errno":5})",
+          Get + R"("consumer":33,"enabled":0})", Acquire + "," + Acquire,
+          Acquire + Disable, Acquire + Release + Enable,
+          Acquire + Enable + Release,
+          Acquire + Enable +
+              R"(,{"op":"regulator_disable","consumer":33,"errno":16})" +
+              Release,
+          Acquire + R"(,{"op":"regulator_put","consumer":33})",
+          Acquire +
+              R"(,{"op":"regulator_set_voltage","consumer":33,"min_uV":8,"max_uV":7})",
+          Acquire +
+              R"(,{"op":"regulator_get_voltage","consumer":33,"value":3,"errno":5})",
+          Acquire + R"(,{"op":"regulator_is_enabled","consumer":33,"value":2})",
+          Acquire +
+              R"(,{"op":"regulator_set_load","consumer":33,"load_uA":2147483648})",
+          R"({"op":"devm_regulator_get_enable","device":1,"supply":"vdd","consumer":33})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("supplies-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          Acquire, Acquire + Enable,
+          Acquire +
+              R"(,{"op":"regulator_set_voltage","consumer":33,"min_uV":0,"max_uV":1820000})",
+          R"({"op":"devm_regulator_get_optional","device":1,"supply":"vdd","errno":517})",
+          R"({"op":"devm_regulator_get_optional","device":"0x1230","supply":"vcc","errno":517})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("supplies-O2.ko", Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("regulator"))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("regulators");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"),
+              Rows.starts_with(Acquire) ? "0x1" : "0x0");
   }
 }
 

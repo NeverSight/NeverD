@@ -3505,6 +3505,50 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "device_tree"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    def test_single_regulators_check_owners_and_requested_limits(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            limit = (1 << (32 if arch == "x86" else 64)) - 4096
+            get = dict(op="devm_regulator_get_optional", device=1, consumer=hex(limit), supply="vdd")
+            exclusive = dict(op="regulator_get_exclusive", device=0, consumer=23, supply="aux", enabled=1)
+            enable = dict(op="regulator_enable", consumer=limit)
+            disable = dict(op="regulator_disable", consumer=limit)
+            free = dict(op="devm_regulator_put", consumer=limit)
+            voltage = dict(op="regulator_set_voltage", consumer=limit, min_uV=1200000, max_uV=1800000)
+            current = dict(op="regulator_set_current_limit", consumer=limit, min_uA=10, max_uA=15)
+            load = dict(op="regulator_set_load", consumer=limit, load_uA=25)
+            read = dict(op="regulator_get_current_limit", consumer=limit, value=15)
+            managed = dict(op="devm_regulator_get_enable_read_voltage", device=1, supply="aux", value=3300000)
+            initial = [dict(consumer=8, enabled=1)]
+            rows = [get, voltage, current, load, enable, read, dict(disable, errno=16), disable,
+                    dict(enable, errno=5), free, exclusive, dict(disable, consumer=23),
+                    dict(op="regulator_put", consumer=23), managed, dict(disable, consumer=8)]
+
+            def prepare(calls, borrowed=None, **kwargs):
+                records = dict(initial=initial if borrowed is None else borrowed, transactions=calls)
+                return module_options(kernel, module, dict(environment=dict(regulators=records)), **kwargs)
+
+            self.assertEqual(prepare(rows)["environment"]["regulators"]["transactions"], rows)
+            with self.assertRaisesRegex(ValueError, "regulators"):
+                prepare(rows, kernel_id="vmlinux")
+            for bad in ([], [get, get], [get, disable], [get, enable, free], [get, free, read],
+                        [get, dict(free, op="regulator_put")], [dict(get, device=0)],
+                        [dict(get, device=limit + 1)], [dict(get, consumer=limit + 1)],
+                        [dict(get, enabled=0)], [dict(exclusive, enabled=2)],
+                        [dict(get, errno=517)], [dict(get, supply="")], [dict(get, consumer=8)],
+                        [get, dict(voltage, min_uV=1900000)], [get, dict(current, min_uA=-1)],
+                        [get, dict(read, value=True)], [get, dict(read, value=1 << 31)],
+                        [get, dict(load, load_uA=1 << 31)], [get, dict(read, errno=5)],
+                        [dict(managed, consumer=1)], [dict(managed, errno=5)],
+                        [get, enable, dict(disable, errno=5), free], [dict(disable, consumer=8),
+                         dict(free, consumer=8)]):
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "regulators"):
+                    prepare(bad)
+            for borrowed in (initial * 2, [dict(consumer=0)], [dict(consumer=5, enabled=4097)]):
+                with self.assertRaisesRegex(ValueError, "regulators"):
+                    prepare([get], borrowed)
+
     def test_regulator_bulk_import_and_guest_layout_must_agree(self):
         def member(name, pos, size, spelling):
             return dict(kind="field", name=name, offset=pos, bitOffset=pos * 8, size=size, type=spelling)

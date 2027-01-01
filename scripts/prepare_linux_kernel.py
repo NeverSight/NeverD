@@ -714,6 +714,91 @@ def check_regulator_bulk(arch, spec, *, infer=False):
     return sorted(acquisitions)
 
 
+def check_regulators(arch, spec):
+    """Match the native regulator consumer rules before preparing a module."""
+    maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+    if not isinstance(spec, dict) or spec.keys() - {"initial", "transactions"}:
+        raise ValueError("regulators requires transactions and optional initial consumers")
+    initial, rows = spec.get("initial", []), spec.get("transactions")
+    if not isinstance(initial, list) or len(initial) > 4096:
+        raise ValueError("regulators.initial accepts up to 4096 consumers")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("regulators requires 1 to 4096 transactions")
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid regulators.{section}[{i}] or consumer lifetime")
+
+    def number(key, high=0x7fffffff, low=0):
+        n = guest_unsigned(row.get(key))
+        require(n is not None and low <= n <= high)
+        return n
+
+    def bind(managed, limit):
+        handle = number("consumer", maximum, 1)
+        require(handle not in live and (limit or "enabled" not in row))
+        live[handle] = (managed, number("enabled", limit) if "enabled" in row else 0)
+
+    def reading(high=0x7fffffff):
+        if error:
+            require("value" not in row)
+        else:
+            number("value", high)
+
+    live = {}
+    section = "initial"
+    for i, row in enumerate(initial):
+        require(isinstance(row, dict) and row.keys() <= {"consumer", "enabled"})
+        bind(None, 4096)
+    section = "transactions"
+    for i, row in enumerate(rows):
+        require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        managed = row["op"].startswith("devm_")
+        op = row["op"].removeprefix("devm_")
+        error = number("errno", 4095) if "errno" in row else 0
+        acquire = op in ("regulator_get", "regulator_get_optional", "regulator_get_exclusive")
+        if acquire or (managed and op in ("regulator_get_enable", "regulator_get_enable_optional",
+                                         "regulator_get_enable_read_voltage")):
+            number("device", maximum, 1 if managed else 0)
+            require(kernel_name(row.get("supply"), 256))
+            allowed = {"op", "device", "supply", "errno"}
+            if acquire and not error:
+                allowed.update(("consumer", "enabled"))
+                bind(managed, 1 if op == "regulator_get_exclusive" else 0)
+            elif op == "regulator_get_enable_read_voltage":
+                allowed.add("value")
+                reading()
+            require(row.keys() <= allowed)
+            continue
+
+        handle = number("consumer", maximum, 1)
+        require(handle in live)
+        owner, depth = live[handle]
+        if op == "regulator_put":
+            require(row.keys() == {"op", "consumer"} and not depth and owner == managed)
+            del live[handle]
+            continue
+        require(not managed)
+        allowed = {"op", "consumer", "errno"}
+        if op in ("regulator_enable", "regulator_disable"):
+            require(depth or op == "regulator_enable")
+            if not error:
+                live[handle] = (owner, depth + (1 if op == "regulator_enable" else -1))
+        elif op in ("regulator_get_voltage", "regulator_get_current_limit", "regulator_is_enabled"):
+            allowed.add("value")
+            reading(1 if op == "regulator_is_enabled" else 0x7fffffff)
+        elif op == "regulator_set_load":
+            allowed.add("load_uA")
+            number("load_uA")
+        elif op in ("regulator_set_voltage", "regulator_set_current_limit"):
+            low, high = ("min_uV", "max_uV") if op == "regulator_set_voltage" else ("min_uA", "max_uA")
+            allowed.update((low, high))
+            require(number(low) <= number(high))
+        else:
+            raise ValueError("unsupported regulators operation")
+        require(row.keys() <= allowed)
+
+
 def check_clocks(arch, spec):
     maximum = (1 << (32 if arch == "x86" else 64)) - 1
     address = maximum - 4095
@@ -3339,7 +3424,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "clocks", "regulator_bulk", "gpio",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "clocks", "regulators", "regulator_bulk", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -3455,7 +3540,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "clocks", "regulator_bulk", "gpio", "device_tree",
+                     "usb_control", "i2c", "smbus", "regmap", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -3603,7 +3688,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "clocks", "regulator_bulk", "gpio", "device_tree"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -3614,6 +3699,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         check_transfer_handles(arch, env)
         if "device_tree" in env:
             check_device_tree(arch, env["device_tree"])
+        if "regulators" in env:
+            check_regulators(arch, env["regulators"])
         if "clocks" in env:
             check_clocks(arch, env["clocks"])
         if "gpio" in env:
