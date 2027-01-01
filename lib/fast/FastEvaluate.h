@@ -88,7 +88,7 @@ enum class StatementKind : uint8_t {
   Gap,
   /// Ends the block where the instruction stops execution, as a trap does.
   Stop,
-  /// Reads Size bytes at device address Target, or writes the sole operand.
+  /// Reads Size bytes at operand zero, or writes operand one there.
   /// The read has its own result even if another read has the same address.
   DeviceAccess,
 };

@@ -191,6 +191,115 @@ void compileAndRun(const std::string &Source) {
   }
 }
 
+TEST(HighNarrowLocals, AByteComparisonCanReadItsExtendedLocal) {
+  enum Example {
+    Matched,
+    InterveningWrite,
+    Incoming,
+    OtherUse,
+    Offset,
+    OnOneArm
+  };
+  for (Example Kind :
+       {Matched, InterveningWrite, Incoming, OtherUse, Offset, OnOneArm}) {
+    SCOPED_TRACE(int(Kind));
+    auto Wide = [] { return local(1, 0, 1); };
+    auto Byte = [] {
+      auto V = local(2, 0, 2);
+      V->Type = integer(1, true);
+      V->Var.Size = 1;
+      return V;
+    };
+    auto Read = [] {
+      auto Load = std::make_shared<HighExpr>();
+      Load->Kind = ExprKind::Load;
+      Load->Type = integer(1, true);
+      Load->Operands = {input()};
+      return extend(NdOp::INT_SEXT, Load, integer(8, true));
+    };
+    auto Test = [&] {
+      return op(NdOp::INT_NOTEQUAL, Byte(), constant(0, 1), integer(1, false));
+    };
+    auto Slice = lowPart(Wide(), integer(1, true));
+    if (Kind == Offset)
+      Slice->Operands[1] = constant(1, 4);
+    auto F = function("compare", {assign(Wide(), Read())});
+    if (Kind == Incoming)
+      F.Body.push_back(when(Test(), {result(constant(2))}));
+    F.Body.push_back(assign(Byte(), Slice));
+    if (Kind == InterveningWrite)
+      F.Body.push_back(assign(Wide(), constant(0)));
+    if (Kind == OnOneArm)
+      F.Body.push_back(when(input(), {assign(Wide(), Read())}));
+    if (Kind == OtherUse)
+      F.Body.push_back(
+          when(op(NdOp::INT_LESS, Byte(), constant(1, 1), integer(1, false)),
+               {result(constant(3))}));
+    F.Body.push_back(when(Test(), {result(Wide())}));
+    F.Body.push_back(result(constant(0)));
+    const size_t At = Kind == Incoming ? 2 : 1;
+    narrowLocals(F);
+    EXPECT_EQ(F.Body[At].Kind == StmtKind::Nop, Kind == Matched);
+    const auto &Check = F.Body[F.Body.size() - 2].Cond;
+    ASSERT_TRUE(Check && Check->Operands.size() == 2);
+    EXPECT_EQ(Check->Operands[0]->Var.RenameTag, Kind == Matched ? 1 : 2);
+    EXPECT_EQ(Check->Operands[1]->Type->Size, Kind == Matched ? 8 : 1);
+    EXPECT_EQ(F.Body.front().Val->Operands.front()->Kind, ExprKind::Load);
+  }
+}
+TEST(HighNarrowLocals, ARepeatedByteHasToBeRefreshedOnTheBackedge) {
+  for (bool Refresh : {false, true}) {
+    auto Wide = [] { return local(1, 0, 1); };
+    auto Byte = [] {
+      auto E = local(2, 0, 2);
+      E->Var.Size = 1;
+      E->Type = integer(1, true);
+      return E;
+    };
+    auto Read = [](ExprPtr Address) {
+      auto E = std::make_shared<HighExpr>();
+      E->Kind = ExprKind::Load;
+      E->Type = integer(1, true);
+      E->Operands = {std::move(Address)};
+      return extend(NdOp::INT_SEXT, E, integer(8, true));
+    };
+    auto Save = [&] {
+      return assign(Byte(), lowPart(Wide(), integer(1, true)));
+    };
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    Loop.Cond =
+        op(NdOp::INT_NOTEQUAL, Byte(), constant(0, 1), integer(1, false));
+    Loop.Body.push_back(
+        when(op(NdOp::INT_EQUAL, Byte(), constant(0x80, 1), integer(1, false)),
+             {result(Wide())}));
+    Loop.Body.push_back(assign(
+        Wide(),
+        Read(op(NdOp::INT_ADD, input(), constant(1), integer(8, false)))));
+    if (Refresh)
+      Loop.Body.push_back(Save());
+    auto F = function("read_byte", {assign(Wide(), Read(input())), Save(),
+                                    std::move(Loop), result(Wide())});
+    if (!Refresh) {
+      EXPECT_FALSE(narrowLocals(F));
+      EXPECT_EQ(F.Body[1].Kind, StmtKind::Assign);
+      continue;
+    }
+    const auto Source = narrowAndEmit(F, true);
+    EXPECT_EQ(F.Body[1].Kind, StmtKind::Nop);
+    EXPECT_EQ(F.Body[2].Body.back().Kind, StmtKind::Nop);
+    compileAndRun(Source + R"(
+int main(void) {
+  const int8_t pairs[][2] = {{0,1},{1,0},{1,-128},{-128,7},{-1,0}};
+  const int64_t expected[] = {0,0,-128,-128,0};
+  for (int i=0;i<5;++i)
+    if (read_byte((uintptr_t)pairs[i])!=expected[i]) return 1;
+  return 0;
+}
+)");
+  }
+}
+
 TEST(HighNarrowLocals, AZeroExtendedResultReadAsAnIntIsAnInt) {
   // t1 = (uint64_t)((uint32_t)arg0 + 1); every read takes (int32_t)t1.
   HighFunc F = function(

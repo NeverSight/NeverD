@@ -13,10 +13,19 @@
 /// extends a value of at most N bytes or is a constant, is declared N bytes
 /// wide.  The bytes above, which no read sees, leave the program; the bytes
 /// that remain do not change.
+/// A separately named byte compared for equality may also mirror a wider
+/// extended load. Once every definition, use and live path agrees, retain
+/// the wider local alone and take its low byte where needed.
 ///
 //===----------------------------------------------------------------------===//
 
+#include "HighFlowGraph.h"
+
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/loader/SourceUnwind.h"
+
+#include "llvm/ADT/STLExtras.h"
 
 #include <cstdint>
 #include <functional>
@@ -110,6 +119,217 @@ template <typename F> void forEachStmt(std::vector<HighStmt> &Stmts, F &&Fn) {
   }
 }
 
+// A character load often feeds both an extended value used in arithmetic
+// and a separate low-byte local used only for equality. Follow the actual
+// loaded value through straight-line copies, never the address of the load.
+// A second load of the same address need not return the same value.
+struct ByteMirror {
+  ExprPtr Carrier;
+  unsigned Number = 0;
+  bool Keep = false;
+  std::vector<std::pair<HighExpr *, unsigned>> Comparisons;
+};
+
+const HighExpr *lowByteInput(const HighExpr &E) {
+  if (E.Kind != ExprKind::BinOp || E.Op != NdOp::SUBBYTES ||
+      lowBytesRead(E, 0) != 1 || !E.Operands[0])
+    return nullptr;
+  const HighExpr *Input = E.Operands[0].get();
+  if (Input->Kind == ExprKind::UnaryOp &&
+      (Input->Op == NdOp::INT_ZEXT || Input->Op == NdOp::INT_SEXT) &&
+      Input->Operands.size() == 1 && Input->Operands.front())
+    Input = Input->Operands.front().get();
+  return Input;
+}
+
+bool foldByteMirrors(HighFunc &Func, const std::map<LocalKey, Local> &Locals) {
+  std::map<LocalKey, ByteMirror> Mirrors;
+  for (const auto &[Key, L] : Locals) {
+    if (L.Width != 1 || L.Definitions.empty() || std::get<0>(Key) != 0)
+      continue;
+    if (llvm::all_of(L.Definitions, [](const HighStmt *S) {
+          return !S->IsPhiCopy && isPlainInteger(S->Dst->Type) &&
+                 lowByteInput(*S->Val);
+        })) {
+      auto Number = Mirrors.size();
+      Mirrors[Key].Number = Number;
+    }
+  }
+  if (Mirrors.empty() || Func.HasUnresolvedSEHFrame ||
+      (Func.ExceptionMetadata &&
+       !isPlainSourceUnwind(*Func.ExceptionMetadata)) ||
+      !Func.CxxContinuationTargets.empty() ||
+      !Func.SEHLocalUnwindExits.empty() ||
+      !Func.SEHHandlerUnwindTargets.empty() ||
+      !Func.ItaniumCallFrameOffsets.empty())
+    return false;
+  const HighFlowGraph Graph(Func.Body, [](const HighStmt &) { return false; });
+  if (!Graph.Complete ||
+      Graph.Nodes.size() >
+          ::neverd::limits::ir::kHighByteMirrorLivePairs / Mirrors.size())
+    return false;
+  const auto &Nodes = Graph.Nodes;
+  std::vector<unsigned> Preds(Nodes.size());
+  ++Preds[Graph.Entry];
+  for (const auto &N : Nodes)
+    for (auto Next : N.Successors)
+      ++Preds[Next];
+
+  // Each extending read starts a fresh equivalence class. In a run of
+  // assignments, remember the last extended local in each class and
+  // propagate just the low byte through the narrower copies.
+  struct Lane {
+    size_t Source;
+    uint16_t Bytes;
+  };
+  std::map<LocalKey, Lane> Sources;
+  std::map<size_t, ExprPtr> Carriers;
+  std::vector<std::optional<unsigned>> Assigns(Nodes.size());
+  std::vector<llvm::SparseBitVector<>> Reads(Nodes.size());
+  for (size_t I = 1; I < Nodes.size(); ++I) {
+    const auto &S = *Nodes[I].Statement;
+    if (S.Dst && (S.Kind != StmtKind::Assign || S.Dst->Kind != ExprKind::Var))
+      return false;
+    if (S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::ItaniumTry ||
+        S.Kind == StmtKind::CxxTry)
+      return false;
+    if (I == 1 || Preds[I] != 1 || Nodes[I - 1].Successors.size() != 1 ||
+        Nodes[I - 1].Successors.front() != I || S.Kind != StmtKind::Assign) {
+      Sources.clear();
+      Carriers.clear();
+    }
+    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
+      continue;
+    auto Dest = localKey(*S.Dst);
+    if (!Dest)
+      continue;
+    size_t Source = 0;
+    const auto &V = *S.Val;
+    if (V.Kind == ExprKind::UnaryOp &&
+        (V.Op == NdOp::INT_SEXT || V.Op == NdOp::INT_ZEXT) &&
+        V.Operands.size() == 1 && V.Operands.front() &&
+        V.Operands.front()->Kind == ExprKind::Load &&
+        isPlainInteger(V.Operands.front()->Type) &&
+        widthOf(*V.Operands.front()) == 1)
+      Source = I;
+    else {
+      const auto *Low = lowByteInput(V);
+      if (auto Key = localKey(Low ? *Low : V)) {
+        if (auto It = Sources.find(*Key);
+            It != Sources.end() && (Low || widthOf(V) == It->second.Bytes))
+          Source = It->second.Source;
+      }
+    }
+    Sources.erase(*Dest);
+    if (Source && !S.IsPhiCopy && isPlainInteger(S.Dst->Type) &&
+        isPlainInteger(V.Type) && widthOf(*S.Dst) == widthOf(V)) {
+      Sources[*Dest] = {Source, widthOf(*S.Dst)};
+      if (widthOf(*S.Dst) > 1)
+        Carriers[Source] = S.Dst;
+    }
+    auto At = Mirrors.find(*Dest);
+    if (At == Mirrors.end())
+      continue;
+    auto &M = At->second;
+    Assigns[I] = M.Number;
+    if (!Sources.count(*Dest)) {
+      M.Keep = true;
+      continue;
+    }
+    const auto Found = Carriers.find(Source);
+    if (Found == Carriers.end()) {
+      M.Keep = true;
+      continue;
+    }
+    const auto Key = *localKey(*Found->second);
+    if (!Sources.count(Key) || Sources.at(Key).Source != Source ||
+        (M.Carrier && (localKey(*M.Carrier) != Key ||
+                       widthOf(*M.Carrier) != widthOf(*Found->second))))
+      M.Keep = true;
+    else
+      M.Carrier = Found->second;
+  }
+  if (llvm::none_of(Mirrors, [](const auto &P) {
+        return P.second.Carrier && !P.second.Keep;
+      }))
+    return false;
+  for (size_t I = 1; I < Nodes.size(); ++I) {
+    HighExprSet Seen;
+    bool Unsafe = false;
+    auto Visit = [&](auto &&Self, const ExprPtr &E) -> void {
+      if (!E || !Seen.insert(E.get()).second)
+        return;
+      if (E->Kind == ExprKind::Addr || E->Kind == ExprKind::Phi ||
+          !E->IntrinsicOutputs.empty())
+        Unsafe = true;
+      if (auto Key = localKey(*E))
+        if (auto It = Mirrors.find(*Key); It != Mirrors.end())
+          It->second.Keep = true;
+      for (unsigned J = 0; J < E->Operands.size(); ++J) {
+        const auto &V = E->Operands[J];
+        if (V && E->Kind == ExprKind::BinOp &&
+            (E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL) &&
+            E->Operands.size() == 2 && E->Operands[1 - J] &&
+            isPlainInteger(V->Type) && widthOf(*V) == 1 &&
+            widthOf(*E->Operands[1 - J]) == 1) {
+          auto *Low = lowByteInput(*V);
+          if (auto Key = localKey(Low ? *Low : *V))
+            if (auto It = Mirrors.find(*Key); It != Mirrors.end()) {
+              auto &M = It->second;
+              M.Comparisons.emplace_back(E.get(), J);
+              Reads[I].set(M.Number);
+              continue;
+            }
+        }
+        Self(Self, V);
+      }
+      Self(Self, E->IndirectTarget);
+    };
+    forEachRhsExpr(*Nodes[I].Statement,
+                   [&](const ExprPtr &E) { Visit(Visit, E); });
+    if (Unsafe)
+      return false;
+  }
+
+  // A write of the carrier while the old mirror is live would make its
+  // substitution stale. Check all paths, including every loop backedge.
+  auto Live = Graph.liveBefore(std::move(Reads), Assigns, {});
+  bool Changed = false;
+  for (auto &[Key, M] : Mirrors) {
+    if (M.Keep || !M.Carrier || M.Comparisons.empty() ||
+        Live[Graph.Entry].test(M.Number))
+      continue;
+    const auto &Wide = Locals.at(*localKey(*M.Carrier));
+    for (const auto *Def : Wide.Definitions)
+      for (auto Next : Nodes[Graph.NodeOf.at(Def)].Successors)
+        M.Keep |= Live[Next].test(M.Number);
+    if (M.Keep)
+      continue;
+    for (auto [Compare, J] : M.Comparisons) {
+      auto &Other = Compare->Operands[1 - J];
+      auto &Value = Compare->Operands[J];
+      auto Read = std::make_shared<HighExpr>(*M.Carrier);
+      if (Other->Kind == ExprKind::Const && !Other->ConstVal) {
+        // Both sign and zero extension preserve the zero test.
+        Other = HighExpr::makeConst(0, widthOf(*Read));
+        Value = Read;
+      } else {
+        auto Low = HighExpr::makeBinop(NdOp::SUBBYTES, Read,
+                                       HighExpr::makeConst(0, 4));
+        Low->Type = Value->Type;
+        Value = std::move(Low);
+      }
+    }
+    for (auto *Def : Locals.at(Key).Definitions) {
+      auto Address = Def->Addr;
+      *Def = HighStmt{};
+      Def->Addr = Address;
+    }
+    Changed = true;
+  }
+  return Changed;
+}
+
 } // namespace
 
 bool narrowLocals(HighFunc &Func) {
@@ -179,7 +399,7 @@ bool narrowLocals(HighFunc &Func) {
       Narrowed.emplace(Key, L.Read);
   }
   if (Narrowed.empty())
-    return false;
+    return foldByteMirrors(Func, Locals);
 
   auto WidthFor = [&](const HighExpr &E) -> std::optional<uint16_t> {
     const auto Key = localKey(E);
@@ -221,6 +441,7 @@ bool narrowLocals(HighFunc &Func) {
       Rewrite(E->IndirectTarget);
   };
   forEachStmt(Func.Body, [&](HighStmt &S) { forEachExpr(S, Rewrite); });
+  foldByteMirrors(Func, Locals);
   return true;
 }
 

@@ -1656,6 +1656,119 @@ bool Pipeline::resumeHighIR(const BinaryImage &Img, const PipelineOptions &Opts,
   return Result.Success;
 }
 
+namespace {
+// SysV frontends may assume extension at entry. Keep the normal C int
+// carrier unless the body only tests the low byte for equality against
+// another byte, and independent callers actually supply extended bytes.
+bool onlyComparedAsByte(const HighFunc &F, int Parameter) {
+  auto IsInput = [Parameter](const HighExpr &E) {
+    return E.Kind == ExprKind::Var && E.Var.Kind == MedVar::Param &&
+           E.Var.Id == Parameter;
+  };
+  auto Byte = [&](const HighExpr &E) {
+    if (!E.Type || E.Type->Kind != NdTypeKind::Int || E.Type->Size != 1)
+      return false;
+    if (IsInput(E))
+      return E.Var.Size == 1;
+    return E.Kind == ExprKind::BinOp && E.Op == NdOp::SUBBYTES &&
+           E.Operands.size() == 2 && E.Operands[0] && E.Operands[1] &&
+           IsInput(*E.Operands[0]) && E.Operands[1]->Kind == ExprKind::Const &&
+           !E.Operands[1]->ConstVal;
+  };
+  std::vector<const HighExpr *> Work;
+  walkStmts(F.Body, [&](const HighStmt &S) {
+    forEachExpr(S, [&](const ExprPtr &E) {
+      if (E)
+        Work.push_back(E.get());
+    });
+  });
+  bool Compared = false;
+  std::set<const HighExpr *> Seen;
+  while (!Work.empty()) {
+    const auto *E = Work.back();
+    Work.pop_back();
+    if (!Seen.insert(E).second)
+      continue;
+    if (IsInput(*E) || E->Kind == ExprKind::Call ||
+        E->IntrinsicId != Intrinsic::None)
+      return false;
+    if (E->Kind == ExprKind::BinOp &&
+        (E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL) &&
+        E->Operands.size() == 2 && E->Operands[0] && E->Operands[1]) {
+      const auto &Left = *E->Operands[0];
+      const auto &Right = *E->Operands[1];
+      const HighExpr *Other = Byte(Left)    ? &Right
+                              : Byte(Right) ? &Left
+                                            : nullptr;
+      if (Other && Other->Type && Other->Type->Kind == NdTypeKind::Int &&
+          Other->Type->Size == 1 && Other->Kind != ExprKind::Const) {
+        Compared = true;
+        Work.push_back(Other);
+        continue;
+      }
+    }
+    E->forEachChildExpr(
+        [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+  }
+  return Compared;
+}
+
+void refineComparedBytes(const BinaryImage &Img, PipelineResult &Result,
+                         const DebugContext *Dbg) {
+  if (Img.Arch != Arch::X64 || !Img.isELF() || Img.ExceptionMetadata.GoModule)
+    return;
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  std::set<va_t> Targets;
+  std::vector<std::pair<va_t, HighParam *>> Candidates;
+  for (size_t I = 0; I < Result.HighFuncs.size(); ++I) {
+    auto &F = Result.HighFuncs[I];
+    const auto &M = Result.MedFuncs[I];
+    if (F.Params.empty() || F.Params.size() != M.Params.size() ||
+        F.Entry != M.Entry || M.SourceTypeHint || M.SourceParametersBound ||
+        F.IsVariadic || M.SkippedSSA || !M.CallInfos.empty() ||
+        (M.CC != CallingConv::SysV_AMD64 && M.CC != CallingConv::CDECL) ||
+        Result.CallUserPrototypes.count(F.Entry) || Img.Entry == F.Entry)
+      continue;
+    for (size_t J = 0; J < F.Params.size() && J < TRI.IntParamRegs.size();
+         ++J) {
+      auto &P = F.Params[J];
+      if (M.Params[J].Size != 1 || P.RegOff != TRI.IntParamRegs[J] ||
+          P.RegOff != M.Params[J].RegOff || !P.Type ||
+          P.Type->Kind != NdTypeKind::Int || P.Type->Size != TRI.CIntBytes ||
+          Img.findExportAt(F.Entry) || !onlyComparedAsByte(F, J))
+        continue;
+      if (Dbg)
+        if (const auto D = Dbg->resolveFunction(F.Entry);
+            D && D->enteredAt(F.Entry) && !D->Params.empty())
+          continue;
+      Targets.insert(F.Entry);
+      Candidates.emplace_back(F.Entry, &P);
+    }
+  }
+  const auto Observed =
+      pipeline_detail::observeDirectArguments(Img, Result.LowFuncs, Targets);
+  for (const auto &[Entry, P] : Candidates) {
+    auto Found = Observed.find(Entry);
+    if (Found == Observed.end())
+      continue;
+    std::optional<uint64_t> First;
+    bool Different = false;
+    if (llvm::all_of(Found->second,
+                     [&](const auto &Values) {
+                       auto At = Values.find(P->RegOff);
+                       if (At == Values.end() || At->second > UINT8_MAX)
+                         return false;
+                       if (!First)
+                         First = At->second;
+                       Different |= *First != At->second;
+                       return true;
+                     }) &&
+        Different)
+      P->Type = NdType::makeInt(1, false);
+  }
+}
+} // namespace
+
 void Pipeline::rebuildHighIR(const BinaryImage &Img,
                              const PipelineOptions &Opts,
                              PipelineResult &Result, DebugContext *Dbg) {
@@ -2028,6 +2141,7 @@ void Pipeline::rebuildHighIR(const BinaryImage &Img,
     }
   });
   Result.HighFuncs = std::move(Pending);
+  refineComparedBytes(Img, Result, Dbg);
   Result.HighSources.clear();
   for (auto &Source : Sources)
     for (auto &Observation : Source)
