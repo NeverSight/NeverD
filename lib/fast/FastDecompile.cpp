@@ -519,6 +519,42 @@ void eachWalk(llvm::ArrayRef<size_t> Order, size_t SingleWalkCount, Fn &Work) {
   });
 }
 
+/// One private register layout per active worker. A page reader can keep a
+/// single copy of its image's model once it reuses lifts. Concurrent reads
+/// take independent copies and never share the mutable vector layout.
+class WorkerRegisters {
+public:
+  struct Slot {
+    std::atomic_flag Busy{};
+    std::unique_ptr<RegisterModel> Copy;
+  };
+
+  explicit WorkerRegisters(Slot *Page)
+      : Page(Page && !Page->Busy.test_and_set(std::memory_order_acquire)
+                 ? Page
+                 : nullptr) {}
+  ~WorkerRegisters() {
+    if (Page)
+      Page->Busy.clear(std::memory_order_release);
+  }
+  WorkerRegisters(const WorkerRegisters &) = delete;
+  WorkerRegisters &operator=(const WorkerRegisters &) = delete;
+
+  RegisterModel &get(const RegisterModel &Model) {
+    if (!Page)
+      return Local.emplace(Model);
+    if (!Page->Copy)
+      Page->Copy = std::make_unique<RegisterModel>(Model);
+    else if (Page->Copy->heldVectors() != Model.heldVectors())
+      Page->Copy->holdVectors(Model.heldVectors());
+    return *Page->Copy;
+  }
+
+private:
+  Slot *Page;
+  std::optional<RegisterModel> Local;
+};
+
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
@@ -582,6 +618,7 @@ public:
   /// Size the template table for a local read. The distance to the
   /// following entry is a hint only. It never bounds the walk.
   std::optional<uint64_t> LocalBytes;
+  WorkerRegisters::Slot *PageRegisters = nullptr;
   std::optional<FunctionExplorer::ReturnCache> Returns;
   /// The shared lifts of the reading's walks.
   const LiftTemplates::Table &templates() const { return Templates; }
@@ -657,8 +694,10 @@ public:
          const ImageNames &Names, const llvm::DenseSet<va_t> &NeverReturns,
          size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr,
          ViewRead Request = ViewRead::None)
-      : Image(Image), Entries(Entries), Registers(Model), Names(Names),
-        NeverReturns(NeverReturns), Storage(Storage),
+      : Image(Image), Entries(Entries),
+        Layout(Storage ? Storage->PageRegisters : nullptr),
+        Registers(Layout.get(Model)), Names(Names), NeverReturns(NeverReturns),
+        Storage(Storage),
         PageBudget(singleBodyPage(Image.Arch, Request) ? InstructionBudget
                                                        : nullptr),
         ReturnsNarrow(returnsNarrowNumbers(Image)),
@@ -1106,7 +1145,8 @@ private:
   llvm::ArrayRef<va_t> Entries;
   /// The worker's own copy: how it has the vector registers changes with the
   /// function being read (BlockEvaluator::holdVectorsIn()).
-  RegisterModel Registers;
+  WorkerRegisters Layout;
+  RegisterModel &Registers;
   const ImageNames &Names;
   const llvm::DenseSet<va_t> &NeverReturns;
   WalkStorage *Storage;
@@ -5305,18 +5345,19 @@ struct NativeFunctionIndex {
     return Declarations;
   }
 
-  /// Reuse only instruction lifts for this unchanged image. Each walk
-  /// still owns its targets, facts, mappings and remaining budget.
-  X64Templates::Table pageLifts(const BinaryImage &Image) const {
+  /// Reuse instruction lifts and a register layout for an unchanged
+  /// image. Each walk owns its targets, facts, mappings and budget.
+  void preparePage(const BinaryImage &Image, WalkStorage &Walks) const {
     // A reader opened for a single page has no lifts to reuse. Only
     // call_once publishes the table; this flag merely detects reuse.
     if (!ReadBefore.test_and_set(std::memory_order_relaxed))
-      return {};
+      return;
     std::call_once(PageOnce, [&] {
       X64Templates Maker;
       Maker.enable(Image, nullptr, &PageLifts, std::nullopt, &Registers);
     });
-    return PageLifts;
+    Walks.usePageLifts(PageLifts);
+    Walks.PageRegisters = &PageRegisters;
   }
 
   // Register layout and calling convention depend only on the image.
@@ -5372,6 +5413,7 @@ private:
   mutable std::vector<va_t> DoubleWords;
   mutable std::optional<ImageImports> Imports;
   mutable ImportDeclarations Declarations;
+  mutable WorkerRegisters::Slot PageRegisters;
   mutable std::atomic_flag ReadBefore{};
   mutable std::once_flag PageOnce;
   mutable X64Templates::Table PageLifts;
@@ -5797,7 +5839,7 @@ llvm::Error run(const BinaryImage &Image,
       if (Next != Listed.size())
         Walks.LocalBytes = Listed[Next] - *Only;
       if (!LocalIndex && Image.Arch == Arch::X64 && Walks.canUsePageLifts(View))
-        Walks.usePageLifts(Prepared->pageLifts(Image));
+        Prepared->preparePage(Image, Walks);
     }
   }
   // A bounded reading numbers its selected entries locally. Whole-image
