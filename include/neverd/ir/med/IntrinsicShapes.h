@@ -149,9 +149,24 @@ inline bool aarch64SVECPAMedShapeIsValid(const MedOp &Op) {
              .has_value();
 }
 
-/// A BIOS arithmetic value has one full register result. The scratch
-/// registers of Sqrt are described separately so unused ones can disappear.
-inline bool gbaSqrtMedShapeIsValid(const MedOp &Op) {
+/// A returning hardware SWI is an effect with register arguments and no value.
+inline const gba::ExternalService *gbaExternalMedService(const MedOp &Op) {
+  if (!hasValidMedIntrinsicId(Op) || Op.Output.Size ||
+      !Op.IntrinsicOutputs.empty() || Op.DoesNotReturn)
+    return nullptr;
+  const auto *Service =
+      gba::externalService(static_cast<Intrinsic>(Op.Inputs[0].ConstVal));
+  if (!Service || Op.NumInputs != 1 + Service->Arguments)
+    return nullptr;
+  for (unsigned I = 1; I < Op.NumInputs; ++I)
+    if (Op.Inputs[I].Size != sizeof(uint32_t))
+      return nullptr;
+  return Service;
+}
+
+/// Sqrt and individual BIOS scratch definitions are pure register values.
+/// The service that waits or modifies hardware remains a separate effect.
+inline bool gbaPureResultMedShapeIsValid(const MedOp &Op) {
   if (!hasValidMedIntrinsicId(Op) || Op.NumInputs < 2 ||
       Op.Output.Size != sizeof(uint32_t) ||
       (Op.Output.Kind != MedVar::Reg && Op.Output.Kind != MedVar::Temp) ||
@@ -164,9 +179,13 @@ inline bool gbaSqrtMedShapeIsValid(const MedOp &Op) {
     return Op.NumInputs == 2;
   return Op.Inputs[0].ConstVal == unsigned(Intrinsic::ArmGBAUnspecified) &&
          Op.NumInputs == 3 && Op.Inputs[1].isConst() &&
-         Op.Inputs[1].ConstVal == gba::kSqrt && Op.Inputs[2].isConst() &&
-         Op.Inputs[2].Size == sizeof(uint32_t) &&
-         gba::isSqrtScratch(Op.Inputs[2].ConstVal);
+         Op.Inputs[2].isConst() && Op.Inputs[2].Size == sizeof(uint32_t) &&
+         gba::isUnspecifiedResult(Op.Inputs[1].ConstVal, Op.Inputs[2].ConstVal);
+}
+
+inline bool gbaSqrtMedShapeIsValid(const MedOp &Op) {
+  return gbaPureResultMedShapeIsValid(Op) &&
+         Op.Inputs[0].ConstVal == unsigned(Intrinsic::ArmGBASqrt);
 }
 
 /// Div and DivArm read two machine words and define one quotient. The

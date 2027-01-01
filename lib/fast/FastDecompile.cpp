@@ -51,6 +51,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
@@ -241,6 +242,7 @@ struct Summary {
   AddressList ResultFrom;
   AddressList SlotResultFrom;
   bool ResultUnset = false;
+  bool BIOSClobbersResult = false;
   bool ResultAsFound = false;
   bool ResultUsed = false;
   bool ResultUnknown = false;
@@ -4059,6 +4061,7 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultFrom.clear();
   Out.SlotResultFrom.clear();
   Out.ResultUnset = Out.ResultAsFound = Out.ResultUsed = false;
+  Out.BIOSClobbersResult = false;
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
   Out.KernelStatus = false;
@@ -4348,8 +4351,23 @@ void Worker::resultEvidence(Summary &Out) {
       // zero a compiler told to clear the registers a call may change left
       // there with the argument registers; nor the room of the frame a pop
       // took back.
-      if (Way == NotReadLater && (B.ResultUses[0] & ResultReadSince) &&
-          !(B.ResultUses[0] & ResultLeftOver) && TestsArgument(B, Left->V))
+      // An unspecified r0 is a clobber, not a result of a void SWI.
+      // A later calculation or a move from another register is a real use.
+      const auto BIOSClobber = [&] {
+        const auto &N = Values.node(Left->V);
+        if (N.Kind != ValueKind::Result)
+          return false;
+        const auto &Write = Body.Statements[N.A];
+        if (Write.Kind != StatementKind::Intrinsic ||
+            Write.Target != unsigned(Intrinsic::ArmGBAUnspecified))
+          return false;
+        const auto Args = Body.operands(Write);
+        return Args.size() == 2 && Values.asConstant(Args[1]) == 0;
+      };
+      if (Image.ARMGameBoyAdvance && BIOSClobber())
+        Out.BIOSClobbersResult = Out.ResultUnset = true;
+      else if (Way == NotReadLater && (B.ResultUses[0] & ResultReadSince) &&
+               !(B.ResultUses[0] & ResultLeftOver) && TestsArgument(B, Left->V))
         Out.ResultUsed = true;
       else if (Way == ReadLater || (B.ResultUses[0] & ResultLeftOver) ||
                ((B.ResultUses[0] & ResultReadSince) &&
@@ -6448,6 +6466,13 @@ llvm::Error run(const BinaryImage &Image,
              return Target == Entry || Never(Target);
            }));
   };
+  // A cartridge entry may only forward the result of a Thumb stub. Let the
+  // ordinary call graph decide whether that stub supplies a result.
+  const auto CheckCartridgeResult = [&](va_t Entry, const Summary &S) {
+    return Image.ARMGameBoyAdvance && Entry == Image.Entry && !S.ResultSet &&
+           !S.ResultUnknown && S.SlotResultFrom.empty() &&
+           (S.BIOSClobbersResult || !S.ResultFrom.empty());
+  };
   // Whether the function returns something though no caller the image shows
   // reads it: \p Handed says that one hands it on that others may call, and
   // \p Returns the same as this of what it hands back.
@@ -6456,7 +6481,7 @@ llvm::Error run(const BinaryImage &Image,
     if (StatesResultOf(Entry, S))
       return StatedResultOf(Entry, S) != StatedFunction::Result::Nothing;
     if (Entry == Image.Entry)
-      return !Registers.EntryResultUnread;
+      return !Registers.EntryResultUnread && !CheckCartridgeResult(Entry, S);
     if (Handlers.contains(Entry))
       return false;
     if (!S.Read || S.ResultFloats)
@@ -8786,11 +8811,11 @@ llvm::Error run(const BinaryImage &Image,
       const bool Unknown =
           S.ResultUnknown && (S.CheckVoidExit || S.ResultSet ||
                               !(S.ResultUnset || (Closed(I) && !HandedOn[I])));
-      Void[I] =
-          S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
-          !Facts.StackResults.count(Entry) &&
-          (Unread(I) || (!S.ResultFloats && !Unknown &&
-                         (Closed(I) || !S.ResultSet) && Entry != Image.Entry));
+      Void[I] = S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
+                !Facts.StackResults.count(Entry) &&
+                (Unread(I) ||
+                 (!S.ResultFloats && !Unknown && (Closed(I) || !S.ResultSet) &&
+                  (Entry != Image.Entry || CheckCartridgeResult(Entry, S))));
       if (Void[I] || !S.CheckVoidExit || !S.Read || S.ResultFloats ||
           Entry == Image.Entry || ReadBy[I] ||
           Facts.PairResults.contains(Entry) ||

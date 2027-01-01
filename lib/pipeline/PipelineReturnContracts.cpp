@@ -503,16 +503,25 @@ public:
       if (Register.From == Origin::Unresolved)
         return false;
       if (Common && *Common != Register) {
-        // A w0-only PHI does not define x0. A path through a void call
-        // contributes no result; the untouched entry value on the other
-        // edge still needs the usual check for writes and caller reads.
-        if (!canJoinEntryWithVoid() || !((Common->From == Origin::Entry &&
-                                          Register.From == Origin::VoidCall) ||
-                                         (Register.From == Origin::Entry &&
-                                          Common->From == Origin::VoidCall)))
+        if (!((Common->From == Origin::Entry &&
+               Register.From == Origin::VoidCall) ||
+              (Register.From == Origin::Entry &&
+               Common->From == Origin::VoidCall)))
+          return false;
+        // A conditional BIOS wait leaves the old r0 on only one edge.
+        // No result survives both, including through a forwarding thunk.
+        const ReturnRegister &Void =
+            Common->From == Origin::VoidCall ? *Common : Register;
+        if (Image.ARMGameBoyAdvance && Void.Call && hasCompleteSSA() &&
+            gbaExternalMedService(*Void.Call))
+          Register = Void;
+        else if (canJoinEntryWithVoid())
+          // A w0-only PHI does not define x0. The untouched entry value
+          // still needs the usual check for writes and caller reads.
+          Register = {Origin::Entry};
+        else
           return false;
         MixedEntry = true;
-        Register = {Origin::Entry};
       }
       Common = Register;
       return true;
@@ -1211,6 +1220,12 @@ private:
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (Writes(Output))
           return ReturnRegister{Origin::Definition, &Output};
+      // DCE can discard an unobserved BIOS scratch definition. The SWI
+      // still clobbers r0, so a wrapper cannot forward its old argument.
+      if (Image.ARMGameBoyAdvance)
+        if (const auto *Service = gbaExternalMedService(Op);
+            Service && gba::isUnspecifiedResult(Service->Number, 0))
+          return ReturnRegister{Origin::VoidCall, nullptr, &Op};
       // Even if a local trace stub leaves x0 physically intact, the
       // argument of trace_cpu_idle_rcuidle(PWR_EVENT_EXIT, cpu) is not
       // cpu_idle_poll's result. A later w0 write wins above as usual.

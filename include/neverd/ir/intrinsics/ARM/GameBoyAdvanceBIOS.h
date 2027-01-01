@@ -27,6 +27,41 @@ inline constexpr uint8_t kDivArm = 0x07;
 inline constexpr uint8_t kSqrt = 0x08;
 inline constexpr uint8_t kHardReset = 0x26;
 
+/// GBATEK, BIOS Halt Functions and BIOS Reset Functions. The environment
+/// receives the input registers in order and supplies the hardware effects.
+/// HALT explicitly preserves every register on the GBA.
+struct ExternalService {
+  uint8_t Number;
+  Intrinsic Id;
+  const char *Name;
+  uint8_t FirstRegister;
+  uint8_t Arguments;
+};
+
+inline constexpr ExternalService kExternalServices[] = {
+    {0x01, Intrinsic::ArmGBARegisterRamReset, "__gba_swi_register_ram_reset", 0,
+     1},
+    {0x02, Intrinsic::ArmGBAHalt, "__gba_swi_halt", 0, 0},
+    {0x03, Intrinsic::ArmGBAStop, "__gba_swi_stop", 0, 0},
+    {0x04, Intrinsic::ArmGBAIntrWait, "__gba_swi_intr_wait", 0, 2},
+    {0x05, Intrinsic::ArmGBAVBlankIntrWait, "__gba_swi_vblank_intr_wait", 0, 0},
+    {0x27, Intrinsic::ArmGBACustomHalt, "__gba_swi_custom_halt", 2, 1},
+};
+
+inline constexpr const ExternalService *externalService(uint64_t Number) {
+  for (const auto &Service : kExternalServices)
+    if (Service.Number == Number)
+      return &Service;
+  return nullptr;
+}
+
+inline constexpr const ExternalService *externalService(Intrinsic Id) {
+  for (const auto &Service : kExternalServices)
+    if (Service.Id == Id)
+      return &Service;
+  return nullptr;
+}
+
 /// A reset transfers control to a new program or restarts the machine.
 /// Both leave the current activation, even if execution re-enters the ROM.
 inline constexpr Intrinsic resetService(uint8_t Service) {
@@ -51,8 +86,15 @@ inline constexpr uint8_t serviceNumber(uint32_t Immediate, bool Thumb) {
                                     : Immediate >> kARMServiceShift);
 }
 
-inline constexpr bool isSqrtScratch(uint64_t Register) {
-  return Register == 1 || Register == 3;
+/// The ordinary BIOS calling convention preserves r2 and r4 through r14.
+/// A scratch definition has no specified value. Keep it until all uses die.
+inline constexpr bool isUnspecifiedResult(uint64_t Number, uint64_t Register) {
+  if (Register != 0 && Register != 1 && Register != 3)
+    return false;
+  if (Number == kSqrt)
+    return Register != 0;
+  const auto *Service = externalService(Number);
+  return Service && Service->Id != Intrinsic::ArmGBAHalt;
 }
 
 inline constexpr bool isDivision(Intrinsic Id) {

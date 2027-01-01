@@ -413,6 +413,62 @@ class LightEntry(unittest.TestCase):
                     self.assertIn(b"_reset();", text)
                     self.assertNotRegex(text, rb"(?m)^\s*return\b")
 
+    def test_cartridge_bios_hardware_services(self):
+        image = self.root / "wait.gba"
+        for number, service in ((1, "register_ram_reset"), (2, "halt"),
+                                (3, "stop"), (4, "intr_wait"),
+                                (5, "vblank_intr_wait"), (0x27, "custom_halt")):
+            name = f"__gba_swi_{service}(".encode()
+            # Set r1 and r2 before the service. Its implicit return has
+            # no result. Also read r2, which the BIOS preserves.
+            for thumb in (False, True):
+                prefix = (f"01c08fe2 1cff2fe1 3521 8022 {number:02x}df" if thumb
+                          else f"3510a0e3 8020a0e3 cdab{number:02x}ef")
+                for keep in (False, True):
+                    suffix = (("101c" if keep else "") + "7047" if thumb else
+                              ("0200a0e1" if keep else "") + "1eff2fe1")
+                    image.write_bytes(cartridge(bytes.fromhex(prefix + suffix)))
+                    for args in (("decompile", "--language=c"),
+                                 ("decompile", "--language=c", "--llvm"),
+                                 ("fast-decompile",)):
+                        with self.subTest(number=number, thumb=thumb, keep=keep, args=args):
+                            status, text, errors, _ = self.both(*args, image)
+                            self.assertEqual(status, 0, errors)
+                            self.assertIn(name, text)
+                            self.assertNotIn(b"not-decompiled", text)
+                            self.assertNotIn(b"left out:", text)
+                            self.assertNotIn(b"unspecified", text)
+                            if keep:
+                                self.assertIn(b"return 0x80;", text.lower())
+                            else:
+                                self.assertNotRegex(text, rb"(?m)^\s*return\s+\w+")
+
+    def test_cartridge_bios_wait_clobbers_the_return_register(self):
+        image = self.root / "wait.gba"
+        # A prior r0 constant and a branch skipping the SWI cannot supply
+        # a result. An explicit use after the call needs a diagnostic.
+        for code, read in (("0700a0e3 3510a0e3 000004ef 1eff2fe1", False),
+                           ("3510a0e3 090050e3 0000040f 1eff2fe1", False),
+                           ("01c08fe2 1cff2fe1 3521 0928 00d1 04df 7047", False),
+                           ("0700a0e3 3510a0e3 000004ef 070080e2 1eff2fe1", True)):
+            image.write_bytes(cartridge(bytes.fromhex(code)))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(code=code, args=args):
+                    status, text, errors, _ = self.both(*args, image)
+                    if not read:
+                        self.assertEqual(status, 0, errors)
+                        self.assertIn(b"__gba_swi_intr_wait(", text)
+                        self.assertNotIn(b"not-decompiled", text)
+                        self.assertNotIn(b"left out:", text)
+                        self.assertNotRegex(text, rb"(?m)^\s*return\s+\w+")
+                    elif args == ("fast-decompile",):
+                        self.assertEqual(status, 0, errors)
+                        self.assertIn(b"__gba_swi_unspecified(4, 0)", text)
+                    else:
+                        self.assertIn(b"unspecified GBA BIOS register", text + errors)
+
     def test_cartridge_bios_integer_square_root(self):
         image = self.root / "sqrt.gba"
         for code in ("cdab08ef 1eff2fe1", "01c08fe2 1cff2fe1 08df 7047"):
