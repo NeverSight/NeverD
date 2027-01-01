@@ -36140,6 +36140,10 @@ Before omitting the writes in source, match the direct call and every
 stack argument to a distinct live store in the same block. Trace each
 store destination relative to ESP at the call. That offset can be exact
 even at a join with no known distance from the entry stack pointer.
+A handler may restore ESP before entering the call block. If the stores
+still use the temporary copied into ESP, use the reaching stack pointer
+only when every path agrees on one live restore. The temporary must also
+have one live definition. Check every destination against that same ESP.
 LLVM keeps the stores through exception reconstruction. Only
 an intact group followed by the same ordinary call in the same block
 can lose its physical writes.

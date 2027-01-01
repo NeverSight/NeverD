@@ -5683,6 +5683,7 @@ static void markEH3ArgumentStores(MedFunc &Func,
   const auto IsSP = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer;
   };
+  std::optional<std::map<const MedOp *, MedVar>> Reaching;
   for (const auto &[Site, Out] : Facts.PrivateStackCalls) {
     const auto It = Ops.find(Site);
     if (It == Ops.end() || Out.Stores.empty() ||
@@ -5711,12 +5712,15 @@ static void markEH3ArgumentStores(MedFunc &Func,
     // the reserved area when this block never adjusted it.
     const MedVar *SP = nullptr;
     const size_t Window = std::min(Index, limits::kMaxCallSetupStackProofWork);
+    bool FromEntry = Window == Index;
     for (size_t J = Index; J > Index - Window;) {
       const auto &Before = Block->Ops[--J];
       if (Before.Dead)
         continue;
-      if (Before.Opcode == NdOp::CALL || Before.Opcode == NdOp::INDIR_CALL)
+      if (Before.Opcode == NdOp::CALL || Before.Opcode == NdOp::INDIR_CALL) {
+        FromEntry = false;
         break;
+      }
       if (IsSP(Before.Output)) {
         SP = &Before.Output;
         break;
@@ -5724,6 +5728,28 @@ static void markEH3ArgumentStores(MedFunc &Func,
       for (unsigned K = 0; K < Before.NumInputs && !SP; ++K)
         if (IsSP(Before.Inputs[K]))
           SP = &Before.Inputs[K];
+    }
+    // A handler can restore ESP in a predecessor. Copy propagation
+    // then leaves just the saved temporary in the address expressions.
+    // Require the same live restore on every path to this call.
+    if (!SP && FromEntry) {
+      if (!Reaching) {
+        size_t Budget = limits::ir::kSourceEntrySpillWork;
+        Reaching = sourceCallStackPointers(Func, Arch::X86, Budget);
+      }
+      const auto At = Reaching->find(Op);
+      if (At == Reaching->end())
+        continue;
+      const auto Restore = Defs.find(At->second);
+      if (Restore.Block == Block || !Restore.Op || Restore.Op->Dead ||
+          Restore.Op->Opcode != NdOp::COPY || Restore.Op->NumInputs != 1 ||
+          Restore.Op->Inputs[0].Kind != MedVar::Temp ||
+          Restore.Op->Inputs[0].Size != Word)
+        continue;
+      const auto Value = Defs.find(Restore.Op->Inputs[0]);
+      if (!Value.Op || Value.Op->Dead || Value.Op->Output.Size != Word)
+        continue;
+      SP = &At->second;
     }
     if (!SP || SP->Size != Word || SP->Id < 0)
       continue;

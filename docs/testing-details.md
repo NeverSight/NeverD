@@ -28590,9 +28590,13 @@ a private address, a reused outgoing slot, cleanup flags, delay imports
 and a mutable or incomplete format.
 `MedSourceStackAccesses.APrivateCallConsumesEveryRecordedWord` accepts
 two equal arguments stored separately. Check the addresses of both
-pushes and reserved words relative to ESP at the call. Reusing one store
-twice, moving a destination, inserting a call or replacing an argument
-with an unspecified value must keep the writes.
+pushes and reserved words relative to ESP at the call. A handler can
+restore ESP from a temporary, then use that temporary in another block.
+Check a common restore across a branch and keep the writes if the paths
+disagree, the stack moves, the address is stale or either definition is
+missing, dead or ambiguous. Reusing one store twice, moving a destination,
+inserting a call or replacing an argument with an unspecified value
+must keep the writes.
 The `joined` runs of `AFilterCanInspectAndUpdateTheSelectedWord` print
 the comparison and both 64-bit objects after normal return or a fault,
 with and without a change of pointer. Check both C exports at the new
