@@ -97,6 +97,10 @@ inline constexpr size_t kPDBSignatureRunRecords = 256;
 /// from, where the file does not list its own.
 inline constexpr uint32_t kPDBTypeRunBytes = 8192;
 
+// lib/debug/PDBTypeStream.cpp
+/// Furthest prefetch from a type prefix, within the same file block.
+inline constexpr size_t kPDBTypeReadAheadBytes = 768;
+
 // lib/debug/SymbolStore.cpp
 inline constexpr int kSymbolStorePdbSymbolRequestNameSizeLimit = 240;
 
