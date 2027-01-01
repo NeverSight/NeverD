@@ -486,6 +486,38 @@ class DriverAliasTests(unittest.TestCase):
         self.assertEqual(aliases.match("usb:v1234p00abd020Bdc01"), [])
         self.assertEqual(aliases.match("pci:v00"), [])
 
+    def test_builtin_metadata_keeps_aliases_without_a_file_or_a_module_image(self):
+        index = DriverAliases(("of", "platform"), requests=True)
+        stream = io.BytesIO(b"\0usb-plat.alias=platform:demo-hcd\0usb_plat.author=Ana \xc3\xa9\0"
+                            b"usb_plat.file=drivers/usb/platform\0usb-plat.file=drivers/usb/platform\0"
+                            b"usb_plat.alias=of:N*T*Cvendor,usb*\0usb_plat.firmware=usb/a=b\0"
+                            b"core.alias=platform:demo-*\0\0debugfs.alias=fs-debugfs\0"
+                            b"other.description=no file field\0")
+        builtins = index.load_builtin(stream)
+        self.assertEqual(builtins["usb_plat"], {"builtin": True, "module_files": ["drivers/usb/platform"],
+                                                "firmware": ["usb/a=b"]})
+        self.assertEqual(index.match("platform:demo_hcd"),
+                         [{"name": "core", "aliases": ["platform:demo-*"]},
+                          {"name": "usb_plat", "aliases": ["platform:demo-hcd"]}])
+        self.assertEqual(index.match("of:NusbTcontrollerCvendor,usb2")[0]["name"], "usb_plat")
+        self.assertEqual(index.match_request("fs-debugfs", builtins),
+                         [{"name": "debugfs", "aliases": ["fs-debugfs"]}])
+        self.assertEqual(index.match_request("other", builtins),
+                         [{"name": "other", "aliases": [], "by_name": True}])
+        self.assertEqual(builtins["debugfs"]["module_files"], [])
+
+    def test_builtin_metadata_requires_bounded_prefixed_records(self):
+        for invalid in (b"", b"\0\0", b"x.alias=usb:a", b"alias=usb:a\0", b".alias=usb:a\0",
+                        b"name.field\0", b"driver..alias=usb:a\0", b"a/b.file=x\0",
+                        b"x.alias=\xff\0", b"x.firmware=a\nb\0", b"x.file=\0",
+                        b"x.description=" + b"a" * 65536 + b"\0"):
+            with self.subTest(invalid=invalid[:24]), self.assertRaisesRegex(ValueError, "modules.builtin.modinfo"):
+                DriverAliases().load_builtin(io.BytesIO(invalid))
+        with mock.patch("linux_module_catalogue.MAX_INDEX", 8), self.assertRaisesRegex(ValueError, "size limit"):
+            DriverAliases().load_builtin(io.BytesIO(b"x.file=abc\0"))
+        with mock.patch("linux_module_catalogue.MAX_PATTERNS", 1), self.assertRaisesRegex(ValueError, "record limit"):
+            DriverAliases().load_builtin(io.BytesIO(b"x.description=y\0" * 5))
+
     def test_device_alias_prefix_keeps_long_patterns_and_ambiguous_matches(self):
         prefix = "hid:" + "A" * 80
         aliases = DriverAliases(["hid", "acpi"])

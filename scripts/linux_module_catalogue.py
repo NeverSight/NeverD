@@ -156,6 +156,43 @@ class DriverAliases:
             self.add(pair[1].decode("ascii", "surrogateescape"),
                      pair[0].decode("ascii", "surrogateescape"))
 
+    def load_builtin(self, source):
+        """Read Kbuild's NUL-separated, module-prefixed .modinfo records."""
+        data = source.read(MAX_INDEX + 1)
+        if len(data) > MAX_INDEX:
+            raise ValueError("modules.builtin.modinfo exceeds the index size limit")
+        if not data.endswith(b"\0"):
+            raise ValueError("missing final NUL in modules.builtin.modinfo")
+        providers = {}
+        # Iterate nonempty spans so alignment padding cannot allocate an
+        # array of empty strings. Authors and descriptions need not be ASCII.
+        for count, match in enumerate(re.finditer(rb"[^\0]+", data), 1):
+            if count > MAX_PATTERNS * 4 or match.end() - match.start() > 65536:
+                raise ValueError("modules.builtin.modinfo record limit exceeded")
+            field, sep, value = match[0].partition(b"=")
+            raw_name, _, key = field.partition(b".")
+            if (not sep or not re.fullmatch(rb"[a-zA-Z0-9_-]{1,255}", raw_name) or
+                    not re.fullmatch(rb"[a-zA-Z0-9_-]{1,255}", key)):
+                raise ValueError("invalid module-prefixed field in modules.builtin.modinfo")
+            name = raw_name.decode("ascii").replace("-", "_")
+            if name not in providers:
+                providers[name] = {"builtin": True, "module_files": [], "firmware": []}
+            if key not in (b"alias", b"file", b"firmware"):
+                continue
+            if not 0 < len(value) <= MAX_ALIAS or not re.fullmatch(rb"[ -~]+", value):
+                raise ValueError("invalid alias, file or firmware in modules.builtin.modinfo")
+            text = value.decode("ascii")
+            if key == b"alias":
+                self.add(name, text)
+            else:
+                providers[name]["module_files" if key == b"file" else "firmware"].append(text)
+        if not providers:
+            raise ValueError("no module records in modules.builtin.modinfo")
+        for provider in providers.values():
+            for key in ("module_files", "firmware"):
+                provider[key] = list(dict.fromkeys(provider[key]))
+        return providers
+
     def load_module(self, image, records):
         names = [r["value"] for r in records if r.get("key") == "name"]
         if len(names) != 1:

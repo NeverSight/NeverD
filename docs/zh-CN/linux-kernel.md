@@ -164,7 +164,7 @@ python3 scripts/prepare_linux_modules.py --dtb /images/board.dtb \
 
 前两条命令列出所有候选模块、[Linux OF 别名](https://github.com/torvalds/linux/blob/v6.12/drivers/of/module.c)、原始顺序的兼容字符串和节点自身的可用状态。别名去掉节点的单元地址，将兼容值里的空格替换为下划线。没有设备类型时使用 `(null)`。节点状态为 `ok`、`okay` 或缺失时可用。禁用节点仍可能匹配别名。实际设备枚举和探测结果取决于总线及运行时环境。
 
-一次可指定最多 256 个不同的 `--node` 路径。可选择不超过 32 MiB 的文本索引，或最多 64 个 `--module` 文件。直接读模块时还会列出各文件声明的固件。匹配时将连字符视为下划线，支持 `*` 和 `?` 通配符，拒绝方括号表达式及转义。不会查询其他总线别名、内建驱动或宿主配置。
+一次可指定最多 256 个不同的 `--node` 路径。可选择不超过 32 MiB 的文本索引，或最多 64 个 `--module` 文件。直接读模块时还会列出各文件声明的固件。匹配时将连字符视为下划线，支持 `*` 和 `?` 通配符，拒绝方括号表达式及转义。不会查询其他总线别名或宿主配置。内建驱动可另用 `--builtin-modinfo` 查询。
 
 第三条命令要求选中的节点可用且模块名唯一，并在解析依赖前用文件实际的 `.modinfo` 复核。也可以把 `--module-dir` 换成 `--package` 和新的 `--stage-dir`，从包内选择主模块。索引过期、候选缺失或重复时停止。
 
@@ -216,7 +216,22 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 
 `requests` 按输入顺序输出。每个 `name` 最多 59 个可打印 ASCII 字节，不能是路径或包含冒号、通配符。来宾 ABI 的限制可能更短。优先匹配同名模块，命中时 `by_name` 为真。`package_matches` 是包内匹配的文件数。第二条命令要求唯一的文件，会核对真实模块名，按别名命中时还会核对模块自身的 `.modinfo`。
 
-查询时只给 `--modules-alias` 只能看到声明的别名。加上 `--module-dir` 可以查询同名文件并查看 `directory_matches`。也可改用 `--module` 直接检查指定文件。查询不会应用宿主配置、选择内建驱动、加载模块或改变回放结果。带 `pci:` 等总线前缀的设备请求使用 `--modalias`。
+查询时只给 `--modules-alias` 只能看到声明的别名。加上 `--module-dir` 可以查询同名文件并查看 `directory_matches`。也可改用 `--module` 直接检查指定文件。查询不会应用宿主配置、加载模块或改变回放结果。带 `pci:` 等总线前缀的设备请求使用 `--modalias`。
+
+### 查询编入内核的驱动
+
+使用同一内核构建的 [`modules.builtin.modinfo`](https://docs.kernel.org/kbuild/kbuild.html#modules-builtin-modinfo)。Kbuild 在每个字段前写入内建模块名。即使没有独立的 `.ko`，也可以按 `--node`、`--modalias` 或 `--request-name` 查询。
+
+```sh
+python3 scripts/match_linux_drivers.py --builtin-modinfo /gki/modules.builtin.modinfo \
+  --modalias platform:xhci-hcd
+python3 scripts/match_linux_drivers.py --package /images/modules.tar \
+  --package-builtin 6.12.0-gki/modules.builtin.modinfo --request-name xhci-hcd
+```
+
+例如 Android 16 的 GKI 6.12 构建中，`xhci_plat_hcd` 声明了 `platform:xhci-hcd`。第一条命令返回原始别名、规范化名称、`builtin: true` 和声明的 `module_files`、`firmware` 字符串。两个数组都可以为空，重复值按声明顺序只保留一次。请求名称直接命中时优先于请求别名。查询不会打开元数据里声明的路径。
+
+单独指定 `--package-builtin` 时，`--package-root` 下应当只有一份相应索引。包内有多个版本时给出精确的相对路径。查询只读选中的内建索引，不合并 `modules.alias`，也不暂存模块。输入上限为 32 MiB，字段以 NUL 结束。结果说明构建中包含哪些驱动，不能据此确定设备已经绑定。
 
 ### 从 Android super 镜像读取 DLKM 分区
 

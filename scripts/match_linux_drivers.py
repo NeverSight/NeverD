@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find candidate Linux modules for a device, a tree node or a module request.
 
-Read a text modules.alias directly or from a module package. Alternatively,
+Read modules.alias or modules.builtin.modinfo directly or from a package. Alternatively,
 query .modinfo in selected files through NeverD. A match identifies a
 declared alias. It does not enumerate a bus or establish load order or
 probe success.
@@ -45,11 +45,15 @@ def main():
     query.add_argument("--request-name", action="append", help="literal module request without a bus prefix, repeatable")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--modules-alias", type=Path, help="text modules.alias from depmod")
+    source.add_argument("--builtin-modinfo", type=Path, help="modules.builtin.modinfo from the kernel build")
     source.add_argument("--module", type=Path, action="append", help="a .ko file, repeatable")
     add_package_options(parser, source)
     parser.add_argument("--module-dir", action="append", type=Path, default=[],
                         help="search these roots for direct names with --request-name and --modules-alias")
-    parser.add_argument("--package-alias", metavar="PATH", help="exact modules.alias path under --package-root")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--package-alias", metavar="PATH", help="exact modules.alias path under --package-root")
+    selection.add_argument("--package-builtin", nargs="?", const=True, metavar="PATH",
+                           help="read modules.builtin.modinfo under --package-root, optionally at this exact path")
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI for --module or a UKI package")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per module")
     args = parser.parse_args()
@@ -61,6 +65,8 @@ def main():
         parser.error("--module-dir requires --request-name and --modules-alias")
     if (args.image or args.package_alias is not None) and not args.package:
         parser.error("--image and --package-alias require --package")
+    if args.package_builtin is not None and not args.package:
+        parser.error("--package-builtin requires --package")
     if len(args.image) > 1 or len(args.partition) > 1:
         parser.error("select a single image and partition when matching drivers")
     if args.package and args.timeout < 1:
@@ -108,7 +114,16 @@ def match(args, cli, shared):
             rows = [of_node(tree, path) for path in args.node]
             index = DriverAliases()
             result["nodes"] = rows
-        if package:
+        builtin = None
+        if args.package_builtin is not None:
+            path = None if args.package_builtin is True else args.package_builtin
+            with package.alias_index(path, MAX_INDEX, builtin=True) as (relative, stream):
+                result["package_builtin"] = relative
+                builtin = index.load_builtin(stream)
+        elif args.builtin_modinfo:
+            with args.builtin_modinfo.open("rb") as stream:
+                builtin = index.load_builtin(stream)
+        elif package:
             with package.alias_index(args.package_alias, MAX_INDEX) as (relative, stream):
                 result["package_alias"] = relative
                 index.load_index(stream)
@@ -119,13 +134,19 @@ def match(args, cli, shared):
             for path in args.module:
                 path = path.resolve(strict=True)
                 index.load_module(str(path), module_records(cli, path, args.timeout))
-        files = package.primary if package else index_providers(args.module_dir)
+        if builtin is not None:
+            files = builtin
+        else:
+            files = package.primary if package else index_providers(args.module_dir)
         for row in rows:
             if args.request_name:
                 row["candidates"] = index.match_request(row["name"], files)
             else:
                 row["candidates"] = index.match(row["modalias"])
-            if package or args.module_dir:
+            if builtin is not None:
+                for candidate in row["candidates"]:
+                    candidate.update(builtin[candidate["name"]])
+            elif package or args.module_dir:
                 count = "package_matches" if package else "directory_matches"
                 for candidate in row["candidates"]:
                     candidate[count] = len(files.get(candidate["name"], ()))
