@@ -9831,8 +9831,56 @@ Original target: %1</source>
         <translation>MAP 파일을 찾았습니다</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>그래도 MAP 파일을 불러오시겠습니까?</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>다른 빌드의 MAP 파일입니다</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>MAP 건너뛰기</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>그래도 불러오기</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>MAP 불러오기</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · 이름 %2개</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>MAP 타임스탬프</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>입력 파일 타임스탬프</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2바이트</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>섹션</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>MAP 파일</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>입력 파일</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>코드 범위 밖의 함수</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%2개 중 %1개</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>

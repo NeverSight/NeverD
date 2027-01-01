@@ -8415,7 +8415,11 @@ The shared frame tests separately exercise native edge gestures.
 `exportGroupsTheStatusWithThePreview` checks the format list, the gaps
 around the status and the preview's accessible description after a range
 error, format change and resize. In a mirrored layout the closed label
-must paint identically with or without its menu icon.
+must paint identically with or without its menu icon. Check the leading
+edge of the captions and the gap from the status icon in both directions,
+including text in the opposite script. Narrow the window until all
+three fields span the available width below their labels, then widen
+it and check for a common column again without losing preview focus.
 In the language suite, run `exportFormatKeepsItsFileOnlyQualifier`
 at the German and Russian wrap points. The entire choice should fit
 without spilling into the dialog margin.
@@ -8446,7 +8450,14 @@ the fifth row and reaches the next one by keyboard. Run
 question open. Its icon should match a fresh rendering, and its focused
 answer must remain the default. `loadQuestionRefitsAnOpenWarning` enlarges
 a warning in a narrow dialog and restores its original type size. Check
-that the warning fits both times and **No** stays the default.
+that the warning fits both times and **Skip MAP** stays the default.
+Use `mapQuestionComparesBuilds` for the actual initial window and for a
+larger reading size. Compare both column values, the full path and the
+examples announced on either answer. A long section name should elide
+in the middle, not displace the measurements. Set
+`NEVERD_REVIEW_TRANSLATION` to
+a compiled GUI catalog and `NEVERD_APPEARANCE_CAPTURES` to a scratch
+directory to see the translated dialog in each theme.
 `messageBoxesKeepSmallStatusIcons` checks the four standard message types.
 `messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange` keeps a confirmation
 open with a large font through all four themes. Check the title and first-line
@@ -9839,6 +9850,9 @@ Functions list's icon size.
 `jumpHistoryKeepsTheExpressionEditable` checks that the row under the
 pointer never acquires the Return mark and that typing again clears the
 old gutter while the new expression is pending.
+`jumpHistoryKeepsTheWholeHintVisible` narrows the history preview until
+its prompt wraps and widens it again. `jumpHistoryReservesThePendingAddress`
+checks the footer while the new address is still pending.
 `AppearanceTests::clearJumpHistoryFromTheList` opens the menu on a
 recent jump and on empty space, checks Escape, then clears the history
 and checks the preview, focus, and saved settings after reopening.

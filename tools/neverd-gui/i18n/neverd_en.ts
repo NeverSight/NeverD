@@ -9850,8 +9850,56 @@ Original target: %1</translation>
         <translation>MAP file found</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>Load the MAP file anyway?</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>This MAP file is from a different build</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>Skip MAP</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>Load anyway</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>Load MAP</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · Names: %2</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>MAP build stamp</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>Input build stamp</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 B</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>Section</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>MAP file</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>Input file</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>Functions outside the code</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 of %2</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>
