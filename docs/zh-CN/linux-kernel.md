@@ -2449,7 +2449,7 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 ```
 
 - 声明 1 至 64 个可写的 `timer_list` 对象及各自的回调函数。`zero` 要求先用 `init_timer_key` 或 `timer_init_key` 初始化。`static` 核对重定位后的函数指针和[静态标记](https://github.com/torvalds/linux/blob/v6.1/include/linux/timer.h#L72-L81)。按模块的内核配置传入 `poison_delta`，取 0 或 LP64 的 `"0xdead000000000000"`。
-- `size` 在 i386 默认 20 字节，LP64 默认 40 字节。带两个保留字段的 Android 布局需设为 56 字节。`--driver-layouts` 可核对 LP64 内核 BTF 并填入大小。
+- `size` 在 i386 默认 20 字节，LP64 默认 40 字节。带两个保留字段的 Android 布局需设为 56 字节。`--driver-layouts` 可核对 LP64 内核 BTF 并填入大小。i386 上加 `--module-btf` 可用模块 BTF 核对 20 字节的定时器和两个 4 字节链表指针。
 - 时钟固定在 `jiffies`。用于没有 `kernel_id`、`delays`、lockdep、CPU 绑定或额外标志的模块。按来宾字长计算到期差值，限于 CPU 0 [时间轮前七层](https://github.com/torvalds/linux/blob/v6.1/kernel/time/timer.c#L486-L533)，小于 `63 << 18` 个节拍。不会触发回调。报告可核对挂起状态、桶编号及到期值，来宾内存中可检查链表。链表损坏时停止，保留调用前的内存。
 - 支持 `add_timer`、`mod_timer`、`mod_timer_pending`、`timer_reduce`、`del_timer`、`timer_delete`、`timer_shutdown` 及删除和关闭操作的 `_sync` 版本。关闭后清空函数指针，当前模型不支持重新初始化。
 
@@ -3066,6 +3066,8 @@ x86-64 沿用上一例的每 CPU 配置。i386 还需省略 `driver_registration
 - [`cancel_delayed_work` 与 `cancel_delayed_work_sync`](https://github.com/torvalds/linux/blob/v6.12/kernel/workqueue.c#L4090-L4122) 返回是否成功取消待处理工作。`flush_delayed_work` 检查空闲工作时返回假，遇到待处理工作会停止并保留现场。
 
 #### 设备结构中的工作项
+
+i386 下可用 `--driver-layouts --module-btf` 核对 16 字节的 `work_struct`、20 字节的 `timer_list` 和 44 字节的 `delayed_work`。指定容器类型时还会核对成员类型、大小与 4 字节对齐。没有模块 BTF 时，仍可显式提供容器大小及成员的偏移和长度。
 
 工作项没有独立符号时，可以提供一个私有的设备对象。以下 `deferred_work` 条目适用于 `WORK_CPU_UNBOUND` 为 32、空闲池编号从第 21 位开始的 arm64 或 x86-64 构建。准备时使用 `--driver-layouts --module-btf --import-addresses`。
 

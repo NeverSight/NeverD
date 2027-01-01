@@ -3269,9 +3269,10 @@ class ModuleImageTests(unittest.TestCase):
             if arch == "x86":
                 fixed = ["work_struct", "timer_list"]
                 self.assertEqual(driver_btf_types(fixed, arch), [])
-                self.assertEqual(driver_btf_types([*names, *fixed], arch, module_btf=True), names)
-                with self.assertRaisesRegex(ValueError, "i386 driver BTF"):
-                    driver_btf_types(fixed, arch, module_btf=True)
+                work = ["work_struct", "list_head", "timer_list", "hlist_node"]
+                self.assertEqual(driver_btf_types(fixed, arch, module_btf=True), work)
+                self.assertEqual(driver_btf_types([*names, *fixed], arch, module_btf=True),
+                                 list(dict.fromkeys([*names, *work])))
                 with self.assertRaisesRegex(ValueError, "i386 driver BTF"):
                     driver_btf_types([*names, "unrecognized"], arch)
             for bad in ([], [dict(row, branches=0)], [generic, dict(row, kind="object")]):
@@ -3983,6 +3984,47 @@ class ModuleImageTests(unittest.TestCase):
                         prepare(work=bad)
                 with self.assertRaisesRegex(ValueError, "delayed_work_timer_fn"):
                     prepare(import_kinds={"delayed_work_timer_fn": "opaque"})
+
+    def test_i386_module_btf_checks_work_timers_and_four_byte_aligned_owners(self):
+        item = dict(work="poll", function="read_status", container=dict(type="radio", pool_shift=5))
+        env = dict(jiffies=100, deferred_work=[item],
+                   module_timers=dict(poison_delta=0, items=[dict(delayed_work="poll", initial="initialized")]))
+        expected = ["work_struct", "list_head", "timer_list", "hlist_node", "delayed_work", "radio"]
+        names = driver_btf_types(driver_types(env, "x86", self.fail), "x86", module_btf=True, environment=env)
+        self.assertEqual(names, expected)
+        tables = [
+            self.table("work_struct", 16, [("data", 0, 4, "atomic_long_t"), ("entry", 4, 8, "struct list_head"),
+                                           ("func", 12, 4, "work_func_t")]),
+            self.table("list_head", 8, [("next", 0, 4, "struct list_head *"), ("prev", 4, 4, "struct list_head *")]),
+            self.table("timer_list", 20, [("entry", 0, 8, "struct hlist_node"), ("expires", 8, 4, "uint32_t"),
+                                          ("function", 12, 4, "void (*)(struct timer_list *)"),
+                                          ("flags", 16, 4, "u32")]),
+            self.table("hlist_node", 8, [("next", 0, 4, "struct hlist_node *"),
+                                         ("pprev", 4, 4, "struct hlist_node **")]),
+            self.table("delayed_work", 44, [("work", 0, 16, "struct work_struct"),
+                                            ("timer", 16, 20, "struct timer_list"),
+                                            ("wq", 36, 4, "struct workqueue_struct *"), ("cpu", 40, 4, "int32_t")]),
+            self.table("radio", 60, [("poll", 12, 44, "struct delayed_work")])]
+
+        def layouts():
+            return driver_layouts(tables, names, i386=True, work_members=[("radio", "poll")])
+
+        kernel, _ = images("x86")
+        result = module_options(kernel, dict(self.module, arch="x86"), {"environment": env},
+                                driver_reader=layouts, driver_objects=lambda e: None)["environment"]
+        self.assertEqual(result["module_timers"]["size"], 20)
+        self.assertEqual(result["deferred_work"][0]["container"],
+                         dict(size=60, offset=12, member_size=44, pool_shift=5))
+        for table in tables:
+            for field in table["members"]:
+                with self.subTest(table=table["name"], field=field["name"]):
+                    field["bitOffset"] += 8
+                    with self.assertRaisesRegex(ValueError, "layout"):
+                        layouts()
+                    field["bitOffset"] -= 8
+        tables[-1]["members"][0].update(offset=10, bitOffset=80)
+        with self.assertRaisesRegex(ValueError, "offset"):
+            layouts()
 
     def test_embedded_work_uses_the_exact_member_and_android_reserves(self):
         def reserved(start, prefix="android_kabi"):

@@ -1063,7 +1063,7 @@ def check_module_timers(arch, env, layouts, features):
         raise ValueError("unsupported module_timers poison_delta")
     sizes = (20,) if arch == "x86" else (40, 56)
     if layouts is not None:
-        size = 20 if arch == "x86" else layouts.get("timer_list")
+        size = layouts.get("timer_list", 20 if arch == "x86" else None)
         if (size not in sizes or ("size" in timers and guest_unsigned(timers["size"]) != size)):
             raise ValueError("kernel layout conflicts with module_timers size")
         timers["size"] = size
@@ -1514,7 +1514,7 @@ def urb_sizes(i386):
 
 
 def driver_btf_types(names, arch, *, module_btf=False, environment=None):
-    """Allow the fixed i386 lock layouts without BTF unless the caller requests it."""
+    """Retain fixed i386 layouts unless the caller explicitly selects module BTF."""
     if arch != "x86":
         return names
     fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
@@ -1522,13 +1522,21 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
     requested = list(MUTEX_TYPES) if "mutex" in names else []
     if "urb" in names:
         requested.extend(URB_TYPES)
-    if module_btf and environment:
+    if module_btf:
+        environment = environment or {}
+        if "work_struct" in names:
+            requested.extend(("work_struct", "list_head"))
+        if "timer_list" in names:
+            requested.extend(("timer_list", "hlist_node"))
+        if "delayed_work" in names:
+            requested.append("delayed_work")
+            requested.extend(tag for tag, _ in delayed_members(environment))
         if "rwsem_layout" in environment:
             requested.extend(RWSEM_TYPES)
         if "rwlock_layout" in environment:
             requested.extend(RWLOCK_TYPES)
     if set(names).difference(fixed, requested) or (module_btf and not requested):
-        raise ValueError("i386 driver BTF supports mutexes, rw_semaphore, queued rwlocks and USB requests")
+        raise ValueError("i386 driver BTF supports locks, USB requests, timers and deferred work")
     return list(dict.fromkeys(requested))
 
 
@@ -1999,12 +2007,12 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
             raise ValueError(f"unsupported {name} layout in kernel BTF")
         return record
 
-    def offset(record, name, width, spelling):
+    def offset(record, name, width, spelling, alignment=8):
         field = [m for m in record["members"] if m["name"] == name]
         if len(field) != 1:
             raise ValueError(f"expected one {name} member in {record['name']}")
         start = field[0]["offset"]
-        if type(start) is not int or start % 8 or not 0 <= start <= record["size"] - width:
+        if type(start) is not int or start % alignment or not 0 <= start <= record["size"] - width:
             raise ValueError(f"invalid {name} offset in {record['name']}")
         # BTF can define the same C tag in separate translation units.
         # Only pointer identity is consumed here. Keep the exact disambiguated
@@ -2464,16 +2472,17 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         layouts["irq_domain_ops"] = ops["size"]
 
     if "timer_list" in names:
-        timer, links = struct("timer_list"), struct("hlist_node")
-        if links["size"] != 16 or timer["size"] not in (40, 56):
+        word = 4 if i386 else 8
+        timer, links = struct("timer_list", word), struct("hlist_node", word)
+        if links["size"] != 2 * word or timer["size"] not in ((20,) if i386 else (40, 56)):
             raise ValueError("unsupported timer_list or hlist_node size")
-        require_field(links["members"], "next", 0, 8, "struct hlist_node *")
-        require_field(links["members"], "pprev", 8, 8, "struct hlist_node **")
+        require_field(links["members"], "next", 0, word, "struct hlist_node *")
+        require_field(links["members"], "pprev", word, word, "struct hlist_node **")
         fields = timer["members"]
-        require_field(fields, "entry", 0, 16, "struct hlist_node")
-        require_field(fields, "expires", 16, 8, "uint64_t")
-        require_field(fields, "function", 24, 8, "void (*)(struct timer_list *)")
-        require_field(fields, "flags", 32, 4, "u32")
+        require_field(fields, "entry", 0, 2 * word, "struct hlist_node")
+        require_field(fields, "expires", 2 * word, word, "uint32_t" if i386 else "uint64_t")
+        require_field(fields, "function", 3 * word, word, "void (*)(struct timer_list *)")
+        require_field(fields, "flags", 4 * word, 4, "u32")
         if timer["size"] == 56:
             require_field(fields, "android_kabi_reserved1", 40, 8, "u64")
             require_field(fields, "android_kabi_reserved2", 48, 8, "u64")
@@ -2499,24 +2508,25 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         require_field(links["members"], "next", 0, word, "struct list_head *")
         require_field(links["members"], "prev", word, word, "struct list_head *")
     if "work_struct" in names:
-        work = struct("work_struct")
-        if work["size"] < 32:
+        work = struct("work_struct", word)
+        if work["size"] < 4 * word or (i386 and work["size"] != 16):
             raise ValueError("unsupported work_struct size")
-        require_field(work["members"], "data", 0, 8, "atomic_long_t")
-        require_field(work["members"], "entry", 8, 16, "struct list_head")
-        require_field(work["members"], "func", 24, 8, "work_func_t")
+        require_field(work["members"], "data", 0, word, "atomic_long_t")
+        require_field(work["members"], "entry", word, 2 * word, "struct list_head")
+        require_field(work["members"], "func", 3 * word, word, "work_func_t")
     if "delayed_work" in names:
-        delayed = struct("delayed_work")
+        delayed = struct("delayed_work", word)
         work_size, timer_size = work["size"], layouts["timer_list"]
         size = delayed["size"]
-        if (work_size, timer_size, size) not in ((32, 40, 88), (32, 40, 104), (48, 56, 136)):
+        allowed = ((16, 20, 44),) if i386 else ((32, 40, 88), (32, 40, 104), (48, 56, 136))
+        if (work_size, timer_size, size) not in allowed:
             raise ValueError("unsupported delayed_work layout in kernel BTF")
         target = work_size + timer_size
         fields = delayed["members"]
         require_field(fields, "work", 0, work_size, "struct work_struct")
         require_field(fields, "timer", work_size, timer_size, "struct timer_list")
-        require_field(fields, "wq", target, 8, "struct workqueue_struct *")
-        require_field(fields, "cpu", target + 8, 4, "int32_t")
+        require_field(fields, "wq", target, word, "struct workqueue_struct *")
+        require_field(fields, "cpu", target + word, 4, "int32_t")
         for i in (1, 2):
             if work_size == 48:
                 require_field(work["members"], f"android_kabi_reserved{i}", 24 + i * 8, 8, "u64")
@@ -2525,8 +2535,8 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
                 require_field(fields, f"{prefix}_reserved{i}", target + 8 + i * 8, 8, "u64")
         members = {}
         for tag, field in work_members:
-            owner = struct(tag)
-            start = offset(owner, field, size, "struct delayed_work")
+            owner = struct(tag, word)
+            start = offset(owner, field, size, "struct delayed_work", word)
             members[tag, field] = {"size": owner["size"], "offset": start}
         layouts["delayed_work"] = {"size": size, "members": members}
     for bus, (_, member) in DRIVER_OWNERS.items():

@@ -4567,7 +4567,8 @@ buckets are empty and the fourth timer has been shut down.
   Set `poison_delta` to 0 or, on LP64, `"0xdead000000000000"` to match the
   module. The default `size` is 20 on i386 and 40 on LP64. A 56-byte Android
   layout with two reserved words requires `size: 56`. `--driver-layouts` can
-  check the LP64 BTF fields and supply the size.
+  check the LP64 BTF fields and supply the size. For i386, add `--module-btf`
+  to check the 20-byte timer and its two 4-byte list links against the module.
 * The clock stays at `jiffies`. Use a standalone module without `delays`,
   lockdep, pinning or timer flags. CPU 0 accepts unsigned expiry distances
   below `63 << 18` ticks across the first seven
@@ -5502,6 +5503,11 @@ timer firing and worker execution are outside this model.
   an idle item returns false. A pending flush stops with the state intact.
 
 #### Work embedded in a device
+
+On i386, `--driver-layouts --module-btf` checks the 16-byte `work_struct`,
+20-byte `timer_list` and 44-byte `delayed_work`. For a named container it
+also checks the exact member type, size and 4-byte alignment. Without module
+BTF, supply explicit sizes and offsets for an embedded item.
 
 If there is no standalone symbol, provide a private zeroed device object.
 For example, on an arm64 or x86-64 build where `WORK_CPU_UNBOUND` is 32
