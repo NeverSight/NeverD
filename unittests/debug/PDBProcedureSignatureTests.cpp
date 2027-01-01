@@ -617,6 +617,23 @@ TEST(PDBProcedureSignatures, ScalarsKeepTheirClassAndSize) {
   EXPECT_EQ(Read.Undescribed, 0u);
 }
 
+TEST(PDBProcedureSignatures, RepeatedValueTypesAcrossIndexWords) {
+  Program P;
+  const TypeIndex First = P.constant(Int32);
+  for (unsigned I = 1; I < 63; ++I)
+    P.constant(Float32);
+  const TypeIndex Last = P.constant(Int64);
+  const TypeIndex Next = P.constant(Float64);
+  ASSERT_EQ(Last.getIndex() - First.getIndex(), 63u);
+  ASSERT_EQ(Next.getIndex() - First.getIndex(), 64u);
+  P.add({{0x000, P.function(Next, {First, Last, Next, First})},
+         {0x010, P.function(Last, {Next, First, First, Last})}});
+  const auto Read = P.signatures();
+  EXPECT_EQ(at(Read, 0x000), Stated{"f64 (i32, i64, f64, i32)"});
+  EXPECT_EQ(at(Read, 0x010), Stated{"i64 (f64, i32, i32, i64)"});
+  EXPECT_EQ(Read.Undescribed, 0u);
+}
+
 TEST(PDBProcedureSignatures, IncompleteAndExtendedTypeRecords) {
   Program P;
   const TypeIndex Function = P.function(Int32, {Int64});

@@ -30,6 +30,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/bit.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/DebugInfo/CodeView/CVRecord.h"
 #include "llvm/DebugInfo/CodeView/CVTypeVisitor.h"
@@ -528,6 +529,73 @@ struct ClassMembers : TypeVisitorCallbacks {
   }
 };
 
+/// The position of each requested type in stream order. A word represents
+/// consecutive indices. Count the occupied bits before the chosen bit to
+/// find its position without a binary search for each parameter.
+class TypePositions {
+  struct Word {
+    uint64_t Present = 0;
+    size_t Before = 0;
+  };
+  static constexpr unsigned WordBits = std::numeric_limits<uint64_t>::digits;
+  uint32_t Base = 0;
+  std::vector<Word> Words;
+  std::vector<uint32_t> Sparse;
+
+public:
+  /// Returns the distinct indices in order, borrowing the space of
+  /// \p Indices or keeping it here for later searches.
+  llvm::ArrayRef<uint32_t> order(std::vector<uint32_t> &Indices) {
+    Words.clear();
+    Sparse.clear();
+    if (Indices.empty())
+      return {};
+    const auto [First, Last] =
+        std::minmax_element(Indices.begin(), Indices.end());
+    Base = *First;
+    const size_t Count = (*Last - Base) / WordBits + 1;
+    // Use the bitmap only when it fits in the byte count of the input.
+    // Even one outlying index can put the last word far from the first.
+    if (Count > Indices.size() * sizeof(uint32_t) / sizeof(Word)) {
+      sortUnique(Indices);
+      Sparse = std::move(Indices);
+      return Sparse;
+    }
+    Words.resize(Count);
+    for (const uint32_t I : Indices) {
+      const uint32_t Offset = I - Base;
+      Words[Offset / WordBits].Present |= uint64_t{1} << (Offset % WordBits);
+    }
+    Indices.clear();
+    for (size_t I = 0; I < Words.size(); ++I) {
+      Word &W = Words[I];
+      W.Before = Indices.size();
+      for (uint64_t Bits = W.Present; Bits; Bits &= Bits - 1)
+        Indices.push_back(Base + I * WordBits + llvm::countr_zero(Bits));
+    }
+    return Indices;
+  }
+
+  std::optional<size_t> find(uint32_t Index) const {
+    if (Words.empty()) {
+      const size_t At = indexIn(Sparse, Index);
+      if (At == Sparse.size() || Sparse[At] != Index)
+        return std::nullopt;
+      return At;
+    }
+    if (Index < Base)
+      return std::nullopt;
+    const uint32_t Offset = Index - Base;
+    if (Offset / WordBits >= Words.size())
+      return std::nullopt;
+    const Word &W = Words[Offset / WordBits];
+    const uint64_t Mask = uint64_t{1} << (Offset % WordBits);
+    if (!(W.Present & Mask))
+      return std::nullopt;
+    return W.Before + llvm::popcount(W.Present & (Mask - 1));
+  }
+};
+
 class ValueTypes {
 public:
   ValueTypes(const PDBTypeStream &Types, uint16_t PointerBytes)
@@ -535,8 +603,7 @@ public:
 
   /// Reads the types \p Indices name, each once.
   void read(std::vector<uint32_t> Indices) {
-    sortUnique(Indices);
-    Known = std::move(Indices);
+    const auto Known = Positions.order(Indices);
     Values.resize(Known.size());
     // What only names a record: the definition is elsewhere in the stream.
     std::vector<uint32_t> Forward(Known.size());
@@ -559,9 +626,9 @@ public:
   }
 
   ValueType operator[](TypeIndex Index) const {
-    const size_t I = indexIn(Known, Index.getIndex());
-    return I < Known.size() && Known[I] == Index.getIndex() ? Values[I]
-                                                            : ValueType();
+    if (const auto I = Positions.find(Index.getIndex()))
+      return Values[*I];
+    return {};
   }
 
 private:
@@ -950,7 +1017,7 @@ private:
 
   const PDBTypeStream &Types;
   const uint16_t PointerBytes;
-  std::vector<uint32_t> Known;
+  TypePositions Positions;
   std::vector<ValueType> Values;
 };
 
