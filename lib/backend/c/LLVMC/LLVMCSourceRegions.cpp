@@ -128,26 +128,96 @@ struct LabeledSection {
   }
 };
 
-// A group of guarded reads can retry a common header and end at a
-// pure return. With no other entrance, keep the reads on their paths
-// and close the loop directly instead of labelling each read.
-void closeGuardedRetry(llvm::ArrayRef<Block> Blocks,
+// A group of guarded reads can retry a common header, or two
+// paths can join at a private terminal. With no other entrance,
+// keep the reads on their paths instead of labelling each read.
+void closeGuardedGroup(llvm::ArrayRef<Block> Blocks,
                        std::vector<LabeledSection> &Sections,
                        std::vector<unsigned> &Which,
                        std::vector<unsigned> &Position, size_t &Transfers,
                        size_t Work) {
   const unsigned N = Blocks.size();
   std::vector<unsigned> Seen(N, N), Group;
-  for (auto &S : Sections) {
-    const unsigned Root = S.Layout.front();
-    if (!Root || S.Incoming < 2 || LabeledSection::repeatReturn(Blocks[Root]))
-      continue;
+  // Each original body keeps its own edges. For every distinct
+  // external destination use a terminal, not a copy of its body.
+  auto Rebuild = [&](LabeledSection &Combined, unsigned Limit) {
+    for (unsigned From : Group) {
+      const auto &Part = Sections[Which[From]];
+      for (unsigned B : llvm::ArrayRef(Part.Layout).take_front(Part.Size)) {
+        Position[B] = Combined.Layout.size();
+        Combined.Layout.push_back(B);
+      }
+    }
+    Combined.Size = Combined.Layout.size();
+    std::vector<Block> Local;
+    Local.reserve(Combined.Size);
+    for (unsigned I = 0; I < Combined.Size; ++I) {
+      auto &B = Local.emplace_back(Blocks[Combined.Layout[I]]);
+      for (auto &E : B.Edges) {
+        auto &At = Position[E.Target];
+        // The scratch positions are reused between individual plans.
+        if (At >= Combined.Layout.size() || Combined.Layout[At] != E.Target) {
+          At = Combined.Layout.size();
+          Combined.Layout.push_back(E.Target);
+        }
+        E.Target = At;
+      }
+    }
+    // A pure return remains local on an edge that cannot fall
+    // through. Retain its block properties when planning the group.
+    for (unsigned T :
+         llvm::ArrayRef(Combined.Layout).drop_front(Combined.Size)) {
+      if (LabeledSection::repeatReturn(Blocks[T]))
+        Local.push_back(Blocks[T]);
+      else
+        Local.emplace_back();
+    }
+    // A failed read can make later definitions unavailable. No saved
+    // choices or sibling-scope uses may cross it.
+    auto Plan =
+        source_regions::build(Local, 0, source_regions::LocalScope::Block);
+    if (!Plan || Plan->Flags)
+      return false;
+    auto Shallow = [&](auto &&Self, const Region::List &Code,
+                       unsigned Depth) -> bool {
+      if (Depth > Limit)
+        return Code.empty();
+      for (const auto &R : Code)
+        for (const auto &Arm : R.Arms)
+          if (!Self(Self, Arm, Depth + 1))
+            return false;
+      return true;
+    };
+    if (!Shallow(Shallow, Plan->Code, 0))
+      return false;
+    Combined.Control = std::move(*Plan);
+    return true;
+  };
+  bool Changed = false;
+  // Closing the retry can also absorb its last guarded arm.
+  // Give it priority, regardless of the order of the blocks.
+  llvm::SmallVector<unsigned> Candidates;
+  for (const auto &S : Sections)
+    if (S.Incoming >= 2 &&
+        !LabeledSection::repeatReturn(Blocks[S.Layout.front()]))
+      Candidates.push_back(S.Layout.front());
+  for (const auto &S : Sections)
+    if (S.Incoming == 1 && Blocks[S.Layout.front()].KeepGuard &&
+        S.Layout.size() >= S.Size + 2)
+      Candidates.push_back(S.Layout.front());
+  for (unsigned Root : Candidates) {
+    auto &S = Sections[Which[Root]];
+    const bool Fork = S.Incoming == 1;
     // Do not cross a second entrance. Each section contributes its
     // distinct incoming transfers once; cancel each internal one once.
     Group.assign(1, Root);
     Seen[Root] = Root;
     unsigned Missing = 0, Back = 0, Inside = 0;
     for (size_t K = 0; K < Group.size(); ++K) {
+      // Two distinct non-return successors are needed. Do not
+      // grow a larger subgraph behind an unrelated guard.
+      if (Fork && K && Group.size() != 3)
+        break;
       const auto &Part = Sections[Which[Group[K]]];
       Work += Part.Layout.size();
       if (Work > limits::ir::kSourceRegionWork)
@@ -168,64 +238,102 @@ void closeGuardedRetry(llvm::ArrayRef<Block> Blocks,
         --Missing;
       }
     }
-    if (Missing || !Back)
+    // For a fork, two transfers leave the root. The only other
+    // transfer must be from one arm into the other. Neither
+    // can have another entrance. A retry must reach its root.
+    if (Missing)
       continue;
+    if (Fork) {
+      if (Back || Group.size() != 3 || Inside != 3)
+        continue;
+    } else if (!Back) {
+      continue;
+    }
 
-    // Keep each original body and edge, with external pure returns
-    // still addressable for the copies on their incoming edges.
     LabeledSection Combined;
-    for (unsigned From : Group) {
-      const auto &Part = Sections[Which[From]];
-      for (unsigned B : llvm::ArrayRef(Part.Layout).take_front(Part.Size)) {
-        Seen[B] = Root;
-        Position[B] = Combined.Layout.size();
-        Combined.Layout.push_back(B);
-      }
-    }
-    Combined.Size = Combined.Layout.size();
-    std::vector<Block> Local;
-    Local.reserve(Combined.Size);
-    for (size_t I = 0; I < Combined.Layout.size(); ++I) {
-      auto &B = Local.emplace_back(Blocks[Combined.Layout[I]]);
-      for (auto &E : B.Edges) {
-        const unsigned T = E.Target;
-        if (LabeledSection::repeatReturn(Blocks[T]) && Seen[T] != Root) {
-          Seen[T] = Root;
-          Position[T] = Combined.Layout.size();
-          Combined.Layout.push_back(T);
-        }
-        E.Target = Position[T];
-      }
-    }
-    // Only try one closed group. A failed read can make subsequent
-    // definitions unavailable: no saved choices or sibling-scope uses.
-    auto Plan =
-        source_regions::build(Local, 0, source_regions::LocalScope::Block);
-    if (!Plan || Plan->Flags)
-      return;
-    auto Shallow = [](auto &&Self, const Region::List &Code,
-                      unsigned Depth) -> bool {
-      if (Depth > limits::ir::kSourceRegionGuardDepth)
-        return Code.empty();
-      for (const auto &R : Code)
-        for (const auto &Arm : R.Arms)
-          if (!Self(Self, Arm, Depth + 1))
-            return false;
-      return true;
-    };
-    if (!Shallow(Shallow, Plan->Code, 0))
-      return;
+    if (!Rebuild(Combined, limits::ir::kSourceRegionGuardDepth))
+      break;
     Combined.Incoming = S.Incoming - Back;
-    Combined.Control = std::move(*Plan);
     Transfers -= Inside;
     for (unsigned From : Group)
       Sections[Which[From]].Layout.clear();
     S = std::move(Combined);
+    Changed = true;
+    break;
+  }
+
+  // The final test in a single-pass ladder can lead to further
+  // guarded checks that all leave for the same failure path. Let
+  // these checks break to it instead of labelling each next step.
+  for (auto &S : Sections) {
+    const auto &Code = S.Control.Code;
+    if (S.Layout.empty() || S.Control.Flags || Code.size() < 2 ||
+        Code.back().K != Region::Body || Code.back().Index < S.Size)
+      continue;
+    const auto &Scope = *std::prev(Code.end(), 2);
+    if (Scope.K != Region::DoWhile || Scope.Condition.K != Test::Constant ||
+        !Scope.Condition.Invert || Scope.Arms[0].empty())
+      continue;
+    const auto &Test = Scope.Arms[0].back();
+    if (Test.K != Region::If || !Test.Arms[1].empty() || Test.Arms[0].empty())
+      continue;
+    const auto &Next = Test.Arms[0].back();
+    if (Next.K != Region::Body || Next.Index < S.Size)
+      continue;
+    const unsigned Fail = S.Layout[Code.back().Index];
+    if (LabeledSection::repeatReturn(Blocks[Fail]))
+      continue;
+
+    Work += S.Layout.size();
+    if (Work > limits::ir::kSourceRegionWork)
+      break;
+    const unsigned Root = S.Layout.front();
+    Group.assign(1, Root);
+    unsigned At = S.Layout[Next.Index];
+    while (At != Root && At != Fail && Blocks[At].KeepGuard) {
+      const auto &Step = Sections[Which[At]];
+      if (Step.Incoming != 1 || Step.Control.Flags ||
+          Step.Layout.size() != Step.Size + 2)
+        break;
+      auto Exits = llvm::ArrayRef(Step.Layout).drop_front(Step.Size);
+      if (Exits[0] != Fail && Exits[1] != Fail)
+        break;
+      Work += Step.Layout.size();
+      if (Work > limits::ir::kSourceRegionWork)
+        break;
+      Group.push_back(At);
+      At = Exits[0] == Fail ? Exits[1] : Exits[0];
+    }
+    if (Work > limits::ir::kSourceRegionWork)
+      break;
+    if (Group.size() == 1 || At == Root ||
+        LabeledSection::repeatReturn(Blocks[At]) ||
+        llvm::is_contained(llvm::ArrayRef(S.Layout).drop_front(S.Size), At))
+      continue;
+
+    // No deeper than the scope and its final test. Preserve the
+    // fallthrough used when chaining this section to the next.
+    LabeledSection Combined;
+    if (!Rebuild(Combined, 2))
+      continue;
+    const auto &Plan = Combined.Control.Code;
+    if (Plan.empty() || Plan.back().K != Region::Body ||
+        Combined.Layout[Plan.back().Index] != Fail)
+      continue;
+    Combined.Incoming = S.Incoming;
+    for (unsigned From : llvm::ArrayRef(Group).drop_front()) {
+      Sections[Which[From]].Layout.clear();
+      --Sections[Which[Fail]].Incoming;
+      Transfers -= 2;
+    }
+    S = std::move(Combined);
+    Changed = true;
+  }
+  if (Changed) {
     llvm::erase_if(Sections,
                    [](const auto &Part) { return Part.Layout.empty(); });
     for (unsigned I = 0; I < Sections.size(); ++I)
       Which[Sections[I].Layout.front()] = I;
-    return;
   }
 }
 
@@ -275,7 +383,10 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
       Which[I] = Sections.size();
       Sections.emplace_back().Layout.push_back(I);
     }
-  if (Sections.size() == 1 || Sections.size() - 1 >= LabelBudget)
+  // A private guard chain can collapse a number of these entries.
+  // Count the visible sections after closing chains and repeating returns.
+  const size_t Entries = Sections.size();
+  if (Entries == 1 || LabelBudget < 2)
     return false;
   for (unsigned I = 0; I < N; ++I)
     if (!Entry[I]) {
@@ -325,7 +436,9 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
     S.Control = std::move(*Plan);
   }
 
-  closeGuardedRetry(Blocks, Sections, Which, Position, Transfers, Work);
+  closeGuardedGroup(Blocks, Sections, Which, Position, Transfers, Work);
+  if (Sections.size() > LabelBudget && Sections.size() == Entries)
+    return false;
 
   // The last jump can fall through when the destination is next. Form
   // chains from their heads first, without moving a branch or edge copy.
@@ -449,7 +562,7 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
   // Compare the explicit jumps left after laying out the chains, not
   // the temporary edges used to plan each section independently.
   Sections = std::move(Order);
-  return Transfers < LabelBudget;
+  return Sections.size() <= LabelBudget && Transfers < LabelBudget;
 }
 } // namespace
 
@@ -463,17 +576,52 @@ void LLVMCWriter::anchorRegionValue(const llvm::Instruction *I,
 const llvm::PHINode *
 LLVMCWriter::tryWritePhiReturn(const llvm::BasicBlock *From,
                                llvm::BasicBlock *To, int Level) {
-  auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(To->getTerminator());
   auto *Phi = llvm::dyn_cast<llvm::PHINode>(&To->front());
-  if (!Ret || !Phi || Ret->getReturnValue() != Phi || !Phi->hasOneUse() ||
-      InferredVoid || ReturnsNoValue || !PointerReturnType.empty() ||
-      DeferredUnknownFlags.count(Phi) || ValueTexts.count(Phi))
-    return nullptr;
-  const auto *Ty = Phi->getType();
-  if (!Ty->isIntegerTy(8) && !Ty->isIntegerTy(16) && !Ty->isIntegerTy(32) &&
-      !Ty->isIntegerTy(64))
+  auto Single = [&](const llvm::PHINode *P) {
+    if (!P || !P->hasOneUse() || DeferredUnknownFlags.count(P) ||
+        ValueTexts.count(P))
+      return false;
+    const auto *Ty = P->getType();
+    return Ty->isIntegerTy(8) || Ty->isIntegerTy(16) || Ty->isIntegerTy(32) ||
+           Ty->isIntegerTy(64);
+  };
+  if (!Single(Phi) || InferredVoid || ReturnsNoValue ||
+      !PointerReturnType.empty())
     return nullptr;
   auto *In = Phi->getIncomingValueForBlock(From);
+  auto *Last = To;
+  auto *Result = Phi;
+  llvm::CastInst *View = nullptr;
+  // A split SEH return can pass through a shared integer view. The
+  // caller checked the scopes and excluded other work in both blocks.
+  if (auto *Edge = llvm::dyn_cast<llvm::UncondBrInst>(To->getTerminator())) {
+    auto *C = llvm::dyn_cast<llvm::ConstantInt>(In);
+    if (!C)
+      return nullptr;
+    Last = Edge->getSuccessor(0);
+    Result = llvm::dyn_cast<llvm::PHINode>(&Last->front());
+    if (!Single(Result))
+      return nullptr;
+    // Prior narrowing can leave a same-width PHI copy.
+    auto *Input = Result->getIncomingValueForBlock(To);
+    if (Input != Phi) {
+      View = llvm::dyn_cast<llvm::CastInst>(Input);
+      if (!View || View->getParent() != To || View->getOperand(0) != Phi ||
+          !View->hasOneUse() ||
+          !llvm::isa<llvm::ZExtInst, llvm::SExtInst, llvm::TruncInst>(View) ||
+          View->hasPoisonGeneratingFlags() ||
+          DeferredUnknownFlags.count(View) || ValueTexts.count(View))
+        return nullptr;
+      const auto Width = Result->getType()->getIntegerBitWidth();
+      In = llvm::ConstantInt::get(C->getContext(),
+                                  llvm::isa<llvm::SExtInst>(View)
+                                      ? C->getValue().sext(Width)
+                                      : C->getValue().zextOrTrunc(Width));
+    }
+  }
+  auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(Last->getTerminator());
+  if (!Ret || Ret->getReturnValue() != Result)
+    return nullptr;
   if (!llvm::isa<llvm::ConstantInt>(In) &&
       (!ValNames.count(In) || Analysis.Inlinable.count(In) ||
        DeferredUnknownFlags.count(In) || ValueTexts.count(In)))
@@ -482,9 +630,15 @@ LLVMCWriter::tryWritePhiReturn(const llvm::BasicBlock *From,
   noteLabelPlace(From);
   llvm::SaveAndRestore<const llvm::Instruction *> Context(
       EmittingInstruction, From->getTerminator());
-  auto Value = argumentOperand(*Phi, In);
+  auto Value = argumentOperand(*Result, In);
   anchorRegionValue(Phi, Value);
   noteLabelPlace(To);
+  if (View)
+    anchorRegionValue(View, Value);
+  if (Result != Phi) {
+    anchorRegionValue(Result, Value);
+    noteLabelPlace(Ret->getParent());
+  }
   EmittingInstruction = Ret;
   const auto Event =
       SourceRecorder ? SourceRecorder->instruction(*Ret) : std::nullopt;
@@ -877,7 +1031,8 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
   // local unnecessary if we can return the selected value directly.
   auto ReturnCopy = [&](llvm::BasicBlock *From, llvm::BasicBlock *To,
                         int Level) {
-    if (To->front().getNextNode() != To->getTerminator())
+    if (!llvm::isa<llvm::ReturnInst>(To->getTerminator()) ||
+        To->front().getNextNode() != To->getTerminator())
       return false;
     const auto *Phi = tryWritePhiReturn(From, To, Level);
     if (Phi)

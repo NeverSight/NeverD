@@ -2099,6 +2099,197 @@ uint32_t missing(void) { __builtin_trap(); }
   }
 }
 
+TEST(LLVMCImageRegions, GuardedArmsCanShareAPrivateTerminal) {
+  // A failure is consumed only on its own edge. The ordinary switch
+  // path is defined and can also enter the join without either read.
+  for (bool Outside : {false, true}) {
+    SCOPED_TRACE(Outside);
+    std::string IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  switch i32 %seed, label %other [i32 0, label %zero
+                                 i32 -1, label %allbits]
+zero:
+  call void @observe(i32 4, i32 %n)
+  br label %choose
+allbits:
+  call void @observe(i32 5, i32 %n)
+  br label %choose
+other:
+  call void @observe(i32 6, i32 %n)
+  br label %choose
+choose:
+  %cold = icmp eq i32 %n, 7
+  br i1 %cold, label %first, label %normal
+normal:
+  ret i32 %n
+first:
+  %left = call i32 @missing()
+  call void @observe(i32 1, i32 %left)
+  %once = icmp eq i32 %seed, 0
+  br i1 %once, label %join, label %second
+second:
+  %right = call i32 @missing()
+  call void @observe(i32 2, i32 %right)
+  br label %join
+join:
+  %answer = phi i32 [ %n, %first ], [ %seed, %second ]
+  call void @observe(i32 3, i32 %answer)
+  ret i32 %answer
+})";
+    if (Outside) {
+      replaceAll(IR, "ret i32 %n", "br label %join");
+      replaceAll(IR, "[ %seed, %second ]",
+                 "[ %seed, %second ], [ %n, %normal ]");
+    }
+    neverd::BinaryImage Image;
+    ExerciseSymbols Debug;
+    for (bool Typed : {false, true}) {
+      SCOPED_TRACE(Typed);
+      Debug.Typed = Typed;
+      const auto C = emit(IR, &Image, &Debug);
+      const llvm::StringRef Text(C);
+      if (!Outside) {
+        EXPECT_FALSE(Text.contains("goto L_join;")) << C;
+        EXPECT_FALSE(Text.contains("L_join:")) << C;
+        EXPECT_LE(Text.count("goto "), 1u) << C;
+      }
+      EXPECT_EQ(Text.count("__builtin_trap()"), 2u) << C;
+      EXPECT_EQ(Text.count("observe(1, (__builtin_trap()"), 1u) << C;
+      EXPECT_EQ(Text.count("observe(2, (__builtin_trap()"), 1u) << C;
+      EXPECT_EQ(Text.count("observe(3, "), 1u) << C;
+      // A second entrance to the join must not execute either
+      // guarded read. Its own PHI value must reach the observation.
+      auto H = harness(R"(
+        if (n == 7) continue;
+        expect(seed == 0 ? 4 : seed == UINT32_MAX ? 5 : 6, n);
+        SHARED
+        expected = n;
+      )");
+      replaceAll(H, "SHARED", Outside ? "expect(3,n);" : "");
+      H += R"(
+uint32_t missing(void) { __builtin_trap(); }
+)";
+      runOracle(IR, C, H);
+    }
+  }
+}
+
+TEST(LLVMCImageRegions, GuardedChecksCanBreakToTheSameFailurePath) {
+  // With a dispatch there are already many addressable labels.
+  // A short entry must not be rejected for its smaller label budget.
+  for (bool Dispatch : {false, true}) {
+    SCOPED_TRACE(Dispatch);
+    for (bool Outside : {false, true}) {
+      SCOPED_TRACE(Outside);
+      std::string IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  call void @observe(i32 1, i32 %n)
+  %zero = icmp eq i32 %n, 0
+  br i1 %zero, label %fail, label %next
+next:
+  call void @observe(i32 2, i32 %n)
+  %small = icmp ult i32 %n, 5
+  br i1 %small, label %fail, label %check
+check:
+  call void @observe(i32 3, i32 %n)
+  %large = icmp ugt i32 %n, 9
+  br i1 %large, label %fail, label %low
+low:
+  call void @observe(i32 4, i32 %n)
+  %lowbit = and i32 %n, 1
+  %even = icmp eq i32 %lowbit, 0
+  br i1 %even, label %fail, label %last
+last:
+  call void @observe(i32 5, i32 %n)
+  %invalid = icmp eq i32 %n, 7
+  br i1 %invalid, label %first, label %fail
+first:
+  %x = call i32 @missing()
+  call void @observe(i32 6, i32 %x)
+  %left = icmp eq i32 %seed, 0
+  br i1 %left, label %fail, label %second
+second:
+  %y = call i32 @missing()
+  call void @observe(i32 7, i32 %y)
+  %right = icmp eq i32 %seed, 1
+  br i1 %right, label %fail, label %other
+fail:
+  call void @observe(i32 8, i32 %seed)
+  br label %done
+other:
+  %z = call i32 @missing()
+  call void @observe(i32 9, i32 %z)
+  br label %done
+done:
+  %answer = phi i32 [ %n, %fail ], [ %seed, %other ]
+  ret i32 %answer
+})";
+      if (Dispatch)
+        replaceAll(IR, "entry:\n", R"(entry:
+  switch i32 %seed, label %ordinary [i32 0, label %zero_seed
+                                    i32 -1, label %last_seed]
+zero_seed:
+  call void @observe(i32 10, i32 %n)
+  br label %initial
+last_seed:
+  call void @observe(i32 11, i32 %n)
+  br label %initial
+ordinary:
+  call void @observe(i32 12, i32 %n)
+  br label %initial
+initial:
+)");
+      if (Outside)
+        replaceAll(IR, "entry:\n",
+                   "entry:\n  %alt = icmp eq i32 %n, 13\n  br i1 %alt, label "
+                   "%second, label %start\nstart:\n");
+      neverd::BinaryImage Image;
+      ExerciseSymbols Debug;
+      for (bool Typed : {false, true}) {
+        SCOPED_TRACE(Typed);
+        Debug.Typed = Typed;
+        const auto C = emit(IR, &Image, &Debug);
+        const llvm::StringRef Text(C);
+        if (!Outside) {
+          EXPECT_FALSE(Text.contains("goto L_first;")) << C;
+          EXPECT_FALSE(Text.contains("goto L_second;")) << C;
+          EXPECT_LE(Text.count("goto "), 1u) << C;
+        }
+        EXPECT_EQ(Text.count("__builtin_trap()"), 3u) << C;
+        EXPECT_EQ(Text.count("observe(6, (__builtin_trap()"), 1u) << C;
+        EXPECT_EQ(Text.count("observe(7, (__builtin_trap()"), 1u) << C;
+        EXPECT_EQ(Text.count("observe(8, "), 1u) << C;
+        EXPECT_EQ(Text.count("observe(9, (__builtin_trap()"), 1u) << C;
+        auto H = harness(R"(
+        if (n == 7 || (OUTSIDE && n == 13)) continue;
+        if (DISPATCH) expect(seed == 0 ? 10 : seed == UINT32_MAX ? 11 : 12,n);
+        expect(1,n);
+        if (n != 0) expect(2,n);
+        if (n >= 5) expect(3,n);
+        if (n >= 5 && n <= 9) {
+          expect(4,n);
+          if (n & 1) expect(5,n);
+        }
+        expect(8,seed);
+        expected = n;
+      )");
+        replaceAll(H, "DISPATCH", Dispatch ? "1" : "0");
+        replaceAll(H, "OUTSIDE", Outside ? "1" : "0");
+        H += R"(
+uint32_t missing(void) { __builtin_trap(); }
+)";
+        runOracle(IR, C, H);
+      }
+    }
+  }
+}
+
 TEST(LLVMCImageRegions, AGuardedRetryExitsWithItsOwnValue) {
   const char *IR = R"(
 declare void @observe(i32, i32)
