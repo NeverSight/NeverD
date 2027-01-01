@@ -6,6 +6,7 @@ Other arguments go to `neverd-cli` (entry/NeverDEntry.cpp). Both programs run
 the same arguments here, started under one name, and give the same text, the
 same messages and the same exit status."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -40,6 +41,14 @@ PLAIN = (
     "safety/fixtures/elf-profiles/binaries/riscv64",
 )
 X64 = FIXTURES / PLAIN[0]
+
+
+def cartridge(body):
+    header = bytearray(0xd0)
+    header[:4] = (0xea000032).to_bytes(4, "little")
+    header[0xb2] = 0x96
+    header[0xbd] = (-0x19 - sum(header[0xa0:0xbd])) & 0xff
+    return header + body
 
 
 class LightEntry(unittest.TestCase):
@@ -95,12 +104,7 @@ class LightEntry(unittest.TestCase):
                 self.assertTrue(self.alone("objdump", *args))
 
         rom = self.root / "homebrew.bin"
-        data = bytearray(0xd8)
-        data[0:4] = (0xea000032).to_bytes(4, "little")
-        data[0xb2] = 0x96
-        data[0xbd] = 0x51
-        data[0xd0:0xd4] = (0xe12fff1e).to_bytes(4, "little")
-        rom.write_bytes(data + b"SRAM_V110")
+        rom.write_bytes(cartridge(bytes.fromhex("1e ff 2f e1 00 00 00 00") + b"SRAM_V110"))
         args = ("objdump", "--json", "--table=save_libraries",
                 "--segments", rom, "--headers")
         status, text, _, _ = self.both(*args)
@@ -155,6 +159,53 @@ class LightEntry(unittest.TestCase):
         status, _, _, written = self.both("fast-decompile", "-o", "out.c", X64)
         self.assertEqual(status, 0)
         self.assertEqual(written, self.both("fast-decompile", X64, "-o", "out.c")[3])
+
+    def check_thumb_function(self, image, entry):
+        self.assertEqual(entry & 1, 1)
+        tagged = f"--func={entry:#x}"
+        address = f"--func={entry - 1:#x}"
+        for command in [("fast-decompile",), ("decompile",), ("decompile", "--llvm"),
+                        ("disasm",), ("disasm", "--json"), ("cfg",)]:
+            with self.subTest(command=command):
+                expected = self.both(*command, image, address)
+                self.assertEqual(expected[0], 0, expected[2])
+                self.assertNotIn(expected[1].strip(), (b"", b"[]"))
+                self.assertNotIn(b"decode failure", expected[1])
+                self.assertEqual(self.both(*command, image, tagged), expected)
+
+    def test_thumb_function_pointer(self):
+        image = FIXTURES / "types/fixtures/linux_libc_calls_arm"
+        entry = int.from_bytes(image.read_bytes()[24:28], "little")
+        self.check_thumb_function(image, entry)
+        self.assertTrue(self.alone("fast-decompile", image, f"--func={entry:#x}"))
+
+    def test_discovered_thumb_function_pointer(self):
+        # ARM reset code loads a Thumb pointer from a literal pool and
+        # branches through r3. The destination has no symbol table entry.
+        image = self.root / "thumb.gba"
+        image.write_bytes(cartridge(bytes.fromhex(
+            "00 30 9f e5 13 ff 2f e1 e1 00 00 08 00 00 00 00 07 30 70 47"
+        )))
+        self.check_thumb_function(image, 0x80000e1)
+        # The literal itself is data.
+        status, _, _, _ = self.both("fast-decompile", image, "--func=0x80000d9")
+        self.assertNotEqual(status, 0)
+
+    def test_odd_x86_entry(self):
+        image = FIXTURES / "types/fixtures/linux_libc_calls_x86"
+        status, text, _, _ = self.both("disasm", "--json", image, "--func=0x16e9")
+        self.assertEqual(status, 0)
+        self.assertEqual(int(json.loads(text)[0]["addr"], 16), 0x16e9)
+
+    def test_not_a_thumb_function_pointer(self):
+        image = FIXTURES / "types/fixtures/linux_libc_calls_arm"
+        # Size is ARM code. The second halfword of _start is not an entry.
+        for address in (0x10401, 0x103ab, 0x1000103a9):
+            with self.subTest(address=address):
+                option = f"--func={address:#x}"
+                status, _, _, _ = self.both("fast-decompile", image, option)
+                self.assertNotEqual(status, 0)
+                self.assertFalse(self.alone("fast-decompile", image, option))
 
     def test_listed_elf_entry(self):
         for name in ("mips", "mips64"):

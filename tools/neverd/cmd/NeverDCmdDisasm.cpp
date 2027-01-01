@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/sdk/capi/FunctionListStream.h"
+#include "../../../lib/sdk/capi/FunctionSelector.h"
 #include "../../../lib/sdk/capi/KernelTextExport.h"
 #include "../NeverDCLI.h"
 
@@ -55,7 +56,7 @@ int findFunction(neverd_session_t Sess, const std::string &FuncId) {
   neverd_va_t Addr = 0;
   if (!parseHexAddress(FuncId, Addr))
     return -1;
-  return neverd_func_find_by_addr(Sess, Addr);
+  return neverd_func_find_by_addr(Sess, nd_cli_function_address(Sess, Addr));
 }
 
 bool renderDotToSvg(StringRef DotPath, StringRef SvgPath) {
@@ -147,13 +148,25 @@ std::optional<neverd_va_t> namedFunctionEntry(neverd_session_t Sess,
   return std::nullopt;
 }
 
+/// The text and graph readers take a name or address as text. Preserve
+/// the spelling and name lookup unless a pointer denotes a known entry.
+std::string functionSelector(neverd_session_t Sess, const std::string &Text) {
+  if (const auto Address = parseAddrArg(Text)) {
+    const auto Entry = nd_cli_function_address(Sess, *Address);
+    if (Entry != *Address && !namedFunctionEntry(Sess, Text))
+      return "0x" + utohexstr(Entry);
+  }
+  return Text;
+}
+
 int runDisasm(neverd_session_t Sess) {
+  const std::string FuncId = functionSelector(Sess, DisasmFunc.getValue());
   // The text view also admits loader symbols. The other views start at
   // the requested address, even when no listed function begins there.
   auto disasmEntry = [&]() -> std::optional<uint64_t> {
-    if (auto Entry = namedFunctionEntry(Sess, DisasmFunc.getValue()))
+    if (auto Entry = namedFunctionEntry(Sess, FuncId))
       return Entry;
-    return parseAddrArg(DisasmFunc);
+    return parseAddrArg(FuncId);
   };
   if (!RegisterQuery.empty() || InstructionPC.getNumOccurrences()) {
     const auto Entry = disasmEntry();
@@ -202,8 +215,8 @@ int runDisasm(neverd_session_t Sess) {
       neverd_free_string(Json);
     }
   } else {
-    const char *Text = neverd_disasm_text(Sess, DisasmFunc.getValue().c_str(),
-                                          DisasmAnnotate ? 1 : 0);
+    const char *Text =
+        neverd_disasm_text(Sess, FuncId.c_str(), DisasmAnnotate ? 1 : 0);
     if (Text) {
       outs() << "\n" << Text;
       neverd_free_string(Text);
@@ -288,7 +301,7 @@ int runCfg(neverd_session_t Sess) {
   }
 
   const char *InPath = InputFile.getValue().c_str();
-  std::string FuncId = DisasmFunc.getValue();
+  std::string FuncId = functionSelector(Sess, DisasmFunc.getValue());
 
   // Analyze the function alone, as the workbench does, so that another
   // function of the program cannot fail its graph.
