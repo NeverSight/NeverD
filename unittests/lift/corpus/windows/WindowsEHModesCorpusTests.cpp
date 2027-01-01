@@ -3188,10 +3188,9 @@ TEST(WindowsEHModesCorpus, StartupUsesLiftedHandlerAndOmittedMain) {
 }
 
 TEST(WindowsEHModesCorpus, OmittedMainNeedsTheFullArgumentSequence) {
-  const auto Input =
-      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
-      "corpus/windows-eh/msvc/vs2019/x86/native/gs/o0/abi-probe/"
-      "cxx_eh_probe-msvc-x86-native-gs-o0.exe";
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe";
   auto File = MemoryBuffer::getFile(Input.string());
   ASSERT_TRUE(File);
   const auto Bytes = (*File)->getBuffer();
@@ -4600,17 +4599,26 @@ TEST(WindowsEHModesCorpus, ASetjmpInACxxStateHasItsEntryInTheTable) {
 TEST(WindowsEHModesCorpus, ALoopInsideAFinallyScopeStaysInItsTry) {
   const std::string Source = sourceOf(
       {"xcpt4", "msvc", "x86_64", "fh3", false, "o0"}, /*LLVMC=*/false);
+  // The zero-counter exit precedes the nested tries. The retry in
+  // the inner try is explicit; after __leave the loop repeats by
+  // falling through, still inside the same outer try.
+  const StringRef Function = functionIn(Source, "140004700");
+  EXPECT_EQ(Function.count("break;"), 1u) << Function.str();
+  EXPECT_EQ(Function.count("continue;"), 1u) << Function.str();
   EXPECT_TRUE(holdsInOrder(
-      functionIn(Source, "140004700"),
+      Function,
       {"__neverd_seh_held __neverd_seh_general\nint64_t sub_140004700(",
        "    __try {\n        __try {\n            __neverd_seh_hold();\n"
        "            __try {\n                while (1) {\n"
        "                    __neverd_seh_edge();\n                    if (",
-       "__try {", "__try {", "== 10) {", "goto L_140004824;",
-       "} __except (EXCEPTION_EXECUTE_HANDLER) {", "continue;", "} __finally {",
-       "if (AbnormalTermination()) {",
-       "} __except (EXCEPTION_EXECUTE_HANDLER) {", "__leave;", "continue;",
-       "break;\n                }\n            } __finally {",
+       " == 0) {\n                        break;\n                    }\n"
+       "                    __try {",
+       "__try {", "== 10) {", "goto L_140004824;",
+       "} __except (EXCEPTION_EXECUTE_HANDLER) {", " == 1) {", "continue;",
+       "} __finally {", "if (AbnormalTermination()) {",
+       "} __except (EXCEPTION_EXECUTE_HANDLER) {",
+       "__leave;\n                    }\n                }\n"
+       "            } __finally {",
        "if (AbnormalTermination()) {",
        "        } __except (EXCEPTION_EXECUTE_HANDLER) {", "    } __finally {",
        "if (AbnormalTermination()) {", "L_140004824:"}));
