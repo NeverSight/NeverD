@@ -3214,6 +3214,31 @@ TypeRef LLVMCWriter::boundIntegerResult(const llvm::Function &Fn) const {
   return Result;
 }
 
+// A direct call can still have a machine-word result when the definition is
+// outside the selection. Neither the name nor a discarded result proves void.
+// Use the same entry's authenticated return and fixed argument placement.
+static std::optional<FunctionSym>
+nativeVoidDeclaration(const llvm::Function &Fn, const DebugContext &Debug,
+                      const CEmitterOptions &Opts) {
+  if (!Debug.hasAuthenticatedFunctionSignatures())
+    return std::nullopt;
+  auto Entry = rewrite_source::getOriginalVA(Fn);
+  if (!Entry) {
+    llvm::consumeError(Entry.takeError());
+    return std::nullopt;
+  }
+  if (!*Entry || Debug.resolveAuthenticatedReturnValueState(**Entry).Kind !=
+                     AuthenticatedReturnKind::NoValue)
+    return std::nullopt;
+  auto Source = Debug.resolveCallee(**Entry);
+  if (!Source || Source->Addr != **Entry || !Source->ReturnType ||
+      Source->ReturnType->Kind != NdTypeKind::Void ||
+      !libc::fixedIntegerCallArguments(*Source, Opts.TheArch, Opts.Format,
+                                       &Debug))
+    return std::nullopt;
+  return Source;
+}
+
 void LLVMCWriter::prepareSourceImportPrototypes(llvm::Module &Mod) {
   SourceImportPrototypes.clear();
   if (!Dbg || Opts.PreserveLLVMFunctionTypes)
@@ -3258,8 +3283,13 @@ void LLVMCWriter::prepareSourceImportPrototypes(llvm::Module &Mod) {
         // contract used for other imported prototypes; keep the carrier
         // checks below before replacing a machine declaration or argument.
         if (!Source || (Source->PrototypeLibrary.empty() &&
-                        !Source->ExplicitEntryDeclaration))
-          continue;
+                        !Source->ExplicitEntryDeclaration)) {
+          if (!Direct)
+            continue;
+          Source = nativeVoidDeclaration(*Direct, *Dbg, Opts);
+          if (!Source)
+            continue;
+        }
         bool Fits =
             Source->PlatformConvention &&
             Source->CallConv != DebugCallConv::Fastcall &&

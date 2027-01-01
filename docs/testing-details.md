@@ -31731,7 +31731,11 @@ all three native containers. `NeverDLLVMCSourcePointerTests` executes object
 pointer and callback argument/result bridges at O0/O2 with UBSan, including
 caller-before-callee order, typedefs on integer and LLVM pointer carriers,
 mismatched source pointer widths, selected externals and preserved LLVM
-prototypes. The native pointer suite compiles a complete public MinGW toy and
+prototypes. For an omitted direct callee, compile its authenticated void
+pointer declaration and the caller with the actual definition. Check an
+untrusted declaration, a non-entry address, a different return kind,
+non-platform placement and a second call that still reads the result.
+The native pointer suite compiles a complete public MinGW toy and
 checks both matching CRT layouts and rejection of mismatched MSVCRT/UCRT
 headers or same-offset fields of a different type. These source checks do not certify native kernel or ARM64 execution.
 

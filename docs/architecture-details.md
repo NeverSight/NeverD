@@ -32420,7 +32420,15 @@ The private SVE bitmap probe consumes the length but does not return it.
 Only publish a parameterless probe when the ZCR_EL1 write and the direct
 length query are present and the query's actual register effects prove
 that no path observes the incoming bitmap pointer. Selecting just the
-caller still requires both bodies. The KVM timer run update takes one
+caller still requires both bodies. A debug declaration can instead retain
+the source bitmap pointer: passing its address and reading it in the body
+are distinct facts. For a direct call to an omitted definition, LLVMC can
+use the exact entry's authenticated void result and fixed integer or pointer
+parameters. The same declaration controls the argument conversions. Every
+selected call must fit and none may read a machine result. A name or an
+unused return register alone does not establish a void declaration.
+
+The KVM timer run update takes one
 vCPU pointer and returns void, not the preceding timer predicate.
 
 For an untyped wrapper that forwards a declared W0 result on every exit,

@@ -40,6 +40,15 @@ class PointerContext final : public NullDebugContext {
 public:
   std::map<va_t, FunctionSym> Functions;
   std::vector<va_t> BoundEntries;
+  std::map<va_t, AuthenticatedReturnValueState> Returns;
+  bool hasAuthenticatedFunctionSignatures() const override {
+    return !Returns.empty();
+  }
+  AuthenticatedReturnValueState
+  resolveAuthenticatedReturnValueState(va_t Entry) const override {
+    const auto It = Returns.find(Entry);
+    return It == Returns.end() ? AuthenticatedReturnValueState{} : It->second;
+  }
   llvm::ArrayRef<va_t> boundFunctionEntries() const override {
     return BoundEntries;
   }
@@ -295,6 +304,104 @@ int main(void) {
 )c";
   source_call_execution_test::compileAndRun(
       Program, {"-O2", "-Werror=incompatible-pointer-types"});
+}
+
+TEST(LLVMCSourcePointers, OmittedVoidCalleeKeepsItsAuthenticatedPointer) {
+  // Only the caller is selected. Its machine call has an unused word result,
+  // while the omitted definition takes a pointer and returns nothing.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @advance(i64)
+    define void @update(i64 %address) {
+      call i64 @advance(i64 %address)
+      ret void
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  constexpr va_t Entry = 0x2000;
+  rewrite_source::setOriginalVA(*Module->getFunction("advance"), Entry);
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[Entry];
+  Signature.Addr = Entry;
+  Signature.Name = "advance";
+  Signature.Params = {{"cursor", NdType::makePtr(NdType::makeInt(8, false))}};
+  Signature.ReturnType = NdType::makeVoid();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  const auto Emit = [&] {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    return Source;
+  };
+  const auto ExpectMachine = [&] {
+    const auto Source = Emit();
+    EXPECT_NE(Source.find("uint64_t advance(uint64_t);"), std::string::npos)
+        << Source;
+  };
+  ExpectMachine();
+  Debug.Returns[Entry] = {AuthenticatedReturnKind::Integer, 8};
+  ExpectMachine();
+  Debug.Returns[Entry] = {AuthenticatedReturnKind::NoValue, 0};
+  Signature.Addr = Entry - 4;
+  Signature.Size = 8;
+  ExpectMachine();
+  Signature.Addr = Entry;
+  Signature.PlatformConvention = false;
+  ExpectMachine();
+  Signature.PlatformConvention = true;
+  Options.PreserveLLVMFunctionTypes = true;
+  ExpectMachine();
+  Options.PreserveLLVMFunctionTypes = false;
+  const auto Source = Emit();
+  ASSERT_NE(Source.find("void advance("), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+void advance(uint64_t *cursor) { ++*cursor; }
+int main(void) {
+  uint64_t value = UINT64_C(0x100000003);
+  update((uintptr_t)&value);
+  return value != UINT64_C(0x100000004);
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level});
+}
+
+TEST(LLVMCSourcePointers, OneLiveCallKeepsTheOmittedResultForAllCallers) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @consume(i64)
+    define i64 @observe(i64 %address) {
+      %word = call i64 @consume(i64 %address)
+      call i64 @consume(i64 %address)
+      ret i64 %word
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  constexpr va_t Entry = 0x2000;
+  rewrite_source::setOriginalVA(*Module->getFunction("consume"), Entry);
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[Entry];
+  Signature.Addr = Entry;
+  Signature.Name = "consume";
+  Signature.Params = {{"cursor", NdType::makePtr(NdType::makeInt(8, false))}};
+  Signature.ReturnType = NdType::makeVoid();
+  Debug.Returns[Entry] = {AuthenticatedReturnKind::NoValue, 0};
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+  EXPECT_NE(Source.find("uint64_t consume(uint64_t);"), std::string::npos)
+      << Source;
 }
 
 TEST(LLVMCSourcePointers, LiveMachineResultOutranksASyntheticVoidMember) {
