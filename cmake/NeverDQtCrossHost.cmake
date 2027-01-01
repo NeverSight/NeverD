@@ -1,0 +1,77 @@
+# Official Qt Windows ARM64 cross kits ship host-tool wrappers that point at
+# the Qt build machine. Redirect those wrappers to QT_HOST_PATH when the
+# recorded host executable is missing.
+
+function(neverd_qt_host_tool_path kit_bin host_prefix tool out_var)
+  set(_host_tool "${host_prefix}/bin/${tool}")
+  if(EXISTS "${_host_tool}")
+    set(${out_var} "${_host_tool}" PARENT_SCOPE)
+  else()
+    set(${out_var} "" PARENT_SCOPE)
+  endif()
+endfunction()
+
+function(neverd_redirect_qt_cross_host_tools)
+  if(NOT WIN32 OR NOT CMAKE_CROSSCOMPILING)
+    return()
+  endif()
+  if(NOT Qt6_DIR)
+    return()
+  endif()
+
+  get_filename_component(_qt_cmake "${Qt6_DIR}" ABSOLUTE)
+  get_filename_component(_qt_prefix "${_qt_cmake}/../../.." ABSOLUTE)
+  set(_kit_bin "${_qt_prefix}/bin")
+  if(NOT IS_DIRECTORY "${_kit_bin}")
+    return()
+  endif()
+
+  set(_host_prefix "${QT_HOST_PATH}")
+  if(_host_prefix STREQUAL "" OR NOT IS_DIRECTORY "${_host_prefix}")
+    get_filename_component(_kit_name "${_qt_prefix}" NAME)
+    if(_kit_name MATCHES "arm64")
+      get_filename_component(_kits "${_qt_prefix}" DIRECTORY)
+      if(IS_DIRECTORY "${_kits}/msvc2022_64")
+        set(_host_prefix "${_kits}/msvc2022_64")
+      endif()
+    endif()
+  endif()
+  if(_host_prefix STREQUAL "" OR NOT IS_DIRECTORY "${_host_prefix}/bin")
+    return()
+  endif()
+
+  set(_wrappers
+    "host-qtpaths6.bat|qtpaths6.exe"
+    "host-qtpaths.bat|qtpaths6.exe"
+    "host-qmake6.bat|qmake6.exe"
+    "host-qmake.bat|qmake6.exe")
+  foreach(_entry IN LISTS _wrappers)
+    string(REPLACE "|" ";" _parts "${_entry}")
+    list(GET _parts 0 _bat_name)
+    list(GET _parts 1 _tool_name)
+    set(_bat "${_kit_bin}/${_bat_name}")
+    if(NOT EXISTS "${_bat}")
+      continue()
+    endif()
+    file(READ "${_bat}" _text)
+    set(_needs_redirect FALSE)
+    if(_text MATCHES "([A-Za-z]:[\\\\/][^ \r\n]+\\.exe|\\\\Users\\\\[^ \r\n]+\\.exe)")
+      file(TO_CMAKE_PATH "${CMAKE_MATCH_1}" _recorded)
+      if(NOT EXISTS "${_recorded}")
+        set(_needs_redirect TRUE)
+      endif()
+    endif()
+    if(NOT _needs_redirect)
+      continue()
+    endif()
+    neverd_qt_host_tool_path("${_kit_bin}" "${_host_prefix}" "${_tool_name}" _host_tool)
+    if(_host_tool STREQUAL "")
+      message(FATAL_ERROR
+        "Qt cross kit host wrapper ${_bat} is unusable and ${_tool_name} was not found under ${_host_prefix}")
+    endif()
+    file(TO_NATIVE_PATH "${_host_tool}" _host_tool_native)
+    file(WRITE "${_bat}"
+      "@echo off\r\n\"${_host_tool_native}\" -qtconf \"%~dp0\\target_qt.conf\" %*\r\n")
+    message(STATUS "Redirected Qt host wrapper ${_bat_name} to ${_host_tool}")
+  endforeach()
+endfunction()
