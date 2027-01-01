@@ -1319,6 +1319,18 @@ void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent,
     c_stub::endSEHTransfer(OS, Indent);
 }
 
+std::string HighCWriter::discardedIntrinsicText(const HighExpr &E,
+                                                std::string Text) const {
+  // A vector instruction returns its register bits through a bit cast.
+  // In a statement the operands still run, but no one takes those bits.
+  if (E.Kind == ExprKind::Call && E.IntrinsicId != Intrinsic::None) {
+    std::string Storage;
+    if (plainText(Text, Storage).starts_with("__builtin_bit_cast("))
+      return "(void)(" + Text + ")";
+  }
+  return Text;
+}
+
 void HighCWriter::writeActingParts(const HighExpr &E, int Indent) {
   for (const HighExpr *Part : highActingParts(E)) {
     emitIndent(Indent);
@@ -3549,7 +3561,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
       OS << (Stmt.Val->Kind == ExprKind::Store
                  ? statementText(exprStr(*Stmt.Val))
-                 : exprStr(*Stmt.Val))
+                 : discardedIntrinsicText(*Stmt.Val, exprStr(*Stmt.Val)))
          << ";" << intrinsicInstructionComment(*Stmt.Val) << "\n";
     }
     break;

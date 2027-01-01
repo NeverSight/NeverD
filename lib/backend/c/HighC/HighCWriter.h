@@ -3264,6 +3264,8 @@ public:
   /// The C type \p Type of a prototype on this target: `WINAPI` is stdcall
   /// on 32-bit x86 and nothing elsewhere.
   std::string prototypeType(std::string_view Type) const;
+  /// The final C expression of an instruction whose result is unused.
+  std::string discardedIntrinsicText(const HighExpr &E, std::string Text) const;
   /// The call a statement makes for its effect alone, whose result no
   /// conversion prints.
   const HighExpr *StatementCall = nullptr;
@@ -3272,7 +3274,7 @@ public:
     const HighExpr *Outer = std::exchange(StatementCall, &E);
     std::string Text = exprStr(E);
     StatementCall = Outer;
-    return Text;
+    return discardedIntrinsicText(E, std::move(Text));
   }
   /// The image's function symbols by address, which noteFunctionAddress()
   /// reads: those the emitter prepared for the image when it did, else the
