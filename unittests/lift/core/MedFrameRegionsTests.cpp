@@ -18,6 +18,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedFrameRegions.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RichHeader.h"
@@ -30,7 +31,9 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -391,6 +394,28 @@ TEST(MedFrameRegions, TheAddressPastAnObjectIsStillItsOwn) {
   EXPECT_EQ(regions(F), "[-72,-32)[-16,0)");
 }
 
+TEST(MedFrameRegions, BorrowedAddressesKeepTheEntryABIsLowBits) {
+  // The same synthetic stack buffer backs all three targets. An unbound
+  // reader of its last byte can rely only on the incoming ABI's residue.
+  for (const auto [A, Bytes] :
+       {std::pair{Arch::X86, 4}, std::pair{Arch::ARM, 8},
+        std::pair{Arch::AArch64, 16}}) {
+    SCOPED_TRACE(Bytes);
+    Frame F;
+    F.SP = stackPointer(A);
+    F.Func.CC = CallingConv::Unknown;
+    F.moveStack(-Bytes);
+    F.pass({F.place(-1)});
+    const auto Objects = settled(F, importing("observe", A));
+    ASSERT_TRUE(Objects);
+    ASSERT_EQ(Objects->Regions.size(), 1u);
+    const FrameRegion &Region = Objects->Regions.front();
+    EXPECT_EQ(Region.BorrowAlignment, static_cast<uint64_t>(Bytes));
+    EXPECT_EQ(frameRegionAlignment(Region, 0, false),
+              static_cast<uint64_t>(Bytes));
+  }
+}
+
 TEST(MedFrameRegions, TheCallersPartOfTheFrameIsNotTheFunctions) {
   // AArch64 pushes no return address: the first argument on the stack lies
   // where the stack pointer is at entry.
@@ -727,6 +752,78 @@ TEST(MedFrameRegions, AnIndexCanReachEveryObject) {
   EXPECT_EQ(text(Objects->Regions), "[-56,0)");
 }
 
+TEST(MedFrameRegions, TheLastIndexedAccessHasItsWholeWidth) {
+  // The last start is just before the saved word. Only a byte ends there.
+  for (const unsigned Bytes : {1u, 2u, 4u, 8u}) {
+    SCOPED_TRACE(Bytes);
+    Frame F;
+    F.moveStack(-72);
+    F.save(x86reg::RBX, -8);
+    F.pass({First});
+    const MedVar Index = F.add(NdOp::INT_AND, F.value(), {Second, number(31)});
+    const MedVar Address = F.plus(F.place(-40), Index);
+    F.store(number(Variables), F.load(Address, Bytes));
+    const auto Objects = settled(F);
+    ASSERT_TRUE(Objects);
+    ASSERT_EQ(Objects->Regions.size(), 1u);
+    const auto &Record = Objects->Regions.front();
+    EXPECT_EQ(Record.Begin, -40);
+    if (Bytes == 1)
+      EXPECT_EQ(Record.End, -8);
+    else
+      EXPECT_GE(Record.End, -9 + int64_t(Bytes));
+  }
+}
+
+TEST(MedFrameRegions, AnIndexCanReadBackACountedArgument) {
+  // The fifth argument is a real argument in both cases. Only one range
+  // also reads the stored bytes through an address above the word.
+  for (const unsigned Mask : {15u, 31u}) {
+    SCOPED_TRACE(Mask);
+    Frame F;
+    F.moveStack(-72);
+    const MedVar Word = F.place(-40);
+    const size_t At = F.Func.Blocks[0].Ops.size();
+    F.store(Word, number(5));
+    F.pass({First, Second, number(3), number(4), number(5)}, 1);
+    const MedVar Index =
+        F.add(NdOp::INT_AND, F.value(), {Second, number(Mask)});
+    const MedVar Address =
+        F.add(NdOp::INT_SUB, F.value(), {F.place(-16), Index});
+    F.store(number(Variables), F.load(Address, 1));
+    const auto Objects = settled(F);
+    ASSERT_TRUE(Objects);
+    ASSERT_EQ(Objects->Regions.size(), 1u);
+    EXPECT_EQ(F.Func.Blocks[0].Ops[At].PrologueSave, Mask == 15);
+    EXPECT_LE(Objects->Regions.front().Begin, -16 - int64_t(Mask));
+  }
+}
+
+TEST(MedFrameRegions, AnIndexCanSelectAStoredWordBelowItsUpperBound) {
+  // The mask extends above the frame but can also select a byte in the
+  // saved register. The slot is then not a separator.
+  Frame F;
+  F.moveStack(-72);
+  F.save(x86reg::RBX, -8);
+  F.pass({First});
+  const auto Masked = F.add(NdOp::INT_AND, F.value(), {Second, number(63)});
+  F.store(number(Variables), F.load(F.plus(F.place(-40), Masked), 1));
+  EXPECT_EQ(regions(F), "[-40,0)");
+}
+
+TEST(MedFrameRegions, SubtractingAnIndexIsNotACountedWalk) {
+  // An index subtracted from a fixed address is still an ordinary
+  // bounded access, even if its last possible start is the entry SP.
+  Frame F;
+  F.moveStack(-72);
+  F.save(x86reg::RBX, -8);
+  F.pass({First});
+  const auto Masked = F.add(NdOp::INT_AND, F.value(), {Second, number(31)});
+  const auto Below = F.add(NdOp::INT_SUB, F.value(), {F.place(-16), Masked});
+  F.store(number(Variables), F.load(F.plus(Below, number(16)), 1));
+  EXPECT_EQ(regions(F), "[-40,0)");
+}
+
 /// What \p V holds, from the operations that compute it, where the function
 /// is entered with the stack pointer 1000h and Second holds \p Index.
 uint64_t valueOf(const Frame &F, const MedVar &V, uint64_t Index) {
@@ -958,6 +1055,39 @@ TEST(MedFrameRegions, WhatStaysWhereACalleeTakesWordsStandsAlone) {
   EXPECT_EQ(Regions(Guessed), "[-40,0)");
 }
 
+TEST(MedFrameRegions, AWordReachedThroughAnInteriorPointerStaysWithIt) {
+  // Keep each word in memory by reading it after the call. An incoming
+  // pointer can reach back over the gap to a home or a counted argument.
+  for (const bool Home : {true, false}) {
+    for (const auto Use :
+         {FrameBorrow::Forward, FrameBorrow::Memory, FrameBorrow::Unknown}) {
+      SCOPED_TRACE(Home);
+      SCOPED_TRACE(int(Use));
+      Frame F;
+      F.moveStack(-88);
+      const auto Word = F.place(Home ? -72 : -56);
+      F.store(Word, number(7));
+      const auto Pointer = F.place(-40);
+      if (Home)
+        F.pass({Pointer});
+      else
+        F.pass({Pointer, Second, number(3), number(4), number(7)}, 1);
+      F.store(number(Variables), F.load(Word));
+      F.add(NdOp::RETURN, none(), {});
+      const auto Objects = settleFrameRegions(F.Func, {}, image(), {}, {Use});
+      ASSERT_TRUE(Objects);
+      if (Use == FrameBorrow::Forward) {
+        ASSERT_EQ(Objects->Regions.size(), 2u);
+        EXPECT_EQ(Objects->Regions.front().Begin, Home ? -72 : -56);
+        EXPECT_EQ(Objects->Regions.front().End, Home ? -64 : -48);
+        EXPECT_LE(Objects->Regions.back().Begin, -40);
+      } else {
+        EXPECT_EQ(text(Objects->Regions), Home ? "[-72,0)" : "[-56,0)");
+      }
+    }
+  }
+}
+
 TEST(MedFrameRegions, WhatAHandlerReadsIsAnObject) {
   Frame F;
   F.moveStack(-0x48);
@@ -966,6 +1096,313 @@ TEST(MedFrameRegions, WhatAHandlerReadsIsAnObject) {
   F.add(NdOp::RETURN, none(), {});
   EXPECT_EQ(text(settleFrameRegions(F.Func, {}, image(), Callbacks)->Regions),
             "[-40,0)");
+}
+
+TEST(MedFrameRegions, AListedVeneerDoesNotChangeTheBorrow) {
+  enum Binding { Omitted, Listed, Patched, SlotAsCode };
+  for (Binding Which : {Omitted, Listed, Patched, SlotAsCode}) {
+    SCOPED_TRACE(Which);
+    Frame F;
+    F.moveStack(-88);
+    const auto Object = F.place(-40);
+    F.store(F.place(-56), Object);
+    F.pass({number(1), number(2), number(3), number(4), Object}, 1,
+           "take_record");
+    F.add(NdOp::RETURN, none(), {});
+    const va_t Target = F.Func.CallInfos.front().TargetAddr;
+    auto Image = importing("take_record");
+    Image.Format = BinaryFormat::COFF;
+    auto &Import = Image.Imports.front();
+    Import.Module = "example.dll";
+    Import.IATAddr = Target + 0x1000;
+    if (Which == Patched)
+      Image.BytePatchRanges.emplace_back(Target, 1);
+    if (Which == SlotAsCode) {
+      Image.ImportStubIndices.clear();
+      Import.IATAddr = Target;
+    }
+    Frame Stub;
+    Stub.Func.Entry = Target;
+    Stub.add(NdOp::INDIR_CALL, none(), {number(Import.IATAddr)});
+    Stub.Func.Blocks.front().Ops.back().IsTailCall = true;
+    std::map<va_t, const MedFunc *> Callees;
+    if (Which != Omitted)
+      Callees.emplace(Target, &Stub.Func);
+    const auto Borrows = collectFrameBorrows(F.Func, Image, Callees);
+    const bool Bound = Which == Listed || Which == Omitted;
+    ASSERT_EQ(Borrows.size(), 1u);
+    EXPECT_EQ(Borrows.front(),
+              Bound ? FrameBorrow::Import : FrameBorrow::Unknown);
+    const auto Objects = settleFrameRegions(F.Func, {}, Image, {}, Borrows);
+    ASSERT_TRUE(Objects);
+    EXPECT_EQ(text(Objects->Regions), Bound ? "[-48,0)" : "[-56,0)");
+  }
+}
+
+TEST(MedFrameRegions, ATransferBoundsBothBuffersButNotAnotherBorrow) {
+  enum Use {
+    Copy,
+    Reversed,
+    Dynamic,
+    Empty,
+    TooLarge,
+    OtherModule,
+    Result,
+    OtherBorrow,
+    LaterStore,
+    WrongTarget,
+    Unbound
+  };
+  for (Use Which : {Copy, Reversed, Dynamic, Empty, TooLarge, OtherModule,
+                    Result, OtherBorrow, LaterStore, WrongTarget, Unbound}) {
+    SCOPED_TRACE(Which);
+    Frame F;
+    F.moveStack(-0x58);
+    F.save(x86reg::RBX, -8);
+    const MedVar A = F.place(-56), B = F.place(-32);
+    const MedVar Size = Which == Dynamic
+                            ? First
+                            : number(Which == Empty      ? 0
+                                     : Which == TooLarge ? UINT64_MAX
+                                                         : 11);
+    F.pass({Which == Reversed ? B : A, Which == Reversed ? A : B, Size}, 0,
+           "RtlMoveMemory");
+    auto &Call = F.Func.CallInfos.back();
+    Call.ArgumentsFromPrototype = true;
+    Call.IsIndirect = true;
+    auto &Site = F.Func.Blocks.front().Ops.back();
+    Site.Opcode = NdOp::INDIR_CALL;
+    if (Which == WrongTarget)
+      Site.Inputs[0] = number(Call.TargetAddr + 8);
+    if (Which == Unbound)
+      Site.addInput(B);
+    BinaryImage Image = image();
+    Image.Imports.push_back({Which == OtherModule ? "fixture.dll" : "ntdll.dll",
+                             Call.TargetName, 0, Call.TargetAddr});
+    if (Which == Result) {
+      const MedVar Returned = Site.Output;
+      F.store(F.place(-48), Returned);
+    }
+    if (Which == LaterStore)
+      F.store(F.place(-12), MedVar::makeConst(1, 2));
+    if (Which == OtherBorrow)
+      F.pass({B});
+    const std::string Expected = Which == Copy || Which == Reversed
+                                     ? "[-56,-21)"
+                                 : Which == LaterStore ? "[-56,-10)"
+                                                       : "[-56,-8)";
+    const auto Objects = settled(F, Image);
+    ASSERT_TRUE(Objects);
+    EXPECT_FALSE(Objects->ByNumber);
+    EXPECT_EQ(text(Objects->Regions), Expected);
+    ASSERT_EQ(Objects->Regions.size(), 1u);
+    const bool MemoryOnly = Which == Copy || Which == Reversed ||
+                            Which == Dynamic || Which == LaterStore;
+    EXPECT_EQ(Objects->Regions.front().BorrowAlignment, MemoryOnly ? 0u : 16u);
+  }
+}
+
+TEST(MedFrameRegions, AVariableTransferKeepsSpaceButDoesNotReadPointerBits) {
+  // A reloaded count leaves the end open, even after a bounded copy.
+  // Only the buffer operands of a verified transfer are memory-only.
+  enum Use { Recovered, Physical, NarrowCount, AsCount, AsFill, Result };
+  for (Use Which :
+       {Recovered, Physical, NarrowCount, AsCount, AsFill, Result}) {
+    SCOPED_TRACE(Which);
+    Frame F;
+    F.Func.CC = CallingConv::SysV_AMD64;
+    F.moveStack(-72);
+    const auto Buffer = F.place(-64);
+    const auto Name = Which == AsFill ? "memset" : "memcpy";
+    F.pass({Buffer, Which == AsFill ? number(0) : First, number(8)}, 0, Name);
+    F.Func.CallInfos.back().ArgumentsFromPrototype = true;
+    const auto Count = F.load(Second, Which == NarrowCount ? 4 : 8);
+    F.pass({Buffer, Which == AsFill ? Buffer : First,
+            Which == AsCount ? Buffer : Count},
+           0, Name);
+    auto &Call = F.Func.CallInfos.back();
+    Call.ArgumentsFromPrototype = true;
+    auto &Site = F.Func.Blocks.front().Ops.back();
+    if (Which == Physical) {
+      for (const auto &Arg : Call.Args)
+        Site.addInput(Arg);
+      Site.CalleeRegisterArgs = 3;
+      Site.CalleeStackArgs = 0;
+      F.Func.CallInfos.pop_back();
+    }
+    if (Which == Result) {
+      const auto Returned = Site.Output;
+      F.store(F.place(-48), Returned);
+    }
+    const auto Objects = settled(F, importing(Name));
+    ASSERT_TRUE(Objects);
+    ASSERT_EQ(Objects->Regions.size(), 1u);
+    EXPECT_EQ(text(Objects->Regions), "[-72,0)");
+    EXPECT_EQ(Objects->Regions.front().BorrowAlignment,
+              Which == Recovered || Which == Physical ? 0u : 16u);
+  }
+}
+
+TEST(MedFrameRegions, AnImportedByteCountNeedsAProvedBinding) {
+  enum Binding { Stub, Missing, Override, Guessed, WrongCount, Tail };
+  for (Binding Which : {Stub, Missing, Override, Guessed, WrongCount, Tail}) {
+    SCOPED_TRACE(Which);
+    Frame F;
+    F.Func.CC = CallingConv::SysV_AMD64;
+    F.moveStack(-72);
+    const auto Buffer = F.place(-72);
+    F.pass({Buffer, number(0), number(23)}, 0, "memset");
+    auto &Call = F.Func.CallInfos.back();
+    Call.ArgumentsFromPrototype = Which != Guessed;
+    auto &Site = F.Func.Blocks.front().Ops.back();
+    Site.IsTailCall = Which == Tail;
+    if (Which == WrongCount) {
+      Site.addInput(Buffer);
+      Site.addInput(number(0));
+      Site.addInput(number(29));
+    }
+    BinaryImage Image = importing("memset");
+    if (Which == Missing)
+      Image.ImportStubIndices.clear();
+    std::set<va_t> Overrides;
+    if (Which == Override)
+      Overrides.insert(Call.TargetAddr);
+    F.add(NdOp::RETURN, none(), {});
+    const auto Objects =
+        settleFrameRegions(F.Func, {}, Image, {}, {}, Overrides);
+    ASSERT_TRUE(Objects);
+    EXPECT_EQ(text(Objects->Regions), Which == Stub ? "[-72,-49)" : "[-72,0)");
+  }
+}
+
+TEST(MedFrameRegions, ATransferCanHaveOnlyItsPhysicalOperands) {
+  // A complete register summary can be the only argument list the
+  // region pass sees. A partial or variadic summary does not bind it.
+  enum Binding {
+    Full,
+    Partial,
+    Stack,
+    Vector,
+    Variadic,
+    NoImport,
+    Override,
+    Result
+  };
+  for (Binding Which :
+       {Full, Partial, Stack, Vector, Variadic, NoImport, Override, Result}) {
+    SCOPED_TRACE(Which);
+    Frame F;
+    F.Func.CC = CallingConv::SysV_AMD64;
+    F.moveStack(-72);
+    const auto Destination = F.place(-64), Source = F.place(-40);
+    constexpr va_t Target = 0x140009000;
+    const auto Returned =
+        F.add(NdOp::CALL, F.value(),
+              {number(Target), Destination, Source, number(9)});
+    auto &Site = F.Func.Blocks.front().Ops.back();
+    Site.CalleeRegisterArgs = Which == Partial ? 2 : 3;
+    Site.CalleeStackArgs = Which == Stack ? 4 : 0;
+    Site.CalleeVectorArgs = Which == Vector ? 1 : 0;
+    if (Which == Variadic)
+      Site.CalleeVariadicFrom = 2;
+    if (Which == Result)
+      F.store(F.place(-48), Returned);
+    BinaryImage Image = importing("memmove");
+    if (Which == NoImport)
+      Image.ImportStubIndices.clear();
+    std::set<va_t> Overrides;
+    if (Which == Override)
+      Overrides.insert(Target);
+    F.add(NdOp::RETURN, none(), {});
+    const auto Objects =
+        settleFrameRegions(F.Func, {}, Image, {}, {}, Overrides);
+    ASSERT_TRUE(Objects);
+    EXPECT_EQ(text(Objects->Regions), Which == Full ? "[-72,-31)" : "[-72,0)");
+  }
+}
+
+TEST(MedFrameRegions, AnIndirectTransferMustLoadTheBoundSlot) {
+  enum Binding { Loaded, OtherSlot, Narrow, OtherSpace, Direct };
+  for (Binding Which : {Loaded, OtherSlot, Narrow, OtherSpace, Direct}) {
+    SCOPED_TRACE(Which);
+    Frame F;
+    F.moveStack(-0x58);
+    const auto A = F.place(-56), B = F.place(-32);
+    constexpr va_t Slot = 0x140009000;
+    const auto Address = F.add(NdOp::COPY, F.value(),
+                               {number(Which == OtherSlot ? Slot + 8 : Slot)});
+    const auto LoadedWord = F.load(Address, Which == Narrow ? 4 : 8);
+    if (Which == OtherSpace)
+      F.Func.Blocks.front().Ops.back().MemoryAddressSpace =
+          NdMemoryAddressSpace::X86GS;
+    const auto Target = F.add(NdOp::COPY, F.value(), {LoadedWord});
+    F.pass({A, B, number(11)}, 0, "memmove");
+    auto &Call = F.Func.CallInfos.back();
+    Call.ArgumentsFromPrototype = true;
+    Call.IsIndirect = Which != Direct;
+    auto &Site = F.Func.Blocks.front().Ops.back();
+    if (Call.IsIndirect)
+      Site.Opcode = NdOp::INDIR_CALL;
+    Site.Inputs[0] = Target;
+    BinaryImage Image = image();
+    Image.Imports.push_back({"msvcrt.dll", "memmove", 0, Slot});
+    EXPECT_EQ(regions(F, Image), Which == Loaded ? "[-56,-21)" : "[-56,0)");
+  }
+}
+
+TEST(MedFrameRegions, CountedTransfersKeepTheirFullReach) {
+  // Two transfers may use the same pointer to reach different bytes.
+  // The earlier, wider use here also spans a saved word.
+  Frame F;
+  F.Func.CC = CallingConv::SysV_AMD64;
+  F.moveStack(-72);
+  F.save(x86reg::RBX, -40);
+  const auto Buffer = F.place(-64);
+  for (uint64_t Bytes : {39, 7}) {
+    F.pass({Buffer, number(0), number(Bytes)}, 0, "memset");
+    F.Func.CallInfos.back().ArgumentsFromPrototype = true;
+  }
+  EXPECT_EQ(regions(F, importing("memset")), "[-72,-25)");
+}
+
+TEST(MedFrameRegions, TheSameOperandHasOnlyOneBorrow) {
+  // A call can carry a register input both on the operation and in its
+  // recovered arguments. A proof for one position does not cover another
+  // use of the same value, or a narrower view of its bits.
+  enum Kind { List, Both, OtherPosition, Narrow, OnlyOperation };
+  for (Kind K : {List, Both, OtherPosition, Narrow, OnlyOperation}) {
+    SCOPED_TRACE(K);
+    Frame F;
+    F.moveStack(-0x68);
+    const MedVar Record = F.place(-0x30);
+    const MedVar Slot = F.place(-0x48);
+    const size_t Store = F.Func.Blocks.front().Ops.size();
+    F.store(Slot, number(9));
+    F.pass({Record, Second, number(3), number(4), number(9)}, 1,
+           "sub_140009000", false);
+    auto &Site = F.Func.Blocks.front().Ops.back();
+    if (K != List) {
+      auto Input = Record;
+      if (K == Narrow)
+        Input.Size /= 2;
+      Site.addInput(Input);
+      if (K == OtherPosition)
+        Site.addInput(Record);
+    }
+    if (K == OnlyOperation)
+      F.Func.CallInfos.clear();
+    F.add(NdOp::RETURN, none(), {});
+    const FrameRegions Objects =
+        K == OnlyOperation ? settleFrameRegions(F.Func, {}, image(), {})
+                           : settleFrameRegions(F.Func, {}, image(), {},
+                                                {FrameBorrow::Forward});
+    ASSERT_TRUE(Objects);
+    ASSERT_EQ(Objects->Regions.size(), 1u);
+    const bool OnlyForward = K == List || K == Both;
+    EXPECT_EQ(Objects->Regions.front().Begin, OnlyForward ? -0x30 : -0x48);
+    EXPECT_EQ(Objects->Regions.front().BorrowAlignment, OnlyForward ? 0u : 16u);
+    EXPECT_EQ(F.Func.Blocks.front().Ops[Store].PrologueSave, OnlyForward);
+  }
 }
 
 TEST(MedFrameRegions, AWordACallMayPassIsTheObjectAnAddressLeadsTo) {
@@ -1713,6 +2150,42 @@ TEST(MedFrameRegions, ALoopHasToComeToWhatLiesBehindItsStart) {
   }
 }
 
+TEST(MedFrameRegions, ACountedCursorCanReachTheNextSavedWord) {
+  // The first four reads stop at the save. The last byte of the fourth
+  // read can also cross it, without another visit to the loop.
+  for (const unsigned Trips : {4u, 5u}) {
+    for (const unsigned Width : {1u, 2u}) {
+      SCOPED_TRACE(Trips);
+      SCOPED_TRACE(Width);
+      Frame F;
+      F.moveStack(-72);
+      F.save(x86reg::RBX, -8);
+      F.pass({First});
+      const auto Start = F.place(-21);
+      const int Loop = F.block({0});
+      auto &Header = F.Func.Blocks[Loop];
+      Header.Preds.push_back(Loop);
+      Header.Succs.push_back(Loop);
+      const auto Cursor = F.join({{0, Start}});
+      const auto Count = F.join({{0, number(Trips)}});
+      F.store(number(Variables), F.load(Cursor, Width));
+      const auto Next = F.plus(Cursor, number(4));
+      const auto Left = F.add(NdOp::INT_SUB, F.value(), {Count, number(1)});
+      Header.Phis[0].Args.push_back({Loop, Next});
+      Header.Phis[1].Args.push_back({Loop, Left});
+      const auto More =
+          F.add(NdOp::INT_NOTEQUAL, F.value(1), {Left, number(0)});
+      F.add(NdOp::COND_BR, none(), {number(Header.StartAddr), More});
+      F.block({Loop});
+      const auto Objects = settled(F);
+      ASSERT_TRUE(Objects);
+      ASSERT_EQ(Objects->Regions.size(), 1u);
+      EXPECT_EQ(Objects->Regions.front().End,
+                Trips == 4 && Width == 1 ? -8 : 0);
+    }
+  }
+}
+
 TEST(MedFrameRegions, AnAddressHandedOnMayBeTheEndOfItsObject) {
   // `do take(p); while (next(&p));` keeps p in two registers. What the second
   // turn finds in one of them is the end of an object of a single element,
@@ -1856,6 +2329,11 @@ TEST(FrameStorage, AnAlignmentMattersWhereAnObjectOfItFits) {
   EXPECT_EQ(frameRegionAlignment({-0xC, -2}, 0x48, true), 4u);
   EXPECT_EQ(frameRegionAlignment({-0xE, -0xB}, 0x48, true), 2u);
   EXPECT_EQ(frameRegionAlignment({-0xD, -0xC}, 0x48, true), 1u);
+  EXPECT_EQ(frameRegionAlignment({-0xD, -0xC, 16}, 0x48, false), 16u);
+  EXPECT_EQ(frameRegionAlignment({-0xD, -0xC, 8}, 0x48, false), 8u);
+  EXPECT_EQ(frameRegionAlignment({-0xD, -0xC, 4}, 0x48, false), 4u);
+  // A weaker entry guarantee cannot authorize weakening an aligned access.
+  EXPECT_EQ(frameRegionAlignment({-0x18, -8, 8}, 0x48, true), 16u);
 }
 
 /// Each region's place in the storage of \p Regions, its size and the entry
@@ -2041,6 +2519,9 @@ TEST(SourceFrameAlignment, RejectsEscapesUnboundCallsAndMisalignedViews) {
   Bad.Caller.Func.ObjectRegions->Indexed = true;
   EXPECT_FALSE(alignment(Bad, image()));
   Bad = F;
+  Bad.Caller.Func.ObjectRegions->Regions.front().BorrowAlignment = 16;
+  EXPECT_FALSE(alignment(Bad, image()));
+  Bad = F;
   Bad.Caller.Func.CallInfos[0].IsIndirect = true;
   EXPECT_FALSE(alignment(Bad, image()));
   Bad = F;
@@ -2067,14 +2548,17 @@ TEST(SourceFrameAlignment, SeparateWordsRequireIndependentFixedBounds) {
     B.Caller.pass({Arg});
     B.Caller.Func.Blocks[0].Ops.back().addInput(Arg);
   };
-  const auto Check = [&](size_t Count) {
-    std::vector<SourceFrameObject> Words;
-    const auto Proof = sourceFrameAlignment(
+  std::vector<SourceFrameObject> Words;
+  const auto Prove = [&] {
+    return sourceFrameAlignment(
         B.Caller.Func, image(),
         [&](va_t Target) {
           return Target == B.Callee.Func.Entry ? &B.Callee.Func : nullptr;
         },
         &Words);
+  };
+  const auto Check = [&](size_t Count) {
+    const auto Proof = Prove();
     ASSERT_TRUE(Proof);
     EXPECT_EQ(Proof->Alignment, 8u);
     ASSERT_EQ(Words.size(), Count);
@@ -2089,6 +2573,12 @@ TEST(SourceFrameAlignment, SeparateWordsRequireIndependentFixedBounds) {
   Add(-96);
   Add(-104);
   Check(5);
+  // Independent accesses do not discharge an observable address residue.
+  auto &Region = B.Caller.Func.ObjectRegions->Regions.front();
+  Region.BorrowAlignment = 16;
+  EXPECT_FALSE(Prove());
+  EXPECT_TRUE(Words.empty());
+  Region.BorrowAlignment = 0;
   B.Callee.load(B.Callee.plus(B.Parameter, number(4)), 4);
   Check(5);
   B.Callee.load(B.Callee.plus(B.Parameter, number(8)), 8);
@@ -2124,6 +2614,79 @@ TEST(SourceFrameAlignment,
   Image.Imports[0].Module = Imp.Module;
   Copy.Inputs[0] = number(Constants);
   EXPECT_FALSE(alignment(F, Image));
+}
+
+TEST(SourceFrameAlignment, AComparisonCanObserveTheAddressWithoutReadingMore) {
+  // Both bodies read the same preceding byte. A comparison on the pointer,
+  // unlike one on an unrelated argument, also observes its value.
+  for (const bool ComparesAddress : {false, true}) {
+    SCOPED_TRACE(ComparesAddress);
+    BorrowedSuffix F;
+    auto &Body = F.Callee;
+    const auto Before =
+        Body.add(NdOp::INT_SUB, Body.value(), {First, number(1)});
+    Body.store(number(Variables), Body.load(Before, 1));
+    const auto Test = Body.add(NdOp::INT_EQUAL, Body.value(1),
+                               {ComparesAddress ? First : Second, number(1)});
+    Body.store(number(Variables + 1), Test);
+    Body.add(NdOp::RETURN, none(), {});
+    const auto Uses = collectFrameBorrows(F.Caller.Func, image(),
+                                          {{Body.Func.Entry, &Body.Func}});
+    ASSERT_EQ(Uses.size(), 1u);
+    EXPECT_EQ(Uses.front(),
+              ComparesAddress ? FrameBorrow::Unknown : FrameBorrow::Memory);
+  }
+}
+
+TEST(SourceFrameAlignment, ATransferThroughABorrowerCanStillBeMemoryOnly) {
+  auto Image = image();
+  Image.Imports.push_back({"ntdll.dll", "RtlMoveMemory", 0, Variables});
+  for (bool Stack : {false, true}) {
+    SCOPED_TRACE(Stack);
+    BorrowedSuffix F(Stack);
+    auto &Body = F.Callee;
+    const auto Pointer =
+        Stack ? F.Parameter
+              : Body.add(NdOp::COPY, reg(kFirst, First.RegOff, 1), {First});
+    const auto Field = Body.plus(Pointer, number(12));
+    Body.store(Pointer, MedVar::makeConst(1, 4));
+    Body.add(NdOp::INDIR_CALL, none(),
+             {number(Variables), Field, number(Constants), number(7)});
+    const auto Check = [&](FrameBorrow Expected) {
+      const auto Uses = collectFrameBorrows(F.Caller.Func, Image,
+                                            {{Body.Func.Entry, &Body.Func}});
+      ASSERT_EQ(Uses.size(), 1u);
+      EXPECT_EQ(Uses.front(), Expected);
+    };
+    // The region pass and the whole-object check must agree. This copy
+    // does not grant permission to omit a call slot or split a suffix.
+    ASSERT_TRUE(alignment(F, Image));
+    Check(FrameBorrow::Memory);
+    auto &Call = F.Caller.Func.CallInfos.front();
+    if (Stack) {
+      Call.StackArgumentsCounted = false;
+      Check(FrameBorrow::Unknown);
+      Call.StackArgumentsCounted = true;
+    } else {
+      auto &Raw = F.Caller.Func.Blocks.front().Ops[Call.OpIdx].Inputs[1];
+      Raw.Size = 4;
+      Check(FrameBorrow::Unknown);
+      Raw.Size = 8;
+    }
+    Image.Imports.front().Module = "other.dll";
+    Check(FrameBorrow::Unknown);
+    Image.Imports.front().Module = "ntdll.dll";
+    auto &Size = Body.Func.Blocks.front().Ops.back().Inputs[3];
+    Size = number(80);
+    Check(FrameBorrow::Unknown);
+    Size = number(7);
+    Check(FrameBorrow::Memory);
+    const auto Bits =
+        Body.add(NdOp::INT_AND, Body.value(), {Pointer, number(7)});
+    Body.store(number(Constants), Bits);
+    Check(FrameBorrow::Unknown);
+    EXPECT_FALSE(alignment(F, Image));
+  }
 }
 
 TEST(SourceFrameAlignment, IgnoreOnlyADeadNarrowRegisterMerge) {
@@ -2476,6 +3039,21 @@ TEST(SourceFrameObjects, UnusedPrefixDoesNotRebaseBorrowedObjects) {
   EXPECT_TRUE(B.objects().empty());
 }
 
+TEST(SourceFrameObjects, RecheckEveryUseOfAnImportedBorrow) {
+  for (bool Registers : {false, true}) {
+    NameBorrows B(12, Registers);
+    // A generic import may observe an address. These complete bindings
+    // establish a more specific contract for this reading view only.
+    auto &Region = B.F.Func.ObjectRegions->Regions.front();
+    Region.BorrowAlignment = 16;
+    EXPECT_EQ(B.objects().size(), 4u);
+    EXPECT_EQ(Region.BorrowAlignment, 16u);
+    B.F.add(NdOp::INT_AND, B.F.value(), {B.Buffer, number(15)});
+    EXPECT_TRUE(B.objects().empty());
+    EXPECT_EQ(Region.BorrowAlignment, 16u);
+  }
+}
+
 TEST(SourceFrameObjects, EveryAliasAndImportMustMatchItsContract) {
   const auto Reject = [](auto Change) {
     NameBorrows B;
@@ -2535,6 +3113,9 @@ TEST(SourceFrameSuffix, OnlyCompleteDirectBorrowsLetTheObjectMove) {
   F.Caller.Func.ObjectRegions->ByNumber = true;
   EXPECT_FALSE(F.proof());
   F.Caller.Func.ObjectRegions->ByNumber = false;
+  F.Caller.Func.ObjectRegions->Regions.front().BorrowAlignment = 16;
+  EXPECT_FALSE(F.proof());
+  F.Caller.Func.ObjectRegions->Regions.front().BorrowAlignment = 0;
   ASSERT_TRUE(F.proof());
   F.Caller.load(F.Caller.place(-92), 4);
   EXPECT_FALSE(F.proof());

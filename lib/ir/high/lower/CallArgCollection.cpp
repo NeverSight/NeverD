@@ -648,7 +648,10 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     std::vector<ExprPtr> Arguments;
     for (unsigned I = 1; I < Call.NumInputs; ++I) {
       const auto &Parameter = Signature.Scalars[I - 1];
-      ExprPtr Value = medvarToExpr(Call.Inputs[I]);
+      ExprPtr Value =
+          Parameter.Pointer && hasMIPS32BitAddressIn64BitGPR(TargetArch)
+              ? memoryAddressExpr(Call.Inputs[I], false)
+              : medvarToExpr(Call.Inputs[I]);
       if (!Value || !Value->Type || Value->Type->Size < Parameter.Bytes)
         throw std::runtime_error("A mixed header argument is incomplete");
       if (Value->Type->Size > Parameter.Bytes) {
