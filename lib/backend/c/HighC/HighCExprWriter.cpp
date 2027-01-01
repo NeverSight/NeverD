@@ -1732,7 +1732,20 @@ std::string HighCWriter::integerReadText(const HighExpr &E, unsigned Bytes,
     if (DeferredPartialWidths.count(Name))
       return unknownVarUse(E, Name, Raw, Bytes);
   }
-  return exprStr(E, ParentPrec);
+  std::string Text = exprStr(E, ParentPrec);
+  // A machine word can name a field's address in C. Select its low
+  // bytes from the address as an integer, including in an implicit
+  // conversion to a narrower result.
+  const uint16_t PointerBytes = pointerBytes(Opts.TheArch);
+  if (Bytes && Bytes < PointerBytes) {
+    std::string Storage;
+    const llvm::StringRef Plain = plainText(Text, Storage);
+    if (Plain.starts_with("&") ||
+        (readsMemberLast(Plain) && printsPointer(E, Text)))
+      return typedText(E, "(uintptr_t)" + castOperandText(std::move(Text)),
+                       PointerBytes, false);
+  }
+  return Text;
 }
 
 std::string HighCWriter::booleanText(const HighExpr &E, int ParentPrec) {
@@ -12496,7 +12509,13 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (isPlainInteger(To) && isPlainInteger(E.Operands[0]->Type))
       return typedText(E, integerView(*E.Operands[0], To, ParentPrec), To->Size,
                        To->IsSigned);
-    std::string Text = "(" + typeToC(To) + ")" + exprStr(*E.Operands[0], 99);
+    const HighExpr &Operand = *E.Operands[0];
+    if (isPlainInteger(To) && To->Size < pointerBytes(Opts.TheArch) &&
+        !isBooleanType(To) && Operand.Type &&
+        Operand.Type->Kind == NdTypeKind::Ptr)
+      return typedText(E, throughAddressInteger(To, exprStr(Operand, 99)),
+                       To->Size, To->IsSigned);
+    std::string Text = "(" + typeToC(To) + ")" + exprStr(Operand, 99);
     // A conversion's text has its type, whatever it converts: `(int8_t)v`
     // of a 128-bit v is a signed byte wherever it is printed in place.
     if (isPlainInteger(To))

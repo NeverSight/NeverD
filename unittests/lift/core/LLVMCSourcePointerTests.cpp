@@ -963,6 +963,90 @@ int main(void) {
     source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
 }
 
+TEST(LLVMCSourcePointers, HighCNarrowsMemberAddressesThroughAnInteger) {
+  auto Word = NdType::makeInt(8, false);
+  auto Record = NdType::makeNamedRecord("Row", 24);
+  Record->FieldDisplayNames = {"key", "cursor", "value"};
+  Record->FieldDisplayOffsets = {0, 8, 16};
+  Record->FieldDisplayTypes = {Word, NdType::makePtr(NdType::makeInt(4)), Word};
+  PointerContext Debug;
+  auto Narrow = [&](const char *Name, va_t Entry, bool TakeAddress,
+                    bool PointerLoad = false, bool Mask = false) {
+    auto &Signature = Debug.Functions[Entry];
+    Signature.Addr = Entry;
+    Signature.Name = Name;
+    Signature.Params = {{"row", NdType::makePtr(Record)}};
+    Signature.ReturnType = NdType::makeInt(4, TakeAddress);
+    HighFunc F;
+    F.Entry = Entry;
+    F.Name = Name;
+    F.Params = {{"arg0", Word}};
+    F.ReturnType = Signature.ReturnType;
+    MedVar Arg;
+    Arg.Kind = MedVar::Param;
+    Arg.Id = 0;
+    Arg.Size = 8;
+    Arg.TheArch = Arch::X64;
+    auto Address =
+        HighExpr::makeBinop(NdOp::INT_ADD, HighExpr::makeVar(Arg, Word),
+                            HighExpr::makeConst(TakeAddress ? 16 : 8, 8));
+    Address->Type = Word;
+    auto Cast = std::make_shared<HighExpr>();
+    Cast->Kind = ExprKind::Cast;
+    Cast->Type = Cast->CastTo = F.ReturnType;
+    const auto Type = PointerLoad ? Record->FieldDisplayTypes[1] : Word;
+    Cast->Operands.push_back(TakeAddress ? Address
+                                         : HighExpr::makeLoad(Address, Type));
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = Cast;
+    if (Mask) {
+      Return.RetVal =
+          HighExpr::makeBinop(NdOp::INT_XOR, Cast, HighExpr::makeConst(1, 4));
+      Return.RetVal->Type = F.ReturnType;
+    }
+    F.Body.push_back(Return);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text =
+        "struct Row { uint64_t key; int32_t *cursor; uint64_t value; };\n";
+    Definitions.Records = Definitions.Tags = {{"Row", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Narrow("cursor_bits", 0x1000, false),
+       Narrow("value_address", 0x2000, true),
+       Narrow("typed_cursor_bits", 0x3000, false, true),
+       Narrow("flipped_cursor_bits", 0x4000, false, false, true)},
+      OS, Options, &Debug));
+  EXPECT_NE(Source.find("row->cursor"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("&row->value"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+int main(void) {
+  struct Row row = {0};
+  const uint64_t words[] = {0, UINT32_MAX, UINT64_C(1) << 32, UINT64_MAX};
+  for (unsigned i = 0; i < sizeof(words) / sizeof(*words); ++i) {
+    row.cursor = (int32_t *)(uintptr_t)words[i];
+    if (cursor_bits(&row) != (uint32_t)words[i] ||
+        typed_cursor_bits(&row) != (uint32_t)words[i] ||
+        flipped_cursor_bits(&row) != ((uint32_t)words[i] ^ 1u) ||
+        value_address(&row) != (int32_t)(uintptr_t)&row.value)
+      return 1;
+  }
+  return 0;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
 TEST(LLVMCSourcePointers, HighCCapturesAQualifiedMemberAcrossACall) {
   auto Word = NdType::makeInt(8, false);
   auto Slot = NdType::makeNamedRecord("Slot", 16);
