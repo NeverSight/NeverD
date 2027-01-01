@@ -26358,6 +26358,9 @@ A copy on the retry edge or a saved condition local to the body keeps
 the test inside the braces. If the loop is just a positive test with
 work and a retry on success and a break on failure, the predicate is
 already the header. Keep the work, including copies, on successful trips.
+When a trailing choice retries on just one arm, keep the final break
+on the other arm and the step after it. Do not move the test across a
+prefix that runs on the last trip.
 A final conditional continue followed by a break can instead test the
 retry directly. When the retry does work, test for the exit first and
 keep that work on the back edge.
@@ -33504,6 +33507,9 @@ Likewise, when ordinary control falls through to a shared calculation
 (pure assignments, one output store and an empty return), keep one copy.
 A branch can skip setup without duplicating the calculation or the store.
 A bare write, multiple effects and detached tails can still replace jumps.
+If an edge stores the result then jumps to a shared reload and return,
+leave the reload at the join. This applies to the same address and width
+with a real fallthrough, including a read through a single capture.
 
 When an early exit skips straight-line work, keep two bare returns at
 distinct instruction sites. A copied return at the same site can still
