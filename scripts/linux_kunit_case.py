@@ -1,4 +1,4 @@
-"""Call a fixture-free KUnit test body in a stopped Linux guest."""
+"""Call an isolated KUnit case and its registered per-test hooks in a stopped Linux guest."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -24,6 +24,8 @@ class Case:
     fields: dict
     statuses: dict
     params: tuple | None
+    init: str | None = None
+    exit: str | None = None
 
 
 def _statuses(session):
@@ -37,7 +39,7 @@ def _statuses(session):
     return statuses
 
 
-def _layout(session, width, params):
+def _layout(session, width, params, *, fixture=False):
     """Validate the list links and every field the isolated call will set or inspect."""
     head, links = struct_fields(session.local_type("list_head"), "list_head", width, ("next", "prev"))
     check(head == 2 * width and all(f["type"] == "struct list_head *" and f["size"] == width and
@@ -49,6 +51,8 @@ def _layout(session, width, params):
                 "param_index": ("int32_t", 4), "status": ("enum kunit_status", 4),
                 "resources": ("struct list_head", head), "lock": ("spinlock_t", 4),
                 "status_comment": ("char [256]", 256)}
+    if fixture:
+        required["priv"] = ("void *", width)
     if {"parent", "params_array"} & names:
         required.update(parent=("struct kunit *", width), params_array=("struct kunit_params", 4 * width))
     if params:
@@ -66,17 +70,25 @@ def _layout(session, width, params):
     return size, fields
 
 
-def prepare(session, kernel, suite, case):
+def prepare(session, kernel, suite, case, *, with_fixture=False):
     module, group, row = registration(session, kernel, suite, case)
     check(group["section"] == ".kunit_test_suites" and
-          not {"suite_init", "suite_exit", "init", "exit"} & group.keys() and
+          not {"suite_init", "suite_exit"} & group.keys() and
           not {"param_init", "param_exit"} & row.keys(),
-          "isolated cases cannot require KUnit setup or teardown")
+          "isolated cases cannot require suite or parameter setup or teardown")
+    init, exit_fn = group.get("init"), group.get("exit")
+    if with_fixture:
+        check(init or exit_fn, "expected a per-test init or exit callback")
+        check(all(fn not in module.get("imports", ()) for fn in (init, exit_fn) if fn),
+              "expected local KUnit fixture callbacks")
+    else:
+        check(not (init or exit_fn), "KUnit setup or teardown requires --with-fixture")
     check(row["run_case"] not in module.get("imports", ()), "expected a local KUnit test body")
     params = generator(session, module, group, row) if "generate_params" in row else None
     arch = module["arch"]
-    size, fields = _layout(session, ABSOLUTE[arch][0], params)
-    return Case(arch, group["name"], case, row["run_case"], size, fields, _statuses(session), params)
+    size, fields = _layout(session, ABSOLUTE[arch][0], params, fixture=with_fixture)
+    return Case(arch, group["name"], case, row["run_case"], size, fields, _statuses(session),
+                params, init, exit_fn)
 
 
 @dataclass(frozen=True)
@@ -96,7 +108,7 @@ def prepare_resources(session, kernel, case):
     if metadata.get("btf_kind") != "standalone":
         session.load_split_btf(kernel)
     width = ABSOLUTE[case.arch][0]
-    size, fields = _layout(session, width, case.params)
+    size, fields = _layout(session, width, case.params, fixture=bool(case.init or case.exit))
     check(size == case.size and _statuses(session) == case.statuses and
           {k: (f["offset"], f["size"]) for k, f in fields.items()} ==
           {k: (f["offset"], f["size"]) for k, f in case.fields.items()},
@@ -141,7 +153,7 @@ def _contexts(case, index, value, parent_array):
 
 
 def _outcome(case, inputs, outputs, *, attached=False):
-    """Accept only status, comment and optional last_seen updates in the child."""
+    """Check immutable fields, name, parent and guest list ownership after a callback."""
     check(len(outputs) == len(inputs), "missing KUnit output buffer")
     width = ABSOLUTE[case.arch][0]
     addresses = [int(b["address"], 16) for b in outputs]
@@ -154,6 +166,8 @@ def _outcome(case, inputs, outputs, *, attached=False):
             expected[p["at"]:p["at"] + width] = addr.to_bytes(width, "little")
         if i == 0:
             allowed = ("status", "status_comment", "last_seen")
+            if case.init or case.exit:
+                allowed += ("priv",)
             if attached:
                 allowed += ("resources",)
             for key in allowed:
@@ -207,16 +221,60 @@ def _resource_count(guest, case, layout, context, heap):
     return len(seen)
 
 
+def _resume(guest, abi, entry, outputs):
+    # Use the same argument bank and captured bytes, including the original
+    # guest pointers. No Python objects represent guest fixture storage.
+    buffers = [_buffer(bytes.fromhex(b["bytes_hex"])) for b in outputs]
+    result = call(guest, abi, entry, [{"buffer": 0}], buffers)
+    check([b["address"] for b in outputs] == [b["address"] for b in result["buffers"]],
+          "KUnit callback changed buffer addresses")
+    return result
+
+
+def _fixture(guest, case, hooks, entry, inputs):
+    """Run per-test hooks in Linux order and retain the same struct kunit."""
+    abi = ABIS[case.arch]
+    outputs = None
+    details = {}
+    failed = False
+    for stage in ("init", "run_case", "exit"):
+        if stage == "run_case" and details.get("init_result"):
+            continue
+        address = entry if stage == "run_case" else hooks.get(stage)
+        if address is None:
+            continue
+        try:
+            if outputs is None:
+                current = call(guest, abi, address, [{"buffer": 0}], inputs)
+            else:
+                current = _resume(guest, abi, address, outputs)
+            outputs = current["buffers"]
+            state = _outcome(case, inputs, outputs, attached=True)
+            check(not failed or state["status"] == "KUNIT_FAILURE", "KUnit callback cleared a failure")
+            failed = state["status"] == "KUNIT_FAILURE"
+            if stage == "init":
+                # init returns int, including when the ABI register is wider.
+                code = int(current["value"], 16) & 0xffffffff
+                details["init_result"] = code if code < 1 << 31 else code - (1 << 32)
+                if code:
+                    # kunit_run_case_internal marks failure and omits the body.
+                    # The per-test exit and resource cleanup still follow.
+                    data = bytearray.fromhex(outputs[0]["bytes_hex"])
+                    failure = next(n for n, s in case.statuses.items() if s == "KUNIT_FAILURE")
+                    struct.pack_into("<I", data, case.fields["status"]["offset"], failure)
+                    outputs[0]["bytes_hex"] = data.hex()
+                    failed = True
+        except ValueError as error:
+            raise ValueError(f"{stage} {error}") from error
+    details["body_ran"] = not details.get("init_result")
+    return outputs, details
+
+
 def _cleanup(guest, case, layout, entry, inputs, outputs, start):
     outcome = _outcome(case, inputs, outputs, attached=True)
     body = _heap(guest)
     count = _resource_count(guest, case, layout, outputs[0], body)
-    # The same ABI, argument count and buffer sizes reproduce all guest
-    # addresses. Pass the actual list head rather than rebuilding empty links.
-    buffers = [_buffer(bytes.fromhex(b["bytes_hex"])) for b in outputs]
-    result = call(guest, ABIS[case.arch], entry, [{"buffer": 0}], buffers)["buffers"]
-    check([b["address"] for b in outputs] == [b["address"] for b in result],
-          "KUnit cleanup changed buffer addresses")
+    result = _resume(guest, ABIS[case.arch], entry, outputs)["buffers"]
     check(_outcome(case, inputs, result) == outcome, "KUnit cleanup changed the test outcome")
     end = _heap(guest)
     allocations = end["allocations"] - start["allocations"]
@@ -243,6 +301,10 @@ def run_case(guest, case, *, array=None, limit=None, resources=None):
     else:
         check(array is None and limit is None, "ordinary KUnit cases have no parameter array")
     entry = lookup(guest, case.callback)
+    fixture = {key: fn for key, fn in (("init", case.init), ("exit", case.exit)) if fn}
+    hooks = {key: lookup(guest, fn) for key, fn in fixture.items()}
+    if fixture:
+        result["fixture"] = fixture
     if resources is not None:
         cleanup = guest.command("lookup", instance_id="kunit", symbol="kunit_cleanup")
         check(cleanup["found"], "missing kunit_cleanup in linked kunit.ko")
@@ -253,13 +315,16 @@ def run_case(guest, case, *, array=None, limit=None, resources=None):
             if resources is not None:
                 start = _heap(guest)
                 check(start["live"] == 0, "expected an empty KUnit heap before the test")
-            invocation = call(guest, ABIS[case.arch], entry, [{"buffer": 0}], inputs)
-            if resources is None:
-                outcome = _outcome(case, inputs, invocation["buffers"])
+            details = {}
+            if hooks:
+                outputs, details = _fixture(guest, case, hooks, entry, inputs)
             else:
-                outcome = _cleanup(guest, case, resources, cleanup["address"], inputs,
-                                   invocation["buffers"], start)
+                outputs = call(guest, ABIS[case.arch], entry, [{"buffer": 0}], inputs)["buffers"]
+            if resources is None:
+                outcome = _outcome(case, inputs, outputs)
+            else:
+                outcome = _cleanup(guest, case, resources, cleanup["address"], inputs, outputs, start)
         except ValueError as error:
             raise ValueError(f"{case.suite}.{case.name} index={index} {error}") from error
-        rows.append(dict(item, index=index, **outcome))
-    return dict(result, calls=len(rows), results=rows)
+        rows.append(dict(item, index=index, **outcome, **details))
+    return dict(result, calls=sum(row.get("body_ran", True) for row in rows), results=rows)

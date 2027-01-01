@@ -68,7 +68,9 @@ def main(argv=None):
     parser.add_argument("--modules", required=True, type=Path, help="prepared catalogue")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--case", help="check only the array generator of this case")
-    modes.add_argument("--run-case", help="run this fixture-free test body with verified parameters, if any")
+    modes.add_argument("--run-case", help="run this test body with verified parameters, if any")
+    parser.add_argument("--with-fixture", action="store_true",
+                        help="with --run-case, invoke the registered per-test init and exit callbacks")
     parser.add_argument("--cleanup-resources", type=Path, metavar="HEAP.json",
                         help="with --run-case, verify and release guest heap resources via kunit.ko")
     parser.add_argument("--suite", help="select this suite if the case name repeats")
@@ -79,6 +81,8 @@ def main(argv=None):
                         help="KUnit example ABI and expected parameter set")
     parser.add_argument("--backend", default="unicorn", choices=("unicorn", "kvm", "hvf", "whp"))
     args = parser.parse_args(argv)
+    if args.with_fixture and not args.run_case:
+        parser.error("--with-fixture requires --run-case")
     if args.cleanup_resources and not args.run_case:
         parser.error("--cleanup-resources requires --run-case")
     name = args.case if args.case is not None else args.run_case
@@ -102,7 +106,7 @@ def main(argv=None):
                 session.set_debug_info(enabled=False)
                 session.load(module)
                 if args.run_case:
-                    body = prepare(session, kernel, args.suite, name)
+                    body = prepare(session, kernel, args.suite, name, with_fixture=args.with_fixture)
                     arch = body.arch
                     if args.cleanup_resources:
                         heap = json.loads(args.cleanup_resources.read_text(encoding="utf-8"),

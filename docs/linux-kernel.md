@@ -1338,13 +1338,58 @@ JSON and exit code 1. `KUNIT_SKIPPED` stays visible in the output. A
 guest stop, unknown status, modified parent, nonempty resource list or
 unexpected context write fails without a partial report.
 
-Use an ordinary suite with no suite, per-test or parameter setup or
-teardown. The script requires a four-byte `spinlock_t` and the supported
+By default, use an ordinary suite without setup or teardown callbacks.
+The script requires a four-byte `spinlock_t` and the supported
 `struct kunit` fields. It skips module initialization and provides no
 KUnit scheduler, current-test registration, log stream or assertion
 recovery. By default it requires an empty resource list on return.
 A returned status describes this isolated call. Run the kernel's KUnit
 runner for a complete test result.
+
+### Run the per-test KUnit fixture
+
+Add `--with-fixture` to `--run-case` when the suite registers a local
+`init` or `exit` for each case. All stages share the same guest addresses
+and `struct kunit`, including `priv`. A parameter array gets a fresh
+context per element. Following the [kernel's callback order](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L354-L393),
+a nonzero `init` result marks failure and skips the body. The registered
+`exit` and any requested resource cleanup still run. A guest fault stops
+the sequence. Suite-wide callbacks, parameter hooks, imported fixtures
+and initialization-only suites remain unsupported.
+
+The `fixture` object lists registered callbacks. Each result records
+`body_ran` and, when present, the signed 32-bit `init_result`. The
+`calls` count includes only test bodies that ran.
+
+For the [resource tests](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L498-L518)
+in an x86-64 GKI 6.12 build, save this as `resource-heap.json`. The
+test module allocates its own fixture, so both it and `kunit.ko` need
+heap bindings. Check the cache offsets and imports against your build.
+
+```json
+{
+  "size": 65536,
+  "fill": 165,
+  "linked_imports": {
+    "kunit": ["__kmalloc_noprof", "__kmalloc_cache_noprof", "kfree"],
+    "linux.target": ["__kmalloc_cache_noprof", "kfree"]
+  },
+  "kmalloc_caches": [
+    {"offset": 8, "size": 96},
+    {"offset": 48, "size": 64},
+    {"offset": 72, "size": 512}
+  ]
+}
+```
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12 --module-dir /gki --check-symbols \
+  /gki/kunit-test.ko > resource-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_init_resources \
+  --with-fixture --cleanup-resources resource-heap.json
+```
 
 ### Release KUnit resources in the guest
 

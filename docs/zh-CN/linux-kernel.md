@@ -4390,7 +4390,40 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 `results` 逐项给出下标、返回时的状态和可选说明。说明不是 UTF-8 时使用 `comment_hex`。出现 `KUNIT_FAILURE` 时输出 JSON 并以状态码 1 退出。`KUNIT_SKIPPED` 会保留在结果中。若来宾异常停止、状态未知、父对象被修改、资源链表未清空或上下文有意外改动，命令会报错并且不输出部分结果。
 
-仅支持没有套件、用例和参数初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、当前测试注册、日志流和断言恢复。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+默认只接受没有初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、当前测试注册、日志流和断言恢复。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+
+### 调用 KUnit 的用例级初始化与退出回调
+
+套件为每个用例登记了模块内的 `init` 或 `exit` 时，在 `--run-case` 后加 `--with-fixture`。各阶段使用相同的来宾地址，沿用同一份 `struct kunit` 和其中的 `priv`。参数数组的每个元素有独立的测试上下文。按照[内核回调顺序](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L354-L393)，`init` 返回非零时把用例标为失败，跳过正文，仍执行已登记的 `exit` 和指定的资源清理。来宾发生故障时停止调用。暂不支持套件级回调、参数回调、导入的初始化或退出函数，以及仅在内核初始化阶段运行的套件。
+
+`fixture` 列出已登记的回调。每项结果用 `body_ran` 表示是否调用了正文。如果有 `init`，`init_result` 给出其 32 位有符号返回值。`calls` 只统计实际执行的正文。
+
+以 x86-64 GKI 6.12 的[资源测试](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L498-L518)为例，将下面的配置保存为 `resource-heap.json`。测试模块自行分配初始化所需的内存，因此它和 `kunit.ko` 都要绑定堆服务。复用前请核对当前构建的缓存槽位和导入名称。
+
+```json
+{
+  "size": 65536,
+  "fill": 165,
+  "linked_imports": {
+    "kunit": ["__kmalloc_noprof", "__kmalloc_cache_noprof", "kfree"],
+    "linux.target": ["__kmalloc_cache_noprof", "kfree"]
+  },
+  "kmalloc_caches": [
+    {"offset": 8, "size": 96},
+    {"offset": 48, "size": 64},
+    {"offset": 72, "size": 512}
+  ]
+}
+```
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12 --module-dir /gki --check-symbols \
+  /gki/kunit-test.ko > resource-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_init_resources \
+  --with-fixture --cleanup-resources resource-heap.json
+```
 
 ### 在来宾中释放 KUnit 资源
 
