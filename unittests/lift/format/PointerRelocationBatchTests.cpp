@@ -222,12 +222,13 @@ TEST(PointerRelocationBatch, PointersToDataInCodeBecomePointersToData) {
   Img.Symbols.push_back(Routine);
 
   // Inside the routine; a named string; an unnamed table after it; bytes
-  // nothing describes.
+  // nothing describes; another byte inside the routine.
   const std::vector<AbsolutePointerRelocation> Pointers = {
       {0x3000, 0x1010, InvalidVA},
       {0x3008, 0x1040, InvalidVA},
       {0x3010, 0x1060, InvalidVA},
-      {0x3018, 0x1080, InvalidVA}};
+      {0x3018, 0x1080, InvalidVA},
+      {0x3020, 0x1018, InvalidVA}};
   for (const AbsolutePointerRelocation &Pointer : Pointers) {
     const uint64_t Value = Pointer.TargetVA;
     std::memcpy(Img.Segments[1].Data.data() + (Pointer.SlotVA - 0x3000), &Value,
@@ -235,14 +236,18 @@ TEST(PointerRelocationBatch, PointersToDataInCodeBecomePointersToData) {
   }
   recordAbsolutePointerRelocations(Img, Pointers);
   ASSERT_EQ(Img.CodePtrRelocSlots,
-            (std::set<va_t>{0x3000, 0x3008, 0x3010, 0x3018}));
+            (std::set<va_t>{0x3000, 0x3008, 0x3010, 0x3018, 0x3020}));
 
   // The debug information places even the routine's interior in data; the
   // routine's own symbol keeps it code.
-  const std::set<va_t> InData = {0x1010, 0x1040, 0x1060};
-  const auto Places = [&](va_t Addr) { return InData.count(Addr) != 0; };
+  const std::set<va_t> InData = {0x1010, 0x1040, 0x1060, 0x1018};
+  const auto Places = [&](va_t Addr) {
+    // The routine is already indexed when the last pointer is read.
+    EXPECT_NE(Addr, 0x1018u);
+    return InData.count(Addr) != 0;
+  };
   EXPECT_EQ(recordDataPointerTargets(Img, Places), 2u);
-  EXPECT_EQ(Img.CodePtrRelocSlots, (std::set<va_t>{0x3000, 0x3018}));
+  EXPECT_EQ(Img.CodePtrRelocSlots, (std::set<va_t>{0x3000, 0x3018, 0x3020}));
   EXPECT_EQ(Img.DataPtrRelocSlots, (std::set<va_t>{0x3008, 0x3010}));
   EXPECT_EQ(Img.DataPtrRelocTargetOwners.at(0x3008), 0x1000u);
   EXPECT_EQ(Img.DataPtrRelocTargetOwners.at(0x3010), 0x1000u);
