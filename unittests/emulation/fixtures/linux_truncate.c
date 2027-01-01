@@ -175,6 +175,47 @@ static long open_path(U Route, int Dir, const char *Path, int Flags) {
   return checkedCall(Route, OpenAt, Dir, (U)Path, Flags, 0600, 0, 0);
 }
 
+static long created(U Route, int FD) {
+  enum { Query = 1028 };
+#ifdef __ANDROID__
+  if (Route == 2) {
+    extern int *__errno(void);
+    extern int fcntl(int, int, ...);
+    *__errno() = 74;
+    int R = fcntl(FD, Query, 0);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Fcntl, FD, Query, 123, 0, 0, 0);
+}
+
+U creation_query(U Route, U Available) {
+  const char *Path = "/fixture/data";
+  long Existing = open_path(Route, -100, Path, 0102);
+  if (Existing < 0 || created(Route, Existing) != (Available ? 0 : -22))
+    return 1;
+  if (call6(UnlinkAt, -100, (U)Path, 0, 0, 0, 0))
+    return 2;
+  long New = open_path(Route, -100, Path, 0302);
+  long Copy = call6(Dup, New, 0, 0, 0, 0, 0);
+  long Again = open_path(Route, -100, Path, 0102);
+  long Name = open_path(Route, -100, Path, 010000000);
+  if (New < 0 || Copy < 0 || Again < 0 || Name < 0)
+    return 3;
+  if (created(Route, New) != (Available ? 1 : -22) ||
+      created(Route, Existing) != (Available ? 0 : -22) ||
+      created(Route, Again) != (Available ? 0 : -22) ||
+      created(Route, Name) != (Available ? 0 : -9))
+    return 4;
+  if (call6(Close, New, 0, 0, 0, 0, 0) || created(Route, New) != -9 ||
+      call6(Fcntl, Copy, 4, 02000, 0, 0, 0) ||
+      created(Route, Copy) != (Available ? 1 : -22))
+    return 5;
+  return 0;
+}
+
 U path_only(U Route) {
   enum { Path = 010000000, Cloexec = 02000000, GetFlags = 3 };
   long Dir =
@@ -484,7 +525,9 @@ U file_transfer(U Route) {
 #ifndef __ANDROID__
 void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
-  U Status = Mode == 's'   ? seek_extents(0)
+  U Status = Mode == 'q'
+                 ? creation_query(0, Stack[0] > 2 && *(char *)Stack[3] == '1')
+             : Mode == 's' ? seek_extents(0)
              : Mode == 'p' ? path_only(0)
              : Mode == 'a' ? allocate_extents(0)
              : Mode == 'u' ? unlink_open(0)

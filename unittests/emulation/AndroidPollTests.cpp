@@ -224,6 +224,23 @@ TEST_P(AndroidPoll, TruncateUsesBionicErrnoAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, CreationQueryFollowsTheSelectedKernel) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  for (auto K :
+       {AndroidGKIKernel::Android15_6_6, AndroidGKIKernel::Android16_6_12}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    for (unsigned Route : {0u, 1u, 2u}) {
+      SCOPED_TRACE(Route);
+      auto R =
+          run("creation_query", {Route, K == AndroidGKIKernel::Android16_6_12});
+      ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+      EXPECT_EQ(R.ReturnValue, 0u);
+    }
+  }
+}
+
 TEST_P(AndroidPoll, PathDescriptorsUseBionicOpenAndOpenAtAliases) {
   selectFixture("truncate");
   Options.LinuxFiles = fileWriteTestInput();

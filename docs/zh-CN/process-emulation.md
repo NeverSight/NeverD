@@ -298,6 +298,8 @@ LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L
 
 起始偏移为负、达到或越过文件末尾，或 `SEEK_DATA` 找不到后续数据时，调用返回 `ENXIO`，已共享的游标保持原样。没有分配记录的文件仍会以 `unsupported_service` 停止。规则参考 Linux 的 [shmem 定位](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)和[页缓存查找](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898)。
 
+选择 `android16-6.12` 或 `android17-6.18` 后，可以通过 [`fcntl(fd, F_CREATED_QUERY)`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c) 查询这次打开是否使用 `file_creations` 配额创建了文件。两种 LP64 架构的命令号都是 1028。创建文件的描述符和副本返回 1，删除目录项后仍保持该结果。重新打开已有文件或使用 `O_PATH` 时返回 0。继承的标准流缺少创建记录，查询会明确停止。旧版内核行为见 [GKI 版本说明](android-gki-kernels.md)。
+
 `file_renames` 可授权在同一父目录内移动已跟踪元数据、链接数为一的普通文件。默认只允许移动到空闲名称。例如，配置 `{"parents":["/work"],"limit":2,"replace_existing":true}` 后，`rename`、`renameat` 和零标志的 `renameat2` 还可以覆盖另一个符合条件的文件。被[覆盖的文件](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3516-L3545)失去链接，已打开的描述符仍保留其数据、偏移、inode 和写入额度。覆盖消耗一次重命名额度，独立的 `file_unlinks` 授权不受影响。
 
 [`renameat2`](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L4772-L4849) 的 `RENAME_NOREPLACE`（1）遇到已有普通文件返回 `EEXIST`。启用覆盖后，`RENAME_EXCHANGE`（2）能交换两个文件的名称，保留各自的链接数，只消耗一次额度。交换时缺少目标会返回 `ENOENT`。未知或冲突的标志返回 `EINVAL`，暂不支持白化文件。Android 的 [Bionic `renameat2` 符号](https://github.com/aosp-mirror/platform_bionic/blob/master/libc/include/stdio.h#L176-L184)从 API 30 起提供。API 28 配置通过原始系统调用或 `syscall` 传递标志，x64 调用号为 316，AArch64 为 276。

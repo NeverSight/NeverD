@@ -17,6 +17,7 @@ enum : uint32_t {
   GetFL = 3,
   SetFL = 4,
   DupFDQuery = 1027,
+  CreatedQuery = 1028,
   DupFDCloseOnExec = 1030,
   GetPipeSize = 1032,
   DescriptorCloseOnExec = 1,
@@ -55,16 +56,26 @@ LinuxFiles::fcntl(uint32_t FD, uint32_t Command, uint32_t Argument,
     return duplicate(ServiceKind::Dup3, FD, New,
                      Command == DupFDCloseOnExec ? OpenCloseOnExec : 0, Result);
   }
+  case CreatedQuery:
   case DupFDQuery: {
     const auto *Rules =
         Kernel && Kernel->GKI ? gkiRules(*Kernel->GKI) : nullptr;
     if (!Rules)
       return unsupported(Result,
-                         "F_DUPFD_QUERY requires a selected GKI kernel");
-    if (!Rules->DupFDQuery)
+                         Command == CreatedQuery
+                             ? "F_CREATED_QUERY requires a selected GKI kernel"
+                             : "F_DUPFD_QUERY requires a selected GKI kernel");
+    if (!Rules->DescriptorQueries)
       return uint64_t(0) - (std::holds_alternative<OpenPath>(*I->second)
                                 ? BadDescriptor
                                 : InvalidArgument);
+    if (Command == CreatedQuery) {
+      if (std::holds_alternative<Stream>(*I->second))
+        return unsupported(Result,
+                           "F_CREATED_QUERY requires observed open history");
+      const auto *File = std::get_if<OpenFile>(I->second.get());
+      return File && File->Created;
+    }
     const auto Other = Descriptors.find(Argument);
     if (Other == Descriptors.end())
       return uint64_t(0) - BadDescriptor;

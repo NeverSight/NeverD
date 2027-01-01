@@ -841,7 +841,7 @@ The following services require `linux_files`, which may contain an empty
 
 | Service | Guest behavior |
 |---|---|
-| `fcntl` | Descriptor-local close-on-exec, `F_DUPFD`, `F_DUPFD_CLOEXEC`, shared status flags and GKI-specific `F_DUPFD_QUERY` |
+| `fcntl` | Descriptor-local close-on-exec, `F_DUPFD`, `F_DUPFD_CLOEXEC`, shared status flags and GKI-specific `F_DUPFD_QUERY` and `F_CREATED_QUERY` |
 | `eventfd2` and x64 `eventfd` | Shared 64-bit counters, semaphore reads, saturation waits, nonblocking errors and versioned write sizes |
 | `timerfd_create/gettime/settime` | Relative or absolute realtime, monotonic and boottime timers, disarm, periodic expiry counts and virtual wakeups |
 | `close_range` | Inclusive range over existing descriptors. Supports `CLOSE_RANGE_CLOEXEC` and single-threaded `CLOSE_RANGE_UNSHARE`. |
@@ -1384,6 +1384,15 @@ maintain complete size, sparse allocation and virtual timestamps after writes.
 Captured stdout/stderr keep their existing bounded output semantics.
 
 **Explicit file lifecycle**
+
+With `linux_kernel.gki` set to `android16-6.12` or `android17-6.18`,
+[`fcntl(fd, F_CREATED_QUERY)`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c)
+returns 1 when that open created a regular file under `file_creations`.
+Duplicates keep the result, including after an unlink. Opening the same
+name again returns 0 even with `O_CREAT`. A path-only handle returns 0.
+The command number is 1028 on both LP64 guests. An inherited standard
+stream lacks an observed creation history and stops explicitly. See the
+[GKI version table](android-gki-kernels.md) for older releases.
 
 Three independent `linux_files` grants enable bounded namespace changes:
 

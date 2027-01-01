@@ -10,7 +10,7 @@ Linux kernel variants. Select a branch explicitly in a process request:
 The Android native profile's API 28 contract describes Bionic imports and does
 not select a Linux kernel version. GKI selection controls the implemented
 process-descriptor, vectored I/O, encoded CPU clock, extended-attribute
-query, eventfd write, timerfd read, futex, `epoll_pwait2` and `F_DUPFD_QUERY` contracts. Descriptor polling uses
+query, eventfd write, timerfd read, futex, `epoll_pwait2`, `F_DUPFD_QUERY` and `F_CREATED_QUERY` contracts. Descriptor polling uses
 the shared Linux owner. The profile supplies no device, namespace, credentials
 or process inventory. See [kernel images and modules](linux-kernel.md) for
 the separate guest supervisor entry point.
@@ -218,6 +218,14 @@ at each commit above.
 |---|---|---|
 | Android 12/13 on 5.10, Android 13/14 on 5.15, Android 14 on 6.1, Android 15 on 6.6 | Consume 8 bytes and return 8 | `EINVAL` |
 | Android 16 on 6.12, Android 17 on 6.18 | `EINVAL` before reading the value | Return 1 for the same open description, 0 for a different one, `EBADF` for an invalid descriptor |
+
+The pinned releases introduce [`F_CREATED_QUERY`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c)
+(1028) alongside `F_DUPFD_QUERY`. On Android 16 with 6.12 and Android 17 with
+6.18, the creation query tests the open description's `FMODE_CREATED` bit.
+A duplicate and its original agree. A fresh open of the same file returns 0.
+On the older pins, both queries return `EINVAL` on ordinary descriptors
+and `EBADF` on `O_PATH` handles. A closed descriptor returns `EBADF` on
+every pin. Both queries require explicit GKI selection for a live descriptor.
 
 A short eventfd write is invalid across the matrix. Outside the table an
 oversized write needs `linux_kernel.eventfd_exact_write` set to a Boolean.

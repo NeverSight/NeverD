@@ -880,6 +880,26 @@ void enableFileCreation(ProcessOptions &Options, const std::string &Path,
   Options.LinuxFiles->DirectoryCreation->Parents["/empty"] = Empty;
 }
 
+TEST_P(LinuxFileNamespace, CreationQuerySurvivesNameLossAndDescriptorReuse) {
+  enableFileCreation(Options, "/empty/new", 8);
+  Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android17_6_18;
+  Options.LinuxFiles->FileUnlinks->Parents.insert("/empty");
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  path("/empty/new");
+  ASSERT_EQ(call(ServiceKind::OpenAt, uint64_t(-100), Base, 0302, 0600), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+  ASSERT_EQ(openResult("/empty/new"), 5u);
+  ASSERT_EQ(call(ServiceKind::Unlink, Base), 0u);
+  ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
+  ASSERT_EQ(openResult("/files/data"), 3u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1028), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 1028), 1u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 5, 1028), 0u);
+  EXPECT_FALSE(call(ServiceKind::Fcntl, 1, 1028));
+  EXPECT_NE(Report.Diagnostic.find("open history"), std::string::npos);
+}
+
 TEST_P(LinuxFileNamespace, PathHandlesRespectTheLookupAndFlagContracts) {
   constexpr unsigned OPath = 010000000, Cloexec = 02000000;
   const bool X64 = GetParam() == GuestArchitecture::X64;

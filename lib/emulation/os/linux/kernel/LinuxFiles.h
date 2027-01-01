@@ -154,6 +154,8 @@ private:
     uint64_t Offset = 0;
     std::string Path;
     uint32_t Flags = 0;
+    // FMODE_CREATED belongs to this open description, not the inode.
+    bool Created = false;
   };
   struct MutableFile {
     std::vector<uint8_t> Bytes;

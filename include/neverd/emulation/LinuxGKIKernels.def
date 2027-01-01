@@ -11,10 +11,10 @@
 // to size (nullopt if absent), match_number uses a 24-byte stack buffer,
 // pidfd_open flags, iovec import, non-leader
 // errno, xattr name-before-target import, exact eventfd write size,
-// availability of F_DUPFD_QUERY, PIDFD_SELF_THREAD_GROUP (0 if absent), futex
-// syscall family, VFS mode check before vector import, timerfd read_iter,
-// epoll_pwait2 availability, NULL statx paths, SCHED_EXT priority queries
-// and the extended rseq layout (when the syscall is enabled).
+// F_DUPFD_QUERY and F_CREATED_QUERY availability, PIDFD_SELF_THREAD_GROUP
+// (0 if absent), futex syscall family, VFS mode check before vector import,
+// timerfd read_iter, epoll_pwait2 availability, NULL statx paths, SCHED_EXT
+// priority queries and the extended rseq layout (when the syscall is enabled).
 // Selection applies to modeled operations. It never loads a kernel or device.
 #ifdef NEVERD_LINUX_GKI_KERNEL
 NEVERD_LINUX_GKI_KERNEL(Android12_5_10, "android12-5.10", YesNo, true, true,
