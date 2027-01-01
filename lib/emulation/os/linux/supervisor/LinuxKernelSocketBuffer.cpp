@@ -165,6 +165,16 @@ KernelServices::socketBufferCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                                  llvm::ArrayRef<uint64_t> Args) {
   const uint64_t Address = Args[0];
   const uint32_t Count = uint32_t(Args[1]);
+  if (Name == "__alloc_skb") {
+    if (!SKBAllocator)
+      return failure("__alloc_skb requires skb_allocator");
+    auto Node = fourthArgument(CPU, ABI);
+    if (!Node)
+      return Node.takeError();
+    if (uint32_t(Args[2]) || int32_t(*Node) != -1)
+      return failure("__alloc_skb requires zero flags and NUMA_NO_NODE");
+    return SKBAllocator->allocate(*this, CPU, uint32_t(Address), Count);
+  }
   if (!SocketBuffer)
     return failure(Name + " requires sk_buff_layout");
   const auto &L = *SocketBuffer;

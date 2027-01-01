@@ -49,6 +49,7 @@ add_neverd_component_library(NeverDEmulationLinuxSupervisor
   LinuxKernelI2C.cpp
   LinuxKernelSMBus.cpp
   LinuxKernelServices.cpp
+  LinuxKernelSKBAllocator.cpp
   LinuxKernelSocketBuffer.cpp
   LinuxKernelSocketQueue.cpp
   LinuxKernelStrings.cpp

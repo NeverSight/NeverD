@@ -3994,6 +3994,42 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 报告包含布局、调用次数和计入预算的头部字节数。每复制一字节负载，计一次读取和一次写入。字段关系不一致、游标空间不足、长度溢出或尝试缩短带分片的缓冲区时会报错。读取分片内容、源与目标重叠、读取 `head` 之前的字节或长度超出非负有符号 32 位范围时也会停止执行。所有读写都限定在来宾内存中。
 
+### 分配线性数据包缓冲区
+
+i386、x86-64 和 arm64 独立模块可以调用 [`__alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L604-L650)。配置 `heap` 和 `skb_allocator` 后，给 `prepare_linux_kernel.py` 加上 `--sk-buff`，脚本会根据配套 BTF 填写 `sk_buff_layout` 和 `skb_allocator.layout`。若已给出布局，两份结果必须一致。后者各字段是 `sk_buff` 内的字节偏移，只有两项例外。`shared_size` 是 `skb_shared_info` 的大小，`dataref` 是其中的偏移。`cloned` 指向克隆和头部标志所在的字节。目标类型没有 `_nfct` 或 `active_extensions` 时省略对应项。
+
+需要明确指定目标的[对齐值](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L266-L268)和每种请求大小对应的**线性区可用容量**，单位为字节。单靠 BTF 无法确定分配器会给出多大的块。`alignment` 必须是来宾指针宽度到 4096 之间的二次幂。`capacities` 接受 1 到 4096 个不同的请求大小，容量应对齐且至少等于请求大小。第三个参数须为零，NUMA 节点须为 `-1`。请求未列出时停止，堆空间不足时返回空指针。
+
+下面的紧凑布局仅供 `X64-skb_alloc-O2.ko` 或 `AArch64-skb_alloc-O2.ko` 使用。任选其一绑定为 `demo`。成功时来宾返回 `0x2A`，堆报告释放四次，存活数为零。将参数改成 `[2]` 后，4096 字节的线性区加上元数据会超过堆容量，来宾应走空指针路径并返回 `0x63`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_skb_cycle",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 165},
+    "sk_buff_layout": {
+      "size": 96, "len": 48, "data_len": 52,
+      "tail": 64, "end": 68, "head": 72, "data": 80
+    },
+    "skb_allocator": {
+      "alignment": 64,
+      "capacities": [{"size": 42, "capacity": 128}, {"size": 4096, "capacity": 4096}],
+      "layout": {
+        "sk": 16, "_skb_refdst": 24, "destructor": 32, "_nfct": 40,
+        "cloned": 56, "active_extensions": 57, "transport_header": 58,
+        "mac_header": 60, "truesize": 88, "users": 92,
+        "shared_size": 32, "dataref": 8
+      }
+    }
+  }
+}
+```
+
+一个来宾堆块依次放置对齐后的头结构、线性区和对齐后的共享结构，三者合计为 `truesize`。两个引用计数初值都是 1，数据和尾部游标都从线性区起点开始，负载按堆策略填充。`consume_skb`、`kfree_skb`、`kfree_skb_reason` 和传入空套接字的 [`sk_skb_reason_drop`](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L1251-L1258) 接受空缓冲区指针或本服务分配的独占缓冲区。释放前须先出队。克隆、分片、共享结构被修改、存在外部引用、重复释放或跨分配器释放时停止执行。此模型不模拟 slab 缓存、设备收发和丢包跟踪。
+
 ### 追加 Netlink 属性
 
 在[数据包缓冲区示例](#调整数据包缓冲区)中改用 `"symbol":"guest_attributes"` 和 `"arguments":[0]`，即可在 i386、x86-64 和 arm64 上核对六个[属性函数](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L848-L1078)。用例验证数据包长度、尾部位置、标志、填充和剩余容量，成功时返回 42。

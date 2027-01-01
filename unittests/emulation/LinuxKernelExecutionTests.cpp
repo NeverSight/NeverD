@@ -234,6 +234,7 @@ protected:
   void checkMutexOwner();
   void checkNestedMutex();
   void checkMutexRefusals();
+  void checkPacketAllocations();
   void checkPacketCursors();
   void checkPacketCopy();
   void checkPacketAttributes();
@@ -10053,6 +10054,96 @@ constexpr char PacketLayoutI386[] =
     R"(,"sk_buff_layout":{"size":192,"len":84,"data_len":88,"tail":160,"end":164,"head":168,"data":172})";
 constexpr char PacketLayout[] =
     R"(,"sk_buff_layout":{"size":232,"len":112,"data_len":116,"tail":188,"end":192,"head":200,"data":208})";
+
+TEST_P(LinuxKernelExecution, PacketAllocationsRequireExclusiveOwnership) {
+  checkPacketAllocations();
+}
+
+TEST_P(LinuxI386Execution, PacketAllocationsRequireExclusiveOwnership) {
+  checkPacketAllocations();
+}
+
+void LinuxKernelExecution::checkPacketAllocations() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":64,"len":24,"data_len":28,"tail":40,"end":44,"head":48,"data":52})"
+          : R"(,"sk_buff_layout":{"size":96,"len":48,"data_len":52,"tail":64,"end":68,"head":72,"data":80})";
+  const std::string Fields =
+      Small
+          ? R"({"sk":8,"_skb_refdst":12,"destructor":16,"_nfct":20,"cloned":32,"active_extensions":33,"transport_header":34,"mac_header":36,"truesize":56,"users":60,"shared_size":24,"dataref":4})"
+          : R"({"sk":16,"_skb_refdst":24,"destructor":32,"_nfct":40,"cloned":56,"active_extensions":57,"transport_header":58,"mac_header":60,"truesize":88,"users":92,"shared_size":32,"dataref":8})";
+  const std::string Start =
+      R"(,"symbol":"guest_skb_cycle","heap":{"size":4096,"fill":165})" + Layout;
+  const std::string Options =
+      Start + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields +
+      R"(,"capacities":[{"size":42,"capacity":128},{"size":4096,"capacity":4096}]},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Exhausted : {false, true}) {
+      auto Scene = create(Fixture, Options + (Exhausted ? "2]" : "0]"));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Exhausted ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      ASSERT_TRUE(Allocator->getObject("layout"));
+      EXPECT_EQ(Allocator->getObject("layout")->getInteger("users"),
+                Small ? 60 : 92);
+      const auto *H = O.getObject("heap");
+      ASSERT_TRUE(H);
+      EXPECT_EQ(H->getString("live"), "0x0");
+      EXPECT_EQ(H->getString("allocations"), Exhausted ? "0x0" : "0x4");
+      EXPECT_EQ(H->getString("frees"), H->getString("allocations"));
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "missing __alloc_skb capacity"},
+                           {"3", "requires zero flags"},
+                           {"4", "NUMA_NO_NODE"},
+                           {"5", "linked sk_buff"},
+                           {"6", "exclusive sk_buff"},
+                           {"7", "exclusive sk_buff"},
+                           {"8", "exclusive sk_buff"},
+                           {"9", "exclusive sk_buff"},
+                           {"10", "exclusive sk_buff"},
+                           {"11", "private skb_shared_info"},
+                           {"12", "private skb_shared_info"},
+                           {"13", "original linear storage"},
+                           {"14", "original linear storage"},
+                           {"15", "original device or allocator"},
+                           {"16", "live __alloc_skb"},
+                           {"17", "null socket"},
+                           {"18", "exclusive sk_buff"},
+                           {"19", "exclusive sk_buff"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("skb_alloc-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto *H = Snapshot.getAsObject()->getObject("heap");
+    ASSERT_TRUE(H);
+    EXPECT_EQ(H->getString("live"), (llvm::StringRef(Mode) == "16" ||
+                                     (Mode[1] == 0 && Mode[0] <= '4'))
+                                        ? "0x0"
+                                        : "0x1");
+  }
+  for (auto [From, To] : {std::pair{"\"alignment\":64", "\"alignment\":48"},
+                          {"\"size\":4096", "\"size\":42"},
+                          {"\"capacity\":128", "\"capacity\":32"},
+                          {"\"dataref\":", "\"missing\":"},
+                          {"\"users\":", "\"cloned_field\":"}}) {
+    std::string Bad = Options + "0]";
+    Bad.replace(Bad.rfind(From), llvm::StringRef(From).size(), To);
+    auto Scene = create("skb_alloc-O2.ko", Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
 
 TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
   checkPacketCursors();

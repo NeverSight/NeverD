@@ -1885,6 +1885,7 @@ functions never service a call.
 | `ns_to_timespec64` | Signed conversion with a normalized, nonnegative subsecond part |
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
+| `__alloc_skb`, `consume_skb`, `kfree_skb`, `kfree_skb_reason`, `sk_skb_reason_drop` | [Exclusive linear packets](#allocate-a-linear-packet-buffer) with `heap` and `skb_allocator` |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `nla_memcpy`, `nla_strscpy`, `nla_strlcpy` | [Copy a Netlink attribute](#read-a-netlink-attribute) from a guest `nlattr` |
 | `nla_put`, `nla_put_64bit`, `nla_put_nohdr`, `nla_reserve`, `nla_reserve_64bit`, `nla_reserve_nohdr` | [Netlink attributes](#append-netlink-attributes) with `sk_buff_layout` |
@@ -7098,6 +7099,68 @@ fragmented buffer stop the call. Copying fragment bytes, overlapping
 source and destination ranges, reading before `head` and lengths outside
 the nonnegative signed 32-bit range also stop execution. These helpers
 operate only on guest RAM.
+
+### Allocate a linear packet buffer
+
+Standalone modules can use [`__alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L604-L650)
+on i386, x86-64 and arm64. Set `heap` and `skb_allocator`. With
+`prepare_linux_kernel.py --sk-buff`, a matching BTF source supplies both
+`sk_buff_layout` and `skb_allocator.layout`. Explicit offsets must agree.
+The latter layout gives byte offsets in `sk_buff`, except for `shared_size`
+(the size of `skb_shared_info`) and `dataref` (an offset in that record).
+`cloned` identifies the byte containing the clone and head flags.
+Omit `_nfct` or `active_extensions` if absent from the target type.
+
+Supply the target's [alignment](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L266-L268)
+and the **usable head capacity** in bytes for each exact request size.
+BTF alone does not tell us the allocation size class. List 1 to 4096 distinct
+requests, each with an aligned capacity at least as large as the request.
+Alignment is a power of two between the guest pointer size and 4096.
+The third argument must be zero and the NUMA node must be `-1`.
+An undeclared request stops execution. An exhausted heap returns null.
+
+The small layouts below belong to `X64-skb_alloc-O2.ko` and
+`AArch64-skb_alloc-O2.ko`. Bind either as `demo`. On success the guest
+returns `0x2A` and the heap reports four frees and no live objects.
+Use `[2]` to request a 4096-byte head plus metadata and check the null
+return path (`0x63`).
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_skb_cycle",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 165},
+    "sk_buff_layout": {
+      "size": 96, "len": 48, "data_len": 52,
+      "tail": 64, "end": 68, "head": 72, "data": 80
+    },
+    "skb_allocator": {
+      "alignment": 64,
+      "capacities": [{"size": 42, "capacity": 128}, {"size": 4096, "capacity": 4096}],
+      "layout": {
+        "sk": 16, "_skb_refdst": 24, "destructor": 32, "_nfct": 40,
+        "cloned": 56, "active_extensions": 57, "transport_header": 58,
+        "mac_header": 60, "truesize": 88, "users": 92,
+        "shared_size": 32, "dataref": 8
+      }
+    }
+  }
+}
+```
+
+One guest heap block holds the aligned header, linear head and aligned
+shared record. Their combined size is `truesize`. Both reference counts
+start at one. The initial data and tail point to the start of the head.
+The payload uses the heap fill policy. `consume_skb`, `kfree_skb`,
+`kfree_skb_reason` and [`sk_skb_reason_drop`](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L1251-L1258)
+(with a null socket) accept null buffers or exclusive allocations from
+this service. Unlink the packet before releasing it. Cloned or fragmented
+buffers, modified shared records, external owners, double frees and
+cross-allocator frees stop execution. This model has no slab cache,
+device delivery or drop tracing.
 
 ### Append Netlink attributes
 

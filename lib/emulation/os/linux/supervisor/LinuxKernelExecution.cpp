@@ -126,6 +126,7 @@ struct Configuration {
   std::optional<KernelRWSemLayout> RWSemLayout;
   std::optional<bool> ClearRWSemReader;
   std::optional<KernelSocketBufferLayout> SocketBuffer;
+  std::optional<KernelSKBAllocator> SKBAllocator;
   unsigned URBSize = 0;
   bool QSpinlocks = false;
   bool QRWLocks = false;
@@ -296,6 +297,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "wait_event",
                          "schedule_task",
                          "sk_buff_layout",
+                         "skb_allocator",
                          "usb_urb_size",
                          "import_kinds",
                          "import_data",
@@ -615,6 +617,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "usb_urb_size",
                            "x86_cpuid",
                            "sk_buff_layout",
+                           "skb_allocator",
                            "spinlock_layout",
                            "rwlock_layout",
                            "waitqueue_abi",
@@ -952,6 +955,15 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     if (!Fields)
       return Fields.takeError();
     C.SocketBuffer = *Fields;
+  }
+  if (const auto *V = O->get("skb_allocator")) {
+    if (!C.HeapSize || !C.SocketBuffer)
+      return failure("skb_allocator requires heap and sk_buff_layout");
+    auto Allocator =
+        KernelSKBAllocator::decode(*V, *C.SocketBuffer, I386 ? 4 : 8);
+    if (!Allocator)
+      return Allocator.takeError();
+    C.SKBAllocator = std::move(*Allocator);
   }
   if (const auto *Layout = O->get("rwsem_layout")) {
     for (auto [Label, Mode] : RWSemLayouts)
@@ -1486,6 +1498,8 @@ struct Observation {
       O["wait_event"] = Services.WaitEvent->report();
     if (Services.SocketBuffer)
       O["sk_buff_layout"] = Services.SocketBuffer->report();
+    if (Services.SKBAllocator)
+      O["skb_allocator"] = Services.SKBAllocator->report();
     if (Services.RWSemLayout)
       for (auto [Label, Mode] : RWSemLayouts)
         if (*Services.RWSemLayout == Mode)
@@ -1776,6 +1790,7 @@ public:
                        "autoremove_wake_function import");
     }
     State->Services.SocketBuffer = Config.SocketBuffer;
+    State->Services.SKBAllocator = Config.SKBAllocator;
     State->Services.URBs.Size = Config.URBSize;
     State->Services.RandomBytes = std::move(Config.RandomBytes);
     State->Services.Delays = std::move(Config.Delays);

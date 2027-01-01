@@ -1,0 +1,126 @@
+//===- linux_kernel_skb_alloc.c - Guest socket buffer lifetime ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+typedef unsigned long Word;
+typedef unsigned char Byte;
+#define section(name) __attribute__((used, section(name)))
+section(".modinfo") static const
+    char info[] = "vermagic=6.12.0-neverd\0name=guest_skb_alloc\0depends=";
+section(".gnu.linkonce.this_module") Word descriptor;
+
+struct Packet {
+  Word next, prev, socket, refdst, destructor, nfct;
+  unsigned len, data_len;
+  Byte cloned, extensions;
+  unsigned short transport, mac;
+  unsigned tail, end;
+  Byte *head, *data;
+  unsigned truesize, users;
+};
+struct Shared {
+  Word fragments;
+  unsigned refs;
+  Byte padding[16];
+};
+
+#if __SIZEOF_POINTER__ == 4
+_Static_assert(sizeof(struct Packet) == 64, "i386 header");
+#define CURSOR(p, n) ((Word)(p)->head + (n))
+#define HEAD_OFFSET 64
+#else
+_Static_assert(sizeof(struct Packet) == 96, "lp64 header");
+#define CURSOR(p, n) (n)
+#define HEAD_OFFSET 128
+#endif
+
+extern struct Packet *__alloc_skb(unsigned, unsigned, int, int);
+extern void consume_skb(struct Packet *);
+extern void kfree_skb(struct Packet *);
+extern void kfree_skb_reason(struct Packet *, unsigned);
+extern void sk_skb_reason_drop(void *, struct Packet *, unsigned);
+extern void kfree(void *);
+extern Byte *skb_put(struct Packet *, unsigned);
+extern Byte *skb_pull(struct Packet *, unsigned);
+extern void skb_trim(struct Packet *, unsigned);
+
+Word guest_skb_cycle(unsigned mode) {
+  struct Packet *p = __alloc_skb(mode == 1 ? 41 : (mode == 2 ? 4096 : 42), 0,
+                                 mode == 3, mode == 4 ? 0 : -1);
+  if (!p) {
+    consume_skb(p);
+    kfree_skb(p);
+    return 99;
+  }
+  if (p->head != (Byte *)p + HEAD_OFFSET || p->head != p->data ||
+      p->tail != CURSOR(p, 0) || p->end != CURSOR(p, 128) || p->len ||
+      p->data_len || p->next || p->prev || p->socket || p->refdst ||
+      p->destructor || p->nfct || p->cloned || p->extensions ||
+      p->transport != 65535 || p->mac != 65535 || p->users != 1 ||
+      p->truesize != HEAD_OFFSET + 128 + 64)
+    return 11;
+  struct Shared *sh = (struct Shared *)(p->head + 128);
+  if (sh->refs != 1 || sh->fragments || sh->padding[15] || p->data[127] != 165)
+    return 12;
+  if (skb_put(p, 42) != p->head || skb_pull(p, 2) != p->head + 2)
+    return 13;
+  skb_trim(p, 10);
+  if (p->len != 10 || p->tail != CURSOR(p, 12))
+    return 14;
+  switch (mode) {
+  case 5:
+    p->next = (Word)p;
+    break;
+  case 6:
+    p->users++;
+    break;
+  case 7:
+    p->destructor = 1;
+    break;
+  case 8:
+    p->nfct = 1;
+    break;
+  case 9:
+    p->extensions = 1;
+    break;
+  case 10:
+    p->cloned = 1;
+    break;
+  case 11:
+    sh->refs++;
+    break;
+  case 12:
+    sh->fragments = 1;
+    break;
+  case 13:
+    p->data_len = 1;
+    break;
+  case 14:
+    p->head++;
+    break;
+  case 15:
+    kfree(p);
+    break;
+  case 16:
+    consume_skb(p);
+    break;
+  case 17:
+    sk_skb_reason_drop(p, p, 1);
+    break;
+  case 18:
+    p->refdst = 1;
+    break;
+  case 19:
+    p->socket = 1;
+    break;
+  }
+  consume_skb(p);
+  p = __alloc_skb(42, 0, 0, -1);
+  if (!p || p->len || p->data != p->head)
+    return 15;
+  kfree_skb(p);
+  kfree_skb_reason(__alloc_skb(42, 0, 0, -1), 1);
+  sk_skb_reason_drop((void *)0, __alloc_skb(42, 0, 0, -1), 1);
+  return 42;
+}

@@ -172,11 +172,15 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                           Name == "completion_done" || isCompletionWait(Name);
   const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
                        Name == "__seq_puts" || Name == "seq_putc";
+  const bool ReleasePacket = Name == "consume_skb" || Name == "kfree_skb" ||
+                             Name == "kfree_skb_reason" ||
+                             Name == "sk_skb_reason_drop";
   const bool Packet =
+      ReleasePacket ||
       llvm::StringSwitch<bool>(Name)
-          .Cases(
-              {"skb_put", "skb_push", "skb_pull", "skb_trim", "skb_copy_bits"},
-              true)
+          .Cases({"skb_put", "skb_push", "skb_pull", "skb_trim",
+                  "skb_copy_bits", "__alloc_skb"},
+                 true)
           .Cases({"nla_put", "nla_put_64bit", "nla_put_nohdr", "nla_reserve",
                   "nla_reserve_64bit", "nla_reserve_nohdr"},
                  true)
@@ -680,6 +684,17 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return rwsemCall(CPU, Info, Name, Args[0]);
   if (Name.starts_with("mutex_") || Name == "__mutex_init")
     return mutexCall(CPU, ABI, Name, Args[0]);
+  if (ReleasePacket) {
+    const bool Drop = Name == "sk_skb_reason_drop";
+    if (Drop && Args[0])
+      return failure("sk_skb_reason_drop requires a null socket");
+    const uint64_t Address = Drop ? Args[1] : Args[0];
+    if (!Address)
+      return llvm::Error::success();
+    if (!SKBAllocator)
+      return failure(Name + " requires skb_allocator");
+    return SKBAllocator->release(*this, CPU, Address);
+  }
   if (Packet) {
     auto Result = socketBufferCall(CPU, ABI, Name, Args);
     if (Name == "skb_trim")

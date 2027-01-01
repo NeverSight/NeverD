@@ -26,6 +26,7 @@ from linux_driver_callbacks import pointer_symbol, prepare_driver_objects
 from linux_module_providers import provider_paths
 from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_btf_types, driver_layouts, driver_types,
                                   module_options, per_cpu_template, queue_layout, socket_buffer_layout,
+                                  socket_allocator_layout,
                                   driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
 from linux_device_tree import (add_overlay_arguments, device_tree_node, node_properties, parse_tree,
                               read_tree, tree_manifest)
@@ -2679,6 +2680,86 @@ class ModuleImageTests(unittest.TestCase):
                 self.assertEqual(result["environment"][key], value)
                 with self.assertRaisesRegex(ValueError, key):
                     module_options(self.kernel, None, {"environment": {key: value}})
+
+    def test_socket_allocator_uses_anonymous_fields_and_atomic_refs(self):
+        def field(name, at, width, spelling, bit=0, bits=None):
+            member = dict(name=name, kind="field", offset=at, bitOffset=8 * at + bit,
+                          size=width, type=spelling)
+            if bits:
+                member.update(kind="bitfield", bitWidth=bits)
+            return member
+
+        def record(name, size, *members):
+            return dict(name=name, kind="struct", origin="btf", size=size,
+                        members=list(members), defined=True)
+
+        owner = dict(name="", kind="union", offset=88, bitOffset=704, members=[
+            field("_skb_refdst", 88, 8, "uint64_t"),
+            field("destructor", 96, 8, "void (*)(struct sk_buff *)")])
+        flags = [field("cloned", 126, 1, "uint8_t", 0, 1),
+                 field("fclone", 126, 1, "uint8_t", 2, 2),
+                 field("head_frag", 126, 1, "uint8_t", 5, 1)]
+        self.record["members"].extend([
+            field("next", 0, 8, "struct sk_buff *"), field("prev", 8, 8, "struct sk_buff *"),
+            field("sk", 24, 8, "struct sock *"), owner, *flags,
+            field("transport_header", 194, 2, "uint16_t"), field("mac_header", 198, 2, "uint16_t"),
+            field("truesize", 224, 4, "uint32_t"), field("users", 228, 4, "refcount_t")])
+        types = [
+            self.record,
+            record("skb_shared_info", 320, field("dataref", 32, 4, "struct atomic_t")),
+            dict(name="refcount_t", origin="btf", kind="typedef", size=4, target="struct refcount_struct"),
+            record("refcount_struct", 4, field("refs", 0, 4, "struct atomic_t")),
+            record("atomic_t", 4, field("counter", 0, 4, "int32_t"))]
+        expected = dict(sk=24, _skb_refdst=88, destructor=96, cloned=126,
+                        transport_header=194, mac_header=198, truesize=224, users=228,
+                        shared_size=320, dataref=32)
+        self.assertEqual(socket_allocator_layout(types), expected)
+        self.record["members"].extend([field("_nfct", 104, 8, "uint64_t"),
+                                       field("active_extensions", 127, 1, "uint8_t")])
+        expected.update(_nfct=104, active_extensions=127)
+        self.assertEqual(socket_allocator_layout(types), expected)
+        for member, key, value in [(owner["members"][0], "offset", 0), (flags[0], "bitWidth", 2),
+                                   (flags[1], "bitOffset", 1012), (flags[2], "type", "uint16_t"),
+                                   (types[1]["members"][0], "offset", 320),
+                                   (types[2], "target", "int32_t"), (types[3], "size", 8),
+                                   (types[4]["members"][0], "type", "uint32_t")]:
+            previous = member[key]
+            member[key] = value
+            with self.subTest(field=member["name"]), self.assertRaises(ValueError):
+                socket_allocator_layout(types)
+            member[key] = previous
+        self.record["members"].append(flags[0])
+        with self.assertRaisesRegex(ValueError, "cloned"):
+            socket_allocator_layout(types)
+
+    def test_socket_allocator_requires_explicit_capacity_and_consistent_layout(self):
+        header = socket_buffer_layout([self.record])
+        allocator = dict(shared_size=320, dataref=32, users=228, truesize=224, sk=24,
+                         _skb_refdst=88, destructor=96, cloned=126, mac_header=198, transport_header=194)
+        entry = dict(size=42, capacity=128)
+        request = dict(alignment=64, capacities=[entry])
+        base = dict(heap=dict(size=16384, fill=0), skb_allocator=request)
+
+        def prepare(options):
+            return module_options(self.kernel, self.module, {"environment": options},
+                                  layout_reader=lambda: header, allocator_reader=lambda: allocator)
+
+        options = prepare(base)
+        self.assertNotIn("layout", request)
+        self.assertEqual(options["environment"]["skb_allocator"], dict(request, layout=allocator))
+        self.assertEqual(prepare(options["environment"]), options)
+        with self.assertRaisesRegex(ValueError, "skb_allocator"):
+            prepare(dict(skb_allocator=request))
+        with self.assertRaisesRegex(ValueError, "skb_allocator"):
+            module_options(self.kernel, self.module, {"environment": dict(base, sk_buff_layout=header)})
+        with self.assertRaisesRegex(ValueError, "skb_allocator"):
+            module_options(self.kernel, None, {"environment": dict(skb_allocator=request)})
+        for change in (dict(alignment=24), dict(alignment=8192), dict(capacities=[]),
+                       dict(capacities=[dict(entry, capacity=32)]),
+                       dict(capacities=[entry, dict(entry, size="0x2a")]),
+                       dict(layout=dict(allocator, users=224)), dict(extra=0)):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "skb_allocator"):
+                prepare(dict(base, skb_allocator=dict(request, **change)))
 
     def test_standalone_layout_preserves_existing_execution_settings(self):
         self.kernel["linux_arm64_image"] = {"page_size": 16384}

@@ -72,6 +72,106 @@ def socket_buffer_layout(types, arch="x86_64"):
     return layout
 
 
+SKB_ALLOCATOR_TYPES = ("skb_shared_info", "refcount_t", "refcount_struct", "atomic_t")
+
+
+def socket_allocator_layout(types, arch="x86_64"):
+    """Validate the additional ownership fields for standalone __alloc_skb."""
+    word = 4 if arch == "x86" else 8
+    records = btf_records(types, ("sk_buff", *SKB_ALLOCATOR_TYPES))
+    cursors = socket_buffer_layout(types, arch)
+    check_queue_struct(records, "atomic_t", 4, [("counter", 0, 4, "int32_t")])
+    check_queue_struct(records, "refcount_struct", 4, [("refs", 0, 4, "struct atomic_t")])
+    alias = records["refcount_t"]
+    if (alias["kind"] != "typedef" or alias["size"] != 4 or
+            alias["target"] != "struct refcount_struct"):
+        raise ValueError("unsupported sk_buff refcount_t")
+    shared = records["skb_shared_info"]
+    size = shared["size"]
+    if (shared["kind"] != "struct" or shared.get("defined") is not True or
+            type(size) is not int or not 0 < size <= 0xffffffff or size % word):
+        raise ValueError("invalid skb_shared_info layout")
+
+    def fields(record):
+        # Anonymous structs and unions already carry absolute bit offsets.
+        for member in record["members"]:
+            if member["name"]:
+                yield member
+            elif member["kind"] in ("struct", "union"):
+                yield from fields(member)
+
+    members = list(fields(records["sk_buff"]))
+    require_field(members, "next", 0, word, "struct sk_buff *")
+    require_field(members, "prev", word, word, "struct sk_buff *")
+    result = {}
+
+    def offset(name, width, spelling, minimum, limit, *, bit=0, bits=None):
+        matches = [m for m in members if m["name"] == name]
+        if len(matches) != 1:
+            raise ValueError(f"expected one socket buffer {name} member")
+        field = matches[0]
+        at = field["offset"]
+        if (type(at) is not int or at % width or not minimum <= at <= limit - width or
+                field["kind"] != ("bitfield" if bits else "field") or
+                field["type"] != spelling or field["size"] != width or
+                field["bitOffset"] != 8 * at + bit or field.get("bitWidth") != bits):
+            raise ValueError(f"unsupported socket buffer {name} layout")
+        return at
+
+    end = 2 * word
+    for name, spelling in (("sk", "struct sock *"), ("_skb_refdst", f"uint{word * 8}_t"),
+                           ("destructor", "void (*)(struct sk_buff *)"), ("_nfct", f"uint{word * 8}_t")):
+        if name != "_nfct" or any(m["name"] == name for m in members):
+            result[name] = offset(name, word, spelling, end, cursors["len"])
+            end = result[name] + word
+    cloned = offset("cloned", 1, "uint8_t", cursors["data_len"] + 4, cursors["tail"], bits=1)
+    offset("fclone", 1, "uint8_t", cloned, cloned + 1, bit=2, bits=2)
+    offset("head_frag", 1, "uint8_t", cloned, cloned + 1, bit=5, bits=1)
+    result["cloned"] = cloned
+    end = cloned + 1
+    if any(m["name"] == "active_extensions" for m in members):
+        result["active_extensions"] = offset("active_extensions", 1, "uint8_t", end, cursors["tail"])
+        end = result["active_extensions"] + 1
+    result["transport_header"] = offset("transport_header", 2, "uint16_t", end, cursors["tail"])
+    result["mac_header"] = offset("mac_header", 2, "uint16_t", result["transport_header"] + 2, cursors["tail"])
+    result["truesize"] = offset("truesize", 4, "uint32_t", cursors["data"] + word, cursors["size"])
+    result["users"] = offset("users", 4, "refcount_t", result["truesize"] + 4, cursors["size"])
+    members = list(fields(shared))
+    result["shared_size"] = size
+    result["dataref"] = offset("dataref", 4, "struct atomic_t", word, size)
+    return result
+
+
+def prepare_socket_allocator(env, arch, reader):
+    settings = env["skb_allocator"]
+    if ("heap" not in env or "sk_buff_layout" not in env or not isinstance(settings, dict) or
+            settings.keys() - {"alignment", "capacities", "layout"}):
+        raise ValueError("skb_allocator requires heap and sk_buff_layout (or --sk-buff)")
+    alignment = guest_unsigned(settings.get("alignment"))
+    if (alignment is None or not (4 if arch == "x86" else 8) <= alignment <= 4096 or
+            alignment & (alignment - 1)):
+        raise ValueError("invalid skb_allocator alignment")
+    sizes = settings.get("capacities")
+    if not isinstance(sizes, list) or not 1 <= len(sizes) <= 4096:
+        raise ValueError("skb_allocator requires 1 to 4096 capacities")
+    seen = set()
+    for item in sizes:
+        if not isinstance(item, dict) or item.keys() != {"size", "capacity"}:
+            raise ValueError("expected size and capacity in skb_allocator")
+        request, capacity = i386_word(item["size"]), i386_word(item["capacity"])
+        if (request is None or capacity is None or request in seen or
+                capacity < request or capacity % alignment):
+            raise ValueError("invalid or duplicate skb_allocator capacity")
+        seen.add(request)
+    if reader is not None:
+        layout = reader()
+        if "layout" in settings and settings["layout"] != layout:
+            raise ValueError("kernel image conflicts with skb_allocator.layout")
+        settings["layout"] = layout
+    if not isinstance(settings.get("layout"), dict):
+        raise ValueError("missing skb_allocator.layout (use --sk-buff)")
+
+
 def queue_types(skb, wait, completion):
     names = ["spinlock_t", "spinlock", "raw_spinlock", "arch_spinlock_t", "qspinlock"]
     if skb:
@@ -3792,7 +3892,7 @@ def check_linked_options(env, target, kernel_id):
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
                 "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
-                "i2c", "smbus", "usb_control", "sk_buff_layout", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
+                "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
             raise ValueError(f"{key} requires a module without kernel_id")
@@ -3840,7 +3940,7 @@ def prepare_softirqs(arch, env, task_types):
 
 
 def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_from_image=False,
-                   layout_reader=None, queue_reader=None, task_reader=None, import_reader=None,
+                   layout_reader=None, allocator_reader=None, queue_reader=None, task_reader=None, import_reader=None,
                    driver_reader=None, termios_reader=None, per_cpu_reader=None, driver_objects=None,
                    provider_reader=None, bitmap_reader=None, wait_reader=None, firmware_dir=None):
     if provider_reader is not None and (module is None or import_reader is None):
@@ -3893,7 +3993,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     if kernel_id is not None:
         if module is None:
             raise ValueError("--kernel-id requires a module")
-        if any(reader is not None for reader in (import_reader, layout_reader, queue_reader,
+        if any(reader is not None for reader in (import_reader, layout_reader, allocator_reader, queue_reader,
                                                  termios_reader, per_cpu_reader, bitmap_reader)):
             raise ValueError("standalone module helper options cannot be used with --kernel-id")
         check_linked_options(env, target, kernel_id)
@@ -3905,13 +4005,13 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 kernel field " + min(extra))
-        if (gki_from_image or layout_reader or queue_reader or import_reader or
+        if (gki_from_image or layout_reader or allocator_reader or queue_reader or import_reader or
                 driver_reader or termios_reader or per_cpu_reader or bitmap_reader):
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
                      "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
-                     "sk_buff_layout", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
+                     "sk_buff_layout", "skb_allocator", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
                      "rwsem_layout", "rwlock_layout"):
@@ -4055,7 +4155,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
                        "deferred_work", "kernel_thread", "wait_event", "schedule_task", "module_timers", "kernel_warnings", "jiffies",
                        "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "waitqueue_abi",
-                       "xarray_mark_shift", "share_imports", "sk_buff_layout",
+                       "xarray_mark_shift", "share_imports", "sk_buff_layout", "skb_allocator",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
                        "usb_urb_size", "i2c", "regmap", "smbus", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
@@ -4328,6 +4428,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 raise ValueError("share_imports requires dependencies and import declarations")
         if layout_reader is not None:
             declare("sk_buff_layout", layout_reader())
+        if "skb_allocator" in env:
+            prepare_socket_allocator(env, arch, allocator_reader)
         if queue_reader is not None:
             declare("spinlock_layout", queue_reader())
         if "xarray_mark_shift" in env and env.get("spinlock_layout") != "qspinlock":
@@ -4505,6 +4607,8 @@ def prepare(args, cli):
             names = queue_types(args.skb_queue, args.wait_queue, args.completion) if queues else []
             if args.sk_buff and not args.skb_queue:
                 names.append("sk_buff")
+            if args.sk_buff and "skb_allocator" in base.get("environment", {}):
+                names.extend(SKB_ALLOCATOR_TYPES)
             if args.current_task:
                 names.extend(("task_struct", "thread_info"))
             if args.task_state or (args.wait_queue and
@@ -4545,6 +4649,9 @@ def prepare(args, cli):
         def layout():
             return socket_buffer_layout([t for t in types() if t["name"] in ("sk_buff", "sk_buff_data_t")],
                                         arch=kernel["arch"])
+
+        def allocator():
+            return socket_allocator_layout(types(), arch=kernel["arch"])
 
         def queue():
             return queue_layout(types(), skb=args.skb_queue, wait=args.wait_queue,
@@ -4615,6 +4722,7 @@ def prepare(args, cli):
                                 kernel_id=args.kernel_id, firmware_dir=args.firmware_dir,
                                 gki_from_image=args.gki_from_image,
                                 layout_reader=layout if args.sk_buff else None,
+                                allocator_reader=allocator if args.sk_buff else None,
                                 queue_reader=queue if queues else None,
                                 task_reader=types if args.current_task else None,
                                 wait_reader=types if args.wait_queue or args.task_state else None,
