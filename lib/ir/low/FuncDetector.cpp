@@ -564,12 +564,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   // The exception table already gives its primary starts in address order.
   // Keep the structurally admitted subset for the other sources of the same
   // entry, which commonly include symbols, calls and relocation targets.
-  std::vector<va_t> ExceptionEntries;
-  const auto &PrimaryEntries = Img.ExceptionMetadata.PrimaryFunctionEntries;
-  ExceptionEntries.reserve(PrimaryEntries.size());
-  for (va_t EHEntry : PrimaryEntries)
-    if (EHEntry != 0 && Img.isFunctionEntryCandidateAt(EHEntry))
-      ExceptionEntries.push_back(EHEntry);
+  auto ExceptionEntries = Img.getPrimaryFunctionEntryCandidates();
   const size_t PrimaryCount = ExceptionEntries.size();
   // A scope table's termination handler or filter outside its owner is a
   // function the runtime calls. An ARM or AArch64 leaf callback has no unwind

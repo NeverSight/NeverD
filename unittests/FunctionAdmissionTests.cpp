@@ -316,6 +316,49 @@ TEST(FunctionAdmission, UnwindlessNonLeafCandidateRemainsAFunction) {
     }
 }
 
+TEST(FunctionAdmission, OrderedEntryFilteringPreservesAliasesAndOwnership) {
+  auto Img = makeCodeFixture(0x1000, std::vector<uint8_t>(96, 0x90));
+  auto &EH = Img.ExceptionMetadata;
+  const auto Add = [&](va_t Begin, RuntimeFunctionKind Kind, va_t Size) {
+    ExceptionFunction F;
+    F.Kind = Kind;
+    F.CodeRange = {Begin, Begin + Size};
+    F.ParseStatus = ExceptionParseStatus::Complete;
+    EH.Functions.push_back(F);
+  };
+  for (va_t A : {0x1000, 0x1010, 0x1020, 0x1040, 0x1080})
+    Add(A, RuntimeFunctionKind::Primary, 8);
+  // The shorter chained record sorts first but has an independent primary.
+  Add(0x1010, RuntimeFunctionKind::Chained, 4);
+  Add(0x1030, RuntimeFunctionKind::Chained, 4);
+  EH.rebuildIndex();
+  Img.ContinuationCodeStarts = {0x1011, 0x1020};
+  Img.DataInCode.insert(0x1040);
+  for (va_t A : {0x1030, 0x1010, 0x1020, 0x1000, 0x1010, 0x1011, 0x1040})
+    Img.Symbols.push_back(Symbol::makeFunc(A));
+  const auto &S = Img.Symbols;
+  const auto Check = [&] {
+    std::vector<va_t> Expected;
+    for (va_t A : EH.PrimaryFunctionEntries)
+      if (A && Img.isFunctionEntryCandidateAt(A))
+        Expected.push_back(A);
+    EXPECT_EQ(Img.getPrimaryFunctionEntryCandidates(), Expected);
+    EXPECT_EQ(Expected, (std::vector<va_t>{0x1000, 0x1010}));
+  };
+  Check();
+  // Symbol lookup excludes fragments but does not require executable data.
+  EXPECT_EQ(Img.getFunctionSymbols(),
+            (std::vector<const Symbol *>{&S[3], &S[1], &S[4], &S[6]}));
+  EH.Functions.back().ParseStatus = ExceptionParseStatus::Malformed;
+  EXPECT_EQ(Img.getFunctionSymbols(),
+            (std::vector<const Symbol *>{&S[3], &S[1], &S[4], &S[0], &S[6]}));
+  EH.PossibleContinuations.reset();
+  EH.Functions.back().ParseStatus = ExceptionParseStatus::Complete;
+  Check();
+  EXPECT_EQ(Img.getFunctionSymbols(),
+            (std::vector<const Symbol *>{&S[3], &S[1], &S[4], &S[6]}));
+}
+
 TEST(FunctionAdmission, ContinuationsShareOnlyAnInstructionModeTag) {
   const auto Check = [](Arch Target, InstructionMode Mode, bool Tagged) {
     BinaryImage Img;
@@ -325,6 +368,8 @@ TEST(FunctionAdmission, ContinuationsShareOnlyAnInstructionModeTag) {
       Img.ContinuationCodeStarts = {Address};
       EXPECT_TRUE(Img.isFunctionContinuationAt(Address));
       EXPECT_EQ(Img.isFunctionContinuationAt(Address ^ 1), Tagged);
+      Img.Symbols = {Symbol::makeFunc(Address), Symbol::makeFunc(Address ^ 1)};
+      EXPECT_EQ(Img.getFunctionSymbols().size(), Tagged ? 0u : 1u);
       EXPECT_FALSE(Img.isFunctionContinuationAt(0x1002));
     }
     Img.ContinuationCodeStarts.clear();
