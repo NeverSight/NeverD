@@ -48,12 +48,12 @@ bool isCanonicalFilePath(llvm::StringRef Path) {
   });
 }
 
-llvm::Expected<LinuxFiles::Pathname> LinuxFiles::readPath(uint64_t Address,
-                                                          bool AllowEmpty) {
+llvm::Expected<LinuxFiles::Pathname>
+LinuxFiles::readPath(uint64_t Address, bool AllowEmpty, uint64_t Limit) {
   // Import only through the first NUL, including at a readable page's last
   // byte. No host pathname conversion or filesystem lookup occurs.
   std::string Path;
-  for (uint64_t I = 0; I < FilePathLimit; ++I) {
+  for (uint64_t I = 0; I < Limit; ++I) {
     if (Address >= Layout.UserLimit || I >= Layout.UserLimit - Address)
       return uint32_t(BadAddress);
     auto Access = CPU.canAccess(Address + I, 1, Read | UserAccessible);
@@ -68,7 +68,7 @@ llvm::Expected<LinuxFiles::Pathname> LinuxFiles::readPath(uint64_t Address,
       break;
     Path.push_back(*Byte);
   }
-  if (Path.size() == FilePathLimit)
+  if (Path.size() == Limit)
     return uint32_t(NameTooLong);
   if (Path.empty() && !AllowEmpty)
     return uint32_t(NoEntry);

@@ -265,6 +265,16 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 ## 显式内存文件
 
+**匿名内存文件**
+
+在 `linux_files` 内设置 `"memfd":{"device":7,"write_limit":131072,"count":3}`，并在 `linux_time.clocks` 中提供 `CLOCK_REALTIME`。每次成功创建会消耗一个名额，关闭后名额不恢复。正整数 `count` 默认为 1，与 `file_creations` 合计最多预留 64 个对象，仍受 256 个文件的总数限制。每个对象从 16 MiB 总预算中预留正整数 `write_limit` 加 257 字节。
+
+`memfd_create` 接受空名称、带斜杠的名称以及最多 249 字节的名称，长度不含末尾的 NUL。同名创建得到独立的未链接文件。启用 `dynamic_proc_fds` 后，`a/b` 显示为 `/memfd:a/b (deleted)`，不能按此名称打开。复制描述符共享数据、游标和封印，`MFD_CLOEXEC` 只作用于新建的描述符。分配、`st_blocks` 和数据空洞查询使用来宾页大小。
+
+`MFD_ALLOW_SEALING` 允许从空封印集开始，默认带 `F_SEAL_SEAL`。通过 `fcntl` 的 `F_GET_SEALS` 和 `F_ADD_SEALS` 读取或增加封印。禁止缩小和禁止增长分别限制长度变化，禁止增长时可能在页边界发生短写。`F_SEAL_WRITE` 和 `F_SEAL_FUTURE_WRITE` 禁止写入和打洞。非空写入到达页面封印检查时，即使返回 `EPERM` 也会更新修改时间和状态变更时间。零长度写入和被拒绝的截断保留原时间。禁止增加封印后，即使追加零也会失败。`MFD_NOEXEC_SEAL`、`MFD_EXEC` 与 `F_SEAL_EXEC` 的支持范围见 [GKI 版本说明](android-gki-kernels.md)。
+
+该模型不更新访问时间，不支持大页、共享映射或执行，不访问宿主文件。预留耗尽时明确停止，描述符表满则返回 `EMFILE`。使用 `LinuxFileOptions` 的 C++ 客户端需要重新编译。
+
 普通打开时，末级符号链接遇到 `O_NOFOLLOW` 返回 `ELOOP`。同时指定 `O_DIRECTORY` 返回 `ENOTDIR`，同时指定 `O_CREAT | O_EXCL` 返回 `EEXIST`。链接后还有路径分量或斜杠时仍需要跟随链接，执行会明确停止。
 
 内存文件和目录接受 `O_NONBLOCK` 和 `O_NOCTTY`。[打开文件描述](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)在 `F_GETFL` 中保留 `O_NOFOLLOW` 和 `O_NONBLOCK`，去掉 `O_NOCTTY`。[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77) 改动的非阻塞位由所有副本共享。`FD_CLOEXEC` 仍按描述符分别保存。设备非阻塞打开仍限于 Binder。

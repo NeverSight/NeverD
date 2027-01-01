@@ -467,6 +467,19 @@ see the [5.10 ARM64 header](https://android.googlesource.com/kernel/common/+/b14
 [6.18 ARM64 header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/arch/arm64/include/uapi/asm/fcntl.h)
 and [6.18 generic header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/asm-generic/fcntl.h).
 
+For [anonymous memory files](process-emulation.md#explicit-memory-files)
+all eight releases accept `MFD_CLOEXEC` and `MFD_ALLOW_SEALING`.
+Select a GKI for `MFD_EXEC`, `MFD_NOEXEC_SEAL` or `F_SEAL_EXEC`.
+Through [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/mm/memfd.c)
+these flags return `EINVAL`. From
+[6.6](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/mm/memfd.c)
+through [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/mm/memfd.c)
+the model uses `vm.memfd_noexec=0`. Mode defaults to `0777`.
+`MFD_NOEXEC_SEAL` selects `0666` and starts with just `F_SEAL_EXEC`.
+Combining it with `MFD_EXEC` returns `EINVAL`. Adding `F_SEAL_EXEC` to
+a file with execute bits also seals shrink, grow, write and future write.
+These bits affect metadata and data operations only.
+
 For ordinary opens `O_NOFOLLOW` on a final symbolic link reports `ELOOP`.
 Combining it with `O_DIRECTORY` gives `ENOTDIR`. Exclusive creation
 returns `EEXIST`. Memory files and directories preserve `O_NONBLOCK`

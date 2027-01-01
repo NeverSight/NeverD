@@ -111,6 +111,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Truncate:
   case ServiceKind::Ftruncate:
     return truncateFile(Kind, A0, A1, Result);
+  case ServiceKind::MemFDCreate:
+    return createMemFD(A0, A1, Kernel, Result);
   case ServiceKind::Fallocate:
     return fallocateFile(A0, A1, A2, A3, Result);
   case ServiceKind::Close:

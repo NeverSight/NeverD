@@ -333,6 +333,22 @@ linuxFileOptionsFromJSON(const llvm::json::Value &Value) {
       }
       continue;
     }
+    if (Name == field::MemFD) {
+      const auto *R = V.getAsObject();
+      const auto *D = R ? R->get(field::FileDevice) : nullptr;
+      const auto *N = R ? R->get(field::FileWriteLimit) : nullptr;
+      const auto *C = R ? R->get(field::FileCreationCount) : nullptr;
+      if (!D || !N || R->size() != 2 + bool(C))
+        return invalid(Name);
+      auto Device = process_json::integer<uint32_t>(*D);
+      auto Limit = process_json::integer<uint64_t>(*N);
+      auto Count = C ? process_json::integer<uint32_t>(*C)
+                     : std::optional<uint32_t>(LinuxMemFDOptions{}.Count);
+      if (!Device || !Limit || !Count)
+        return invalid(Name);
+      Out.MemFD = LinuxMemFDOptions{*Device, *Limit, *Count};
+      continue;
+    }
     if (Name == field::FileCreations) {
       const auto *Rows = V.getAsArray();
       if (!Rows || Rows->size() > LinuxFileCreationOptions::MaxFiles)

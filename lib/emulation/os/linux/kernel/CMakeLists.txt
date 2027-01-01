@@ -41,6 +41,7 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxGPUObjects.cpp
   LinuxFilePaths.cpp
   LinuxFileMutation.cpp
+  LinuxMemFD.cpp
   LinuxFileLinks.cpp
   LinuxFileIO.cpp
   LinuxDirectoryCreation.cpp
