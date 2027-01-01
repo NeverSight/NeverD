@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
+<!-- i18n-source: 566911614cb957b02e7a37226a2b67048a1918b5ff9980d6d7d550ca5ccfe211 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 | **SPARC** ELF | 실험적. SPARC32(V8, V8+)와 SPARC64(V9), 빅 엔디언: 지연 슬롯, 레지스터 윈도우, PLT 임포트, GCC 위치 독립 코드를 다루는 정수 하위 집합입니다. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP 앱 이미지 | 실험적. 윈도우 ABI와 CALL0 ABI의 리틀 엔디언 ESP32·ESP8266 코드와 ESP32, ESP32-S2, ESP32-S3 앱 이미지: 레지스터 윈도우, 리터럴 풀, 제로 오버헤드 루프, 단정밀도 부동소수점, 원자적 연산, 프로세서 고유 레지스터를 다룹니다. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 실험적. avr-gcc와 Clang이 링크한 avr2~avr6 코어용 8비트 AVR 마이크로컨트롤러 실행 파일: 레지스터 쌍의 16비트 연산, 스택 프레임, 플래그, 스킵 명령, 프로그램 메모리. | [AVR](../avr.md) |
+| **Game Boy Advance** 카트리지 | 헤더 감지, ROM 매핑, 도달 가능한 ARM/Thumb 코드 분석을 실험적으로 지원합니다. | [카트리지 분석](../game-boy-advance.md) |
 | **Motorola 68000** ELF 및 플랫 바이너리 | 빅 엔디언 오브젝트 파일, 정적 실행 파일, 선형으로 매핑한 Mega Drive 카트리지의 정수 명령어 리프팅과 C 출력을 실험적으로 지원합니다. 플랫 바이너리에서는 68010이나 68020도 선택할 수 있습니다. | [68000 분석](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | 로컬 저장소의 정적 링크 빅 엔디언 ELF32 이미지를 실험적으로 지원합니다. 정수 및 부동소수점 연산을 C로 출력합니다. 장치에 접근하려면 외부 보조 함수가 필요합니다. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Fusaka까지 할당된 150개 옵코드 전체 → LLVM `i256`, C23 `_BitInt(256)`, Solidity. | [EVM](evm.md) |

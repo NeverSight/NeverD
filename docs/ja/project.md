@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
+<!-- i18n-source: 566911614cb957b02e7a37226a2b67048a1918b5ff9980d6d7d550ca5ccfe211 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 | **SPARC** ELF | 実験的。SPARC32（V8、V8+）と SPARC64（V9）、ビッグエンディアン：遅延スロット、レジスタウィンドウ、PLT インポート、GCC の位置独立コードに対応した整数サブセットです。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP アプリイメージ | 実験的。ウィンドウ ABI と CALL0 ABI のリトルエンディアン ESP32・ESP8266 コード、および ESP32・ESP32-S2・ESP32-S3 のアプリイメージ：レジスタウィンドウ、リテラルプール、ゼロオーバーヘッドループ、単精度浮動小数点、アトミック操作、プロセッサ固有のレジスタに対応しています。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 実験的。avr-gcc と Clang がリンクする avr2〜avr6 コアの 8 ビット AVR マイコン実行ファイル：レジスタペアの 16 ビット演算、スタックフレーム、フラグ、スキップ命令、プログラムメモリ。 | [AVR](../avr.md) |
+| **Game Boy Advance** カートリッジ | ヘッダーの検出、ROM のマッピング、到達可能な ARM/Thumb コードの解析に試験的に対応。 | [カートリッジの解析](../game-boy-advance.md) |
 | **Motorola 68000** ELF とフラットバイナリ | ビッグエンディアンのオブジェクト、静的実行ファイル、リニアマッピングの Mega Drive カートリッジで、整数命令のリフトと C 出力を試験的にサポートします。フラットバイナリでは 68010 または 68020 も選択できます。 | [68000 の解析](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | ローカルストア内の静的リンク済みビッグエンディアン ELF32 に実験的に対応。整数演算と浮動小数点演算を C に出力します。デバイスへのアクセスには外部関数が必要です。 | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Fusaka までに割り当てられた全 150 オペコード → LLVM `i256`、C23 `_BitInt(256)`、Solidity。 | [EVM](evm.md) |
