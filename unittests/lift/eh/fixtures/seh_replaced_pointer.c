@@ -36,6 +36,28 @@ __declspec(noinline) Word observe(volatile unsigned *Early,
   return ((Word)Second.Low << 32) | First.Low;
 }
 
+__declspec(noinline) int mark(volatile Parts *volatile *Slot) {
+  ((volatile unsigned char *)*Slot)[3] ^= 0xf0;
+  return 1;
+}
+
+__declspec(noinline) Word filtered(volatile unsigned *Early,
+                                   volatile unsigned *Late) {
+  __declspec(align(8)) volatile Parts First;
+  __declspec(align(8)) volatile Parts Second;
+  First.Low = 0x11223344;
+  Second.Low = 0x55667788;
+  volatile Parts *volatile Current = &First;
+  __try {
+    First.Low = read_word(Early);
+    replace(&Current, &Second);
+    Second.Low = read_word(Late);
+  } __except (mark(&Current)) {
+    ((volatile unsigned char *)Current)[2] = 0xa5;
+  }
+  return ((Word)Second.Low << 32) | First.Low;
+}
+
 int main(void) {
   unsigned A = 0xab;
   unsigned B = 0xcd;
@@ -43,6 +65,9 @@ int main(void) {
   printf("normal %llx\n", observe(&A, &B));
   printf("before %llx\n", observe(Bad, &B));
   printf("after %llx\n", observe(&A, Bad));
+  printf("filtered %llx\n", filtered(&A, &B));
+  printf("first %llx\n", filtered(Bad, &B));
+  printf("second %llx\n", filtered(&A, Bad));
   return 0;
 }
 

@@ -27560,7 +27560,12 @@ order. Track the written word and both possible destinations. Reject
 a second store, a leaked address and an access outside either local.
 `SEHSourceRuns.AHandlerFollowsTheReplacedPointer` compares the two
 words on success and after faults before and after the call, at all
-three optimization levels on both C routes.
+three optimization levels on both C routes. In a second run the filter
+also reads and changes one byte of the selected word before the handler
+writes another. `X86SEHDisplay.AFilterFollowsAWordHeldByItsInstaller`
+checks the bytes read for the pointer and the destination of each access.
+A partial, misaligned or unused pointer load fails, as does an access
+that fits only one possible target.
 
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,

@@ -638,6 +638,7 @@ private:
     bool UsesCX = false;
     std::optional<Update> Replacement = std::nullopt;
     std::vector<OutlinedFilterUse> Accesses = {};
+    std::vector<va_t> FilterReads = {};
 
     bool touches(int64_t At, uint16_t Bytes) const {
       return At < Slot + int64_t(sizeof(uint32_t)) && Slot < At + Bytes;
@@ -653,6 +654,7 @@ private:
     int64_t Bias;
     std::vector<OutlinedFilterUse> &Uses;
     PrivatePointer *Pointer = nullptr;
+    bool Filter = false;
   };
 
   /// A filter or the protected body passed local addresses on the stack.
@@ -664,7 +666,7 @@ private:
   bool leafBorrow(const LowBlock &Body, va_t Begin, va_t Past, bool Framed,
                   const LowOp &Call, BorrowedLocal Local, size_t &Work) const {
     constexpr uint16_t Word = sizeof(uint32_t);
-    enum Origin { Scalar, Stack, Parent };
+    enum Origin { Scalar, Stack, Parent, ThroughPointer };
     struct Value {
       Origin Base;
       uint16_t Width;
@@ -686,6 +688,7 @@ private:
       return Found && Found->Base == Scalar;
     };
     const auto First = Local.Uses.size();
+    bool Reloaded = false, Followed = false;
     va_t Instruction = InvalidVA;
     for (const LowOp &Op : Body.Ops) {
       if (Op.Addr < Begin || Op.Addr >= Past)
@@ -729,6 +732,28 @@ private:
             return false;
           Next.Base = Parent;
           Next.Offset = Local.Offsets[At / Word];
+        } else if (V->Base == Parent && Local.Filter && Local.Pointer &&
+                   V->Offset + Local.Bias == Local.Pointer->Slot) {
+          // Reading the private word in a filter yields an address,
+          // never a scalar. Keep that distinction until the access.
+          if (Store || Bytes != Word || Reloaded || Local.Offsets.size() != 1 ||
+              Local.Offsets.front() != V->Offset)
+            return false;
+          Reloaded = true;
+          Next.Base = ThroughPointer;
+          Next.Offset = Local.Pointer->Target - Local.Bias;
+        } else if (V->Base == ThroughPointer) {
+          const auto At = V->Offset + Local.Bias;
+          if (!privateBytes(At, Bytes) || Local.Pointer->touches(At, Bytes) ||
+              (Store && !IsScalar(Op.Inputs[1])))
+            return false;
+          const auto Kind = Store ? OutlinedFilterUse::Kind::Write
+                                  : OutlinedFilterUse::Kind::Read;
+          Local.Pointer->Accesses.push_back(
+              {Kind, int32_t(V->Offset), Call.Addr, Bytes});
+          Followed = true;
+          if (Store)
+            continue;
         } else {
           const auto At = V->Offset + Local.Bias;
           if (V->Base != Parent || !privateBytes(At, Bytes))
@@ -736,8 +761,8 @@ private:
           if (Store && !IsScalar(Op.Inputs[1])) {
             const auto Address = Read(Op.Inputs[1]);
             auto *P = Local.Pointer;
-            if (!P || P->Replacement || At != P->Slot || Bytes != Word ||
-                !Address || Address->Base != Parent ||
+            if (Local.Filter || !P || P->Replacement || At != P->Slot ||
+                Bytes != Word || !Address || Address->Base != Parent ||
                 Local.Offsets.size() != 2 ||
                 !llvm::is_contained(Local.Offsets, Address->Offset) ||
                 !llvm::is_contained(Local.Offsets, V->Offset))
@@ -787,12 +812,18 @@ private:
       }
       Known.insert_or_assign(locationOf(Out), Next);
     }
+    if (Reloaded) {
+      if (!Followed)
+        return false;
+      Local.Pointer->FilterReads.push_back(Call.Addr);
+    }
     const bool Changed = Local.Pointer && Local.Pointer->changedBy(Call.Addr);
-    return (Local.Uses.size() != First || Changed) &&
+    return (Local.Uses.size() != First || Changed || Followed) &&
            IsScalar(NdVar::reg(x86reg::RAX, Word)) &&
            llvm::none_of(Known, [&](const auto &Entry) {
              return Entry.first.first == VnodeSpace::REG &&
-                    Entry.second.Base == Parent &&
+                    (Entry.second.Base == Parent ||
+                     Entry.second.Base == ThroughPointer) &&
                     (!Changed || Entry.first.second != x86reg::RCX);
            });
   }
@@ -1353,6 +1384,10 @@ private:
       return false;
     Borrowed.insert(Borrowed.end(), Pointer.Accesses.begin(),
                     Pointer.Accesses.end());
+    for (const auto Site : Pointer.FilterReads)
+      Borrowed.push_back({OutlinedFilterUse::Kind::Read,
+                          int32_t(Pointer.Slot - Bias), Site,
+                          sizeof(uint32_t)});
     const auto &Update = Pointer.Replacement;
     if (!Update)
       return true;
@@ -1416,7 +1451,8 @@ private:
               return false;
             continue;
           }
-          BorrowedLocal Local{Arg->second, Bias, Borrowed};
+          BorrowedLocal Local{Arg->second, Bias, Borrowed,
+                              Calls.Pointer ? &*Calls.Pointer : nullptr, true};
           if (!ignoresLocalBase(Op, LeafInput::StackWord, Work, &Local))
             return false;
           Arguments.erase(Arg);

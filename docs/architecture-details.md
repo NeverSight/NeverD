@@ -33491,12 +33491,15 @@ that word into EAX or ECX for one adjacent access at a fixed displacement.
 Record the bytes at the destination as well as the read of the pointer.
 A protected call can pass the address of this word and another private
 address to a checked leaf. The leaf may replace the whole pointer with
-the other argument once. Reject any other interference with that word,
-including a partial write or a read by the leaf. Check bounds and record
-accesses through both possible targets because a fault can occur on
-either side of the store. Check both normal successors and handler
-entries for a use of the address before a full register overwrite,
-including implicit arguments and return values.
+the other argument once. A filter may pass the address of the word
+as the sole argument to a leaf. The leaf can reload the whole pointer
+once and access the object it names. Record the reload at the filter
+call and keep the pointer distinct from a scalar across copies. Reject
+partial writes, numeric uses and pointers left in scratch registers by
+the filter. Check bounds and record accesses through both possible
+targets because a fault can occur on either side of the store. Check
+normal successors and handler entries for a use of the address before
+a full register overwrite, including implicit arguments and return values.
 
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial

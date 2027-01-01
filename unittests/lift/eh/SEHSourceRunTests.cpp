@@ -408,7 +408,9 @@ TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal({{"seh_replaced_pointer.c"},
                                 "normal 5566cd88112233ab\nbefore "
-                                "5566778811a53344\nafter 55a57788112233ab",
+                                "5566778811a53344\nafter 55a57788112233ab\n"
+                                "filtered cd000000ab\nfirst 55667788e1a53344\n"
+                                "second a5a57788000000ab",
                                 Level,
                                 Machine::X86});
   }
