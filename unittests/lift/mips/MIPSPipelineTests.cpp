@@ -3298,6 +3298,164 @@ TEST(MIPSScalarCalls, TypedPICImportsUseTheFullLinkedSlotAddress) {
     }
 }
 
+TEST(MIPSScalarCalls, DirectTailAtAnotherEntryKeepsThePhysicalLink) {
+  enum class Path { Taken, Prefix, Linear, Both };
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                      Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Path Route : {Path::Taken, Path::Prefix, Path::Linear, Path::Both}) {
+      SCOPED_TRACE(getArchName(Target));
+      SCOPED_TRACE(int(Route));
+      const bool Linear = Route == Path::Linear;
+      const bool Both = Route == Path::Both;
+      mips_test::ELFBytes File(
+          isMIPSN32(Target)
+              ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+              : Target);
+      if (isMIPSN32(Target))
+        File.put(36, 0x80000020, 4);
+      // The taken branch can land directly at a callee or one instruction
+      // before it. The other path may itself enter a different callee.
+      const size_t End = Linear || Both          ? 0x108
+                         : Route == Path::Prefix ? 0x114
+                                                 : 0x110;
+      File.Bytes.resize(End + (Both ? 16 : 8));
+      const unsigned Load = File.Is64 ? 64 : 52;
+      for (unsigned I : {0u, 1u})
+        File.put(Load + (File.Is64 ? 32 + 8 * I : 16 + 4 * I),
+                 File.Bytes.size(), File.Is64 ? 8 : 4);
+      File.put(0x100, Linear ? 0x24840005 : 0x10800003,
+               4);                    // addiu or beqz a0,0x10110
+      File.put(0x104, 0x24840001, 4); // addiu a0,a0,1
+      if (!Linear && !Both) {
+        File.put(0x108, 0x03e00008, 4); // jr ra
+        File.put(0x10c, 0x24820002, 4); // addiu v0,a0,2
+      }
+      if (Both) {
+        File.put(0x110, 0x03e00008, 4);
+        File.put(0x114, 0x24820009, 4);
+      }
+      if (Route == Path::Prefix)
+        File.put(0x110, 0x24840003, 4); // addiu a0,a0,3
+      File.put(End, 0x03e00008, 4);
+      File.put(End + 4, 0x24820007, 4); // addiu v0,a0,7
+      const auto Check = [&](mips_test::ELFBytes &Input, bool Valid) {
+        auto Image = ELFLoader().loadBuffer(Input.buffer());
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        ASSERT_EQ(Image->Arch, Target);
+        Image->MIPS->FPABI = isMIPS64(Target) ? 1 : 6;
+        const auto Entry = Image->Entry + End - 0x100;
+        Image->Symbols.push_back({"wrapper", Image->Entry, End - 0x100, true});
+        Image->Symbols.push_back(Symbol::makeFunc(Entry));
+        Decoder Decode;
+        ASSERT_TRUE(Decode.init(*Image));
+        CFGBuilder Builder;
+        std::set<va_t> Entries{Image->Entry, Entry};
+        if (Both) {
+          Entries.insert(Entry + 8);
+          Image->Symbols.push_back(Symbol::makeFunc(Entry + 8));
+        }
+        Builder.setKnownFuncEntries(&Entries);
+        auto Low = Builder.build(*Image, Decode, Image->Entry, "wrapper");
+        ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+        LowToMedConverter Convert;
+        Convert.setBinaryImage(&*Image);
+        const auto Lower = [&] {
+          return Convert.convert(Low, Target, BinaryFormat::ELF);
+        };
+        if (!Valid) {
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          return;
+        }
+        unsigned Tails = 0;
+        for (auto &Block : Low.Blocks) {
+          if (Block.InstructionBoundaries.empty() ||
+              Block.InstructionBoundaries.back().Control !=
+                  LowInstructionControl::TailCall)
+            continue;
+          ++Tails;
+          auto &Tail = Block.InstructionBoundaries.back();
+          ASSERT_TRUE(Tail.Address == Entry ||
+                      (Both && Tail.Address == Entry + 8));
+          ASSERT_EQ(Tail.Immediate, Tail.Address);
+          ASSERT_EQ(Tail.OpCount, 2u);
+          ASSERT_EQ(Block.Ops[Tail.FirstOp].Seq, -1);
+          ASSERT_EQ(Block.Ops.back().Seq, -1);
+
+          const auto Original = Tail;
+          Tail.Immediate = Tail.Address + 4;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Tail = Original;
+          Tail.TargetMode = LowInstructionTargetMode::MicroMIPS;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Tail = Original;
+          Tail.ControlFlags =
+              Tail.ControlFlags | LowInstructionControlFlag::Indirect;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Tail = Original;
+          auto &Call = Block.Ops[Tail.FirstOp];
+          Call.Inputs[0].Offset += 4;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Call.Inputs[0].Offset -= 4;
+          Block.Ops.back().Seq = 0;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Call.Seq = 0;
+          Block.Ops.back().Seq = 1;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Call.Seq = Block.Ops.back().Seq = -1;
+          if (Linear)
+            continue;
+          // The synthetic pair cannot stand in for a missing incoming edge.
+          auto Preds = Block.Preds;
+          Block.Preds.clear();
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Block.Preds = std::move(Preds);
+          auto &Edge = Low.Blocks.front().InstructionBoundaries.back();
+          const auto Destination = Edge.Immediate;
+          Edge.Immediate = Image->Entry;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Edge.Immediate = Destination;
+          auto &Branch = Low.Blocks.front().Ops.back();
+          ASSERT_EQ(Branch.Opcode, NdOp::COND_BR);
+          Branch.Inputs[0].Offset += 4;
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Branch.Inputs[0].Offset -= 4;
+        }
+        ASSERT_EQ(Tails, Both ? 2u : 1u);
+        MedFunc Med;
+        ASSERT_NO_THROW(Med = Lower());
+        unsigned Calls = 0;
+        for (auto &Block : Med.Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL) {
+              ++Calls;
+              ASSERT_TRUE(Op.IsTailCall);
+              ASSERT_GE(Op.NumInputs, 1u);
+              EXPECT_TRUE(Op.Inputs[0].isConst());
+              EXPECT_EQ(Op.Inputs[0].ConstVal, Op.Addr);
+              EXPECT_TRUE(Entries.count(Op.Addr));
+              EXPECT_NE(Op.Addr, Image->Entry);
+            }
+        EXPECT_EQ(Calls, Tails);
+        Image->Symbols.back().IsBoundaryGuess = true;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Image->Symbols.back().IsBoundaryGuess = false;
+        for (va_t Changed : {Image->Entry, Entry}) {
+          Image->BytePatchRanges.emplace_back(Changed, 1);
+          EXPECT_THROW(Lower(), LowToMedConversionError);
+          Image->BytePatchRanges.clear();
+        }
+      };
+      Check(File, true);
+      // A register write in the prefix or the original delay slot
+      // reaches the callee even though the stub has no delay slot.
+      for (uint32_t Change : {0x0000f825u, 0x0000e825u}) {
+        auto Changed = File;
+        Changed.put(0x104, Change, 4);
+        Check(Changed, false);
+      }
+    }
+}
+
 TEST(MIPSScalarCalls, UnframedDirectTailPreservesThePhysicalLink) {
   for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                       Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
