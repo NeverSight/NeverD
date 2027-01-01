@@ -1472,6 +1472,122 @@ TEST(FastPrototype, RecursiveIntegerResultCanAlsoBeUsedAsAnAddress) {
   expectHas(Text, "visit", {"evaluate("});
 }
 
+TEST(FastPrototype, KernelCheckedStatusSurvivesAnUnusedCall) {
+  constexpr va_t Source = 0x401000, Verify = Source + 8, Caller = Verify + 16;
+  const auto Decode = [&](uint32_t Success, bool Patched = false,
+                          bool DeclaredVoid = false, bool Raw = false) {
+    uint8_t Code[36]{};
+    size_t Offset = 0;
+    for (uint32_t Word :
+         {// status: ldr w0,[x19]; ret
+          0xb9400260u, 0xd65f03c0u,
+          // verify: bl status; cbnz w0,exit; mov w0,#3; exit: ret
+          0x97fffffeu, 0x35000040u, Success, 0xd65f03c0u,
+          // caller: bl verify; mov w0,#0; ret
+          0x97fffffcu, 0x52800000u, 0xd65f03c0u}) {
+      writeLE<uint32_t>(Code + Offset, Word);
+      Offset += 4;
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Caller;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Source,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    if (!Raw) {
+      auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+      if (DeclaredVoid)
+        Kernel->ScalarDefinitions.emplace_back(Verify,
+                                               types::BTFScalarDefinition{});
+      Image.AArch64LinuxKernel = std::move(Kernel);
+    }
+    if (Patched)
+      Image.BytePatchRanges.emplace_back(Verify + 8, 4);
+    return fasttest::decompile(
+        Image, {{Source, "status"}, {Verify, "verify"}, {Caller, "caller"}});
+  };
+  constexpr uint32_t Constant = 0x52800060, Nop = 0xd503201f;
+  const auto Text = Decode(Constant);
+  expectHas(Text, "verify", {"uint32_t verify(", "status(", "return 3;"});
+  for (const auto &Skip :
+       {Decode(Nop), Decode(Constant, true), Decode(Constant, false, true),
+        Decode(Constant, false, false, true)})
+    expectHas(Skip, "verify", {"void verify("});
+}
+
+TEST(FastPrototype, KernelCheckedStatusIsNotAnObservedReturnInItsCaller) {
+  constexpr va_t Source = 0x401000, Verify = Source + 8, Send = Verify + 16;
+  uint8_t Code[32]{};
+  size_t Offset = 0;
+  for (uint32_t Word : {// status: ldr w0,[x19]; ret
+                        0xb9400260u, 0xd65f03c0u,
+                        // verify: bl status; cbnz w0,exit; mov w0,#3; exit: ret
+                        0x97fffffeu, 0x35000040u, 0x52800060u, 0xd65f03c0u,
+                        // send: mov w1,#7; b verify
+                        0x528000e1u, 0x17fffffbu}) {
+    writeLE<uint32_t>(Code + Offset, Word);
+    Offset += 4;
+  }
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = Source;
+  Image.Format = BinaryFormat::Raw;
+  fasttest::mapBytes(Image, ".text", Source,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto Text = fasttest::decompile(
+      Image, {{Source, "status"}, {Verify, "verify"}, {Send, "send"}});
+  expectHas(Text, "verify", {"uint32_t verify(", "return 3;"});
+  expectHas(Text, "send", {"void send(", "verify("});
+}
+
+TEST(FastPrototype, KernelCheckedAndDirectExitsShareOneProducer) {
+  constexpr va_t Finish = 0x401000, Other = Finish + 8, Prepare = Other + 8,
+                 Verify = Prepare + 8, Forward = Verify + 16;
+  const auto Decode = [&](uint32_t First, uint32_t Last, bool Patched = false) {
+    uint8_t Code[44]{};
+    size_t Offset = 0;
+    for (uint32_t Word :
+         {// finish: ldr w0,[x19]; ret; other: ldr w0,[x20]; ret
+          0xb9400260u, 0xd65f03c0u, 0xb9400280u, 0xd65f03c0u,
+          // prepare: b finish; nop
+          First, 0xd503201fu,
+          // verify: bl prepare; cbnz w0,exit; b finish; exit: ret
+          0x97fffffeu, 0x35000040u, Last, 0xd65f03c0u,
+          // forward: b verify
+          0x17fffffcu}) {
+      writeLE<uint32_t>(Code + Offset, Word);
+      Offset += 4;
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Finish;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Finish,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    if (Patched)
+      Image.BytePatchRanges.emplace_back(Verify, 4);
+    return fasttest::decompile(Image, {{Finish, "finish"},
+                                       {Other, "other"},
+                                       {Prepare, "prepare"},
+                                       {Verify, "verify"},
+                                       {Forward, "forward"}});
+  };
+  constexpr uint32_t First = 0x17fffffc, Last = 0x17fffff8;
+  const auto Text = Decode(First, Last);
+  expectHas(Text, "verify", {"uint32_t verify(", "prepare(", "return finish("});
+  for (const auto &Skip : {Decode(First + 2, Last), Decode(First, Last + 2),
+                           Decode(First, Last, true)})
+    expectHas(Skip, "verify", {"void verify("});
+}
+
 TEST(FastPrototype, KernelStatusNeedsIndependentResultsAndFourBytes) {
   constexpr va_t Entry = 0x401000, Reader = Entry + 20;
   constexpr uint32_t Zero = 0x52800000, Invalid = 0x128002a0;

@@ -33156,6 +33156,13 @@ result or an explicit declaration rules out the inference. Print the
 errors as signed literals. Callers using the register bits still read
 the low 32 bits before a wider operation.
 
+An arm64 kernel wrapper can return a status even when every known
+caller discards it. Require the wrapper to check a scalar call result
+and to supply a value on every exit. A separate constant result, or a
+direct return from the same producer as the checked call, corroborates
+the status. Resolve this after propagating observed reads. A caller
+that simply forwards x0 gains no evidence from the wrapper's own check.
+
 For an untyped pointer result, require a complete arm64 kernel function
 that writes the entire address register on its own return paths. A direct
 caller must load or store through that result, optionally at a small
