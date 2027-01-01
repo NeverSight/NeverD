@@ -4313,9 +4313,14 @@ Source previews retain the live session’s load options, analysis policy, user 
 The loader's batch function naming owner returns both the selected name and its
 producer origin. Native discovery and pipeline publication consume that same
 owner: finding an entry does not promote an address-generated label into name
-evidence. Session name resolution retains the origin alongside `OriginalNames`
-before applying analyst renames, including accepted recognition names. Native
-comparison snapshots consume that unannotated pair and undo only display
+evidence. Session name resolution retains the origin and spelling before
+applying analyst renames, including accepted recognition names. On arm64
+Linux kernels, an unchanged original spelling already lives in the function
+list as `LinkageName`. A separate `OriginalNames` entry retains a different
+recognized spelling or the name of a deleted function. For aliases at the
+same address the last spelling remains the original for rename queries,
+saved edits and comparisons.
+Native comparison snapshots consume that unannotated pair and undo only display
 numbering recorded by the loader. Equal local symbol names stay equal evidence
 after link-order changes; a producer's literal numeric suffix remains intact.
 The SDK adapter separately owns presentation names under the extraction memory
