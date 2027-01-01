@@ -102,10 +102,9 @@ Word guest_seq_invalid(Word mode) {
     seq_printf(m, "%p", m);
     return 1;
   case 7:
-    // Avoid address wrap at the high x86-64 module base. The size check
-    // fires before this unmapped buffer could be accessed.
-    m->buf = (char *)0x100000000UL;
-    m->size = (Word)1 << 33;
+    // The size check fires before this unmapped buffer could be accessed.
+    m->buf = (char *)0x60000000UL;
+    m->size = 0x80000001UL;
     seq_printf(m, "test");
     return 2;
   case 8:

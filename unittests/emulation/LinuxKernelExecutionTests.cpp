@@ -227,6 +227,8 @@ protected:
   void checkDriverFieldWidth();
   void checkFirmwarePolicy();
   void checkAccessories();
+  void checkSeqFile();
+  void checkSeqFileRefusals();
   void checkMutexInit();
   void checkMutexOwner();
   void checkNestedMutex();
@@ -5662,6 +5664,12 @@ TEST_P(LinuxKernelExecution, SysfsUsesKernelPagesAndOneOptionalNewline) {
 }
 
 TEST_P(LinuxKernelExecution, SeqFileAppendsGuestBytesAndMarksOverflow) {
+  checkSeqFile();
+}
+
+TEST_P(LinuxI386Execution, SeqFileCombinesRegparmAndCdecl) { checkSeqFile(); }
+
+void LinuxKernelExecution::checkSeqFile() {
   for (const char *Fixture : {"seq-O0.ko", "seq-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene = create(Fixture, R"(,"symbol":"guest_seq")");
@@ -5682,6 +5690,14 @@ TEST_P(LinuxKernelExecution, SeqFileAppendsGuestBytesAndMarksOverflow) {
 }
 
 TEST_P(LinuxKernelExecution, SeqFileRejectsInvalidBuffersAndFormats) {
+  checkSeqFileRefusals();
+}
+
+TEST_P(LinuxI386Execution, SeqFileRejectsInvalidBuffersAndFormats) {
+  checkSeqFileRefusals();
+}
+
+void LinuxKernelExecution::checkSeqFileRefusals() {
   unsigned Mode = 0;
   for (const char *Why :
        {"buffer or count", "buffer or count", "buffer or count",

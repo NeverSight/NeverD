@@ -599,7 +599,7 @@ i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF �
 
 ### 写入 seq_file 记录
 
-驱动可向来宾内存中的 `struct seq_file` 追加输出。将 `X64-seq-O2.ko` 或 `AArch64-seq-O2.ko` 绑定为 `demo`。下例校验记录、溢出标记和两个字符串入口，成功时返回零。
+驱动可向来宾内存中的 `struct seq_file` 追加输出。将 `I386-seq-O2.ko`、`X64-seq-O2.ko` 或 `AArch64-seq-O2.ko` 绑定为 `demo`。下例校验记录、溢出标记和两个字符串入口，成功时返回零。
 
 ```json
 {
@@ -612,7 +612,9 @@ i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF �
 }
 ```
 
-结构的前四个 64 位小端字段依次为 `buf`、`size`、`from`、`count`。调用者提供结构和缓冲区。[Linux 写入接口](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c) 从 `buf + count` 开始写，保留 `from`。当 `count` 等于 `size` 时，调用者可检测到溢出。
+[结构的前四个字段](https://github.com/torvalds/linux/blob/v6.1/include/linux/seq_file.h#L17-L24)依次为 `buf`、`size`、`from`、`count`，各占一个小端来宾机器字。i386 的 `count` 位于字节偏移 12，x86-64 和 arm64 位于 24。i386 固定参数写入接口使用 `regparm(3)`，`seq_printf` 从栈读取所有参数，每个 `long long` 占两个字。
+
+调用者提供结构和缓冲区。嵌套调用时可以在结构偏移 0 处设置指向缓冲区的指针，按回调实际读取的字段（例如 `private`）预留足够空间。[Linux 写入接口](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c) 从 `buf + count` 开始写，保留 `from`。当 `count` 等于 `size` 时，调用者可检测到溢出。
 
 - `seq_write` 成功返回零。剩余空间不足时不写入数据，标记溢出并返回 −1。
 - `seq_puts` 和 `__seq_puts` 成功时复制正文，不含结束符。空间不足时不写入任何字节并标记溢出。

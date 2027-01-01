@@ -41,7 +41,8 @@ llvm::Expected<std::string> renderNext(KernelServices &Services,
                                        ExecutionBackend &CPU, NextWord Next);
 llvm::Expected<uint64_t> appendSeqFile(KernelServices &Services,
                                        ExecutionBackend &CPU,
-                                       llvm::StringRef Name, NextWord Next);
+                                       const IntegerABI &ABI,
+                                       llvm::StringRef Name);
 } // namespace neverd::emulation::linux_supervisor
 
 #endif
