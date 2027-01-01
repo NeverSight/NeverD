@@ -13,6 +13,7 @@
 
 #include "HighSourceRegions.h"
 
+#include "../HighExprUseCounts.h"
 #include "HighCFSimplifyDetail.h"
 
 #include "neverd/Limits.h"
@@ -607,6 +608,147 @@ bool OrdinaryPrefix::isolate(HighSourceFlowGraph &G, HighFunc &Function) {
   }
   return true;
 }
+// if (n > 0) { i = 0; do { ...; i = next; } while (next != n); }
+// A unit increment reaches a positive signed bound before wrapping.
+// Keep all body operations in place, including the update on the last trip.
+bool guardedCount(const HighStmt &S) {
+  return S.Kind == StmtKind::If && S.ElseBody.empty() && S.Body.size() == 2 &&
+         S.Body.front().Kind == StmtKind::Assign &&
+         S.Body.back().Kind == StmtKind::DoWhile;
+}
+
+ExprPtr countedLimit(const HighStmt &Guard) {
+  const auto &Init = Guard.Body.front();
+  const auto &Loop = Guard.Body.back();
+  auto Scalar = [](const ExprPtr &E) {
+    return E && E->Kind == ExprKind::Var &&
+           (E->Var.Kind == MedVar::Temp || E->Var.Kind == MedVar::Reg ||
+            E->Var.Kind == MedVar::Param) &&
+           E->Type && E->Type->Kind == NdTypeKind::Int && E->Var.Size &&
+           E->Type->Size == E->Var.Size;
+  };
+  if (!Init.IsPhiCopy || !Scalar(Init.Dst) ||
+      Init.Dst->Var.Kind == MedVar::Param || !Init.Val ||
+      Init.Val->Kind != ExprKind::Const || Init.Val->ConstVal ||
+      Loop.Body.size() < 2 || Loop.Addr)
+    return {};
+  const auto Index = varKey(Init.Dst->Var);
+  const auto Width = Init.Dst->Var.Size;
+  auto Word = [=](const ExprPtr &E) {
+    return E && E->Type && E->Type->Kind == NdTypeKind::Int &&
+           E->Type->Size == Width;
+  };
+  auto Test = [](ExprPtr E, NdOp Op, NdOp Inverse) -> ExprPtr {
+    if (E && E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT &&
+        E->Operands.size() == 1) {
+      E = E->Operands[0];
+      Op = Inverse;
+    }
+    return E && E->Kind == ExprKind::BinOp && E->Op == Op &&
+                   E->Operands.size() == 2
+               ? E
+               : nullptr;
+  };
+  auto Start = Test(Guard.Cond, NdOp::INT_SLESS, NdOp::INT_SLESSEQUAL);
+  auto End = Test(Loop.Cond, NdOp::INT_NOTEQUAL, NdOp::INT_EQUAL);
+  if (!Start || !End)
+    return {};
+  const bool Reversed = Start->Op == NdOp::INT_SLESSEQUAL;
+  const auto &Bound = Start->Operands[!Reversed];
+  const auto &Zero = Start->Operands[Reversed];
+  if (!Scalar(Bound) || !Word(Bound) || varKey(Bound->Var) == Index ||
+      !Word(Zero) || Zero->Kind != ExprKind::Const || Zero->ConstVal)
+    return {};
+  // A low view can carry the same word, but a truncation changes how
+  // many trips it takes to meet the limit.
+  auto Name = [&](ExprPtr E) -> ExprPtr {
+    if (Word(E) && E->Kind == ExprKind::BinOp && E->Op == NdOp::SUBBYTES &&
+        E->Operands.size() == 2 && E->Operands[1]->Kind == ExprKind::Const &&
+        !E->Operands[1]->ConstVal)
+      E = E->Operands[0];
+    return Scalar(E) && Word(E) ? E : nullptr;
+  };
+  const auto &Latch = Loop.Body.back();
+  if (Latch.Kind != StmtKind::Assign || !Scalar(Latch.Dst) ||
+      !Word(Latch.Dst) || varKey(Latch.Dst->Var) != Index)
+    return {};
+  auto Next = Name(Latch.Val);
+  auto L = Name(End->Operands[0]), R = Name(End->Operands[1]);
+  if (!Next || !L || !R)
+    return {};
+  if (varKey(R->Var) == varKey(Bound->Var))
+    std::swap(L, R);
+  if (varKey(L->Var) != varKey(Bound->Var) ||
+      varKey(R->Var) != varKey(Next->Var))
+    return {};
+
+  // Follow reaching definitions backward through a straight-line body.
+  // Neither the incoming index nor the limit may be assigned in it.
+  for (const auto &S : llvm::reverse(llvm::ArrayRef(Loop.Body).drop_back())) {
+    if ((S.Val && !S.Val->IntrinsicOutputs.empty()) ||
+        (S.CallExpr && !S.CallExpr->IntrinsicOutputs.empty()))
+      return {};
+    if (S.Kind == StmtKind::Nop || S.Kind == StmtKind::Call ||
+        S.Kind == StmtKind::Store ||
+        (S.Kind == StmtKind::Block && S.Body.empty()))
+      continue;
+    if (S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var ||
+        varKey(S.Dst->Var) == Index || varKey(S.Dst->Var) == varKey(Bound->Var))
+      return {};
+    if (!Next || varKey(S.Dst->Var) != varKey(Next->Var))
+      continue;
+    if (!Word(S.Dst) || !Word(S.Val))
+      return {};
+    if (S.Val->Kind == ExprKind::BinOp && S.Val->Op == NdOp::INT_ADD &&
+        S.Val->Operands.size() == 2) {
+      auto Current = Name(S.Val->Operands[0]);
+      const auto &Step = S.Val->Operands[1];
+      if (!Current || varKey(Current->Var) != Index || !Word(Step) ||
+          Step->Kind != ExprKind::Const || Step->ConstVal != 1)
+        return {};
+      Next.reset();
+    } else if (!(Next = Name(S.Val)))
+      return {};
+  }
+  return Next ? nullptr : Bound;
+}
+
+bool recoverGuardedCounts(HighFunc &Function,
+                          const MovingBranchObserver &BeforeMove) {
+  llvm::SmallVector<std::pair<HighStmt *, ExprPtr>, 4> Matches;
+  walkStmts(Function.Body, [&](HighStmt &S) {
+    if (guardedCount(S))
+      if (auto Bound = countedLimit(S))
+        Matches.emplace_back(&S, Bound);
+  });
+  if (Matches.empty())
+    return false;
+  // Initializing the private induction copy on the zero-trip path is
+  // harmless only if its sole read is the unit step just proved.
+  HighVarCounts Reads;
+  HighExprUseVisits Visits;
+  walkStmts(Function.Body, [&](const HighStmt &S) {
+    forEachRhsExpr(S, [&](const ExprPtr &E) {
+      countExprVarUsesUpToTwo(E, Reads, Visits);
+    });
+  });
+  bool Changed = false;
+  for (auto &[Guard, Bound] : Matches) {
+    auto &Index = Guard->Body.front().Dst;
+    if (Reads.lookup(varKey(Index->Var)) != 1)
+      continue;
+    auto &Loop = Guard->Body.back();
+    Loop.Kind = StmtKind::While;
+    Loop.Cond = HighExpr::makeBinop(NdOp::INT_SLESS, Index, Bound);
+    Loop.NonEntryInstruction = Guard->sourceAddress();
+    if (BeforeMove)
+      BeforeMove(*Guard, Loop);
+    Guard->Kind = StmtKind::Block;
+    Guard->Cond.reset();
+    Changed = true;
+  }
+  return Changed;
+}
 } // namespace
 
 bool recoverHighSourceRegions(HighFunc &Function,
@@ -649,13 +791,14 @@ bool recoverHighSourceRegions(HighFunc &Function,
 
   const HighStmt *First = nullptr;
   size_t Count = 0, End = Function.Body.size();
-  bool HasCopies = false, HasTry = false;
+  bool HasCopies = false, HasTry = false, HasGuardedCount = false;
   size_t FirstJump = Function.Body.size();
   bool HasSwitch = false, HasLoop = false, Supported = true;
   for (size_t I = 0; I < Function.Body.size(); ++I) {
     walkStmt(Function.Body[I], [&](const HighStmt &S) {
       ++Count;
       HasCopies |= S.IsPhiCopy;
+      HasGuardedCount |= guardedCount(S);
       HasTry |= S.Kind == StmtKind::ItaniumTry;
       if (S.Kind == StmtKind::Goto && S.GotoTarget != InvalidVA)
         FirstJump = std::min(FirstJump, I);
@@ -748,6 +891,10 @@ bool recoverHighSourceRegions(HighFunc &Function,
   // No branch can enter between the transfer and the return. In an
   // unfinished plan even the last statement can still be a target.
   if (!HasJump || Changed) {
+    // Moving a trailing break to the latch may just have created the
+    // guarded do-while. Test the final shape, not only the original one.
+    if (HasCopies && (HasGuardedCount || Changed))
+      Changed |= recoverGuardedCounts(Function, BeforeMove);
     Changed |= flattenHighFailureGuards(Function);
     if (HasCopies && !Function.ReturnsNoValue)
       Changed |= foldHighExitCopies(Function);

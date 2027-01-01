@@ -11599,6 +11599,108 @@ size_t countKind(const HighFunc &F, StmtKind Kind) {
 }
 } // namespace
 
+TEST(HighControlFlowSemantics, PositiveBoundAndUnitLatchMakeOneSignedTest) {
+  // if (n > 0) { i = 0; do { next = i + 1; sum += next; i = next; }
+  //              while (next != n); }
+  auto View = [](int Id) {
+    return HighExpr::makeBinop(NdOp::SUBBYTES, local(Id),
+                               HighExpr::makeConst(0, 8));
+  };
+  auto Init = assign(0x18, 1, 0);
+  Init.IsPhiCopy = true;
+  auto Step = assign(0x24, 2, 0);
+  Step.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(1, 8));
+  auto Copy = assign(0x24, 3, 0);
+  Copy.Val = View(2);
+  auto Work = assign(0x28, 4, 0);
+  Work.Val = HighExpr::makeBinop(NdOp::INT_ADD, local(4), local(3));
+  auto Latch = assign(0x30, 1, 0);
+  Latch.Val = View(3);
+  HighStmt Anchor;
+  Anchor.Kind = StmtKind::Block;
+  Anchor.Addr = 0x20;
+  HighStmt Loop;
+  Loop.Kind = StmtKind::DoWhile;
+  Loop.LoopHeaderAddr = Anchor.Addr;
+  Loop.Cond = HighExpr::makeUnary(
+      NdOp::BOOL_NOT, HighExpr::makeBinop(NdOp::INT_EQUAL, local(0), View(3)));
+  Loop.Body = {Anchor, Step, Copy, Work, Latch};
+  HighStmt Guard;
+  Guard.Kind = StmtKind::If;
+  Guard.Addr = 0x14;
+  Guard.Cond = HighExpr::makeUnary(
+      NdOp::BOOL_NOT, HighExpr::makeBinop(NdOp::INT_SLESSEQUAL, local(0),
+                                          HighExpr::makeConst(0, 8)));
+  Guard.Body = {Init, Loop};
+  HighFunc F;
+  F.Body = {assign(0x10, 4, 0), Guard, result(0x34, local(4))};
+  const auto Before = F;
+  unsigned Moves = 0;
+  ASSERT_TRUE(recoverHighSourceRegions(
+      F, [&](const HighStmt &From, const HighStmt &To) {
+        EXPECT_EQ(From.sourceAddress(), Guard.Addr);
+        EXPECT_EQ(To.sourceAddress(), Guard.Addr);
+        EXPECT_EQ(To.Kind, StmtKind::While);
+        EXPECT_EQ(To.LoopHeaderAddr, Anchor.Addr);
+        EXPECT_EQ(To.Cond->Op, NdOp::INT_SLESS);
+        ++Moves;
+      }));
+  EXPECT_EQ(Moves, 1u);
+  EXPECT_EQ(countKind(F, StmtKind::If), 0u);
+  EXPECT_EQ(countKind(F, StmtKind::While), 1u);
+  EXPECT_EQ(countKind(F, StmtKind::DoWhile), 0u);
+  for (int64_t Input = -4; Input < 32; ++Input) {
+    const uint64_t Expected = Input > 0 ? Input * (Input + 1) / 2 : 0;
+    EXPECT_EQ(execute(Before, Input), Expected);
+    EXPECT_EQ(execute(F, Input), Expected);
+  }
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  // A live zero-trip result, a non-unit step, a changing bound or a
+  // truncated comparison each invalidates the proof.
+  F = Before;
+  F.Body.back().RetVal = local(1);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  F = Before;
+  F.Body[1].Body[1].Body[1].Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(2, 8));
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  F = Before;
+  F.Body[1].Body[1].Body[3] = assign(0x28, 0, 4);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  F = Before;
+  auto &Intrinsic = F.Body[1].Body[1].Body[3];
+  Intrinsic.Kind = StmtKind::Call;
+  Intrinsic.CallExpr = HighExpr::makeCall("pair", 0x2000, {});
+  Intrinsic.CallExpr->IntrinsicOutputs.push_back(local(0)->Var);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  F = Before;
+  auto Low = View(3);
+  Low->Type = NdType::makeInt(4);
+  F.Body[1].Body[1].Cond =
+      HighExpr::makeBinop(NdOp::INT_NOTEQUAL, local(0), Low);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  // The same test may first be recovered from a trailing break, with
+  // its own source address but no independent entry to the loop.
+  F = Before;
+  auto &Endless = F.Body[1].Body[1];
+  HighStmt Stop;
+  Stop.Kind = StmtKind::If;
+  Stop.Addr = 0x32;
+  Stop.Cond = Endless.Cond->Operands.front();
+  Stop.Body.emplace_back().Kind = StmtKind::Break;
+  Endless.Kind = StmtKind::While;
+  Endless.Cond.reset();
+  Endless.Body.push_back(Stop);
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_EQ(countKind(F, StmtKind::If), 0u);
+  EXPECT_EQ(countKind(F, StmtKind::While), 1u);
+  EXPECT_EQ(execute(F, 0), 0u);
+  EXPECT_EQ(execute(F, 4), 10u);
+}
+
 TEST(HighControlFlowSemantics, JumpOntoTheNextStatementLeavesTheLoopVisible) {
   // Earlier rewrites can leave the entry jump right before its label. It
   // is a fall-through, so the only real entries of the label are the two

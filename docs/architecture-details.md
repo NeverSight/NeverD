@@ -26380,6 +26380,14 @@ Count a jump to the original loop test even if its address differs from
 that of the loop statement. This applies inside a branch as well. The
 region builder does not discard disconnected work on its own.
 
+After local exit recovery, a positive signed bound and an equality latch
+can form one pre-tested count. The private zero-initialized index must
+feed just one unit increment. Follow same-width copies back from the
+latch, preserve the last update and keep the bound invariant. A narrowed
+view, another entry or an index live on the zero-trip path rules this out.
+The new comparison belongs to the guard's instruction; the body keeps its
+original loop header and operation order.
+
 With a complete Itanium call-site table, HighIR can instead isolate an
 ordinary prefix before all dispatch entries. Check the full graph first:
 neither jumps nor fallthrough may cross the boundary in either direction.
