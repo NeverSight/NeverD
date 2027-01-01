@@ -26377,6 +26377,14 @@ fall through to the closing brace. The brace retains the return address.
 This does not remove early returns or returns with work to do, and does
 not apply to jumps, exception handling or variadic cleanup.
 
+After return-tail duplication, HighIR can route a leading loop exit to
+the same continuation as a neighboring break. Two nested guards can
+also share a copied return with a short-circuit test. Require the same
+assignments, types, call sites, phi copies and return, without renaming
+registers. Retain the original instruction locations on the surviving
+copy. Separate entries, differing sites and exception flow prevent the
+fold.
+
 The planner contracts single-entry regions without copying effects. Retry
 transfers stay on their backedges. A leading exit without transfers
 can test the loop itself: the first entry and every retry still evaluate
