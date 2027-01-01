@@ -2267,8 +2267,9 @@ void FuncDetector::scanCallTargets(
   // the long sweep decodes over its end.  Everything before that the long
   // sweep has already done, and found.
   struct Deferred {
-    size_t Range;
-    ScanChunk Chunk;
+    const SplitRange *Range;
+    va_t Start;
+    va_t End;
   };
   std::vector<Deferred> DeferredChunks;
   if (!SplitRanges.empty() && !Chunks.empty()) {
@@ -2279,23 +2280,26 @@ void FuncDetector::scanCallTargets(
     llvm::stable_sort(ByStart, [&](size_t A, size_t B) {
       return SplitRanges[A].Start < SplitRanges[B].Start;
     });
-    std::vector<ScanChunk> Kept;
-    for (const ScanChunk &Chunk : Chunks) {
+    const size_t Count = Chunks.size();
+    llvm::erase_if(Chunks, [&](const ScanChunk &Chunk) {
       func_detect_detail::checkCancellation(Cancellation);
       const auto After = std::upper_bound(
           ByStart.begin(), ByStart.end(), Chunk.Start,
           [&](va_t Start, size_t R) { return Start < SplitRanges[R].Start; });
-      if (After == ByStart.begin()) {
-        Kept.push_back(Chunk);
-        continue;
-      }
-      const size_t Before = *std::prev(After);
-      if (SplitRanges[Before].contains(Chunk.Seg, Chunk.Start, Chunk.End))
-        DeferredChunks.push_back({Before, Chunk});
-      else
-        Kept.push_back(Chunk);
-    }
-    Chunks = std::move(Kept);
+      if (After == ByStart.begin())
+        return false;
+      const SplitRange &Owner = SplitRanges[*std::prev(After)];
+      if (!Owner.contains(Chunk.Seg, Chunk.Start, Chunk.End))
+        return false;
+      // Sections commonly cover every function. Each chunk has at most
+      // one owner, whose segment is also the segment to scan later.
+      if (DeferredChunks.empty())
+        DeferredChunks.reserve(Count);
+      DeferredChunks.push_back({&Owner, Chunk.Start, Chunk.End});
+      return true;
+    });
+    if (Chunks.empty())
+      Chunks.shrink_to_fit();
   }
 
   std::mutex Mtx;
@@ -2478,10 +2482,9 @@ void FuncDetector::scanCallTargets(
   for (va_t Target : Found)
     Hint = std::next(Out.insert(Hint, Target));
 
-  for (const Deferred &Item : DeferredChunks) {
+  for (const Deferred &Chunk : DeferredChunks) {
     func_detect_detail::checkCancellation(Cancellation);
-    const SplitRange &Range = SplitRanges[Item.Range];
-    const ScanChunk &Chunk = Item.Chunk;
+    const SplitRange &Range = *Chunk.Range;
     va_t From = Chunk.Start;
     if (Range.startsAt(From)) {
       if (Chunk.End == Range.End || Range.startsAt(Chunk.End))
@@ -2493,7 +2496,7 @@ void FuncDetector::scanCallTargets(
         --From;
       } while (!Range.startsAt(From));
     }
-    func_detect_detail::scanSegmentCalls(Img, Dec, Chunk.Seg, From, Chunk.End,
+    func_detect_detail::scanSegmentCalls(Img, Dec, Range.Seg, From, Chunk.End,
                                          Out, CodeAddresses, Cancellation,
                                          A64Entries);
   }
