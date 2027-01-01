@@ -617,6 +617,11 @@ struct KernelServices {
     bool Newline = false, Continuation = false;
   };
   std::vector<LogRecord> Log;
+  struct ProbeDeferral {
+    uint64_t Device;
+    std::string Reason;
+  };
+  std::vector<ProbeDeferral> DeferredProbes;
   llvm::Error enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                     llvm::StringRef Name);
   llvm::Error timeCall(ExecutionBackend &CPU, const IntegerABI &ABI,

@@ -1719,6 +1719,7 @@ functions never service a call.
 | `devm_kmalloc`, `devm_kmemdup`, `devm_kstrdup`, `devm_kasprintf`, `devm_kfree` | Arena storage owned by one guest device |
 | `kmem_cache_alloc_trace`, `kmalloc_trace`, `__kmalloc_cache_noprof`, `kmem_cache_alloc` | Allocation from an explicitly declared kernel cache slot |
 | `printk`, `_printk`, `sprintf`, `snprintf`, `scnprintf`, `kasprintf` | LP64 integer, byte string and character conversions, %% and bounded widths and precision |
+| `dev_err_probe`, `dev_warn_probe` | [Probe errors and deferrals](#check-probe-errors-and-deferrals) with the original errno |
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
@@ -2070,6 +2071,45 @@ the caller's nonzero `debug_descriptor` address. The device form also
 reports `device`, including a null device. The caller must already
 have taken the logging branch. NeverD does not change static keys,
 read descriptor flags or synthesize source, driver or task prefixes.
+
+### Check probe errors and deferrals
+
+Use `device-O2.ko` on i386, x86-64 or arm64. The fixture returns 42 after
+checking the return value of each call. The example records two ordinary
+messages and two deferred-probe reasons.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_probe",
+    "arguments": ["0x1230", 0],
+    "driver_policy": {
+      "probe_enomem_log": false,
+      "probe_deferred_debug": false
+    }
+  }
+}
+```
+
+`dev_err_probe` and [`dev_warn_probe`](https://github.com/torvalds/linux/blob/v6.18/drivers/base/core.c#L4764-L4821)
+take the device, a negative Linux errno (−4095 through −1), a format and
+its arguments. Both return that errno. Ordinary messages use the existing
+`%pe` error names or a decimal fallback, at level 3 for errors and 4 for
+warnings. On i386 the entire variadic call uses the guest stack.
+
+- For `-ENOMEM` declare `probe_enomem_log`. Set it to true for the
+  [Linux 6.1 behavior](https://github.com/torvalds/linux/blob/v6.1/drivers/base/core.c#L4558-L4575)
+  or false for [suppression in Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L4751-L4778).
+  Suppression skips even the format read. Check the target's behavior if
+  the vendor backported the change.
+- For `-EPROBE_DEFER` supply a nonzero device and declare
+  `probe_deferred_debug`. Each call adds the device and rendered body to
+  `deferred_probes` as `reason` or `reason_hex`, preserving the final
+  newline. True also adds a level 7 `printk` record. No device is queued
+  for reprobe. Up to 128 reasons of 512 bytes each are retained. The
+  same size limit includes the error prefix on printed messages.
 
 ### Bind a bus driver to a linked kernel
 

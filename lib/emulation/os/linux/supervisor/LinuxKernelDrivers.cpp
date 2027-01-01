@@ -349,6 +349,8 @@ KernelDriverPolicy::decode(const j::Value &Input) {
     return failure("driver_policy requires a nonempty object");
   if (auto E = keys(*O, {"usb_disabled",
                          "firmware_drivers_only",
+                         "probe_enomem_log",
+                         "probe_deferred_debug",
                          "hyperv_initialized",
                          "drm_debug",
                          "debugfs",
@@ -609,6 +611,10 @@ KernelDriverPolicy::decode(const j::Value &Input) {
     return std::move(E);
   if (auto E = ReadFlag("firmware_drivers_only", P.FirmwareDriversOnly))
     return std::move(E);
+  if (auto E = ReadFlag("probe_enomem_log", P.ProbeENOMEMLog))
+    return std::move(E);
+  if (auto E = ReadFlag("probe_deferred_debug", P.ProbeDeferredDebug))
+    return std::move(E);
   if (auto E = ReadFlag("hyperv_initialized", P.HyperVInitialized))
     return std::move(E);
   if (O->get("debugfs")) {
@@ -631,6 +637,10 @@ j::Object KernelDriverPolicy::report() const {
     O["usb_disabled"] = *USBDisabled;
   if (FirmwareDriversOnly)
     O["firmware_drivers_only"] = *FirmwareDriversOnly;
+  if (ProbeENOMEMLog)
+    O["probe_enomem_log"] = *ProbeENOMEMLog;
+  if (ProbeDeferredDebug)
+    O["probe_deferred_debug"] = *ProbeDeferredDebug;
   if (HyperVInitialized)
     O["hyperv_initialized"] = *HyperVInitialized;
   if (DRMDebug)

@@ -1364,6 +1364,18 @@ struct Observation {
         (*Fields)["kmalloc_cache_count"] = hex(H.Caches.size());
       }
     }
+    if (!Services.DeferredProbes.empty()) {
+      j::Array Items;
+      for (const auto &P : Services.DeferredProbes) {
+        j::Object Row{{"device", hex(P.Device)}};
+        if (j::isUTF8(P.Reason))
+          Row["reason"] = P.Reason;
+        else
+          Row["reason_hex"] = llvm::toHex(P.Reason, true);
+        Items.push_back(std::move(Row));
+      }
+      O["deferred_probes"] = std::move(Items);
+    }
     if (!Services.Log.empty()) {
       j::Array Records;
       for (const auto &R : Services.Log) {

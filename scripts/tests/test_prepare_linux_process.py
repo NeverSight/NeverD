@@ -3120,6 +3120,7 @@ class ModuleImageTests(unittest.TestCase):
         policy = dict(pci_devices="none", acpi_devices="none", idle_workqueues=["0x41234000"],
                       hyperv_initialized=False,
                       usb_disabled=False, firmware_drivers_only=True,
+                      probe_enomem_log=True, probe_deferred_debug=False,
                       need_resched=False, debugfs="off", network_devices="none", drm_debug="0x80000000")
         env = dict(driver_policy=policy, dmi={}, spinlock_layout="qspinlock", xarray_mark_shift=25,
                    random_bytes_hex="01020304", bitmap_abi={"next_bit_args": 6},
@@ -3135,6 +3136,7 @@ class ModuleImageTests(unittest.TestCase):
         self.assertEqual(result["environment"]["bitmap_abi"], env["bitmap_abi"])
         for bad in (dict(need_resched=0), dict(usb_disabled=1), dict(firmware_drivers_only=None),
                     dict(hyperv_initialized=1), dict(hyperv_initialized="false"),
+                    dict(probe_enomem_log=0), dict(probe_deferred_debug="false"),
                     dict(drm_debug=1 << 32), dict(drm_debug=True), {}, dict(debugfs="on"), [],
                     dict(acpi_devices="some"),
                     dict(idle_workqueues=[]), dict(idle_workqueues=[0]),

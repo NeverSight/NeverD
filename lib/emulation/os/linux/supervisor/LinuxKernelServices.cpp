@@ -104,6 +104,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool Delay = !Delays.empty() &&
                      (Name == "msleep" || Name.starts_with("usleep_range") ||
                       Name.ends_with("delay"));
+  const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
   const bool DeviceLog = Name.starts_with("_dev_") ||
                          Name == "__dynamic_pr_debug" ||
                          Name == "__dynamic_dev_dbg";
@@ -255,9 +256,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "debugfs_create_file_unsafe", "debugfs_create_file_size"},
                   true)
            .Default(false) &&
-      !TimeHelper && !Delay && !DeviceLog && !KernelDMI::handles(Name) &&
-      !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
-      !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
+      !TimeHelper && !Delay && !DeviceLog && !Probe &&
+      !KernelDMI::handles(Name) && !KernelFirmware::isRequest(Name) &&
+      !KernelIOMappings::handles(Name) && !KernelTimers::handles(Name) &&
+      !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
     return failure("unsupported i386 kernel helper: " + Name);
   auto Return = [&](llvm::Expected<uint64_t> Value) -> llvm::Error {
@@ -310,7 +312,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return print(CPU, ABI, Name).takeError();
   if (Name == "sscanf")
     return Return(scanKernelInput(*this, CPU, ABI));
-  if ((Name == "__request_module" && !ModuleRequests.empty()) ||
+  if (Probe || (Name == "__request_module" && !ModuleRequests.empty()) ||
       Name == "_printk" || Name == "printk" || Name == "snprintf" ||
       Name == "scnprintf" || Name == "sprintf" || Name == "kasprintf" ||
       Name == "devm_kasprintf" || Name == "sysfs_emit" ||

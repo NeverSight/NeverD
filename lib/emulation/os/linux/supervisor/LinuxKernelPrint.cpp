@@ -589,8 +589,9 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
   const bool DRM = Name == "___drm_dbg" || DRMDevice;
   const bool Debug =
       DRM || Name == "__dynamic_pr_debug" || Name == "__dynamic_dev_dbg";
+  const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
   const bool DeviceLog =
-      Name.starts_with("_dev_") || Name == "__dynamic_dev_dbg";
+      Probe || Name.starts_with("_dev_") || Name == "__dynamic_dev_dbg";
   const bool Bluetooth = Name.starts_with("bt_");
   const bool Logging =
       Name == "_printk" || Name == "printk" || DeviceLog || Debug || Bluetooth;
@@ -632,6 +633,8 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
       R.DebugDescriptor = *Descriptor;
     }
     R.Level = 7;
+  } else if (Probe) {
+    R.Level = Name == "dev_warn_probe" ? 4 : 3;
   } else if (DeviceLog) {
     auto Level = deviceLevel(*this, CPU, Name, Next);
     if (!Level)
@@ -645,6 +648,37 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
     if (*Device > ABI.info().wordMax() - 4095)
       return failure("invalid device pointer in kernel formatting");
     R.Device = *Device;
+  }
+  // Probe helpers are variadic even on i386. They return the original int,
+  // including when printk is suppressed. In that case no format is read
+  // unless the driver supplied a deferred-probe reason.
+  int32_t ProbeError = 0;
+  constexpr int32_t Deferred = -517;
+  if (Probe) {
+    auto Error = Next();
+    if (!Error)
+      return Error.takeError();
+    ProbeError = int32_t(*Error);
+    if (ProbeError >= 0 || ProbeError < -4095)
+      return failure("device probe requires a negative Linux errno");
+    if (ProbeError == -12) {
+      // Upstream changed -ENOMEM logging. Vendor backports can differ
+      // even at the same release, so require the caller's observation.
+      if (!DriverPolicy || !DriverPolicy->ProbeENOMEMLog)
+        return failure("device probe requires driver_policy.probe_enomem_log");
+      if (!*DriverPolicy->ProbeENOMEMLog)
+        return uint64_t(ProbeError);
+    }
+    if (ProbeError == Deferred) {
+      if (!*R.Device)
+        return failure("deferred probe requires a device");
+      if (!DriverPolicy || !DriverPolicy->ProbeDeferredDebug)
+        return failure(
+            "device probe requires driver_policy.probe_deferred_debug");
+      if (DeferredProbes.size() >= kLinuxKernelMaxLogRecords)
+        return failure("deferred probe record budget exhausted");
+      R.Level = 7;
+    }
   }
   uint64_t Destination = 0, Capacity = 0;
   uint32_t Flags = 0;
@@ -703,6 +737,21 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
     }
     return Name == "snprintf" ? Length : Copied;
   }
+  size_t ProbePrefix = 0;
+  if (Probe) {
+    if (ProbeError == Deferred && !*DriverPolicy->ProbeDeferredDebug) {
+      if (Rendered->size() > kLinuxKernelMaxLogBytes)
+        return failure("deferred probe reason exceeds log budget");
+      DeferredProbes.push_back({*R.Device, std::move(*Rendered)});
+      return uint64_t(ProbeError);
+    }
+    const char *Symbol = errorPointerName(unsigned(-ProbeError));
+    std::string Prefix = "error ";
+    Prefix += Symbol ? Symbol : std::to_string(ProbeError);
+    Prefix += ": ";
+    ProbePrefix = Prefix.size();
+    Rendered->insert(0, Prefix);
+  }
   if (Bluetooth) {
     R.Level = Name == "bt_err" ? 3 : Name == "bt_warn" ? 4 : 6;
     Rendered->insert(0, "Bluetooth: ");
@@ -710,6 +759,8 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
   if (Log.size() >= kLinuxKernelMaxLogRecords ||
       Rendered->size() > kLinuxKernelMaxLogBytes)
     return failure("kernel log record budget exhausted");
+  if (ProbeError == Deferred)
+    DeferredProbes.push_back({*R.Device, Rendered->substr(ProbePrefix)});
   llvm::StringRef Body(*Rendered);
   R.Newline = Body.consume_back("\n");
   // Device and debug helpers supply the priority separately.
@@ -725,6 +776,6 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
   }
   R.Text = Body.str();
   Log.push_back(std::move(R));
-  return Body.size();
+  return Probe ? uint64_t(ProbeError) : Body.size();
 }
 } // namespace neverd::emulation::linux_supervisor

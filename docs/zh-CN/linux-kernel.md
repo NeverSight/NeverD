@@ -657,6 +657,30 @@ i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参�
 
 [动态调试接口](https://github.com/torvalds/linux/blob/v6.1/lib/dynamic_debug.c) `__dynamic_pr_debug` 和 `__dynamic_dev_dbg` 会把正文记为 7 级，并保留调用方的非零 `debug_descriptor` 地址。设备接口还会记录 `device`，包括空设备。仅在来宾代码实际进入日志分支时记录，不修改静态键、不读取描述符标志，也不合成源文件、驱动或任务前缀。
 
+### 核对设备探测错误与延迟原因
+
+i386、x86-64 和 arm64 可用 `device-O2.ko` 的 `guest_probe`。下面的配置记录两条普通消息和两次延迟探测原因，所有调用都返回原错误码时，测试函数返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_probe",
+    "arguments": ["0x1230", 0],
+    "driver_policy": {
+      "probe_enomem_log": false,
+      "probe_deferred_debug": false
+    }
+  }
+}
+```
+
+`dev_err_probe` 和 [`dev_warn_probe`](https://github.com/torvalds/linux/blob/v6.18/drivers/base/core.c#L4764-L4821) 接收设备、负错误码（−4095 至 −1）、格式串及其参数，返回调用者给出的错误码。普通消息使用 `%pe` 对应的名称，未知错误码用十进制。错误级别为 3，警告为 4。i386 的可变参数调用从栈上读取全部参数。
+
+- 遇到 `-ENOMEM` 须声明 `probe_enomem_log`。按 [Linux 6.1 的行为](https://github.com/torvalds/linux/blob/v6.1/drivers/base/core.c#L4558-L4575)填 true，按 [Linux 6.12 的行为](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L4751-L4778)填 false。抑制日志时不读取格式串。厂商可能已回移更改，应以目标内核为准。
+- 遇到 `-EPROBE_DEFER` 须提供非零设备地址并声明 `probe_deferred_debug`。`deferred_probes` 按调用顺序保存设备和格式化后的 `reason` 或 `reason_hex`，保留末尾换行。填 true 时另记一条 7 级 `printk` 消息。最多保留 128 条原因，每条不超过 512 字节。打印时该上限也包含错误前缀。不会安排设备重新探测。
+
 ### 在来宾堆中按整页分配
 
 将 `I386-memory-O2.ko`、`X64-memory-O2.ko` 或 `AArch64-memory-O2.ko` 作为 `demo` 加载。示例按 2 阶申请三页，检查页对齐和清零，释放后返回 42。峰值占用 16384 字节，存活分配数回到零。

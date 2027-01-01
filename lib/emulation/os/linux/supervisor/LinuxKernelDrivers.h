@@ -32,6 +32,7 @@ struct KernelServices;
 /// fields never inherit the host's boot options or logging settings.
 struct KernelDriverPolicy {
   std::optional<bool> USBDisabled, FirmwareDriversOnly, HyperVInitialized;
+  std::optional<bool> ProbeENOMEMLog, ProbeDeferredDebug;
   std::optional<bool> ACPIResourcesEnforced;
   struct BacklightSelection {
     unsigned Type;

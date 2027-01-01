@@ -267,6 +267,7 @@ protected:
   void checkTimerWheel();
   void checkDynamicDebug();
   void checkManagedDevice();
+  void checkDeviceProbeErrors();
   void checkDeviceErrors();
   void checkDelays();
   void checkDelayMismatch();
@@ -5767,6 +5768,90 @@ void LinuxKernelExecution::checkDynamicDebug() {
     EXPECT_EQ(E.State, ExecutionRunState::Failed);
     EXPECT_NE(E.Diagnostic.find("debug descriptor"), std::string::npos);
   }
+}
+
+TEST_P(LinuxKernelExecution, DeviceProbeErrorsRetainErrnoAndReason) {
+  checkDeviceProbeErrors();
+}
+TEST_P(LinuxI386Execution, DeviceProbeErrorsRetainErrnoAndReason) {
+  checkDeviceProbeErrors();
+}
+
+void LinuxKernelExecution::checkDeviceProbeErrors() {
+  auto Create = [&](const char *Fixture, unsigned Mode, const char *Policy) {
+    std::string Fields = R"(,"symbol":"guest_probe","arguments":["0x1230",)";
+    Fields += std::to_string(Mode) + "]";
+    if (Policy)
+      Fields += std::string(R"(,"driver_policy":)") + Policy;
+    return create(Fixture, Fields);
+  };
+  constexpr auto Modern =
+      R"({"probe_enomem_log":false,"probe_deferred_debug":false})";
+  constexpr auto Verbose =
+      R"({"probe_enomem_log":true,"probe_deferred_debug":true})";
+  for (auto File : {"device-O0.ko", "device-O2.ko"}) {
+    SCOPED_TRACE(File);
+    for (bool Print : {false, true}) {
+      SCOPED_TRACE(Print);
+      auto Scene = Create(File, 0, Print ? Verbose : Modern);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      ASSERT_EQ(Root.getString("return_value"), "0x2A");
+      auto *Records = Root.getArray("printk");
+      ASSERT_TRUE(Records && Records->size() == (Print ? 5u : 2u));
+      auto Check = [&](unsigned I, unsigned Level, llvm::StringRef Text) {
+        auto *Entry = (*Records)[I].getAsObject();
+        ASSERT_NE(Entry, nullptr);
+        EXPECT_EQ(Entry->getString("text"), Text);
+        EXPECT_EQ(Entry->getInteger("level"), Level);
+        EXPECT_EQ(Entry->getString("device"), "0x1230");
+        EXPECT_EQ(Entry->getBoolean("newline"), I != 1 && I != 4);
+      };
+      Check(0, 3, "error -EINVAL: sensor 7/v1/-9 12345678deadbeef 4 -2");
+      Check(1, 4, "error -4095: code 8");
+      if (Print) {
+        Check(2, 3, "error -ENOMEM: allocation");
+        Check(3, 7, "error -EPROBE_DEFER: clock slow");
+        Check(4, 7, "error -EPROBE_DEFER: bus 9");
+      }
+      auto *Deferred = Root.getArray("deferred_probes");
+      ASSERT_TRUE(Deferred && Deferred->size() == 2);
+      EXPECT_EQ(Deferred->front().getAsObject()->getString("device"), "0x1230");
+      EXPECT_EQ(Deferred->front().getAsObject()->getString("reason"),
+                "clock slow\n");
+      EXPECT_EQ(Deferred->back().getAsObject()->getString("reason"), "bus 9");
+    }
+    // Suppressing ENOMEM does not access the unused format string.
+    for (unsigned Mode : {4u, 7u}) {
+      auto Scene = Create(File, Mode, Mode == 4 ? Modern : nullptr);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+      EXPECT_EQ(bool(Snapshot.getAsObject()->get("printk")), Mode == 7);
+    }
+  }
+  auto Reject = [&](unsigned Mode, const char *Policy, llvm::StringRef Error) {
+    auto Scene = Create("device-O2.ko", Mode, Policy);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains(Error))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    EXPECT_FALSE(Snapshot.getAsObject()->get("deferred_probes"));
+  };
+  Reject(1, Modern, "negative Linux errno");
+  Reject(2, Modern, "negative Linux errno");
+  Reject(3, Verbose, "requires a device");
+  Reject(4, nullptr, "probe_enomem_log");
+  Reject(5, nullptr, "probe_deferred_debug");
+  Reject(5, Modern, "unsupported kernel format");
+  Reject(6, Verbose, "kernel log record budget");
 }
 
 TEST_P(LinuxKernelExecution, DeviceAllocationsAndMessagesKeepTheirOwner) {

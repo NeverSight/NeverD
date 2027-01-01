@@ -3073,7 +3073,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     else:
         policy = env.get("driver_policy")
         boolean_queries = ("usb_disabled", "firmware_drivers_only", "hyperv_initialized",
-                           "acpi_resources_enforced")
+                           "acpi_resources_enforced", "probe_enomem_log", "probe_deferred_debug")
         idle_subsystems = ("rcu_callbacks", "mmu_notifier_callbacks", "vga_switcheroo", "acpi_tables")
         idle_queues = set()
         if isinstance(policy, dict):
