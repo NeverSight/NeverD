@@ -1406,6 +1406,54 @@ int main(void) {
   EXPECT_EQ(llvm::StringRef(Print(F)).count("neverd_check_stack_guard("), 0u);
 }
 
+TEST(HighValueForward, RangeChecksKeepTheLoadBehindTheFirstTest) {
+  auto Base = HighExpr::makeLoad(input(), NdType::makeInt(8, true));
+  auto F = function("checked_end",
+                    {when(op(NdOp::INT_EQUAL, input(), constant(0), true),
+                          {result(constant(-1))}),
+                     assign(local(1), Base),
+                     assign(local(2), op(NdOp::INT_ADD, local(1), constant(7))),
+                     when(op(NdOp::INT_LESS, constant(60), local(2), true),
+                          {result(constant(-1))}),
+                     result(op(NdOp::INT_XOR, local(1), local(2)))});
+  HighSourceMap Sources;
+  for (unsigned I = 0; I < 4; ++I) {
+    auto &S = F.Body[I];
+    S.Addr = 0x1000 + 4 * I;
+    Sources.push_back(observeHighStatement(F.Entry, {S.Addr, 1}, S));
+  }
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto Source = emit({F}, Arch::X64, &Map);
+  for (unsigned I = 0; I < 4; ++I) {
+    bool Found = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &O : A.Occurrences)
+        Found |= O.Address == F.Body[I].Addr && A.Span.End > A.Span.Begin;
+    EXPECT_TRUE(Found) << I;
+  }
+  const auto At = Source.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  const auto Body = Source.substr(At);
+  SCOPED_TRACE(Body);
+  EXPECT_NE(Body.find(" || "), std::string::npos);
+  EXPECT_EQ(llvm::StringRef(Body).count("if ("), 1u);
+  compileAndRun(Source + R"(
+int main(void) {
+  uint64_t v = 54;
+  if (checked_end(0) != (uint64_t)-1) return 1;
+  if (checked_end((uintptr_t)&v) != (uint64_t)-1) return 2;
+  v = 53;
+  return checked_end((uintptr_t)&v) != (53 ^ 60);
+}
+)");
+  F.Body[1].KeepsName = true;
+  EXPECT_EQ(emit({F}).find(" || ", At), std::string::npos);
+  F.Body[1].KeepsName = false;
+  F.Body[3].Body.front().RetVal = constant(-2);
+  EXPECT_EQ(emit({F}).find(" || ", At), std::string::npos);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});

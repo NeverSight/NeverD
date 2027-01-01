@@ -1657,6 +1657,87 @@ static bool writeGuardedFlag(HighCWriter &W, const HighStmt &Capture,
   return true;
 }
 
+// A private local can hold an intermediate even when the following
+// condition short-circuits. Keep the normal assignment conversions.
+static void writeCapture(HighCWriter &W, const HighStmt &S) {
+  W.writeMappedStmt(S, [&] {
+    const auto Name = W.varName(S.Dst->Var);
+    W.OS << Name << " = "
+         << W.assignedText(W.declaredTypeNamed(Name), *S.Val, W.exprStr(*S.Val))
+         << ", ";
+  });
+}
+
+// A bound on the input followed by a bound on the updated value can
+// reject both with the same status. Keep the load and the computation
+// on the right of ||: neither may run after the first rejection.
+static bool writeRangeChecks(HighCWriter &W, llvm::ArrayRef<HighStmt> Rest,
+                             int Indent) {
+  if (Rest.size() < 4 || Rest[0].Kind != StmtKind::If ||
+      Rest[1].Kind != StmtKind::Assign || Rest[2].Kind != StmtKind::Assign ||
+      Rest[3].Kind != StmtKind::If || W.GoLowered || W.FinallyTest ||
+      W.InCxxCleanupBody || W.InEHClauseBody || !W.GotoTargets.empty() ||
+      !W.GotoTargetUses.empty() || !W.SEHLandings.empty() ||
+      !W.SEHLandingsBehind.empty() || !W.LeaveTargets.empty() ||
+      !W.ItaniumInvokes.empty() || !W.MsvcInvokes.empty() ||
+      !W.DeferredUnknownFlags.empty())
+    return false;
+  const auto &First = Rest[0], &Read = Rest[1], &Update = Rest[2],
+             &Second = Rest[3];
+  auto Rejects = [](const HighStmt &S) {
+    return S.Cond && S.Cond->Kind == ExprKind::BinOp && S.Body.size() == 1 &&
+           S.Body.front().Kind == StmtKind::Return && S.Body.front().RetVal &&
+           S.Body.front().RetVal->Kind == ExprKind::Const;
+  };
+  if (!Rejects(First) || !Rejects(Second) ||
+      !First.Body.front().RetVal->structuralEq(*Second.Body.front().RetVal) ||
+      W.formatReturnExpr(*First.Body.front().RetVal) !=
+          W.formatReturnExpr(*Second.Body.front().RetVal))
+    return false;
+  for (auto *S : {&First, &Read, &Update, &Second, &First.Body.front(),
+                  &Second.Body.front()})
+    if (S->KeepsName || S->IsPhiCopy || S->LeavesTry || S->AbnormalExit ||
+        W.BitFieldStatements.count(S) || W.stmtHiddenFromC(*S) ||
+        W.stmtSuppressedAsDead(*S))
+      return false;
+  for (auto *S : {&Read, &Update})
+    if (!S->Val || !S->Val->Type || S->Val->Type->Kind != NdTypeKind::Int ||
+        !S->Dst || !plainScalarCarrier(W, *S->Dst, S->Val->Type->Size))
+      return false;
+  auto Reads = [](const HighExpr &Expr, const HighExpr &Local) {
+    return llvm::any_of(Expr.Operands, [&](const ExprPtr &Arg) {
+      const HighExpr *V = Arg.get();
+      if (V->Kind == ExprKind::BinOp && V->Op == NdOp::SUBBYTES)
+        V = V->Operands[0].get();
+      return V->Kind == ExprKind::Var && highSourceLocalIdentity(V->Var) ==
+                                             highSourceLocalIdentity(Local.Var);
+    });
+  };
+  if (Read.Val->Kind != ExprKind::Load || Read.Val->SourceObservedLoad ||
+      Read.Val->MemoryOrdering != NdMemoryOrdering::None ||
+      Read.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Update.Val->Kind != ExprKind::BinOp ||
+      (Update.Val->Op != NdOp::INT_ADD && Update.Val->Op != NdOp::INT_SUB) ||
+      !Reads(*Update.Val, *Read.Dst) || !Reads(*Second.Cond, *Update.Dst))
+    return false;
+  auto &OS = W.OS;
+  W.writeMappedStmt(First, [&] {
+    W.emitIndent(Indent);
+    OS << "if ("
+       << logicalConditionOperand(W.condStr(*First.Cond), /*IsAnd=*/false)
+       << " || (";
+    for (const auto *S : {&Read, &Update})
+      writeCapture(W, *S);
+    W.writeMappedStmt(Second, [&] { OS << W.condStr(*Second.Cond); });
+    OS << ")) {\n";
+    W.writeObserved(Second.Body.front(),
+                    [&] { W.writeStmt(First.Body.front(), Indent + 1); });
+    W.emitIndent(Indent);
+    OS << "}\n";
+  });
+  return true;
+}
+
 // A sentinel check guards a call and a second test. Keep the memory read
 // and call sequenced *inside* the second operand, in their original order.
 // In particular this is not an eager HighIR BOOL_AND.
@@ -1729,13 +1810,7 @@ static bool writeGuardedCallTest(HighCWriter &W, const HighStmt &Guard,
   if (!Visible.empty()) {
     OS << "(";
     for (const HighStmt *S : Visible)
-      W.writeMappedStmt(*S, [&] {
-        const auto Name = W.varName(S->Dst->Var);
-        OS << Name << " = "
-           << W.assignedText(W.declaredTypeNamed(Name), *S->Val,
-                             W.exprStr(*S->Val))
-           << ", ";
-      });
+      writeCapture(W, *S);
   }
   W.writeMappedStmt(Test, [&] {
     OS << logicalConditionOperand(W.condStr(*Test.Cond), /*IsAnd=*/true);
@@ -4860,6 +4935,13 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     if (!StackCheckHelper.empty() &&
         tryWriteStackCheck(llvm::ArrayRef(Stmts).take_front(End), I, Indent)) {
       AfterNoReturn = Closed = &Stmts[I] != &S;
+      continue;
+    }
+    if (!EmittedLabel &&
+        writeRangeChecks(*this, llvm::ArrayRef(Stmts).slice(I, End - I),
+                         Indent)) {
+      I += 3;
+      AfterNoReturn = Closed = false;
       continue;
     }
     if (!EmittedLabel && I + 1 < End &&
