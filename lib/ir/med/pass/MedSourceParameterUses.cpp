@@ -472,6 +472,33 @@ static std::vector<TypeRef> inferPointerParameters(
           Seed(Op.Inputs[0], Scalar);
         continue;
       }
+      // A null check is compatible with a pointer role, but cannot prove
+      // one. In particular, do not transfer evidence from the boolean to
+      // the value being tested, or ignore tests of a narrower register.
+      if ((Op.Opcode == NdOp::INT_EQUAL || Op.Opcode == NdOp::INT_NOTEQUAL) &&
+          Op.NumInputs == 2 && Op.Output.Size == 1 &&
+          Op.Inputs[0].Size == PointerBytes &&
+          Op.Inputs[1].Size == PointerBytes &&
+          ((Op.Inputs[0].isConst() && !Op.Inputs[0].ConstVal) ||
+           (Op.Inputs[1].isConst() && !Op.Inputs[1].ConstVal))) {
+        Observe(Op.Inputs[0]);
+        Observe(Op.Inputs[1]);
+        continue;
+      }
+      // TEST x,x and CMP x,0 can leave their identity operations
+      // alongside the comparison. Carry all uses of that result back
+      // to x, including conflicting scalar uses.
+      if (Op.NumInputs == 2 && Op.Output.Size == PointerBytes &&
+          Op.Inputs[0].Size == PointerBytes &&
+          Op.Inputs[1].Size == PointerBytes &&
+          ((Op.Opcode == NdOp::INT_AND &&
+            pointerKey(Op.Inputs[0]) == pointerKey(Op.Inputs[1])) ||
+           (Op.Opcode == NdOp::INT_SUB && Op.Inputs[1].isConst() &&
+            !Op.Inputs[1].ConstVal))) {
+        Observe(Op.Inputs[1]);
+        Connect(Op.Output, Op.Inputs[0]);
+        continue;
+      }
       std::string Error;
       const auto Parameters =
           Op.SourceCallHint ? sourceABIParameters(Op.SourceCallHint->Signature)

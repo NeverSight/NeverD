@@ -37,10 +37,12 @@ std::optional<std::set<uint64_t>> observedMedSourceEntryRegisters(
     SourceEntryDemand Demand = SourceEntryDemand::EffectsAndReturns);
 
 /// Identify complete pointer-sized inputs forwarded to source-bound pointer
-/// parameters through COPY/PHI values, without conflicting scalar uses. The
-/// result follows MedFunc::Params, including false entries for unused slots.
-/// This refines source projection candidates only: it neither mutates MedIR
-/// types nor establishes address provenance, ownership, or rewrite authority.
+/// parameters through copies and PHIs, without conflicting scalar uses. A
+/// full-width null comparison neither proves nor conflicts with a pointer.
+/// The result follows MedFunc::Params, including false entries for unused
+/// slots. This refines source projection candidates only: it neither mutates
+/// MedIR types nor establishes address provenance, ownership, or rewrite
+/// authority.
 std::vector<bool> inferMedSourcePointerParameters(const MedFunc &Function);
 
 /// The same whole-value use proof, including recovered call arguments whose
