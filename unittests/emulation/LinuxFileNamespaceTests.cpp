@@ -2313,6 +2313,76 @@ TEST_P(LinuxFileNamespace, VectoredWritesShareObjectBytesAndAppendCursors) {
   EXPECT_NE(Report.Diagnostic.find("invalidated"), std::string::npos);
 }
 
+TEST_P(LinuxFileNamespace, FallocateTracksReservedPagesSeparatelyFromData) {
+  trackWrites();
+  const auto FD = open("/files/data", 2), Reader = open("/files/data");
+  auto Check = [&](uint64_t Size, uint64_t Blocks) {
+    auto S = stat(Reader);
+    EXPECT_EQ(llvm::support::endian::read64le(S.data() + 48), Size);
+    EXPECT_EQ(llvm::support::endian::read64le(S.data() + 64), Blocks);
+    EXPECT_EQ(llvm::support::endian::read64le(S.data() + 72), 3u);
+    for (unsigned Offset : {88u, 104u}) {
+      EXPECT_EQ(llvm::support::endian::read64le(S.data() + Offset), 100u);
+      EXPECT_EQ(llvm::support::endian::read64le(S.data() + Offset + 8), 123u);
+    }
+  };
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 13, 0), 13u);
+  ASSERT_EQ(call(ServiceKind::Fallocate, FD, 1, 4096, 1), 0u);
+  Check(3, 16);
+  ASSERT_EQ(call(ServiceKind::Fallocate, FD, 1, 8191, 1), 0u);
+  Check(3, 16);
+  // A second request initialized the page, but it is still past EOF.
+  ASSERT_EQ(call(ServiceKind::Fallocate, FD, 3, 0, 4096), 0u);
+  Check(3, 8);
+  EXPECT_EQ(call(ServiceKind::Lseek, Reader, 0, 3), uint64_t(-6));
+  ASSERT_EQ(call(ServiceKind::Ftruncate, FD, 8192), 0u);
+  Check(8192, 8);
+  EXPECT_EQ(call(ServiceKind::Lseek, Reader, 0, 3), 4096u);
+  ASSERT_EQ(call(ServiceKind::Fallocate, FD, 3, 4096, 4096), 0u);
+  Check(8192, 0);
+  ASSERT_EQ(call(ServiceKind::Fallocate, FD, 0, 1, 4096), 0u);
+  Check(8192, 16);
+  EXPECT_EQ(call(ServiceKind::Lseek, Reader, 0, 3), uint64_t(-6));
+  llvm::cantFail(cpu().write(Base + 512, {'X', 'Y'}));
+  ASSERT_EQ(call(ServiceKind::PWrite, FD, Base + 512, 2, 4095), 2u);
+  Check(8192, 16);
+  EXPECT_EQ(call(ServiceKind::Lseek, Reader, 0, 4), 8192u);
+  ASSERT_EQ(call(ServiceKind::Fallocate, FD, 3, 4095, 1), 0u);
+  Check(8192, 16);
+  ASSERT_EQ(call(ServiceKind::PRead, Reader, Base + 512, 2, 4095), 2u);
+  EXPECT_EQ(bytes(Base + 512, 2), (std::vector<uint8_t>{0, 'Y'}));
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 13u);
+
+  // Truncating to the current size frees reservations past EOF.
+  ASSERT_EQ(call(ServiceKind::Ftruncate, FD, 0), 0u);
+  ASSERT_EQ(call(ServiceKind::Fallocate, FD, 1, 0, 8192), 0u);
+  Check(0, 16);
+  ASSERT_EQ(call(ServiceKind::Ftruncate, FD, 0), 0u);
+  Check(0, 0);
+}
+
+TEST_P(LinuxFileNamespace, FallocateRejectsBeforeModifyingState) {
+  trackWrites();
+  const auto FD = open("/files/data", 2), Reader = open("/files/data");
+  const auto Before = stat(FD);
+  EXPECT_EQ(call(ServiceKind::Fallocate, 99, 0, -1, 0), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::Fallocate, Reader, 0, -1, 1), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::Fallocate, Reader, 2, 0, 1), uint64_t(-95));
+  EXPECT_EQ(call(ServiceKind::Fallocate, Reader, 3, 0, 1), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::Fallocate, FD, 0, 0, 0), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::Fallocate, FD, 0, INT64_MAX, 1), uint64_t(-27));
+  for (unsigned Mode : {2u, 4u, 8u, 9u, 16u, 32u, 64u, 0x80000000u})
+    EXPECT_EQ(call(ServiceKind::Fallocate, FD, Mode, 0, 1), uint64_t(-95));
+  EXPECT_FALSE(call(ServiceKind::Fallocate, FD, 1, 8192, 1));
+  EXPECT_NE(Report.Diagnostic.find("reservation"), std::string::npos);
+  Options.LinuxTime.reset();
+  EXPECT_FALSE(call(ServiceKind::Fallocate, FD, 3, 0, 3));
+  EXPECT_NE(Report.Diagnostic.find("clock"), std::string::npos);
+  EXPECT_EQ(stat(FD), Before);
+  ASSERT_EQ(call(ServiceKind::PRead, Reader, Base + 512, 3, 0), 3u);
+  EXPECT_EQ(bytes(Base + 512, 3), (std::vector<uint8_t>{'a', 'b', 'c'}));
+}
+
 TEST_P(LinuxFileNamespace, TruncateSharesSparseExtentsAndWriteMetadata) {
   trackWrites();
   const auto FD = open("/files/data", 2), Reader = open("/files/data");

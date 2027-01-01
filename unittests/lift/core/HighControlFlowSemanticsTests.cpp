@@ -11804,6 +11804,92 @@ TEST(HighControlFlowSemantics, CountdownRetriesDoNotConsumeAnItem) {
   }
 }
 
+TEST(HighControlFlowSemantics, ACheckedSentinelInitializesTheResult) {
+  auto Step = assign(0x24, 2, 13);
+  auto Value = assign(0x28, 3, 0);
+  Value.IsPhiCopy = true;
+  Value.Val = HighExpr::makeBinop(NdOp::INT_ADD, local(2), local(0));
+  auto Default = assign(0x30, 3, UINT64_MAX);
+  Default.IsPhiCopy = true;
+  HighStmt Choice, Publish, Check;
+  Choice.Kind = StmtKind::IfElse;
+  Choice.Addr = 0x20;
+  Choice.Cond = local(0);
+  Choice.Body = {Step, Value};
+  Choice.ElseBody = {Default};
+  Publish.Kind = StmtKind::Store;
+  Publish.StoreAddr = HighExpr::makeConst(0x8000, 8);
+  Publish.StoreVal = local(3);
+  Check.Kind = StmtKind::If;
+  Check.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, local(3), Default.Val);
+  Check.Body = {result(0x40, HighExpr::makeConst(7, 8))};
+  HighFunc F;
+  F.Body = {
+      Choice, Publish, Check,
+      result(0x44, HighExpr::makeLoad(Publish.StoreAddr, local(3)->Type))};
+  auto Original = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  ASSERT_EQ(F.Body.size(), 5u);
+  EXPECT_EQ(F.Body.front().Addr, 0x30u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::If);
+  EXPECT_EQ(countKind(F, StmtKind::IfElse), 0u);
+  EXPECT_EQ(countKind(F, StmtKind::Store), 1u);
+  for (uint64_t X : {UINT64_C(0), UINT64_C(2), UINT64_MAX - 13}) {
+    EXPECT_EQ(execute(F, X), execute(Original, X));
+    EXPECT_EQ(execute(F, X), X && X + 13 != UINT64_MAX ? X + 13 : 7u);
+  }
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  auto Reject = [&](auto Change) {
+    auto G = Original;
+    Change(G.Body);
+    recoverHighSourceRegions(G);
+    EXPECT_EQ(countKind(G, StmtKind::IfElse), 1u);
+  };
+  Reject([](auto &B) { B[0].Cond = local(3); });
+  Reject([](auto &B) { B[0].Body.front().Val = local(3); });
+  Reject([](auto &B) { B[0].Body.back().Val = local(3); });
+  Reject([](auto &B) { B[0].Body.back().Dst = local(1); });
+  Reject([](auto &B) { B[0].ElseBody.front().IsPhiCopy = false; });
+  // A different SSA value can still carry the same displayed local.
+  Reject([](auto &B) {
+    auto Named = [](int Id) {
+      auto E = local(Id);
+      E->Var.RenameTag = 7;
+      return E;
+    };
+    B[0].Cond = Named(9);
+    B[0].Body.back().Dst = Named(3);
+    B[0].ElseBody.front().Dst = Named(3);
+    B[1].StoreVal = Named(3);
+    B[2].Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, Named(3),
+                                    HighExpr::makeConst(UINT64_MAX, 8));
+  });
+  Reject([](auto &B) {
+    B[2].Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, local(3),
+                                    HighExpr::makeConst(0, 8));
+  });
+
+  // Leave a captured predicate call adjacent to its sole test. An input
+  // reading the old result forbids moving the initialization past it.
+  for (bool ReadsOld : {false, true}) {
+    auto G = Original;
+    auto Capture = assign(0x18, 4, 0);
+    Capture.Val =
+        HighExpr::makeCall("ready", 0x2000, {local(ReadsOld ? 3 : 0)});
+    G.Body.front().Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, local(4),
+                                              HighExpr::makeConst(0, 8));
+    G.Body.insert(G.Body.begin(), Capture);
+    recoverHighSourceRegions(G);
+    EXPECT_EQ(G.Body.front().Addr, ReadsOld ? 0x18u : 0x30u);
+    if (!ReadsOld) {
+      ASSERT_EQ(G.Body.size(), 6u);
+      EXPECT_EQ(G.Body[1].Addr, 0x18u);
+      EXPECT_EQ(G.Body[2].Kind, StmtKind::If);
+    }
+  }
+}
+
 TEST(HighControlFlowSemantics, PositiveBoundAndUnitLatchMakeOneSignedTest) {
   // if (n > 0) { i = 0; do { next = i + 1; sum += next; i = next; }
   //              while (next != n); }
@@ -12393,6 +12479,89 @@ TEST(HighControlFlowSemantics, TrimmedJoinJumpKeepsTheLabelOthersEnter) {
   });
   for (va_t Target : Targets)
     EXPECT_TRUE(Starts.count(Target)) << "no statement at " << Target;
+}
+
+TEST(HighControlFlowSemantics, ReturnCopiesCanEndAtTheirRegisterPhi) {
+  enum Case {
+    Plain,
+    Renamed,
+    Intervening,
+    Ordinary,
+    Narrow,
+    OtherRead,
+    Named,
+    Continuation,
+    Entry,
+    Computation,
+    NamedInput,
+    Reload,
+    Call
+  };
+  for (auto Mode :
+       {Plain, Renamed, Intervening, Ordinary, Narrow, OtherRead, Named,
+        Continuation, Entry, Computation, NamedInput, Reload, Call}) {
+    SCOPED_TRACE(Mode);
+    auto R = local(7);
+    R->Var.Kind = MedVar::Reg;
+    R->Var.RegOff = getTargetRegInfo(Arch::X64).IntReturnReg;
+    if (Mode == Renamed || Mode == Intervening)
+      R->Var.RenameTag = 3;
+    R->Type = NdType::makeInt(8);
+    auto Copy = [&](va_t At, unsigned N) {
+      auto S = assign(At, 7, N);
+      S.Dst = R;
+      S.IsPhiCopy = Mode != Ordinary;
+      S.KeepsName = Mode == Named;
+      if (Mode == Narrow)
+        S.Val = HighExpr::makeConst(N, 4);
+      if (Mode == NamedInput) {
+        S.Val = local(3);
+        S.Val->Type = NdType::makeInt(8);
+      }
+      if (Mode == Reload)
+        S.Val = HighExpr::makeLoad(local(3), NdType::makeInt(8));
+      if (Mode == Call)
+        S.Val = HighExpr::makeCall("produce", 0x2000, {});
+      return S;
+    };
+    auto Exit = [&](va_t At) {
+      auto S = result(At, R);
+      if (Mode == Continuation)
+        S.CxxContinuationReturnTargets = {0x3000};
+      if (Mode == Computation)
+        S.RetVal =
+            HighExpr::makeBinop(NdOp::INT_ADD, R, HighExpr::makeConst(1, 8));
+      return S;
+    };
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Cond = Mode == OtherRead ? R : local(0);
+    Guard.Body = {Copy(0x10, 23), Exit(0x14)};
+    HighStmt Anchor;
+    Anchor.Addr = 0x24;
+    HighFunc F;
+    F.Body = {Guard, Copy(0x20, 17), Anchor, Exit(0x28)};
+    if (Mode == Intervening) {
+      F.Body[0].Body.insert(F.Body[0].Body.begin() + 1, assign(0x12, 3, 3));
+      F.Body[2] = assign(0x24, 4, 4);
+    }
+    std::set<va_t> Entries;
+    if (Mode == Entry)
+      Entries = {0x14, 0x24};
+    const auto Original = F;
+    const bool Fold = Mode == Plain || Mode == Renamed;
+    EXPECT_EQ(foldTempsInReturnTails(F.Body, Entries), Fold);
+    if (!Fold)
+      continue;
+    ASSERT_EQ(F.Body.size(), 3u);
+    EXPECT_EQ(F.Body[1].Addr, 0x24u);
+    ASSERT_EQ(F.Body.front().Body.size(), 1u);
+    EXPECT_EQ(F.Body.front().Body.front().RetVal->ConstVal, 23u);
+    EXPECT_EQ(F.Body.back().RetVal->ConstVal, 17u);
+    for (unsigned N : {0, 1})
+      EXPECT_EQ(execute(Original, N), execute(F, N));
+    EXPECT_FALSE(foldTempsInReturnTails(F.Body, Entries));
+  }
 }
 
 TEST(HighControlFlowSemantics, CopiedReturnTailsFoldTheirTemporaries) {
@@ -13484,6 +13653,72 @@ TEST(HighControlFlowSemantics, ProvedNoReturnCalleeIsDeclaredNoreturn) {
               NoReturn)
         << Source;
   }
+}
+
+TEST(HighControlFlowSemantics, MixedTerminationIsLocalToTheProvenCall) {
+  // A reporting routine may return for a warning and stop for an error.
+  // Neither encounter order nor the spelling of a discarded result can
+  // turn the warning into a terminal call.
+  for (auto Kind : {StmtKind::Call, StmtKind::Assign, StmtKind::ExprStmt})
+    for (bool StopFirst : {false, true}) {
+      SCOPED_TRACE(static_cast<int>(Kind));
+      SCOPED_TRACE(StopFirst);
+      auto Report = [&](bool Stop) {
+        auto E = HighExpr::makeCall("report_status", 0x5000,
+                                    {HighExpr::makeConst(Stop ? 9 : 0, 8)});
+        E->DoesNotReturn = Stop;
+        HighStmt S;
+        S.Kind = Stop ? Kind : StmtKind::Call;
+        S.Addr = Stop ? 0x1010 : 0x1020;
+        if (S.Kind == StmtKind::Call)
+          S.CallExpr = E;
+        else {
+          S.Val = E;
+          if (S.Kind == StmtKind::Assign)
+            S.Dst = local(1);
+        }
+        return S;
+      };
+      HighStmt Test;
+      Test.Kind = StmtKind::If;
+      Test.Addr = 0x1008;
+      MedVar Arg;
+      Arg.Kind = MedVar::Param;
+      Arg.Size = 8;
+      Arg.Id = 0;
+      Test.Cond = HighExpr::makeVar(Arg);
+      Test.Body = {Report(true)};
+      HighFunc F;
+      F.Name = "report";
+      F.Params = {{"stop", NdType::makeInt(8, false)}};
+      F.Entry = 0x1000;
+      F.ReturnType = NdType::makeInt(8);
+      F.Body = {Test, Report(false),
+                result(0x1024, HighExpr::makeConst(42, 8))};
+      if (!StopFirst)
+        std::swap(F.Body[0], F.Body[1]);
+      std::string Source;
+      llvm::raw_string_ostream Stream(Source);
+      ASSERT_TRUE(HighCEmitter().emit({F}, Stream, {}));
+      Stream.flush();
+      auto Decl = Source.find("report_status(");
+      ASSERT_NE(Decl, std::string::npos) << Source;
+      auto End = Source.find(';', Decl);
+      ASSERT_NE(End, std::string::npos);
+      EXPECT_EQ(Source.substr(Decl, End - Decl).find("noreturn"),
+                std::string::npos)
+          << Source;
+      auto Choice = Source.find("if (", End);
+      ASSERT_NE(Choice, std::string::npos) << Source;
+      auto Stop = Source.find("__builtin_unreachable()");
+      ASSERT_NE(Stop, std::string::npos) << Source;
+      EXPECT_LT(Source.find("report_status(", Choice), Stop) << Source;
+      EXPECT_LT(Stop, Source.find('}', Choice)) << Source;
+      EXPECT_EQ(Source.find("__builtin_unreachable()", Stop + 1),
+                std::string::npos)
+          << Source;
+      EXPECT_NE(Source.find("return ", Choice), std::string::npos) << Source;
+    }
 }
 
 TEST(HighControlFlowSemantics, IndirectNoReturnEndsOnlyItsOwnPath) {

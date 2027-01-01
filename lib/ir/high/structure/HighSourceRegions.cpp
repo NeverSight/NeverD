@@ -19,6 +19,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceRegions.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -608,6 +610,124 @@ bool OrdinaryPrefix::isolate(HighSourceFlowGraph &G, HighFunc &Function) {
   }
   return true;
 }
+
+// A checked failure sentinel can initialize the result before guarded work:
+//   if (ok) { ...; r = value; } else { r = failure; }
+//   [publish r;] if (r == failure) ...
+// The earlier write is to an unaliased merge name, not its eventual home.
+// Neither the guard nor the computation may read the previous value.
+std::optional<HighStmt> initializeCheckedResult(HighStmt *Previous,
+                                                HighStmt &Choice,
+                                                llvm::ArrayRef<HighStmt> Rest) {
+  if (Choice.Kind != StmtKind::IfElse || Choice.Body.size() < 2 ||
+      Choice.ElseBody.size() != 1 || Rest.empty())
+    return {};
+  auto &Init = Choice.ElseBody.front();
+  const auto &Set = Choice.Body.back();
+  if (!Init.IsPhiCopy || !Set.IsPhiCopy || Init.Kind != StmtKind::Assign ||
+      Set.Kind != StmtKind::Assign || Init.KeepsName || Set.KeepsName ||
+      !Init.Val || Init.Val->Kind != ExprKind::Const || !Init.Dst ||
+      Init.Dst->Kind != ExprKind::Var ||
+      (Init.Dst->Var.Kind != MedVar::Temp && Init.Dst->Var.Kind != MedVar::Reg))
+    return {};
+  const auto Key = highSourceLocalIdentity(Init.Dst->Var);
+  const auto Word = [&](const ExprPtr &E) {
+    return E && E->Type && E->Type->Kind == NdTypeKind::Int &&
+           E->Type->Size == Init.Dst->Var.Size;
+  };
+  const auto Result = [&](const ExprPtr &E) {
+    return Word(E) && E->Kind == ExprKind::Var &&
+           highSourceLocalIdentity(E->Var) == Key;
+  };
+  if (!Word(Init.Dst) || !Word(Init.Val) || !Result(Set.Dst) || !Word(Set.Val))
+    return {};
+  if (Rest.front().Kind == StmtKind::Store && Result(Rest.front().StoreVal))
+    Rest = Rest.drop_front();
+  if (Rest.empty() || Rest.front().Kind != StmtKind::If)
+    return {};
+  const auto &Test = Rest.front().Cond;
+  if (!Test || Test->Kind != ExprKind::BinOp || Test->Op != NdOp::INT_EQUAL)
+    return {};
+  auto Left = Test->Operands[0], Right = Test->Operands[1];
+  if (Left->Kind == ExprKind::Const)
+    std::swap(Left, Right);
+  if (Left->Kind == ExprKind::Cast && Word(Left))
+    Left = Left->Operands.front();
+  if (!Result(Left) || !Word(Right) || Right->Kind != ExprKind::Const ||
+      Right->ConstVal != Init.Val->ConstVal)
+    return {};
+
+  // Coalesced SSA versions can have different ids but one source name.
+  HighExprSet Seen;
+  llvm::SmallVector<const HighExpr *, 8> Work;
+  auto Enqueue = [&](const ExprPtr &E) {
+    if (firstVisitThroughOwner(E, Seen))
+      Work.push_back(E.get());
+  };
+  // Keep a captured predicate call next to the branch that tests it.
+  // Only the private constant crosses the capture, never the call.
+  const bool Captured =
+      Previous && Previous->Kind == StmtKind::Assign && !Previous->IsPhiCopy &&
+      Previous->Dst && Previous->Dst->Kind == ExprKind::Var &&
+      highSourceLocalIdentity(Previous->Dst->Var) != Key && Previous->Val &&
+      Previous->Val->Kind == ExprKind::Call &&
+      Choice.Cond->Kind == ExprKind::BinOp &&
+      llvm::any_of(Choice.Cond->Operands, [&](const ExprPtr &Operand) {
+        return Operand->Kind == ExprKind::Var &&
+               Operand->Var == Previous->Dst->Var;
+      });
+  if (Captured)
+    Enqueue(Previous->Val);
+  Enqueue(Choice.Cond);
+  for (const auto &S : Choice.Body) {
+    if (S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var ||
+        (&S != &Set && highSourceLocalIdentity(S.Dst->Var) == Key))
+      return {};
+    Enqueue(S.Val);
+  }
+  while (!Work.empty()) {
+    const auto *E = Work.pop_back_val();
+    if ((E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) &&
+        highSourceLocalIdentity(E->Var) == Key)
+      return {};
+    E->forEachChildExpr(Enqueue);
+  }
+  Init.IsPhiCopy = false;
+  if (Captured)
+    std::swap(*Previous, Init);
+  auto Prefix = std::move(Init);
+  Choice.ElseBody.clear();
+  Choice.Kind = StmtKind::If;
+  return Prefix;
+}
+
+// Split out each initializer once. A label-free sequence needs neither
+// extra blocks nor a shift of the whole suffix at every matched choice.
+bool initializeCheckedResults(std::vector<HighStmt> &Body) {
+  std::vector<HighStmt> Flat;
+  size_t From = 0;
+  for (size_t I = 0; I + 1 < Body.size(); ++I) {
+    if (Body[I].Kind != StmtKind::IfElse)
+      continue;
+    auto Prefix =
+        initializeCheckedResult(I ? &Body[I - 1] : nullptr, Body[I],
+                                llvm::ArrayRef(Body).drop_front(I + 1));
+    if (!Prefix)
+      continue;
+    if (Flat.empty())
+      Flat.reserve(Body.size() + 1);
+    while (From < I)
+      Flat.push_back(std::move(Body[From++]));
+    Flat.push_back(std::move(*Prefix));
+  }
+  if (Flat.empty())
+    return false;
+  while (From < Body.size())
+    Flat.push_back(std::move(Body[From++]));
+  Body = std::move(Flat);
+  return true;
+}
+
 // if (n > 0) { i = 0; do { ...; i = next; } while (next != n); }
 // A unit increment reaches a positive signed bound before wrapping.
 // Keep all body operations in place, including the update on the last trip.
@@ -1055,6 +1175,19 @@ bool recoverHighSourceRegions(HighFunc &Function,
   // No branch can enter between the transfer and the return. In an
   // unfinished plan even the last statement can still be a target.
   if (!HasJump || Changed) {
+    if (HasCopies && !HasJump && Plain) {
+      auto Initialize = [&](std::vector<HighStmt> &Body) {
+        Changed |= initializeCheckedResults(Body);
+      };
+      Initialize(Function.Body);
+      walkStmts(Function.Body, [&](HighStmt &S) {
+        Initialize(S.Body);
+        Initialize(S.ElseBody);
+        for (auto &C : S.Cases)
+          Initialize(C.Body);
+        Initialize(S.DefaultBody);
+      });
+    }
     // Moving a trailing break to the latch may just have created the
     // guarded do-while. Test the final shape, not only the original one.
     if (HasCopies && (HasGuardedCount || Changed))

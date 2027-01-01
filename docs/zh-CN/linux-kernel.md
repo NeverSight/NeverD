@@ -2506,6 +2506,38 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 可选的 `events` 按调用顺序列出 1 至 64 次 [`trace_array_set_clr_event`](https://github.com/torvalds/linux/blob/v6.1/kernel/trace/trace_events.c#L1063-L1085) 操作。省略 `event` 表示整个系统。匹配一次就消费一条并返回 `errno` 的相反数，`errno` 范围为 0 至 4095。未声明或参数不符时停止，不消费该条目。`trace_array_put` 只释放一次来宾引用。这些操作不采集跟踪缓冲区，也不配置宿主跟踪。
 
+### 回放批量供电调用
+
+将 `I386-regulators-O2.ko`、`X64-regulators-O2.ko` 或 `AArch64-regulators-O2.ko` 绑定为 `demo`。这个独立模块一次申请两路电源。启用时两个 `ret` 分别写入 `-5` 和 `-22`，函数返回第一个错误。整组仍处于停用状态，驱动可以直接释放它。两个消费者指针清零后，样例返回 `0x2C`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_regulators",
+    "arguments": ["0x1230", 1, 0],
+    "regulator_bulk": {
+      "layout": "supply-consumer-load-ret",
+      "transactions": [
+        {"op":"regulator_bulk_get","group":"aux","device":"0x1230",
+         "supplies":[{"name":"vdd","consumer":33},
+                     {"name":"vcc","consumer":34,"init_load_uA":350}]},
+        {"op":"regulator_bulk_enable","group":"aux","errors":[5,22]},
+        {"op":"regulator_bulk_free","group":"aux"}
+      ]
+    }
+  }
+}
+```
+
+`prepare_linux_kernel.py --driver-layouts` 可以根据 BTF 补齐 [regulator_bulk_data](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h) 的布局。带类型信息的模块可加 `--module-btf`。手动填写时，三字段结构选 `supply-consumer-ret`。若 `init_load_uA` 位于消费者指针之前，选 `supply-load-consumer-ret`，位于之后则选 `supply-consumer-load-ret`。只有四字段结构可以填写初始负载，默认值为零。
+
+- 不填 `kernel_id`，按顺序记录 1 至 4096 次调用。每次 `regulator_bulk_get`、`devm_regulator_bulk_get` 或 `devm_regulator_bulk_get_exclusive` 给一组 1 至 64 路电源命名，累计最多 4096 路。设备、名称、顺序和非负初始负载必须与来宾一致。每个成功的位置都需要唯一的非零消费者句柄。
+- 申请失败时填入 1 至 4095 的 `errno`。`failed_index` 从零计数，默认零。只为此前成功的位置填写句柄。回滚后这些指针值仍可见，整组无有效引用。成功申请后，后续操作必须使用原数组和原消费者指针。
+- `regulator_bulk_enable` 的 `errors` 按顺序记录每路的非负错误码，默认全零。只有全部成功才增加整组的启用计数。`regulator_bulk_disable` 返回错误时计数不变。`regulator_bulk_free` 只接受已停用的非托管组。报告中的 `regulator_bulk.live` 是有效组数，`enabled` 是各组尚未配对的启用次数之和。托管句柄保留至会话结束。回放不操作真实电源，也不启动异步工作。
+
 ### 回放时钟消费者调用
 
 独立模块可用 `clocks` 按顺序回放驱动调用的[时钟接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/clk.h)。把 `I386-clocks-O2.ko`、`X64-clocks-O2.ko` 或 `AArch64-clocks-O2.ko` 作为模块 `demo`。下例让 `clk_enable` 返回 `-EIO`，驱动随后撤销准备操作并释放句柄。函数返回 `0x2E`，8 条记录全部消费，存活句柄和引用计数均为零。

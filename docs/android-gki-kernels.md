@@ -289,6 +289,10 @@ access, and `lseek` returns `ESPIPE` after validating the seek origin.
 
 ### Copy between regular files
 
+For LP64 guests, `fallocate` uses syscall 285 on x86-64 and 47 on arm64.
+Use `fallocate` or `fallocate64` in API 28 native profiles to reserve or
+release ranges in [tracked memory files](process-emulation.md#explicit-memory-files).
+
 For LP64 guests, `sendfile` uses syscall 40 on x86-64 and 71 on arm64.
 `copy_file_range` uses 326 and 285 respectively. Both share the
 [Linux file offsets and write reservations](process-emulation.md#explicit-memory-files).

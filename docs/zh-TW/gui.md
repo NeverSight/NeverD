@@ -183,7 +183,7 @@ Windows 版預設至少使用 13 個邏輯像素，介面的拉丁文字使用 N
 
 - 在 CodeView 記錄中指明了 PDB 的 PE 會詢問 **載入 PDB 檔案**。選擇 **是** 會載入相符的副本，或從搜尋路徑中第一個有該檔案的符號伺服器下載（`_NT_ALT_SYMBOL_PATH` 與 `_NT_SYMBOL_PATH`，預設是 Microsoft 的公用伺服器），只傳送 PDB 的名稱與建置識別；CLI 使用 `--symbol-path` 與 `--download-symbols`。
 - 帶有 DWARF 的 ELF 或 Mach-O 映像會詢問 **找到 DWARF 資訊**。對話方塊會指出存放它的檔案，尋找順序與 GDB 相同（`.dSYM`、build-ID 目錄、`.gnu_debuglink` 與拆分的 `.debug` 檔案）；CLI 以 `--no-dwarf` 拒絕它。
-- 連結器 MAP 只會載入到沒有 PDB 或 DWARF 描述的映像上，載入前會詢問 **找到 MAP 檔案**；`--map`、`--no-map` 與 `--map-unchecked` 控制它。
+- 連結器 MAP 只會載入到沒有 PDB 或 DWARF 描述的映像上，載入前會詢問 **找到 MAP 檔案**；`--map`、`--no-map` 與 `--map-unchecked` 控制它。建置不符時，視窗會分行比較時間戳記或區段位置，或顯示程式碼範圍外的函式數量。預設的「略過 MAP」仍會開啟輸入檔；選「仍要載入」才會使用這份 MAP。
 - 帶有靜態符號表的映像會先詢問 **找到符號表**，因為任何人都可以往裡面寫入誤導性的名稱；`--no-symtab` 會略過符號表。
 
 **檔案 → 載入檔案** 之後可以把 **PDB 檔案**、**DWARF 檔案** 或 **MAP 檔案** 載入到已開啟的映像中，**C 標頭檔**（Ctrl+F9）則用標頭中的宣告開啟本機型別編輯器。沒有 CodeView 識別的 PE，可以在通過機器類型與區段配置檢查後，確認所選的 PDB 用於分析，命令列中的 `--pdb <file> --pdb-unverified` 效果相同。

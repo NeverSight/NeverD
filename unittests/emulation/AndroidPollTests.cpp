@@ -224,6 +224,26 @@ TEST_P(AndroidPoll, TruncateUsesBionicErrnoAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, FallocateUsesBothBionicAliases) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->WriteLimits["/fixture/data"] = 16384;
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("allocate_extents", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    auto called = [&](llvm::StringRef Name) {
+      return llvm::any_of(R.NativeCalls,
+                          [&](const auto &E) { return E.Name == Name; });
+    };
+    EXPECT_EQ(called("fallocate"), Route == 2);
+    EXPECT_EQ(called("fallocate64"), Route == 3);
+  }
+}
+
 TEST_P(AndroidPoll, ExtentSeeksUseBothBionicAliases) {
   selectFixture("truncate");
   Options.LinuxFiles = fileWriteTestInput();

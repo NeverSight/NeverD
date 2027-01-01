@@ -38,6 +38,7 @@ add_neverd_component_library(NeverDEmulationLinuxSupervisor
   LinuxKernelProtocols.cpp
   LinuxKernelSeqFile.cpp
   LinuxKernelClocks.cpp
+  LinuxKernelRegulators.cpp
   LinuxKernelGPIO.cpp
   LinuxKernelRegmap.cpp
   LinuxKernelResources.cpp

@@ -2163,8 +2163,8 @@ public:
   /// What each i386 stdcall routine the image imports pops, by its import
   /// name (c_library::stdcallImportPops).
   c_library::ImportPops StdcallImportPops;
-  /// Callees with a call that never returns (HighExpr::DoesNotReturn); their
-  /// declarations say so, as for a routine the name list knows.
+  /// Direct callees whose declarations carry the unit's noreturn proof.
+  /// A stop on only some calls stays on those statements instead.
   std::set<std::string> NoReturnCallTargets;
   /// Call identifiers that name an import's slot (importSlotIdentifier):
   /// declared as function pointers, linked by their own names.

@@ -233,7 +233,7 @@ WebAssembly 二进制模块和 .NET CLI 程序集也可以直接拖进主窗口�
 
 - 在 CodeView 记录中指明了 PDB 的 PE 会询问 **加载 PDB 文件**。如果匹配的本地副本位于其他目录，两条路径会对齐显示。悬停可查看完整路径，读屏时选择按钮也能听到路径。选择 **是** 会加载匹配的副本，或从搜索路径中第一个有该文件的符号服务器下载（`_NT_ALT_SYMBOL_PATH` 和 `_NT_SYMBOL_PATH`，默认是微软的公共服务器），只发送 PDB 的名称和构建标识；CLI 使用 `--symbol-path` 和 `--download-symbols`。
 - 带 DWARF 的 ELF 或 Mach-O 映像会询问 **找到 DWARF 信息**。对话框会指出存放它的文件，查找顺序与 GDB 相同（`.dSYM`、build-ID 目录、`.gnu_debuglink` 和拆分的 `.debug` 文件）；CLI 用 `--no-dwarf` 拒绝它。
-- 链接器 MAP 只在没有 PDB 或 DWARF 描述的映像上加载，加载前会询问 **找到 MAP 文件**；`--map`、`--no-map` 和 `--map-unchecked` 控制它。
+- 链接器 MAP 只在没有 PDB 或 DWARF 描述的映像上加载，加载前会询问 **找到 MAP 文件**；`--map`、`--no-map` 和 `--map-unchecked` 控制它。构建不匹配时，窗口会分行对照时间戳或节的位置，也可能显示代码范围外的函数数目。默认「跳过 MAP」仍会打开输入文件；只有选「仍然加载」才会使用这份 MAP。
 - 带静态符号表的映像会先询问 **找到符号表**，因为任何人都可以往里写入误导性的名称；`--no-symtab` 会跳过符号表。
 
 **文件 → 加载文件** 之后可以把 **PDB 文件**、**DWARF 文件** 或 **MAP 文件** 加载到已打开的映像中，**C 头文件**（Ctrl+F9）则用头文件中的声明打开本地类型编辑器。没有 CodeView 标识的 PE，可以在通过机器类型和节布局检查后，确认所选 PDB 用于分析，命令行中的 `--pdb <file> --pdb-unverified` 效果相同。

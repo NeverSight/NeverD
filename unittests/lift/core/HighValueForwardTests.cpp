@@ -1125,6 +1125,84 @@ int main(void) {
 )");
 }
 
+TEST(HighValueForward, AFailedGuardAndAnEmptyRangeKeepTheResultZero) {
+  auto Poll = HighExpr::makeCall("poll_status", 0x2000, {});
+  Poll->Type = NdType::makeInt(8, true);
+  auto Capture = assign(local(7), Poll);
+  Capture.Addr = 0x1000;
+  auto Nonzero = [](ExprPtr V) {
+    return op(NdOp::INT_NOTEQUAL, V, constant(0), true);
+  };
+  auto Copy = [](va_t At, unsigned N) {
+    auto S = assign(local(7), constant(N));
+    S.Addr = At;
+    return S;
+  };
+  HighStmt Anchor;
+  Anchor.Kind = StmtKind::Block;
+  Anchor.Addr = 0x100c;
+  auto Within = when(op(NdOp::INT_LESSEQUAL, input(), constant(12), true),
+                     {Anchor, Copy(0x1010, 1)});
+  Within.Addr = 0x100a;
+  auto Present = when(Nonzero(input()), {Within});
+  Present.Kind = StmtKind::IfElse;
+  Present.Addr = 0x1008;
+  Present.ElseBody = {Copy(0x1014, 0)};
+  auto Check = when(Nonzero(local(7)), {Copy(0x1018, 0)});
+  Check.Kind = StmtKind::IfElse;
+  Check.Addr = 0x1004;
+  Check.ElseBody = {Present};
+  auto F = function("ready", {Capture, Check, result(local(7))});
+  HighSourceMap Sources;
+  for (const auto *S :
+       {&Capture, &Check, &Present, &Within, &Within.Body.back(),
+        &Present.ElseBody.front(), &Check.Body.front()})
+    Sources.push_back(observeHighStatement(F.Entry, {S->Addr, 1}, *S));
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  EXPECT_NE(C.find(" == 0 && "), std::string::npos) << C;
+  EXPECT_EQ(C.find("else"), std::string::npos) << C;
+  for (va_t At : {0x1000, 0x1004, 0x1008, 0x100a, 0x1010, 0x1014, 0x1018}) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Mapped) << At;
+  }
+  compileAndRun(C + R"(
+static unsigned calls;
+static int64_t status;
+int64_t poll_status(void) { ++calls; return status; }
+int main(void) {
+  if (ready(0) || !ready(1) || !ready(12) || ready(13)) return 1;
+  status = -1;
+  if (ready(1) || ready(UINT64_MAX)) return 2;
+  return calls != 6;
+}
+)");
+  auto Reject = [&](auto Edit) {
+    auto G = F;
+    Edit(G.Body);
+    auto C = emit({G});
+    EXPECT_EQ(C.find(" == 0 && "), std::string::npos) << C;
+  };
+  Reject([](auto &B) { B[1].Body[0].Val = constant(2); });
+  Reject([](auto &B) { B[1].ElseBody[0].ElseBody[0].Dst = local(6); });
+  Reject([](auto &B) {
+    B[1].ElseBody[0].Body[0].Body[0] = assign(local(6), input());
+  });
+  Reject([](auto &B) { B[0].KeepsName = true; });
+  Reject([](auto &B) {
+    B[1].ElseBody[0].Body[0].ElseBody = {assign(local(7), constant(2))};
+    B[1].ElseBody[0].Body[0].Kind = StmtKind::IfElse;
+  });
+  F.Body[1].Body[0].IsPhiCopy = true;
+  F.Body[1].ElseBody[0].ElseBody[0].IsPhiCopy = true;
+  F.Body[1].ElseBody[0].Body[0].Body.back().IsPhiCopy = true;
+  EXPECT_NE(emit({F}).find(" == 0 && "), std::string::npos);
+}
+
 TEST(HighValueForward, AGuardedRetryCallsOnlyForPresentCells) {
   const auto Word = NdType::makeInt(8, false);
   auto Cursor = [&] { return local(7, Word); };

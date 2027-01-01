@@ -3671,6 +3671,11 @@ NeverC ABI or descriptor faults. Pair this target with the APX semantic/source,
 legacy source and compact/four-source segment targets.
 
 `NeverDHighCIntegerWidthTests` runs the integer projection suite independently.
+`SignedWordArithmeticNeedsOnlyIntegerTypes` compares a wrapped sum with
+zero at the signed limits of 32 and 64 bits. The arithmetic must remain
+unsigned; the comparison must see the signed word, without depending on a
+bit-cast prelude. It runs at O0 and O2 with Clang and, when present, gcc.
+Floating, aggregate and nonstandard-width bit views are separate cases.
 `SegmentOffsetsPreserveIntegerExtensions` sets a Linux x64 subprocess's GS base
 so a specified 16/32-bit signed/unsigned parameter, after zero/sign extension,
 must address one known volatile word. Constant operands, wrapping addition,
@@ -8415,7 +8420,11 @@ The shared frame tests separately exercise native edge gestures.
 `exportGroupsTheStatusWithThePreview` checks the format list, the gaps
 around the status and the preview's accessible description after a range
 error, format change and resize. In a mirrored layout the closed label
-must paint identically with or without its menu icon.
+must paint identically with or without its menu icon. Check the leading
+edge of the captions and the gap from the status icon in both directions,
+including text in the opposite script. Narrow the window until all
+three fields span the available width below their labels, then widen
+it and check for a common column again without losing preview focus.
 In the language suite, run `exportFormatKeepsItsFileOnlyQualifier`
 at the German and Russian wrap points. The entire choice should fit
 without spilling into the dialog margin.
@@ -8446,7 +8455,14 @@ the fifth row and reaches the next one by keyboard. Run
 question open. Its icon should match a fresh rendering, and its focused
 answer must remain the default. `loadQuestionRefitsAnOpenWarning` enlarges
 a warning in a narrow dialog and restores its original type size. Check
-that the warning fits both times and **No** stays the default.
+that the warning fits both times and **Skip MAP** stays the default.
+Use `mapQuestionComparesBuilds` for the actual initial window and for a
+larger reading size. Compare both column values, the full path and the
+examples announced on either answer. A long section name should elide
+in the middle, not displace the measurements. Set
+`NEVERD_REVIEW_TRANSLATION` to
+a compiled GUI catalog and `NEVERD_APPEARANCE_CAPTURES` to a scratch
+directory to see the translated dialog in each theme.
 `messageBoxesKeepSmallStatusIcons` checks the four standard message types.
 `messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange` keeps a confirmation
 open with a large font through all four themes. Check the title and first-line
@@ -9839,6 +9855,9 @@ Functions list's icon size.
 `jumpHistoryKeepsTheExpressionEditable` checks that the row under the
 pointer never acquires the Return mark and that typing again clears the
 old gutter while the new expression is pending.
+`jumpHistoryKeepsTheWholeHintVisible` narrows the history preview until
+its prompt wraps and widens it again. `jumpHistoryReservesThePendingAddress`
+checks the footer while the new address is still pending.
 `AppearanceTests::clearJumpHistoryFromTheList` opens the menu on a
 recent jump and on empty space, checks Escape, then clears the history
 and checks the preview, focus, and saved settings after reopening.
@@ -28084,15 +28103,16 @@ The handler writes through the same slot. Check both complete words
 and the pointer identity after recovery and after a normal return.
 
 `SEHSourceRuns.TheFifthArgumentCanBeANullCallback` sends a null pointer
-and then a leaf callback through the same Win64 receiver. Compare both
-return values, the selected pointer and both words with the original
-at all three optimization levels, with separate and aliased words.
+and then a leaf callback through the same receiver on Win32 and Win64.
+Compare both return values, the selected pointer and both words with
+the original at all three optimization levels, with separate and
+aliased words.
 
 `SEHSourceRuns.TwoCallbacksShareASlotAcrossAFault` calls the same
-wrapper twice on Win64 with different callbacks in the fifth argument.
-The second call can fault before or after it replaces the pointer.
-Compare both results, the selected pointer and every byte of both
-objects with the original, for separate objects and for aliases.
+wrapper twice on Win32 and Win64 with different callbacks in the fifth
+argument. The second call can fault before or after it replaces the
+pointer. Compare both results, the selected pointer and every byte of
+both objects with the original, for separate objects and for aliases.
 
 `SEHSourceRuns.AFilterReadsTheSlotTheCallbackReplaced` borrows the two
 words from the caller on Win32 and Win64. The normal return and both
@@ -28253,6 +28273,14 @@ Break relocation evidence, change the target or argument order, read
 an expired stack word, use carry from a pointer comparison
 or let the handler observe an address before a restoring pop. Each
 change must keep the original registration frame.
+
+`X86SEHDisplay.ASecondCallbackCanRestoreTheInitialTarget` distinguishes
+the bytes used by the first call from the ones that can be reached
+on the second. Keep the physical frame for a third object, a missing
+second fixup, an old-object write into the slot, a register read
+between calls or a backedge. Test both orders of the saved pair in
+EBX and EDI. A partial overwrite, a wrapper that clobbers EDI, a join
+or a later use in the parent or handler must prevent the change.
 
 `SEHSourceRuns.AnAlignedFilterSeesTheSlotAtTheFaultingLoad` runs the
 same two translation units on Win32 as the Win64 filter case. Expect

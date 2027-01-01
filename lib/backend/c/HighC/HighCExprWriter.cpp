@@ -1612,8 +1612,15 @@ std::string HighCWriter::typedText(const HighExpr &E, std::string Text,
 std::string HighCWriter::signedCarrierResult(const HighExpr &E,
                                              std::string Value, int ValuePrec,
                                              uint16_t Size) {
+  // Plain words already wrapped in the unsigned carrier. On the supported
+  // two's-complement C targets, conversion to the signed word of that width
+  // preserves every bit, just like assignment to a local of that type.
+  // Keep bit casts for other representations.
+  const bool Word = (Size == 4 || Size == 8) && isPlainInteger(E.Type) &&
+                    E.Type->Size == Size && E.Type->IsSigned;
   std::string Text =
-      "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Value + ")";
+      Word ? "(" + typeToC(E.Type) + ")(" + Value + ")"
+           : "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Value + ")";
   UnsignedCarrierTexts[&E] = {std::move(Value), ValuePrec};
   if (!isPlainInteger(E.Type))
     return Text;
@@ -10812,17 +10819,19 @@ std::string HighCWriter::intrinsicInstructionComment(const HighExpr &E) const {
 
 std::string HighCWriter::callStatementText(const HighExpr &Call) {
   std::string Text = statementCallText(Call);
-  // A function pointer has no declaration carrying the call site's
-  // noreturn proof. Keep the stop in the same statement as the call so it
-  // cannot close the other path of a conditional or an exception handler.
+  // A function pointer or a callee also called on a returning path has
+  // no declaration carrying this site's noreturn proof. Keep the stop in
+  // the same statement so it cannot close a sibling path or a handler.
   // A bound Darwin runtime call is emitted by name even when the machine
   // call went through an import slot. Its declaration carries that proof.
   const auto &Hint = Call.SourceCallHint;
   const bool DeclaredNoReturn =
       Hint && Hint->CallKind == SourceCallTypeHint::Kind::DarwinRuntimeCall &&
       Hint->DoesNotReturn;
-  if (Call.IsIndirectCall && Call.DoesNotReturn &&
-      Call.IntrinsicId == Intrinsic::None && !DeclaredNoReturn)
+  if (Call.DoesNotReturn && Call.IntrinsicId == Intrinsic::None &&
+      !DeclaredNoReturn &&
+      (Call.IsIndirectCall ||
+       (!Hint && !NoReturnCallTargets.count(callIdentifier(Call)))))
     Text = "(" + Text + ", __builtin_unreachable())";
   if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
       aarch64PointerCRequiresDiscard(Call.IntrinsicId))

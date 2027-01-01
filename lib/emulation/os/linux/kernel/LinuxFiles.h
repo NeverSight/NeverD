@@ -152,7 +152,10 @@ private:
     std::vector<uint8_t> Bytes;
     bool Changed = false;
     std::optional<LinuxFileMetadata> Metadata;
-    std::set<uint64_t> AllocatedPages;
+    // Fresh shmem preallocations count towards st_blocks but remain holes
+    // for SEEK_DATA. The two sets are disjoint.
+    std::set<uint64_t> DataPages, ReservedPages;
+    void refreshAllocation();
     // Last linked pathname, used solely for /proc/<pid>/fd display.
     std::string UnlinkedPath;
   };
@@ -390,6 +393,9 @@ private:
                                                        uint64_t Target,
                                                        uint64_t Length,
                                                        ProcessResult &Result);
+  std::optional<uint64_t> fallocateFile(uint32_t FD, uint32_t Mode,
+                                        uint64_t Offset, uint64_t Length,
+                                        ProcessResult &Result);
   void allocateWrittenPages(MutableFile &File, uint64_t Begin, uint64_t Size);
   llvm::ArrayRef<uint8_t> fileBytes(const OpenFile &File) const;
   std::optional<std::string> descriptorPath(uint32_t FD) const;

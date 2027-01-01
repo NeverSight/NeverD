@@ -2177,12 +2177,13 @@ and lld-link `/MAP`, whose layout Borland's and IDA's MAPs share, lld-link
 `/lldmap`, ld.lld, GNU ld or ld64) and how many names it gives, with its first
 names in the tooltip, and says whether it belongs to the input's build: a
 link.exe MAP records the build stamp, and the others place the output sections
-the input has. A MAP of another build — another stamp, a section placed
-elsewhere, or most of its functions outside the input's code — asks *Load the
-MAP file anyway?* with **No** the default, since the open would pass over it;
-**Yes** loads it unchecked, which the project keeps. **No**, Escape or closing
-the dialog opens the file without the MAP, which the project keeps too. The
-Output window names the MAP that loaded and the names it added, and says so
+the input has. For a different build the dialog lines up the two build stamps
+or the two placements of the same section, or shows how many functions fall
+outside the input's code. **Skip MAP** opens the input without those names.
+This is the default for a different build; **Load anyway** loads its names
+unchecked. For other MAPs the default is **Load MAP**. Escape and closing the
+dialog always skip the MAP. The project remembers the choice. The Output
+window names the MAP that loaded and the names it added, and says so
 when a binary file's MAP, which can be held against the image only as it
 loads, does not fit it. The command line reads an image without the MAP beside
 it with `--no-map`, names one with `--map`, which a PDB or DWARF still

@@ -348,6 +348,12 @@ checks do not qualify Windows or macOS runtime behavior. Before public release,
 retain the matching Qt/dependency notices and corresponding sources, and apply
 the platform's signing and release qualification process.
 
+## macOS installer package
+
+Before signing and notarizing the macOS installer, create it from the staged root with
+`python3 tools/neverd-gui/package_macos_pkg.py --root "$PKGROOT" --version <version> unsigned.pkg`.
+All bundles in the installer are non-relocatable, so `NeverD.app` and `NeverD Harness.app` always install to `/Applications`.
+
 ## macOS development bundle
 
 The macOS build puts `neverd-gui.app` and `neverd-harness-gui.app` in `bin/`
