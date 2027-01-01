@@ -41573,6 +41573,49 @@ TEST(LLVMCPointerAddresses, AllocaImmediateImageLoadPrintsSyntheticGlobal) {
   EXPECT_EQ(Source.find("0x1400050E0"), std::string::npos) << Source;
 }
 
+TEST(LLVMCPointerAddresses, ReadOnlyScalarsRespectByteOrderAndRelocatedWords) {
+  constexpr va_t Base = 0x140003260;
+  for (Arch Target : {Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(int(Target));
+    const bool Little = archLittleEndian(Target);
+    BinaryImage Img = makeImageObjectFixture(
+        Base, {1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4}, false);
+    Img.Arch = Target;
+    Img.Format = BinaryFormat::ELF;
+    const auto Read = [&](unsigned Offset, unsigned Bits) {
+      llvm::LLVMContext Context;
+      llvm::Module Module("readonly-image-word", Context);
+      Module.setDataLayout(Little ? "e-p:64:64" : "E-p:64:64");
+      llvm::IRBuilder<> B(Context);
+      auto *Type = B.getIntNTy(Bits);
+      auto *F = llvm::Function::Create(llvm::FunctionType::get(Type, false),
+                                       llvm::GlobalValue::ExternalLinkage,
+                                       "read_word", Module);
+      B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+      auto *P = B.CreateIntToPtr(B.getInt64(Base + Offset), B.getPtrTy());
+      B.CreateRet(B.CreateLoad(Type, P));
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      CEmitterOptions Options;
+      Options.TheArch = Target;
+      Options.Format = Img.Format;
+      Options.EmitIncludes = false;
+      EXPECT_TRUE(LLVMCEmitter().emit(Module, OS, Options, nullptr, &Img, F));
+      OS.flush();
+      return Source;
+    };
+    const auto Whole = Little ? "0x807060504030201" : "0x102030405060708";
+    const auto Part = Little ? "0x807" : "0x708";
+    EXPECT_NE(Read(0, 64).find(Whole), std::string::npos);
+    EXPECT_NE(Read(6, 16).find(Part), std::string::npos);
+    Img.DataPtrRelocSlots.insert(Base);
+    EXPECT_EQ(Read(0, 64).find(Whole), std::string::npos);
+    EXPECT_EQ(Read(6, 16).find(Part), std::string::npos);
+    EXPECT_NE(Read(8, 32).find(Little ? "0x4030201" : "0x1020304"),
+              std::string::npos);
+  }
+}
+
 TEST(LLVMCPointerAddresses, AllocaReadonlyImageLoadFoldsImmediate) {
   BinaryImage Img =
       makeImageObjectFixture(0x140003260, {0x01, 0x10, 0x42, 0xE0}, false);

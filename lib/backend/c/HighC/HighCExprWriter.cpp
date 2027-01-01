@@ -25,6 +25,7 @@
 #include "../CVariableName.h"
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
+#include "../ReadOnlyImageScalar.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../WindowsPrintf.h"
@@ -12994,41 +12995,10 @@ bool HighCWriter::isPlainNumber(const HighExpr &Const) const {
 std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
                                                         uint16_t Size) const {
   if (!isImageDataAddress(Addr) || !Opts.Image ||
-      DataSymbolBindings->count(Addr) ||
-      overlapsRuntimeCallablePointerSlot(*Opts.Image, Addr, Size,
-                                         SharedRelocations) ||
-      Opts.Image->hasMachOAuthenticatedPointerIn(Addr, Size))
+      DataSymbolBindings->count(Addr))
     return std::nullopt;
-  const Segment *Seg = Opts.Image->getSegmentFor(Addr);
-  if (!Seg || Seg->isWritable() ||
-      !Opts.Image->readOnlyAfterRelocations(Addr, Size))
-    return std::nullopt;
-  if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
-    return std::nullopt;
-  // A relocated word holds the address in its initializer, including when
-  // an individual declaration owns the word. A partial read can overlap
-  // a relocation that begins before the read.
-  const uint32_t PointerBytes = Opts.Image->getPointerSize();
-  const va_t Reach = (PointerBytes ? PointerBytes : sizeof(va_t)) - 1;
-  if (Size > InvalidVA - Addr ||
-      hasRelocationProvenanceIn(*Opts.Image, Addr >= Reach ? Addr - Reach : 0,
-                                Addr + Size, SharedRelocations))
-    return std::nullopt;
-  const uint8_t *Bytes = Opts.Image->readVA(Addr, Size);
-  if (!Bytes)
-    return std::nullopt;
-  switch (Size) {
-  case 1:
-    return Bytes[0];
-  case 2:
-    return readTargetEndian<uint16_t>(Bytes, archLittleEndian(Opts.TheArch));
-  case 4:
-    return readTargetEndian<uint32_t>(Bytes, archLittleEndian(Opts.TheArch));
-  case 8:
-    return readTargetEndian<uint64_t>(Bytes, archLittleEndian(Opts.TheArch));
-  default:
-    return std::nullopt;
-  }
+  return foldReadOnlyImageScalar(*Opts.Image, Opts.TheArch, Addr, Size,
+                                 SharedRelocations);
 }
 
 std::optional<std::string> HighCWriter::imageObjectName(va_t Addr) const {
