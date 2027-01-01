@@ -5,6 +5,9 @@ without a boot logo. The filename can have any extension.
 
 ```sh
 neverd identify sample.gba
+neverd objdump --headers sample.gba
+neverd objdump --segments --json sample.gba
+neverd objdump --table=save_libraries sample.gba
 neverd sections sample.gba
 neverd funcs sample.gba
 neverd decompile --language=c sample.gba -o sample.c
@@ -30,6 +33,31 @@ A branch exchange can select a Thumb routine using a tagged literal or an
 address computed from the PC. The CFG builder also checks the producer in
 the current block before emitting a direct tail call. A word-aligned Thumb
 `bx pc` resumes in ARM state after the intervening halfword.
+
+## Inspection
+
+`objdump` reports both the address of the reset instruction and its branch
+destination. The `headers` table links the title, game and maker codes,
+device information, software version and complement byte to file ranges.
+The `segments` table uses the same regions as the loader.
+
+Storage hardware is inferred from the backup library IDs documented by
+[GBATEK](https://rust-console.github.io/gbatek-gbaonly/). The
+`save_libraries` table records the first word-aligned occurrence of each
+recognized prefix with three version digits or the literal `nnn`, followed
+by a zero byte or the end of the file. JSON includes the inferred
+`save_type` in the summary.
+
+| ID prefix | Inferred type |
+| --- | --- |
+| `SRAM_V` | `sram` |
+| `EEPROM_V` | `eeprom`, capacity unspecified |
+| `FLASH_V` or `FLASH512_V` | `flash64`, 64 KiB |
+| `FLASH1M_V` | `flash128`, 128 KiB |
+
+The value is `unknown` when no complete marker is present and `conflicting`
+when the supported markers disagree. The file may contain unused library
+strings. The inspector creates no save memory from this evidence.
 
 ## Scope
 

@@ -31,7 +31,7 @@ std::optional<RawFingerprint> readLinuxArm64Image(llvm::ArrayRef<uint8_t> Bytes,
 std::optional<RawFingerprint> readGameBoyAdvance(llvm::ArrayRef<uint8_t> Bytes,
                                                  llvm::StringRef Name,
                                                  llvm::StringRef Processor) {
-  if (!gba::hasCartridgeHeader(Bytes))
+  if (!gba::resetTarget(Bytes))
     return std::nullopt;
   return RawFingerprint{Name, Processor, gba::kBase, gba::kBase};
 }

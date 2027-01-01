@@ -220,6 +220,7 @@ extractRPXSection(llvm::StringRef File, const llvm::json::Value &Member);
 /// relocations, or the headers and segments of an encrypted one; and the bytes
 /// of the segment \p Member names by its index, expanded where the file
 /// compresses them.
+bool inspectGameBoyAdvance(llvm::StringRef File, Report &);
 llvm::Error inspectVita(llvm::StringRef File, Report &);
 llvm::Expected<std::vector<uint8_t>>
 extractVitaSegment(llvm::StringRef File, const llvm::json::Value &Member);

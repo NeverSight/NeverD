@@ -234,7 +234,7 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
     return Mapping;
   const auto Bytes = File.slice(Options.Offset, Mapping->Size);
   if (Options.TheArch == Arch::ARM && Options.Mode == InstructionMode::ARM &&
-      Options.Base == gba::kBase && gba::hasCartridgeHeader(Bytes)) {
+      Options.Base == gba::kBase && gba::resetTarget(Bytes)) {
     const auto At = Mapping->Entry - Options.Base;
     if (At != 0 &&
         (At < gba::kHeaderBytes || At % branch::ArmInstructionBytes ||
@@ -279,7 +279,7 @@ std::unique_ptr<RawLoader> RawLoader::detect(llvm::ArrayRef<uint8_t> Bytes) {
     Options.Platform = BinaryFormat::ELF;
     return std::make_unique<RawLoader>(std::move(Options));
   }
-  if (gba::hasCartridgeHeader(Bytes)) {
+  if (gba::resetTarget(Bytes)) {
     Options.TheArch = Arch::ARM;
     Options.Mode = InstructionMode::ARM;
     Options.Base = gba::kBase;
@@ -366,12 +366,9 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   const auto Layout = Whole ? bootSections(Img) : std::nullopt;
   if (Mapping->Header == RawHeader::GameBoyAdvance) {
     // The first word executes. The rest of the header cannot be code.
-    constexpr auto Reset = branch::ArmInstructionBytes;
-    constexpr auto Header = gba::kHeaderBytes - Reset;
-    map(kGBAResetName, 0, Reset, Reset, RX);
-    map(kGBAHeaderName, Reset, Header, Header, SegmentFlags::Readable);
-    map(kGBAROMName, gba::kHeaderBytes, Size - gba::kHeaderBytes,
-        Size - gba::kHeaderBytes, RX);
+    for (const auto &Region : gba::regions(Size))
+      map(Region.Name, Region.Offset, Region.Size, Region.Size,
+          Region.Executable ? RX : SegmentFlags::Readable);
   } else if (Mapping->Header != RawHeader::None) {
     const bool ROM = Mapping->Header == RawHeader::MegaDrive;
     const auto Program = Mapping->CodeOffset;
