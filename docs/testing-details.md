@@ -18729,6 +18729,25 @@ Change these tests with `lib/fast`. A change to a shared lifter, to
 `lowScalarConstantResult` or to the calling-convention tables also reaches the
 route; run the suite for those too.
 
+`FastAArch64.KernelScalarLiftsMatchFreshWalksInEitherOrder` compares each
+expanded operation to a fresh budgeted walk. It covers a changed immediate,
+PC-relative loads, address generation and an unresolved relocation at a
+previously seen encoding.
+`FastAArch64.KernelScalarLiftsRebindOffsetsAndCounts` varies the scaled
+offset, shifted arithmetic operand and MOVZ immediate in both orders.
+It checks zero and maximum values, the shifted, inverted, merging and
+64-bit move forms, and unapplied relocations on a load and a move.
+`FastAArch64.KernelAddressesRebindAtTheirOwnPCAndKeepProvenance`
+checks ADR and ADRP across a page boundary in both orders. It varies
+the destination, zero and extreme signed displacements and a pending
+relocation. It checks the address kind, transfer state and publication
+of the validated lift.
+`FastAArch64.KernelTransfersRebindBothTheTargetAndTheLink` repeats
+forward and backward transfers above 4 GiB in both orders. One BL has
+the same target and return address. A later call has an unresolved
+relocation on bytes already in the table. The checks compare every
+expanded operation with a fresh walk.
+
 `neverd-fast-check` checks the values the route derives on a whole image. For
 each block it runs the lifted operations through strict `NdOpEmulator` from
 pseudo-random registers and memory. It compares available store values and

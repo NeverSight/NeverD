@@ -690,14 +690,13 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE Value BlockEvaluator::read(const WalkVar &Var) {
     return Values.constant(Var.Offset, Var.Size,
                            isAddressProvenance(Var.Provenance) ? 1 : 0);
   if (Var.isTemp()) {
-    for (const auto &[Offset, V] : llvm::reverse(Temps))
-      if (Offset == Var.Offset) {
-        if (Values.node(V).Size != Var.Size) {
-          fail("a temporary is read at a width it was not written at");
-          return NoValue;
-        }
-        return V;
+    if (const auto V = Temps.get(Var.Offset)) {
+      if (Values.node(*V).Size != Var.Size) {
+        fail("a temporary is read at a width it was not written at");
+        return NoValue;
       }
+      return *V;
+    }
     fail("a temporary is read before it is written");
     return NoValue;
   }
@@ -786,7 +785,7 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE bool BlockEvaluator::write(const WalkVar &Var,
   if (Values.node(V).Size != Var.Size)
     return fail("an operation's result has another width than its output");
   if (Var.isTemp()) {
-    Temps.emplace_back(Var.Offset, V);
+    Temps.set(Var.Offset, V);
     return true;
   }
   return writeRegister(Var, V);
@@ -2669,17 +2668,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       if (Registers.CalleesMayTakeArguments && Registers.StackPointer < 64)
         Extra |= uint64_t(1) << Registers.StackPointer;
     }
-    // Most temporaries use the first few slots of the lifter's per-
-    // instruction storage. Track those by bit and keep all other offsets
-    // verbatim, including unaligned temporaries and delay-slot inputs.
-    const auto TempBit = [](uint64_t Offset) -> uint64_t {
-      const uint64_t Delta = Offset - TmpBase;
-      if (Delta % TmpStride ||
-          Delta / TmpStride >= std::numeric_limits<uint64_t>::digits)
-        return 0;
-      return uint64_t(1) << (Delta / TmpStride);
-    };
-    using Mark = X64Templates::Lift;
+    using Mark = LiftTemplates::Lift;
     Mark *Publish = nullptr;
     if (Insn.Template && Marks) {
       Mark &M = Marks[Insn.Template - 1];
@@ -2714,7 +2703,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       const WalkOp &Op = Ops[K];
       bool Seen = true;
       if (Op.Output.isTemp()) {
-        if (const uint64_t Bit = TempBit(Op.Output.Offset)) {
+        if (const uint64_t Bit = InstructionTemps::bit(Op.Output.Offset)) {
           Seen = LiveSlots & Bit;
           LiveSlots &= ~Bit;
         } else {
@@ -2754,7 +2743,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       for (uint8_t J = 0; J < Op.NumInputs; ++J) {
         const WalkVar &In = Op.Inputs[J];
         if (In.isTemp()) {
-          if (const uint64_t Bit = TempBit(In.Offset))
+          if (const uint64_t Bit = InstructionTemps::bit(In.Offset))
             LiveSlots |= Bit;
           else if (!llvm::is_contained(LiveTemps, In.Offset))
             LiveTemps.push_back(In.Offset);
@@ -3612,7 +3601,13 @@ bool BlockEvaluator::evaluateInstruction(
           return false;
       } else if (Op.Bind == WalkOp::Binding::NextPC ||
                  Op.Bind == WalkOp::Binding::Immediate32) {
-        A = read(WalkOperations::boundInput(Insn, Op));
+        const auto Input = WalkOperations::boundInput(Insn, Op);
+        if (Op.Bind == WalkOp::Binding::NextPC && Op.Output.isReg() &&
+            Registers.countsExecution(Op.Output.Offset))
+          A = Values.counter(Input.Offset, Input.Size,
+                             isAddressProvenance(Input.Provenance) ? 1 : 0);
+        else
+          A = read(Input);
       } else {
         if ((A = read(Op.Inputs[0])) == NoValue)
           return false;
@@ -3934,12 +3929,11 @@ bool BlockEvaluator::evaluateInstruction(
           return By.NumInputs && By.Inputs[0] == Carried[K];
         });
         const uint32_t Number = NumberOf(Transport->Output);
-        Temps.emplace_back(Carried[K].Offset,
-                           OneNumber && K < 2
-                               ? Values.bytes(Values.result(Id, 0, S.Size),
-                                              K * Carried[0].Size,
-                                              Carried[0].Size)
-                               : Values.result(Id, Number, Carried[K].Size));
+        Temps.set(Carried[K].Offset,
+                  OneNumber && K < 2
+                      ? Values.bytes(Values.result(Id, 0, S.Size),
+                                     K * Carried[0].Size, Carried[0].Size)
+                      : Values.result(Id, Number, Carried[K].Size));
       }
       if (Op.Output.Size && !OwnCarried &&
           !write(Op.Output,

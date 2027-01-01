@@ -455,7 +455,7 @@ public:
     return View != ViewRead::None ||
            (LocalBytes &&
             X64Templates::Storage::indexBits(*LocalBytes, false) ==
-                fast::limits::kMinX64TemplateIndexBits);
+                fast::limits::kMinWideTemplateIndexBits);
   }
 
   /// Install the prepared viewer's table before creating any worker.
@@ -466,7 +466,7 @@ public:
   std::optional<uint64_t> LocalBytes;
   std::optional<FunctionExplorer::ReturnCache> Returns;
   /// The shared lifts of the reading's walks.
-  const X64Templates::Table &templates() const { return Templates; }
+  const LiftTemplates::Table &templates() const { return Templates; }
 
   void give(ExploredFunction &&Function) {
     // Do not seed an unrelated worker with a single outlier's buffers.
@@ -480,7 +480,7 @@ public:
 
 private:
   std::mutex Lock;
-  X64Templates::Table Templates;
+  LiftTemplates::Table Templates;
   std::vector<ExploredFunction> Free;
   std::vector<const ExceptionFunction *> UnwindRecords;
 };

@@ -808,8 +808,8 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
 
 TEST(FastDecompile, ALocalSizeHintDoesNotLimitTheWalk) {
   constexpr size_t MinSlots =
-      (size_t{1} << fast::limits::kMinX64TemplateIndexBits) *
-      fast::limits::kX64TemplateWays;
+      (size_t{1} << fast::limits::kMinWideTemplateIndexBits) *
+      fast::limits::kScalarTemplateWays;
   std::vector<uint8_t> Code = {0xb8, 19, 0, 0, 0, 0x83, 0xc0, 20, 0xc3};
   Code.resize(2 * MinSlots * fast::limits::kX64TemplateCodeBytes, 0x90);
   BinaryImage Image;
@@ -960,7 +960,7 @@ TEST(FastDecompile, PreparedPagesKeepTargetsAndArgumentsLocalToTheWalk) {
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
   // Fill both the primary and the alternate bucket for this key.
-  constexpr size_t Ways = 2 * fast::limits::kX64TemplateWays;
+  constexpr size_t Ways = 2 * fast::limits::kScalarTemplateWays;
   std::vector<uint8_t> Code;
   std::vector<va_t> Entries;
   for (size_t I = 0; I <= Ways; ++I) {
@@ -1017,7 +1017,8 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // Once the open share of a larger image's table is taken, one cold value
   // leaves room for every recurring form.
   Table = std::make_shared<fast::X64Templates::Storage>(
-      /*Wide=*/true, /*BindImmediates=*/false, /*CodeBytes=*/UINT32_MAX);
+      Arch::X64, /*BindImmediates=*/false, /*CodeBytes=*/UINT32_MAX,
+      fast::X64Templates::X64ControlSlots);
   ASSERT_LT(Table->KeptAtOnce, Table->slotCount());
   Table->NumLifts = static_cast<uint32_t>(Table->KeptAtOnce);
   Check(Ways, false);
@@ -5315,6 +5316,38 @@ TEST(FastDecompile, ClearsRegisterCellsAfterFailedAndCompletedBlocks) {
   EXPECT_EQ(Values.asConstant(Body.Outs[1].V), 8u);
   ASSERT_TRUE(Read(false, false)) << Why;
   EXPECT_TRUE(Body.Outs.empty());
+}
+
+TEST(FastDecompile, ReadsOnlyTheLastTemporaryWrittenByThisInstruction) {
+  fast::InstructionTemps Temps;
+  const uint64_t Offsets[] = {0,
+                              TmpBase - 1,
+                              TmpBase,
+                              TmpBase + 1,
+                              TmpBase + 63 * TmpStride,
+                              TmpBase + 64 * TmpStride,
+                              TmpBase + 65 * TmpStride,
+                              UINT64_MAX};
+  EXPECT_EQ(fast::InstructionTemps::bit(TmpBase), 1u);
+  EXPECT_EQ(fast::InstructionTemps::bit(TmpBase + 63 * TmpStride), uint64_t(1)
+                                                                       << 63);
+  EXPECT_EQ(fast::InstructionTemps::bit(TmpBase + 64 * TmpStride), 0u);
+  EXPECT_EQ(fast::InstructionTemps::bit(TmpBase + 1), 0u);
+  for (unsigned Round = 0; Round != 2; ++Round) {
+    for (uint64_t At : Offsets)
+      EXPECT_FALSE(Temps.get(At));
+    fast::Value V = 0;
+    for (uint64_t At : Offsets) {
+      Temps.set(At, 123);
+      Temps.set(At, V++);
+    }
+    V = 0;
+    for (uint64_t At : Offsets) {
+      EXPECT_EQ(Temps.get(At), V);
+      ++V;
+    }
+    Temps.clear();
+  }
 }
 
 TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {

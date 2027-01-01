@@ -955,7 +955,7 @@ void WalkOperations::pack(packing::Packer &To) const {
 }
 
 void WalkOperations::unpack(const Lying &As, packing::Unpacker &From,
-                            const X64Templates::Table &Table) {
+                            const LiftTemplates::Table &Table) {
   clear();
   Templates = Table;
   SharedSize = As.Shared;
@@ -1107,15 +1107,18 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           {Part.Address, Part.Address + Part.Size, Dec.currentMode()});
   };
 
-  const auto NoteWrites = [&](const X64Templates::Entry &Lift) {
-    Function.Writes |= X64Templates::notesWrites(Lift)
-                           ? Templates.writes(Lift)
-                           : cellsWritten(Templates.ops(Lift));
-  };
-
-  if (ReusesLifts && !Templates.enabled())
+  const bool Arm64 = KernelTemplates.enabled();
+  if (ReusesLifts && !Arm64 && !Templates.enabled())
     Templates.enable(Image, InstructionBudget);
-  const bool Share = Function.Ops.bind(Templates.published());
+  const LiftTemplates &Active =
+      Arm64 ? static_cast<const LiftTemplates &>(KernelTemplates)
+            : static_cast<const LiftTemplates &>(Templates);
+  const auto NoteWrites = [&](const LiftTemplates::Entry &Lift) {
+    Function.Writes |= LiftTemplates::notesWrites(Lift)
+                           ? Active.writes(Lift)
+                           : cellsWritten(Active.ops(Lift));
+  };
+  const bool Share = Function.Ops.bind(Active.published());
   InstructionRelocationCursor Fields(Image);
   const bool HasAddressOperands = Fields.hasAnyAddressField();
   const auto Unrelocated = [&](va_t At, unsigned Size) {
@@ -1260,10 +1263,17 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return Refuse("the walk leaves the instructions that the one before " +
                       hex(FollowedAt) + " governs");
       const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
-      X64Templates::Control Control;
+      LiftTemplates::Control Control;
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
-      if (Templates.enabled()) {
+      const bool AlignedWord = Arm64 && Available >= 4 && !(Cur & 3);
+      uint64_t Word = 0;
+      if (Templates.enabled())
         Control = Templates.control(BytesHere, Available, Cur);
+      else if (AlignedWord) {
+        Word = llvm::support::endian::read32le(BytesHere);
+        Control = KernelTemplates.control(Word, Cur);
+      }
+      if (Control.Slot) {
         // A direct call to a PC thunk or a jump to a Linux return thunk
         // needs a site-specific lift even if the opcode has a template.
         uint64_t Register = 0;
@@ -1271,22 +1281,31 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             !(Image.X86LinuxSites && BytesHere[0] == 0xe9 &&
               Control.Target == Image.X86LinuxSites->ReturnThunk) &&
             !(ReturnsCallAddress &&
-              Templates.ops(*Control.Slot).back().Opcode == NdOp::CALL &&
+              Active.ops(*Control.Slot).back().Opcode == NdOp::CALL &&
               ReturnsCallAddress(Image, Control.Target, Register)) &&
-            (Control.Size == 1 || isAddressKey(Control.Target)) &&
+            (Active.ops(*Control.Slot).back().Opcode == NdOp::RETURN ||
+             isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
             Unrelocated(Cur, Control.Size)) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Control.Size;
           Insn.StackIn = Insn.StackOut = StackTop;
-          const auto Ops = Templates.ops(*Control.Slot);
+          const auto Ops = Active.ops(*Control.Slot);
           const NdOp Opcode = Ops.back().Opcode;
           NoteWrites(*Control.Slot);
-          if (!Share || !Function.Ops.use(Insn, *Control.Slot, 0)) {
+          // ADR/ADRP copy an address into a register. Keep the operand
+          // provenance and leave the instruction's branch target unset.
+          if (Opcode == NdOp::COPY || !Share ||
+              !Function.Ops.use(Insn, *Control.Slot, 0)) {
             Function.Ops.appendTemplate(Insn, Ops);
             if (Opcode != NdOp::RETURN) {
-              WalkOp &Last = Function.Ops.edit(Insn).back();
+              auto Bound = Function.Ops.edit(Insn);
+              if (Bound.front().Bind == WalkOp::Binding::NextPC) {
+                Bound.front().Inputs[0].Offset = Cur + Insn.Size;
+                Bound.front().Bind = WalkOp::Binding::None;
+              }
+              WalkOp &Last = Bound.back();
               Last.Inputs[0].Offset = Control.Target;
               Last.Bind = WalkOp::Binding::None;
             }
@@ -1301,7 +1320,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               return RefuseProgram();
             if (Insn.CallNeverReturns)
               break;
-          } else {
+          } else if (Opcode != NdOp::COPY) {
             Insn.Target = Control.Target;
             Insn.Leaves = Opcode == NdOp::BRANCH ? Transfer::Jump
                                                  : Transfer::ConditionalJump;
@@ -1316,28 +1335,30 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           continue;
         }
       }
-      X64Templates::Entry *Vacant = nullptr;
-      uint64_t Word = 0;
-      if (Templates.enabled() && Available) {
-        Word = X64Templates::word(BytesHere, Available);
+      LiftTemplates::Entry *Vacant = nullptr;
+      if ((Templates.enabled() && Available) ||
+          (AlignedWord && !Control.Slot)) {
+        if (!Arm64)
+          Word = X64Templates::word(BytesHere, Available);
         int64_t Delta = 0;
         const auto *Slot =
-            Templates.lookup(Word, BytesHere, Available, Delta, Vacant);
-        // In a fixed image a different displacement can name an
-        // object even without a relocation record. Let the decoder
-        // classify it before reusing a scalar operand.
+            Arm64 ? KernelTemplates.lookup(Word, Delta, Vacant)
+                  : Templates.lookup(Word, BytesHere, Available, Delta, Vacant);
+        // In a fixed x86 image a different displacement can name an
+        // object even without a relocation. An arm64 base register's
+        // scaled offset is always a scalar in an unrelocated lift.
         if (Slot && !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
             Unrelocated(Cur, Slot->Size) &&
-            (!Image.LoadsAtLinkAddress || !Slot->Field.Bytes ||
+            (Arm64 || !Image.LoadsAtLinkAddress || !Slot->Field.Bytes ||
              Slot->Field.Relative ||
-             Templates.ops(*Slot)[Slot->Field.Operation].Inputs[1].Offset ==
+             Active.ops(*Slot)[Slot->Field.Operation].Inputs[1].Offset ==
                  static_cast<uint64_t>(Delta))) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Slot->Size;
           Insn.StackIn = Insn.StackOut = StackTop;
           if (!Share || !Function.Ops.use(Insn, *Slot, Delta)) {
-            Function.Ops.appendTemplate(Insn, Templates.ops(*Slot));
+            Function.Ops.appendTemplate(Insn, Active.ops(*Slot));
             if (Slot->Field.Bytes)
               Slot->rebind(Function.Ops.edit(Insn), Cur + Insn.Size, Delta);
           }
@@ -2187,14 +2208,24 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Function.Writes |= Writes;
       if (Control.Slot && !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size) &&
-          AsLifted())
-        Control.remember(Templates, DI, Function.Ops[Insn], Writes);
+          AsLifted()) {
+        if (Arm64)
+          KernelTemplates.rememberControl(Control, DI, Function.Ops[Insn],
+                                          Writes);
+        else
+          Templates.rememberControl(Control, DI, Function.Ops[Insn], Writes);
+      }
       if (Vacant && Insn.Size <= Available && Insn.Leaves == Transfer::None &&
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
-          Unrelocated(Cur, Insn.Size) && AsLifted())
-        Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
-                           Floating, Insn.Calls, Insn.Intrinsic, WritesVector,
-                           Writes);
+          Unrelocated(Cur, Insn.Size) && AsLifted()) {
+        if (!Arm64)
+          Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
+                             Floating, Insn.Calls, Insn.Intrinsic, WritesVector,
+                             Writes);
+        else if (!Floating && !Insn.Calls && !Insn.Intrinsic && !WritesVector)
+          KernelTemplates.remember(*Vacant, Word, DI, Function.Ops[Insn],
+                                   Writes);
+      }
       Instructions.push_back(Insn);
       if (!Continues)
         break;

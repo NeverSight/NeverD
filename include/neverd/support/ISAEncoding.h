@@ -35,6 +35,27 @@ namespace x86 {
 namespace aarch64 {
 #define NEVERD_AARCH64_ENCODING(Type, Name, Value) constexpr Type Name = Value;
 #include "neverd/support/ISAEncoding.def"
+
+/// Major opcode 101x, including exceptions, HINT and system operations.
+constexpr bool isBranchOrSystem(uint32_t Word) {
+  return (Word & 0x1c000000u) == 0x14000000u;
+}
+
+/// A64 unconditional branch (register) group, including authenticated
+/// transfers. The group alone does not establish a valid encoding.
+constexpr bool isBranchRegisterGroup(uint32_t Word) {
+  return (Word & 0xfe000000u) == 0xd6000000u;
+}
+
+/// PC-relative loads and literal prefetches, including SIMD literals.
+constexpr bool isLiteralMemory(uint32_t Word) {
+  return (Word & 0x3b000000u) == 0x18000000u;
+}
+
+/// Integer load/store with a scaled unsigned offset and no base writeback.
+constexpr bool isUnsignedOffsetMemory(uint32_t Word) {
+  return (Word & 0x3f000000u) == 0x39000000u;
+}
 } // namespace aarch64
 
 namespace elf {
