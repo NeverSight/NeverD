@@ -14,12 +14,14 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/UnsignedBounds.h"
 #include "neverd/libc/WindowsCRT.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <algorithm>
 #include <optional>
 #include <set>
 
@@ -241,6 +243,126 @@ bool ProbingLoads::computedAlike(const MedVar &A, const MedVar &B,
   return true;
 }
 
+static uint64_t unsignedWidthMask(uint16_t Size) {
+  return Size >= 8 ? UINT64_MAX : (uint64_t{1} << (Size * 8)) - 1;
+}
+
+std::optional<uint64_t> ProbingLoads::unsignedUpperBound(const MedVar &Value,
+                                                         int &Budget) {
+  index();
+  if (!Value.Size || Value.Size > 8)
+    return std::nullopt;
+  const uint64_t Mask = unsignedWidthMask(Value.Size);
+  if (Value.isConst())
+    return Value.ConstVal & Mask;
+  if (Budget-- <= 0 || Value.Id < 0 || Phis.count({Value.Id, Value.SSAVer}))
+    return std::nullopt;
+  const auto Found = Definitions.find({Value.Id, Value.SSAVer});
+  if (Found == Definitions.end() || !Found->second->NumInputs)
+    return std::nullopt;
+  const MedOp &Op = *Found->second;
+  const auto Input = [&](unsigned I) {
+    return unsignedUpperBound(Op.Inputs[I], Budget);
+  };
+  if (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
+      Op.Opcode == NdOp::SUBBYTES)
+    return Input(0);
+  if (Op.NumInputs != 2)
+    return std::nullopt;
+  if (Op.Opcode != NdOp::INT_LEFT && Op.Opcode != NdOp::INT_RIGHT &&
+      (Op.Inputs[0].Size != Op.Output.Size ||
+       Op.Inputs[1].Size != Op.Output.Size))
+    return std::nullopt;
+  if (Op.Opcode == NdOp::INT_AND)
+    for (unsigned I = 0; I != 2; ++I)
+      if (Op.Inputs[I].isConst())
+        return Op.Inputs[I].ConstVal & unsignedWidthMask(Op.Inputs[I].Size);
+  const auto Left = Input(0), Right = Input(1);
+  if (!Left || !Right)
+    return std::nullopt;
+  switch (Op.Opcode) {
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR:
+  case NdOp::INT_ADD:
+  case NdOp::INT_MULT:
+  case NdOp::INT_SUB:
+    return unsignedBinaryUpperBound(Op.Opcode, *Left, *Right, Mask);
+  case NdOp::INT_LEFT:
+  case NdOp::INT_RIGHT: {
+    if (!Op.Inputs[1].isConst() || !Op.Output.Size)
+      return std::nullopt;
+    const unsigned Bits = Op.Inputs[0].Size * 8;
+    const uint64_t Count = std::min<uint64_t>(
+        Op.Inputs[1].ConstVal & unsignedWidthMask(Op.Inputs[1].Size), Bits);
+    if (Count == Bits)
+      return uint64_t{0};
+    return unsignedBinaryUpperBound(Op.Opcode, *Left, Count, Mask);
+  }
+  default:
+    return std::nullopt;
+  }
+}
+
+std::optional<uint64_t>
+ProbingLoads::positiveOffsetUpperBound(const MedVar &Base,
+                                       const MedVar &Address, int &Budget) {
+  if (Base.Size != Address.Size)
+    return std::nullopt;
+  int SameBudget = Budget;
+  if (computedAlike(Base, Address, /*ThroughMemory=*/false, SameBudget))
+    return 0;
+  if (Budget-- <= 0 || Address.Id < 0 ||
+      Phis.count({Address.Id, Address.SSAVer}))
+    return std::nullopt;
+  const auto Found = Definitions.find({Address.Id, Address.SSAVer});
+  if (Found == Definitions.end() || !Found->second->NumInputs)
+    return std::nullopt;
+  const MedOp &Op = *Found->second;
+  if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+      Op.Output.Size == Op.Inputs[0].Size)
+    return positiveOffsetUpperBound(Base, Op.Inputs[0], Budget);
+  if (Op.Opcode != NdOp::INT_ADD || Op.NumInputs != 2 ||
+      Op.Output.Size != Op.Inputs[0].Size ||
+      Op.Output.Size != Op.Inputs[1].Size)
+    return std::nullopt;
+  for (unsigned I = 0; I != 2; ++I) {
+    const MedVar &Along = Op.Inputs[I];
+    const MedVar &Offset = Op.Inputs[1 - I];
+    const auto BasePart = positiveOffsetUpperBound(Base, Along, Budget);
+    if (!BasePart)
+      continue;
+    std::optional<uint64_t> Addend;
+    if (Offset.isConst())
+      Addend = Offset.ConstVal & unsignedWidthMask(Offset.Size);
+    else
+      Addend = unsignedUpperBound(Offset, Budget);
+    if (!Addend || *Addend > UINT64_MAX - *BasePart)
+      return std::nullopt;
+    return *BasePart + *Addend;
+  }
+  return std::nullopt;
+}
+
+bool ProbingLoads::coveredByAccess(const MedOp &Prior, const MedVar &Address,
+                                   uint16_t Size) {
+  uint16_t Width = 0;
+  if (Prior.Opcode == NdOp::STORE && Prior.NumInputs >= 2)
+    Width = Prior.Inputs[1].Size;
+  else if (Prior.Opcode == NdOp::LOAD && Prior.NumInputs)
+    Width = Prior.Output.Size;
+  if (!Width || Width < Size)
+    return false;
+  int SameBudget = limits::kMaxStackPtrTraceDepth;
+  if (computedAlike(Prior.Inputs[0], Address, /*ThroughMemory=*/false,
+                    SameBudget))
+    return true;
+  int OffsetBudget = limits::kMaxStackPtrTraceDepth;
+  const auto Offset =
+      positiveOffsetUpperBound(Prior.Inputs[0], Address, OffsetBudget);
+  return Offset && Size <= Width && *Offset <= uint64_t(Width - Size);
+}
+
 namespace {
 bool isCall(const MedOp &Op) {
   return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
@@ -253,12 +375,8 @@ bool ProbingLoads::mayFault(const MedBlock &Block, size_t Index) {
       staysMapped(Load.Inputs[0]))
     return false;
   const auto SamePlace = [&](const MedOp &Op) {
-    return ((Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
-             Op.Inputs[1].Size >= Load.Output.Size) ||
-            (Op.Opcode == NdOp::LOAD && Op.NumInputs &&
-             Op.Output.Size >= Load.Output.Size)) &&
-           computedAlike(Op.Inputs[0], Load.Inputs[0],
-                         /*ThroughMemory=*/false);
+    return (Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::LOAD) &&
+           coveredByAccess(Op, Load.Inputs[0], Load.Output.Size);
   };
   for (size_t I = Index + 1;
        I < Block.Ops.size() && Block.Ops[I].Addr == Load.Addr; ++I)
