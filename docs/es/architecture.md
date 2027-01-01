@@ -1,6 +1,6 @@
 **Idiomas**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← Índice de documentación](README.md)
 
@@ -73,6 +73,8 @@ La política de tiempo de compilación se sitúa en el límite del ejecutable:
 - `lift`, `decompile --llvm` y `patch` usan `MedIR -> LLVM IR` y omiten HighIR. `lib/backend/c/LLVMC` imprime C a partir de LLVM IR.
 - `neverd fast-decompile` es una ruta aparte en `lib/fast`. Reutiliza el loader, el decodificador y los lifters, pero no construye MedIR ni HighIR. Su salida es solo para lectura.
 - La etapa experimental de [recuperación de fuente de intérprete](interpreter-recovery.md) especializa LowIR levantado de forma estricta antes de MedIR. Su evidencia permanece separada de las instrucciones nativas y de los certificados de parche.
+
+Una búsqueda de traducción puede pasar la cadena recibida como formato de una llamada variádica. Al recuperar los parámetros del código fuente, se asigna a esa cadena el papel de mensaje definido por la función importada. Solo se infiere un tipo distinto para el argumento de sustitución en la llamada correspondiente, si los llamadores directos aportan formatos de solo lectura coherentes entre sí y no hay usos contradictorios. Si el valor se guarda temporalmente en una posición privada de la pila, sus usos se atribuyen al parámetro original, pero no se le transfiere la propiedad del almacenamiento. Estas observaciones no confirman la ABI nativa ni modifican la declaración variádica.
 
 `PipelineOptions::allowsAnalysisRecovery` separa la recuperación de visualización de la salida binaria. Las rutas de visualización pueden conservar cuerpos tentativos, que LowIR, MedIR y HighIR marcan como `AnalysisOnly`. El parcheo, el lifting a LLVM y la especialización de intérprete siguen siendo estrictos, de modo que una visualización correcta no cualifica una función para parchearla ni para el manejo nativo de excepciones.
 

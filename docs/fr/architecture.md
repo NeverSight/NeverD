@@ -1,6 +1,6 @@
 **Langues**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← Index de la documentation](README.md)
 
@@ -73,6 +73,8 @@ La politique de compilation se situe à la frontière de l’exécutable :
 - `lift`, `decompile --llvm` et `patch` utilisent `MedIR -> LLVM IR` et omettent HighIR. `lib/backend/c/LLVMC` imprime du C à partir de LLVM IR.
 - `neverd fast-decompile` est une route distincte dans `lib/fast`. Elle réutilise le loader, le décodeur et les lifters, mais ne construit ni MedIR ni HighIR. Sa sortie sert uniquement à la lecture.
 - L’étape expérimentale de [récupération de source d’interpréteur](interpreter-recovery.md) spécialise un LowIR levé strictement avant MedIR. Ses preuves restent séparées des instructions natives et des certificats de patch.
+
+Une recherche de traduction peut transmettre une chaîne reçue comme chaîne de format à un appel variadique. La récupération des paramètres du code source attribue à cette chaîne le rôle de message défini par la fonction importée. Elle ne déduit un type distinct pour l’argument de substitution qu’au point d’appel correspondant, si les appelants directs fournissent des formats en lecture seule concordants et qu’aucun usage ne les contredit. Lorsqu’une valeur est temporairement placée dans un emplacement privé de la pile, ses usages sont rattachés au paramètre d’origine, sans transfert de propriété du stockage. Ces observations ne valident pas l’ABI native et ne modifient pas la déclaration variadique.
 
 `PipelineOptions::allowsAnalysisRecovery` sépare la récupération d’affichage de la sortie binaire. Les routes d’affichage peuvent conserver des corps provisoires, que LowIR, MedIR et HighIR marquent `AnalysisOnly`. Le patch, le lifting LLVM et la spécialisation d’interpréteur restent stricts : un affichage réussi ne qualifie donc pas une fonction pour le patch ou le traitement natif des exceptions.
 

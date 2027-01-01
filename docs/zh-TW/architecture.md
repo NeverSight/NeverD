@@ -1,6 +1,6 @@
 **語言**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← 文件索引](README.md)
 
@@ -73,6 +73,8 @@ Qt 工作臺把專案寫入與瀏覽交給單一 `neverd-worker`，並在最多�
 - `lift`、`decompile --llvm` 與 `patch` 使用 `MedIR -> LLVM IR` 並略過 HighIR。`lib/backend/c/LLVMC` 從 LLVM IR 輸出 C。
 - `neverd fast-decompile` 是 `lib/fast` 中的獨立路徑。它重用載入器、解碼器與 lifter，但不建立 MedIR 或 HighIR。其輸出僅供閱讀。
 - 實驗性的[直譯器原始碼恢復](interpreter-recovery.md)階段會在 MedIR 之前特化嚴格提升後的 LowIR。其證據與原生指令及 patch 憑證分開保存。
+
+查詢譯文時，傳入的字串可能會轉交給可變參數呼叫，作為格式字串。還原原始碼參數時，系統依據匯入函式的訊息參數角色辨識該字串。只有在相符的呼叫點，且各直接呼叫端提供的唯讀格式字串一致、沒有衝突用法時，才會另外推斷替換參數的型別。若參數暫存於私用堆疊槽，槽中值的用法會歸到原參數，但儲存空間的所有權不會轉移。這些觀察既不能證實原生 ABI，也不會變更可變參數宣告。
 
 `PipelineOptions::allowsAnalysisRecovery` 區分顯示用恢復與二進位輸出。顯示路徑可以保留暫定本體，LowIR、MedIR 與 HighIR 會將其標為 `AnalysisOnly`。patch、LLVM 提升與直譯器特化仍維持嚴格，因此顯示成功並不表示該函式已具備 patch 或原生例外處理的資格。
 

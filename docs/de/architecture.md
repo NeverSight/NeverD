@@ -1,6 +1,6 @@
 **Sprachen**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← Dokumentationsindex](README.md)
 
@@ -73,6 +73,8 @@ Die Richtlinie zur Build-Zeit liegt an der Grenze des ausführbaren Programms:
 - `lift`, `decompile --llvm` und `patch` nutzen `MedIR -> LLVM IR` und überspringen HighIR. `lib/backend/c/LLVMC` gibt C aus LLVM IR aus.
 - `neverd fast-decompile` ist eine eigene Route in `lib/fast`. Sie nutzt Loader, Decoder und Lifter erneut, baut aber weder MedIR noch HighIR. Ihre Ausgabe dient nur zum Lesen.
 - Die experimentelle Stufe [Interpreter-Quellwiederherstellung](interpreter-recovery.md) spezialisiert strikt geliftetes LowIR vor MedIR. Ihre Evidenz bleibt von nativen Instruktionen und Patch-Zertifikaten getrennt.
+
+Eine Übersetzungssuche kann eine übergebene Zeichenkette als Format eines variadischen Aufrufs weiterreichen. Bei der Rekonstruktion der Quellparameter erhält diese Zeichenkette die Nachrichtenrolle der importierten Funktion. Ein eigener Typ für das Ersetzungsargument wird nur an der passenden Aufrufstelle abgeleitet, wenn die direkten Aufrufer übereinstimmende schreibgeschützte Formate liefern und keine widersprüchliche Nutzung vorliegt. Wird ein Wert vorübergehend in einem privaten Stack-Slot abgelegt, werden seine Verwendungen dem ursprünglichen Parameter zugeordnet, nicht aber das Eigentum am Speicher. Diese Beobachtungen bestätigen weder die native ABI noch ändern sie die variadische Deklaration.
 
 `PipelineOptions::allowsAnalysisRecovery` trennt die Wiederherstellung für die Anzeige von der Binary-Ausgabe. Anzeigerouten dürfen vorläufige Körper behalten, die LowIR, MedIR und HighIR mit `AnalysisOnly` markieren. Patching, LLVM-Lifting und Interpreter-Spezialisierung bleiben strikt; eine erfolgreiche Anzeige qualifiziert eine Funktion daher weder für Patching noch für native Ausnahmebehandlung.
 

@@ -1,6 +1,6 @@
 **اللغات**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← فهرس التوثيق](README.md)
 
@@ -73,6 +73,8 @@ flowchart LR
 - تستخدم `lift` و`decompile --llvm` و`patch` المسار `MedIR -> LLVM IR` وتتخطى HighIR. يطبع `lib/backend/c/LLVMC` لغة C من LLVM IR.
 - `neverd fast-decompile` هو مسار منفصل في `lib/fast`. يعيد استخدام المحمّل والمفكك والـ lifters، لكنه لا يبني MedIR ولا HighIR. مخرجه للقراءة فقط.
 - تخصّص مرحلة [استعادة مصدر المفسر](interpreter-recovery.md) التجريبية LowIR المرفوع بصرامة قبل MedIR. تبقى أدلتها منفصلة عن التعليمات الأصلية وشهادات التصحيح.
+
+قد يمرّر البحث عن ترجمة سلسلةً واردة لتكون سلسلة التنسيق في استدعاء ذي عدد متغيّر من الوسائط. وعند استعادة معاملات الشيفرة المصدرية، يُسند إلى السلسلة دور الرسالة المحدّد في الدالة المستوردة. ولا يُستنتج نوع مستقل لوسيطة الاستبدال إلا في موضع الاستدعاء المطابق، إذا اتفقت سلاسل التنسيق المخصّصة للقراءة فقط التي يقدّمها المستدعون المباشرون ولم يكن هناك استخدام متعارض. وعند حفظ قيمة مؤقتًا في خانة خاصة على المكدّس، تُنسب استخداماتها إلى المعامل الأصلي من دون نقل ملكية التخزين إليه. ولا تثبت هذه الملاحظات صحة واجهة ABI الأصلية ولا تغيّر تصريح الدالة ذات العدد المتغيّر من الوسائط.
 
 يفصل `PipelineOptions::allowsAnalysisRecovery` استعادة العرض عن المخرج الثنائي. قد تحتفظ مسارات العرض بأجسام مؤقتة، وتعلّمها LowIR وMedIR وHighIR بـ `AnalysisOnly`. يبقى التصحيح ورفع LLVM وتخصيص المفسر صارمين، فنجاح العرض لا يؤهّل دالة للتصحيح أو لمعالجة الاستثناءات الأصلية.
 

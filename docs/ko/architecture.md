@@ -1,6 +1,6 @@
 **언어**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← 문서 인덱스](README.md)
 
@@ -73,6 +73,8 @@ Qt 워크벤치는 프로젝트 쓰기와 탐색을 하나의 `neverd-worker`에
 - `lift`, `decompile --llvm`, `patch`는 `MedIR -> LLVM IR`을 사용하고 HighIR을 건너뜁니다. `lib/backend/c/LLVMC`는 LLVM IR에서 C를 출력합니다.
 - `neverd fast-decompile`은 `lib/fast`의 별도 경로입니다. 로더, 디코더, 리프터를 재사용하지만 MedIR이나 HighIR을 만들지 않습니다. 출력은 읽기 전용입니다.
 - 실험적 [인터프리터 소스 복원](interpreter-recovery.md) 단계는 MedIR 전에 엄격하게 리프트된 LowIR을 특화합니다. 그 증거는 네이티브 명령 및 패치 인증서와 분리되어 유지됩니다.
+
+번역 조회 함수는 전달받은 문자열을 가변 인자 호출의 서식 문자열로 넘길 수 있습니다. 소스 매개변수를 복원할 때는 가져온 함수에서 메시지를 나타내는 인자의 역할을 이 문자열에 적용합니다. 직접 호출자가 제공한 읽기 전용 서식이 일치하고 용도가 서로 충돌하지 않을 때만 해당 호출 지점에서 치환 인자의 형식을 별도로 추론합니다. 전용 스택 슬롯에 임시 저장한 값의 용도는 원래 매개변수에 귀속되지만 저장 공간의 소유권은 이전되지 않습니다. 이런 관찰만으로는 네이티브 ABI를 확정하지 않으며 가변 인자 선언도 변경하지 않습니다.
 
 `PipelineOptions::allowsAnalysisRecovery`는 표시용 복원과 바이너리 출력을 분리합니다. 표시 경로는 잠정 본문을 유지할 수 있으며, LowIR, MedIR, HighIR은 이를 `AnalysisOnly`로 표시합니다. 패치, LLVM 리프트, 인터프리터 특화는 엄격하게 유지되므로, 표시가 성공해도 그 함수가 패치나 네이티브 예외 처리 자격을 얻지는 않습니다.
 

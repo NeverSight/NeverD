@@ -1,6 +1,6 @@
 **Lingue**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
 
 [← Indice della documentazione](README.md)
 
@@ -73,6 +73,8 @@ La policy di compilazione si colloca al confine dell’eseguibile:
 - `lift`, `decompile --llvm` e `patch` usano `MedIR -> LLVM IR` e omettono HighIR. `lib/backend/c/LLVMC` stampa C a partire da LLVM IR.
 - `neverd fast-decompile` è un percorso separato in `lib/fast`. Riusa il loader, il decoder e i lifter ma non costruisce MedIR né HighIR. L’output è destinato solo alla lettura.
 - Lo stadio sperimentale di [recupero sorgente dell’interprete](interpreter-recovery.md) specializza il LowIR ottenuto con lifting stretto prima di MedIR. Le sue evidenze restano separate dalle istruzioni native e dai certificati di patch.
+
+Una ricerca di traduzione può inoltrare la stringa ricevuta come formato di una chiamata variadica. Nel recupero dei parametri del sorgente si assegna alla stringa il ruolo di messaggio definito dalla funzione importata. Si deduce un tipo distinto per l’argomento di sostituzione solo nel punto di chiamata corrispondente, se i chiamanti diretti forniscono formati di sola lettura coerenti e non vi sono usi in conflitto. Se il valore viene salvato temporaneamente in una posizione privata dello stack, i suoi usi sono attribuiti al parametro originale, senza trasferirgli la proprietà della memoria. Queste osservazioni non confermano l’ABI nativa né modificano la dichiarazione variadica.
 
 `PipelineOptions::allowsAnalysisRecovery` separa il recupero per la visualizzazione dall’output binario. I percorsi di visualizzazione possono conservare corpi tentativi, che LowIR, MedIR e HighIR marcano `AnalysisOnly`. Patching, lifting LLVM e specializzazione dell’interprete restano stretti, quindi una visualizzazione riuscita non qualifica una funzione per il patching o per la gestione nativa delle eccezioni.
 
