@@ -2538,7 +2538,10 @@ void CFGBuilder::fixupFpuStack(
         return x86reg::stRegIndex(V.Offset);
       return std::nullopt;
     };
-    uint64_t Next = 0;
+    // The emulator indexes registers and temporaries by byte offset. Even
+    // if the instructions use no scratch space, keep the handle above the
+    // register file.
+    uint64_t Next = TmpBase;
     bool InvalidTemporary = false;
     const auto ReserveTemporary = [&](uint64_t Offset, uint64_t Bytes) {
       if (Offset > UINT64_MAX - Bytes) {
