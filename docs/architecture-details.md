@@ -34410,7 +34410,10 @@ extracts the index twice, require the same low-word mask or bit range,
 the same destination and a distinct source that stays unchanged
 between the W and X forms. Permit interleaved argument setup, loads,
 stores and prologue instructions only if they preserve NZCV and each
-live register. Check both destinations of a pair load. Reject any path
+live register. For a register-offset word load without writeback or
+a 64-bit `MOVN`, check the destination against the live values at that
+point, including the computed target before `BR`. Check both destinations
+of a pair load. Reject any path
 that can bypass the definition or guard, including a case from a different
 switch. Require every table to fit in constant file data, every case to
 land on a local instruction and every path through the original body to

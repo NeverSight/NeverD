@@ -5417,7 +5417,10 @@ def check_table_extents(sizes):
     for word in (0xD348A008, 0xD35FFC08, 0x92408008, 0xA940A001, 0x28C12001,
                  0xF1000808, 0x9343FC08, 0x9A820028, 0x29412008):
         assert scheduled(change=[(0x204, word)])[0x200] == 0, hex(word)
-    for word in (0x92401C02, 0x12000802, 0xD348A802, 0x53034402, 0xAA000022,
+    # An indexed W load and MOVN X are also independent only
+    # where their destination does not overwrite a live register.
+    for word in (0xB8696902, 0x92804042,
+                 0x92401C02, 0x12000802, 0xD348A802, 0x53034402, 0xAA000022,
                  0xB2640FE2, 0x32040FE2, 0xD378DC22, 0x53087C22, 0xF28000E2,
                  0x72800102, 0xB3781C02, 0x9348FC02, 0xB9800822):
         assert copied(before=word) == 0x50, hex(word)
@@ -5427,7 +5430,8 @@ def check_table_extents(sizes):
         assert scheduled(change=[(0x22C, word & ~31 | 10)])[0x200] == 0, hex(word)
     # Reject flag changes and reserved encodings for shifts and masks.
     for word in (0xF2401C22, 0x72003C22, 0x53434402, 0x53234402, 0x53038402,
-                 0xD308A802, 0x72C00102, 0x12400802, 0x9240FC02):
+                 0xD308A802, 0x72C00102, 0x12400802, 0x9240FC02,
+                 0xB8690902, 0x12C04042):
         assert copied(before=word) == 0, hex(word)
 
     # Compare immediately after an add, subtract or unsigned offset load.
