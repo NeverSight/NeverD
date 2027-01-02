@@ -98,7 +98,7 @@ llvm::Expected<Bytes> x86Kernel(Bytes Input, LinuxKernelContainer &Info) {
 }
 
 // Older Android boot images store one or more complete FDTs immediately
-// after the gzip member. Only a decoder-supplied boundary is eligible.
+// after the compressed kernel. Only a decoder-supplied boundary is eligible.
 // https://source.android.com/docs/core/architecture/bootloader/dtb-images
 // https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html
 bool framedTree(Bytes Tree) {
@@ -235,9 +235,11 @@ llvm::Expected<Kernel> readKernel(Bytes Input, const LoadProgress &Progress) {
   const auto Compression = linux_boot::codec(Payload);
   Info.Compression = linux_boot::codecName(Compression);
   if (Compression != Codec::None) {
-    const bool MayHaveTrees = Compression == Codec::Gzip && !Info.X86Protocol &&
-                              !EFIMachine &&
-                              Info.AndroidHeaderVersion.value_or(0) <= 1;
+    const bool MayHaveTrees =
+        (Compression == Codec::Gzip || Compression == Codec::LZ4Frame ||
+         Compression == Codec::LegacyLZ4) &&
+        !Info.X86Protocol && !EFIMachine &&
+        Info.AndroidHeaderVersion.value_or(0) <= 1;
     size_t Member = Payload.size();
     auto Out = linux_boot::expand(Payload, Compression,
                                   Info.X86Protocol.has_value() || Info.EFIZboot,
@@ -248,7 +250,8 @@ llvm::Expected<Kernel> readKernel(Bytes Input, const LoadProgress &Progress) {
       if (!linux_arm64::hasImageHeader(*Out) ||
           !appendedTrees(Payload.drop_front(Member)))
         return llvm::createStringError(
-            "Linux boot: invalid appended DTBs after gzip kernel");
+            "Linux boot: invalid appended DTBs after %s kernel",
+            linux_boot::codecName(Compression));
       Info.PayloadSize = Member;
     }
     Result.Decoded = std::move(*Out);

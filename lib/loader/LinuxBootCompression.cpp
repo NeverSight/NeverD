@@ -181,13 +181,14 @@ bool expandZstd(Bytes Input, Output &Out, bool Probe,
 #endif
 
 // https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md
-// Each block starts a fresh dictionary. Never allow a match into a previous
-// block or the rest of the boot container, even during header recognition.
-bool expandBlock(Bytes Block, Output &Out, bool Probe) {
+// Only a linked frame can reference a previous block. Its 16-bit distances
+// cap history at 65535 bytes. Legacy blocks always use a fresh dictionary.
+bool expandBlock(Bytes Block, Output &Out, bool Probe,
+                 size_t BlockSize = LegacyBlockSize, bool Independent = true) {
   const size_t Base = Out.size();
+  const size_t History = Independent ? Base : 0;
   const size_t Limit =
-      Probe ? HeaderSize
-            : std::min(Base + LegacyBlockSize, kMaxLinuxBootKernelBytes);
+      Probe ? HeaderSize : std::min(Base + BlockSize, kMaxLinuxBootKernelBytes);
   auto Length = [&](size_t &N) {
     if (N == 15) {
       uint8_t More;
@@ -201,7 +202,7 @@ bool expandBlock(Bytes Block, Output &Out, bool Probe) {
     }
     return true;
   };
-  size_t LastMatch = Base;
+  std::optional<size_t> LastMatch;
   while (!Block.empty()) {
     const uint8_t Token = Block.front();
     Block = Block.drop_front();
@@ -215,26 +216,25 @@ bool expandBlock(Bytes Block, Output &Out, bool Probe) {
       return true;
     Block = Block.drop_front(Literals);
     if (Block.empty())
-      return LastMatch == Base ||
-             (Literals >= 5 && Out.size() - LastMatch >= 12);
+      return !LastMatch || (Literals >= 5 && Out.size() - *LastMatch >= 12);
     if (Block.size() < 2)
       return false;
     const size_t Distance = readLE<uint16_t>(Block.data());
     Block = Block.drop_front(2);
     size_t Match = Token & 15;
-    if (!Distance || Distance > Out.size() - Base || !Length(Match))
+    if (!Distance || Distance > Out.size() - History || !Length(Match))
       return false;
     Match += 4;
     if (!Probe && Match > Limit - Out.size())
       return false;
-    LastMatch = Out.size();
-    Match = std::min(Match, Limit - LastMatch);
-    Out.resize(LastMatch + Match);
+    const auto Start = Out.size();
+    LastMatch = Start;
+    Match = std::min(Match, Limit - Start);
+    Out.resize(Start + Match);
     // Non-overlapping copies of the growing repeat, including distance 1.
     for (size_t Done = 0; Done < Match;) {
       const auto N = std::min(Distance + Done, Match - Done);
-      std::memcpy(Out.data() + LastMatch + Done,
-                  Out.data() + LastMatch - Distance, N);
+      std::memcpy(Out.data() + Start + Done, Out.data() + Start - Distance, N);
       Done += N;
     }
     if (Probe && Out.size() == HeaderSize)
@@ -243,8 +243,106 @@ bool expandBlock(Bytes Block, Output &Out, bool Probe) {
   return false;
 }
 
+// LZ4 uses seed-zero XXH32 for the descriptor, encoded blocks and content.
+// https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md
+uint32_t lz4Checksum(Bytes Data) {
+  constexpr uint32_t P1 = 0x9e3779b1, P2 = 0x85ebca77, P3 = 0xc2b2ae3d,
+                     P4 = 0x27d4eb2f, P5 = 0x165667b1;
+  const auto Length = static_cast<uint32_t>(Data.size());
+  auto Word = [&] {
+    const auto V = readLE<uint32_t>(Data.data());
+    Data = Data.drop_front(4);
+    return V;
+  };
+  uint32_t Hash = P5;
+  if (Length >= 16) {
+    uint32_t Lanes[] = {P1 + P2, P2, 0, 0u - P1};
+    do {
+      for (auto &Lane : Lanes)
+        Lane = std::rotl(Lane + Word() * P2, 13) * P1;
+    } while (Data.size() >= 16);
+    Hash = std::rotl(Lanes[0], 1) + std::rotl(Lanes[1], 7) +
+           std::rotl(Lanes[2], 12) + std::rotl(Lanes[3], 18);
+  }
+  Hash += Length;
+  while (Data.size() >= 4)
+    Hash = std::rotl(Hash + Word() * P3, 17) * P4;
+  for (auto B : Data)
+    Hash = std::rotl(Hash + B * P5, 11) * P1;
+  Hash = (Hash ^ (Hash >> 15)) * P2;
+  Hash = (Hash ^ (Hash >> 13)) * P3;
+  return Hash ^ (Hash >> 16);
+}
+
+// https://github.com/lz4/lz4/blob/dev/doc/lz4_Frame_format.md
+// Older Android Image.lz4-dtb files can contain a v1 frame with a content
+// checksum. Stop only after EndMark and the complete frame footer.
+bool expandLZ4Frame(Bytes Input, Output &Out, bool Probe,
+                    const LoadProgress &Progress,
+                    size_t *MemberSize = nullptr) {
+  const size_t Total = Input.size();
+  if (Total < 7)
+    return false;
+  const uint8_t Flags = Input[4], BD = Input[5];
+  const unsigned Code = BD >> 4;
+  // No external dictionaries. Reject reserved flags and block sizes.
+  if ((Flags & 0xc3) != 0x40 || (BD & 0x8f) || Code < 4)
+    return false;
+  const size_t Maximum = 1u << (8 + 2 * Code);
+  const bool HasSize = Flags & 8;
+  const size_t Check = HasSize ? 14 : 6;
+  if (Total <= Check ||
+      Input[Check] != uint8_t(lz4Checksum(Input.slice(4, Check - 4)) >> 8))
+    return false;
+  const auto Size = HasSize ? readLE<uint64_t>(Input.data() + 6) : 0;
+  if (Size > kMaxLinuxBootKernelBytes)
+    return false;
+  Input = Input.drop_front(Check + 1);
+  auto Checksum = [&](Bytes Data) {
+    if (Input.size() < 4 || readLE<uint32_t>(Input.data()) != lz4Checksum(Data))
+      return false;
+    Input = Input.drop_front(4);
+    return true;
+  };
+  while (Input.size() >= 4) {
+    const auto Done = Total - Input.size();
+    if (Probe && Done > limits::support::kLoadByteCheckpointBytes)
+      return false;
+    Progress.report("decompress", Done, Total);
+    const auto Word = readLE<uint32_t>(Input.data());
+    Input = Input.drop_front(4);
+    if (!Word) {
+      if (Out.empty() || (HasSize && Out.size() != Size) ||
+          ((Flags & 4) && !Checksum(Out)))
+        return false;
+      if (MemberSize)
+        *MemberSize = Total - Input.size();
+      return MemberSize || Input.empty();
+    }
+    const size_t N = Word & 0x7fffffff;
+    if (N > Maximum || N > Input.size())
+      return false;
+    const auto Block = Input.take_front(N);
+    Input = Input.drop_front(N);
+    if ((Flags & 16) && !Checksum(Block))
+      return false;
+    if (Word >> 31) {
+      if (N > kMaxLinuxBootKernelBytes - Out.size())
+        return false;
+      const auto Copy =
+          Probe ? Block.take_front(HeaderSize - Out.size()) : Block;
+      Out.insert(Out.end(), Copy.begin(), Copy.end());
+    } else if (!expandBlock(Block, Out, Probe, Maximum, Flags & 32))
+      return false;
+    if (Probe && Out.size() == HeaderSize)
+      return true;
+  }
+  return false;
+}
+
 bool expandLegacyLZ4(Bytes Input, Output &Out, bool Probe,
-                     const LoadProgress &Progress, bool SizeTrailer = false) {
+                     const LoadProgress &Progress, bool SizeTrailer = false,
+                     size_t *MemberSize = nullptr) {
   const size_t Total = Input.size();
   Input = Input.drop_front(4);
   while (!Input.empty()) {
@@ -253,16 +351,31 @@ bool expandLegacyLZ4(Bytes Input, Output &Out, bool Probe,
       return false;
     const size_t N = readLE<uint32_t>(Input.data());
     Input = Input.drop_front(4);
-    if (!N)
-      return Input.empty() && !Out.empty();
+    // The big-endian FDT magic cannot encode a valid legacy block size.
+    // Leave the entire candidate suffix to the caller for validation.
+    if (MemberSize && !Out.empty() && N == 0xedfe0dd0) {
+      *MemberSize = Total - Input.size() - 4;
+      return true;
+    }
+    if (!N) {
+      if (MemberSize)
+        *MemberSize = Total - Input.size();
+      return !Out.empty() && (Input.empty() || MemberSize);
+    }
     // Linux 5.10 scripts/Makefile.lib appends the expanded size even
     // outside bzImage. A trailer must exactly describe the decoded blocks.
     if (SizeTrailer && Input.empty())
       return N == Out.size();
-    // Largest compressed block allowed by LZ4_compressBound.
+    // Prefer a valid block if its length equals the expanded size so far.
+    const auto Before = Out.size();
     if (N > LegacyBlockSize + LegacyBlockSize / 255 + 16 || N > Input.size() ||
-        !expandBlock(Input.take_front(N), Out, Probe))
-      return false;
+        !expandBlock(Input.take_front(N), Out, Probe)) {
+      if (!MemberSize || !SizeTrailer || N != Before)
+        return false;
+      Out.resize(Before);
+      *MemberSize = Total - Input.size();
+      return true;
+    }
     if (Probe && Out.size() == HeaderSize)
       return true;
     Input = Input.drop_front(N);
@@ -293,6 +406,8 @@ Codec codec(Bytes Input) {
     const auto Magic = readLE<uint32_t>(Input.data());
     if (llvm::toStringRef(Input).starts_with("BZh"))
       return Codec::Bzip2;
+    if (Magic == 0x184d2204)
+      return Codec::LZ4Frame;
     if (Magic == 0x184c2102)
       return Codec::LegacyLZ4;
     if (Magic == 0xfd2fb528)
@@ -315,6 +430,8 @@ const char *codecName(Codec Compression) {
     return "gzip";
   case Codec::Bzip2:
     return "bzip2";
+  case Codec::LZ4Frame:
+    return "lz4-frame";
   case Codec::LegacyLZ4:
     return "lz4-legacy";
   case Codec::Zstd:
@@ -356,6 +473,10 @@ bool hasCompressedImageHeader(Bytes Input) {
       return false;
     break;
 #endif
+  case Codec::LZ4Frame:
+    if (!expandLZ4Frame(Input, Header, true, {}))
+      return false;
+    break;
   case Codec::LegacyLZ4:
     if (!expandLegacyLZ4(Input, Header, true, {}))
       return false;
@@ -381,7 +502,7 @@ bool hasCompressedImageHeader(Bytes Input) {
 
 llvm::Expected<Output> expand(Bytes Input, Codec Compression, bool KbuildSize,
                               const LoadProgress &Progress,
-                              size_t *GzipMemberSize) {
+                              size_t *MemberSize) {
   Output Out;
   std::optional<size_t> Expected;
   if (KbuildSize && Compression != Codec::Gzip) {
@@ -397,7 +518,7 @@ llvm::Expected<Output> expand(Bytes Input, Codec Compression, bool KbuildSize,
   switch (Compression) {
   case Codec::Gzip:
     Valid = inflateGzip(Input, Out, false, Progress, kMaxLinuxBootKernelBytes,
-                        GzipMemberSize);
+                        MemberSize);
     break;
   case Codec::Bzip2:
 #ifdef NEVERD_BOOT_BZIP2
@@ -407,8 +528,12 @@ llvm::Expected<Output> expand(Bytes Input, Codec Compression, bool KbuildSize,
     return llvm::createStringError(
         "Linux boot: this build lacks bzip2 support");
 #endif
+  case Codec::LZ4Frame:
+    Valid = expandLZ4Frame(Input, Out, false, Progress, MemberSize);
+    break;
   case Codec::LegacyLZ4:
-    Valid = expandLegacyLZ4(Input, Out, false, Progress, !KbuildSize);
+    Valid =
+        expandLegacyLZ4(Input, Out, false, Progress, !KbuildSize, MemberSize);
     break;
   case Codec::XZ:
   case Codec::LZMA:

@@ -80,9 +80,10 @@ by `__sw_hweight64`. The output shows the low and high words separately.
   The loader ignores ramdisk contents and does not verify AVB, unpack
   `vendor_boot` or interpret `init_boot` as a kernel.
   Android v0 and v1 may carry an arm64 [`Image.gz` followed by DTBs](https://source.android.com/docs/core/architecture/bootloader/dtb-images).
-  The loader also accepts such a file on its own. The end of the verified
-  gzip member separates the payload from the trees. `linux_boot.payload_size`
-  excludes the trees, while the input digest covers the complete file.
+  They can also contain an [`Image.lz4-dtb`](https://android.googlesource.com/kernel/msm/+/android-msm-marlin-3.18-oreo/build.config).
+  Both files work on their own. `linux_boot.payload_size` counts the
+  compressed kernel through its last checksum or length trailer. The
+  input digest covers the complete file, including the trees.
 * An [x86 bzImage](https://docs.kernel.org/arch/x86/boot.html) needs a
   Linux setup header, high-load flag and boot protocol 2.08 or later. The
   protected payload's own offset and length select the ELF stream. Physical
@@ -111,9 +112,12 @@ by `__sw_hweight64`. The output shows the low and high words separately.
   `near_dram_base` describe the Image flags. `page_size` is present only
   for an explicit 4096, 16384 or 65536 byte page granule. The enclosing
   Android boot header's alignment describes the container.
-* Recognized codecs include gzip, bzip2, Linux legacy LZ4, Zstandard, XZ
-  and legacy LZMA. A standalone stream must contain an arm64 Image or Linux
-  module. The [arm64 Image.bz2 build](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/Makefile)
+* Recognized codecs include gzip, bzip2, Linux legacy LZ4, standard
+  [LZ4 frames](https://github.com/lz4/lz4/blob/dev/doc/lz4_Frame_format.md),
+  Zstandard, XZ and legacy LZMA. An LZ4 frame (`lz4-frame`) can use linked
+  or independent blocks. NeverD checks its descriptor, declared size and
+  any block or content checksums. External dictionaries are unsupported.
+  A standalone stream must contain an arm64 Image or Linux module. The [arm64 Image.bz2 build](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/Makefile)
   produces a standalone stream. For an [x86 bzImage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/boot/compressed/Makefile)
   with a bzip2 payload, NeverD also checks the length appended by Kbuild.
   The build needs a static bzip2 library suitable for linking into the
@@ -730,10 +734,13 @@ and declared DTB extents in boot images still require an exact fit.
 A container holds up to 256 trees. Supply a zero-based `--dtb-index` for
 multiple entries. The vendor ramdisk index is independent.
 
-For a standalone arm64 `Image.gz-dtb` or the kernel field of Android boot
-v0/v1, the first DTB must begin exactly at the end of one gzip member.
-The list must fill the rest of that field or file. Padding, another gzip
-member, unrelated suffixes and a tree in the ramdisk cannot supply a DTB.
+For a standalone arm64 `Image.gz-dtb`, `Image.lz4-dtb` or the kernel field
+of Android boot v0/v1, the first DTB must follow one gzip member, one LZ4
+frame or the final legacy LZ4 block. The legacy stream may end in a zero
+word or the exact expanded size in little-endian bytes. The Python tree
+reader needs the `lz4` package for either LZ4 format. The list must fill
+the rest of that field or file. Padding, a second stream, unrelated
+suffixes and a tree in the ramdisk cannot supply a DTB.
 Both the input field and expanded kernel are limited to 512 MiB.
 `--list-dtbs` reports offsets in the original file. Reuse the same path
 with `--dtb` and select a tree with `--dtb-index`.

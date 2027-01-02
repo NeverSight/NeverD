@@ -19,6 +19,9 @@ LZMA = b"\x5d\x00"
 XZ = b"\xfd7zXZ\0"
 ZSTD = b"\x28\xb5\x2f\xfd"
 LZ4_LEGACY = b"\x02\x21\x4c\x18"
+LZ4_FRAME = b"\x04\x22\x4d\x18"
+APPENDED_KERNELS = (GZIP, LZ4_LEGACY, LZ4_FRAME)
+DTB_MAGIC = b"\xd0\x0d\xfe\xed"
 MEMBER_HEADERS = (*NEWC, GZIP, BZIP2, LZMA, XZ, ZSTD, LZ4_LEGACY)
 MAX_MEMBERS = 128
 MAX_FRAGMENTS = 4096
@@ -113,7 +116,7 @@ def android_extent(source, length):
 
 
 def appended_dtb_extent(source, start, length):
-    """Android through 9 can package an arm64 Image.gz followed by DTBs."""
+    """Android through 9 can package a compressed arm64 Image followed by DTBs."""
     # Keep the arm64 header, not a second in-memory copy of the kernel.
     class Header:
         def __init__(self):
@@ -127,16 +130,17 @@ def appended_dtb_extent(source, start, length):
         raise ValueError("invalid compressed kernel size")
     end = start + length
     source.seek(start)
-    if _read(source, 2, end) != GZIP:
-        raise ValueError("expected a gzip kernel before appended DTBs")
+    magic = _read(source, 6, end)
+    if not magic.startswith(APPENDED_KERNELS):
+        raise ValueError("expected a gzip or LZ4 kernel before appended DTBs")
     source.seek(start)
     header = Header()
-    expand_member(source, end, GZIP, header, limit, label="arm64 kernel")
+    expand_member(source, end, magic, header, limit, label="arm64 kernel", appended=True)
     if len(header.data) != 64 or header.data[56:60] != b"ARM\x64":
         raise ValueError("expected an arm64 Image before appended DTBs")
     offset = source.tell()
-    if end - offset < 4 or _read(source, 4, end) != b"\xd0\x0d\xfe\xed":
-        raise ValueError("expected a DTB immediately after the gzip member")
+    if end - offset < 4 or _read(source, 4, end) != DTB_MAGIC:
+        raise ValueError("expected a DTB immediately after the compressed kernel")
     return offset, end - offset
 
 
@@ -286,36 +290,57 @@ def vendor_extents(source, length, indices):
     return [(start + fragments[i].offset, fragments[i].size) for i in indices]
 
 
-def _legacy_lz4(source, end, output, budget):
-    # Android's legacy block stream has no frame length or per-block output
-    # length. Its outer vendor table (or EOF) supplies the final boundary.
+def _legacy_lz4(source, end, output, budget, *, label, appended):
+    # Ramdisk extents end at EOF or a vendor table boundary. Only a kernel
+    # may stop at FDT magic, a zero end marker or an exact Kbuild size.
     try:
         import lz4.block
     except ImportError as exc:
-        raise ValueError("legacy LZ4 ramdisks require the Python lz4 package") from exc
+        raise ValueError(f"legacy LZ4 {label} files require the Python lz4 package") from exc
     block = 8 << 20
     _read(source, 4, end)
+    total = 0
     while source.tell() < end:
-        length, = struct.unpack("<I", _read(source, 4, end))
-        if not 0 < length <= block + block // 255 + 16:
-            raise ValueError("invalid legacy LZ4 ramdisk block size")
+        word = _read(source, 4, end)
+        if appended and total and word == DTB_MAGIC:
+            source.seek(-4, 1)
+            break
+        length, = struct.unpack("<I", word)
+        trailer = appended and total and length in (0, total)
+        if not 0 < length <= min(end - source.tell(), block + block // 255 + 16):
+            if trailer:
+                break
+            raise ValueError(f"invalid legacy LZ4 {label} block size")
         try:
             data = lz4.block.decompress(_read(source, length, end), uncompressed_size=block)
         except lz4.block.LZ4BlockError as exc:
-            raise ValueError("invalid legacy LZ4 ramdisk block") from exc
+            if trailer:
+                source.seek(-length, 1)
+                break
+            raise ValueError(f"invalid legacy LZ4 {label} block") from exc
         if not data or len(data) > budget:
-            raise ValueError("invalid or oversized legacy LZ4 ramdisk")
+            raise ValueError(f"invalid or oversized legacy LZ4 {label}")
         output.write(data)
         budget -= len(data)
+        total += len(data)
 
 
-def expand_member(source, end, magic, output, budget, *, label="ramdisk"):
+def expand_member(source, end, magic, output, budget, *, label="ramdisk", appended=False):
     """Consume a single bounded member. Leave any following archive unread."""
     if magic.startswith(LZ4_LEGACY):
-        return _legacy_lz4(source, end, output, budget)
+        return _legacy_lz4(source, end, output, budget, label=label, appended=appended)
     errors = (zlib.error, lzma.LZMAError)
     if magic.startswith(GZIP):
         decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    elif appended and magic.startswith(LZ4_FRAME):
+        if magic[4] & 1:
+            raise ValueError("LZ4 kernels with external dictionaries are unsupported")
+        try:
+            import lz4.frame
+        except ImportError as exc:
+            raise ValueError("LZ4 kernels require the Python lz4 package") from exc
+        decoder = lz4.frame.LZ4FrameDecompressor()
+        errors += (RuntimeError,)
     elif magic.startswith(BZIP2):
         decoder = bz2.BZ2Decompressor()
         errors += (OSError,)
@@ -348,7 +373,8 @@ def expand_member(source, end, magic, output, budget, *, label="ramdisk"):
             raise ValueError(f"{label} byte limit exceeded")
         budget -= len(data)
         output.write(data)
-    source.seek(-len(decoder.unused_data), 1)
+    if decoder.unused_data:
+        source.seek(-len(decoder.unused_data), 1)
 
 
 def next_member(source, end):

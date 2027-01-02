@@ -528,6 +528,53 @@ class DeviceTreeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tree_manifest(io.BytesIO(boot(kernel + first, 2)))
 
+    def test_arm64_appended_trees_after_lz4_frame_and_legacy_blocks(self):
+        try:
+            import lz4.block
+            import lz4.frame
+        except ImportError:
+            self.skipTest("requires the optional Python lz4 package")
+        tree = device_tree()
+        image = bytearray(1 << 17)
+        image[56:60] = b"ARM\x64"
+        image[64:64 + len(tree)] = tree
+        image[65536:] = image[:65536]
+        frame = lz4.frame.compress(image, block_linked=True, block_checksum=True,
+                                   content_checksum=True)
+        legacy = bytearray(b"\x02\x21\x4c\x18")
+        for chunk in (image[:64], image[64:]):
+            data = lz4.block.compress(chunk, store_size=False)
+            legacy += struct.pack("<I", len(data)) + data
+        for kernel in (frame, legacy, legacy + bytes(4), legacy + struct.pack("<I", len(image))):
+            payload = kernel + tree + tree
+            for version in (None, 0, 1):
+                with self.subTest(magic=kernel[:4], size=len(kernel), version=version):
+                    header = bytearray()
+                    if version is not None:
+                        header = bytearray(2048)
+                        struct.pack_into("<8sI", header, 0, b"ANDROID!", len(payload))
+                        struct.pack_into("<II", header, 36, 2048, version)
+                        if version:
+                            struct.pack_into("<I", header, 1644, 1648)
+                    padding = bytes(-len(payload) % 2048) if header else b""
+                    stream = io.BytesIO(header + payload + padding)
+                    rows = tree_manifest(stream)["entries"]
+                    start = len(header) + len(kernel)
+                    self.assertEqual([r["offset"] for r in rows], [start, start + len(tree)])
+                    self.assertEqual(read_tree(stream, 1), parse_tree(tree))
+            for bad in (kernel, kernel + b"x" + tree, kernel + tree[:-1], kernel + tree + b"x"):
+                with self.assertRaises(ValueError):
+                    tree_manifest(io.BytesIO(bad))
+        for at in (4, 5, 14, 20, -1):
+            corrupt = bytearray(frame)
+            corrupt[at] ^= 1
+            with self.assertRaises(ValueError):
+                tree_manifest(io.BytesIO(corrupt + tree))
+        for bad in (legacy + struct.pack("<I", len(image) - 1), legacy + bytes(8),
+                    legacy[:-1], frame[:-4], frame + frame, lz4.frame.compress(bytes(128))):
+            with self.assertRaises(ValueError):
+                tree_manifest(io.BytesIO(bad + tree))
+
     def test_android_v2_skips_second_stage_and_recovery_overlay(self):
         raw = device_tree()
         header = bytearray(2048)

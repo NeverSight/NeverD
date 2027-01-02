@@ -477,6 +477,74 @@ static std::string appendedTree() {
                        "00000002000000096d6f64656c00");
 }
 
+// Python lz4.frame with block and content checksums. The two-block version
+// uses a match into the preceding block immediately after the arm64 header.
+static std::string framedImage(bool Linked = false) {
+  if (Linked)
+    return llvm::fromHex(
+        "04224d185c4080000000000000003c19000000581000001400010018100d000f02"
+        "00078041524d64000000007e29ad2b120000004fc0035fd62600070f02000a5000"
+        "00000000f7e2cd1800000000abcc5b61");
+  return llvm::fromHex(
+      "04224d187c4080000000000000002128000000581000001400010018100d000f02"
+      "00074041524d641e0040c0035fd608000f020020500000000000d7bee63f000000"
+      "00abcc5b61");
+}
+
+TEST(LinuxBoot, LZ4FrameChecksHeaderBlocksContentAndBoundaries) {
+  const auto Body = framedImage();
+  for (auto At : {4, 5, 6, 14, 15, 22, 59, 63, 67}) {
+    auto Bad = Body;
+    Bad[At] ^= 1;
+    SCOPED_TRACE(At);
+    refuses(android(1, Bad + appendedTree()), "lz4");
+  }
+  auto Independent = framedImage(true);
+  Independent[4] = Body[4];
+  Independent[14] = Body[14];
+  refuses(android(1, Independent), "lz4");
+  for (auto End : {5u, 14u, 15u, 18u, 52u, 62u, 66u, 70u})
+    refuses(android(1, Body.substr(0, End)), "lz4");
+  auto Stored = llvm::fromHex("04224d186440a780000080") + armImage() +
+                llvm::fromHex("00000000abcc5b61");
+  auto Image = captured(Stored);
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(llvm::toStringRef(Image->Raw), armImage());
+  Stored[12] ^= 1;
+  refuses(android(0, Stored), "lz4");
+}
+
+TEST(LinuxBoot, AndroidLZ4FramesAndLegacyBlocksCanPrecedeTrees) {
+  const auto Legacy = lz4(armImage());
+  const auto Size = llvm::fromHex("80000000");
+  const auto Zero = std::string(4, 0);
+  const auto Tree = appendedTree();
+  for (const auto &Member : {framedImage(), framedImage(true), Legacy,
+                             Legacy + Size, Legacy + Zero}) {
+    SCOPED_TRACE(Member.size());
+    const auto Payload = Member + Tree + Tree;
+    for (const auto &File :
+         {Member, Payload, android(0, Payload), android(1, Payload)}) {
+      auto Image = captured(File);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->LinuxContainer);
+      const auto &Info = *Image->LinuxContainer;
+      EXPECT_EQ(Info.Compression, Member[0] == 4 ? "lz4-frame" : "lz4-legacy");
+      EXPECT_EQ(Info.PayloadSize, Member.size());
+      EXPECT_EQ(llvm::toStringRef(Image->Raw), armImage());
+      EXPECT_EQ(Image->InputFileSHA256,
+                llvm::SHA256::hash(llvm::arrayRefFromStringRef(File)));
+    }
+    for (unsigned Version : {2u, 3u, 4u})
+      refuses(android(Version, Payload), "lz4");
+    for (const auto &Tail :
+         {Tree + "x", Tree.substr(0, 39), "x" + Tree, framedImage() + Tree})
+      refuses(android(1, Member + Tail), "lz4");
+  }
+  refuses(android(1, Legacy + llvm::fromHex("81000000") + Tree), "lz4");
+  refuses(android(1, Legacy + Zero + Zero + Tree), "lz4");
+}
+
 TEST(LinuxBoot, LegacyGzipDeviceTreesAreOutsideTheKernel) {
   auto Compressed = gzipImage();
   auto Tree = appendedTree();

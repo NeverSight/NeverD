@@ -16,12 +16,12 @@ import zlib
 
 if __package__:
     from .linux_image_zip import selected_images
-    from .linux_initramfs import (ANDROID_BOOT, GZIP, VENDOR_BOOT, android_dtb_extent,
-                                  appended_dtb_extent, vendor_dtb_extent)
+    from .linux_initramfs import (ANDROID_BOOT, APPENDED_KERNELS, VENDOR_BOOT,
+                                  android_dtb_extent, appended_dtb_extent, vendor_dtb_extent)
 else:
     from linux_image_zip import selected_images
-    from linux_initramfs import (ANDROID_BOOT, GZIP, VENDOR_BOOT, android_dtb_extent,
-                                 appended_dtb_extent, vendor_dtb_extent)
+    from linux_initramfs import (ANDROID_BOOT, APPENDED_KERNELS, VENDOR_BOOT,
+                                 android_dtb_extent, appended_dtb_extent, vendor_dtb_extent)
 
 MAGIC = 0xD00DFEED
 TABLE_MAGIC = b"\xd7\xb7\xab\x1e"
@@ -210,7 +210,7 @@ def _tree_images(source):
         extent = vendor_dtb_extent if prefix == VENDOR_BOOT else android_dtb_extent
         start, length = extent(source, end)
         end = start + length
-    elif prefix.startswith(GZIP):
+    elif prefix.startswith(APPENDED_KERNELS):
         start, length = appended_dtb_extent(source, 0, end)
         end = start + length
     source.seek(start)
