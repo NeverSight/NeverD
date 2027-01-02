@@ -2136,6 +2136,143 @@ int main(void) {
   EXPECT_EQ(llvm::StringRef(Print(G)).count("close("), 2u);
 }
 
+TEST(HighValueForward, CheckedScanKeepsEveryRejectionAndItsDirection) {
+  auto Word = NdType::makeInt(8, true);
+  auto Choose = [](ExprPtr C, std::vector<HighStmt> Yes,
+                   std::vector<HighStmt> No) {
+    auto S = when(C, std::move(Yes));
+    S.Kind = StmtKind::IfElse;
+    S.ElseBody = std::move(No);
+    return S;
+  };
+  auto Call = [&](const char *Name, va_t VA, ExprPtr V) {
+    auto E = HighExpr::makeCall(Name, VA, {V});
+    E->Type = Word;
+    return op(NdOp::INT_NOTEQUAL, E, constant(0), true);
+  };
+  auto Cookie = HighExpr::makeLoad(constant(0x28), NdType::makeInt(8, false));
+  Cookie->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  HighStmt Fail, Stop, Again, Cleanup;
+  Fail.Kind = StmtKind::Call;
+  Fail.CallExpr = HighExpr::makeCall("__stack_chk_fail", 0x2400, {});
+  Stop.Kind = StmtKind::Break;
+  Again.Kind = StmtKind::Continue;
+  Cleanup.Kind = StmtKind::ExprStmt;
+  Cleanup.Val = HighExpr::makeCall("scan_end", 0x2800, {local(4)});
+  Cleanup.Val->Type = NdType::makeVoid();
+  auto Protection =
+      when(op(NdOp::INT_NOTEQUAL, local(6), Cookie, true), {Fail});
+  auto Reject = assign(local(3), constant(43));
+  Reject.IsPhiCopy = true;
+  auto Retry =
+      loop(constant(1), {when(Call("scan_hit", 0x2600, local(5)), {Stop}),
+                         when(Call("scan_more", 0x2700, local(8)), {Again}),
+                         Cleanup, Reject, Stop});
+  auto Positive =
+      op(NdOp::INT_SLESS, constant(0), typedParameter(1, Word), true);
+  auto Bit = HighExpr::makeUnary(NdOp::INT_ZEXT, Positive);
+  Bit->Type = Word;
+  auto Step =
+      op(NdOp::INT_SUB, op(NdOp::INT_ADD, local(7), local(7)), constant(1));
+  auto Move = Choose(Call("scan_reject", 0x2500, local(5)), {Reject},
+                     {assign(local(7), Bit), assign(local(8), Step), Retry});
+  auto Read = HighExpr::makeLoad(op(NdOp::INT_ADD, input(), constant(8)), Word);
+  auto Start = Choose(Call("scan_start", 0x2300, local(3)),
+                      {assign(local(5), Read), Move}, {Reject});
+  auto Init =
+      Choose(Call("scan_fail", 0x2200, input()), {Reject},
+             {assign(local(4), HighExpr::makeLoad(input(), Word)), Start});
+  auto F = function("checked_scan",
+                    {assign(local(6), Cookie), assign(local(3), constant(11)),
+                     Init, Protection, result(local(3))});
+  F.Params.push_back({"arg1", Word});
+  auto Print = [&](const HighFunc &Body, CSourceMap *Map = nullptr) {
+    CEmitterOptions O;
+    O.TheArch = Arch::X64;
+    O.Format = BinaryFormat::ELF;
+    O.SourceMap = Map;
+    std::string S;
+    llvm::raw_string_ostream OS(S);
+    EXPECT_TRUE(HighCEmitter().emit({Body}, OS, O));
+    const auto At = S.find("/* neverd.entry:");
+    EXPECT_NE(At, std::string::npos);
+    return At == std::string::npos ? std::string() : S.substr(At);
+  };
+  auto &Guard = F.Body[2].ElseBody.back();
+  auto &Third = Guard.Body.back();
+  auto &Bottom = Third.ElseBody.back();
+  // An actual write on one rejection and edge copies on the others.
+  Third.Body.front().IsPhiCopy = false;
+  HighSourceMap Sources;
+  va_t Address = 0x1040;
+  for (auto *S :
+       {&Guard, &Guard.Body.front(), &Third, &Third.Body.front(),
+        &Third.ElseBody[1], &Bottom, &Bottom.Body.front().Body.front(),
+        &Bottom.Body.back(), &F.Body[3], &F.Body.back()}) {
+    S->Addr = Address++;
+    Sources.push_back(observeHighStatement(F.Entry, {S->Addr, 1}, *S));
+  }
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = Print(F, &Map);
+  for (va_t At = 0x1040; At < Address; ++At) {
+    bool Found = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Found |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Found) << At;
+  }
+  SCOPED_TRACE(C);
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_check_stack_guard("), 4u);
+  EXPECT_NE(C.find(" || ("), std::string::npos);
+  EXPECT_LT(C.find(" ? 1 : -1"), C.find("scan_fail("));
+  compileAndRun(R"(
+#include <stdint.h>
+static unsigned state, tries, checks, ended, hits;
+static int64_t expected;
+static uint64_t neverd_mem_load_fs_u64(uintptr_t off) {return off;}
+static void neverd_check_stack_guard(int ok){if(!ok)__builtin_trap(); ++checks;}
+static int64_t scan_fail(uint64_t p){return !p;}
+static int64_t scan_start(int64_t n){if(n!=11)__builtin_trap();return state!=1;}
+static int64_t scan_reject(int64_t n){if(n!=99||state==1)__builtin_trap();return state==2;}
+static int64_t scan_hit(int64_t n){if(n!=99||state<3)__builtin_trap();return ++hits==2 && state==3;}
+static int64_t scan_more(int64_t step){
+ if(step!=expected || ++tries>2)__builtin_trap();
+ return tries<2;
+}
+static void scan_end(int64_t n){if(n!=52)__builtin_trap();++ended;}
+)" + C + R"(
+int main(void){
+ int64_t words[]={52,99};
+ for(state=0;state<7;++state){
+   checks=ended=hits=tries=0;
+   int64_t direction = state == 6 ? 0 : (state&1 ? 1 : -1);
+   expected = direction > 0 ? 1 : -1;
+   uint64_t result=checked_scan(state?(uintptr_t)words:0,direction);
+   if(checks!=1 || result!=(state==3?11:43))return 1;
+   if(ended!=(state>=4) || tries!=(state<3?0:state==3?1:2))return 2;
+ }
+ return 0;
+}
+)");
+  auto Other = F;
+  Other.Body[2].ElseBody.back().ElseBody.front().Val = constant(44);
+  EXPECT_EQ(llvm::StringRef(Print(Other)).count("neverd_check_stack_guard("),
+            1u);
+  auto Aliased = F;
+  Aliased.Body[2].ElseBody.front().Dst = local(8);
+  EXPECT_EQ(Print(Aliased).find(" ? 1 : -1"), std::string::npos);
+  auto Early = F;
+  Early.Body[2].Cond = Call("scan_fail", 0x2200, local(8));
+  EXPECT_EQ(Print(Early).find(" ? 1 : -1"), std::string::npos);
+  auto Altered = F;
+  Altered.Body[2].ElseBody.back().Body.back().ElseBody[1].Val =
+      op(NdOp::INT_SUB, op(NdOp::INT_ADD, local(7), local(7)), constant(2));
+  EXPECT_EQ(Print(Altered).find(" ? 1 : -1"), std::string::npos);
+  Read->SourceObservedLoad = true;
+  EXPECT_EQ(Print(F).find(" ? 1 : -1"), std::string::npos);
+}
+
 TEST(HighValueForward, AReplacementForOneKeyKeepsTheOtherKeys) {
   auto Word = NdType::makeInt(8, true);
   auto Read = [&](unsigned Offset) {

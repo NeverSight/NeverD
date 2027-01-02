@@ -222,6 +222,69 @@ struct Spill {
   int64_t Displacement = 0;
 };
 
+// A list used only for integer arguments need not initialize fp_offset
+// or test AL. Look for the three ordered va_start stores in the same
+// entry block as the register saves. Spills on their own prove nothing.
+struct IntegerListStart {
+  static constexpr int64_t Word = sizeof(uint64_t);
+  // gp_offset and the unused fp_offset occupy the first word.
+  static constexpr int64_t ListBytes = 3 * Word;
+  size_t Named = 0;
+  int64_t List = 0;
+  bool Overflow = false;
+  bool Interrupted = false;
+  bool Complete = false;
+
+  void store(const LowOp &Op, std::optional<int64_t> To,
+             std::optional<int64_t> Pointer,
+             llvm::ArrayRef<std::optional<Spill>> Saved, int64_t StackBase) {
+    const auto &V = Op.Inputs[1];
+    if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default || !To ||
+        !V.Size) {
+      Interrupted = true;
+      return;
+    }
+    // No partial overwrite of an incoming word can reach va_start.
+    for (const auto &S : Saved)
+      if (S && (*To <= S->Displacement
+                    ? uint64_t(S->Displacement) - uint64_t(*To) < V.Size
+                    : uint64_t(*To) - uint64_t(S->Displacement) < Word)) {
+        Interrupted = true;
+        return;
+      }
+    if (Named && V.Size == Word && Pointer) {
+      if (!Overflow && *To == List + Word && *Pointer == StackBase) {
+        Overflow = true;
+        return;
+      }
+      const auto Span = int64_t(Saved.size()) * Word;
+      if (Overflow && *To == List + 2 * Word && *Pointer <= -Span &&
+          *Pointer % Word == 0 &&
+          (List + ListBytes <= *Pointer || *Pointer + Span <= List)) {
+        for (size_t K = Named; K < Saved.size(); ++K)
+          if (!Saved[K] ||
+              Saved[K]->Displacement != *Pointer + int64_t(K) * Word) {
+            Interrupted = true;
+            return;
+          }
+        Complete = true;
+        return;
+      }
+    }
+    // Other writes break the sequence, but can themselves start a list.
+    Overflow = false;
+    Named = 0;
+    if (V.isConst() && V.Size == sizeof(uint32_t) &&
+        !isAddressProvenance(V.Provenance) && V.Offset % Word == 0 &&
+        V.Offset && V.Offset / Word < Saved.size() && *To <= -ListBytes &&
+        *To % Word == 0) {
+      Named = V.Offset / Word;
+      List = *To;
+    }
+  }
+};
+
 /// A page-probe loop can split the variadic prologue before its test of AL.
 /// Only cross the simple entry -> loop -> exit chain. The ordinary body
 /// scan still sees all the loop's operations.
@@ -310,8 +373,8 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
       F.Blocks.empty() || isGoCode(Img, F.Blocks.front().StartAddr))
     return Spills;
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  const llvm::ArrayRef<uint64_t> Registers =
-      TRI.integerArgumentLayout(Img.abiFormat()).Registers;
+  const auto Layout = TRI.integerArgumentLayout(Img.abiFormat());
+  const auto Registers = Layout.Registers;
   auto WritesGPR = [&](const LowBlock &Block) {
     return llvm::any_of(Block.Ops, [&](const LowOp &Op) {
       return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
@@ -384,6 +447,9 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
   // `test al, al` reads AL alone, where an alignment `push rax` reads RAX.
   bool TestsAL = false;
   std::vector<std::optional<Spill>> Stored(Registers.size());
+  IntegerListStart IntegerList;
+  const bool SingleEntry =
+      Img.Format == BinaryFormat::ELF && Img.is64Bit() && Prologue.size() == 1;
   // The stack slots holding a register's incoming value, by family: GCC's
   // `push rax; pop rax` puts RAX back unchanged before `test al, al`.
   std::map<int64_t, unsigned> EntryValueSlots;
@@ -441,6 +507,10 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
           TestsAL |= BI == Test && Op.Inputs[In].Offset == x86reg::RAX &&
                      Op.Inputs[In].Size == 1;
         }
+      if (SingleEntry && !IntegerList.Interrupted && !IntegerList.Complete &&
+          Op.Opcode == NdOp::STORE && Op.NumInputs >= 2)
+        IntegerList.store(Op, SlotOf(Op.Inputs[0]), SlotOf(Op.Inputs[1]),
+                          Stored, Layout.EntryStackBase);
       if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
           Op.Inputs[1].isReg() && Op.Inputs[1].Size == TRI.PointerSize)
         if (const auto Family = gprFamilyOf(Img.Arch, Op.Inputs[1].Offset);
@@ -481,7 +551,7 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
         }
     }
   }
-  if (!ReadsVectorCount)
+  if (!ReadsVectorCount && !IntegerList.Complete)
     return Spills;
   // The save area holds the variadic registers through the last one; a named
   // parameter's own home slot lies elsewhere (GCC -O0).
@@ -496,12 +566,16 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
     }
     --First;
   }
+  if (!ReadsVectorCount && First != IntegerList.Named)
+    return Spills;
   for (size_t K = First; K < Registers.size(); ++K)
     Spills.insert({Stored[K]->Block, Stored[K]->Op});
   // A later read of the whole RAX hides the initial AL test in a width
   // summary. Keep the independently established integer suffix so a caller
   // cannot treat the remaining reads as a fixed signature.
-  if (Effect.SavesVectorArguments && First > 0 && First < Registers.size())
+  if ((Effect.SavesVectorArguments ||
+       (IntegerList.Complete && IntegerList.Named == First)) &&
+      First > 0 && First < Registers.size())
     Effect.VariadicFrom = static_cast<int>(First);
   return Spills;
 }
