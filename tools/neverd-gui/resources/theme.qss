@@ -15,7 +15,8 @@ QDialog#commandPalette QListWidget { background: ${Window}; }
 /* Give native shortcut glyphs headroom, including at larger UI fonts. */
 QListWidget#jumpMatches { padding: 4px; }
 QDialog#commandPalette QListWidget::item, QListWidget#jumpMatches::item { border-radius: 5px; padding: 5px 6px; }
-QTreeWidget#shortcutsList::item, QTreeWidget#pluginManagerList::item { padding: 3px 0; }
+QTreeWidget#shortcutsList::item, QTreeWidget#pluginManagerList::item,
+QTreeWidget#typeLibraryChoices::item, QTreeWidget#pluginTasks::item { padding: 3px 0; }
 QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter, QLineEdit#jumpInput { padding: 6px 7px; }
 QFrame#patchEditor { background: transparent; border: 1px solid transparent; }
 QMenuBar { background: ${MenuBar}; color: ${MenuBarText}; border: none; padding: 0 2px; }

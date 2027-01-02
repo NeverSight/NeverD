@@ -13,6 +13,7 @@
 #include "HashingDownload.h"
 #include "Icons.h"
 #include "SettingsKeys.h"
+#include "SingleLineHintLabel.h"
 #include "Theme.h"
 #include "UpdateSettings.h"
 #include "WorkbenchStyle.h"
@@ -92,20 +93,23 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
                                    Qt::TextSelectableByKeyboard);
   summary->addWidget(status_);
 
-  versions_ = new QLabel(this);
+  // Keep the version pair together at the leading edge. Give the build
+  // details their own line only when the two no longer fit side by side.
+  auto *release = new FlowLayout;
+  release->setSpacing(config::kPdbPromptDialogLineSpacing);
+  release->setHorizontalSpacing(margin);
+  summary->addLayout(release);
+  versions_ = new SingleLineHintLabel(this);
   versions_->setObjectName(QStringLiteral("updateVersions"));
-  versions_->setTextFormat(Qt::PlainText);
-  versions_->setWordWrap(true);
   versions_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  summary->addWidget(versions_);
+  release->addWidget(versions_);
 
-  detail_ = new QLabel(this);
+  detail_ = new SingleLineHintLabel(this);
   detail_->setObjectName(QStringLiteral("updateDetail"));
   detail_->setProperty("statusLine", true);
-  detail_->setTextFormat(Qt::PlainText);
-  detail_->setWordWrap(true);
+  detail_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  summary->addWidget(detail_);
+  release->addWidget(detail_);
 
   notes_ = new QTextBrowser(this);
   notes_->setObjectName(QStringLiteral("updateNotes"));

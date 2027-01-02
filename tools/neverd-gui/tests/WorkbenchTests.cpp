@@ -5050,6 +5050,8 @@ private slots:
     // One field held every encoding's box, and the form centered its label
     // on that field's first lines: seven pixels below the box it names.
     // Measure code pages with the workbench's inset popup and delegate.
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
@@ -5060,23 +5062,21 @@ private slots:
     QTimer answer;
     connect(&answer, &QTimer::timeout, this, [&] {
       auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-      if (!dialog)
-        return;
-      const QLabel *label = nullptr;
-      for (const auto *candidate : dialog->findChildren<QLabel *>())
-        if (candidate->text() == QLatin1String("Encodings:"))
-          label = candidate;
-      if (!label)
+      if (!dialog || dialog->objectName() != "stringOptionsDialog")
         return;
       answer.stop();
       const auto close = qScopeGuard([dialog] { dialog->reject(); });
+      const QLabel *label = nullptr;
+      for (const auto *candidate : dialog->findChildren<QLabel *>())
+        if (candidate->text() == MainWindow::tr("Encodings:"))
+          label = candidate;
+      QVERIFY(label);
       inspected = true;
       // The encodings' boxes: the dialog also holds one for code pages,
       // which it shows only where the engine reads any.
       QList<QCheckBox *> boxes;
       for (auto *box : dialog->findChildren<QCheckBox *>())
-        if (box->isVisible() &&
-            box->text() != QLatin1String("Detect common code pages"))
+        if (box->isVisible() && box->objectName() != "stringCommonPages")
           boxes.append(box);
       QVERIFY(boxes.size() >= 2);
       const QCheckBox *first = boxes.first();
@@ -5129,18 +5129,31 @@ private slots:
       detect->setChecked(false);
       codePages->setCurrentIndex(0);
       QVERIFY(!ok->isEnabled());
-      QVERIFY(summary->text().startsWith("Select an encoding"));
+      QCOMPARE(summary->text(),
+               codePages->isVisible()
+                   ? MainWindow::tr("Select an encoding or a code page.")
+                   : MainWindow::tr("Select an encoding."));
+      QCOMPARE(summary->property("statusTone").toString(),
+               QStringLiteral("miss"));
+      QCOMPARE(ok->accessibleDescription(), summary->text());
       QVERIFY(summary->toolTip().isEmpty());
+      if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+        checkOpenTypeView(*dialog, "strings-empty", [](const Theme &) {});
       boxes.first()->setChecked(true);
       QVERIFY(ok->isEnabled());
+      QVERIFY(summary->property("statusTone").toString().isEmpty());
+      QVERIFY(ok->accessibleDescription().isEmpty());
       QVERIFY(summary->toolTip().contains(boxes.first()->text()));
+      if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+        checkOpenTypeView(*dialog, "strings-ready", [](const Theme &) {});
       if (!codePages->isVisible())
         return;
       boxes.first()->setChecked(false);
       codePages->setCurrentIndex(1);
       QVERIFY(ok->isEnabled());
-      QCOMPARE(summary->text(),
-               QStringLiteral("Encodings: 0  ·  Code pages: 1"));
+      QCOMPARE(
+          summary->text(),
+          MainWindow::tr("Encodings: %1  ·  Code pages: %2").arg(0).arg(1));
       QCOMPARE(summary->toolTip(), codePages->currentText());
       if (!detect->isVisible())
         return;
@@ -20865,6 +20878,8 @@ private slots:
   }
 
   void typeLibraryPickerKeepsTheVisibleChoice() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
@@ -20938,6 +20953,7 @@ private slots:
     // A miss must not leave Return bound to a hidden library.
     filter->setText("linux");
     QCOMPARE(count->text(), "0 / 2");
+    QCOMPARE(count->property("statusTone").toString(), QStringLiteral("miss"));
     QTRY_VERIFY(empty->isVisible());
     QCOMPARE(empty->text(), ChooserView::tr("No results"));
     QVERIFY(!choices->currentItem() && !add->isEnabled());
@@ -20951,6 +20967,7 @@ private slots:
     QTRY_VERIFY(empty->height() >= empty->heightForWidth(empty->width()));
     filter->clear();
     QTRY_VERIFY(!empty->isVisible());
+    QVERIFY(count->property("statusTone").toString().isEmpty());
     QCOMPARE(choices->currentItem(), uefi);
     QVERIFY(uefi->isSelected() && add->isEnabled());
     QTRY_VERIFY(
@@ -26996,6 +27013,9 @@ private slots:
   }
 
   void queryCommandsFitThePane() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    Theme::instance().apply();
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     ExtensionsView view(session);
     auto *splitter = view.findChild<QSplitter *>();
@@ -27015,10 +27035,16 @@ private slots:
     QCOMPARE(view.focusWidget(), queries);
     auto *result = view.findChild<QPlainTextEdit *>();
     QVERIFY(result);
+    QVERIFY(queries->property("readPanel").toBool());
+    QVERIFY(result->property("readPanel").toBool());
+    QTRY_COMPARE(queries->mapTo(&view, queries->rect().bottomLeft()).y(),
+                 result->mapTo(&view, result->rect().bottomLeft()).y());
     auto *empty = result->findChild<QLabel *>("queryResultHint");
     QVERIFY(empty && empty->isVisible());
     QCOMPARE(empty->text(), result->accessibleDescription());
     QVERIFY(result->toPlainText().isEmpty());
+    if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+      checkOpenTypeView(view, "queries-empty", [](const Theme &) {});
     const auto hintFont = empty->font();
     result->setPlainText(QStringLiteral("{}"));
     QVERIFY(!empty->isVisible());
@@ -27030,6 +27056,8 @@ private slots:
       theme.zoomCodeFont(3);
       QCOMPARE(result->font().pointSizeF(), theme.codeFont().pointSizeF());
       QCOMPARE(result->textCursor().selectedText(), QStringLiteral("{}"));
+      if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+        checkOpenTypeView(view, "queries-zoom", [](const Theme &) {});
       QVERIFY(result->accessibleDescription().isEmpty());
       result->clear();
       QVERIFY(empty->isVisible());
@@ -27049,6 +27077,8 @@ private slots:
   }
 
   void contributionsRegisterRunAndUnload() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     QTemporaryDir directory;
     const auto path = writeFixture(directory, QStringLiteral("contrib.bin"));
     const auto manifest = directory.filePath(QStringLiteral("manifest.json"));
@@ -27102,6 +27132,11 @@ private slots:
              QStringLiteral("sample:selected-code"));
     QCOMPARE(result.value("result").toObject().value("items").toArray().size(),
              3);
+    if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES")) {
+      view.resize(920, 420);
+      view.show();
+      checkOpenTypeView(view, "queries-result", [](const Theme &) {});
+    }
     remove->trigger();
     QTRY_COMPARE(session.contributions().size(), builtIn);
     QVERIFY(!remove->isEnabled());

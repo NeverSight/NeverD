@@ -3373,6 +3373,30 @@ private slots:
     QCoreApplication::processEvents();
     capture("problem");
     QVERIFY(problems->isVisible());
+    QCOMPARE(problems->count(), 1);
+    auto *entry = problems->item(0);
+    QStyleOptionViewItem row;
+    row.initFrom(problems);
+    row.rect = problems->visualItemRect(entry);
+    row.text = entry->text();
+    row.icon = entry->icon();
+    row.decorationSize = problems->iconSize();
+    row.features = QStyleOptionViewItem::HasDisplay |
+                   QStyleOptionViewItem::HasDecoration |
+                   QStyleOptionViewItem::WrapText;
+    // Measure the visible text, not the selection background: the latter
+    // can extend past the viewport and can also fit an elided string.
+    const auto visible =
+        cellTextRect(row, *problems).intersected(problems->viewport()->rect());
+    const int needed =
+        row.fontMetrics.boundingRect(visible, Qt::TextWordWrap, row.text)
+            .height();
+    QVERIFY2(visible.height() >= needed,
+             qPrintable(QStringLiteral("Need %1 px, have %2 at width %3")
+                            .arg(needed)
+                            .arg(visible.height())
+                            .arg(visible.width())));
+    QCOMPARE(problems->verticalScrollBar()->maximum(), 0);
     QCOMPARE(dialog.focusWidget(), editor);
     QCOMPARE(dialog.size(), size);
     QCOMPARE(action(), target);

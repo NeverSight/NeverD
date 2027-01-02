@@ -1694,7 +1694,9 @@ Commands and forms:
   before setting the minimum width including the frame and scrollbar.
   Stretch the name, not the ABI. With and without a resize, compare the
   header's length to the viewport's width for equality. A shorter header
-  cuts off the highlight even when every heading fits.
+  cuts off the highlight even when every heading fits. Filter to a miss:
+  signal it on the zero count, not the whole field. Clear the query and
+  check both the previous selection and the normal count color.
 - A report of JSON reads in the code font (`Theme::codeFont`), as evidence
   panes do; Validate scalar returns printed it in the interface font.
 
@@ -1993,7 +1995,9 @@ action for both replacement and deletion.
   Count encodings and code pages separately; a preferred page already
   selected in the common set is not another page. When no choice remains,
   replace the summary with a reason for the disabled OK, not a second
-  dialog. Check the largest value at minimum width and in RTL.
+  dialog. Give the disabled button the same accessible explanation and
+  clear both cues together. Check the largest value at minimum width and
+  center the first check mark beside a taller Arabic caption.
 
 ### Quick Start and About
 
@@ -2431,7 +2435,17 @@ action for both replacement and deletion.
   and keep OK and Cancel in view. Preserve the opening width when the
   vertical scrollbar appears. In Declare, narrow to the true resize limit
   and show a diagnostic. The message can take room from the editor, not
-  displace the button the user just clicked.
+  displace the button the user just clicked. Check the final member name.
+  Measure the text area after the icon and style insets, not the width of
+  the selection. A single message can fit the viewport yet still be elided.
+- Let Software Update put build details beside the version pair only
+  when both fit. Move the details below as a unit before wrapping them.
+  `SingleLineHintLabel` gives a plain wrapping label its natural width
+  without setting a hard minimum. Try a short paragraph and a long release.
+- Keep plugin task state with its title, the source below, and actions
+  beside the result they affect. Reserve the header separately from the
+  initial task rows. In Queries, inset the split pair once, not each child:
+  the list and the report should end at the same height.
 - Test plugin names that differ only at the end. In the context menu
   settings, type half an icon path, then correct it. Reserve the same
   preview slot for the command name in all three states.

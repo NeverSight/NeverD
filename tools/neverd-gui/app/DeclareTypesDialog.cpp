@@ -2,6 +2,7 @@
 
 #include "FlowLayout.h"
 #include "Icons.h"
+#include "SecondaryTextDelegate.h"
 #include "ShortcutHint.h"
 #include "Theme.h"
 #include "TypeSourceHighlighter.h"
@@ -17,6 +18,8 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
 #include <QTextBlock>
 #include <QTextEdit>
 #include <QVBoxLayout>
@@ -48,6 +51,53 @@ class DeclarationArea final : public QWidget {
 public:
   using QWidget::QWidget;
   QSize sizeHint() const override { return {560, 300}; }
+};
+
+// The style can measure a wrapped row before deducting the icon and
+// padding. Check the text area the style will actually paint, or the
+// final line can end in an ellipsis even with the entire row visible.
+class ProblemDelegate final : public QStyledItemDelegate {
+public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+  QSize sizeHint(const QStyleOptionViewItem &option,
+                 const QModelIndex &index) const override {
+    auto size = QStyledItemDelegate::sizeHint(option, index);
+    if (option.rect.width() <= 0)
+      return size;
+    auto item = option;
+    initStyleOption(&item, index);
+    item.rect.setHeight(size.height());
+    const auto text = cellTextRect(item, *item.widget);
+    const int needed =
+        item.fontMetrics.boundingRect(text, Qt::TextWordWrap, item.text)
+            .height();
+    size.rheight() += qMax(0, needed - text.height());
+    return size;
+  }
+};
+
+// A diagnostic can wrap to several lines at the resize limit. Ask the
+// same delegate that paints it for its height at this width, before a
+// scrollbar takes space from the text. Longer lists still scroll.
+class DeclarationProblems final : public QListWidget {
+public:
+  using QListWidget::QListWidget;
+
+  bool hasHeightForWidth() const override { return true; }
+  int heightForWidth(int width) const override {
+    QStyleOptionViewItem option;
+    initViewItemOption(&option);
+    option.features |= QStyleOptionViewItem::WrapText;
+    const int frame = 2 * frameWidth();
+    option.rect = QRect(0, 0, width - frame, maximumHeight());
+    int height = frame;
+    for (int row = 0; row < count() && height < maximumHeight(); ++row) {
+      const auto index = model()->index(row, 0);
+      height += itemDelegateForIndex(index)->sizeHint(option, index).height();
+    }
+    return qMin(height, maximumHeight());
+  }
 };
 
 } // namespace
@@ -95,7 +145,8 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
   editor_->setLineWrapMode(QPlainTextEdit::NoWrap);
   body->addWidget(editor_, 1);
 
-  problems_ = new QListWidget(area);
+  problems_ = new DeclarationProblems(area);
+  problems_->setItemDelegate(new ProblemDelegate(problems_));
   problems_->setProperty("readPanel", true);
   const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
   problems_->setIconSize(QSize(side, side));

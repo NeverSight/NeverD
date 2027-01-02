@@ -13,6 +13,7 @@
 
 #include "../ResourceLimits.h"
 #include "ActionRegistry.h"
+#include "DesktopFonts.h"
 #include "ElidedLabel.h"
 #include "EmptyState.h"
 #include "FilePathEdit.h"
@@ -175,12 +176,16 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   layout->addWidget(management);
 
   auto *splitter = new QSplitter(Qt::Vertical, this);
+  splitter->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   tasks_ = new QTreeWidget(splitter);
   tasks_->setObjectName(QStringLiteral("pluginTasks"));
+  tasks_->setProperty("readPanel", true);
   tasks_->setColumnCount(4);
   tasks_->setRootIsDecorated(true);
   tasks_->setUniformRowHeights(true);
   tasks_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
+  tasks_->ensurePolished();
+  tasks_->header()->ensurePolished();
   tasks_->setMinimumHeight(tasks_->header()->sizeHint().height() +
                            kTaskTreeMinimumRows *
                                tasks_->fontMetrics().height());
@@ -198,19 +203,30 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   results_->setObjectName(QStringLiteral("pluginTaskResultPane"));
   auto *resultLayout = new QVBoxLayout(results_);
   resultLayout->setContentsMargins(0, 0, 0, 0);
+  // Keep the state with the selected task, not below its commands. A
+  // diagnostic that needs its own line wraps under the title.
+  auto *heading = new FlowLayout;
+  resultLayout->addLayout(heading);
   resultTitle_ = new QLabel(results_);
   resultTitle_->setObjectName(QStringLiteral("pluginTaskTitle"));
   resultTitle_->setTextFormat(Qt::PlainText);
+  resultTitle_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   resultTitle_->setWordWrap(true);
-  auto titleFont = resultTitle_->font();
-  titleFont.setBold(true);
-  resultTitle_->setFont(titleFont);
-  resultLayout->addWidget(resultTitle_);
+  resultTitle_->setFont(fonts::emphasized(resultTitle_->font()));
+  heading->addWidget(resultTitle_);
+  status_ =
+      new QLabel(tr("Import a process plugin to add commands."), results_);
+  status_->setObjectName(QStringLiteral("pluginTaskStatus"));
+  status_->setWordWrap(true);
+  status_->setTextFormat(Qt::PlainText);
+  status_->setProperty("statusLine", true);
+  heading->addWidget(status_);
   resultOwner_ = new QLabel(results_);
   resultOwner_->setObjectName(QStringLiteral("pluginTaskOwner"));
   resultOwner_->setTextFormat(Qt::PlainText);
   resultOwner_->setWordWrap(true);
-  makeStatusLine(*resultOwner_);
+  resultOwner_->setProperty("statusLine", true);
+  makeRowShrinkable(*resultOwner_);
   resultLayout->addWidget(resultOwner_);
   resultActions_ = new QWidget(results_);
   resultActions_->setObjectName(QStringLiteral("pluginTaskActions"));
@@ -225,12 +241,6 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   showLog_ = command(resultButtons, QStringLiteral("output"));
   showLog_->setObjectName(QStringLiteral("pluginShowLog"));
   showLog_->setCheckable(true);
-  status_ =
-      new QLabel(tr("Import a process plugin to add commands."), results_);
-  status_->setWordWrap(true);
-  status_->setTextFormat(Qt::PlainText);
-  makeStatusLine(*status_);
-  resultLayout->addWidget(status_);
   progress_ = new QProgressBar(results_);
   resultLayout->addWidget(progress_);
   views_ = new QTabWidget(results_);
@@ -238,6 +248,7 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   resultLayout->addWidget(views_, 1);
   log_ = new QPlainTextEdit(splitter);
   log_->setObjectName(QStringLiteral("pluginTaskLog"));
+  log_->setProperty("readPanel", true);
   log_->setReadOnly(true);
   log_->setMaximumBlockCount(kMaxLogRows);
   log_->setAccessibleName(tr("Plugin task log"));
@@ -247,7 +258,11 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   splitter->setStretchFactor(0, 0);
   splitter->setStretchFactor(1, 1);
   splitter->setStretchFactor(2, 0);
-  splitter->setSizes({kTaskTreeInitialHeight, 360, 80});
+  // The heading and frame shouldn't consume the initial space for rows.
+  const int treeHeight = kTaskTreeInitialHeight +
+                         tasks_->header()->sizeHint().height() +
+                         2 * tasks_->frameWidth();
+  splitter->setSizes({treeHeight, 360, 80});
   splitter->setCollapsible(1, false);
   // The splitter gives a report the spare space. Its controls define the
   // minimum; reserving 18 lines here enlarged even a short workbench.
@@ -1040,6 +1055,7 @@ void AnalysisPlugins::showResult() {
     QWidget *widget = nullptr;
     if (kind == QLatin1String("text")) {
       auto *text = new QPlainTextEdit(views_);
+      text->setProperty("readPanel", true);
       text->setReadOnly(true);
       text->setFont(Theme::instance().codeFont());
       text->setPlainText(view.value("text").toString());
@@ -1048,6 +1064,7 @@ void AnalysisPlugins::showResult() {
       const auto columns = view.value("columns").toArray();
       const auto rows = view.value("rows").toArray();
       auto *table = new QTableWidget(rows.size(), columns.size(), views_);
+      table->setProperty("readPanel", true);
       QStringList titles;
       for (const auto &column : columns)
         titles.append(column.toString());

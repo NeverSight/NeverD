@@ -447,6 +447,7 @@ void TypeLibrariesView::addLibrary() {
       empty->setVisible(!current);
       add->setEnabled(current != nullptr);
       count->setText(QStringLiteral("%1 / %2").arg(visible).arg(total));
+      setStatusTone(*count, current ? QString() : QStringLiteral("miss"));
     };
     applyFilter();
     count->setMinimumWidth(count->sizeHint().width());

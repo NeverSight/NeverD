@@ -8347,7 +8347,9 @@ response, `checkingAndCurrentDoNotShowAnEmptyNotesPane` switches the open
 dialog between both high-contrast themes. The title mark must not stay
 white against a white title bar. `releaseNotesFitWrappedText`
 compares a single wrapped paragraph with a longer one. Only the latter
-should scroll. Check the leading Skip action in both layout directions:
+should scroll at the opening width. Narrow the dialog: the build details
+can move below the version pair, but must not overlap the notes or push
+the actions out of reach. Check the leading Skip action in both layout directions:
 align the text in regular themes and the outline in high contrast.
 `NeverDUpdateCLI` checks
 `neverd --check-update` and `neverd update` against the same kind of local
@@ -8497,20 +8499,32 @@ also checks the spacing below the Effects and Sample headings. Compare
 the open and enlarged views with `NEVERD_GUI_TEST_CAPTURES` set.
 In `neverd-gui-appearance-tests`,
 `declarationActionsStayPutAtMinimumSize` opens a diagnostic at the resize
-limit. In `neverd-gui-plugin-tests`, compare two long names with the same
+limit. Read through the final member name without scrolling and check
+that the Declare button stays put.
+In `neverd-gui-plugin-tests`, compare two long names with the same
 prefix in `managerDistinguishesPluginTargetsWhenNarrow` and a partial
-icon path in `menuSettingsKeepInvalidIconsInReach`.
+icon path in `menuSettingsKeepInvalidIconsInReach`. In
+`taskActionsStayWithTheirPluginAndSelectedResult`, check the task title
+and status on one line at full width, then narrow the pane and check
+that the actions wrap without covering the result.
 
 In `neverd-gui-tests`, `localTypeFilterKeepsFocusWhileBrowsing` covers
 the transition between a match, a miss and the full list, including
 an origin-only search. Pair it with
 `typePickerWaitsForTheCurrentSearchAndRestoresThePreview` and
 `typeLibraryPickerKeepsTheVisibleChoice` to check a palette switch with
-the dialogs already open. Compare the compact type picker before and after
+the dialogs already open. A library filter miss should mark the zero
+count; clearing it should restore both the count color and the selection.
+Compare the compact type picker before and after
 searching for `LIST`: the middle of `_LIST_ENTRY` should be highlighted
 without moving the suffix. Check the score and metadata in high contrast.
-In `queryCommandsFitThePane`, zoom with text
-selected and check that only the empty pane announces the hint.
+In `queryCommandsFitThePane`, check that the list and the result share a
+bottom edge. Zoom with text selected and check that only the empty pane
+announces the hint. In `theEncodingsLabelStandsBesideTheFirstEncoding`,
+check the center of the Encodings caption against the first check mark,
+including with a taller Arabic caption. Clear all encodings and code pages:
+the warning should also describe the disabled OK button. Selecting an
+encoding clears both cues.
 
 `HighControlFlowSemantics.RejectingCallsGuardTheSuccessfulContinuation` checks that successive rejecting calls become guards around the successful return. `HighControlFlowSemantics.FinalLoopCanReleaseItsOnlyReturningArm` checks that the last loop can place its terminal exit after the loop. `HighValueForward.ReturnTheSelectedWordOnTheEdgeThatComputesIt` checks that a final if/else returns the selected full word on each defining edge. `HighValueForward.EveryLeafMustDefineTheReturnedWord` checks that an inherited value still needs the join when a leaf does not define the word. `HighValueForward.OnlyTheEmptyFinalVoidJoinCanFallThrough` checks that only an empty final void return can fall through to the closing brace. `ReturnContracts.OnlyTheImageEntryNamedByTheCortexMResetVectorIsVoid` checks that only the image entry named by a validated Cortex-M reset vector is void. `ReturnContracts.ClearingCallUsedRegistersIsNotAnIntegerResult` checks that a complete x86-64 call-used register scrub is not an integer result. `MIPSScalarCalls.LocalGOTInitialCallbackForwardsAnUntouchedArgument` checks that a writable local GOT callback forwards an untouched integer argument. `LLVMCPointerAddresses.LocalMIPSGOTWordsReachTheSameMutableCallback` checks that LLVM C keeps local MIPS GOT words on the same mutable callback. `LLVMCValues.ZeroLengthStorageKeepsItsAddressWithoutAnElement` checks that a zero-length global array keeps its address without an element initializer. `LLVMCSourcePointers.TestTheRecordPointerBeforeReadingItsFirstMember` checks that LLVM C tests a record pointer before reading its first member. `HighValueForward.AnAllowedSetKeepsTheAddressOfEachTest` checks that nested rejections of distinct scalar constants become one switch and keep each comparison address. `HighValueForward.ALoopGuardKeepsTheSentinelReadAfterTheNullCheck` checks that a short-circuited cursor check still precedes its sentinel read. `HighValueForward.ADirectFlagOrAnEagerOperatorIsNotACursorGuard` rejects a direct flag or an eager bitwise operator as such a guard. `HighValueForward.AFinalFlagUpdateKeepsTheSameWordOnBothEdges` checks that a void function can show both arms of a complementary flag update. `HighControlFlowSemantics.FallthroughKeepsOneFinalOutputStore` keeps one copy of a shared output calculation at a fallthrough join. `MIPSEntryGP.AnUnmappedDynamicLocalGOTPageNeedsStorageToo` reports a proved load of a dynamic local GOT page cell that lacks relocatable storage. `MIPSEntryGP.StaticGOTPageMustBeRebasedWhenItsCellIsRead` requires the same storage identity for a static GOT page cell. `X86SEHDisplay.NormalAndHandlerReloadsCanReachOnePointerTest` checks a common comparison after independent reloads on the normal path and in the handler. `ARM32_DirectCalls.AJoinConsultsAnUnnamedThumbCallee` checks that a joined M-profile return register can consult an unnamed Thumb callee for zero inputs or a single R0 input, and that an explicit R0 setup remains a lower bound when a secondary argument register joins. `ARM32_DirectCalls.ALoopTestCarriesThePreviousCallsClobber` follows a joined R1 clobber through a loop test. `HighFrameStoreForwarding.RetainsTheHomeOfSuccessiveInPlaceUpdates` keeps the frame home of successive in-place updates. `HighControlFlowSemantics.OnlyOneLatchArmRetriesTheHeader` keeps the header when only one latch arm retries. `HighControlFlowSemantics.UpdatedResultKeepsItsSharedReload` leaves a shared reload at the join. `HighValueForward.AGuardedRetryCallsOnlyForPresentCells` calls a guarded retry only for present cells. `HighValueForward.ALogicalDiamondMaterializesOneTruthValue` materializes one truth value from complementary constants. `HighControlFlowSemantics.MixedTerminationIsLocalToTheProvenCall` keeps a termination proof local to the proven call. `HighControlFlowSemantics.ReturnCopiesCanEndAtTheirRegisterPhi` lets return copies end at their register PHI. `HighControlFlowSemantics.ACheckedSentinelInitializesTheResult` initializes a checked result from its sentinel. `HighValueForward.AFailedGuardAndAnEmptyRangeKeepTheResultZero` keeps a failed guard and an empty range at zero. `HighValueForward.AGuardedStatusReadOnlyCallsOnTheFailurePath` calls a guarded status read only on the failure path. `FastPrototype.PointerResultNeedsTheReturnedAddressAndAFullWrite` requires the returned address and a full write for a pointer result. `X86SEHDisplay.ASecondCallbackCanRestoreTheInitialTarget` distinguishes the initial target a second callback can restore. `HighCIntegerWidths.SignedWordArithmeticNeedsOnlyIntegerTypes` keeps signed word arithmetic on integer types. `MIPSScalarCalls.DirectTailAtAnotherEntryKeepsThePhysicalLink` keeps the physical link for a direct tail at another entry. `HighValueForward.AFinalCallCannotFollowAProvedStop` keeps a final call from following a proved stop. `HighValueForward.EachCheckedCallCanFinishItsOwnCleanup` lets each checked call finish its own cleanup. `HighValueForward.AStoreAndItsChangeFlagShareTheGuard` lets a store and its change flag share the guard. `HighValueForward.ProtectedResultsKeepTheTestAfterEveryLastValue` keeps the protected test after every last value. `HighValueForward.AFinalRetryReturnsItsChosenWord` returns the chosen word from a final retry. `HighControlFlowSemantics.CountdownRetriesDoNotConsumeAnItem` keeps countdown retries off the consuming edge. `HighValueForward.AZeroTestSelectsTheIntegerLiteralAtTheJoin` selects the integer literal at the join from a zero test. `RegistrationInstructionRange.AFilterCanFollowAnIndependentCallee` lets a filter follow an independent callee. `HighControlFlowSemantics.PositiveBoundAndUnitLatchMakeOneSignedTest` recovers one signed loop test from a positive bound and a unit latch. `HighValueForward.ALoopLimitAndASampledBitKeepSeparateExits` keeps a timeout separate from a masked status test on an already captured sample. `HighSourceExpressions.SeparateVoidReturnsKeepTheirInstructionSites` keeps two bare void returns at distinct instruction sites. `HighSourceExpressions.CommonTerminalCallUsesTheValueActuallyPublished` shares one guarded publication call without rereading the slot. `HighSourceExpressions.AGuardedCursorKeepsTheFinalStoreOnZeroTrips` keeps the final terminator store even on a zero-trip fill. `LLVMCSourcePointers.AddressArithmeticCanWrapBeforeTheNullTest` checks that address addition before a null test can wrap without reading the record.
 
