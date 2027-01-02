@@ -345,7 +345,7 @@ Error inspectMachO(const MachOObjectFile &Obj, Report &Out) {
   const bool Fileset = macho_loader::isFileset(Obj);
   if (Fileset)
     Out.tables({{"images", "File Set Images"}});
-  if (!Out.Selection && (Out.wants("headers") || Out.wants(""))) {
+  if (Out.wants("headers") || Out.wants("")) {
     std::vector<UnrealSectionView> UnrealSections;
     const auto RawFile = arrayRefFromStringRef(Obj.getData());
     for (const auto &Sec : Obj.sections()) {
@@ -368,7 +368,8 @@ Error inspectMachO(const MachOObjectFile &Obj, Report &Out) {
       const bool Exec =
           (Flags & (MachO::S_ATTR_PURE_INSTRUCTIONS |
                     MachO::S_ATTR_SOME_INSTRUCTIONS)) != 0;
-      UnrealSections.push_back({Off, Addr, RawFile.slice(Off, Avail), Exec});
+      UnrealSections.push_back(
+          {Off, Addr, RawFile.slice(Off, Avail), Exec, Obj.is64Bit()});
     }
     inspectUnrealBinaryIdentity(Out, UnrealSections);
   }

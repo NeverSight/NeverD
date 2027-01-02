@@ -3541,6 +3541,313 @@ TEST_F(ObjectInspector, UnrealBuildIdentityDetectsELFAndMachOFixtures) {
   }
 }
 
+/// Build a synthetic 32-bit PE32 with .text (RVA 0x1000, file 0x200) and
+/// .rdata (RVA 0x2000, file 0x600), ImageBase = 0x00400000.
+std::string makeUnrealIdentityPE32(StringRef TextBytes, StringRef RdataBytes) {
+  std::string Bytes(0xA00, '\0');
+  Bytes[0] = 'M';
+  Bytes[1] = 'Z';
+  web::test::nativePut(Bytes, 0x3C, 0x80, 4);
+  Bytes.replace(0x80, 4, "PE\0\0", 4);
+  const size_t Coff = 0x84;
+  web::test::nativePut(Bytes, Coff + 0, 0x014Cu, 2); // IMAGE_FILE_MACHINE_I386
+  web::test::nativePut(Bytes, Coff + 2, 2, 2);       // NumberOfSections
+  web::test::nativePut(Bytes, Coff + 16, 0xE0, 2);   // SizeOfOptionalHeader (PE32)
+  web::test::nativePut(Bytes, Coff + 18, 0x0102, 2); // EXECUTABLE_IMAGE | 32BIT
+  const size_t Opt = Coff + 20;
+  web::test::nativePut(Bytes, Opt + 0, 0x10Bu, 2);       // PE32 magic
+  web::test::nativePut(Bytes, Opt + 16, 0x1000, 4);      // AddressOfEntryPoint
+  web::test::nativePut(Bytes, Opt + 28, 0x00400000u, 4); // ImageBase
+  web::test::nativePut(Bytes, Opt + 32, 0x1000, 4);      // SectionAlignment
+  web::test::nativePut(Bytes, Opt + 36, 0x200, 4);       // FileAlignment
+  web::test::nativePut(Bytes, Opt + 56, 0x3000, 4);      // SizeOfImage
+  web::test::nativePut(Bytes, Opt + 60, 0x200, 4);       // SizeOfHeaders
+  web::test::nativePut(Bytes, Opt + 92, 16, 4);          // NumberOfRvaAndSizes
+  const size_t Sec0 = Opt + 0xE0;
+  Bytes.replace(Sec0, 5, ".text");
+  web::test::nativePut(Bytes, Sec0 + 8, 0x400, 4);
+  web::test::nativePut(Bytes, Sec0 + 12, 0x1000, 4);
+  web::test::nativePut(Bytes, Sec0 + 16, 0x400, 4);
+  web::test::nativePut(Bytes, Sec0 + 20, 0x200, 4);
+  web::test::nativePut(Bytes, Sec0 + 36, 0x60000020u, 4);
+  const size_t Sec1 = Sec0 + 40;
+  Bytes.replace(Sec1, 6, ".rdata");
+  web::test::nativePut(Bytes, Sec1 + 8, 0x400, 4);
+  web::test::nativePut(Bytes, Sec1 + 12, 0x2000, 4);
+  web::test::nativePut(Bytes, Sec1 + 16, 0x400, 4);
+  web::test::nativePut(Bytes, Sec1 + 20, 0x600, 4);
+  web::test::nativePut(Bytes, Sec1 + 36, 0x40000040u, 4);
+  if (!TextBytes.empty())
+    Bytes.replace(0x200, std::min<size_t>(TextBytes.size(), 0x400),
+                  TextBytes.data(), std::min<size_t>(TextBytes.size(), 0x400));
+  if (!RdataBytes.empty())
+    Bytes.replace(0x600, std::min<size_t>(RdataBytes.size(), 0x400),
+                  RdataBytes.data(), std::min<size_t>(RdataBytes.size(), 0x400));
+  return Bytes;
+}
+
+/// Build a synthetic 32-bit little-endian ELF (e.g. ARMv7 EM_ARM = 40).
+std::string makeUnrealIdentityELF32(uint16_t Machine, StringRef TextBytes,
+                                    StringRef RodataBytes) {
+  std::string Bytes(0xC00, '\0');
+  Bytes[0] = 0x7F;
+  Bytes[1] = 'E';
+  Bytes[2] = 'L';
+  Bytes[3] = 'F';
+  Bytes[4] = 1; // ELFCLASS32
+  Bytes[5] = 1; // ELFDATA2LSB
+  Bytes[6] = 1; // EV_CURRENT
+  web::test::nativePut(Bytes, 16, 2, 2);       // ET_EXEC
+  web::test::nativePut(Bytes, 18, Machine, 2); // e_machine
+  web::test::nativePut(Bytes, 20, 1, 4);
+  web::test::nativePut(Bytes, 24, 0x401000, 4);
+  web::test::nativePut(Bytes, 32, 0xB00, 4); // e_shoff
+  web::test::nativePut(Bytes, 40, 52, 2);    // e_ehsize
+  web::test::nativePut(Bytes, 46, 40, 2);    // e_shentsize
+  web::test::nativePut(Bytes, 48, 4, 2);     // e_shnum
+  web::test::nativePut(Bytes, 50, 3, 2);     // e_shstrndx
+  if (!TextBytes.empty())
+    Bytes.replace(0x200, std::min<size_t>(TextBytes.size(), 0x400),
+                  TextBytes.data(), std::min<size_t>(TextBytes.size(), 0x400));
+  if (!RodataBytes.empty())
+    Bytes.replace(0x600, std::min<size_t>(RodataBytes.size(), 0x400),
+                  RodataBytes.data(), std::min<size_t>(RodataBytes.size(), 0x400));
+  const std::string ShNames("\0.text\0.rodata\0.shstrtab\0", 25);
+  Bytes.replace(0xA00, ShNames.size(), ShNames);
+  auto PutShdr32 = [&](size_t Idx, uint32_t NameOff, uint32_t Type,
+                       uint32_t Flags, uint32_t Addr, uint32_t Off,
+                       uint32_t Size) {
+    const size_t Base = 0xB00 + Idx * 40;
+    web::test::nativePut(Bytes, Base + 0, NameOff, 4);
+    web::test::nativePut(Bytes, Base + 4, Type, 4);
+    web::test::nativePut(Bytes, Base + 8, Flags, 4);
+    web::test::nativePut(Bytes, Base + 12, Addr, 4);
+    web::test::nativePut(Bytes, Base + 16, Off, 4);
+    web::test::nativePut(Bytes, Base + 20, Size, 4);
+    web::test::nativePut(Bytes, Base + 32, 4, 4);
+  };
+  PutShdr32(1, 1, 1, 6, 0x401000, 0x200, 0x400);
+  PutShdr32(2, 7, 1, 2, 0x402000, 0x600, 0x400);
+  PutShdr32(3, 15, 3, 0, 0, 0xA00, ShNames.size());
+  return Bytes;
+}
+
+/// Build a 2-slice Universal/Fat Mach-O wrapping two 64-bit Mach-O slices.
+std::string makeFatMachO(uint32_t Cpu0, StringRef Slice0, uint32_t Cpu1,
+                         StringRef Slice1) {
+  std::string Bytes(0x3000, '\0');
+  auto PutBE32 = [&](size_t Off, uint32_t V) {
+    support::endian::write32be(Bytes.data() + Off, V);
+  };
+  PutBE32(0, 0xCAFEBABEu); // FAT_MAGIC
+  PutBE32(4, 2);           // nfat_arch
+  // Slice 0 at 0x1000
+  PutBE32(8 + 0, Cpu0);
+  PutBE32(8 + 4, 0);
+  PutBE32(8 + 8, 0x1000);
+  PutBE32(8 + 12, static_cast<uint32_t>(Slice0.size()));
+  PutBE32(8 + 16, 12);
+  // Slice 1 at 0x2000
+  PutBE32(28 + 0, Cpu1);
+  PutBE32(28 + 4, 0);
+  PutBE32(28 + 8, 0x2000);
+  PutBE32(28 + 12, static_cast<uint32_t>(Slice1.size()));
+  PutBE32(28 + 16, 12);
+  Bytes.replace(0x1000, Slice0.size(), Slice0.data(), Slice0.size());
+  Bytes.replace(0x2000, Slice1.size(), Slice1.data(), Slice1.size());
+  return Bytes;
+}
+
+TEST_F(ObjectInspector, UnrealBuildIdentityCoversAllArchsUE3AndFutureVersions) {
+  // 1. x86-32 PE32: EngineVersionStringsTripletX86 + FEngineVersionStoreX86
+  {
+    std::string Rdata(0x200, '\0');
+    const std::string Branch = "++depot+UE4-Releases+4.7";
+    const std::string Date = "Apr 24 2015";
+    const std::string Ver = "4.7.6-2513093+++depot+UE4-Releases+4.7";
+    Rdata.replace(0x00, Branch.size(), Branch);
+    Rdata.replace(0x40, Date.size(), Date);
+    Rdata.replace(0x80, Ver.size(), Ver);
+    std::string Text;
+    auto MovEaxRet = [](uint32_t VA) {
+      std::string S(8, static_cast<char>(0xCC));
+      S[0] = static_cast<char>(0xB8);
+      web::test::nativePut(S, 1, VA, 4);
+      S[5] = static_cast<char>(0xC3);
+      return S;
+    };
+    Text += MovEaxRet(0x00402000u);
+    Text += MovEaxRet(0x00402040u);
+    Text += MovEaxRet(0x00402080u);
+    // Also add 32-bit FEngineVersionBase immediate store:
+    // mov dword [ecx], (4 | (7<<16)); mov word [ecx+4], 6; mov dword [ecx+8], 2513093
+    const uint8_t Store32[] = {
+        0xC7, 0x01, 0x04, 0x00, 0x07, 0x00,       // mov dword [ecx], 0x00070004
+        0x66, 0xC7, 0x41, 0x04, 0x06, 0x00,       // mov word [ecx+4], 6
+        0xC7, 0x41, 0x08, 0xC5, 0x58, 0x26, 0x00, // mov dword [ecx+8], 2513093
+    };
+    Text.append(reinterpret_cast<const char *>(Store32), sizeof(Store32));
+    write("ue47_x86.exe", makeUnrealIdentityPE32(Text, Rdata));
+    const auto Report = query("ue47_x86.exe", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "4.7.6");
+    EXPECT_EQ(Id->getInteger("changelist"), 2513093);
+    EXPECT_EQ(Id->getString("official_release"), "4.7.6-release");
+    bool SawTriplet = false, SawStore = false;
+    for (const auto &Item : *Id->getArray("evidence")) {
+      const auto K = Item.getAsObject()->getString("kind");
+      if (K == "engine_version_strings_x86")
+        SawTriplet = true;
+      if (K == "fengine_version_store_x86")
+        SawStore = true;
+    }
+    EXPECT_TRUE(SawTriplet);
+    EXPECT_TRUE(SawStore);
+  }
+
+  // 2. ARM64 FEngineVersionBase immediate store (movz/movk + str/strh/str)
+  {
+    std::string Text;
+    auto PushInsn = [&](uint32_t Insn) {
+      char Buf[4];
+      support::endian::write32le(Buf, Insn);
+      Text.append(Buf, 4);
+    };
+    // Build 5.6.1 CL 44394996 (0x02A569F4) into [x0]
+    PushInsn(0x528000A8u); // movz w8, #5
+    PushInsn(0x72A000C8u); // movk w8, #6, lsl #16
+    PushInsn(0xB9000008u); // str  w8, [x0, #0]
+    PushInsn(0x52800029u); // movz w9, #1
+    PushInsn(0x79000809u); // strh w9, [x0, #4]
+    PushInsn(0x528D3E8Au); // movz w10, #0x69F4
+    PushInsn(0x72A054AAu); // movk w10, #0x02A5, lsl #16
+    PushInsn(0xB900080Au); // str  w10, [x0, #8]
+    write("ue_arm64_store.elf", makeUnrealIdentityELF(183, Text, {}));
+    const auto Report =
+        query("ue_arm64_store.elf", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "5.6.1");
+    EXPECT_EQ(Id->getInteger("changelist"), 44394996);
+    EXPECT_EQ(Id->getString("official_release"), "5.6.1-release");
+    bool SawArm64Store = false;
+    for (const auto &Item : *Id->getArray("evidence"))
+      if (Item.getAsObject()->getString("kind") == "fengine_version_store_arm64")
+        SawArm64Store = true;
+    EXPECT_TRUE(SawArm64Store);
+  }
+
+  // 3. ARMv7 32-bit ELF (EM_ARM = 40): full version + branch string
+  {
+    write("libUE4_armv7.so",
+          makeUnrealIdentityELF32(
+              40, {}, "4.27.2-18319896+++UE4+Release-4.27\0++UE4+Release-4.27\0"));
+    const auto Report =
+        query("libUE4_armv7.so", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "4.27.2");
+    EXPECT_EQ(Id->getInteger("changelist"), 18319896);
+  }
+
+  // 4. Universal/Fat Mach-O: selecting slice still runs Unreal identity
+  {
+    std::string ArmSlice =
+        makeUnrealIdentityMachO("5.9.0-61469031+++UE5+Release-5.9\0");
+    std::string X64Slice =
+        makeUnrealIdentityMachO("5.9.0-61469031+++UE5+Release-5.9\0");
+    web::test::nativePut(X64Slice, 4, 0x01000007u, 4); // CPU_TYPE_X86_64
+    write("ue59_universal.macho",
+          makeFatMachO(0x01000007u, X64Slice, 0x0100000Cu, ArmSlice));
+    const auto Report =
+        query("ue59_universal.macho",
+              json::Object{{"table", "headers"}, {"slice", 1}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "5.9.0");
+    EXPECT_EQ(Id->getInteger("changelist"), 61469031);
+    EXPECT_EQ(Id->getString("official_release"), "5.9.0-release");
+  }
+
+  // 5. UE3 / UDK: exact match, declared_only, and table conflict
+  {
+    write("udk2015_exact.exe",
+          makeUnrealIdentityPE32(
+              {}, utf16leString("UDK-2015-02-CL-2424394 EngineVersion 12791")));
+    const auto Report =
+        query("udk2015_exact.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getInteger("major"), 3);
+    EXPECT_EQ(Id->getInteger("engine_version"), 12791);
+    EXPECT_EQ(Id->getInteger("changelist"), 2424394);
+    EXPECT_EQ(Id->getString("official_release"), "UDK-2015-02");
+  }
+  {
+    write("udk2015_label_only.exe",
+          makeUnrealIdentityPE32({}, "UDK-2015-02\0"));
+    const auto Report =
+        query("udk2015_label_only.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "declared_only");
+    EXPECT_EQ(Id->getInteger("major"), 3);
+    EXPECT_FALSE(Id->getString("official_release"));
+  }
+  {
+    write("udk2015_conflict.exe",
+          makeUnrealIdentityPE32({}, "UDK-2015-02-CL-9999999\0"));
+    const auto Report =
+        query("udk2015_conflict.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "conflict");
+  }
+
+  // 6. Future versions (5.10.0 and hypothetical 6.0.0) -> declared_only, never rejected!
+  {
+    write("ue510.exe",
+          makeUnrealIdentityPE({}, "5.10.0-70000001+++UE5+Release-5.10\0"));
+    const auto R510 = query("ue510.exe", json::Object{{"table", "headers"}});
+    const auto *Id510 =
+        R510.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id510, nullptr);
+    EXPECT_EQ(Id510->getString("state"), "declared_only");
+    EXPECT_EQ(Id510->getString("version"), "5.10.0");
+    EXPECT_EQ(Id510->getInteger("changelist"), 70000001);
+    EXPECT_EQ(Id510->getString("branch"), "++UE5+Release-5.10");
+
+    write("ue60.exe",
+          makeUnrealIdentityPE({}, "6.0.0-80000001+++UE6+Release-6.0\0"));
+    const auto R60 = query("ue60.exe", json::Object{{"table", "headers"}});
+    const auto *Id60 =
+        R60.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id60, nullptr);
+    EXPECT_EQ(Id60->getString("state"), "declared_only");
+    EXPECT_EQ(Id60->getString("version"), "6.0.0");
+    EXPECT_EQ(Id60->getInteger("major"), 6);
+    EXPECT_EQ(Id60->getInteger("changelist"), 80000001);
+    EXPECT_EQ(Id60->getString("branch"), "++UE6+Release-6.0");
+  }
+}
+
 } // namespace
 } // namespace neverd::object
 

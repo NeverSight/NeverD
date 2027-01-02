@@ -393,6 +393,11 @@ void inspectUnrealBinaryIdentity(Report &Out,
              Identity.MatchedRelease->Tag.str(),
              "Verified official release table match (" +
                  Identity.MatchedRelease->Source.str() + ")"});
+  } else if (Identity.MatchedUDKRelease) {
+    Out.add({"unreal.engine_identity.release", "Official UDK release",
+             Identity.MatchedUDKRelease->Label.str(),
+             "Verified official UDK release table match (" +
+                 Identity.MatchedUDKRelease->Source.str() + ")"});
   }
   if (Identity.DeclaredBuildId) {
     Out.add({"unreal.engine_identity.build_id", "Declared module Build ID",
