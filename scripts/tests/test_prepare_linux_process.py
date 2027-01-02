@@ -3098,6 +3098,24 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "standalone"):
                 module_options(self.kernel, self.module, {}, kernel_id="core", **{key: dict})
 
+    def test_debugfs_returns_are_selected_once(self):
+        policy = dict(debugfs="off")
+        opts = {"environment": dict(driver_policy=policy)}
+        result = module_options(self.kernel, self.module, opts, gki_from_image=True)
+        self.assertEqual(result["environment"]["gki"], "android15-6.6")
+        for legacy in (False, True):
+            policy["debugfs_bool_ulong_dentry"] = legacy
+            result = module_options(self.kernel, self.module, opts)
+            self.assertEqual(result["environment"]["driver_policy"], policy)
+            with self.assertRaisesRegex(ValueError, "choose gki"):
+                module_options(self.kernel, self.module, opts, gki_from_image=True)
+        policy["debugfs_bool_ulong_dentry"] = 1
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            module_options(self.kernel, self.module, opts)
+        policy.pop("debugfs")
+        with self.assertRaisesRegex(ValueError, "requires debugfs off"):
+            module_options(self.kernel, self.module, opts)
+
     def test_kvmalloc_flags_follow_one_policy(self):
         heap = dict(size=4096, fill=165, vmalloc_size=12288)
         opts = {"environment": dict(heap=heap, kernel_page_size=4096)}

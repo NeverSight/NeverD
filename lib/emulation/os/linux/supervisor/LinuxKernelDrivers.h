@@ -60,6 +60,7 @@ struct KernelDriverPolicy {
   };
   std::optional<SoftIRQ> BottomHalves;
 
+  std::optional<bool> DebugFSBoolULongDentry;
   bool DebugFSOff = false, NoReschedule = false, NoPCIDevices = false;
   bool NoNetworkDevices = false, NoACPIDevices = false;
   bool NoACPITables = false, ACPIResourceChecksOff = false;

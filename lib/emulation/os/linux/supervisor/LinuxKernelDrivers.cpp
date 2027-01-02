@@ -384,6 +384,7 @@ KernelDriverPolicy::decode(const j::Value &Input) {
                          "hyperv_initialized",
                          "drm_debug",
                          "debugfs",
+                         "debugfs_bool_ulong_dentry",
                          "need_resched",
                          "softirqs",
                          "pointer_ids",
@@ -669,6 +670,10 @@ KernelDriverPolicy::decode(const j::Value &Input) {
       return failure("driver_policy.debugfs only supports off");
     P.DebugFSOff = true;
   }
+  if (auto E = ReadFlag("debugfs_bool_ulong_dentry", P.DebugFSBoolULongDentry))
+    return std::move(E);
+  if (P.DebugFSBoolULongDentry && !P.DebugFSOff)
+    return failure("debugfs_bool_ulong_dentry requires debugfs off");
   if (auto *V = O->get("drm_debug")) {
     auto Mask = number(V, "drm_debug");
     if (!Mask)
@@ -694,6 +699,8 @@ j::Object KernelDriverPolicy::report() const {
     O["drm_debug"] = "0x" + llvm::utohexstr(*DRMDebug);
   if (DebugFSOff)
     O["debugfs"] = "off";
+  if (DebugFSBoolULongDentry)
+    O["debugfs_bool_ulong_dentry"] = *DebugFSBoolULongDentry;
   if (NoReschedule)
     O["need_resched"] = false;
   if (BottomHalves) {

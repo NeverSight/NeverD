@@ -849,6 +849,27 @@ extern void *debugfs_lookup(const char *, void *);
 extern void debugfs_lookup_and_remove(const char *, void *);
 extern void debugfs_remove(void *);
 
+extern void *old_bool(const char *, unsigned short, void *,
+                      _Bool *) __asm__("debugfs_create_bool");
+extern void *old_ulong(const char *, unsigned short, void *,
+                       Word *) __asm__("debugfs_create_ulong");
+extern void debugfs_create_bool(const char *, unsigned short, void *, _Bool *);
+extern void debugfs_create_ulong(const char *, unsigned short, void *, Word *);
+
+Word guest_debugfs_value_abi(Word legacy) {
+  _Bool flag = 1;
+  Word number = 0x1234;
+  if (legacy) {
+    if (old_bool("flag", 0444, 0, &flag) != (void *)-1L ||
+        old_ulong("number", 0600, 0, &number) != (void *)-1L)
+      return 1;
+  } else {
+    debugfs_create_bool("flag", 0444, 0, &flag);
+    debugfs_create_ulong("number", 0600, 0, &number);
+  }
+  return flag && number == 0x1234 ? 42 : 2;
+}
+
 Word guest_debugfs_disabled(Word mode) {
   if (mode == 1) {
     debugfs_remove(platform);

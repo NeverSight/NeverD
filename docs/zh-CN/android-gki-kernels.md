@@ -102,6 +102,8 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 [内核虚拟页](linux-kernel.md#分配内核虚拟页)也按分支决定 `kvmalloc` 能否回退。请求超过一页且普通堆没有足够大的块时，两个 5.10 分支和 [Android 14 的 5.15](https://android.googlesource.com/kernel/common/+/9938d39e2fe99593abe347df3b82ea2f85c83d1d/mm/util.c#598) 要求具备完整的 `GFP_KERNEL` 位。[Android 13 的 5.15](https://android.googlesource.com/kernel/common/+/0b6028f1f30da3c2143bb40eee912c4974108e5c/mm/util.c#595) 和 6.1 至 6.18 的固定版本只检查 `__GFP_DIRECT_RECLAIM`。指定 GKI 时省略 `heap.kvmalloc_requires_gfp_kernel`。
 
+设置 `driver_policy.debugfs` 为 `"off"` 时，两个 5.10 分支中的 [`debugfs_create_bool`](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/debugfs/file.c#888) 和 [`debugfs_create_ulong`](https://android.googlesource.com/kernel/common/+/b9c8cb19d426ec591e0a34dcc2d8638147e4ebc1/fs/debugfs/file.c#623) 返回目录项错误指针。从 5.15 起[两者均无返回值](https://android.googlesource.com/kernel/common/+/0b6028f1f30da3c2143bb40eee912c4974108e5c/fs/debugfs/file.c#614)。选择 GKI 时请省略 `driver_policy.debugfs_bool_ulong_dentry`。
+
 此选择还决定[等待回放](linux-kernel.md#回放驱动等待)中 `msleep` 和 `msleep_interruptible` 的初始超时节拍数。选择 GKI 时需省略 `msleep_extra_tick`。到 6.6 为止，超时值为 `msecs_to_jiffies(msecs) + 1`。6.12 和 6.18 直接使用转换结果。到 6.12 为止实现在 `kernel/time/timer.c`，6.18 则在 `kernel/time/sleep_timeout.c`。范围等待使用 `include/linux/sched.h` 中的状态和 `include/linux/delay.h` 中的封装。
 
 各版本 `lib/kstrtox.c` 中的 `kstrtobool` 都按前缀识别 `y/n`、`1/0` 和 `on/of`，忽略大小写。6.1、6.6 和 6.12 还识别 `t/f`。6.18 在此基础上增加 `e/d`。本地修改版可以按[实测输入](linux-kernel.md#模块参数转换)选择对应的 `kstrtobool` 模式。

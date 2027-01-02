@@ -426,6 +426,11 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     auto P = KernelDriverPolicy::decode(*V);
     if (!P)
       return P.takeError();
+    if (C.GKI && P->DebugFSOff) {
+      if (P->DebugFSBoolULongDentry)
+        return failure("choose gki or driver_policy.debugfs_bool_ulong_dentry");
+      P->DebugFSBoolULongDentry = C.GKI->DebugFSBoolULongDentry;
+    }
     C.DriverPolicy = *P;
   }
   if (const auto *V = O->get("deferred_work")) {

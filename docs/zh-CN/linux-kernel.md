@@ -3884,6 +3884,8 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 - `drm_debug` 是空描述符形式的 `___drm_dbg` 和 [`__drm_dev_dbg`](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/drm_print.c#L312-L329) 使用的[类别掩码](https://github.com/torvalds/linux/blob/v7.0/include/drm/drm_print.h#L138-L156)。i386 使用 32 位，x86-64 和 arm64 使用 64 位。启用的类别记录格式化文本、级别 7 和 `drm_category`，设备版本还记录来宾地址 `device`。未启用的类别跳过格式串和设备检查。暂不支持动态 DRM 描述符。
 - `"debugfs":"off"` 选择[禁用 debugfs](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/inode.c#L882-L905)。`debugfs_initialized` 返回假，`debugfs_lookup` 返回空指针。创建目录或普通文件时返回 [`ERR_PTR(-EPERM)`](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/inode.c#L322-L328)，涵盖 [full 和 short 接口](https://github.com/torvalds/linux/blob/v7.0/fs/debugfs/inode.c#L342-L350)及 unsafe 变体。[`debugfs_create_blob`](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/file.c#L1082-L1088) 先提取权限位，再返回同样的错误指针。`debugfs_create_file_size` 和 `debugfs_lookup_and_remove` 无副作用。[数值和数组接口](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/file.c#L514-L1245)使用 `debugfs_create_` 前缀，支持的后缀有 `u8`、`u16`、`u32`、`u64`、`x8`、`x16`、`x32`、`x64`、`size_t`、`atomic_t`、`str`、`regset32` 和 `u32_array`。这些接口检查普通文件模式，不读取或改写数据，无返回值。[`debugfs_remove`](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/inode.c#L769-L772) 即使未提供此选项也接受空指针和错误指针。此模式不允许删除活动项，也不创建文件系统。
 
+禁用 debugfs 后，`debugfs_create_bool` 和 `debugfs_create_ulong` 遵循[所选 GKI](android-gki-kernels.md) 的原型。两个 5.10 分支返回 `ERR_PTR(-EPERM)`，从 5.15 起无返回值。不选 GKI 时仍按 `void` 处理。旧原型可显式配置 `driver_policy.debugfs_bool_ulong_dentry` 为 `true`。该开关要求 `"debugfs":"off"`，不能与 GKI 标签并用。
+
 ### 匹配来宾 DMI 机型信息
 
 将 `X64-dmi-O2.ko` 或 `AArch64-dmi-O2.ko` 绑定为 `demo`。下例核对模块内的匹配表，包括 OEM 字符串精确匹配，并返回指向 `Beam 7` 的稳定只读指针。

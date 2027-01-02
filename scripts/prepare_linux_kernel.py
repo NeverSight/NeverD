@@ -4317,11 +4317,17 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     else:
         policy = env.get("driver_policy")
         boolean_queries = ("usb_disabled", "firmware_drivers_only", "hyperv_initialized",
-                           "acpi_resources_enforced", "probe_enomem_log", "probe_deferred_debug")
+                           "acpi_resources_enforced", "probe_enomem_log", "probe_deferred_debug",
+                           "debugfs_bool_ulong_dentry")
         idle_subsystems = ("rcu_callbacks", "mmu_notifier_callbacks", "vga_switcheroo", "acpi_tables")
         idle_queues = set()
         if isinstance(policy, dict):
             idle_queues = check_idle_queues(arch, policy)
+            if "debugfs_bool_ulong_dentry" in policy:
+                if policy.get("debugfs") != "off":
+                    raise ValueError("debugfs_bool_ulong_dentry requires debugfs off")
+                if gki_from_image or "gki" in env:
+                    raise ValueError("choose gki or driver_policy.debugfs_bool_ulong_dentry")
             if policy.get("cxl_einj", "off") != "off":
                 raise ValueError("driver_policy.cxl_einj only supports off")
             if "acpi_resource_checks" in policy and (policy["acpi_resource_checks"] != "off" or

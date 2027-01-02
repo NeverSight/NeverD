@@ -33,6 +33,7 @@ struct GKIContract {
   BitmapABI Bitmap;
   bool StackMatchNumber;
   bool KVMallocRequiresGFPKernel;
+  bool DebugFSBoolULongDentry;
 };
 
 inline const GKIContract *gkiContract(llvm::StringRef Name) {
@@ -40,7 +41,7 @@ inline const GKIContract *gkiContract(llvm::StringRef Name) {
 #define NEVERD_LINUX_GKI_KERNEL(ID, Label, Bool, ExtraTick, EmptyOF, ScanByte, \
                                 WaitPriority, WakeCount, SeparateExclusive,    \
                                 WaitState, NextArgs, ClampNth, StackNumber,    \
-                                KVKernel, ...)                                 \
+                                KVKernel, DebugFSDentry, ...)                  \
   {AndroidGKIKernel::ID,                                                       \
    Label,                                                                      \
    BoolPrefixes::Bool,                                                         \
@@ -51,7 +52,8 @@ inline const GKIContract *gkiContract(llvm::StringRef Name) {
    WaitState,                                                                  \
    {NextArgs, ClampNth},                                                       \
    StackNumber,                                                                \
-   KVKernel},
+   KVKernel,                                                                   \
+   DebugFSDentry},
 #include "neverd/emulation/LinuxGKIKernels.def"
 #undef NEVERD_LINUX_GKI_KERNEL
   };
