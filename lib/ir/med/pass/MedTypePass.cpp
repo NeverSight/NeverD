@@ -2372,6 +2372,8 @@ class EntryParameterValues {
     return {Value.Kind, Value.Id, Value.SSAVer};
   }
 
+  using Homes = std::map<int64_t, size_t>;
+
   // At low optimization levels an argument often goes straight to a
   // frame slot. Follow only a whole-word reload of that same entry value,
   // not every use of the slot or of the destination register.
@@ -2381,14 +2383,31 @@ class EntryParameterValues {
         Function.Blocks.empty())
       return;
     const auto &Entry = Function.Blocks.front();
-    if (!Entry.Preds.empty() || !Entry.ExceptionalPreds.empty())
+    if (!Entry.Preds.empty() || Entry.isRuntimeEntry())
       return;
     EntryStackOffsetProof Stack(Function, TRI.TheArch, BinaryFormat::Unknown,
                                 Function.EntryKind);
-    std::map<int64_t, size_t> Slots;
+    Homes Initial;
+    scanSpillBlock(Entry, Initial, Stack, TRI, FrameLocalLeaves);
+    // One ordinary split, not a join. Copy the small set of live
+    // parameter homes independently for the two arms of the test.
+    if (Initial.empty() || Entry.Succs.empty() || Entry.Succs.size() > 2)
+      return;
+    for (const auto &B : Function.Blocks) {
+      if (B.Preds.size() != 1 || B.Preds.front() != Entry.Id ||
+          B.isRuntimeEntry() || !llvm::is_contained(Entry.Succs, B.Id))
+        continue;
+      Homes Arm = Initial;
+      scanSpillBlock(B, Arm, Stack, TRI, FrameLocalLeaves);
+    }
+  }
+
+  void scanSpillBlock(const MedBlock &B, Homes &Slots,
+                      EntryStackOffsetProof &Stack, const TargetRegInfo &TRI,
+                      const std::set<va_t> &FrameLocalLeaves) {
     const int64_t Word = PointerBytes;
     const MedVar *CurrentSP = nullptr;
-    for (const auto &Op : Entry.Ops) {
+    for (const auto &Op : B.Ops) {
       if (Op.Output.Kind == MedVar::Reg &&
           Op.Output.RegOff == TRI.StackPointer) {
         Slots.clear();
@@ -2407,6 +2426,16 @@ class EntryParameterValues {
           continue;
         }
       }
+      // The protector can read the ABI thread word between a parameter
+      // spill and its first use. This plain read cannot replace a frame
+      // value. Its following save still needs the usual overlap check.
+      if (Op.Opcode == NdOp::LOAD &&
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default &&
+          Op.MemoryOrdering == NdMemoryOrdering::None && Op.NumInputs == 1 &&
+          Op.Inputs[0].isConst() &&
+          isThreadStackGuardWord(TRI.TheArch, Op.MemoryAddressSpace,
+                                 Op.Inputs[0].ConstVal, Op.Output.Size))
+        continue;
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
           Op.Opcode == NdOp::INTRINSIC ||
           safety::detail::isAtomicMemoryAccess(Op.Opcode) ||
@@ -2417,10 +2446,8 @@ class EntryParameterValues {
         continue;
       }
       if (Op.Opcode == NdOp::STORE) {
-        // Only aligned words can coexist without overlap. A partial or
-        // unknown write invalidates all outstanding spill proofs.
         const auto *Stored = safety::detail::storedValue(Op);
-        if (!Stored || Stored->Size != PointerBytes || Op.NumInputs != 2) {
+        if (!Stored || !Stored->Size || Op.NumInputs != 2) {
           Slots.clear();
           continue;
         }
@@ -2428,14 +2455,23 @@ class EntryParameterValues {
         if (!Index && Slots.empty())
           continue;
         const auto Offset = Stack.offset(Op.Inputs[0]);
-        if (!Offset || *Offset % Word != 0) {
+        if (!Offset) {
           Slots.clear();
           continue;
         }
-        if (Index && *Offset <= -Word && !Op.Dead)
+        // A nearby smaller scalar need not replace a pointer. Drop all
+        // touched homes, including one straddling the first byte written.
+        auto Touched = [&](const auto &Home) {
+          return safety::detail::stackRangesOverlap(Home.first, PointerBytes,
+                                                    *Offset, Stored->Size);
+        };
+        auto First = Slots.lower_bound(*Offset);
+        if (First != Slots.begin() && Touched(*std::prev(First)))
+          --First;
+        while (First != Slots.end() && Touched(*First))
+          First = Slots.erase(First);
+        if (Index && *Offset <= -Word && *Offset % Word == 0 && !Op.Dead)
           Slots[*Offset] = *Index;
-        else
-          Slots.erase(*Offset);
       } else if (!Slots.empty() && Op.Opcode == NdOp::LOAD &&
                  Op.NumInputs == 1 && Op.Output.Kind == MedVar::Temp &&
                  Op.Output.Id >= 0 && Op.Output.Size == PointerBytes &&

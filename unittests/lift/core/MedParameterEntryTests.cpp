@@ -806,16 +806,48 @@ TEST(MedParameterEntry, OnlyAnIntactSpillCarriesAPointerRole) {
     AcrossLocalLeaf,
     BelowCallSP,
     SegmentedRead,
+    ThreadGuard,
+    DisjointByte,
+    Split,
+    SplitOverwrite,
+    SplitCall,
+    SplitJoin,
+    SplitExceptional,
+    CrossesBeginning,
+    GuardOverwritesSpill,
+    WrongSegment,
+    OrderedGuard,
     TableIndex
   };
   for (Arch Target : {Arch::X64, Arch::ARM, Arch::AArch64})
     for (bool Forward : {false, true})
-      for (auto Mode :
-           {Exact, DisjointStore, DifferentSlot, NarrowRead, PartialOverwrite,
-            UnknownWrite, AcrossCall, AcrossLocalLeaf, BelowCallSP,
-            SegmentedRead, TableIndex}) {
+      for (auto Mode : {Exact,
+                        DisjointStore,
+                        DifferentSlot,
+                        NarrowRead,
+                        PartialOverwrite,
+                        UnknownWrite,
+                        AcrossCall,
+                        AcrossLocalLeaf,
+                        BelowCallSP,
+                        SegmentedRead,
+                        ThreadGuard,
+                        DisjointByte,
+                        Split,
+                        SplitOverwrite,
+                        SplitCall,
+                        SplitJoin,
+                        SplitExceptional,
+                        CrossesBeginning,
+                        GuardOverwritesSpill,
+                        WrongSegment,
+                        OrderedGuard,
+                        TableIndex}) {
         if ((Forward && Mode == TableIndex) ||
-            (Target != Arch::X64 && Mode == SegmentedRead))
+            (Target != Arch::X64 &&
+             (Mode == SegmentedRead || Mode == ThreadGuard ||
+              Mode == GuardOverwritesSpill || Mode == WrongSegment ||
+              Mode == OrderedGuard)))
           continue;
         SCOPED_TRACE(unsigned(Target));
         SCOPED_TRACE(Forward);
@@ -864,6 +896,30 @@ TEST(MedParameterEntry, OnlyAnIntactSpillCarriesAPointerRole) {
           ++Adjusted.SSAVer;
         }
         Emit(NdOp::STORE, {At(2 * Word), Arg});
+        if (Mode == ThreadGuard || Mode == GuardOverwritesSpill ||
+            Mode == WrongSegment || Mode == OrderedGuard) {
+          auto Guard = Emit(NdOp::LOAD, {MedVar::makeConst(0x28, Word)}, Word);
+          auto &Load = Block.Ops.back();
+          Load.MemoryAddressSpace = Mode == WrongSegment
+                                        ? NdMemoryAddressSpace::X86GS
+                                        : NdMemoryAddressSpace::X86FS;
+          if (Mode == OrderedGuard)
+            Load.MemoryOrdering = NdMemoryOrdering::Acquire;
+          Emit(NdOp::STORE,
+               {At(Mode == GuardOverwritesSpill ? 2 * Word : Word), Guard});
+        }
+        const size_t Boundary = Block.Ops.size();
+        const bool AcrossEdge = Mode == Split || Mode == SplitOverwrite ||
+                                Mode == SplitCall || Mode == SplitJoin ||
+                                Mode == SplitExceptional;
+        if (Mode == DisjointByte || AcrossEdge)
+          Emit(NdOp::STORE, {At(2 * Word + 1), MedVar::makeConst(7, 1)});
+        if (Mode == CrossesBeginning)
+          Emit(NdOp::STORE, {At(2 * Word + 1), MedVar::makeConst(0, 2)});
+        if (Mode == SplitOverwrite)
+          Emit(NdOp::STORE, {At(Word + 1), MedVar::makeConst(0, 1)});
+        if (Mode == SplitCall)
+          Emit(NdOp::CALL, {MedVar::makeConst(0x3000, Word)});
         if (Mode == DisjointStore)
           Emit(NdOp::STORE, {At(Word), MedVar::makeConst(0, Word)});
         if (Mode == PartialOverwrite)
@@ -901,10 +957,32 @@ TEST(MedParameterEntry, OnlyAnIntactSpillCarriesAPointerRole) {
             Offset.Provenance = ConstantAddressProvenance::DataAddress;
           Emit(NdOp::LOAD, {Emit(NdOp::INT_ADD, {Value, Offset}, Word)}, 4);
         }
+        if (AcrossEdge) {
+          MedBlock Next;
+          Next.Id = 1;
+          Next.Preds = {Block.Id};
+          Block.Succs = {Next.Id, 2};
+          if (Mode == SplitJoin)
+            Next.Preds.push_back(2);
+          if (Mode == SplitExceptional)
+            Next.Role = MedBlockRole::HandlerResume;
+          Next.Ops.assign(Block.Ops.begin() + Boundary, Block.Ops.end());
+          Block.Ops.resize(Boundary);
+          if (Forward)
+            Caller.CallInfos.front().BlockId = Next.Id;
+          Caller.Blocks.push_back(std::move(Next));
+          auto &Other = Caller.Blocks.emplace_back();
+          Other.Id = 2;
+          Other.Preds = {0};
+          if (Mode == SplitJoin)
+            Other.Succs = {1};
+        }
         std::vector<MedFunc> Functions{Caller, Callee};
         propagateForwardedPointerParams(Functions, Target, {0x4000});
         ASSERT_EQ(Functions[0].TypedParams.size(), 1u);
         const bool Pointer = Mode == Exact || Mode == DisjointStore ||
+                             Mode == ThreadGuard || Mode == DisjointByte ||
+                             Mode == Split ||
                              (Target == Arch::X64 && Mode == AcrossLocalLeaf);
         EXPECT_EQ(Functions[0].TypedParams[0].Type->Kind,
                   Pointer ? NdTypeKind::Ptr : NdTypeKind::Int);
