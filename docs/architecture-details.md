@@ -33409,6 +33409,16 @@ Check both entries for uses that contradict the argument count. Keep
 the handler's declared parameter name and leave the table membership
 unchanged.
 
+On Android 12 images without BTF, require a complete checked CFI range
+of arm64 wrappers before using the same frame declaration outside the
+dispatch tables. Two distinct strong implementations and their slots
+must already have the table ABI. A weak fallback can occupy a slot but
+cannot establish or receive this declaration. Keep unlisted handlers
+out of the dispatch tables and reject aliases, repeated names and
+contradictory entry tests. A table-backed first slot may repeat the
+same local spelling exactly twice at the range boundary. Count it
+once and reject any additional label.
+
 For a Clang CFI jump table, require linked bounds, a complete `B` or
 `BTI c` and `B` slot and a matching implementation label outside the table.
 The executable slot occupies four or eight bytes. A single public definition

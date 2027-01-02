@@ -5989,6 +5989,62 @@ def check_embedded_extents(neverd, folder):
         assert sizes(repeated(word))[0x200] == 0, hex(word)
 
 
+def check_cfi_frame_group(neverd, folder):
+    path, output = folder / "kernel", folder / "frame.c"
+    link, base = 0xFFFF800012000000, 0x540000
+    table, jt = 0x800, 0x600
+    name = "__arm64_compat_sys_unlisted"
+    opts = [str(path), "--loader=binary", "--processor=aarch64",
+            f"--load-base={base:#x}", "--no-debug", f"--func={base + 0x240:#x}"]
+
+    def build(step, *, repeat=False, weak=False, binding="T", alias=False,
+              conflict=False, broken=False, prefix=True,
+              boundary=None, third_copy=False, unlisted_copy=False):
+        extra = [(table, "D__start_rodata"), (table, "Dsys_call_table"),
+                 (table + 16, "D__end_rodata")]
+        if boundary:
+            extra.append((jt + step, boundary))
+            if third_copy:
+                extra.append((jt + step, boundary))
+        if unlisted_copy:
+            extra.append((jt + 3 * step, "t" + name + ".cfi_jt"))
+        if alias:
+            extra.append((0x240, "Tother_handler"))
+        data = unlabelled_cfi_group(
+            step, first="T__arm64_sys_one",
+            second=("W" if weak else "T") + "__arm64_sys_two",
+            third=binding + (name if prefix else "unrelated"), extra=extra)
+        first = link + jt + step
+        struct.pack_into("<QQ", data, table, first, first if repeat else first + step)
+        if broken:
+            struct.pack_into("<I", data, jt + 4 * step - 4, RET)
+        if conflict:
+            # cmp x1, #0; mov w0, #7; ret
+            struct.pack_into("<III", data, 0x244, 0xF100003F, 0x528000E0, RET)
+        return data
+
+    def typed(action, data):
+        path.write_bytes(data)
+        subprocess.run([neverd, action, *opts, "-o", str(output)], check=True)
+        text = output.read_text()
+        assert "return " in text, text
+        return "regs" in text.split("{", 1)[0]
+
+    for action in ("decompile", "fast-decompile"):
+        for step in (4, 8):
+            assert typed(action, build(step)), (action, step, output.read_text())
+        repeated = "t__arm64_sys_one.cfi_jt"
+        assert typed(action, build(8, boundary=repeated)), output.read_text()
+        for options in (dict(boundary="tunrelated.cfi_jt"), dict(unlisted_copy=True),
+                        dict(boundary="T" + repeated[1:]),
+                        dict(boundary="Dunrelated"),
+                        dict(boundary=repeated, third_copy=True),
+                        dict(repeat=True), dict(weak=True), dict(binding="W"),
+                        dict(binding="t"), dict(alias=True), dict(broken=True),
+                        dict(prefix=False), dict(conflict=True)):
+            assert not typed(action, build(8, **options)), (action, options, output.read_text())
+
+
 def check_syscall_wrapper_tables(neverd, folder):
     path, output = folder / "kernel", folder / "syscalls.c"
     link, base = 0xFFFF800012000000, 0x540000
@@ -6064,7 +6120,8 @@ def check_syscall_wrapper_tables(neverd, folder):
         for at in (0x200, 0x220, 0x240):
             struct.pack_into("<III", data, at, BTI, 0xD28000E0, RET)
         if test_input:
-            struct.pack_into("<I", data, 0x224, 0xB4000021)  # cbz x1, next
+            # Preserve the explicit result under test after cbz x1, next.
+            struct.pack_into("<III", data, 0x224, 0xB4000021, 0xD28000E0, RET)
         struct.pack_into("<QQ", data, table, link + table_entry, 0)
         data[0x820:0x820 + len(btf)] = btf
         return data
@@ -14438,6 +14495,7 @@ def main():
             check_preserved_destination(args.neverd, Path(directory))
             check_embedded_extents(args.neverd, Path(directory))
             check_syscall_wrapper_tables(args.neverd, Path(directory))
+            check_cfi_frame_group(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
             check_legacy_bss(args.neverd, Path(directory))
             check_register_bank_leaf(args.neverd, Path(directory))

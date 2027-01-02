@@ -2717,6 +2717,15 @@ bool KernelTextNames::soleLocal(size_t Index, llvm::StringRef Expected) const {
   });
 }
 
+bool KernelTextNames::repeatedLocal(size_t Index,
+                                    llvm::StringRef Expected) const {
+  unsigned Count = 0;
+  const bool Other = visitNames(Index, [&](llvm::StringRef Name, bool) {
+    return ++Count > 2 || !Name.consume_front("t") || Name != Expected;
+  });
+  return !Other && Count == 2;
+}
+
 bool KernelTextNames::labelledSlot(size_t Index, llvm::StringRef Slot) const {
   bool Found = false, Label = false;
   const bool Bad = visitNames(Index, [&](llvm::StringRef Name, bool) {

@@ -199,6 +199,8 @@ struct KernelTextNames {
   bool localDefinition(size_t Index, llvm::StringRef Expected) const;
   /// An unaliased local t with this exact spelling.
   bool soleLocal(size_t Index, llvm::StringRef Expected) const;
+  /// Exactly two local text labels of the same spelling at one address.
+  bool repeatedLocal(size_t Index, llvm::StringRef Expected) const;
   /// Exactly the strong host label and its KVM_NVHE_ALIAS spelling.
   bool nvhePair(size_t Index, llvm::StringRef Host) const;
   /// A local jump-table slot and the local type label at the same address.
