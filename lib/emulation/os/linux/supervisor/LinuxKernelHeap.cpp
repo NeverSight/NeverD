@@ -15,6 +15,7 @@
 #include "neverd/emulation/CPU.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <bit>
@@ -24,6 +25,7 @@ namespace {
 using namespace limits::emulation;
 constexpr uint64_t ZeroSizePtr = 16;
 constexpr uint32_t GFPZero = 0x100, GFPNoFail = 0x8000;
+constexpr uint32_t GFPThisNode = 0x200000;
 constexpr uint32_t GFPZones = 0x7; // DMA, HIGHMEM, DMA32
 
 llvm::Error initialize(ExecutionBackend &CPU, uint64_t Address, uint64_t Bytes,
@@ -122,6 +124,62 @@ llvm::Error KernelMemoryPages::write(ExecutionBackend &CPU, uint64_t Address,
   return writeMemoryInfo<8>(CPU, Address, Transferred, Info);
 }
 
+llvm::StringRef KernelHeap::vmallocHelper(llvm::StringRef Name) {
+  if (Name == "vfree" || Name == "is_vmalloc_addr")
+    return Name;
+  Name.consume_back("_noprof");
+  if (Name == "vmalloc" || Name == "vzalloc" || Name == "__vmalloc" ||
+      Name == "vmalloc_node" || Name == "vzalloc_node" ||
+      Name == "vmalloc_array" || Name == "__vmalloc_array" ||
+      Name == "vcalloc" || Name == "__vcalloc")
+    return Name;
+  return {};
+}
+
+llvm::Expected<uint64_t> KernelHeap::allocateVirtual(ExecutionBackend &CPU,
+                                                     llvm::StringRef Helper,
+                                                     const uint64_t (&Args)[3],
+                                                     uint64_t &Transferred) {
+  const bool FlagsArgument = Helper.consume_front("__");
+  const bool Array = Helper == "vmalloc_array" || Helper == "vcalloc";
+  if (Helper.consume_back("_node") && uint32_t(Args[1]) != UINT32_MAX)
+    return failure("virtual kernel heap requires NUMA_NO_NODE");
+  const uint32_t Flags = FlagsArgument ? Args[Array ? 2 : 1] : 0;
+  if (Flags & (GFPZones | GFPNoFail | GFPThisNode))
+    return failure(
+        "unsupported virtual allocation zone, node or no-fail policy");
+  const bool Zero =
+      Helper == "vzalloc" || Helper == "vcalloc" || (Flags & GFPZero);
+  const uint64_t Width = Array ? Args[1] : 1;
+  // Check the product before multiplying, including a guest size_t overflow.
+  if (!Args[0] || !Width || Args[0] > VmallocSize / Width) {
+    ++Failed;
+    return 0;
+  }
+  if (Live.size() >= kLinuxKernelMaxAllocations)
+    return failure("kernel allocation tracking limit exhausted");
+  const uint64_t Count = Args[0] * Width;
+  const uint64_t Block = llvm::alignTo(Count, VmallocPage);
+  // First fit in address order. Slab blocks live below this disjoint range.
+  uint64_t Address = vmallocBase();
+  for (auto I = Live.lower_bound(Address); I != Live.end(); ++I) {
+    if (I->first - Address >= Block)
+      break;
+    Address = I->first + I->second.Block;
+  }
+  if (Address + Block > vmallocBase() + VmallocSize) {
+    ++Failed;
+    return 0;
+  }
+  if (auto E = initialize(CPU, Address, Block, Zero ? 0 : Fill, Transferred))
+    return std::move(E);
+  Live.emplace(Address, Allocation{Block, Count, Allocator::Virtual, {}});
+  InUse += Block;
+  Peak = std::max(Peak, InUse);
+  ++Allocations;
+  return Address;
+}
+
 llvm::Expected<uint64_t>
 KernelHeap::allocateNode(ExecutionBackend &CPU, const IntegerABI &ABI,
                          llvm::StringRef Name, const uint64_t (&Args)[3],
@@ -162,7 +220,6 @@ KernelHeap::allocateNode(ExecutionBackend &CPU, const IntegerABI &ABI,
       Words[I] = *Word;
     }
   }
-  constexpr uint32_t GFPThisNode = 0x200000;
   const uint32_t Flags = Words[FlagsIndex];
   if (uint32_t(Words[FlagsIndex + 1]) != UINT32_MAX || (Flags & GFPThisNode))
     return failure("kernel heap requires NUMA_NO_NODE without __GFP_THISNODE");
@@ -236,11 +293,13 @@ llvm::Error KernelHeap::release(ExecutionBackend &CPU, uint64_t Address,
                                 uint64_t &Transferred,
                                 std::optional<uint64_t> Device,
                                 Allocator Source) {
-  if (Address <= ZeroSizePtr)
+  if (!Address || (Source != Allocator::Virtual && Address <= ZeroSizePtr))
     return llvm::Error::success();
   auto I = Live.find(Address);
   if (I == Live.end())
-    return failure("kfree requires a live kernel allocation");
+    return failure(Source == Allocator::Virtual
+                       ? "vfree requires a live virtual allocation"
+                       : "kfree requires a live kernel allocation");
   if (Device != I->second.Device || Source != I->second.Source)
     return failure("kernel allocation must be released by its original device "
                    "or allocator");
@@ -255,6 +314,8 @@ llvm::Error KernelHeap::release(ExecutionBackend &CPU, uint64_t Address,
     --ManagedLive;
   Live.erase(I);
   ++Frees;
+  if (Source == Allocator::Virtual)
+    return llvm::Error::success();
   while (Block != Size) {
     auto Level = Free.find(Block);
     const uint64_t Buddy = HeapBase + ((Address - HeapBase) ^ Block);

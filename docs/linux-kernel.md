@@ -2020,6 +2020,7 @@ functions never service a call.
 | `kstrto*_from_user`, `simple_strtol`, `simple_strtoul`, `simple_strtoll`, `simple_strtoull`, `memparse` | [Read user parameters and kernel numeric prefixes](#read-numeric-driver-parameters) |
 | `down_read`, `down_write`, `up_read`, `up_write`, `downgrade_write` | [Exercise a reader-writer semaphore](#exercise-a-reader-writer-semaphore) |
 | `__kmalloc`, `__kmalloc_noprof`, `kfree`, `kfree_sensitive`, `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kstrdup`, `kstrndup` | Optional private allocation arena |
+| `vmalloc`, `vzalloc`, `vcalloc`, `is_vmalloc_addr`, `vfree` and variants | [Virtual kernel pages](#allocate-virtual-kernel-pages) |
 | `__kmalloc_node`, `kvmalloc_node`, `kvmalloc_node_noprof`, `__kmalloc_node_noprof`, `__kvmalloc_node_noprof`, `kvfree`, `kvfree_sensitive` | [Private heap with an explicit node ABI](#select-a-node-allocation-abi) |
 | `bitmap_parse` | [Hexadecimal groups, partial writes and bit limits](#parse-a-hexadecimal-bitmap) |
 | `devm_kmalloc`, `devm_kmemdup`, `devm_kstrdup`, `devm_kasprintf`, `devm_kfree` | Arena storage owned by one guest device |
@@ -9136,6 +9137,50 @@ is 16384 bytes and the live count returns to zero.
   `kvfree_sensitive` cannot exceed the original byte count, even if the
   block is larger. The model uses the private guest arena.
 
+### Allocate virtual kernel pages
+
+Set `heap.vmalloc_size` to reserve a separate virtual address range.
+Use `I386-vmalloc-O2.ko`, `X64-vmalloc-O2.ko` or `AArch64-vmalloc-O2.ko`
+as `demo`. The fixture allocates two pages for 4097 bytes, fills the
+remaining page, then checks exhaustion, reuse and clearing. It returns
+42 with eight allocations and eight releases.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel", "module_id": "demo", "cpu": {"backend": "unicorn"},
+    "symbol": "guest_virtual", "arguments": [4096, 0],
+    "kernel_page_size": 4096,
+    "heap": {"size": 4096, "fill": 165, "vmalloc_size": 12288}
+  }
+}
+```
+
+Use a positive multiple of the kernel page size. x86 uses 4096. For
+arm64 with 16384 or 65536, also change the first argument and reserve
+three corresponding pages. The two arenas together must fit 64 MiB
+and the execution memory limit. `heap.size` remains the capacity of the
+ordinary heap. The report adds `vmalloc_base` and `vmalloc_size` and
+counts both arenas in live blocks, failures, bytes and peak usage.
+
+- [`vmalloc`, `vzalloc` and `__vmalloc`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L3671-L3731)
+  allocate whole guest pages in first-fit order. The `_node` forms of
+  `vmalloc` and `vzalloc` require `NUMA_NO_NODE`. Use the same names with
+  `_noprof` for allocation hooks from newer builds.
+- [`vmalloc_array`, `vcalloc` and their double-underscore variants](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L733-L771)
+  accept element count and size. Double-underscore forms also take
+  flags. `vzalloc`, `vcalloc` and `__GFP_ZERO` clear the block. Other
+  requests use `heap.fill`. Zero bytes, multiplication overflow and
+  insufficient contiguous space return NULL. Zone, node-placement and
+  no-fail policies stop the call.
+- [`is_vmalloc_addr`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L74-L79)
+  tests membership in the configured range, including free pages.
+  `vfree` accepts a live virtual base or NULL. `kfree` rejects virtual
+  blocks. [`kvfree` and `kvfree_sensitive`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L654-L678)
+  can release either kind of ordinary guest allocation. The sensitive
+  variant clears at most the requested length. No physical page lookup,
+  reclaim, asynchronous freeing or user mapping is modeled.
+
 ### Select a node allocation ABI
 
 `__kmalloc_node`, `kvmalloc_node` and `kvmalloc_node_noprof` take
@@ -9222,7 +9267,8 @@ module still reads 5 and 3 from the provider. Expect `init_status` 42248
 for `heap_function` and `heap_caches`.
 
 - Supported direct imports are `__kmalloc`, `__kmalloc_noprof`,
-  `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kfree` and `kfree_sensitive`.
+  `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kfree`, `kfree_sensitive` and
+  the [virtual heap helpers](#allocate-virtual-kernel-pages).
 - Selecting `kmem_cache_alloc_trace`, `kmalloc_trace` or
   `__kmalloc_cache_noprof` also selects that module's `kmalloc_caches`
   reference. Supply the exact slots as described below. All selected

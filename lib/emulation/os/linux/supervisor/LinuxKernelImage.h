@@ -195,10 +195,13 @@ struct KernelHeap {
     std::optional<bool> SlabBuckets, KVMallocAlign;
   } Node;
   uint64_t Size = 0;
+  uint64_t VmallocSize = 0;
+  uint32_t VmallocPage = 0;
   uint8_t Fill = 0;
   uint64_t InUse = 0, Peak = 0, Allocations = 0, Frees = 0, Failed = 0;
   enum class Allocator {
     Guest,
+    Virtual,
     TTY,
     USB,
     DeviceClass,
@@ -230,6 +233,18 @@ struct KernelHeap {
                                              uint64_t Handle, uint32_t Flags,
                                              std::optional<uint64_t> Count,
                                              uint64_t &Transferred);
+  /// The virtual arena occupies the high end of the private heap range.
+  uint64_t vmallocBase() const {
+    return HeapBase + limits::emulation::kLinuxKernelMaxHeap - VmallocSize;
+  }
+  bool isVmallocAddress(uint64_t Address) const {
+    return Address - vmallocBase() < VmallocSize;
+  }
+  static llvm::StringRef vmallocHelper(llvm::StringRef Name);
+  llvm::Expected<uint64_t> allocateVirtual(ExecutionBackend &CPU,
+                                           llvm::StringRef Helper,
+                                           const uint64_t (&Args)[3],
+                                           uint64_t &Transferred);
   /// Minimum controls the physical block, Count the valid request length.
   llvm::Expected<uint64_t> allocate(ExecutionBackend &CPU, uint64_t Count,
                                     uint32_t Flags, uint64_t &Transferred,

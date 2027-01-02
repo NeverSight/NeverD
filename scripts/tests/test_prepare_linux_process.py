@@ -3029,6 +3029,26 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "standalone"):
                 module_options(self.kernel, self.module, {}, kernel_id="core", **{key: dict})
 
+    def test_virtual_heap_shares_the_budget_and_uses_the_guest_page_size(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, module = dict(self.kernel, arch=arch), dict(self.module, arch=arch)
+            page = 16384 if arch == "aarch64" else 4096
+            if arch == "aarch64":
+                kernel["linux_config"] = {"features": {"CONFIG_ARM64_16K_PAGES": "y"}}
+            heap = dict(size=4096, fill=165, vmalloc_size=hex(3 * page))
+            opts = {"environment": dict(heap=heap)}
+            result = module_options(kernel, module, opts)
+            self.assertEqual(result["environment"]["heap"], heap)
+            self.assertEqual(result["environment"]["kernel_page_size"], page)
+            for size in (True, 0, None, page - 1, page + 4095, 64 << 20):
+                bad = {"environment": dict(heap=dict(heap, vmalloc_size=size))}
+                with self.subTest(arch=arch, size=size), self.assertRaisesRegex(ValueError, "vmalloc_size"):
+                    module_options(kernel, module, bad)
+        with self.assertRaisesRegex(ValueError, "kernel_page_size"):
+            module_options(self.kernel, self.module, opts)
+        opts["environment"]["kernel_page_size"] = 16384
+        self.assertEqual(module_options(self.kernel, self.module, opts)["environment"]["heap"], heap)
+
     def test_linked_heap_is_scoped_to_module_ids(self):
         links = {"phy": ["__kmalloc", "kmalloc_trace", "kfree"]}
         slot = dict(offset=8, size=64)

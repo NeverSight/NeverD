@@ -62,7 +62,9 @@ llvm::Error LinkedHeapImports::decode(const llvm::json::Value &V,
       } else if (*Name != "__kmalloc" && *Name != "__kmalloc_noprof" &&
                  *Name != "kfree" && *Name != "kfree_sensitive" &&
                  *Name != "kmemdup" && *Name != "kmemdup_noprof" &&
-                 *Name != "kmemdup_nul")
+                 *Name != "kmemdup_nul" && *Name != "kvfree" &&
+                 *Name != "kvfree_sensitive" &&
+                 KernelHeap::vmallocHelper(*Name).empty())
         return failure("unsupported linked heap function: " + *Name);
       if (!Entries.try_emplace(*Name, KernelImport{ImportKind::HeapFunction})
                .second)

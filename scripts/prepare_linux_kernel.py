@@ -779,15 +779,22 @@ def check_io_mappings(arch, env):
             raise ValueError("io_mappings.bytes_hex requires complete guest pages within 16 MiB")
 
 
-def check_heap(heap, arch):
+def check_heap(heap, arch, page=None):
     flags = {"slab_buckets", "kvmalloc_align_arg"}
-    fields = flags | {"size", "fill", "kmalloc_caches", "linked_imports"}
+    fields = flags | {"size", "fill", "vmalloc_size", "kmalloc_caches", "linked_imports"}
     if not isinstance(heap, dict) or heap.keys() - fields:
         raise ValueError("expected a heap configuration")
     size = guest_unsigned(heap.get("size"))
     fill = guest_unsigned(heap.get("fill"))
     if size is None or not 4096 <= size <= 64 << 20 or size & (size - 1):
         raise ValueError("heap.size must be a power of two from 4096 to 64 MiB")
+    if "vmalloc_size" in heap:
+        virtual = guest_unsigned(heap["vmalloc_size"])
+        page = 4096 if arch != "aarch64" else guest_unsigned(page)
+        if page not in (4096, 16384, 65536):
+            raise ValueError("heap.vmalloc_size requires a compatible kernel_page_size")
+        if not virtual or virtual % page or size + virtual > 64 << 20:
+            raise ValueError("heap.vmalloc_size must use whole guest pages and fit the combined heap limit")
     if fill is None or fill > 255:
         raise ValueError("heap.fill must be a byte")
     for key in flags:
@@ -4248,7 +4255,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 not (env.get("symbol") or env.get("entry")) or env.get("symbol") == "init_module"):
             raise ValueError("entry_abi requires an explicit non-init i386 target and a supported ABI")
     if "heap" in env:
-        check_heap(env["heap"], arch)
+        check_heap(env["heap"], arch, env.get("kernel_page_size", page))
         if "linked_imports" in env["heap"] and kernel_id is None:
             raise ValueError("heap.linked_imports requires --kernel-id")
         if "kmalloc_caches" in env["heap"] and module is None:
