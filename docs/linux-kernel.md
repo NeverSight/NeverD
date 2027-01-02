@@ -4322,9 +4322,10 @@ underflow, overflow, other preemption state or task switch stops the
 call. Only calls through the helper gates contribute to `enables` and
 `disables`. These counters do not count inline instructions.
 
-### Track bottom halves on x86-64
+### Track bottom halves on i386 and x86-64
 
-Load `X64-softirq-O2.ko` as `demo`. This runs the same nesting check and returns 42.
+Bind `I386-softirq-O2.ko` or `X64-softirq-O2.ko` as `demo`. Each runs the
+same nesting check and returns 42.
 
 ```json
 {
@@ -4341,10 +4342,55 @@ Load `X64-softirq-O2.ko` as `demo`. This runs the same nesting check and returns
 }
 ```
 
-The [x86-64 counter](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)
-is a four-byte, GS-relative `__preempt_count` in `per_cpu`. This
+The [x86 counter](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)
+is a four-byte `__preempt_count` in `per_cpu`. The guest reads this slot
+relative to FS on i386 or GS on x86-64. This
 fixture places it at offset 8 with bit 31 set. The report includes
 the effective guest address and the two helper call counts.
+
+### Combine bottom-half masking with spin and reader/writer locks
+
+Bind `I386-softirq-O2.ko` or `X64-softirq-O2.ko` as `demo`.
+The guest takes nested locks, tries a busy lock, then releases the
+locks. It returns 42 after checking the lock words and the counter.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_bh_locks",
+    "arguments": [513, 8],
+    "per_cpu": {"size": 4096, "bytes_hex": "000000000000000000000080"},
+    "import_data": {"__preempt_count": {"size": 4, "per_cpu_offset": 8}},
+    "driver_policy": {
+      "need_resched": false,
+      "softirqs": {"pending": 0, "lock_offset": 513}
+    },
+    "spinlock_layout": "qspinlock",
+    "rwlock_layout": "qrwlock"
+  }
+}
+```
+
+Match [SOFTIRQ_LOCK_OFFSET](https://github.com/torvalds/linux/blob/v6.12/include/linux/preempt.h#L155-L163)
+to the module build. Set `lock_offset` to 513 with `CONFIG_PREEMPT_COUNT=y`
+or 512 without it. The guest argument 513 in this example is the same
+value. On arm64 use the `current_task` and `preempt_count_offset`
+settings above in place of `per_cpu` and `import_data`. When an x86
+module has no `__preempt_count` import, declare the four-byte counter
+in `softirqs.per_cpu_offset` within `per_cpu` instead. Reserve a separate
+slot for it.
+
+This enables the [spin](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h#L114-L165)
+and [reader/writer](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)
+`_raw_*_lock_bh` and `_raw_*_unlock_bh` imports for the selected layouts.
+The model updates the lock and the counter together. A busy
+`_raw_spin_trylock_bh` returns zero with both unchanged and records a
+disable and an enable. Counters in the report cover modeled calls only.
+Use the guest counter for inline operations. Pending softirqs, rescheduling
+and RT layouts are unsupported.
 
 ### Allocate and reuse small IDs
 
@@ -7903,8 +7949,9 @@ pair disables and then enables interrupts unconditionally. On i386,
 passes the lock address in EAX. The save call returns the flags in EAX
 and the restore call takes them in EDX. The checked CPU executes the mask instructions and charges them to the instruction
 budget. An import must be entered at its first byte. The model assumes
-one synchronous caller. It does not modify preemption counters, schedule
-waiters, emulate bottom halves, track lockdep or support RT/debug layouts.
+one synchronous caller. Only `_bh` calls with `softirqs.lock_offset`
+adjust the preemption counter. Scheduling waiters, lockdep and RT/debug
+layouts are unsupported.
 Omit this setting with `kernel_id` to use the linked kernel.
 
 ### Use a queued reader-writer lock
@@ -7944,8 +7991,9 @@ A spinlock or a sleeping `rw_semaphore` uses a different layout.
   `guest_rwlock_irq` without arguments to check nested restoration.
 - The model has a single caller and no scheduler. A blocking conflict,
   a mismatched release, reader count overflow, a pending writer or a
-  nonempty wait lock stops the run. It does not change preemption
-  counters, service bottom halves, or support RT and debug layouts.
+  nonempty wait lock stops the run. Only `_bh` calls with
+  `softirqs.lock_offset` adjust the preemption counter. RT and debug
+  layouts are unsupported.
 
 ### Use a module mutex
 
@@ -9231,6 +9279,21 @@ covers zero lengths, unaligned ranges, large zero fills, overlap in both
 directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
+
+Use `--snprintf` with `--backend` on an i386, x86-64 or arm64 image
+that exposes both [formatters](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L2772-L2823).
+The `formatted_output` result counts 28 calls to each function. For
+`snprintf` the expected length is the full output length. For `scnprintf`
+it is the number of bytes actually stored, excluding the terminator.
+The checks include zero capacity, truncation, dynamic width and precision,
+promoted integers and 64-bit pairs. They compare the entire destination
+and both input buffers after each call. On i386 the verifier selects
+`linux_kernel_i386_cdecl`.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --snprintf /images/kernel
+```
 
 Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
 `memscan` in the image. The script also calls `bcmp` when it can resolve

@@ -2192,9 +2192,9 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 
 真实模块可通过 `--current-task` 推导 [arm64 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/include/asm/thread_info.h#L21-L38)偏移（8 或 16）并设置空闲的重新调度标志。这里和下一个示例都要求非 RT 的进程上下文，没有待处理软中断和重新调度请求。[恢复助手](https://github.com/torvalds/linux/blob/v6.1/kernel/softirq.c#L347-L379)和 `__local_bh_disable_ip` 只接受步长 `0x200`。下溢、上溢、其他抢占状态或切换任务会停止调用。`enables` 和 `disables` 只统计实际进入助手的次数，内联指令不计入。
 
-### 跟踪 x86-64 的软中断禁用计数
+### 跟踪 i386 和 x86-64 的软中断禁用计数
 
-将 `X64-softirq-O2.ko` 绑定为 `demo`。来宾进行相同的嵌套计数检查，成功时返回 42。
+将 `I386-softirq-O2.ko` 或 `X64-softirq-O2.ko` 绑定为 `demo`。来宾进行相同的嵌套计数检查，成功时返回 42。
 
 ```json
 {
@@ -2211,7 +2211,35 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 }
 ```
 
-[x86-64 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)位于 `per_cpu` 中 GS 相对寻址的 4 字节 `__preempt_count`。测试模块使用偏移 8，并将第 31 位置 1。报告包含实际来宾地址和两种助手的调用次数。
+[x86 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)是 `per_cpu` 中的 4 字节 `__preempt_count`。i386 相对 FS 寻址，x86-64 相对 GS 寻址。测试模块使用偏移 8，并将第 31 位置 1。报告包含实际来宾地址和两种助手的调用次数。
+
+### 下半部屏蔽与自旋锁、读写锁
+
+将 `I386-softirq-O2.ko` 或 `X64-softirq-O2.ko` 绑定为 `demo`。来宾会嵌套加锁、尝试取得已占用的锁，再逐一解锁。核对锁字和计数后返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_bh_locks",
+    "arguments": [513, 8],
+    "per_cpu": {"size": 4096, "bytes_hex": "000000000000000000000080"},
+    "import_data": {"__preempt_count": {"size": 4, "per_cpu_offset": 8}},
+    "driver_policy": {
+      "need_resched": false,
+      "softirqs": {"pending": 0, "lock_offset": 513}
+    },
+    "spinlock_layout": "qspinlock",
+    "rwlock_layout": "qrwlock"
+  }
+}
+```
+
+根据模块编译时的 [SOFTIRQ_LOCK_OFFSET](https://github.com/torvalds/linux/blob/v6.12/include/linux/preempt.h#L155-L163) 设置 `lock_offset`。开启 `CONFIG_PREEMPT_COUNT=y` 时填 513，关闭时填 512。示例中来宾的第一个参数也要使用相同值。arm64 请沿用上文的 `current_task` 和 `preempt_count_offset` 设置，省略 `per_cpu` 和 `import_data`。如果 x86 模块没有导入 `__preempt_count`，可用 `softirqs.per_cpu_offset` 指定 `per_cpu` 中单独预留的四字节槽。
+
+上述配置支持所选布局的[自旋锁](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h#L114-L165)和[读写锁](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)导入 `_raw_*_lock_bh`、`_raw_*_unlock_bh`。锁和计数一同更新。`_raw_spin_trylock_bh` 遇到忙锁时返回零，锁与计数都保持原值，报告记录一次屏蔽和一次恢复。报告只统计模型处理的调用，内联操作请查看来宾计数。不支持待处理的软中断、重新调度和 RT 布局。
 
 ### 分配并复用小整数 ID
 
@@ -4449,7 +4477,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 `_raw_spin_lock_irqsave` 和 `_raw_spin_unlock_irqrestore` 配对保存和恢复[来宾中断掩码](#保存与恢复中断掩码)。`_raw_spin_lock_irq` 和 `_raw_spin_unlock_irq` 分别无条件屏蔽和开启中断。i386 的 [`regparm(3)`](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L105-L116) 用 EAX 传入锁地址。保存时用 EAX 返回标志位，恢复时用 EDX 传入标志位。受检 CPU 执行掩码指令并计入指令预算。调用必须从入口首字节开始。
 
-该模型限单个同步调用者，不修改抢占计数，不调度等待者，不模拟下半部或 lockdep，也不支持 RT 或调试版布局。配置 `kernel_id` 时应省略此字段，使用所链接的内核实现。
+该模型限单个同步调用者。只有配置 `softirqs.lock_offset` 的 `_bh` 调用调整抢占计数。不支持等待者调度、lockdep、RT 或调试版布局。配置 `kernel_id` 时应省略此字段，使用所链接的内核实现。
 
 ### 执行排队读写锁操作
 
@@ -4471,7 +4499,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 - `_raw_read_lock`、`_raw_read_trylock`、`_raw_read_unlock` 按[内核计数规则](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114)每次增减 512。写锁占用低字节，值为 `0xff`。读写冲突时，尝试加锁返回零，两个字都保持原值。
 - i386、x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。
-- 此模型只有一个同步调用者。需要阻塞、解锁类型不符、读计数溢出、有写者等待或等待锁非空时均停止。不会修改抢占计数、调度等待者或处理下半部，不支持 RT 和调试锁布局。
+- 此模型只有一个同步调用者。需要阻塞、解锁类型不符、读计数溢出、有写者等待或等待锁非空时均停止。只有配置 `softirqs.lock_offset` 的 `_bh` 调用调整抢占计数。不支持等待者调度、RT 和调试锁布局。
 
 ### 执行模块中的互斥锁操作
 
@@ -5444,6 +5472,13 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 同时指定 `--backend` 和 `--edge-cases`，脚本会额外调用来宾的 `int_sqrt` 19 次，逐项与 Python 的 `math.isqrt` 核对。用例覆盖零、完全平方数及其相邻值、符号位两侧和无符号最大值。i386 按 32 位字长验证，x86-64 和 arm64 按 64 位验证。`sqrt_cases` 只统计这些额外调用。
 
 同时指定 `--backend` 和 `--memory-ops`，脚本会调用镜像中的 `memset`、`memcpy`、`memmove` 和 `memcmp`。四个符号都必须能解析。检查覆盖零长度、未对齐地址、大块清零、两个方向的重叠移动和无符号字节比较。脚本核对整个缓冲区及两端未写入区域，检查返回指针和比较结果的符号。`memory_ops` 按函数给出调用次数。
+
+为 i386、x86-64 或 arm64 镜像同时指定 `--backend` 和 `--snprintf`，需要能解析[两个格式化函数](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L2772-L2823)。`formatted_output` 分别统计 28 次 `snprintf` 和 28 次 `scnprintf` 调用。前者返回完整输出所需的字节数，后者返回实际写入的字节数，均不含结束符。检查覆盖零容量、截断、动态宽度和精度、整数提升与 64 位参数，并逐次核对整个目标缓冲区及两个输入缓冲区。i386 使用 `linux_kernel_i386_cdecl`。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --snprintf /images/kernel
+```
 
 同时指定 `--backend` 和 `--byte-search`，脚本会调用镜像中的 `memchr`、`memchr_inv` 和 `memscan`，能解析 `bcmp` 时还会验证二进制相等性。检查覆盖首个匹配或不同字节、零长度、未命中时的指针、未对齐缓冲区和内嵌零字节之后的差异。每次调用都核对整个输入区保持不变。
 

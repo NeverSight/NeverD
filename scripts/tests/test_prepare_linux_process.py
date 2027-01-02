@@ -239,6 +239,74 @@ class KernelSleepTests(unittest.TestCase):
             self.assertEqual(self.flags, [b"\x80"])
 
 
+class KernelFormatTests(unittest.TestCase):
+    def probe(self, arch, fault=None):
+        self.calls = {}
+        abi = "linux_kernel_i386_cdecl" if arch == "x86" else verify_cli.KERNEL_ABI[arch]
+
+        def request(op, **kw):
+            if op == "lookup":
+                return dict(found=True, address={"snprintf": "0x20", "scnprintf": "0x40"}[kw["symbol"]])
+            if op == "invoke":
+                self.call = kw["invocation"]
+                return {}
+            self.assertEqual(op, "run")
+            call = self.call
+            self.assertEqual(call["abi"], abi)
+            dest, capacity, fmt, *args = call["arguments"]
+            self.assertEqual((dest["buffer"], fmt), (0, {"buffer": 1}))
+            for item in call["buffers"]:
+                self.assertTrue(item["capture"])
+                self.assertEqual(item["size"] * 2, len(item["input_hex"]))
+            data, raw, source = [bytes.fromhex(b["input_hex"]) for b in call["buffers"]]
+            self.assertEqual(raw[-1], 0)
+            self.assertEqual(source, b"Android\0")
+            spec = raw[:-1]
+            self.calls.setdefault(spec, set()).add(call["entry"])
+            if spec == b"ticks=%lu/%d":
+                self.assertEqual(int(args[0]["value"], 0), (1 << (32 if arch == "x86" else 64)) - 1)
+                text = b"ticks=%d/%d" % (int(args[0]["value"], 0), -2147483648)
+            elif spec == b"row=%*.*s %llu %#08x":
+                self.assertEqual(args[2], {"buffer": 2})
+                text = b"row=%*.*s %d %#08x" % (7, 3, source, int(args[3]["u64"], 0), 42)
+            elif spec == b"[%#llx] %lld %c%% %u":
+                text = b"[%#x] %d %c%% %u" % (int(args[0]["u64"], 0), int(args[1]["u64"], 0) - (1 << 64),
+                                              65, 0xffffffff)
+            elif spec.startswith(b"%hhd"):
+                text = b"%d %d %+06d/%-4u%03o" % (-2, 65535, 42, 12, 9)
+            else:
+                self.assertEqual(spec, b"%.*s")
+                text = b""
+            size, offset = int(capacity["value"], 0), dest["offset"]
+            out = bytearray(data)
+            prefix = text[:max(0, size - 1)]
+            if size:
+                out[offset:offset + len(prefix) + 1] = prefix + b"\0"
+            if fault == "padding":
+                out[offset - 1] ^= 1
+            if fault == "source":
+                source = source[:-1] + b"x"
+            length = len(prefix) if call["entry"] == "0x40" or fault == "length" else len(text)
+            return dict(reason="invocation_complete", invocation=dict(value=hex(length),
+                        buffers=[dict(bytes_hex=b.hex()) for b in (out, raw, source)]))
+
+        return verify_cli.check_snprintf(request, arch)
+
+    def test_variadic_calls_use_stack_words_on_i386_and_native_slots_on_lp64(self):
+        for arch in verify_cli.KERNEL_ABI:
+            self.assertEqual(self.probe(arch), dict(snprintf=28, scnprintf=28))
+            self.assertEqual(len(self.calls), 5)
+            self.assertTrue(all(v == {"0x20", "0x40"} for v in self.calls.values()))
+
+    def test_detects_incorrect_length_and_writes_outside_the_destination(self):
+        for fault, message in (("length", "length"), ("source", "sentinel"), ("padding", "sentinel")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.probe("x86", fault)
+        with self.assertRaisesRegex(ValueError, "missing scnprintf"):
+            verify_cli.check_snprintf(lambda op, **kw: dict(found=kw["symbol"] == "snprintf", address="0x20"),
+                                      "aarch64")
+
+
 class KernelByteSearchTests(unittest.TestCase):
     def run_probe(self, arch, narrow=True, bcmp=True, fault=None):
         names = ["memchr", "memchr_inv", "memscan", "bcmp"]
@@ -367,7 +435,7 @@ class KernelRCUReadTests(unittest.TestCase):
 
     def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
         options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
-                                     shadow_call_stack=False, mount_options=False, byte_search=False)
+                                     shadow_call_stack=False, mount_options=False, byte_search=False, snprintf=False)
         with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
             verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
 
@@ -6417,6 +6485,51 @@ class ModuleImageTests(unittest.TestCase):
             with self.subTest(abi=bad), self.assertRaisesRegex(ValueError, "waitqueue_abi"):
                 module_options(kernel, module, {"environment": dict(env, waitqueue_abi=bad)},
                                queue_reader=read_small)
+
+    def test_bottom_half_locks_require_a_supported_step_and_distinct_per_cpu_storage(self):
+        for arch in ("x86", "x86_64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(irq, **data):
+                env = dict(driver_policy=dict(need_resched=False, softirqs=dict(pending=0, **irq)),
+                           per_cpu=dict(size=4096), spinlock_layout="qspinlock", import_data=data)
+                return module_options(kernel, module, {"environment": env})["environment"]
+
+            other = dict(size=8, per_cpu_offset=8)
+            for step in (512, "0x201"):
+                irq = dict(per_cpu_offset=16, lock_offset=step)
+                result = prepare(irq, other=other)
+                self.assertEqual(result["driver_policy"]["softirqs"], dict(irq, pending=0))
+                prepare(dict(lock_offset=step), __preempt_count=dict(size=4, per_cpu_offset=0))
+            for offset in (7, 8, 12, 4096, False, "not a counter"):
+                with self.assertRaisesRegex(ValueError, "softirq"):
+                    prepare(dict(per_cpu_offset=offset), other=other)
+            with self.assertRaisesRegex(ValueError, "softirq"):
+                prepare(dict(per_cpu_offset=0), __preempt_count=dict(size=4, per_cpu_offset=0))
+            for step in (0, 1, 511, 514, True, "none"):
+                with self.assertRaisesRegex(ValueError, "lock_offset"):
+                    prepare(dict(per_cpu_offset=0, lock_offset=step), other=other)
+        with self.assertRaisesRegex(ValueError, "per_cpu_offset"):
+            kernel_cli.prepare_softirqs("aarch64", dict(driver_policy=dict(
+                need_resched=False, softirqs=dict(pending=0, per_cpu_offset=0))), None)
+
+    def test_i386_bottom_halves_share_the_fs_preemption_slot(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        policy = dict(need_resched=False, softirqs=dict(pending=0))
+        for offset in (0, 8, 4092):
+            env = dict(driver_policy=policy, per_cpu=dict(size=4096),
+                       import_data=dict(__preempt_count=dict(per_cpu_offset=offset, size=4)))
+            ready = module_options(kernel, module, {"environment": env})["environment"]
+            self.assertEqual(ready["driver_policy"], policy)
+            self.assertEqual(ready["import_data"], env["import_data"])
+        for slot in (dict(per_cpu_offset=1, size=4), dict(per_cpu_offset=4096, size=4),
+                     dict(per_cpu_offset=0, size=8), dict(size=4)):
+            with self.assertRaisesRegex(ValueError, "__preempt_count"):
+                module_options(kernel, module, {"environment": dict(env, import_data=dict(__preempt_count=slot))})
+        with self.assertRaisesRegex(ValueError, "softirqs"):
+            module_options(kernel, module, {"environment": dict(env, driver_policy=dict(softirqs=dict(pending=0)))})
 
     def test_softirqs_require_an_aligned_x64_preemption_counter(self):
         kernel, _ = images("x86_64")

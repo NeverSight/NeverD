@@ -19064,6 +19064,22 @@ the argument list, so a later register set for this call keeps its position.
 HighC can substitute zero on the unknown path only when the emitted
 definition leaves the parameter unread.
 
+An integer-only System V list can omit the AL test and all vector saves.
+In a single ELF x86-64 entry block, `findRegisterSaveAreaSpills` checks
+the ordered writes of `gp_offset`, `overflow_arg_area` and `reg_save_area`.
+The offset names the first saved register. The overflow pointer has to
+point just past the return address and the save pointer has to explain
+every incoming word through R9, without overlapping the list or a later
+write into a saved word. This establishes an open integer suffix, not a
+vector count, a fixed arity or a license to erase the frame stores.
+
+An executable `.plt.got` jump through a relocated local function slot
+can forward that suffix. Use the argument source of the slot, leaving
+the jump target and its effects alone. A patched slot, a conflicting
+relocation or a fixed declaration does not supply this proof. Bind the
+caller's actual words before inferring roles for forwarded parameters,
+even if there is no other call to trigger ABI recovery.
+
 System V's vector registers do not share it. A call that loads AL with a
 constant, in its own block (`lowByteConstantAtCall`, which gives
 `MedOp::VariadicVectorCount`), passes a routine that saves the vector
@@ -27150,6 +27166,17 @@ If a pair of tests records whether it performed a store, HighC can use
 their short-circuit result as the change flag. Require a private integer
 flag and an independent constant store through a parameter.
 
+When only one key changes, HighC can copy the input into a private
+result and show the exception under an equality test. A zero-extended
+comparison scaled and added to a literal selects two literal results.
+Both must fit the signed result width. Neither test may depend on the
+old result, and an address is not an integer coefficient.
+
+A guard can protect a load whose value is both the next condition and
+an argument of a direct call. Keep the assignment on the right of
+`&&` so a false guard skips the load and the call consumes the tested
+value without a reload. Leave ordered and segment reads in place.
+
 HighC can show nested rejections of distinct scalar constants as one
 `switch` on the same integer local. Each accepted value reaches the same
 continuation, the default returns, and each case keeps the address of
@@ -27207,6 +27234,14 @@ A choice of an integer call result or a plain load may use a conditional
 expression. Keep the capture in the call operand and leave the fallback
 read in the other. The immediate status-test rule also accepts the low
 word of a wider call, preserving both the slice and the capture type.
+
+A guarded scan can return at each rejection and each break after the
+same stack check. Keep a captured load on the right of `||` only when
+the next test consumes it. A value needed for cleanup stays in its own
+statement. Form a signed step of +1 or -1 before the guards only for a
+doubled comparison bit minus one, with an independent input and private
+destinations that the guards neither read nor overwrite. Cleanup stays
+on the exhausted path. Keep the source of each check, write and exit.
 
 HighC can join a polling loop's two exits when both run the same
 cleanup and clear the same slot. Each trip samples first, reloads the

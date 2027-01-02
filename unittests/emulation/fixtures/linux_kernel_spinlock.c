@@ -22,6 +22,7 @@ extern void _raw_spin_lock(struct raw_lock *);
 extern void _raw_spin_unlock(struct raw_lock *);
 extern int _raw_spin_trylock(struct raw_lock *);
 extern void _raw_spin_lock_bh(struct raw_lock *);
+extern void _raw_spin_unlock_bh(struct raw_lock *);
 
 static const struct raw_lock read_only;
 
@@ -111,6 +112,7 @@ Word guest_spinlock(Word mode, Word address) {
     _raw_spin_unlock(&a);
   } else if (mode == 8) {
     _raw_spin_lock_bh(&a);
+    _raw_spin_unlock_bh(&a);
   } else {
     return 9;
   }

@@ -354,6 +354,8 @@ protected:
   void checkEmptyIDR();
   void checkISCSITransport();
   void checkTransportHandles(bool SAS);
+  void checkBottomHalves();
+  void checkBottomHalfLocks();
   void checkNetlinkNotifier();
   void checkInlineIDs();
   void checkEmptyXArrays();
@@ -3235,6 +3237,13 @@ TEST_P(LinuxKernelExecution, PerNetOwnsItsFilesAndTimer) {
 }
 
 TEST_P(LinuxKernelExecution, BottomHalvesPreserveTheIdleRescheduleBit) {
+  checkBottomHalves();
+}
+TEST_P(LinuxI386Execution, BottomHalvesPreserveTheIdleRescheduleBit) {
+  checkBottomHalves();
+}
+
+void LinuxKernelExecution::checkBottomHalves() {
   const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
   for (auto File : {"softirq-O0.ko", "softirq-O2.ko"}) {
     for (unsigned Offset : {0u, 8u, 16u}) {
@@ -3287,6 +3296,114 @@ TEST_P(LinuxKernelExecution, BottomHalvesPreserveTheIdleRescheduleBit) {
       }
     }
   }
+}
+
+void LinuxKernelExecution::checkBottomHalfLocks() {
+  const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
+  auto Fields = [&](unsigned Step, bool Imported) {
+    std::string Text =
+        R"(,"spinlock_layout":"qspinlock","rwlock_layout":"qrwlock")";
+    if (Arm)
+      Text +=
+          R"(,"current_task":{"size":4096,"bytes_hex":"00000000000000000000000001000000"})";
+    else {
+      Text +=
+          R"(,"per_cpu":{"size":4096,"bytes_hex":"000000000000000000000080"})";
+      if (Imported)
+        Text +=
+            R"(,"import_data":{"__preempt_count":{"size":4,"per_cpu_offset":8}})";
+    }
+    Text +=
+        R"(,"driver_policy":{"need_resched":false,"softirqs":{"pending":0,"lock_offset":)";
+    Text += std::to_string(Step);
+    if (Arm)
+      Text += R"(,"preempt_count_offset":8)";
+    else if (!Imported)
+      Text += R"(,"per_cpu_offset":8)";
+    return Text + "}}";
+  };
+  for (unsigned Step : {512, 513}) {
+    for (auto File : {"softirq-O0.ko", "softirq-O2.ko"}) {
+      SCOPED_TRACE(Step);
+      SCOPED_TRACE(File);
+      auto Scene =
+          create(File, Fields(Step, true) +
+                           R"(,"symbol":"guest_bh_locks","arguments":[)" +
+                           std::to_string(Step) + ",8]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      auto &B = *Root.getObject("driver_policy")->getObject("softirqs");
+      EXPECT_EQ(B.getInteger("lock_offset"), Step);
+      EXPECT_EQ(B.getString("disables"), "0x7");
+      EXPECT_EQ(B.getString("enables"), "0x8");
+    }
+    auto Plain = create("spinlock-O2.ko",
+                        Fields(Step, false) +
+                            R"(,"symbol":"guest_spinlock","arguments":[8,0])");
+    ASSERT_TRUE(bool(Plain)) << llvm::toString(Plain.takeError());
+    auto Done = llvm::cantFail(Plain->Run->run());
+    ASSERT_EQ(Done.Reason, Reason::Completed) << Done.Diagnostic;
+    auto Snapshot = report(*Plain);
+    EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+  }
+  for (unsigned Mode = 0; Mode != 7; ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("softirq-O2.ko", Fields(513, true),
+                        R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &Run = *Scene->Run;
+    ASSERT_EQ(llvm::cantFail(Run.run()).Stage, "loaded");
+    auto Before = report(*Scene);
+    const auto &B = *Before.getAsObject()
+                         ->getObject("driver_policy")
+                         ->getObject("softirqs");
+    uint64_t Address = 0;
+    ASSERT_FALSE(B.getString("counter").value_or("").getAsInteger(0, Address));
+    const auto Lock = symbol(Run, "bh_test_lock");
+    GuestInvocationRequest Req;
+    Req.Entry = symbol(Run, "guest_bad_bh_lock");
+    Req.ABI = ABI;
+    Req.Arguments = {{Mode, {}}, {8, {}}, {Address, {}}};
+    ASSERT_EQ(llvm::toString(Run.invoke(Req)), "");
+    auto Stop = llvm::cantFail(Run.run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed) << Stop.Diagnostic;
+    const char *Why[] = {"not writable", "nesting", "would block",
+                         "nesting",      "queues",  "overlapping",
+                         "nesting"};
+    EXPECT_NE(Stop.Diagnostic.find(Why[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    const auto Value = llvm::cantFail(Run.readMemory(Address, 4));
+    EXPECT_EQ(read32le(Value.data()),
+              (Arm ? 0u : 0x80000000u) + (Mode == 3   ? 0xfe00u
+                                          : Mode == 6 ? 0x200u
+                                                      : 0u));
+    const auto Bytes = llvm::cantFail(Run.readMemory(Lock, 8));
+    EXPECT_EQ(read32le(Bytes.data()),
+              unsigned(Mode == 1 || Mode == 2 || Mode == 6));
+    EXPECT_EQ(read32le(Bytes.data() + 4), unsigned(Mode == 4));
+    auto After = report(*Scene);
+    auto &BH =
+        *After.getAsObject()->getObject("driver_policy")->getObject("softirqs");
+    EXPECT_EQ(BH.getString("disables"), "0x0");
+    EXPECT_EQ(BH.getString("enables"), "0x0");
+  }
+  for (auto Step : {0u, 1u, 511u, 514u}) {
+    auto Invalid = create("softirq-O2.ko", Fields(Step, true));
+    ASSERT_FALSE(bool(Invalid));
+    EXPECT_NE(llvm::toString(Invalid.takeError()).find("LOCK_OFFSET"),
+              std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, BottomHalfLocksPublishTheLockAndCountTogether) {
+  checkBottomHalfLocks();
+}
+TEST_P(LinuxI386Execution, BottomHalfLocksPublishTheLockAndCountTogether) {
+  checkBottomHalfLocks();
 }
 
 TEST_P(LinuxKernelExecution, NetlinkNotifiersCheckTheCallbackAndChain) {
@@ -11509,7 +11626,7 @@ void LinuxKernelExecution::checkSpinlockRefusals() {
                            {"5,0", "would block"},
                            {"6,0", "not locked"},
                            {"7,0", "queues"},
-                           {"8,0", "unmodeled kernel import"}}) {
+                           {"8,0", "softirqs.lock_offset"}}) {
     SCOPED_TRACE(Args);
     auto Scene = create(
         "spinlock-O2.ko",
