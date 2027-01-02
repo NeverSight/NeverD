@@ -8912,6 +8912,56 @@ The report gives `transactions`, `consumed` and `errors`. This models mask
 negotiation only. DMA transfers, IOMMU mappings, cache synchronization
 and host hardware are outside this model.
 
+### Allocate and release coherent DMA buffers
+
+Use `dma_buffers` and `heap` with a standalone module on i386, x86-64
+or arm64. Bind one of the three PCI fixtures above as `demo`. This
+example returns 42 after checking a zeroed buffer, a failed request,
+release, reuse and the width of the returned bus address.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_dma_buffers",
+    "heap": {"size": 131072, "fill": 165},
+    "kernel_page_size": 4096,
+    "arguments": ["0x20010000", 64, 0],
+    "dma_buffers": {
+      "address_bits": 64,
+      "allocations": [
+        {"device":"0x20010000","size":71,"gfp":"0xcc0","handle":"0x123400000000"},
+        {"device":"0x20010000","size":39,"gfp":"0xcc0","handle":null},
+        {"device":"0x20010000","size":4097,"gfp":"0xcc0","handle":"0x123400000000"}
+      ]
+    }
+  }
+}
+```
+
+Declare one to 4,096 ordered `allocations` for
+[`dma_alloc_attrs` and `dma_free_attrs`](https://github.com/torvalds/linux/blob/v6.12/kernel/dma/mapping.c#L545-L601).
+Each allocation matches the guest `device`, requested `size` in bytes
+and 32-bit `gfp` flags. Both helpers require zero attributes. A `null`
+handle returns a null pointer without writing the output slot. A numeric
+`handle` of zero is a valid bus address.
+
+Set `address_bits` to 64 or, on i386, 32 if the kernel uses a narrow
+`dma_addr_t`. It must agree with `dma_masks` when both are present.
+`--driver-layouts` can infer the width from kernel BTF. The bus address
+must align to the next power of two covering the request, with a minimum
+of one guest page. On arm64 supply `kernel_page_size`. Live ranges on
+the same device cannot overlap. A successful observation needs enough
+guest heap and service budget to clear the block and store the handle.
+
+[Release](https://github.com/torvalds/linux/blob/v6.12/Documentation/core-api/dma-api.rst#L27-L66)
+requires the original device, byte count, guest pointer and bus address.
+The report counts `consumed` requests, `failed` observations, `freed`
+buffers and `live` allocations. The model does not transfer data to a
+device, set up an IOMMU, map physical memory or simulate cache behavior.
+
 ### Reserve PCI BARs
 
 Use `pci_regions` with a standalone module on i386, x86-64 or arm64.

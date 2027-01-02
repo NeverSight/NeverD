@@ -214,7 +214,8 @@ struct KernelHeap {
     NetDevice,
     SocketBuffer,
     SocketBufferPageHead,
-    PendingSocketBuffer
+    PendingSocketBuffer,
+    DMA
   };
   struct Allocation {
     // Buddy extent, valid request, and kmalloc object size. A declared
@@ -543,6 +544,21 @@ struct KernelClocks {
 };
 llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
                                           bool I386);
+
+/// Coherent allocations backed only by the guest heap. The device address
+/// comes from the observation and never acts as a host or guest pointer.
+struct KernelDMABuffers {
+  struct Request {
+    uint64_t Device, Size, GFP;
+    std::optional<uint64_t> Handle;
+  };
+  static llvm::Expected<KernelDMABuffers> decode(const llvm::json::Value &Input,
+                                                 bool I386, uint32_t Page);
+  std::vector<Request> Requests;
+  std::map<uint64_t, size_t> Live;
+  size_t Next = 0, Failures = 0, Freed = 0;
+  bool Narrow = false;
+};
 
 /// Observed driver negotiation. No DMA mappings or transfers are implied.
 struct KernelDMAMasks {
@@ -928,6 +944,7 @@ struct KernelServices {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelDMABuffers DMABuffers;
   KernelDMAMasks DMAMasks;
   KernelPCIRegions PCIRegions;
   KernelPCIDevice PCIDevice;
@@ -1040,6 +1057,10 @@ struct KernelServices {
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Expected<uint64_t> dmaBufferCall(ExecutionBackend &CPU,
+                                         const IntegerABI &ABI,
+                                         llvm::StringRef Name,
+                                         llvm::ArrayRef<uint64_t> Args);
   llvm::Expected<uint64_t> dmaMaskCall(ExecutionBackend &CPU,
                                        llvm::StringRef Name,
                                        llvm::ArrayRef<uint64_t> Args);

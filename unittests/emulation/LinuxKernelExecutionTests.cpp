@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkDMABuffers();
   void checkDMAMasks();
   void checkPCIRegions();
   void checkPCIEnable();
@@ -6843,6 +6844,69 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, DMAAllocationsRequireMatchingFreeAndBusAddress) {
+  checkDMABuffers();
+}
+TEST_P(LinuxI386Execution, DMAAllocationsRequireMatchingFreeAndBusAddress) {
+  checkDMABuffers();
+}
+
+void LinuxKernelExecution::checkDMABuffers() {
+  auto Fields = [](unsigned Bits, unsigned Bad, const std::string &Handle) {
+    return R"(,"symbol":"guest_dma_buffers","heap":{"size":131072,"fill":165},"kernel_page_size":4096,"arguments":["0x20010000",)" +
+           std::to_string(Bits) + "," + std::to_string(Bad) +
+           R"(],"dma_buffers":{"address_bits":)" + std::to_string(Bits) +
+           R"(,"allocations":[{"device":"0x20010000","size":71,"gfp":"0xcc0","handle":)" +
+           Handle +
+           R"(},{"device":"0x20010000","size":39,"gfp":"0xcc0","handle":null},{"device":"0x20010000","size":4097,"gfp":"0xcc0","handle":)" +
+           Handle + "}]}";
+  };
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+    for (unsigned Bits : {32u, 64u}) {
+      auto Scene = create(
+          File, Fields(Bits, 0, Bits == 32 ? "0" : R"("0x123400000000")"));
+      if (!I386 && Bits == 32) {
+        ASSERT_FALSE(bool(Scene));
+        llvm::consumeError(Scene.takeError());
+        continue;
+      }
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      auto *State = Root.getObject("dma_buffers");
+      ASSERT_TRUE(State);
+      EXPECT_EQ(State->getString("consumed"), "0x3");
+      EXPECT_EQ(State->getString("failed"), "0x1");
+      EXPECT_EQ(State->getString("freed"), "0x2");
+      EXPECT_EQ(State->getString("live"), "0x0");
+    }
+  }
+  for (unsigned Bad = 1; Bad <= 10; ++Bad) {
+    SCOPED_TRACE(Bad);
+    auto Scene = create("pci_config-O2.ko", Fields(64, Bad, "0"));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Bad == 3 ? "original device" : "DMA"),
+              std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("dma_buffers");
+    ASSERT_TRUE(State);
+    EXPECT_EQ(State->getString("consumed"), Bad <= 2 ? "0x0" : "0x2");
+    EXPECT_EQ(State->getString("live"), Bad <= 2 || Bad == 10 ? "0x0" : "0x1");
+  }
+  for (auto Handle : {"1", "4096", "-1", "true"}) {
+    auto Scene = create("pci_config-O2.ko", Fields(64, 0, Handle));
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
   }
 }
 
