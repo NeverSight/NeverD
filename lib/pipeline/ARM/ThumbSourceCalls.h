@@ -20,6 +20,7 @@
 
 namespace neverd {
 struct BinaryImage;
+class DebugContext;
 struct LowBlock;
 struct PipelineResult;
 namespace pipeline_detail {
@@ -28,6 +29,11 @@ namespace pipeline_detail {
 bool visitDirectThumbCalls(
     const BinaryImage &Image, llvm::function_ref<bool(va_t)> Matches,
     llvm::function_ref<void(va_t, const LowBlock &, size_t)> Visit);
+
+/// Check whole-word replacement on every caller path, including across
+/// forwarding returns. An escape or an unconfirmed edge vetoes the group.
+bool thumbCallersDiscardResult(const BinaryImage &, const PipelineResult &,
+                               const DebugContext *, const std::set<va_t> &);
 
 /// For guarded walks, map entries to the step they call. Keep only those
 /// whose step leaves its input address in R0 and whose callers discard it.

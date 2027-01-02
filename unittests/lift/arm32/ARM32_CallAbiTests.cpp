@@ -881,6 +881,161 @@ TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
   }
 }
 
+TEST(ARM32_DirectCalls, DrainCountNeedsAnUnobservedResultOnEveryPath) {
+  constexpr va_t Root = 0x401000, Relay = Root + 0x20, Drain = Root + 0x40;
+  enum Case {
+    Direct,
+    ThroughRelay,
+    ThroughTwo,
+    ReadsWord,
+    ReadsByte,
+    BranchUse,
+    HandBack,
+    UnknownCaller,
+    Repeated,
+    Mismatch,
+    Changed,
+    DifferentTest,
+    Escaped,
+    EscapedRelay,
+    Patched,
+    Physical,
+    Mask,
+    MaskReads,
+    NarrowJump,
+    ConditionalJump,
+    Callback,
+    MissingCallback,
+    LatePatch,
+    ExtraUse,
+    HandBackRelay,
+    Looped
+  };
+  for (auto Mode : {Direct,        ThroughRelay,    ThroughTwo, ReadsWord,
+                    ReadsByte,     BranchUse,       HandBack,   UnknownCaller,
+                    Repeated,      Mismatch,        Changed,    DifferentTest,
+                    Escaped,       EscapedRelay,    Patched,    Physical,
+                    Mask,          MaskReads,       NarrowJump, ConditionalJump,
+                    Callback,      MissingCallback, LatePatch,  ExtraUse,
+                    HandBackRelay, Looped}) {
+    SCOPED_TRACE(Mode);
+    std::vector<uint8_t> Code;
+    auto Word = [&](uint16_t X) {
+      Code.push_back(X & 255);
+      Code.push_back(X >> 8);
+    };
+    auto Call = [&](va_t Address) {
+      for (auto X : thumbBL(Root + Code.size(), Address))
+        Code.push_back(X);
+    };
+    Word(0xb510);
+    Word(0x4604); // push {r4,lr}; mov r4,r0
+    if (Mode != UnknownCaller)
+      Call(Mode == Direct ? Drain : (Mode == ThroughTwo ? Relay - 16 : Relay));
+    if (Mode == BranchUse || Mode == ThroughTwo) {
+      Word(0x2c00);                              // cmp r4,#0
+      Word(0xd000);                              // beq overwrite
+      Word(Mode == BranchUse ? 0x6020 : 0x2104); // str r0,[r4] or movs r1,#4
+    }
+    if (Mode == Mask || Mode == MaskReads) {
+      Word(Mode == Mask ? 0xf384 : 0xf380);
+      Word(0x8811); // msr BASEPRI,r4/r0
+    }
+    if (Mode == ReadsWord)
+      Word(0x6020);
+    if (Mode == ReadsByte)
+      Word(0x7020);
+    if (Mode != HandBack)
+      Word(0x2001); // movs r0,#1
+    if (Mode == Repeated)
+      Call(Drain);
+    Word(0xbd10);
+    if (Mode == NarrowJump || Mode == ConditionalJump || Mode == ExtraUse) {
+      Code.resize(16);
+      if (Mode == ExtraUse) {
+        Word(0xb510);
+        Call(Drain);
+        Word(0x6008);
+        Word(0xbd10);
+      } else
+        Word(Mode == NarrowJump ? 0xe006 : 0xd006); // b or beq relay
+    }
+    if (Mode == ThroughTwo) {
+      Code.resize(Relay - 16 - Root);
+      Word(0xb510);
+      Call(Relay);
+      Word(0xbd10);
+    }
+    Code.resize(Relay - Root);
+    if (Mode != Direct) {
+      Word(0xb510);
+      if (Mode == Looped)
+        Call(Relay);
+      Call(Drain);
+      if (Mode == HandBackRelay)
+        Word(0x4601);
+      Word(0xbd10);
+    }
+    Code.resize(Drain - Root);
+    Word(0xb510);
+    Word(0xb082);
+    Word(0x4604);                             // save r0 in r4
+    Word(Mode == Mismatch ? 0xa900 : 0xa901); // add r1,sp,#4
+    Call(Drain + 0x26);
+    Word(0x2800);
+    Word(0xd108);
+    Word(0xe002); // cmp r0,#0; bne done; b test
+    Word(0x4620);
+    Call(Drain + 0x2e);                            // mov r0,r4; bl consume
+    Word(0x9a01);                                  // test: ldr r2,[sp,#4]
+    Word(Mode == Changed ? 0x1c93 : 0x1c53);       // adds r3,r2,#1
+    Word(0x9301);                                  // str r3,[sp,#4]
+    Word(Mode == DifferentTest ? 0x2800 : 0x2a00); // cmp r2,#0
+    Word(0xddf7);
+    Word(0xb002);
+    Word(0xbd10); // ble consume; restore
+    Word(0x6843);
+    Word(0x600b);
+    Word(0x6800);
+    Word(0x4770); // *r1=r0[1]; return *r0
+    Word(0x6883);
+    Word(0x3301);
+    Word(0x6083);
+    Word(0x2000);
+    Word(0x4770);
+    if (Mode == Escaped || Mode == EscapedRelay) {
+      auto Entry = Mode == Escaped ? Drain : Relay;
+      Word(Entry | 1);
+      Word(Entry >> 16);
+    }
+    if (Mode == Callback) {
+      Word(static_cast<uint16_t>(Root | 1));
+      Word(Root >> 16);
+    }
+    auto Img = thumbImage(std::move(Code), {{Drain, "drain"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = true;
+    if (Mode == Callback || Mode == MissingCallback)
+      Img.Entry = Drain + 0x26;
+    if (Mode == LatePatch)
+      Img.BytePatchRanges.emplace_back(Root + 8, 2);
+    if (Mode == Patched)
+      Img.BytePatchRanges.emplace_back(Relay + 2, 2);
+    PipelineOptions Opt;
+    Opt.EmitDumpOutput = false;
+    Opt.SourceProjection = Mode != Physical;
+    Opt.MedAnalysisOnly = Mode == Physical;
+    Opt.OnlyFunctionEntries = {Drain};
+    llvm::LLVMContext C;
+    auto R = Pipeline().run(Img, C, Opt);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    EXPECT_EQ(R.MedFuncs.front().ReturnsNoValue,
+              Mode == Direct || Mode == ThroughRelay || Mode == ThroughTwo ||
+                  Mode == Mask || Mode == Callback);
+  }
+}
+
 TEST(ARM32_DirectCalls, APredicateAndAStreamAddressAreNotAStatus) {
   constexpr va_t Caller = 0x401000, Task = Caller + 0x40,
                  Predicate = Caller + 0x80, Step = Caller + 0x90,
