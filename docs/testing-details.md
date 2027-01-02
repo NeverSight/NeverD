@@ -20199,6 +20199,13 @@ a BTF prototype. Retain the exact number of local links and the same LR
 temporary, without external calls to instruction interiors. A mismatched
 restore must not select the physical body.
 
+In `check_alternative_tail_storage`, move the fallback to either side of
+the dispatcher and vary the replacement run and fallback alignment.
+Check both sizes without publishing storage. Reject interior or unbounded
+targets, holes, non-NOP replacements, escaping branches and calls into
+storage. In all three C modes check the big-endian CRC caller and its
+fallback declaration, including the pointer and full 64-bit length.
+
 In the idle group, check the sparse-memory init chain in isolation. A
 clobbered X0 and a live node ID meet at the same no-argument cleanup.
 Test both paths, including the buffer size passed to the release helper.

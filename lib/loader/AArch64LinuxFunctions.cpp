@@ -7,6 +7,7 @@
 #include "AArch64LinuxBranchScan.h"
 #include "AArch64LinuxKallsyms.h"
 #include "AArch64LinuxKernelInternal.h"
+#include "AArch64LinuxVectors.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
@@ -2404,6 +2405,7 @@ struct ColdExtent {
 
 enum class ExtentEnd {
   Fixed,
+  Fallback,
   Label,
   Definition,
   Preamble,
@@ -2477,8 +2479,8 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
   bool TypeTailShrunk = false;
   const bool CheckedTail = Boundary == ExtentEnd::CheckedTail;
   if (!HasPreamble && Boundary != ExtentEnd::Fixed &&
-      Boundary != ExtentEnd::GuardedTrap && !CheckedTail && !E.IDs.empty() &&
-      Size >= 8) {
+      Boundary != ExtentEnd::Fallback && Boundary != ExtentEnd::GuardedTrap &&
+      !CheckedTail && !E.IDs.empty() && Size >= 8) {
     const auto Word = readLE<uint32_t>(Hot + Size - 4);
     if ((isAArch64UnallocatedWord(Word) ||
          (NextDefinition &&
@@ -2725,6 +2727,24 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
     if (VisitedWords == Total)
       break;
   }
+  if constexpr (Layout == ExtentLayout::Plain) {
+    // A separately bounded fallback can align a later branch target
+    // after RET. Every gap must be NOPs between that return and another
+    // reached block. Never use padding to enlarge the dispatcher's arm.
+    if (Boundary == ExtentEnd::Fallback && VisitedWords != Total) {
+      if (Marks[Total - 1] != Visited)
+        return;
+      for (uint64_t I = 1; I < Total; ++I) {
+        if (Marks[I] == Visited)
+          continue;
+        if (readLE<uint32_t>(Hot + I * 4) != aarch64::kNop ||
+            (Marks[I - 1] == Visited &&
+             readLE<uint32_t>(Hot + I * 4 - 4) != 0xd65f03c0))
+          return;
+        ++VisitedWords;
+      }
+    }
+  }
   if (VisitedWords == Total && (!Split || (Enters && Returns))) {
     if (DispatchSeen) {
       if (Table->guarded(Hot, State))
@@ -2795,6 +2815,63 @@ bool typeAfterStorage(const ExtentEvidence &E,
 
 bool callPad(uint32_t W) {
   return W == aarch64::kBTI_C || AArch64SignLR.matches(W);
+}
+
+// A B immediately after BTI can dispatch to an independent fallback.
+// Its alternative is a NOP, not a call: only that arm reaches the body
+// after the selector. Neither walk may reach the replacement suffix.
+struct AlternativeDispatch {
+  size_t Index;
+  va_t End, Limit, Target;
+};
+
+bool closedDispatch(const ExtentEvidence &E, va_t Start,
+                    const AlternativeDispatch &D, const Symbol &Fallback) {
+  const auto &K = E.Kernel;
+  if (D.End < Start + 12 || !Fallback.Size || Fallback.IsBoundaryGuess ||
+      (D.Target >= Start && D.Target < D.Limit) ||
+      (D.Target < Start && Fallback.Size > Start - D.Target) ||
+      E.Image.isFunctionContinuationAt(D.Target) ||
+      E.Image.isFunctionContinuationAt(Start))
+    return false;
+  const auto &Alts = K.Alternatives;
+  const auto It = llvm::lower_bound(
+      Alts, Start + 4, [](const auto &A, va_t PC) { return A.Site < PC; });
+  if (It == Alts.end() || It->Site != Start + 4 || It->Size != 4 ||
+      !It->ReplacementNops || It->DirectTarget != D.Target ||
+      It->Replacement - D.End >= D.Limit - D.End ||
+      hasPatch(K.AlternativeSites, Start, Start + 4) ||
+      hasPatch(K.AlternativeSites, Start + 8, D.Limit) ||
+      hasForeignSite(K, Start, Start + 8) ||
+      dataPatchIn(E.Unresolved, Start, D.Limit) ||
+      E.Image.hasUnappliedCodeRelocation(Start, D.Limit - Start))
+    return false;
+  const auto *Entry = fileBytes(E.Image, Start, 8, true);
+  const auto *To = fileBytes(E.Image, D.Target, 4, true);
+  if (!Entry || readLE<uint32_t>(Entry) != aarch64::kBTI_C || !To ||
+      (!callPad(readLE<uint32_t>(To)) && !K.hasSingleGlobalTextLabel(D.Target)))
+    return false;
+  const auto Closed = [&](va_t Begin, va_t End, ExtentEnd Boundary) {
+    if (hasPatch(K.AlternativeSites, Begin, End) ||
+        hasForeignSite(K, Begin, End) || markedDataIn(E.Image, Begin, End) ||
+        E.Image.hasUnappliedCodeRelocation(Begin, End - Begin))
+      return false;
+    Symbol Body;
+    Body.Addr = Begin;
+    ExtentWalk Scratch;
+    refineExtent(E, {}, Body, End, Boundary, false, Scratch);
+    if (Body.Size != End - Begin)
+      return false;
+    // The ordinary extent walk follows call continuations, not callees.
+    // Limit both arms to leaves: a BL could enter the replacement run.
+    const auto *Code = fileBytes(E.Image, Begin, Body.Size, true);
+    for (uint64_t Off = 0; Off < Body.Size; Off += 4)
+      if (isAArch64CallWord(readLE<uint32_t>(Code + Off)))
+        return false;
+    return true;
+  };
+  return Closed(Start + 8, D.End, ExtentEnd::Fixed) &&
+         Closed(D.Target, D.Target + Fallback.Size, ExtentEnd::Fallback);
 }
 
 // Both sides of a possible gap must have a single strong label and an
@@ -6920,6 +6997,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   SplitExtents Splits;
   llvm::SmallVector<std::pair<size_t, uint64_t>, 8> DeferredSizes;
   llvm::SmallVector<std::pair<size_t, uint64_t>, 8> TableSizes;
+  llvm::SmallVector<AlternativeDispatch, 2> Dispatches;
   std::vector<LocalDefinition> Locals;
   RegisterMasks Masks;
   std::vector<size_t> Receivers;
@@ -7134,6 +7212,14 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       if (Definitions.Types && *Previous < OriginalCount && !Table.Size &&
           !Copies.Names.empty())
         checkCaller(Evidence, Region, Prior, I - 1, Entry, true, Walk);
+      if (FlatImage && !Prior.Size && !Table.Size &&
+          Region.Storage.size() == 1 &&
+          Region.Storage.front().second == Entry &&
+          Region.Patches.size() == 1 &&
+          Region.Patches.front().Site == Prior.Addr + 4 &&
+          Region.Patches.front().Target != InvalidVA)
+        Dispatches.push_back({*Previous, Region.Storage.front().first, Entry,
+                              Region.Patches.front().Target});
       if (Table.Size) {
         TableSizes.emplace_back(*Previous, Table.Size);
         // A switch can shrink-wrap a prologue after a return or BR.
@@ -7365,6 +7451,29 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   // The symbols added during the walk are in address order. Keep
   // subsequent additions out of proofs that rely on this ordering.
   const size_t RecoveredCount = Image.Symbols.size() - OriginalCount;
+  // A forward fallback must have its own extent before proving a
+  // dispatcher. Defer all new sizes so they cannot prove one another.
+  for (const auto &D : Dispatches) {
+    const auto &Owner = Image.Symbols[D.Index];
+    if (Owner.Size || !Kernel.hasEmbeddedTextStart(D.Target))
+      continue;
+    const Symbol *Fallback;
+    if (auto It = Published.find(D.Target); It != Published.end())
+      Fallback = &Image.Symbols[It->second];
+    else {
+      const auto Added =
+          llvm::ArrayRef(Image.Symbols).drop_front(OriginalCount);
+      const auto Found =
+          llvm::lower_bound(Added, D.Target, [](const Symbol &S, va_t Address) {
+            return S.Addr < Address;
+          });
+      if (Found == Added.end() || Found->Addr != D.Target)
+        continue;
+      Fallback = &*Found;
+    }
+    if (closedDispatch(Evidence, Owner.Addr, D, *Fallback))
+      DeferredSizes.emplace_back(D.Index, D.End - Owner.Addr);
+  }
   // These definitions must not become witnesses for other locals.
   ScalarDefinitions Updates;
   if (!Copies.Called.empty() || !CFIBodies.empty()) {

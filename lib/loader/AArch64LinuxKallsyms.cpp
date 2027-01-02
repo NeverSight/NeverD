@@ -362,6 +362,8 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       {"tty_compat_ioctl", ABI::FileIoctl},
       {"crc32_le", ABI::CRC32},
       {"crc32_le_base", ABI::CRC32},
+      {"crc32_be", ABI::CRC32},
+      {"crc32_be_base", ABI::CRC32},
       {"__crc32c_le", ABI::CRC32},
       {"__crc32c_le_base", ABI::CRC32},
       {"__flush_dcache_area", ABI::AddressAndSize},

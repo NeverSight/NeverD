@@ -34916,6 +34916,16 @@ complete lift coverage and a matching, unmodified extent. A unique local
 BTF definition can prove `void(void)` separately from the instruction
 pattern; explicit source declarations retain priority.
 
+For a flat Image dispatcher with `BTI c; B fallback`, a single NOP
+alternative selects the following local body. Prove that body up to the
+contiguous replacement run. Separately recheck the already bounded
+fallback, which may precede or follow the dispatcher. Both arms must be
+leaves. Only the fallback may contain unreachable NOPs between a return
+and a reached block. Defer the new sizes so dispatchers cannot establish
+each other's bounds. The two big-endian CRC entry points use the same
+32-bit checksum, byte pointer and full-width length ABI as the little-endian
+pair, independently of the extent proof.
+
 A section-boundary alias is not by itself a callable name. In typed hyp
 text an unsigned switch default may target the word just before the next
 entry. The loader can recover the extent from an adjacent low mask and
