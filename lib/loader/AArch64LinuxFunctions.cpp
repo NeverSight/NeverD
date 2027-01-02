@@ -4518,10 +4518,35 @@ std::optional<unsigned> registerNumber(unsigned Reg) {
 class RegisterMasks {
   RegisterDecoder Decoder;
   struct Entry {
-    uint32_t Word = 0, Reads = 0, Writes = 0;
+    uint32_t Key = 0, Reads = 0, Writes = 0;
   };
   static constexpr unsigned SlotBits = limits::loader::kKernelRegisterCacheBits;
   std::vector<Entry> Slots;
+
+  // The offset, address or literal in these forms changes neither
+  // validity nor the tracked GPR operands. Keep the opcode, register
+  // fields, widths, shift selector and addressing mode. The visitor
+  // still sees the original word, even on a cache hit.
+  static uint32_t key(uint32_t Word) {
+    if ((Word & 0x3f800000u) == 0x39000000u || // STR/LDR, unsigned offset
+        (Word & 0x1f800000u) == 0x11000000u)   // ADD/SUB immediate
+      return Word & ~branch::A64AddImm12.mask();
+    if ((Word & aarch64::kADRP_Mask) == aarch64::kADRP_Op ||
+        (Word & aarch64::kADRP_Mask) == aarch64::kADR_Op)
+      return Word & aarch64::kADRP_FixedBits;
+    if (branch::A64BranchOrLink.matches(Word))
+      return Word & ~branch::A64BranchOffset.mask();
+    if (branch::A64ConditionalBranch.matches(Word) ||
+        branch::A64CompareBranch.matches(Word))
+      return Word & ~branch::A64ConditionalBranchOffset.mask();
+    if (branch::A64TestBranch.matches(Word))
+      return Word & ~branch::A64TestBranchOffset.mask();
+    if ((Word & 0x3f800000u) == 0x12800000u) // MOVN/MOVZ
+      return Word & ~0x001fffe0u;
+    if ((Word & 0x7f800000u) == 0x29000000u) // STP/LDP, signed offset
+      return Word & ~0x003f8000u;
+    return Word;
+  }
 
   static uint32_t mask(llvm::ArrayRef<uint16_t> Regs) {
     uint32_t Bits = 0;
@@ -4538,12 +4563,13 @@ public:
       Slots.resize(1u << SlotBits);
     for (size_t Offset = 0; Offset < Size; Offset += 4) {
       const auto Word = readLE<uint32_t>(Code + Offset);
-      auto &Slot = Slots[(Word * 0x9e3779b9u) >> (32 - SlotBits)];
-      if ((!Word || Slot.Word != Word) &&
+      const auto Key = key(Word);
+      auto &Slot = Slots[(Key * 0x9e3779b9u) >> (32 - SlotBits)];
+      if ((!Key || Slot.Key != Key) &&
           !Decoder.visit(
               Code + Offset, Begin + Offset, 4,
               [&](uint32_t, const cs_insn *, auto Reads, auto Writes) {
-                Slot = {Word, mask(Reads), mask(Writes)};
+                Slot = {Key, mask(Reads), mask(Writes)};
                 return true;
               }))
         return false;
