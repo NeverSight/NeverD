@@ -1745,6 +1745,93 @@ TEST(ARM32_SavedRegisters, ASecondSaveOfTheRestoredLinkIsNotALocal) {
   }
 }
 
+// In a focused run there is no full-image discovery to name the sibling.
+// Reaching another push is not enough: the first frame must have ended.
+TEST(ARM32_SavedRegisters, AJumpAfterAFullRestoreLeavesTheSelectedFrame) {
+  constexpr va_t Caller = 0x401000, Tail = Caller + 0x18, Next = Caller + 0x20;
+  enum TestCase {
+    Thunk,
+    Direct,
+    DifferentList,
+    LiveStack,
+    Shared,
+    NoSave,
+    WrongReturn,
+    Owned,
+    Patch,
+    Physical
+  };
+  for (auto Kind : {Thunk, Direct, DifferentList, LiveStack, Shared, NoSave,
+                    WrongReturn, Owned, Patch, Physical}) {
+    SCOPED_TRACE(Kind);
+    std::vector<uint8_t> Code = {
+        0x2d, 0xe9, 0x70, 0x40,          // push.w {r4-r6,lr}
+        4,    0x46, 0xd,  0x46,          // mov r4,r0; mov r5,r1
+        0,    0x28, 1,    0xd0,          // cmp r0,#0; beq restore
+        0,    0xf0, 6,    0xf8,          // bl helper
+        0x29, 0x46, 0x20, 0x46,          // restore: mov r1,r5; mov r0,r4
+        0xbd, 0xe8, 0x70, 0x40,          // pop.w {r4-r6,lr}
+        0,    0xf0, 2,    0xb8,          // b.w next
+        1,    0x30, 0x70, 0x47,          // helper: adds r0,#1; bx lr
+        8,    0x46,                      // next: mov r0,r1
+        0,    0xf0, 1,    0xb8, 0, 0xbf, // b.w worker; nop
+        0x10, 0xb5, 0x04, 0x46,          // worker: push {r4,lr}; mov r4,r0
+        0xff, 0xf7, 0xf6, 0xff,          // bl helper
+        0,    0x19, 0x10, 0xbd};         // adds r0,r0,r4; pop {r4,pc}
+    if (Kind == Direct)
+      Code[0x1a] = 6; // jump straight to worker
+    if (Kind == DifferentList)
+      Code[0x16] = 0xb0; // pop.w {r4,r5,r7,lr}
+    if (Kind == LiveStack) {
+      Code[4] = 0;
+      Code[5] = 0x90; // str r0,[sp]
+    }
+    if (Kind == Shared)
+      Code[0xa] = 9; // beq next
+    if (Kind == NoSave) {
+      Code[0x28] = 0;
+      Code[0x29] = 0xbf; // nop
+    }
+    if (Kind == WrongReturn)
+      Code[0x32] = 0x20; // pop {r5,pc}, not {r4,pc}
+    auto Img = thumbImage(std::move(Code), {{Caller, "sequence"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = true;
+    Img.ARMRequiredMode = InstructionMode::Thumb;
+    if (Kind == Owned)
+      Img.KnownCodeRanges.emplace_back(Caller, Caller + 0x34);
+    if (Kind == Patch)
+      Img.BytePatchRanges.emplace_back(Next, 2);
+    PipelineOptions Opt;
+    Opt.EmitDumpOutput = false;
+    Opt.SourceProjection = Kind != Physical;
+    Opt.MedAnalysisOnly = Kind == Physical;
+    Opt.OnlyFunctionEntries = {Caller};
+    llvm::LLVMContext C;
+    const auto R = Pipeline().run(Img, C, Opt);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.LowFuncs.size(), 1U);
+    const auto &F = R.LowFuncs.front();
+    const bool Split = Kind == Thunk || Kind == Direct;
+    EXPECT_EQ(F.AnalysisOnly, Split);
+    EXPECT_EQ(
+        llvm::any_of(
+            F.Blocks,
+            [&](const auto &B) {
+              return llvm::any_of(B.InstructionBoundaries, [&](const auto &I) {
+                return I.Address == Tail &&
+                       I.Control == LowInstructionControl::TailCall &&
+                       I.Immediate == (Kind == Direct ? Next + 8 : Next);
+              });
+            }),
+        Split);
+    EXPECT_EQ(
+        llvm::any_of(F.Blocks,
+                     [&](const auto &B) { return B.StartAddr == Next + 8; }),
+        !Split);
+  }
+}
+
 // MSVC ARM pushes r3 beside the registers it saves to keep the stack 8-byte
 // aligned and pops it back unread, and its /Od code homes r0 and r1 unread:
 // those take no argument.  A function that reads a slot back, lets the

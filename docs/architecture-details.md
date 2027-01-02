@@ -19651,6 +19651,18 @@ callback that returns an array or takes a function has no declarator, and its
 declaration failed the whole unit, as the dynamic loader's globals did. The
 object keeps the type its accesses give.
 
+A selected Thumb function can jump to another routine which only a full
+discovery would have named. For single-state M-profile ELF, source analysis
+can separate two frames in the already lifted graph (`thumbRestoredTail`).
+A wide push of preserved registers and LR must match the pop immediately
+before the wide branch. Only incoming argument loads may use SP in between.
+Cutting that one edge must leave two disjoint bodies. The second must save
+LR afresh, possibly through register-shuffle thunks, and return through a
+matching pop. An owned continuation, shared block, other root, patched code,
+incomplete graph or exhausted entry-verification budget keeps the branch.
+This uses the normal tail-call operations but marks the result analysis-only:
+it neither creates an image symbol nor changes the native graph.
+
 An x86 function whose whole body is one direct unconditional jump, after an
 optional `endbr` marker, passes its caller's return address, stack and
 arguments on untouched, so function detection makes the jump target an entry
