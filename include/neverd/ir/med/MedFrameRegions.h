@@ -31,6 +31,7 @@
 namespace neverd {
 
 struct BinaryImage;
+enum class FrameBorrow : uint8_t;
 struct LowBlock;
 struct MedFunc;
 
@@ -39,11 +40,15 @@ struct MedFunc;
 /// finds the regions of \p Func's frame. \p Original is its code as lifted, if
 /// known: an optimized body no longer shows all its prologue does.
 /// \p CallbackReads tells what the image's filters and handlers read of their
-/// parents' (callbackFrameReads).
+/// parents' (callbackFrameReads). \p Borrows tells what other bodies can
+/// observe through pointers into this frame (collectFrameBorrows). A target
+/// in \p UserPrototypes does not inherit an import's byte-count contract.
 FrameRegions
 settleFrameRegions(MedFunc &Func, llvm::ArrayRef<LowBlock> Original,
                    const BinaryImage &Image,
-                   const std::map<va_t, FrameByteRuns> &CallbackReads);
+                   const std::map<va_t, FrameByteRuns> &CallbackReads,
+                   llvm::ArrayRef<FrameBorrow> Borrows = {},
+                   const std::set<va_t> &UserPrototypes = {});
 
 /// A presentation fact about a single settled region. Its first scalar
 /// has only direct accesses. The address handed out at Offset and every

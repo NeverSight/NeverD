@@ -31,6 +31,7 @@
 #include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/FrameRegisters.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/LinuxBoot.h"
@@ -4462,6 +4463,15 @@ void DWARFDebugContext::Impl::parseGlobalVariable(llvm::DWARFDie Die,
   auto TypeDie = declaredTypeDie(Die);
   TypeRef Type =
       TypeDie.isValid() ? convertDwarfType(TypeDie) : NdType::makeInt(4);
+  // A compiler can describe a class's virtual table by an artificial
+  // pointer on its declaration. The definition's location is the table,
+  // not a pointer-sized object there. Leave its extent to the ABI.
+  if (Type && Type->Kind == NdTypeKind::Ptr &&
+      llvm::dwarf::toUnsigned(
+          Die.findRecursively(llvm::dwarf::DW_AT_artificial), 0))
+    if (const char *Link = Die.getName(llvm::DINameKind::LinkageName);
+        Link && isItaniumTableSymbol(Link))
+      return;
   std::optional<uint64_t> Size = declaredTypeSize(Type);
   if (!Size && TypeDie.isValid())
     Size = largeObjectBytes(TypeDie);

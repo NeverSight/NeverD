@@ -150,10 +150,11 @@ struct Lines {
 
 struct Field {
   Text Name;
-  Text Type; // Empty for an opaque type or named byte run.
+  Text Type; // Only for scalar integers.
   size_t Row;
   uint64_t Offset = 0;
-  unsigned Bytes = 0;
+  unsigned Bytes = 0; // A scalar or raw byte run usable by the view rules.
+  unsigned Elements = 0, ElementBytes = 0; // Other fixed-width integer arrays.
   bool Array = false;
   bool Gap = false;
 };
