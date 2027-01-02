@@ -19620,6 +19620,19 @@ second callee between a void parameter list and one integer parameter.
 Check both calls in HighC, LLVMC and LLVMC at O0. The first must still
 execute when the second does not consume its result in X0.
 
+In the same group, `check_replacement_entries` swaps two direct calls
+in each direction in a flat Image and a linked ELF. The applied edge
+must reach the replacement block, the default arm must call its own
+callee, and both arms must reach the same continuation. Check the X1
+argument only on the two-input call. Run
+`HighControlFlowSemantics.GuardEffectPrecedesAnEarlierSkipTarget` to
+catch a jump back into the guard when the skip target precedes it.
+
+In `NeverDArm64LinuxKVM`, `check_debug_switches` compares the two named
+VHE extents with their anonymous nVHE counterparts. Break authentication
+or the caller proof to rule out name-only matches. A bad result slot
+can invalidate the caller's signature without invalidating either pair.
+
 For accesses covered by exception tables, compare HighC, LLVMC and
 LLVMC at O0 on both the success and forced-fault paths. Verify the
 destination register, the fault-code register, memory updates and the

@@ -1772,6 +1772,15 @@ MainActor 测试数据检查完整的固定元数据与静态表流程，拒绝�
 无参或接受一个整数。对照 HighC 和 LLVMC（含 O0）的两处调用：即便后者不使用
 X0 中的结果，前一次调用也必须执行。
 
+同组的 `check_replacement_entries` 在扁平 Image 和 ELF 中对调两条 BL。
+核对条件边、替换块和共同的续行，并检查只有双参数调用才接收 X1。
+`HighControlFlowSemantics.GuardEffectPrecedesAnEarlierSkipTarget`
+执行地址较低的跳转目标，检查默认路径不会跳回条件本身。
+
+`NeverDArm64LinuxKVM` 的 `check_debug_switches` 同时核对有名 VHE 和匿名
+nVHE 函数范围。改变认证密钥或去掉调用方的签名指令，排除仅凭名称保留范围的情况。
+若只是读取了错误的结果槽，应撤销调用方的返回类型推断，不应丢掉已验证的两对函数。
+
 `check_kernel_termination` 用同名的强全局、局部和弱符号检查调用后继。
 `check_kernel_sve_context` 与 `check_vector_state_variants` 分别核对寄存器回放、
 参数个数、传输方向和版本。加载 P0 后若实际执行 `WRFFR P1`，不得赋予来宾恢复
