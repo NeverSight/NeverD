@@ -846,7 +846,7 @@ TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
       ASSERT_TRUE(Result.Success) << Result.Error;
       ASSERT_EQ(Result.MedFuncs.size(), 1u);
       const auto &Calls = Result.MedFuncs.front().CallInfos;
-      auto Call = llvm::find_if(Calls, [](const MedCallInfo &C) {
+      auto Call = llvm::find_if(Calls, [Callee](const MedCallInfo &C) {
         return !C.IsIndirect && C.TargetAddr == Callee;
       });
       ASSERT_NE(Call, Calls.end());
