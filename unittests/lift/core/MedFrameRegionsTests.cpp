@@ -29,7 +29,9 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -2323,6 +2325,83 @@ TEST(SourceFrameZeroRuns, NeverJoinAcrossAnAccessOrBlock) {
   F.block({0});
   F.store(F.place(-48), number(0));
   EXPECT_TRUE(sourceFrameZeroRuns(F.Func, image(), 56).empty());
+}
+
+TEST(SourceFrameObjects, FileStatusNeedsTheCompleteBoundOutput) {
+  enum Change {
+    None,
+    Descriptor,
+    Link,
+    ChangedTarget,
+    NoInterpreter,
+    Unrelated,
+    Prototype,
+    WrongSlot,
+    Short,
+    Before,
+    Store,
+    Ordered,
+    Overrun,
+    ObservedAddress,
+    AnotherRecord,
+    Partial
+  };
+  for (auto Edit :
+       {None, Descriptor, Link, ChangedTarget, NoInterpreter, Unrelated,
+        Prototype, WrongSlot, Short, Before, Store, Ordered, Overrun,
+        ObservedAddress, AnotherRecord, Partial}) {
+    SCOPED_TRACE(Edit);
+    auto Image = importing(Edit == Descriptor  ? "fstat"
+                           : Edit == Link      ? "lstat"
+                           : Edit == Unrelated ? "get_data"
+                                               : "stat");
+    Image.ELFMetadata.emplace();
+    if (Edit != NoInterpreter)
+      Image.ELFMetadata->Interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if (Edit == ChangedTarget)
+      Image.ImportStubIndices.clear();
+    Frame F;
+    F.Func.CC = CallingConv::SysV_AMD64;
+    F.moveStack(-168);
+    F.Func.ObjectRegions = FrameObjects{{{-168, Edit == Short ? -32 : -16}}};
+    if (Edit == AnotherRecord)
+      F.Func.ObjectRegions->Regions.push_back({-16, -8});
+    const auto Address = F.place(Edit == WrongSlot ? -160 : -168);
+    const auto Member = F.place(Edit == Overrun ? -24 : -136);
+    if (Edit == Before)
+      F.load(Member, 4);
+    const auto Layout =
+        getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+    const uint16_t Size = Edit == Descriptor ? 4 : 8;
+    auto Sig = std::make_shared<FixedIntegerCallArguments>();
+    Sig->Parameters = {
+        {SourceABICarrierKind::IntegerRegister, Layout.Registers[0], 0, Size},
+        {SourceABICarrierKind::IntegerRegister, Layout.Registers[1], 0, 8}};
+    const va_t Stub = 0x140009000;
+    F.add(NdOp::CALL, F.value(4),
+          {number(Stub), MedVar::makeConst(8, Size), Address});
+    auto &Ops = F.Func.Blocks.front().Ops;
+    Ops.back().IntegerCallSignature = Sig;
+    F.load(Member, Edit == Partial ? 2 : 4);
+    if (Edit == Ordered)
+      Ops.back().MemoryOrdering = NdMemoryOrdering::Acquire;
+    if (Edit == Store)
+      F.store(Member, MedVar::makeConst(0, 4));
+    if (Edit == ObservedAddress)
+      F.add(NdOp::INT_EQUAL, F.value(1), {Address, number(0)});
+    F.add(NdOp::RETURN, none(), {});
+    auto Parts = sourceFrameObjects(F.Func, Image,
+                                    Edit == Prototype ? std::set<va_t>{Stub}
+                                                      : std::set<va_t>{});
+    if (Edit != None && Edit != Descriptor && Edit != Link) {
+      EXPECT_TRUE(Parts.empty());
+      continue;
+    }
+    ASSERT_EQ(Parts.size(), 1u);
+    EXPECT_EQ(Parts.front().Type, SourceFrameObject::Kind::LinuxX64Stat);
+    EXPECT_EQ(Parts.front().Offset, 0);
+    EXPECT_FALSE(Parts.front().FollowingGuard);
+  }
 }
 
 struct KernelBorrows {

@@ -109,6 +109,14 @@ Record members and conflicting names stay unchanged. This display option
 works with compact C or `--stack-layout`, including `--llvm`. Omit it for
 `--json`, `--exact`, `--callees`, `--no-opt` and manual frame policies.
 
+On GNU/Linux x86-64, compact C can show a local `struct stat` when the
+import, output argument, layout and field reads all agree. For example,
+a four-byte owner comparison can read `local_E8.st_uid`. The record uses
+its natural alignment; unused trailing bytes remain visible. A separately
+proved stack protector word immediately after the record is named
+`stack_guard_m50` at SP − 80 with `--stack-offset-names`. Use
+`--stack-layout` to inspect the original storage.
+
 To inspect the stack **analysis** and save an editable JSON policy:
 
 ```sh

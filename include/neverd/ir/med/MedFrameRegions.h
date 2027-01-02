@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace neverd {
@@ -77,10 +78,14 @@ struct SourceFrameObject {
     WideView,
     PointerOutput,
     ByteOutput,
+    LinuxX64Stat,
     Word
   };
   Kind Type;
   int64_t Offset;
+  /// When the partition ends at an independently proved saved stack guard,
+  /// its signed entry-SP offset. Not part of the record's byte count.
+  std::optional<int64_t> FollowingGuard = std::nullopt;
 };
 
 /// The same walk can separately prove independent address-taken words.
@@ -92,8 +97,9 @@ sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
                      std::vector<SourceFrameObject> *Words = nullptr);
 
 /// A partition for the reading view only. Empty means no separation proof.
-std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
-                                                  const BinaryImage &Image);
+std::vector<SourceFrameObject>
+sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
+                   const std::set<va_t> &UserPrototypes = {});
 
 /// Ranges (record offset -> byte count) written by consecutive, ordinary
 /// scalar zero stores before LLVM optimization. Not proof of a rendered

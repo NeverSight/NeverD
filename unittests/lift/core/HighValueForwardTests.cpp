@@ -2136,6 +2136,121 @@ int main(void) {
   EXPECT_EQ(llvm::StringRef(Print(G)).count("close("), 2u);
 }
 
+TEST(HighValueForward, MembershipMaskKeepsTheNegatedWordWidth) {
+  auto Unary = [](NdOp Op, ExprPtr X, unsigned Size) {
+    auto V = HighExpr::makeUnary(Op, X);
+    V->Type = NdType::makeInt(Size, false);
+    return V;
+  };
+  auto Extend = [&](ExprPtr X) { return Unary(NdOp::INT_ZEXT, X, 8); };
+  auto Member = [&](unsigned N) {
+    return Extend(op(NdOp::INT_EQUAL, local(1), constant(N), true));
+  };
+  auto Retain = op(NdOp::INT_AND, local(1), constant(~UINT64_C(255)));
+  auto Left = op(NdOp::INT_OR, Retain, Member(7));
+  auto Any = op(NdOp::INT_OR, Left, Member(31));
+  auto Byte = op(NdOp::SUBBYTES, Any, constant(0), true);
+  auto Input = Unary(NdOp::INT_ZEXT, Byte, 4);
+  auto Mask = Extend(Unary(NdOp::INT_NEG2, Input, 4));
+  auto Check = when(
+      input(), {assign(local(1), op(NdOp::INT_AND, input(), constant(255))),
+                assign(local(4), Mask)});
+  Check.Kind = StmtKind::IfElse;
+  Check.ElseBody = {assign(local(4), constant(15))};
+  auto Cookie = HighExpr::makeLoad(constant(0x28), NdType::makeInt(8, false));
+  Cookie->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  HighStmt Fail;
+  Fail.Kind = StmtKind::Call;
+  Fail.CallExpr = HighExpr::makeCall("__stack_chk_fail", 0x2400, {});
+  auto Guard = when(op(NdOp::INT_NOTEQUAL, input(), Cookie, true), {Fail});
+  auto F = function("masked_code", {Check, Guard, result(local(4))});
+  auto Print = [&] {
+    CEmitterOptions O;
+    O.TheArch = Arch::X64;
+    O.Format = BinaryFormat::ELF;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, O));
+    const auto At = C.find("/* neverd.entry:");
+    EXPECT_NE(At, std::string::npos);
+    return At == std::string::npos ? std::string() : C.substr(At);
+  };
+  const auto C = Print();
+  SCOPED_TRACE(C);
+  EXPECT_NE(C.find(" || "), std::string::npos);
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_check_stack_guard("), 2u);
+  compileAndRun(R"(
+#include <stdint.h>
+static uint64_t saved;
+static unsigned checks;
+static uint64_t neverd_mem_load_fs_u64(uintptr_t offset) { return saved; }
+static void neverd_check_stack_guard(int intact) {
+  if (!intact) __builtin_trap();
+  ++checks;
+}
+)" + C + R"(
+int main(void) {
+  for (saved = 0; saved < 512; ++saved) {
+    unsigned code = saved & 255;
+    uint64_t want = !saved ? 15 : code == 7 || code == 31 ? UINT32_MAX : 0;
+    if (masked_code(saved) != want || checks != saved + 1) return 1;
+  }
+  return 0;
+}
+)");
+  Retain->Operands[1] = constant(~UINT64_C(254));
+  EXPECT_EQ(Print().find(" || "), std::string::npos);
+  Retain->Operands[1] = constant(~UINT64_C(255));
+  Retain->Operands[0] = HighExpr::makeLoad(input(), NdType::makeInt(8, false));
+  EXPECT_EQ(Print().find(" || "), std::string::npos);
+}
+
+TEST(HighValueForward, NativeThreadReadsNeedTheMatchingTargetAndExit) {
+  auto Read = [] {
+    auto Cookie = HighExpr::makeLoad(constant(0x28), NdType::makeInt(8, false));
+    Cookie->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    return Cookie;
+  };
+  HighStmt Fail;
+  Fail.Kind = StmtKind::Call;
+  Fail.CallExpr = HighExpr::makeCall("__stack_chk_fail", 0x2400, {});
+  auto Guard = when(op(NdOp::INT_NOTEQUAL, local(1), Read(), true), {Fail});
+  auto F = function("guarded_exit",
+                    {assign(local(1), Read()), Guard, result(input())});
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.ELFMetadata.emplace();
+  Image.ELFMetadata->Interpreter = "/lib64/ld-linux-x86-64.so.2";
+  CEmitterOptions O;
+  O.Image = &Image;
+  O.Format = Image.Format;
+  O.TheArch = Image.Arch;
+  O.UseUnalignedPointers = true;
+  O.ScalarPointers = CEmitterOptions::ScalarPointerSpelling::StandardTypes;
+  auto Print = [&] {
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, O));
+    const auto At = C.find("/* neverd.entry:");
+    EXPECT_NE(At, std::string::npos);
+    return At == std::string::npos ? std::string() : C.substr(At);
+  };
+  constexpr auto Native = "const volatile __seg_fs ";
+  auto C = Print();
+  EXPECT_EQ(llvm::StringRef(C).count(Native), 2u) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_check_stack_guard("), 1u);
+  O.UseUnalignedPointers = false;
+  EXPECT_EQ(Print().find(Native), std::string::npos);
+  O.UseUnalignedPointers = true;
+  Image.ELFMetadata->Interpreter = "/lib/ld-musl-x86_64.so.1";
+  EXPECT_EQ(Print().find(Native), std::string::npos);
+  Image.ELFMetadata->Interpreter = "/lib64/ld-linux-x86-64.so.2";
+  F.Body.insert(F.Body.begin() + 1, when(input(), {result(input())}));
+  EXPECT_EQ(Print().find(Native), std::string::npos);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});

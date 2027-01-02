@@ -1026,6 +1026,8 @@ static StackView sourceStackView(const json::Object &Page) {
       StackOffsetNames ? Page.getArray("source_variables") : nullptr;
   if (!Variables)
     return View;
+  const auto *Views = Page.getObject("frame_views");
+  const auto *Guard = Views ? Views->getObject("following_guard") : nullptr;
   for (const auto &Item : *Variables) {
     const auto *V = Item.getAsObject();
     if (!V || V->getBoolean("parameter").value_or(true))
@@ -1034,7 +1036,10 @@ static StackView sourceStackView(const json::Object &Page) {
     const auto Name = V->getString("name");
     if (At && Name &&
         V->getString("id").value_or("") == "stack:" + std::to_string(*At))
-      View.Slots.push_back({Name->str(), *At});
+      View.Slots.push_back({Name->str(), *At,
+                            Guard && Guard->getInteger("stack_offset") == At
+                                ? Guard->getInteger("bytes").value_or(0)
+                                : 0});
   }
   return View;
 }

@@ -7841,6 +7841,17 @@ The comparison still reloads the thread word at the check, and the inline
 helper calls the original routine on failure. A separate entry into that
 path or additional work before failure keeps the branch explicit.
 
+For GNU/Linux x86-64 with a known GNU interpreter, the plain standard-width
+C view can spell the naturally aligned guard reads directly through
+`const volatile __seg_fs`. This is local to a body with one final check.
+Loops, recursive retries and other epilogues retain the segmented helpers.
+Ordered accesses and unrelated thread offsets still follow the normal
+memory path. A checked result of the form `-((x == a) | (x == b))` can
+return the two masks explicitly. Only a private scalar may be tested
+after the check. The load stays before it. Retained register bits must
+miss the entire low byte, and the width of the negation, not the return
+register, determines how many one bits to return.
+
 A Win32 function that links an exception registration reads the head of the
 thread's list at `fs:[0]` on entry and restores it on exit. A complete
 pointer load or store can leave the link in EAX. The return analysis treats
@@ -17694,6 +17705,19 @@ outputs, Unicode descriptors and retained buffers. A write count does not
 bound a subsequent scan. If termination within that count is unproved,
 `wide_view` keeps the next start inside the same array. Neither a second
 load from the same address nor one observed caller proves a value range.
+
+On GNU/Linux x86-64, `linux_x64_stat` identifies a complete 144-byte
+status record. The proof checks the interpreter, the imported `stat`,
+`lstat` or `fstat` stub, its fixed register bindings, the settled region
+and every derived frame use. An analyst binding does not authorize the
+library layout. Only the native borrower and aligned four-byte reads may
+touch that record. The reading view also checks the second argument and
+the exact field offsets before using the header's `struct stat`. Its
+natural alignment suffices for all those accesses. Keep trailing bytes
+separately; an unknown use retains the original storage. A partition
+ending immediately before a proven saved guard may include
+`frame_views.following_guard` (`stack_offset` relative to entry SP and
+`bytes`). This is an independent slot, outside the record's extent.
 
 On a forward-only path, earlier definitions in the same block or the
 entry block can supply descriptor inputs. Check the exact import slot or

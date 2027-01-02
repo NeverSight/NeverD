@@ -2376,6 +2376,9 @@ public:
   std::string StackAllocationSizeHelper;
   /// The check for an external, non-returning __stack_chk_fail.
   std::string StackCheckHelper;
+  /// Native thread-word notation is local to a simple protected body.
+  bool canInlineGuardWord() const;
+  bool InlineGuardWord = false;
   /// The bytes a plain access of the C memory type \p Type copies inline: 0
   /// for its whole object, the value's bytes for a bit-precise integer
   /// narrower than its storage on a little-endian target, none when only

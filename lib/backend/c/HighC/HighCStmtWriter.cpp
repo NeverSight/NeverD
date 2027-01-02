@@ -4162,6 +4162,32 @@ static bool isStackFailure(HighCWriter &W, const HighStmt &Test,
   return llvm::any_of(Test.Cond->Operands, ReadsGuard);
 }
 
+// In a nonrecursive, acyclic body with a single final check, make the
+// thread access explicit without moving either read.
+// Keep the helpers for retries and alternative epilogues.
+static bool directThreadWord(HighCWriter &W, const HighStmt &Check) {
+  if (Check.Kind != StmtKind::If || !Check.Cond ||
+      Check.Cond->Kind != ExprKind::BinOp ||
+      Check.Cond->Op != NdOp::INT_NOTEQUAL ||
+      Check.Cond->Operands.size() != 2 || Check.Body.size() != 1 ||
+      !Check.ElseBody.empty() || !isStackFailure(W, Check, Check.Body.front()))
+    return false;
+  const auto &Body = W.CurrentFunc->Body;
+  bool Single = true;
+  walkStmts(Body, [&](const HighStmt &S) {
+    if (const auto *C = stmtCallExpr(S);
+        C && C->Kind == ExprKind::Call && C->IntrinsicId == Intrinsic::None &&
+        (C->CallAddr == W.CurrentFunc->Entry ||
+         (!C->CallTarget.empty() && C->CallTarget == W.CurrentFunc->Name)))
+      Single = false;
+    if ((S.Kind == StmtKind::Return && &S != &Body.back()) ||
+        S.Kind == StmtKind::While || S.Kind == StmtKind::DoWhile ||
+        S.Kind == StmtKind::For || S.Kind == StmtKind::Goto)
+      Single = false;
+  });
+  return Single;
+}
+
 static void writeStackComparison(HighCWriter &W, const HighStmt &Test,
                                  const HighStmt &Fail, int Indent) {
   const bool SuccessFirst = Test.Cond->Op == NdOp::INT_EQUAL;
@@ -5179,6 +5205,92 @@ HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) const {
   return S;
 }
 
+// Reusing the result slot is safe only when no later expression can
+// observe the previous value through an implicit or explicit read.
+static bool independentOfResult(HighCWriter &W, llvm::StringRef Result,
+                                llvm::SmallVector<const HighExpr *, 8> Work) {
+  while (!Work.empty()) {
+    const auto *E = Work.pop_back_val();
+    if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+      const auto Name = W.varName(E->Var);
+      if (Name == Result || W.CopyForward.count(Name) ||
+          W.ValueForward.count(Name) || W.FieldForward.count(Name))
+        return false;
+    }
+    E->forEachChildExpr([&](const ExprPtr &P) { Work.push_back(P.get()); });
+  }
+  return true;
+}
+
+// Negating a zero-extended membership bit yields either zero or an
+// all-ones mask in the width of the negation, not the return width.
+struct MembershipMask {
+  const HighStmt *Set;
+  const HighExpr *Left;
+  const HighExpr *Right;
+  unsigned Bytes;
+};
+
+static std::optional<MembershipMask> membershipMask(HighCWriter &W,
+                                                    const HighStmt &Set) {
+  const auto &Expr = *Set.Val;
+  const auto *Neg = &Expr;
+  if (Neg->Kind == ExprKind::UnaryOp && Neg->Op == NdOp::INT_ZEXT &&
+      Neg->Operands.size() == 1)
+    Neg = Neg->Operands[0].get();
+  if (Neg->Kind != ExprKind::UnaryOp || Neg->Op != NdOp::INT_NEG2 ||
+      Neg->Operands.size() != 1 || !Neg->Type ||
+      Neg->Type->Kind != NdTypeKind::Int ||
+      (Neg->Type->Size != 1 && Neg->Type->Size != 2 && Neg->Type->Size != 4 &&
+       Neg->Type->Size != 8) ||
+      Neg->Type->Size > Expr.Type->Size)
+    return std::nullopt;
+  const auto &Extend = *Neg->Operands[0];
+  if (Extend.Kind != ExprKind::UnaryOp || Extend.Op != NdOp::INT_ZEXT ||
+      Extend.Operands.size() != 1 || !Extend.Type ||
+      Extend.Type->Kind != NdTypeKind::Int ||
+      Extend.Type->Size != Neg->Type->Size || !Extend.Operands[0]->Type ||
+      Extend.Operands[0]->Type->Size != 1)
+    return std::nullopt;
+  const auto &Any = W.lowBytesSource(*Extend.Operands[0], 1);
+  if (Any.Kind != ExprKind::BinOp || Any.Op != NdOp::INT_OR ||
+      Any.Operands.size() != 2)
+    return std::nullopt;
+  // A byte write can retain the upper bits of a different register.
+  // Discard them only when the merge retains no low bit and reading
+  // the old word has no action of its own.
+  auto Equal = [&](const ExprPtr &Operand) -> const HighExpr * {
+    const auto *E = &W.lowBytesSource(*Operand, 1);
+    if (E->Kind == ExprKind::BinOp && E->Op == NdOp::INT_OR &&
+        E->Operands.size() == 2) {
+      const auto &Keep = *E->Operands[0];
+      if (Keep.Kind != ExprKind::BinOp || Keep.Op != NdOp::INT_AND ||
+          Keep.Operands.size() != 2 ||
+          Keep.Operands[1]->Kind != ExprKind::Const ||
+          (Keep.Operands[1]->ConstVal & 255) || !Keep.Operands[0]->Type ||
+          !plainScalarCarrier(W, *Keep.Operands[0],
+                              Keep.Operands[0]->Type->Size))
+        return nullptr;
+      E = &W.lowBytesSource(*E->Operands[1], 1);
+    }
+    if (E->Kind != ExprKind::BinOp || E->Op != NdOp::INT_EQUAL ||
+        E->Operands.size() != 2 || E->Operands[1]->Kind != ExprKind::Const)
+      return nullptr;
+    const auto &Word = *E->Operands[0];
+    if (!Word.Type || !Word.Type->Size)
+      return nullptr;
+    const auto &Carrier = W.lowBytesSource(Word, Word.Type->Size);
+    if (!Carrier.Type || !plainScalarCarrier(W, Carrier, Carrier.Type->Size))
+      return nullptr;
+    return E;
+  };
+  const auto *A = Equal(Any.Operands[0]);
+  const auto *B = Equal(Any.Operands[1]);
+  if (!A || !B || !A->Operands[0]->structuralEq(*B->Operands[0]))
+    return std::nullopt;
+  return MembershipMask{&Set, A, B, Neg->Type->Size};
+}
+
 // A nonzero value wins directly; otherwise compute its replacement. The
 // initial copy can precede the test only for an unaliased result, and only
 // when none of the fallback computations can observe the old result.
@@ -5211,17 +5323,7 @@ static bool initialResultCopy(HighCWriter &W, const HighStmt &S,
       return false;
     Work.push_back(Action.Val.get());
   }
-  while (!Work.empty()) {
-    const auto *E = Work.pop_back_val();
-    if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
-      const auto Name = W.varName(E->Var);
-      if (Name == Result || W.CopyForward.count(Name) ||
-          W.ValueForward.count(Name) || W.FieldForward.count(Name))
-        return false;
-    }
-    E->forEachChildExpr([&](const ExprPtr &P) { Work.push_back(P.get()); });
-  }
-  return true;
+  return independentOfResult(W, Result, std::move(Work));
 }
 
 bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
@@ -5253,6 +5355,7 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
                 !isStackFailure(*this, *Check, Check->Body.front())))
     return false;
   const HighStmt *Fallback = nullptr;
+  std::optional<MembershipMask> Mask;
   // Check the entire tree before printing. An arm that inherits the
   // result from an earlier definition still needs the join.
   auto Defines = [&](auto &Self, const HighStmt *Last) -> bool {
@@ -5282,6 +5385,12 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
         Call && (knownVoidCall(*Call) || isNoreturnCallExpr(*Call) ||
                  Call->IntrinsicId != Intrinsic::None))
       return false;
+    if (Check && !Mask) {
+      auto M = membershipMask(*this, Set);
+      if (M &&
+          independentOfResult(*this, varName(Read.Var), {Check->Cond.get()}))
+        Mask = M;
+    }
     return true;
   };
   // A retry loop with a single synthetic break can have the same
@@ -5311,7 +5420,7 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
     if (OtherExit || !Retry)
       return false;
   }
-  if (!Defines(Defines, Root) || (Check && !Fallback))
+  if (!Defines(Defines, Root) || (Check && !Fallback && !Mask))
     return false;
 
   // A pair of tests whose only outputs are {1,0} and {0} is a
@@ -5372,6 +5481,31 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
   // Emit the prefix on its own path and evaluate the RHS exactly where
   // the original edge assigned it. Keep both instruction mappings.
   auto Emit = [&](auto &Self, const HighStmt &S, int Level) -> void {
+    if (Mask && Mask->Set == &S) {
+      // The comparison reads only a private scalar; keep its defining
+      // load ahead of the guard and test its value at the return.
+      writeStackComparison(*this, *Check, Check->Body.front(), Level);
+      auto Exit = [&](int At, uint64_t N) {
+        auto Literal = HighExpr::makeConst(N, S.Val->Type->Size,
+                                           ConstantAddressProvenance::Scalar);
+        Literal->Type = S.Val->Type;
+        writeMappedStmt(Ret, [&] {
+          emitIndent(At);
+          OS << "return " << formatReturnExpr(*Literal) << ";\n";
+        });
+      };
+      writeMappedStmt(S, [&] {
+        emitIndent(Level);
+        OS << "if (" << logicalConditionOperand(condStr(*Mask->Left), false)
+           << " || " << logicalConditionOperand(condStr(*Mask->Right), false)
+           << ") {\n";
+      });
+      Exit(Level + 1, llvm::maskTrailingOnes<uint64_t>(Mask->Bytes * 8));
+      emitIndent(Level);
+      OS << "}\n";
+      Exit(Level, 0);
+      return;
+    }
     if (S.Kind == StmtKind::Assign) {
       if (Check) {
         writeStmt(S, Level);
@@ -5415,6 +5549,29 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       OS << "}\n";
     });
   };
+  if (!Loop && Mask && !Fallback && Choice.Kind == StmtKind::IfElse) {
+    const bool FailureFirst = beforeAnchors(Choice.Body) == Mask->Set;
+    const auto &Error = FailureFirst ? Choice.Body : Choice.ElseBody;
+    const auto &Success = FailureFirst ? Choice.ElseBody : Choice.Body;
+    const auto *Result = beforeAnchors(Success);
+    if (beforeAnchors(Error) == Mask->Set && Result &&
+        Result->Kind == StmtKind::Assign) {
+      writeMappedStmt(Choice, [&] {
+        emitIndent(Indent);
+        OS << "if ("
+           << (FailureFirst ? invertCondStr(*Choice.Cond)
+                            : condStr(*Choice.Cond))
+           << ") {\n";
+        writeStmtsIsolated(Success, Indent + 1, false, Result - Success.data());
+        Emit(Emit, *Result, Indent + 1);
+        emitIndent(Indent);
+        OS << "}\n";
+      });
+      writeStmtsIsolated(Error, Indent, false, Mask->Set - Error.data());
+      Emit(Emit, *Mask->Set, Indent);
+      return true;
+    }
+  }
   if (Loop) {
     writeMappedStmt(Choice, [&] {
       llvm::SaveAndRestore<const HighStmt *> Continued(ContinuedLoop, &Choice);
@@ -5467,6 +5624,9 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       !InEHClauseBody && !GoLowered && ItaniumInvokes.empty() &&
       MsvcInvokes.empty() && SEHLandings.empty();
   const auto *FinalJoin = CanCloseFunction ? finalJoinControl(Stmts) : nullptr;
+  std::optional<llvm::SaveAndRestore<bool>> Direct;
+  if (FinalJoin && canInlineGuardWord() && directThreadWord(*this, *FinalJoin))
+    Direct.emplace(InlineGuardWord, true);
   const HighStmt *CheckedStore = nullptr;
   std::string CheckedFlag;
   va_t LastLabel = InvalidVA;

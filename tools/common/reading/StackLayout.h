@@ -84,6 +84,9 @@ std::optional<std::string> compactStacks(std::string_view Source,
 struct StackSlotName {
   std::string Name;
   int64_t Offset;
+  /// Width of an independently identified guard after a typed object.
+  /// Zero for ordinary slots.
+  int64_t GuardBytes = 0;
 };
 
 /// Show signed entry-SP coordinates on standalone locals. No membership
