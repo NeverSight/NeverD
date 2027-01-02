@@ -1981,7 +1981,7 @@ functions never service a call.
 | `sscanf` | [Scan driver input using the kernel grammar and guest variadic ABI](#scan-formatted-driver-input) |
 | `simple_read_from_buffer`, `simple_write_to_buffer`, `memory_read_from_buffer` and user copies | [File offsets, short transfers and residual counts](#copy-between-module-and-user-buffers) |
 | `memcpy`, `memmove`, `memset`, `__memcpy`, `__memmove`, `__memset` | Guest RAM copy, move and fill, with overlap allowed for moves |
-| `memcmp`, `memchr`, `memchr_inv`, `memscan` | Bounded comparison and [byte searches](#parse-driver-strings) |
+| `memcmp`, `bcmp`, `memchr`, `memchr_inv`, `memscan` | Bounded comparison and [byte searches](#parse-driver-strings) |
 | `strlen`, `strnlen`, `strcmp`, `strncmp`, `strcasecmp`, `strncasecmp` | Lengths and comparisons using the kernel byte table |
 | `strchr`, `strchrnul`, `strrchr`, `strnchr`, `strstr`, `strnstr` | [Guest character and substring addresses](#parse-driver-strings) |
 | `strpbrk`, `strspn`, `strcspn`, `strsep`, `skip_spaces`, `strim` | Character sets, tokenization and whitespace |
@@ -2200,6 +2200,10 @@ Addresses refer to guest RAM. A match at the end of a mapping does
 not require reading the next page. A search that still needs bytes
 from an inaccessible page stops the invocation.
 
+- [`bcmp`](https://github.com/torvalds/linux/blob/v6.12/lib/string.c#L646-L660)
+  compares exactly the requested range until a mismatch. A zero byte is
+  ordinary data. Only a zero result means equal. Use `memcmp` when the
+  sign matters. Both count two bytes per pair, including the first mismatch.
 - `memchr_inv` finds the first differing byte. An unsuccessful `memscan`
   returns the address just past the range. `strchrnul` returns the
   terminator address if the character is absent. For `strrchr(s, 0)`,

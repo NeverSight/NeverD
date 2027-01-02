@@ -150,7 +150,7 @@ llvm::Expected<uint64_t> compareBytes(ExecutionBackend &CPU,
   const bool Fold = FoldNUL || Name == "strncasecmp";
   const bool ZeroTerminates =
       Name == "strcmp" || Name == "strncmp" || Sysfs || Fold;
-  if (!ZeroTerminates && Name != "memcmp")
+  if (!ZeroTerminates && Name != "memcmp" && Name != "bcmp")
     return failure("unmodeled kernel import: " + Name);
   const uint64_t Count =
       Name == "strcmp" || Name == "strcasecmp" || Sysfs ? UINT64_MAX : C;
