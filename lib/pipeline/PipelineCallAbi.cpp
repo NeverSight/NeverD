@@ -1365,12 +1365,45 @@ regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
   return std::nullopt;
 }
 
+// A Thumb caller can form &out in r3, copy that address to r1 and
+// then set r0. Filling the gap up to r3 would invent a use of r2 as
+// well. Ask the callee rather than discarding either register here.
+static bool copiedFrameArgument(llvm::ArrayRef<MedOp> Before,
+                                const IntegerArgumentLayout &Layout) {
+  if (Before.size() < 5)
+    return false;
+  const auto &TRI = getTargetRegInfo(Arch::ARM);
+  auto Word = [&](const MedVar &V, unsigned Index) {
+    return V.Kind == MedVar::Reg && V.Size == TRI.integerRegisterWordBytes() &&
+           V.RegOff == Layout.Registers[Index];
+  };
+  auto FrameAddress = [&](const MedOp &Op) {
+    return Op.Opcode == NdOp::INT_ADD && Op.Inputs[0].Kind == MedVar::Reg &&
+           TRI.isStackPointer(Op.Inputs[0].RegOff) && Op.Inputs[1].isConst();
+  };
+  const auto Setup = Before.take_back(5);
+  const auto &Address = Setup[0], &Move = Setup[1], &Slot = Setup[2],
+             &Load = Setup[3], &First = Setup[4];
+  // The reload computes the slot address, reads it and assigns r0
+  // at one instruction. Never look past another use of the scratch.
+  return First.Opcode == NdOp::COPY && Word(First.Output, 0) &&
+         Load.Opcode == NdOp::LOAD && Load.Addr == First.Addr &&
+         Slot.Addr == First.Addr && Load.Output.Kind == MedVar::Temp &&
+         Slot.Output.Kind == MedVar::Temp && Load.Output == First.Inputs[0] &&
+         Load.Output.Size == TRI.integerRegisterWordBytes() &&
+         FrameAddress(Slot) && Load.Inputs[0] == Slot.Output &&
+         Move.Opcode == NdOp::COPY && Word(Move.Output, 1) &&
+         FrameAddress(Address) && Word(Address.Output, 3) &&
+         Move.Inputs[0] == Address.Output &&
+         Slot.Inputs[0] == Address.Inputs[0];
+}
+
 // A join can carry the last trip's result in r0, or the loop's state in
 // another argument register. This only selects calls for a callee read;
 // no join by itself says anything about arity. Preserve an explicitly
 // prepared first argument as a lower bound for the extra query.
 static llvm::DenseMap<const MedOp *, unsigned>
-callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
+thumbArgumentQueries(const MedFunc &F, const IntegerArgumentLayout &Layout) {
   const auto ResultReg = Layout.Registers.front();
   llvm::DenseMap<const MedOp *, unsigned> Calls;
   // An input to the join can be the *clobber* of a previous iteration's
@@ -1409,6 +1442,10 @@ callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
   };
   llvm::SmallVector<int, 8> Pending, Clobbered;
   for (const auto &B : F.Blocks) {
+    for (const auto &[I, Op] : llvm::enumerate(B.Ops))
+      if (Op.Opcode == NdOp::CALL &&
+          copiedFrameArgument(llvm::ArrayRef(B.Ops).take_front(I), Layout))
+        Calls.try_emplace(&Op, 2);
     if (B.Phis.empty())
       continue;
     // A join followed immediately by "set r0 to a literal; bl" can
@@ -1569,7 +1606,7 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   // record at the destination of BL. The original direct call and its
   // executable Thumb target suffice for a bounded argument read, not for
   // adding a new function to the image or following an indirect call.
-  llvm::DenseMap<va_t, unsigned> ArgumentJoinReads;
+  llvm::DenseMap<va_t, unsigned> ThumbArgumentReads;
   if (SourceParameterReads && Img.Arch == Arch::ARM &&
       Img.ARMMicrocontrollerProfile) {
     const size_t Width = getDirectBranchLength(Arch::ARM);
@@ -1578,8 +1615,8 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     for (const auto &F : Result.MedFuncs) {
       if (Img.functionHasBytePatch(F.Entry))
         continue;
-      auto AfterJoin = callsAfterArgumentJoins(F, Layout);
-      if (AfterJoin.empty())
+      auto Queries = thumbArgumentQueries(F, Layout);
+      if (Queries.empty())
         continue;
       for (const auto &Block : F.Blocks)
         for (const auto &Op : Block.Ops) {
@@ -1587,12 +1624,12 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
               !Op.Inputs[0].isConst() || Op.SourceCallHint || Op.IsTailCall ||
               Op.ExactArguments)
             continue;
-          const auto Request = AfterJoin.find(&Op);
-          if (Request == AfterJoin.end())
+          const auto Request = Queries.find(&Op);
+          if (Request == Queries.end())
             continue;
           const auto Target = Op.Inputs[0].ConstVal;
-          if (auto Prior = ArgumentJoinReads.find(Target);
-              Prior != ArgumentJoinReads.end()) {
+          if (auto Prior = ThumbArgumentReads.find(Target);
+              Prior != ThumbArgumentReads.end()) {
             Prior->second = std::max(Prior->second, Request->second);
             continue;
           }
@@ -1614,7 +1651,7 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           if (Branch && Branch->TargetIsThumb && Branch->target() == Target &&
               Queued.insert(Target).second) {
             Pending.push_back(Target);
-            ArgumentJoinReads.try_emplace(Target, Request->second);
+            ThumbArgumentReads.try_emplace(Target, Request->second);
           }
         }
     }
@@ -1737,17 +1774,32 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           Reader.conversion(Target, Read, &Read != &Local, Low, Ahead);
       if (!Conversion.Body)
         continue;
-      // This extra query checks for no inputs or just the first one.
-      // Do not turn an unproved higher live-in into additional arguments
-      // at every call to a previously unnamed entry.
-      if (auto Join = ArgumentJoinReads.find(Target);
-          Join != ArgumentJoinReads.end()) {
+      // A join queries zero or one argument. A copied address queries
+      // exactly two contiguous words. In the latter case decline any
+      // callee which could itself forward an unobserved register.
+      if (auto Request = ThumbArgumentReads.find(Target);
+          Request != ThumbArgumentReads.end()) {
         const auto &Callee = *Conversion.Body;
+        const auto Required = Request->second;
+        const auto &TRI = getTargetRegInfo(Img.Arch);
+        const auto Layout = TRI.sourceIntegerArgumentLayout(Img.abiFormat());
         if (Callee.IsVariadic || Callee.SkippedSSA ||
-            Callee.Params.size() < Join->second || Callee.Params.size() > 1 ||
+            Callee.Params.size() < Required ||
+            Callee.Params.size() > std::max(1u, Required) ||
             (!Callee.Params.empty() &&
-             Callee.Params.front().RegOff !=
-                 getTargetRegInfo(Img.Arch).IntReturnReg))
+             Callee.Params.front().RegOff != Layout.Registers.front()))
+          continue;
+        if (Required == 2 &&
+            (Callee.Params[1].RegOff != Layout.Registers[1] ||
+             Callee.Params[0].Size != TRI.integerRegisterWordBytes() ||
+             Callee.Params[1].Size != TRI.integerRegisterWordBytes() ||
+             Callee.AnalysisOnly || !Callee.TruncatedPathAddresses.empty() ||
+             llvm::any_of(Callee.Blocks, [](const MedBlock &B) {
+               return llvm::any_of(B.Ops, [](const MedOp &Op) {
+                 return Op.Opcode == NdOp::CALL ||
+                        Op.Opcode == NdOp::INDIR_CALL;
+               });
+             })))
           continue;
       }
       if (Inspected <= MaxReads) {

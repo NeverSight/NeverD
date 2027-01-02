@@ -1644,6 +1644,12 @@ When a secondary argument register joins at a block that immediately sets
 R0 to a literal and calls, check whether the callee reads only R0. The
 explicit setup is a lower bound for this query, including when different
 join sites call the same entry. A missing callee input cannot erase it.
+A frame address formed in R3 and copied into R1 just before a word
+reload into R0 can leave a second copy live above the arguments. Ask the
+same reader about the two prepared words. Accept only an ordinary leaf
+with full-width inputs in R0 and R1 and no other inputs. A higher input,
+a potential forwarding call, or a truncated path leaves the original
+argument recovery in place.
 If a join takes R1 from an actual call clobber on one incoming edge,
 the R0 setup may follow a loop test. In that case the first instruction
 before the call may instead copy a register to R0 or load a full word
@@ -26473,6 +26479,14 @@ a load and a scalar update. Keep both assignments in order on the right
 of `||`: their names can still be read after the second check. A failed
 first check must not touch memory. Keep separate tests for distinct
 return values, addressable storage, alternate entries or exception paths.
+
+In a sequence of Thumb status checks, a final comparison can survive
+even when success and failure now jump to the same return. HighC shows
+the nonzero exit followed by success only for a private word after
+repeated checks of that same callee. Decode the original call, register
+copy, comparison with zero and unconditional branch to the actual join.
+Do not infer a second machine edge. Each call still executes once, and
+the two returns keep their source locations.
 
 For a postincrement walk over fixed-width slots, a final equality with
 base plus a constant span can establish a trip count. Require a positive

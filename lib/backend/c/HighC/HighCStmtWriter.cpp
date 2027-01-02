@@ -24,6 +24,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
@@ -6107,6 +6108,135 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
   return true;
 }
 
+// A linker or compiler may have coalesced success and failure edges
+// after the last check. Only claim that the code compares the returned
+// word: the branch to the join is unconditional.
+static bool comparedThumbResult(const BinaryImage &Image, va_t Site,
+                                va_t Target, va_t Join) {
+  constexpr unsigned Bytes = 10; // BL; MOV; CMP; B.n
+  if (Image.Arch != Arch::ARM || Image.IsRelocatable ||
+      Image.instructionModeAt(Site) != InstructionMode::Thumb ||
+      !Image.hasExecutableCodeOwnerRange(Site, Bytes) ||
+      Image.hasBytePatchIn(Site, Bytes))
+    return false;
+  auto *Code = Image.readVA(Site, Bytes);
+  if (!Code)
+    return false;
+  Decoder Decode;
+  if (!Decode.init(Image) || !Decode.selectMode(Image, Site))
+    return false;
+  auto Read = [&](unsigned Offset, unsigned Size,
+                  unsigned Op) -> const cs_arm * {
+    DecodedInsn Insn{};
+    if (Decode.decodeOne(Code + Offset, Size, Site + Offset, Insn) !=
+            static_cast<int>(Size) ||
+        Insn.Id != Op || !Insn.Raw || !Insn.Raw->detail)
+      return nullptr;
+    const auto &A = Insn.Raw->detail->arm;
+    return A.cc >= ARMCC_AL ? &A : nullptr;
+  };
+  auto Reaches = [](const cs_arm *A, va_t Address) {
+    return A && A->op_count == 1 && A->operands[0].type == ARM_OP_IMM &&
+           static_cast<uint32_t>(A->operands[0].imm) == Address;
+  };
+  if (!Reaches(Read(0, 4, ARM_INS_BL), Target))
+    return false;
+  // Copy the register number before decoding the comparison: the
+  // decoder lends the same detail storage for each instruction.
+  const auto *Move = Read(4, 2, ARM_INS_MOV);
+  if (!Move || Move->op_count != 2 || Move->operands[0].type != ARM_OP_REG ||
+      Move->operands[1].type != ARM_OP_REG ||
+      Move->operands[1].reg != ARM_REG_R0)
+    return false;
+  const auto Copy = Move->operands[0].reg;
+  const auto *Cmp = Read(6, 2, ARM_INS_CMP);
+  if (!Cmp || Cmp->op_count != 2 || Cmp->operands[0].type != ARM_OP_REG ||
+      Cmp->operands[0].reg != Copy || Cmp->operands[1].type != ARM_OP_IMM ||
+      Cmp->operands[1].imm != 0)
+    return false;
+  return Reaches(Read(8, 2, ARM_INS_B), Join);
+}
+
+// A sequence of checks returns the first nonzero status. Show the
+// final comparison as well, without evaluating the call again. On
+// its fallthrough the result is known to be zero.
+static bool writeThumbStatusExit(HighCWriter &W, llvm::ArrayRef<HighStmt> Body,
+                                 size_t I, int Indent) {
+  const auto &Ret = Body[I], &End = Body.back();
+  if (W.Opts.TheArch != Arch::ARM || !W.Opts.Image || W.InferredVoid ||
+      !W.FuncReturnType || W.FuncReturnType->Kind != NdTypeKind::Int ||
+      W.FuncReturnType->IsEnum || W.FuncReturnType->Size != 4 ||
+      !W.StackCheckHelper.empty() || W.FinallyTest ||
+      !W.SEHLandingsBehind.empty() || !W.LeaveTargets.empty() || I < 5 ||
+      I + 2 >= Body.size() || !Ret.RetVal ||
+      !plainScalarCarrier(W, *Ret.RetVal, 4))
+    return false;
+  const auto &Status = *Ret.RetVal;
+  auto ReturnsStatus = [&](const HighStmt &S) {
+    return S.Kind == StmtKind::Return && S.RetVal &&
+           S.RetVal->structuralEq(Status) &&
+           S.CxxContinuationReturnTargets.empty();
+  };
+  auto SetsStatus = [&](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && S.Dst && S.Dst->structuralEq(Status) &&
+           S.Val && S.Val->Kind == ExprKind::Call && !S.Val->IsIndirectCall &&
+           S.Val->CallAddr && S.Val->CallAddr != InvalidVA && !S.AbnormalExit &&
+           !S.LeavesTry && !W.stmtHiddenFromC(S) && !W.stmtSuppressedAsDead(S);
+  };
+  const auto &Set = Body[I - 1];
+  if (!SetsStatus(Set) || Ret.Addr != Set.Addr + 8 || !ReturnsStatus(Ret) ||
+      !ReturnsStatus(End))
+    return false;
+  auto Tail = Body.drop_front(I);
+  if (beforeAnchors(Tail.drop_front().drop_back()) ||
+      llvm::any_of(Tail, [&](const HighStmt &S) {
+        return S.KeepsName || S.AbnormalExit || S.LeavesTry ||
+               W.isLabelAddress(S.Addr) ||
+               (S.Kind == StmtKind::Return && W.stmtHiddenFromC(S)) ||
+               W.stmtSuppressedAsDead(S);
+      }))
+    return false;
+  // Two preceding checks establish the repeated convention. A single
+  // error path is not evidence of a series.
+  unsigned Tested = 0;
+  for (size_t J = 1; J < I - 1; ++J) {
+    const auto &Guard = Body[J], &Call = Body[J - 1];
+    if (Guard.Kind != StmtKind::If || !Guard.Cond || !Guard.ElseBody.empty() ||
+        Guard.Body.size() != 1 || !ReturnsStatus(Guard.Body.front()) ||
+        !SetsStatus(Call) || Call.Val->CallAddr != Set.Val->CallAddr ||
+        Guard.Addr != Call.Addr + 8 || W.stmtHiddenFromC(Guard))
+      continue;
+    auto *Cond = Guard.Cond.get();
+    const bool Negated =
+        Cond->Kind == ExprKind::UnaryOp && Cond->Op == NdOp::BOOL_NOT;
+    if (Negated)
+      Cond = Cond->Operands.front().get();
+    if (Cond->Kind == ExprKind::BinOp &&
+        Cond->Op == (Negated ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL) &&
+        Cond->Operands[0]->structuralEq(Status) &&
+        isZeroConstant(*Cond->Operands[1]))
+      ++Tested;
+  }
+  if (Tested < 2 ||
+      !comparedThumbResult(*W.Opts.Image, Set.Addr, Set.Val->CallAddr,
+                           Tail[Tail.size() - 2].Addr))
+    return false;
+  W.writeMappedStmt(Ret, [&] {
+    const auto Name = W.exprStr(Status);
+    W.emitIndent(Indent);
+    W.OS << "if (" << Name << ") {\n";
+    W.emitIndent(Indent + 1);
+    W.OS << "return " << Name << ";\n";
+    W.emitIndent(Indent);
+    W.OS << "}\n";
+  });
+  W.writeMappedStmt(End, [&] {
+    W.emitIndent(Indent);
+    W.OS << "return 0;\n";
+  });
+  return true;
+}
+
 // The result of a final call is an alternative to a proved stop, not
 // a continuation of it. Keep the capture and conversion on the normal path.
 static bool endsWithAlternativeCalls(HighCWriter &W, const HighStmt &Check,
@@ -6735,6 +6865,9 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       AfterNoReturn = Closed = false;
       continue;
     }
+    if (CanCloseFunction && !EmittedLabel && S.Kind == StmtKind::Return &&
+        writeThumbStatusExit(*this, Stmts, I, Indent))
+      return nullptr;
     if (FinalJoin && !EmittedLabel && I + 3 == End &&
         FinalJoin == &Stmts[I + 1] && S.Kind == StmtKind::IfElse &&
         FinalJoin->Kind == StmtKind::If &&
