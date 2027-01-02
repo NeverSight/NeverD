@@ -594,7 +594,7 @@ TEST(FrameRegisters, AnotherRegisterTheRulesCountFromIsTheFramePointer) {
 TEST(FrameRegisters, AArch64InstructionsTellTheStackPointerBelowIt) {
   const std::vector<FrameAddressRule> Rules = {
       {31, 0, 0}, {31, 48, 4}, {29, 48, 8}};
-  constexpr uint32_t Return = 0xd65f03c0;
+  static constexpr uint32_t Return = 0xd65f03c0;
   const auto Behind = [&](uint32_t Word, uint32_t Next = Return,
                           uint32_t Second = 0x910003fd) {
     // stp x29, x30, [sp, #-48]!; mov x29, sp
