@@ -231,6 +231,10 @@ class ProvenanceScanTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertIn("private-path", findings[0])
 
+    def test_expanded_home_paths_are_not_private_literals(self) -> None:
+        self.assertEqual(self.scan("a.sh", 'dscl . -read "/Users/$login_user"\n'), [])
+        self.assertEqual(self.scan("a.bat", "echo C:\\Users\\%USERNAME%\n"), [])
+
     def test_catches_a_directory_kept_out_of_the_repository(self) -> None:
         rule = self.term_rule("private-path", "private_workspace")
         findings = self.scan("a.md", "read private_workspace/design.md\n", (rule,))

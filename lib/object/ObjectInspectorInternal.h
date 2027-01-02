@@ -174,6 +174,8 @@ inspectUnreal(llvm::MemoryBufferRef, const llvm::json::Object &, Report &);
 void inspectUnrealFingerprint(Report &);
 std::optional<llvm::json::Object> unrealSymbolEvidence(llvm::StringRef Symbol,
                                                         llvm::StringRef Lane);
+std::optional<llvm::json::Object>
+unrealItaniumSymbolEvidence(llvm::StringRef Symbol, llvm::StringRef Lane);
 void inspectUnrealModule(Report &, const coff_loader::VersionInfo &);
 
 llvm::Error inspectCOFF(const llvm::object::COFFObjectFile &, Report &);
