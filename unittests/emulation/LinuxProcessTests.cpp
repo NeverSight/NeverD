@@ -572,6 +572,30 @@ TEST_P(LinuxProcess,
   }
 }
 
+TEST_P(LinuxProcess, FileModeChangesFollowTheObjectAcrossNameChanges) {
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android16_6_12;
+  for (const char *Opt : {"O0", "O2"}) {
+    auto File =
+        Path.parent_path() / (Path.stem().string() + "-files-" + Opt + ".elf");
+    for (const char *Mode : {"h", "z", "b"}) {
+      SCOPED_TRACE(Mode);
+      Options.LinuxFiles = fileCreationTestInput();
+      if (*Mode == 'z')
+        Options.LinuxFiles->Metadata.at("/fixture/data").UID = 1234;
+      if (*Mode == 'b')
+        Options.LinuxFiles->MemFD = LinuxMemFDOptions{7, 8192, 1};
+      Options.Arguments = {"files", Mode};
+      auto R = llvm::cantFail(
+          emulateProcess(File, ProcessProfile::LinuxELF64, Options));
+      ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+      EXPECT_EQ(R.ExitStatus, 0u);
+      EXPECT_EQ(Options.LinuxFiles->Metadata.at("/fixture/data").Mode,
+                0100644u);
+    }
+  }
+}
+
 TEST_P(LinuxProcess, UmaskAffectsOnlyLaterFileAndDirectoryCreations) {
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
   Options.LinuxFiles = fileCreationTestInput();

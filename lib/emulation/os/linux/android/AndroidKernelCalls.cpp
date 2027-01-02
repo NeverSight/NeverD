@@ -36,6 +36,30 @@ BionicResult Bionic::kernelCall(std::optional<linux_model::ServiceKind> Kind,
     Event.Number = uint32_t(A[0]);
   std::copy_n(A.begin() + (IsSyscall ? 1 : 0), Event.Arguments.size(),
               Event.Arguments.begin());
+  if (Kind == linux_model::ServiceKind::FchmodAt && uint32_t(A[3])) {
+    // API 28 implements NOFOLLOW by opening a temporary O_PATH descriptor.
+    using linux_model::ServiceKind;
+    if (uint32_t(A[3]) != linux_model::AtSymlinkNoFollow)
+      return kernelResult(uint64_t(0) - linux_model::InvalidArgument);
+    auto NoFollow = CPU.architecture() == GuestArchitecture::AArch64
+                        ? linux_model::OpenNoFollowARM64
+                        : linux_model::OpenNoFollowX64;
+    Event.Arguments[2] =
+        linux_model::OpenPathOnly | NoFollow | linux_model::OpenCloseOnExec;
+    Event.Arguments[3] = 0;
+    auto Opened = kernelService(ServiceKind::OpenAt, Event);
+    if (!Opened)
+      return Opened.takeError();
+    if (!*Opened || **Opened >= uint64_t(0) - 4095)
+      return kernelResult(*Opened);
+    const auto FD = uint32_t(**Opened);
+    auto Changed = Kernel.chmodProcLink(FD, uint32_t(A[2]));
+    Event.Arguments[0] = FD;
+    auto Closed = kernelService(ServiceKind::Close, Event);
+    if (!Closed)
+      return Closed.takeError();
+    return kernelResult(Changed);
+  }
   if (Kind == linux_model::ServiceKind::Mremap) {
     // API 28 Bionic rejects an oversized allocation before inspecting
     // the flags and only fetches the optional address for MREMAP_FIXED.
@@ -54,6 +78,10 @@ BionicResult Bionic::kernelCall(std::optional<linux_model::ServiceKind> Kind,
       Kind ? kernelService(*Kind, Event) : Kernel.handle(Event, Thread);
   if (!Returned)
     return Returned.takeError();
+  // On EBADF Bionic retries on the proc FD link only for O_PATH.
+  if (Kind == linux_model::ServiceKind::Fchmod && *Returned &&
+      **Returned == uint64_t(0) - linux_model::BadDescriptor)
+    return kernelResult(Kernel.chmodProcLink(uint32_t(A[0]), uint32_t(A[1])));
   // API 28 sched_getaffinity returns zero and clears the tail. A raw
   // syscall retains Linux's byte count and never clears the unused bytes.
   if (Kind == linux_model::ServiceKind::SchedGetAffinity && *Returned &&

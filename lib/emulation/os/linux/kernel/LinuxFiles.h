@@ -43,6 +43,9 @@ public:
   }
   void setCurrentTask(uint32_t ID) { CurrentTask = ID; }
   LocalTaskState localTask(uint32_t PID) const;
+  std::optional<uint64_t> chmodDescriptor(uint32_t FD, uint32_t Mode,
+                                          ProcessResult &Result,
+                                          bool ProcLink = false);
   llvm::Expected<std::optional<uint64_t>>
   handle(ServiceKind Kind, const ProcessServiceEvent &Event,
          ProcessResult &Result, ThreadContext *Thread = nullptr,
@@ -160,6 +163,7 @@ private:
   struct MutableFile {
     std::vector<uint8_t> Bytes;
     bool Changed = false;
+    bool ModeSet = false;
     // Path-backed snapshots retain their declared 4 KiB granularity. Memfds
     // use the guest page and keep seals on the object shared by duplicates.
     uint64_t PageSize = MemoryFilePageSize;
@@ -380,6 +384,14 @@ private:
   std::map<std::string, LinuxFileMetadata> DirectoryMetadata;
   std::vector<std::string> CreatedDirectories;
   const LinuxFileMetadata *directoryMetadata(const std::string &Path) const;
+  bool metadataGroup(uint32_t GID) const;
+  bool enforceFileMode(const std::string &Identity) const;
+  std::optional<uint64_t> changeMode(const std::string &Key, bool Directory,
+                                     uint32_t Mode, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> chmodAt(uint32_t Directory,
+                                                  uint64_t Address,
+                                                  uint32_t Mode,
+                                                  ProcessResult &Result);
   uint32_t metadataPermissions(const LinuxFileMetadata &Metadata) const;
   std::map<std::string, uint64_t> Inodes;
   std::set<uint64_t> UsedInodes;

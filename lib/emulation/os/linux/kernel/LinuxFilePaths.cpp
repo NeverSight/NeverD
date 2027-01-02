@@ -395,6 +395,9 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
       return std::optional<uint64_t>(uint64_t(0) - IsDirectory);
     if (Flags & Direct)
       return unsupported(Result, FileDirectIO);
+    if (const auto *M = directoryMetadata(Path->Name);
+        M && !(metadataPermissions(*M) & 4))
+      return std::optional<uint64_t>(uint64_t(0) - AccessDenied);
     Descriptors.emplace(
         FD, std::make_shared<Descriptor>(OpenDirectory{Path->Name, 0, Flags}));
     opened(FD, Flags);
@@ -455,7 +458,7 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     return unsupported(Result, FileDirectIO);
   const auto *Identity = fileIdentity(Path->Name);
   assert(Identity && "resolved regular file lost its identity");
-  if (CreatedFileLimits.contains(*Identity)) {
+  if (enforceFileMode(*Identity)) {
     const uint32_t Required = ((Flags & 3) == 1 ? 0 : 4) |
                               ((Flags & 3) || (Flags & OpenTruncate) ? 2 : 0);
     if ((metadataPermissions(*fileMetadata(*Identity)) & Required) != Required)

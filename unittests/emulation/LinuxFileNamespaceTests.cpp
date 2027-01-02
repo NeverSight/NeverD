@@ -144,6 +144,41 @@ void enableFileRename(ProcessOptions &Options) {
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
 }
 
+TEST_P(LinuxFileNamespace, FileModeChangesNeedTrackedMetadataAndRealtime) {
+  auto FD = open("/files/data");
+  const auto Before = stat(FD);
+  EXPECT_EQ(call(ServiceKind::Fchmod, FD, 0), std::nullopt);
+  EXPECT_EQ(stat(FD), Before);
+  enableFileRename(Options);
+  Options.LinuxTime.reset();
+  auto Tracked = stat(FD);
+  EXPECT_EQ(call(ServiceKind::Fchmod, FD, 0), std::nullopt);
+  EXPECT_EQ(stat(FD), Tracked);
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  EXPECT_EQ(call(ServiceKind::Fchmod, FD, 04755), std::nullopt);
+  EXPECT_EQ(stat(FD), Tracked);
+}
+
+TEST_P(LinuxFileNamespace, FileModeChangesCheckOwnerGroupAndFutureOpens) {
+  enableFileRename(Options);
+  auto FD = open("/files/data", 2);
+  auto Dir = open("/files");
+  auto ModeAt = GetParam() == GuestArchitecture::X64 ? 24 : 16;
+  auto Mode = [&](uint64_t Number) {
+    return llvm::support::endian::read32le(stat(Number).data() + ModeAt);
+  };
+  EXPECT_EQ(call(ServiceKind::Fchmod, Dir, 02755), 0u);
+  EXPECT_EQ(Mode(Dir), 0040755u);
+  EXPECT_EQ(call(ServiceKind::Fchmod, FD, 0), 0u);
+  EXPECT_EQ(Mode(FD), 0100000u);
+  EXPECT_EQ(openResult("/files/data"), uint64_t(-13));
+  EXPECT_EQ(call(ServiceKind::Truncate, Base, 0), uint64_t(-13));
+  EXPECT_EQ(call(ServiceKind::Ftruncate, FD, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::FchmodAt, 999, Base, 0600), 0u);
+  EXPECT_EQ(Mode(FD), 0100600u);
+  EXPECT_EQ(openResult("/files/data", 2), 5u);
+}
+
 TEST_P(LinuxFileNamespace, StatxImportsTheWholeNameBeforeWritingTheResult) {
   const auto FD = open("/files/data");
   ASSERT_EQ(call(ServiceKind::Lseek, FD, 2, 0), 2u);

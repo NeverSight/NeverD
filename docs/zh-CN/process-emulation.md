@@ -297,6 +297,12 @@ x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述�
 
 `linux_files.directory_creation.umask` 指定初始创建掩码。配置该提供方后，[Linux 的 `umask`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807)（x86-64 为 95，arm64 为 166）返回旧值，并将参数低 9 位设为同一来宾进程所有线程共享的新值。Android 也支持 [Bionic API 28 的 `umask`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT#L274) 和 `syscall`。例如，`umask(0027)` 会将后续新文件请求的 `0666` 权限收窄为 `0640`，新目录请求的 `0777` 收窄为 `0750`。已有对象保留原权限。创建新进程时恢复初始掩码。启用动态 `/proc` 后，存活任务的 `status` 会在重新读取记录时显示当前掩码。缺少目录创建配置时，调用 `umask` 会以 `unsupported_service` 停止。
 
+[`chmod`、`fchmod` 和 `fchmodat`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L599-L685) 可以修改已跟踪的 tmpfs 对象，包括启用 `track_write_metadata` 的文件、新建文件、内存文件、`directory_creation` 指定的父目录和新建子目录。所有者可修改读、写、执行和粘滞位，其他用户得到 `EPERM`。模型使用固定的用户 ID 和组列表，不提供特权覆盖。用户不属于对象所属组时会清除 setgid 位。普通文件的 set-ID 模式仍不支持。带 [`F_SEAL_EXEC`](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L1118-L1121) 的内存文件不允许修改执行位。
+
+成功后更新对象权限并用来宾实时时钟写入 ctime。数据、文件类型、其他时间戳及已有打开描述的访问模式保持不变。例如 `fchmod(fd, 0400)` 之后，所有者仍可通过此前可写的描述符写入，再次申请写打开则得到 `EACCES`。按路径截断也检查修改后的权限。打开目录时检查读权限，进入目录查找下级路径时检查搜索权限。所有修改仅影响来宾。静态元数据记录和需要遍历符号链接的请求仍不支持。
+
+原始 `fchmod` 遇到 `O_PATH` 返回 `EBADF`。Android API 28 的 [`fchmod`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/fchmod.cpp#L37-L66) 可以通过动态 proc 文件描述符链接重试，需启用 `dynamic_proc_fds` 或 `dynamic_proc`。[Bionic `fchmodat` 包装器](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/fchmodat.cpp#L36-L62) 对 `AT_SYMLINK_NOFOLLOW` 使用临时路径描述符，末级为符号链接时返回 `ENOTSUP`。其他非零标志返回 `EINVAL`。原始三参数系统调用忽略第四个寄存器。
+
 内存文件和目录也接受 `O_DSYNC` 和 `O_SYNC`。原始调用只传 `__O_SYNC` 位时，[内核会补上 `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216)。`dup` 和 `F_SETFL` 不改变 `F_GETFL` 与动态 `fdinfo` 反映的同步模式。设备和动态 proc 文件仍不支持带同步标志打开。
 
 在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 获取目录描述符，再用 `openat(dir, "data", O_RDONLY)` 打开目录下的 `data`。路径查找仍检查各级目录的搜索权限。

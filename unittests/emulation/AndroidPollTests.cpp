@@ -203,6 +203,26 @@ TEST_P(AndroidPoll, PositionedFileIOUsesRawLibcAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, FileModeChangesRespectBionicPathDescriptors) {
+  selectFixture("files");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.Android->ThreadLimit = 1;
+  Options.Android->Libraries["libfiles.so"] = {"chmod", "fchmod", "fchmodat"};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("files_modes", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    EXPECT_EQ(Options.LinuxFiles->Metadata.at("/fixture/data").Mode, 0100644u);
+  }
+  Options.LinuxFiles->DynamicProcFDs = false;
+  auto Unknown = run("files_modes", {1});
+  EXPECT_EQ(Unknown.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_NE(Unknown.Diagnostic.find("live proc FD links"), std::string::npos);
+}
+
 TEST_P(AndroidPoll, UmaskSharesOneCreationMaskAcrossCallABIs) {
   selectFixture("files");
   Options.LinuxFiles = fileCreationTestInput();

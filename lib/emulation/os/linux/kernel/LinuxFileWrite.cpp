@@ -150,7 +150,7 @@ LinuxFiles::truncateFile(ServiceKind Kind, uint64_t Target, uint64_t Length,
     }
     Identity = fileIdentity(Path->Name);
     assert(Identity && "resolved regular file lost its identity");
-    if (CreatedFileLimits.contains(*Identity) &&
+    if (enforceFileMode(*Identity) &&
         !(metadataPermissions(*fileMetadata(*Identity)) & 2))
       return Reply(uint64_t(0) - AccessDenied);
   }

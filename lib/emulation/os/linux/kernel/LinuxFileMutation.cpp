@@ -292,4 +292,110 @@ LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
   return std::optional<uint64_t>(0);
 }
 
+bool LinuxFiles::enforceFileMode(const std::string &Identity) const {
+  if (CreatedFileLimits.contains(Identity))
+    return true;
+  // Metadata captured with an input file does not by itself grant or
+  // restrict access. After chmod, new accesses observe the guest's mode.
+  auto I = MutableFiles.find(Identity);
+  return I != MutableFiles.end() && I->second.ModeSet;
+}
+
+std::optional<uint64_t> LinuxFiles::changeMode(const std::string &Key,
+                                               bool Directory, uint32_t Mode,
+                                               ProcessResult &Result) {
+  const auto *Previous = Directory ? directoryMetadata(Key) : fileMetadata(Key);
+  if (!Previous || (!Directory && !tracksFileMetadata(Key)))
+    return unsupported(Result, "chmod requires tracked tmpfs metadata");
+  if (Previous->UID != UserID)
+    return uint64_t(0) - PermissionDenied;
+
+  Mode &= FilePermissionMask;
+  if ((Mode & 02000) && !metadataGroup(Previous->GID))
+    Mode &= ~02000u;
+  if (!Directory) {
+    auto I = MutableFiles.find(Key);
+    if (I != MutableFiles.end() && (I->second.Seals.value_or(0) & SealExec) &&
+        ((Mode ^ Previous->Mode) & 0111))
+      return uint64_t(0) - PermissionDenied;
+    // Tracked regular files have no set-ID writeback or capability model.
+    if (Mode & 06000)
+      return unsupported(Result, "set-ID regular file modes are unmodeled");
+  }
+  if (!Clock)
+    return unsupported(Result, "chmod requires a realtime clock");
+  auto Now = Clock->read(ClockRealtime, Result);
+  if (!Now)
+    return std::nullopt;
+  auto Updated = *Previous;
+  Updated.Mode = (Updated.Mode & ~uint32_t(FilePermissionMask)) | Mode;
+  Updated.ChangeTime = *Now;
+  if (Directory)
+    DirectoryMetadata.insert_or_assign(Key, Updated);
+  else {
+    auto &Object = mutableFile(Key);
+    Object.Metadata = Updated;
+    Object.ModeSet = true;
+  }
+  return 0;
+}
+
+std::optional<uint64_t> LinuxFiles::chmodDescriptor(uint32_t FD, uint32_t Mode,
+                                                    ProcessResult &Result,
+                                                    bool ProcLink) {
+  auto I = Descriptors.find(FD);
+  if (I == Descriptors.end())
+    return uint64_t(0) - BadDescriptor;
+  if (const auto *Path = std::get_if<OpenPath>(I->second.get())) {
+    if (!ProcLink)
+      return uint64_t(0) - BadDescriptor;
+    if (!liveProcFDs())
+      return unsupported(Result,
+                         "Bionic O_PATH fchmod requires live proc FD links");
+    if (Path->Kind == PathKind::SymbolicLink)
+      return uint64_t(0) - OperationNotSupported;
+    if (Path->Kind == PathKind::File || Path->Kind == PathKind::Directory)
+      return changeMode(Path->Path, Path->Kind == PathKind::Directory, Mode,
+                        Result);
+  }
+  if (const auto *F = std::get_if<OpenFile>(I->second.get()))
+    return changeMode(F->Path, false, Mode, Result);
+  if (const auto *D = std::get_if<OpenDirectory>(I->second.get()))
+    return changeMode(D->Path, true, Mode, Result);
+  return unsupported(Result, "fchmod requires a tracked file or directory");
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
+                    ProcessResult &Result) {
+  auto Imported = readPath(Address);
+  if (!Imported)
+    return Imported.takeError();
+  if (const auto *Error = std::get_if<uint32_t>(&*Imported))
+    return std::optional<uint64_t>(uint64_t(0) - *Error);
+  auto [Path, Error] =
+      walkPath(std::get<std::string>(*Imported), Directory, Result);
+  if (!Path)
+    return Error;
+  Path->Name = procPath(Path->Name);
+  switch (lookupPath(Path->Name, Path->RequiresDirectory)) {
+  case PathKind::Missing:
+    return std::optional<uint64_t>(uint64_t(0) - NoEntry);
+  case PathKind::NotDirectory:
+    return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
+  case PathKind::SymbolicLink:
+  case PathKind::LinkTraversal:
+    return unsupported(Result, FileLinkTraversal);
+  case PathKind::ProcFile:
+  case PathKind::UnmodeledProc:
+  case PathKind::Device:
+    return unsupported(Result, "chmod requires a tracked file or directory");
+  case PathKind::File:
+    return changeMode(*fileIdentity(Path->Name), false, Mode, Result);
+  case PathKind::Directory:
+    return changeMode(Path->Name, true, Mode, Result);
+  }
+  llvm_unreachable("unknown Linux catalogue entry kind");
+}
+
 } // namespace neverd::emulation::linux_model

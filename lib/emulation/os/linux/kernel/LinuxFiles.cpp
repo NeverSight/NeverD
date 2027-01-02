@@ -80,6 +80,12 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   switch (Kind) {
   case ServiceKind::Getcwd:
     return getWorkingDirectory(A0, A1, Result);
+  case ServiceKind::Chmod:
+    return chmodAt(AtCurrentDirectory, A0, A1, Result);
+  case ServiceKind::Fchmod:
+    return chmodDescriptor(A0, A1, Result);
+  case ServiceKind::FchmodAt:
+    return chmodAt(A0, A1, A2, Result);
   case ServiceKind::Umask: {
     if (!Options->DirectoryCreation)
       return unsupported(Result, "umask requires directory_creation");

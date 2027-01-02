@@ -1521,7 +1521,7 @@ Without an explicit `track_write_metadata` provider, any write or truncation
 invalidates captured stat observations. A later stat
 stops rather than returning stale size, block counts or timestamps. The known
 filesystem block size remains usable for stdio buffer selection. Mappings
-of mutable files and general permission changes remain unmodeled. An explicit
+of mutable files remain unmodeled. An explicit
 [metadata provider](linux-live-proc.md#metadata-after-regular-file-writes) can
 maintain complete size, sparse allocation and virtual timestamps after writes.
 Captured stdout/stderr keep their existing bounded output semantics.
@@ -1563,6 +1563,34 @@ For example, `umask(0027)` turns a later `0666` file creation into `0640`
 and a `0777` directory creation into `0750`. Existing objects keep their
 modes. Starting a new process restores the supplied initial mask.
 Calling `umask` without the provider stops with `unsupported_service`.
+
+Use [`chmod`, `fchmod` or `fchmodat`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L599-L685)
+to change the permissions of a tracked tmpfs object. This covers files with
+`track_write_metadata`, newly created files, memfds, explicit
+`directory_creation` parents and their new subdirectories. The owner can
+set the read, write, execute and sticky bits. A different owner gets `EPERM`.
+The model uses its fixed user ID and group list without a privilege override.
+It clears setgid for a group the user does not belong to. Set-ID modes
+on regular files remain unsupported. Executable mode bits on a memfd
+with [`F_SEAL_EXEC`](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L1118-L1121)
+cannot change.
+
+A successful call updates the object's mode and realtime ctime. Other
+timestamps, data, file type and existing open access modes are preserved.
+For example, after `fchmod(fd, 0400)` the owner can keep writing through a
+previously writable descriptor. A new write open fails with `EACCES`. A
+path-based truncate also checks the updated mode. Directory opens check
+read permission and descent checks search permission. All file and
+directory changes are guest-local. Static observations without the metadata
+provider and symlink traversal remain unsupported.
+
+Raw `fchmod` on `O_PATH` returns `EBADF`. Android API 28
+[`fchmod`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/fchmod.cpp#L37-L66)
+can retry via a live proc FD link. Enable `dynamic_proc_fds` or `dynamic_proc`
+for that path. The [Bionic `fchmodat` wrapper](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/fchmodat.cpp#L36-L62)
+with `AT_SYMLINK_NOFOLLOW` uses a temporary path descriptor and returns
+`ENOTSUP` for a final symbolic link. Other nonzero wrapper flags fail
+with `EINVAL`. The raw three-argument syscall ignores a fourth register.
 
 Names bind to stable objects. Rename retains open descriptions, bytes, cursors,
 write limits and inode identity. Recreating a retired name assigns a fresh
