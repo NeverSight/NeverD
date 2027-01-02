@@ -686,6 +686,14 @@ struct Session {
   const Symbol *LinkedObjectSymbols = nullptr;
   size_t LinkedObjectSymbolCount = 0;
 
+  /// Exact image names for assembly views. Keep analyst edits and the
+  /// changing function list out of this image-only index.
+  struct AssemblyNameIndex {
+    std::map<va_t, std::string> Imports;
+    std::unordered_map<va_t, std::string> Data;
+  };
+  std::optional<AssemblyNameIndex> AssemblyNames;
+
   PatchResult LastPatch;
   std::string LastSourcePatchReport;
 
@@ -1214,6 +1222,7 @@ struct Session {
   /// was read from the image alone, outside the pipeline, goes with it.
   /// Code that changes Img calls this.
   void imageChanged() {
+    AssemblyNames.reset();
     FastView.reset();
     FastStated.reset();
     FastDebugPrototypes.reset();

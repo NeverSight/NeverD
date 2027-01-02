@@ -1387,9 +1387,9 @@ cl::opt<neverd_output_language_t>
 
 cl::opt<bool> InlineAssembly(
     "inline-asm",
-    cl::desc("Read native instructions inside the function signature (Go: "
-             "comment block). Defaults to the function's language; use "
-             "--language=c to force C. Not for recompilation"),
+    cl::desc("Read original instructions in a naked function view (Go: "
+             "comment block). Uses the function's language; --language=c "
+             "forces C. Not for recompilation"),
     cl::sub(DecompileCmd));
 cl::opt<std::string> AssemblySyntax(
     "asm-syntax",

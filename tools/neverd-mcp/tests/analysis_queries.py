@@ -219,8 +219,12 @@ def reading_views(nd):
         body = first["text"] + rest["text"]
         if view == "fast":
             assert "return" in body and "__asm" not in body, body
+            assert "naked" not in body, body
         else:
             assert first["dialect"] == "c" and "__asm" in body, first
+            attribute = ("__attribute__((naked))" if view.endswith("-att")
+                         else "__declspec(naked)")
+            assert body.startswith(attribute + " "), body
             assert ("%edi" in body) == view.endswith("-att"), body
             label = (".L" if view.endswith("-att") else "") + "loc_400083"
             assert "jne " + label in first["text"] and label + ":" in rest["text"], body

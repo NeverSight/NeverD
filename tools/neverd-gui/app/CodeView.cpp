@@ -168,7 +168,11 @@ enum CodeRole : int {
   Constant,
   Punctuation,
   Preprocessor,
-  FoldSummary
+  FoldSummary,
+  AsmMnemonic,
+  AsmRegister,
+  AsmNumber,
+  AsmLabel
 };
 
 QColor codeColor(int role) {
@@ -179,9 +183,80 @@ QColor codeColor(int role) {
       ColorRole::CodeComment,     ColorRole::CodeFunction,
       ColorRole::CodeVariable,    ColorRole::CodeConstant,
       ColorRole::CodePunctuation, ColorRole::CodePreprocessor,
-      ColorRole::CodeFoldMarker};
+      ColorRole::CodeFoldMarker,  ColorRole::ListingMnemonic,
+      ColorRole::ListingRegister, ColorRole::ListingNumber,
+      ColorRole::ListingCodeName};
   return Theme::instance().color(
       Map[role >= 0 && role < int(std::size(Map)) ? role : 0]);
+}
+
+/// The same register ranges and size words as the listing. They affect
+/// color only; the assembly page supplies all branch targets.
+int assemblyOperandRole(QStringView word) {
+  static const auto roles = [] {
+    QHash<QString, int> result;
+#define NEVERD_REGISTER_NAME(Family, Name)                                     \
+  result.insert(QStringLiteral(Name), AsmRegister);
+#define NEVERD_REGISTER_RANGE(Family, Prefix, First, Last, Suffix)             \
+  for (int i = First; i <= Last; ++i)                                          \
+    result.insert(QStringLiteral(Prefix) + QString::number(i) +                \
+                      QStringLiteral(Suffix),                                  \
+                  AsmRegister);
+#define NEVERD_OPERAND_KEYWORD(Spelling)                                       \
+  result.insert(QStringLiteral(Spelling), Type);
+#include "ListingVocabulary.def"
+    return result;
+  }();
+  return roles.value(word.toString().toLower(), Default);
+}
+
+/// Only a physical instruction or label row reaches here. The quotes and
+/// line endings of GNU/Rust, and Go's enclosing comment, are not operands.
+void highlightAssembly(StyledLine &line, QStringView label) {
+  const QStringView text(line.text);
+  auto &spans = line.spans;
+  spans.clear();
+  auto add = [&](int begin, int end, int role) {
+    if (begin < end && role != Default)
+      spans.append({begin, end - begin, role, std::nullopt});
+  };
+  const int comment = int(text.indexOf(u"//"));
+  int end = comment < 0 ? int(text.size()) : comment;
+  int i = 0;
+  while (i < end && text[i].isSpace())
+    ++i;
+  int close = -1;
+  if (i < end && text[i] == u'"') {
+    close = int(text.left(end).lastIndexOf(u'"'));
+    add(i, i + 1, String);
+    ++i;
+    end = close;
+    if (text.left(end).endsWith(u"\\n\\t"))
+      end -= 4;
+  }
+  bool first = true;
+  while (i < end) {
+    const auto c = text[i];
+    if (!c.isLetterOrNumber() && c != u'.' && c != u'_') {
+      ++i;
+      continue;
+    }
+    const int begin = i++;
+    while (i < end &&
+           (text[i].isLetterOrNumber() || text[i] == u'.' || text[i] == u'_'))
+      ++i;
+    const auto word = text.mid(begin, i - begin);
+    const int role = word == label ? AsmLabel
+                     : first       ? AsmMnemonic
+                     : c.isDigit() ? AsmNumber
+                                   : assemblyOperandRole(word);
+    add(begin, i, role);
+    first = false;
+  }
+  if (close >= 0)
+    add(end, close + 1, String);
+  if (comment >= 0)
+    add(comment, int(text.size()), Comment);
 }
 
 /// What resting on a function's name shows, from the worker's function_type:
@@ -917,15 +992,23 @@ StyledLine CodeText::sourceListingLine(int row) const {
   for (const auto &span : line.spans) {
     ListingRole role;
     switch (span.role) {
+    case AsmMnemonic:
+      role = ListingRole::Mnemonic;
+      break;
+    case AsmRegister:
+      role = ListingRole::Register;
+      break;
     case Comment:
       role = ListingRole::Comment;
       break;
     case String:
       role = ListingRole::String;
       break;
+    case AsmLabel:
     case Function:
       role = ListingRole::CodeName;
       break;
+    case AsmNumber:
     case Constant:
     case Number:
       role = ListingRole::Number;
@@ -2046,6 +2129,7 @@ void CodeText::rebuildLines(bool append) {
   // folded block.  The rows the lines already took are those before
   // renderedRows_ of the ones that show.
   int shown = 0;
+  const bool assembly = sdk::isAssemblyView(representation_.toStdString());
   for (const SourceRow &row : std::as_const(rowLines_)) {
     int count = 1;
     const int index =
@@ -2056,6 +2140,16 @@ void CodeText::rebuildLines(bool append) {
       continue;
     if (index < 0 || index >= lines_.size())
       continue;
+    if (assembly && count == 1) {
+      const auto link = assemblyLinks_.constFind(row.line);
+      if (!row.addresses.isEmpty() || link != assemblyLinks_.cend()) {
+        auto &line = lines_[index];
+        highlightAssembly(line.styled, link == assemblyLinks_.cend()
+                                           ? QStringView()
+                                           : QStringView(link->token));
+        line.coloredIn = Line::ColoredOtherwise;
+      }
+    }
     for (int i = 0; i < count && index + i < lines_.size(); ++i)
       if (!lines_[index + i].label)
         lines_[index + i].addresses += row.addresses;

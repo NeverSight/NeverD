@@ -535,8 +535,11 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// as neverd_prepare_function_view does; completed whole-image analyses remain
 /// available. No prior preparation or decompile call is required.
 /// "asm" pages the native function's instructions in its source language;
-/// "asm-c" forces a C wrapper. Append "-att" for AT&T syntax on x86 (Go
-/// uses a comment block). The page names its dialect and sets partial=true
+/// "asm-c" forces a C wrapper. The naked marker describes the listing, not
+/// the original ABI. Resolved names annotate, never replace, operands.
+/// Go uses one syntax per comment block: Go where supported throughout,
+/// native otherwise. Append "-att" for native AT&T syntax on x86.
+/// The page names its dialect and sets partial=true
 /// for a partial listing. Only instruction or failure-byte rows populate
 /// addresses. A direct branch to a verified instruction in the same listing
 /// and its definition carry label (the printed token) and label_address

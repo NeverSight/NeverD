@@ -2045,10 +2045,11 @@ in the `representation` parameter when the engine supports them:
 - `source` (default) reads the full pseudocode in the function's language.
 - `fast` gives a quick, single-function approximation. Check uncertain details
   against the instructions.
-- `asm` shows the original instructions inside the function: a C/C++ assembly
-  block, Rust `asm!` or a Go comment block. `asm-c` forces the C wrapper.
-  For x86 AT&T syntax, choose `asm-att` or `asm-c-att` (not applicable to Go
-  comments).
+- `asm` shows original instructions in a naked C/C++ wrapper, Rust
+  `naked_asm!` or a Go comment block. `asm-c` forces C. The naked marker
+  describes the view, not an inferred attribute. Resolved names are comments.
+  Go uses one syntax for the whole function, falling back to native when
+  needed. Choose `asm-att` or `asm-c-att` for native x86 AT&T syntax.
   Direct jumps to verified instructions in the same listing use local labels.
   A definition can be on another page. Rust references use directional
   numbers and an address comment. Calls, indirect transfers and unresolved

@@ -8,6 +8,8 @@
 
 #include "../../backend/c/CIdentifier.h"
 #include "FunctionAuditReason.h"
+#include "InstructionFlow.h"
+#include "JSONText.h"
 #include "PartialSource.h"
 #include "RecoveredInstructions.h"
 #include "SessionImpl.h"
@@ -25,13 +27,14 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <vector>
 
 namespace neverd::sdk {
 namespace {
 
 /// Go's assembler is not a machine disassembler. Spell only matching
 /// register/immediate forms from the decoder's source-first reading.
-/// Memory addressing, branches and unfamiliar forms keep their native text.
+/// A single unsupported form keeps the whole function in native syntax.
 std::optional<std::string> goInstruction(const cs_insn &I) {
   llvm::StringRef Op(I.mnemonic);
   if ((Op == "retq" || Op == "retl" || Op == "ret") && !*I.op_str)
@@ -68,6 +71,61 @@ std::optional<std::string> goInstruction(const cs_insn &I) {
       Line += ',';
   }
   return Line;
+}
+
+/// An image can supply arbitrary bytes as a symbol name. Do not let a name
+/// end a Go block comment, introduce a physical row or splice two C lines.
+std::string namedReference(llvm::StringRef Kind, llvm::StringRef Name) {
+  const std::string Text = jsonSafeText(demangledName(Name));
+  if (Text.empty() || llvm::StringRef(Text).contains("*/") ||
+      Text.ends_with('\\') ||
+      llvm::any_of(Text, [](unsigned char C) { return C < 0x20; }))
+    return {};
+  return (Kind + ": " + Text).str();
+}
+
+/// Use the same instruction-local facts as disassembly. In particular,
+/// a register call is not a direct call, and a slot is not its contents.
+std::string referenceComment(Session &S, InstructionFlowScratch &Scratch,
+                             const DecodedInsn &DI) {
+  if (S.Img.hasUnappliedCodeRelocation(DI.Addr, DI.Size))
+    return {};
+  const auto Flow = Scratch.summarize(S.Img, S.Dec, DI);
+  const bool Call = Flow.Kind == "call" && Flow.Target != InvalidVA;
+  if (!Call && (Flow.Refs.empty() || Flow.Kind == UnliftedFlow))
+    return {};
+  const va_t Address = Call ? Flow.Target : Flow.Refs.front().To;
+  if (!Call && llvm::any_of(Flow.Refs, [&](const InstructionRef &Ref) {
+        return Ref.To != Address;
+      }))
+    return {};
+
+  if (!S.AssemblyNames) {
+    Session::AssemblyNameIndex Index;
+    Index.Imports = S.Img.getImportAddressNames();
+    for (const auto &Sym : S.Img.Symbols)
+      if (!Sym.IsFunc && !Sym.IsSection && !Sym.Name.empty() &&
+          Sym.Origin != NameOrigin::Synthesized)
+        Index.Data.try_emplace(Sym.Addr, Sym.Name);
+    S.AssemblyNames = std::move(Index);
+  }
+  const auto &Names = *S.AssemblyNames;
+  if (!Call)
+    S.UserReads.note(Address);
+  if (auto I = S.Renames.find(Address); I != S.Renames.end())
+    return namedReference(Call ? "call" : "data", I->second);
+  if (auto I = Names.Imports.find(Address); I != Names.Imports.end())
+    return namedReference("import", I->second);
+  if (Call) {
+    if (auto Index = S.functionIndexAt(Address)) {
+      const auto &F = S.Functions[*Index];
+      if (F.Origin != NameOrigin::Synthesized)
+        return namedReference("call", F.Name);
+    }
+  } else if (auto I = Names.Data.find(Address); I != Names.Data.end()) {
+    return namedReference("data", I->second);
+  }
+  return {};
 }
 
 /// Plan references before emitting any rows, including branches to the entry
@@ -151,26 +209,22 @@ void emitFunctionAssembly(Session &S, va_t Entry, SourceDialect Language,
   const bool X86 = S.Img.Arch == Arch::X86 || S.Img.Arch == Arch::X64;
   const bool IntelBlock = X86 && !ATT && !Rust && !Go;
   x86::InlineAssemblyView Printer;
+  auto SourceFirst = [&](const DecodedInsn &DI) {
+    const auto *Bytes = S.Img.readVA(DI.Addr, DI.Size);
+    return Bytes
+               ? Printer.att(S.Img.Arch, DI.Addr, {Bytes, DI.Size}, DI.Raw->id)
+               : nullptr;
+  };
   auto Spell = [&](const DecodedInsn *DI, llvm::StringRef Native) {
-    std::string Text = Native.str();
-    if (X86 && DI && (ATT || Go)) {
-      const auto *Bytes = S.Img.readVA(DI->Addr, DI->Size);
-      const auto *Other = Bytes ? Printer.att(S.Img.Arch, DI->Addr,
-                                              {Bytes, DI->Size}, DI->Raw->id)
-                                : nullptr;
-      if (Go) {
-        if (Other)
-          if (auto Spelling = goInstruction(*Other))
-            Text = std::move(*Spelling);
-      } else {
-        if (!Other)
-          throw std::runtime_error("no matching AT&T instruction at " +
-                                   vaHex(DI->Addr));
-        Text = Other->mnemonic;
-        if (*Other->op_str)
-          Text += std::string(" ") + Other->op_str;
-      }
-    }
+    if (!X86 || !DI || !ATT)
+      return Native.str();
+    const auto *Other = SourceFirst(*DI);
+    if (!Other)
+      throw std::runtime_error("no matching AT&T instruction at " +
+                               vaHex(DI->Addr));
+    std::string Text = Other->mnemonic;
+    if (*Other->op_str)
+      Text += std::string(" ") + Other->op_str;
     return Text;
   };
   auto Format = [&](llvm::StringRef Text, llvm::StringRef Diagnostic,
@@ -179,7 +233,7 @@ void emitFunctionAssembly(Session &S, va_t Entry, SourceDialect Language,
     if (Go || IntelBlock)
       Line = (Definition ? "    " : "        ") + Text.str();
     else if (Rust)
-      Line = "            \"" + escapeCString(Text) + "\",";
+      Line = "        \"" + escapeCString(Text) + "\",";
     else
       Line = "        \"" + escapeCString(Text) + "\\n\\t\"";
     if (!Diagnostic.empty())
@@ -188,9 +242,18 @@ void emitFunctionAssembly(Session &S, va_t Entry, SourceDialect Language,
   };
 
   const LowFunc *Function = S.findLowFunc(Entry);
+  auto Decode = [&](const PhysicalInstruction &Inst) {
+    DecodedInsn DI;
+    if (!decodeRecoveredInstruction(S, Inst.Address, Inst.Size,
+                                    Inst.Owner->Mode, DI))
+      throw std::runtime_error(S.LastError);
+    return DI;
+  };
   LocalLabels Labels;
   std::string Name;
   std::map<va_t, std::string> Lines;
+  llvm::SmallVector<PhysicalInstruction, 32> Instructions;
+  std::vector<std::string> GoLines;
   if (Partial) {
     struct Start {
       uint16_t Size;
@@ -227,22 +290,53 @@ void emitFunctionAssembly(Session &S, va_t Entry, SourceDialect Language,
   } else if (Function) {
     Name = canonicalizeCProjectionIdentifier(Function->Name,
                                              "sub_" + llvm::utohexstr(Entry));
+    Instructions = recoveredInstructions(*Function, 0);
+    if (Instructions.empty())
+      throw std::runtime_error("no recovered instructions at " + vaHex(Entry));
+    // Decide before emitting even the first page. Never mix Go source-first
+    // and Intel destination-first operands, or translate a partial listing.
+    if (Go && X86) {
+      for (const auto &Inst : Instructions) {
+        const auto *Other = SourceFirst(Decode(Inst));
+        auto Text = Other ? goInstruction(*Other) : std::nullopt;
+        if (!Text) {
+          GoLines.clear();
+          break;
+        }
+        GoLines.push_back(std::move(*Text));
+      }
+    }
   } else {
     throw std::runtime_error(missingPipelineFunctionReason(
         S.PipeResult, Entry, "no recovered instructions at " + vaHex(Entry)));
   }
+  // The physical prologue and epilogue belong to the listing. This is not
+  // a change to the recovered prototype or an attribute on exported source.
+  std::string Header;
+  if (Rust)
+    Emit("#[unsafe(naked)]\n", {});
+  else if (!Go)
+    Header = IntelBlock ? "__declspec(naked) " : "__attribute__((naked)) ";
   // Do not fabricate a type or parameter list for an unavailable definition.
   if (Signature.empty()) {
     const char *Prefix = Go ? "func " : Rust ? "fn " : "";
-    Emit(Prefix + Name + "(/* signature unavailable */) {\n", {});
+    Header += Prefix + Name + "(/* signature unavailable */)";
   } else {
-    Emit(Signature.str() + " {\n", {});
+    Header += Signature;
   }
-  Emit(Go           ? "    /* Go asm\n"
-       : Rust       ? "    unsafe {\n        core::arch::asm!(\n"
-       : IntelBlock ? "    __asm {\n"
-                    : "    __asm__ volatile(\n",
-       {});
+  Emit(Header + " {\n", {});
+  if (Go) {
+    const char *Syntax = !GoLines.empty() ? ""
+                         : !X86           ? "; native"
+                         : ATT            ? "; native AT&T"
+                                          : "; native Intel";
+    Emit(std::string("    /* Go asm (naked") + Syntax + ")\n", {});
+  } else {
+    Emit(Rust         ? "    core::arch::naked_asm!(\n"
+         : IntelBlock ? "    __asm {\n"
+                      : "    __asm__ volatile(\n",
+         {});
+  }
   auto Comment = [&](va_t Address) -> std::string {
     return Rust ? "loc_" + llvm::utohexstr(Address) : "";
   };
@@ -265,15 +359,12 @@ void emitFunctionAssembly(Session &S, va_t Entry, SourceDialect Language,
   if (Partial) {
     for (const auto &[Address, Line] : Lines)
       EmitInstruction(Address, [&] { return llvm::StringRef(Line); });
+  } else if (!GoLines.empty()) {
+    // goInstruction accepts no control operands or memory references.
+    for (const auto &[I, Text] : llvm::enumerate(GoLines))
+      Emit(Format(Text, {}), {Instructions[I].Address});
   } else {
-    const auto Instructions = recoveredInstructions(*Function, 0);
-    if (Instructions.empty())
-      throw std::runtime_error("no recovered instructions at " + vaHex(Entry));
-    auto Read = [&](const PhysicalInstruction &Inst) {
-      DecodedInsn DI;
-      if (!decodeRecoveredInstruction(S, Inst.Address, Inst.Size,
-                                      Inst.Owner->Mode, DI))
-        throw std::runtime_error(S.LastError);
+    auto Read = [&](const DecodedInsn &DI) {
       std::string Native = DI.Raw->mnemonic;
       if (*DI.Raw->op_str)
         Native += std::string(" ") + DI.Raw->op_str;
@@ -288,7 +379,7 @@ void emitFunctionAssembly(Session &S, va_t Entry, SourceDialect Language,
                B.ControlFlags, LowInstructionControlFlag::InstructionGuard)) ||
           S.Img.hasUnappliedCodeRelocation(Inst.Address, Inst.Size))
         continue;
-      Labels.consider(Inst.Address, Read(Inst), *B.Immediate, B.Mode,
+      Labels.consider(Inst.Address, Read(Decode(Inst)), *B.Immediate, B.Mode,
                       B.TargetMode, S.Img.getPointerSize());
     }
     Labels.resolve(
@@ -301,15 +392,19 @@ void emitFunctionAssembly(Session &S, va_t Entry, SourceDialect Language,
                  I->Owner->Mode == T.Mode;
         },
         Rust, Go || IntelBlock);
+    InstructionFlowScratch Scratch;
     for (const auto &Inst : Instructions)
-      EmitInstruction(Inst.Address, [&] { return Format(Read(Inst), {}); });
+      EmitInstruction(Inst.Address, [&] {
+        const auto DI = Decode(Inst);
+        const auto Text = Read(DI);
+        return Format(Text, referenceComment(S, Scratch, DI));
+      });
   }
   if (Rust)
-    Emit(X86 && ATT ? "            options(raw, att_syntax)\n"
-                    : "            options(raw)\n",
+    Emit(X86 && ATT ? "        options(raw, att_syntax)\n"
+                    : "        options(raw)\n",
          {});
   Emit(Go           ? "    */\n}\n"
-       : Rust       ? "        );\n    }\n}\n"
        : IntelBlock ? "    }\n}\n"
                     : "    );\n}\n",
        {});
