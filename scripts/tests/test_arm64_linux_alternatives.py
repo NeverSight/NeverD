@@ -4636,7 +4636,9 @@ def check_cfi_scalar_groups(neverd, folder):
             assert types == [str(width)] * 2, text
             assert "no recovered semantics at 0x540230" not in text, text
             if op == mov and bit == 13:
-                assert "finish_local(0x2001," in text, text
+                # The full-width argument may have an explicit ABI cast.
+                # A byte or halfword cast is not the same call.
+                assert re.search(r"\bfinish_local\((?:0x2001|\(uint32_t\)\(0x2001\)),", text), text
         # No BTF, a public slot and a checker saving LR only on failure.
         public = build(8, "vP4item", public=True)
         for at in (0x200, jt + 8):
