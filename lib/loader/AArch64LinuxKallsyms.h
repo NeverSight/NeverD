@@ -142,6 +142,8 @@ struct KernelSymbols {
   std::optional<Symbol> textSymbolAtOrBefore(va_t Address,
                                              bool LocalLabel = false,
                                              llvm::StringRef Exact = {}) const;
+  bool soleTextLabel(va_t Address, llvm::StringRef Name,
+                     bool RequireGlobal = false) const;
   /// Visit distinct rebased addresses in order, using the next symbol as the
   /// upper bound. The last address has no bound.
   void forEachAddress(llvm::function_ref<void(va_t, va_t, KernelAddressKind,
