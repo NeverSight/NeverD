@@ -21,6 +21,10 @@ enum {
   Write = 1,
   Truncate = 76,
   Ftruncate = 77,
+  Fsync = 74,
+  Fdatasync = 75,
+  SyncFS = 306,
+  SyncRange = 277,
   Fallocate = 285,
   UnlinkAt = 263,
   RenameAt2 = 316,
@@ -46,6 +50,10 @@ enum {
   Write = 64,
   Truncate = 45,
   Ftruncate = 46,
+  Fsync = 82,
+  Fdatasync = 83,
+  SyncFS = 267,
+  SyncRange = 84,
   Fallocate = 47,
   UnlinkAt = 35,
   RenameAt2 = 276,
@@ -76,6 +84,62 @@ static long resize(U Route, U Nr, U Target, long Length) {
   }
 #endif
   return checkedCall(Route, Nr, Target, Length, 0, 0, 0, 0);
+}
+
+static long synchronize(U Route, U Number, int FD, long Offset, long Length,
+                        unsigned Flags) {
+#ifdef __ANDROID__
+  if (Route == 2) {
+    extern int *__errno(void);
+    extern int fsync(int), fdatasync(int), syncfs(int);
+    extern int sync_file_range(int, long, long, unsigned);
+    *__errno() = 74;
+    int R = Number == Fsync       ? fsync(FD)
+            : Number == Fdatasync ? fdatasync(FD)
+            : Number == SyncFS    ? syncfs(FD)
+                                  : sync_file_range(FD, Offset, Length, Flags);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Number, FD, Offset, Length, Flags, 0, 0);
+}
+
+U sync_io(U Route) {
+  const U Path = (U) "/fixture/truncate";
+  long FD = call6(OpenAt, -100, Path, 2, 0, 0, 0);
+  long Alias = call6(Dup, FD, 0, 0, 0, 0, 0);
+  long Reader = call6(OpenAt, -100, Path, 0, 0, 0, 0);
+  long OnlyPath = call6(OpenAt, -100, Path, 010000000, 0, 0, 0);
+  if (FD < 0 || Alias < 0 || Reader < 0 || OnlyPath < 0 ||
+      call6(Write, Alias, (U) "test", 4, 0, 0, 0) != 4)
+    return 1;
+  for (U I = 0; I != 4; ++I) {
+    U Nr = I == 0 ? Fsync : I == 1 ? Fdatasync : I == 2 ? SyncFS : SyncRange;
+    if (synchronize(Route, Nr, FD, 1, 2, 7) ||
+        synchronize(Route, Nr, Reader, 4096, 0, 0) ||
+        synchronize(Route, Nr, OnlyPath, -1, -1, 8) != -9 ||
+        synchronize(Route, Nr, -1, -1, -1, 8) != -9)
+      return 2 + I;
+  }
+  if (synchronize(Route, SyncRange, Alias, -1, 2, 0) != -22 ||
+      synchronize(Route, SyncRange, Alias, 1, -1, 1) != -22 ||
+      synchronize(Route, SyncRange, Alias, 0x7fffffffffffffffL, 1, 2) != -22 ||
+      synchronize(Route, SyncRange, Alias, 0, 1, 8) != -22 ||
+      synchronize(Route, SyncRange, Alias, 0x100000000L, 0, 4))
+    return 6;
+  char B[4];
+  if (call6(Seek, FD, 0, 1, 0, 0, 0) != 4 ||
+      call6(Seek, Reader, 0, 1, 0, 0, 0) ||
+      call6(ReadAt, Reader, (U)B, sizeof(B), 0, 0, 0) != 4 || B[0] != 't' ||
+      B[1] != 'e' || B[2] != 's' || B[3] != 't')
+    return 7;
+  if (call6(Close, FD, 0, 0, 0, 0, 0) ||
+      synchronize(Route, Fsync, FD, 0, 0, 0) != -9 ||
+      synchronize(Route, Fsync, Alias, 0, 0, 0))
+    return 8;
+  return 0;
 }
 
 U truncate_io(U Route) {
@@ -685,6 +749,7 @@ void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
   U Status = Mode == 'q'
                  ? creation_query(0, Stack[0] > 2 && *(char *)Stack[3] == '1')
+             : Mode == 'f'                ? sync_io(0)
              : Mode == 's'                ? seek_extents(0)
              : Mode == 'p'                ? path_only(0)
              : Mode == 'h' || Mode == 'H' ? resolved_open(0, Mode == 'H')

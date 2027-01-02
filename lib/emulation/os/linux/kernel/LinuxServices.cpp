@@ -229,6 +229,10 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Sendfile:
   case ServiceKind::Truncate:
   case ServiceKind::Ftruncate:
+  case ServiceKind::Fsync:
+  case ServiceKind::Fdatasync:
+  case ServiceKind::SyncFS:
+  case ServiceKind::SyncFileRange:
   case ServiceKind::MemFDCreate:
   case ServiceKind::Fallocate:
   case ServiceKind::Access:
