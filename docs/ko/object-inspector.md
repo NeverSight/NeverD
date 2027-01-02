@@ -18,7 +18,7 @@ neverd objdump Build.version --headers
 neverd objdump Example.dll --table=version --json
 ```
 
-- `summary.unreal_file`은 [지문 데이터베이스](../../signatures/engines/unreal/fingerprints.json)의 정확한 SHA-256 파일 일치를 식별합니다. UE1과 UE2 대조는 `out_of_scope`로 표시됩니다. 파일 일치는 그 디렉터리의 다른 파일을 식별하지 않습니다.
+- `summary.unreal_file`은 [지문 데이터베이스](https://github.com/NeverSight/signatures/blob/439771a8a48f512bda1cd4870a57cb8a018dae40/engines/unreal/fingerprints.json)의 정확한 SHA-256 파일 일치를 식별합니다. UE1과 UE2 대조는 `out_of_scope`로 표시됩니다. 파일 일치는 그 디렉터리의 다른 파일을 식별하지 않습니다.
 - `summary.unreal_serialization`은 리틀엔디안 패키지 버전 접두어의 후보 계열을 나열합니다. 여러 릴리스가 공유하거나 소스 표가 다투는 값은 모호한 상태로 남습니다. 태그만으로는 UDK 신원을 확립할 수 없습니다. 이 판독기는 에셋의 나머지를 검증하지 않습니다.
 - `summary.unreal_build`는 객체 키로 시작하는 압축 JSON을 포함해 매니페스트 선언을 기록합니다. 변경 목록이 0이면 null로 나타납니다. PE 버전 페이지의 `summary.unreal_module`은 고정 파일 버전과 단일 버전 리소스의 릴리스 분기를 비교합니다. 불일치는 충돌입니다. 숫자 제품 문자열만으로는 Unreal을 식별할 수 없습니다.
 
