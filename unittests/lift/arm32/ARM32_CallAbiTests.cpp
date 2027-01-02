@@ -1703,6 +1703,48 @@ TEST(ARM32_SavedRegisters, AReplacedScratchAfterThePopIsNotAParameter) {
   }
 }
 
+// Restore the link, then enter a second prologue via an internal branch.
+// Its push writes the same word back. A read as data must remain visible.
+TEST(ARM32_SavedRegisters, ASecondSaveOfTheRestoredLinkIsNotALocal) {
+  for (unsigned Read : {0, 1, 2}) {
+    SCOPED_TRACE(Read);
+    std::vector<uint8_t> Code = {0x38, 0xb5,             // push {r3,r4,r5,lr}
+                                 0x04, 0x46,             // mov r4,r0
+                                 0x01, 0x23,             // movs r3,#1
+                                 0x63, 0x60,             // str r3,[r4,#4]
+                                 0xbd, 0xe8, 0x38, 0x40, // pop.w {r3,r4,r5,lr}
+                                 0x40, 0x81,             // strh r0,[r0,#10]
+                                 0x00, 0xf0, 0x01, 0xb8, // b.w next
+                                 0,    0xbf,             // nop
+                                 0x10, 0xb5,             // next: push {r4,lr}
+                                 0x03, 0x68,             // ldr r3,[r0]
+                                 0xc0, 0x18,             // adds r0,r0,r3
+                                 0x10, 0xbd};            // pop {r4,pc}
+    if (Read == 1) {
+      Code[24] = 1;
+      Code[25] = 0x98; // ldr r0,[sp,#4]
+    } else if (Read == 2) {
+      Code[22] = 0x6b;
+      Code[23] = 0x46; // mov r3,sp
+      Code[24] = 0x98;
+      Code[25] = 0x88; // ldrh r0,[r3,#4]
+    }
+    auto Img = thumbImage(std::move(Code), {{0x401000, "twice"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = true;
+    NullDebugContext Debug;
+    const auto C = thumbHighC(Img, Debug);
+    const auto Def = definitionOf(C, "twice");
+    ASSERT_FALSE(Def.empty()) << C;
+    EXPECT_EQ(Def.find("__builtin_return_address") != std::string::npos,
+              Read != 0)
+        << C;
+    EXPECT_EQ(Def.find("__builtin_trap"), std::string::npos) << C;
+    if (!Read)
+      EXPECT_EQ(Def.find("var_m4"), std::string::npos) << C;
+  }
+}
+
 // MSVC ARM pushes r3 beside the registers it saves to keep the stack 8-byte
 // aligned and pops it back unread, and its /Od code homes r0 and r1 unread:
 // those take no argument.  A function that reads a slot back, lets the
