@@ -264,6 +264,25 @@ QString currentBytes(Session &session, Address address, qsizetype size) {
     loop.exec();
   return bytes;
 }
+
+void discardEditsAndOpenFixture(Session &session, const QString &path) {
+  QFile next(path);
+  QVERIFY(next.open(QIODevice::WriteOnly));
+  QCOMPARE(next.write("fixture"), 7);
+  next.close();
+
+  // These tests use Session without the window that answers its Save prompt.
+  const auto epoch = session.epoch();
+  QSignalSpy confirmation(&session, &Session::transitionRequested);
+  session.open(path);
+  QCOMPARE(confirmation.size(), 1);
+  QCOMPARE(confirmation.constFirst().constFirst().toString(),
+           QStringLiteral("open"));
+  QCOMPARE(session.epoch(), epoch);
+  session.resolveTransition(QStringLiteral("discard"));
+  QTRY_VERIFY(session.loaded() && session.epoch() != epoch);
+  QCOMPARE(session.filePath(), path);
+}
 } // namespace
 
 class PatchTests : public QObject {
@@ -969,13 +988,7 @@ private slots:
     // A different project must discard the old inventory and edited names.
     const auto other =
         directory.filePath(QStringLiteral("another-project.bin"));
-    QFile next(other);
-    QVERIFY(next.open(QIODevice::WriteOnly));
-    QCOMPARE(next.write("fixture"), 7);
-    next.close();
-    const auto epoch = session.epoch();
-    session.open(other);
-    QTRY_VERIFY(session.loaded() && session.epoch() != epoch);
+    discardEditsAndOpenFixture(session, other);
     QTRY_VERIFY(model.total() > 0 && !model.loading());
     QVERIFY(resets.count() > 0);
     QVERIFY(!selected.isValid());
@@ -1011,13 +1024,7 @@ private slots:
     QVERIFY(session.hasBytePatch(FixtureBase));
     // Opening another input must still retire the old project's colors.
     const auto other = directory.filePath(QStringLiteral("unpatched.bin"));
-    QFile next(other);
-    QVERIFY(next.open(QIODevice::WriteOnly));
-    QCOMPARE(next.write("fixture"), 7);
-    next.close();
-    const auto epoch = session.epoch();
-    session.open(other);
-    QTRY_VERIFY(session.loaded() && session.epoch() != epoch);
+    discardEditsAndOpenFixture(session, other);
     QTRY_VERIFY(!session.queries().hasPending());
     QVERIFY(!session.hasBytePatches());
     QVERIFY(disappeared);
