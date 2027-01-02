@@ -6486,6 +6486,34 @@ class ModuleImageTests(unittest.TestCase):
                 module_options(kernel, module, {"environment": dict(env, waitqueue_abi=bad)},
                                queue_reader=read_small)
 
+    def test_bottom_half_locks_require_a_supported_step_and_distinct_per_cpu_storage(self):
+        for arch in ("x86", "x86_64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(irq, **data):
+                env = dict(driver_policy=dict(need_resched=False, softirqs=dict(pending=0, **irq)),
+                           per_cpu=dict(size=4096), spinlock_layout="qspinlock", import_data=data)
+                return module_options(kernel, module, {"environment": env})["environment"]
+
+            other = dict(size=8, per_cpu_offset=8)
+            for step in (512, "0x201"):
+                irq = dict(per_cpu_offset=16, lock_offset=step)
+                result = prepare(irq, other=other)
+                self.assertEqual(result["driver_policy"]["softirqs"], dict(irq, pending=0))
+                prepare(dict(lock_offset=step), __preempt_count=dict(size=4, per_cpu_offset=0))
+            for offset in (7, 8, 12, 4096, False, "not a counter"):
+                with self.assertRaisesRegex(ValueError, "softirq"):
+                    prepare(dict(per_cpu_offset=offset), other=other)
+            with self.assertRaisesRegex(ValueError, "softirq"):
+                prepare(dict(per_cpu_offset=0), __preempt_count=dict(size=4, per_cpu_offset=0))
+            for step in (0, 1, 511, 514, True, "none"):
+                with self.assertRaisesRegex(ValueError, "lock_offset"):
+                    prepare(dict(per_cpu_offset=0, lock_offset=step), other=other)
+        with self.assertRaisesRegex(ValueError, "per_cpu_offset"):
+            kernel_cli.prepare_softirqs("aarch64", dict(driver_policy=dict(
+                need_resched=False, softirqs=dict(pending=0, per_cpu_offset=0))), None)
+
     def test_i386_bottom_halves_share_the_fs_preemption_slot(self):
         kernel, _ = images("x86")
         module = dict(self.module, arch="x86")

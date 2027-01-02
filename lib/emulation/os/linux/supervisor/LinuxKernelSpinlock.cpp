@@ -47,11 +47,33 @@ Spin operation(llvm::StringRef Name) {
       .Default(Spin::Unknown);
 }
 
+// Publish a bottom-half lock and its nesting change as one guest write.
+// This also covers a rejected write to either half of the transition.
+struct SpinChange {
+  KernelDriverPolicy::SoftIRQ *Bottom = nullptr;
+  uint32_t Next = 0;
+  bool Enable = false;
+
+  llvm::Error store(KernelServices &S, ExecutionBackend &CPU, uint64_t Address,
+                    llvm::ArrayRef<uint8_t> Bytes) const {
+    if (!Bottom)
+      return S.store(CPU, Address, Bytes);
+    uint8_t Count[4];
+    llvm::support::endian::write32le(Count, Next);
+    if (auto E =
+            S.storePatches(CPU, {{Address, Bytes}, {Bottom->Counter, Count}}))
+      return E;
+    ++(Enable ? Bottom->Enables : Bottom->Disables);
+    return llvm::Error::success();
+  }
+};
+
 // asm-generic/qrwlock.h on little-endian x86 and arm64. The guest
 // owns both words. A waiting writer or a nonempty wait_lock requires a
 // scheduler, as does any blocking acquisition on an incompatible lock.
 llvm::Expected<bool> queuedRWLock(KernelServices &S, ExecutionBackend &CPU,
-                                  Spin Op, bool Writer, uint64_t Address) {
+                                  Spin Op, bool Writer, uint64_t Address,
+                                  const SpinChange &Change) {
   if (!S.QRWLocks)
     return failure("kernel rwlock requires rwlock_layout");
   if (!Address || Address % 4 || Address > UINT64_MAX - 8)
@@ -70,7 +92,7 @@ llvm::Expected<bool> queuedRWLock(KernelServices &S, ExecutionBackend &CPU,
       return failure("kernel rwlock unlock mode mismatch");
     if (Writer) {
       // queued_write_unlock releases just the low byte.
-      if (auto E = S.store(CPU, Address, {0}))
+      if (auto E = Change.store(S, CPU, Address, {0}))
         return std::move(E);
       return true;
     }
@@ -87,7 +109,7 @@ llvm::Expected<bool> queuedRWLock(KernelServices &S, ExecutionBackend &CPU,
   }
   uint8_t Bytes[4];
   llvm::support::endian::write32le(Bytes, Count);
-  if (auto E = S.store(CPU, Address, Bytes))
+  if (auto E = Change.store(S, CPU, Address, Bytes))
     return std::move(E);
   return true;
 }
@@ -161,15 +183,17 @@ std::optional<KernelGateCode> emitIRQGate(Arch ISA, llvm::StringRef Name,
   }
 }
 
-// Non-RT process context with no pending softirq or reschedule. Preserve
-// the architecture's inverted need-resched bit and change only the
-// SOFTIRQ_DISABLE_OFFSET field. The caller may have incremented it inline.
-llvm::Error KernelDriverPolicy::SoftIRQ::update(KernelServices &Services,
-                                                ExecutionBackend &CPU,
-                                                bool Enable, uint32_t Count) {
+// Non-RT process context with no pending softirq or reschedule. The
+// caller can also increment the count inline. With PREEMPT_COUNT, each
+// bottom-half lock contributes one extra unit in the low byte.
+llvm::Expected<uint32_t>
+KernelDriverPolicy::SoftIRQ::next(KernelServices &Services,
+                                  ExecutionBackend &CPU, bool Enable,
+                                  uint32_t Count) const {
   constexpr uint32_t Step = 0x200, Mask = 0xfe00;
-  if (Count != Step)
-    return failure("expected SOFTIRQ_DISABLE_OFFSET");
+  if (Count != Step && (!LockOffset || Count != LockOffset))
+    return failure(
+        "expected SOFTIRQ_DISABLE_OFFSET or configured SOFTIRQ_LOCK_OFFSET");
   uint32_t Value = 0;
   if (CurrentTask) {
     if (*CurrentTask != Counter - Offset)
@@ -189,11 +213,25 @@ llvm::Error KernelDriverPolicy::SoftIRQ::update(KernelServices &Services,
     Value = *Word;
   }
   const uint32_t Idle = CurrentTask ? 0 : 0x80000000;
-  if ((Value & ~Mask) != Idle ||
+  auto Valid = [&](uint32_t V) {
+    const uint32_t Locks = V & 0xff;
+    return (V & ~(Mask | 0xffu)) == Idle &&
+           (!Locks || (LockOffset == Step + 1 && Locks <= (V & Mask) / Step));
+  };
+  const auto Next = Enable ? Value - Count : Value + Count;
+  if (!Valid(Value) || !Valid(Next) ||
       (Enable ? !(Value & Mask) : (Value & Mask) == Mask))
     return failure("invalid softirq nesting or preemption state");
-  if (auto E = Services.storeWords(
-          CPU, {{Counter, Enable ? Value - Step : Value + Step}}))
+  return Next;
+}
+
+llvm::Error KernelDriverPolicy::SoftIRQ::update(KernelServices &Services,
+                                                ExecutionBackend &CPU,
+                                                bool Enable, uint32_t Count) {
+  auto Next = next(Services, CPU, Enable, Count);
+  if (!Next)
+    return Next.takeError();
+  if (auto E = Services.storeWords(CPU, {{Counter, *Next}}))
     return E;
   ++(Enable ? Enables : Disables);
   return llvm::Error::success();
@@ -296,15 +334,37 @@ llvm::Expected<uint64_t> KernelServices::arrayCall(ExecutionBackend &CPU,
 llvm::Error KernelServices::spinCall(ExecutionBackend &CPU,
                                      const IntegerABI &ABI,
                                      llvm::StringRef Name, uint64_t Address) {
+  const auto Original = Name;
+  const bool BH = Name.consume_back("_bh");
   const auto Op = operation(Name);
-  if (Op == Spin::Unknown)
-    return failure("unmodeled kernel import: " + Name);
+  const bool RW = isRWSpin(Name);
+  if (Op == Spin::Unknown ||
+      (BH && Op != Spin::Lock && Op != Spin::Unlock && (RW || Op != Spin::Try)))
+    return failure("unmodeled kernel import: " + Original);
+  SpinChange Change;
+  if (BH) {
+    if (!DriverPolicy || !DriverPolicy->BottomHalves ||
+        !DriverPolicy->BottomHalves->LockOffset)
+      return failure(
+          "bottom-half lock requires driver_policy.softirqs.lock_offset");
+    auto &B = *DriverPolicy->BottomHalves;
+    const unsigned Span = RW ? 8 : 4;
+    if (!Address || Address % 4 ||
+        Address > ABI.info().wordMax() - (Span - 1) ||
+        (Address < B.Counter + (B.CurrentTask ? 8 : 4) &&
+         B.Counter < Address + Span))
+      return failure("invalid or overlapping bottom-half lock");
+    auto Next = B.next(*this, CPU, Op == Spin::Unlock, B.LockOffset);
+    if (!Next)
+      return Next.takeError();
+    Change = {&B, *Next, Op == Spin::Unlock};
+  }
   auto Return = [&](bool Locked) {
     return CPU.writeRegister(ABI.info().Result, {uint64_t(Locked), 0});
   };
-  if (isRWSpin(Name)) {
-    auto Status =
-        queuedRWLock(*this, CPU, Op, Name.starts_with("_raw_write_"), Address);
+  if (RW) {
+    auto Status = queuedRWLock(*this, CPU, Op, Name.starts_with("_raw_write_"),
+                               Address, Change);
     if (!Status || Op != Spin::Try)
       return Status.takeError();
     return Return(*Status);
@@ -318,18 +378,24 @@ llvm::Error KernelServices::spinCall(ExecutionBackend &CPU,
     return Value.takeError();
   // asm-generic/qspinlock.h compares the entire little-endian word with
   // zero on entry. The release store touches only the low locked byte.
-  if (Op == Spin::Try && *Value)
+  if (Op == Spin::Try && *Value) {
+    if (Change.Bottom) {
+      // A failed trylock immediately reenables bottom halves.
+      ++Change.Bottom->Disables;
+      ++Change.Bottom->Enables;
+    }
     return Return(false);
+  }
   if (*Value > 1)
     return failure("kernel spinlock pending state and queues are not modeled");
   if (Op == Spin::Unlock || Op == Spin::UnlockIRQ || Op == Spin::Restore) {
     if (!*Value)
       return failure("kernel spinlock is not locked");
-    return store(CPU, Address, {0});
+    return Change.store(*this, CPU, Address, {0});
   }
   if (*Value)
     return failure("kernel spinlock acquisition would block");
-  if (auto E = store(CPU, Address, {1, 0, 0, 0}))
+  if (auto E = Change.store(*this, CPU, Address, {1, 0, 0, 0}))
     return E;
   if (Op == Spin::Try)
     return Return(true);

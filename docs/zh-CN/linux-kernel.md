@@ -2213,6 +2213,34 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 
 [x86 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)是 `per_cpu` 中的 4 字节 `__preempt_count`。i386 相对 FS 寻址，x86-64 相对 GS 寻址。测试模块使用偏移 8，并将第 31 位置 1。报告包含实际来宾地址和两种助手的调用次数。
 
+### 下半部屏蔽与自旋锁、读写锁
+
+将 `I386-softirq-O2.ko` 或 `X64-softirq-O2.ko` 绑定为 `demo`。来宾会嵌套加锁、尝试取得已占用的锁，再逐一解锁。核对锁字和计数后返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_bh_locks",
+    "arguments": [513, 8],
+    "per_cpu": {"size": 4096, "bytes_hex": "000000000000000000000080"},
+    "import_data": {"__preempt_count": {"size": 4, "per_cpu_offset": 8}},
+    "driver_policy": {
+      "need_resched": false,
+      "softirqs": {"pending": 0, "lock_offset": 513}
+    },
+    "spinlock_layout": "qspinlock",
+    "rwlock_layout": "qrwlock"
+  }
+}
+```
+
+根据模块编译时的 [SOFTIRQ_LOCK_OFFSET](https://github.com/torvalds/linux/blob/v6.12/include/linux/preempt.h#L155-L163) 设置 `lock_offset`。开启 `CONFIG_PREEMPT_COUNT=y` 时填 513，关闭时填 512。示例中来宾的第一个参数也要使用相同值。arm64 请沿用上文的 `current_task` 和 `preempt_count_offset` 设置，省略 `per_cpu` 和 `import_data`。如果 x86 模块没有导入 `__preempt_count`，可用 `softirqs.per_cpu_offset` 指定 `per_cpu` 中单独预留的四字节槽。
+
+上述配置支持所选布局的[自旋锁](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h#L114-L165)和[读写锁](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)导入 `_raw_*_lock_bh`、`_raw_*_unlock_bh`。锁和计数一同更新。`_raw_spin_trylock_bh` 遇到忙锁时返回零，锁与计数都保持原值，报告记录一次屏蔽和一次恢复。报告只统计模型处理的调用，内联操作请查看来宾计数。不支持待处理的软中断、重新调度和 RT 布局。
+
 ### 分配并复用小整数 ID
 
 将 `I386-ida-O2.ko`、`X64-ida-O2.ko` 或 `AArch64-ida-O2.ko` 绑定为 `demo`。示例占满闭区间 2 到 3，检查 `-ENOSPC`，释放后重新取得 2，再用第二个分配器验证内联 ID 的上限，最后返回 42。
@@ -4449,7 +4477,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 `_raw_spin_lock_irqsave` 和 `_raw_spin_unlock_irqrestore` 配对保存和恢复[来宾中断掩码](#保存与恢复中断掩码)。`_raw_spin_lock_irq` 和 `_raw_spin_unlock_irq` 分别无条件屏蔽和开启中断。i386 的 [`regparm(3)`](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L105-L116) 用 EAX 传入锁地址。保存时用 EAX 返回标志位，恢复时用 EDX 传入标志位。受检 CPU 执行掩码指令并计入指令预算。调用必须从入口首字节开始。
 
-该模型限单个同步调用者，不修改抢占计数，不调度等待者，不模拟下半部或 lockdep，也不支持 RT 或调试版布局。配置 `kernel_id` 时应省略此字段，使用所链接的内核实现。
+该模型限单个同步调用者。只有配置 `softirqs.lock_offset` 的 `_bh` 调用调整抢占计数。不支持等待者调度、lockdep、RT 或调试版布局。配置 `kernel_id` 时应省略此字段，使用所链接的内核实现。
 
 ### 执行排队读写锁操作
 
@@ -4471,7 +4499,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 - `_raw_read_lock`、`_raw_read_trylock`、`_raw_read_unlock` 按[内核计数规则](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114)每次增减 512。写锁占用低字节，值为 `0xff`。读写冲突时，尝试加锁返回零，两个字都保持原值。
 - i386、x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。
-- 此模型只有一个同步调用者。需要阻塞、解锁类型不符、读计数溢出、有写者等待或等待锁非空时均停止。不会修改抢占计数、调度等待者或处理下半部，不支持 RT 和调试锁布局。
+- 此模型只有一个同步调用者。需要阻塞、解锁类型不符、读计数溢出、有写者等待或等待锁非空时均停止。只有配置 `softirqs.lock_offset` 的 `_bh` 调用调整抢占计数。不支持等待者调度、RT 和调试锁布局。
 
 ### 执行模块中的互斥锁操作
 

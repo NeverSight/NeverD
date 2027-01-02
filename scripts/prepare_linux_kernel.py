@@ -4143,10 +4143,14 @@ def prepare_softirqs(arch, env, task_types):
         return
     irq = policy["softirqs"]
     if (policy.get("need_resched") is not False or not isinstance(irq, dict) or
-            irq.keys() - {"pending", "preempt_count_offset"} or
+            irq.keys() - {"pending", "preempt_count_offset", "per_cpu_offset", "lock_offset"} or
             type(irq.get("pending")) is not int or irq["pending"] != 0):
         raise ValueError("softirqs requires pending=0 and need_resched=false")
+    if "lock_offset" in irq and guest_unsigned(irq["lock_offset"]) not in (0x200, 0x201):
+        raise ValueError("softirqs.lock_offset requires SOFTIRQ_LOCK_OFFSET of 0x200 or 0x201")
     if arch == "aarch64":
+        if "per_cpu_offset" in irq:
+            raise ValueError("softirqs.per_cpu_offset is x86 only")
         if task_types is not None:
             _, expected = arm64_preempt_layout(task_types)
             if guest_unsigned(irq.get("preempt_count_offset", expected)) != expected:
@@ -4158,7 +4162,20 @@ def prepare_softirqs(arch, env, task_types):
                 (guest_unsigned(current.get("size")) or 0) < offset + 8):
             raise ValueError("arm64 softirqs requires current_task and preempt_count_offset")
     else:
-        data, block = env.get("import_data"), env.get("per_cpu")
+        data, block = env.get("import_data", {}), env.get("per_cpu")
+        if "per_cpu_offset" in irq:
+            at = guest_unsigned(irq["per_cpu_offset"])
+            if (arch not in ("x86", "x86_64") or "preempt_count_offset" in irq or not isinstance(data, dict)
+                    or "__preempt_count" in data or at is None or at % 4 or not isinstance(block, dict)
+                    or (guest_unsigned(block.get("size")) or 0) < at + 4):
+                raise ValueError("invalid explicit softirqs.per_cpu_offset")
+            for name, item in data.items():
+                if not isinstance(item, dict) or "per_cpu_offset" not in item:
+                    continue
+                pos, size = guest_unsigned(item["per_cpu_offset"]), guest_unsigned(item.get("size"))
+                if pos is None or not size or (pos < at + 4 and at < pos + size):
+                    raise ValueError(f"invalid or overlapping softirq counter and {name}")
+            return
         slot = data.get("__preempt_count") if isinstance(data, dict) else None
         offset = guest_unsigned(slot.get("per_cpu_offset")) if isinstance(slot, dict) else None
         if (arch not in ("x86", "x86_64") or "preempt_count_offset" in irq or offset is None or offset % 4 or

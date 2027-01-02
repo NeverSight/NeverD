@@ -1884,7 +1884,7 @@ public:
     if (auto &P = State->Services.DriverPolicy; P && P->BottomHalves) {
       auto &B = *P->BottomHalves;
       if (Config.CPU.Architecture == GuestArchitecture::AArch64) {
-        if (!B.Offset || !Config.EL0 ||
+        if (B.PerCPUOffset || !B.Offset || !Config.EL0 ||
             Config.CurrentTask.size() < B.Offset + 8)
           return failure(
               "arm64 softirqs requires current_task and preempt_count_offset");
@@ -1893,13 +1893,27 @@ public:
       } else {
         const auto &Imports = State->Layout->DeclaredImports;
         auto Count = Imports.find("__preempt_count");
-        if (B.Offset || Count == Imports.end() ||
-            Count->second.Kind != ImportKind::PerCPU ||
-            Count->second.Size != 4 || Count->second.Address % 4)
-          return failure(
-              "x86 softirqs requires a four-byte per-CPU __preempt_count");
-        // Relocations use an FS offset on i386 and a GS offset on x86-64.
-        B.Counter = ContextBase + Count->second.Address;
+        if (B.PerCPUOffset) {
+          // Some modules call out-of-line lock helpers without ever
+          // referencing __preempt_count themselves.
+          const auto At = *B.PerCPUOffset;
+          if (At >= Config.PerCPU.size() || Config.PerCPU.size() - At < 4 ||
+              Count != Imports.end())
+            return failure("invalid explicit softirqs.per_cpu_offset");
+          for (const auto &[Name, Slot] : Imports)
+            if (Slot.Kind == ImportKind::PerCPU && Slot.Address < At + 4 &&
+                At < Slot.Address + Slot.Size)
+              return failure("softirq counter overlaps " + Name);
+          B.Counter = ContextBase + At;
+        } else {
+          if (B.Offset || Count == Imports.end() ||
+              Count->second.Kind != ImportKind::PerCPU ||
+              Count->second.Size != 4 || Count->second.Address % 4)
+            return failure(
+                "x86 softirqs requires a four-byte per-CPU __preempt_count");
+          // Relocations use an FS offset on i386 and a GS offset on x86-64.
+          B.Counter = ContextBase + Count->second.Address;
+        }
       }
     }
 

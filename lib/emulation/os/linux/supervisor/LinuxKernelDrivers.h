@@ -49,9 +49,12 @@ struct KernelDriverPolicy {
   std::optional<TaintPolicy> Taint;
 
   struct SoftIRQ {
-    unsigned Offset = 0;
+    unsigned Offset = 0, LockOffset = 0;
+    std::optional<uint64_t> PerCPUOffset;
     uint64_t Counter = 0, Enables = 0, Disables = 0;
     std::shared_ptr<uint64_t> CurrentTask;
+    llvm::Expected<uint32_t> next(KernelServices &, ExecutionBackend &,
+                                  bool Enable, uint32_t Count) const;
     llvm::Error update(KernelServices &Services, ExecutionBackend &CPU,
                        bool Enable, uint32_t Count);
   };

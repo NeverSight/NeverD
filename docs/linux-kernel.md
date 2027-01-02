@@ -4348,6 +4348,50 @@ relative to FS on i386 or GS on x86-64. This
 fixture places it at offset 8 with bit 31 set. The report includes
 the effective guest address and the two helper call counts.
 
+### Combine bottom-half masking with spin and reader/writer locks
+
+Bind `I386-softirq-O2.ko` or `X64-softirq-O2.ko` as `demo`.
+The guest takes nested locks, tries a busy lock, then releases the
+locks. It returns 42 after checking the lock words and the counter.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_bh_locks",
+    "arguments": [513, 8],
+    "per_cpu": {"size": 4096, "bytes_hex": "000000000000000000000080"},
+    "import_data": {"__preempt_count": {"size": 4, "per_cpu_offset": 8}},
+    "driver_policy": {
+      "need_resched": false,
+      "softirqs": {"pending": 0, "lock_offset": 513}
+    },
+    "spinlock_layout": "qspinlock",
+    "rwlock_layout": "qrwlock"
+  }
+}
+```
+
+Match [SOFTIRQ_LOCK_OFFSET](https://github.com/torvalds/linux/blob/v6.12/include/linux/preempt.h#L155-L163)
+to the module build. Set `lock_offset` to 513 with `CONFIG_PREEMPT_COUNT=y`
+or 512 without it. The guest argument 513 in this example is the same
+value. On arm64 use the `current_task` and `preempt_count_offset`
+settings above in place of `per_cpu` and `import_data`. When an x86
+module has no `__preempt_count` import, declare the four-byte counter
+in `softirqs.per_cpu_offset` within `per_cpu` instead. Reserve a separate
+slot for it.
+
+This enables the [spin](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h#L114-L165)
+and [reader/writer](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)
+`_raw_*_lock_bh` and `_raw_*_unlock_bh` imports for the selected layouts.
+The model updates the lock and the counter together. A busy
+`_raw_spin_trylock_bh` returns zero with both unchanged and records a
+disable and an enable. Counters in the report cover modeled calls only.
+Use the guest counter for inline operations. Pending softirqs, rescheduling
+and RT layouts are unsupported.
+
 ### Allocate and reuse small IDs
 
 Bind `I386-ida-O2.ko`, `X64-ida-O2.ko` or `AArch64-ida-O2.ko` as `demo`.
@@ -7905,8 +7949,9 @@ pair disables and then enables interrupts unconditionally. On i386,
 passes the lock address in EAX. The save call returns the flags in EAX
 and the restore call takes them in EDX. The checked CPU executes the mask instructions and charges them to the instruction
 budget. An import must be entered at its first byte. The model assumes
-one synchronous caller. It does not modify preemption counters, schedule
-waiters, emulate bottom halves, track lockdep or support RT/debug layouts.
+one synchronous caller. Only `_bh` calls with `softirqs.lock_offset`
+adjust the preemption counter. Scheduling waiters, lockdep and RT/debug
+layouts are unsupported.
 Omit this setting with `kernel_id` to use the linked kernel.
 
 ### Use a queued reader-writer lock
@@ -7946,8 +7991,9 @@ A spinlock or a sleeping `rw_semaphore` uses a different layout.
   `guest_rwlock_irq` without arguments to check nested restoration.
 - The model has a single caller and no scheduler. A blocking conflict,
   a mismatched release, reader count overflow, a pending writer or a
-  nonempty wait lock stops the run. It does not change preemption
-  counters, service bottom halves, or support RT and debug layouts.
+  nonempty wait lock stops the run. Only `_bh` calls with
+  `softirqs.lock_offset` adjust the preemption counter. RT and debug
+  layouts are unsupported.
 
 ### Use a module mutex
 
