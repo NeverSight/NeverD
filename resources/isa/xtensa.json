@@ -4562,7 +4562,7 @@
         "ru": "Загружает значение одинарной точности.",
         "ar": "يحمّل قيمة بدقة مفردة."
       },
-      "operation": "fr ← mem32[as + offset]",
+      "operation": "ft ← mem32[as + offset]",
       "forms": ["lsi ft, as, offset"],
       "examples": [
         {
@@ -4623,7 +4623,7 @@
         "ru": "Загружает значение одинарной точности и постинкрементирует адрес.",
         "ar": "يحمّل قيمة بدقة مفردة ويزيد العنوان لاحقًا."
       },
-      "operation": "fr ← mem32[as + offset]; as ← as + offset",
+      "operation": "ft ← mem32[as + offset]; as ← as + offset",
       "forms": ["lsip ft, as, offset"],
       "examples": [
         {
@@ -12750,7 +12750,7 @@
       "forms": ["sll ar, as"],
       "examples": [
         {
-          "asm": "sll a2, a3, a4",
+          "asm": "sll a2, a3",
           "before": [
             ["a2", "0x10"],
             ["a3", "0x1000"],
@@ -12901,11 +12901,11 @@
         "ru": "Арифметически сдвигает регистр вправо на величину в SAR.",
         "ar": "يزيح سجلًا حسابيًا يمينًا بمقدار ما في SAR."
       },
-      "operation": "ar ← as >>> SAR",
+      "operation": "ar ← at >>> SAR",
       "forms": ["sra ar, at"],
       "examples": [
         {
-          "asm": "sra a2, a3, a4",
+          "asm": "sra a2, a3",
           "before": [
             ["a2", "0x10"],
             ["a3", "0x1000"],
@@ -12918,17 +12918,17 @@
           "report": ["a2"],
           "after": [["a2", "0x800"]],
           "note": {
-            "en": "run result: a2 = 0x800.",
-            "zh-CN": "这次运行得到 a2 = 0x800。",
-            "zh-TW": "這次執行得到 a2 = 0x800。",
-            "ja": "実行の結果は a2 = 0x800 です。",
-            "ko": "실행 결과는 a2 = 0x800입니다.",
-            "fr": "L'exécution a laissé a2 = 0x800.",
-            "de": "Der Lauf ergab a2 = 0x800.",
-            "es": "La ejecución dejó a2 = 0x800.",
-            "it": "L'esecuzione ha lasciato a2 = 0x800.",
-            "ru": "Прогон дал a2 = 0x800.",
-            "ar": "أعطى التشغيل a2 = 0x800."
+            "en": "SAR is 1 and 0x1000 is positive, so the arithmetic shift matches the logical one: a2 = 0x1000 >>> 1 = 0x800.",
+            "zh-CN": "SAR 为 1，且 0x1000 为正，算术右移与逻辑右移相同：a2 = 0x1000 >>> 1 = 0x800。",
+            "zh-TW": "SAR 為 1，且 0x1000 為正，算術右移與邏輯右移相同：a2 = 0x1000 >>> 1 = 0x800。",
+            "ja": "SAR は 1 で 0x1000 は正なので、算術右シフトは論理右シフトと同じです。a2 = 0x1000 >>> 1 = 0x800。",
+            "ko": "SAR는 1이고 0x1000은 양수이므로 산술 오른쪽 시프트는 논리 시프트와 같습니다. a2 = 0x1000 >>> 1 = 0x800.",
+            "fr": "SAR vaut 1 et 0x1000 est positif, donc le décalage arithmétique vaut le décalage logique : a2 = 0x1000 >>> 1 = 0x800.",
+            "de": "SAR ist 1 und 0x1000 ist positiv, der arithmetische Shift also gleich dem logischen: a2 = 0x1000 >>> 1 = 0x800.",
+            "es": "SAR es 1 y 0x1000 es positivo, así que el desplazamiento aritmético coincide con el lógico: a2 = 0x1000 >>> 1 = 0x800.",
+            "it": "SAR è 1 e 0x1000 è positivo, quindi lo spostamento aritmetico coincide con quello logico: a2 = 0x1000 >>> 1 = 0x800.",
+            "ru": "SAR равен 1, а 0x1000 положителен, поэтому арифметический сдвиг совпадает с логическим: a2 = 0x1000 >>> 1 = 0x800.",
+            "ar": "SAR تساوي 1 و0x1000 موجب، فالإزاحة الحسابية تطابق المنطقية: a2 = 0x1000 >>> 1 = 0x800."
           }
         }
       ]
@@ -12948,7 +12948,7 @@
         "ru": "Арифметически сдвигает регистр вправо на непосредственное значение.",
         "ar": "يزيح سجلًا حسابيًا يمينًا بمقدار قيمة فورية."
       },
-      "operation": "ar ← as >>> imm",
+      "operation": "ar ← at >>> imm",
       "forms": ["srai ar, at, imm"],
       "examples": [
         {
@@ -13042,11 +13042,11 @@
         "ru": "Логически сдвигает регистр вправо на величину в SAR.",
         "ar": "يزيح سجلًا منطقيًا يمينًا بمقدار ما في SAR."
       },
-      "operation": "ar ← as >> SAR",
+      "operation": "ar ← at >> SAR",
       "forms": ["srl ar, at"],
       "examples": [
         {
-          "asm": "srl a2, a3, a4",
+          "asm": "srl a2, a3",
           "before": [
             ["a2", "0x10"],
             ["a3", "0x1000"],
@@ -13059,17 +13059,17 @@
           "report": ["a2"],
           "after": [["a2", "0x800"]],
           "note": {
-            "en": "run result: a2 = 0x800.",
-            "zh-CN": "这次运行得到 a2 = 0x800。",
-            "zh-TW": "這次執行得到 a2 = 0x800。",
-            "ja": "実行の結果は a2 = 0x800 です。",
-            "ko": "실행 결과는 a2 = 0x800입니다.",
-            "fr": "L'exécution a laissé a2 = 0x800.",
-            "de": "Der Lauf ergab a2 = 0x800.",
-            "es": "La ejecución dejó a2 = 0x800.",
-            "it": "L'esecuzione ha lasciato a2 = 0x800.",
-            "ru": "Прогон дал a2 = 0x800.",
-            "ar": "أعطى التشغيل a2 = 0x800."
+            "en": "SAR is 1 and the only source is a3: a2 = 0x1000 >> 1 = 0x800. SRL takes at, not a third shift register.",
+            "zh-CN": "SAR 为 1，源只是 a3：a2 = 0x1000 >> 1 = 0x800。SRL 的源是 at，没有第三个移位寄存器。",
+            "zh-TW": "SAR 為 1，來源只有 a3：a2 = 0x1000 >> 1 = 0x800。SRL 的來源是 at，沒有第三個移位寄存器。",
+            "ja": "SAR は 1 で、ソースは a3 だけです。a2 = 0x1000 >> 1 = 0x800。SRL のソースは at で、第3のシフトレジスタはありません。",
+            "ko": "SAR는 1이고 소스는 a3뿐입니다. a2 = 0x1000 >> 1 = 0x800. SRL의 소스는 at이며 세 번째 시프트 레지스터는 없습니다.",
+            "fr": "SAR vaut 1 et la seule source est a3 : a2 = 0x1000 >> 1 = 0x800. SRL lit at, sans troisième registre de décalage.",
+            "de": "SAR ist 1 und die einzige Quelle ist a3: a2 = 0x1000 >> 1 = 0x800. SRL liest at, ohne ein drittes Shiftregister.",
+            "es": "SAR es 1 y la única fuente es a3: a2 = 0x1000 >> 1 = 0x800. SRL toma at, sin un tercer registro de desplazamiento.",
+            "it": "SAR è 1 e l'unica sorgente è a3: a2 = 0x1000 >> 1 = 0x800. SRL legge at, senza un terzo registro di scorrimento.",
+            "ru": "SAR равен 1, источник только a3: a2 = 0x1000 >> 1 = 0x800. SRL берёт at, третьего регистра сдвига нет.",
+            "ar": "SAR تساوي 1 والمصدر الوحيد هو a3: a2 = 0x1000 >> 1 = 0x800. تقرأ SRL المعامل at، بلا سجل إزاحة ثالث."
           }
         }
       ]
@@ -13089,7 +13089,7 @@
         "ru": "Логически сдвигает регистр вправо на непосредственное значение.",
         "ar": "يزيح سجلًا منطقيًا يمينًا بمقدار قيمة فورية."
       },
-      "operation": "ar ← as >> imm",
+      "operation": "ar ← at >> imm",
       "forms": ["srli ar, at, imm"],
       "examples": [
         {
