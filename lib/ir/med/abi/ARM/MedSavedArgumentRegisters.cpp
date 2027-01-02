@@ -1661,6 +1661,68 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
     return false;
   };
 
+  llvm::DenseMap<int, size_t> IndexOf;
+  for (size_t B = 0; B < Func.Blocks.size(); ++B)
+    IndexOf[Func.Blocks[B].Id] = B;
+  size_t WorkRemaining = limits::ir::kSourceEntrySpillWork;
+  // An alignment pop can precede a branch into a shared continuation
+  // instead of a return. Only discard a restore whose sole destination
+  // is the scratch register and whose physical register is replaced
+  // again before any call could take it, including as an implicit input.
+  const auto ReplacedScratch = [&](const MedBlock &Block, size_t At) {
+    const auto &Load = Block.Ops[At];
+    const auto &Branch = Block.Ops.back();
+    if (TargetArch != Arch::ARM || Format != BinaryFormat::ELF ||
+        Func.SkippedSSA || Load.Output.Size != Word ||
+        Load.Output.Kind != MedVar::Temp ||
+        Block.Role != MedBlockRole::Machine || Block.isRuntimeEntry() ||
+        Block.Succs.size() != 1 || !Block.ExceptionalSuccs.empty() ||
+        Branch.Opcode != NdOp::BRANCH || Branch.NumInputs != 1 ||
+        !Branch.Inputs[0].isConst())
+      return false;
+    const auto It = Reads.find(valueKey(Load.Output));
+    if (It == Reads.end() || It->second.size() != 1)
+      return false;
+    const auto *Copy = It->second.front().Op;
+    if (!Copy || Copy->Opcode != NdOp::COPY || Copy->Addr != Load.Addr ||
+        Copy->NumInputs != 1 || Copy->Inputs[0] != Load.Output ||
+        Copy->Output.Kind != MedVar::Reg || Copy->Output.RegOff != armreg::R3 ||
+        Copy->Output.Size != Word || Reads.count(valueKey(Copy->Output)))
+      return false;
+    const auto To = IndexOf.find(Block.Succs.front());
+    if (To == IndexOf.end())
+      return false;
+    const auto &Next = Func.Blocks[To->second];
+    if (Next.StartAddr != Branch.Inputs[0].ConstVal || Next.isRuntimeEntry() ||
+        Next.Role != MedBlockRole::Machine || !Next.ExceptionalSuccs.empty())
+      return false;
+    bool Restored = false;
+    for (const auto &Op : llvm::ArrayRef(Block.Ops).drop_front(At + 1)) {
+      if (!WorkRemaining || isCall(Op))
+        return false;
+      --WorkRemaining;
+      if (Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.StackPointer) {
+        if (Op.Addr != Load.Addr || FrameOffset(Op.Output) != 0)
+          return false;
+        Restored = true;
+      }
+    }
+    if (!Restored)
+      return false;
+    for (const auto &Op : Next.Ops) {
+      if (!WorkRemaining || isCall(Op))
+        return false;
+      --WorkRemaining;
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == armreg::R3)
+        return Op.Opcode == NdOp::COPY && Op.Output.Size == Word &&
+               Op.NumInputs == 1 && Op.Inputs[0].Size == Word &&
+               Op.Inputs[0].Kind != MedVar::Unspecified &&
+               !isEntryLiveInCopy(Op, armreg::R3);
+    }
+    return false;
+  };
+
   // The frame's loads.  One reads nothing where nothing takes its value and
   // its block returns with no call after it, which could take the register
   // it went to as an argument.
@@ -1727,9 +1789,11 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       if (!Offset)
         continue;
       const bool Unread =
-          !Taken(Op.Output) && Block.Ops.back().Opcode == NdOp::RETURN &&
-          std::none_of(Block.Ops.begin() + static_cast<std::ptrdiff_t>(I) + 1,
-                       Block.Ops.end(), isCall);
+          !Taken(Op.Output) &&
+          ((Block.Ops.back().Opcode == NdOp::RETURN &&
+            std::none_of(Block.Ops.begin() + static_cast<std::ptrdiff_t>(I) + 1,
+                         Block.Ops.end(), isCall)) ||
+           ReplacedScratch(Block, I));
       LoadIndex[&Op] = Loads.size();
       Loads.push_back({*Offset, *Offset + Op.Output.Size, Unread});
     }
@@ -1740,9 +1804,6 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   // calls, as a destructor that returns `this` leaves r0.  That is the
   // return's value until the return contracts settle it, which no return
   // lists yet.
-  llvm::DenseMap<int, size_t> IndexOf;
-  for (size_t B = 0; B < Func.Blocks.size(); ++B)
-    IndexOf[Func.Blocks[B].Id] = B;
   const auto MayReturnIncoming = [&](uint64_t Register) {
     const auto Writes = [&](const MedBlock &Block) {
       return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
@@ -1780,7 +1841,6 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   // writes before it reads.  A handler the unwinder enters knows what each
   // block it guards had written when it began, as the exception may strike
   // before any of its stores; a block no edge reaches knows of no write.
-  size_t WorkRemaining = limits::ir::kSourceEntrySpillWork;
   const auto OverwrittenBeforeRead = [&](const MedOp *Save, int64_t Begin,
                                          int64_t End) {
     const int64_t Width = End - Begin;
