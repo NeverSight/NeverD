@@ -65,6 +65,11 @@ def check_mutable_offsets(neverd, folder):
         assert re.search(r"\breturn [^;]*\bdispatch\(", body), body
         assert "switch (" not in body, body
 
+    # Selecting just the callee does not freeze the named data object.
+    # The omitted caller may already have changed the slot at entry.
+    for body in kernel_sources(neverd, [str(path), *opts[1:]], dispatch, out):
+        check(body)
+
     # To exercise the write and read in one body, put the BTI and symbol
     # before ADR X8,slots; STRB W1,[X8]. Keep the switch and slots in place.
     single = make_image(0x1000, extra_symbols=[

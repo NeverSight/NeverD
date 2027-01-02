@@ -3785,6 +3785,18 @@ ModuleJumpTableArbitration collectModuleJumpTableArbitration(
       Owner.StorageRanges = JT.StorageRanges;
       Owner.PhysicalIdentityRanges = physicalOwnerRanges(Img, JT);
       Owner.Writable = storageMayBeWritable(Img, Owner, Funcs[FuncIndex].Entry);
+      // An embedded kernel data object is visible outside the selected
+      // functions. Its caller can change a relative offset before entry,
+      // even when no STORE is present in this LowIR selection. Keep the
+      // branch identity so MedIR can dispatch on the actual load.
+      if (Owner.Writable && Img.AArch64LinuxKernel && JT.IsRelative &&
+          JT.HasBaseAddr &&
+          Img.AArch64LinuxKernel->embeddedDataAt(JT.BaseAddr)) {
+        Result.UnsafeBranches.insert(JT.InsnAddr);
+        Result.ProtectedRelocationSlots.insert(
+            JT.SuppressibleRelocationSlots.begin(),
+            JT.SuppressibleRelocationSlots.end());
+      }
       Owner.RequestedSlots.insert(JT.SuppressibleRelocationSlots.begin(),
                                   JT.SuppressibleRelocationSlots.end());
       Requested.insert(Owner.RequestedSlots.begin(),
