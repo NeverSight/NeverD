@@ -236,8 +236,12 @@ uint64_t Session::listedFunctionDisplaySize(va_t Entry) {
   if (RegionEnd > Entry)
     Bound = std::min(Bound, RegionEnd);
   const uint64_t Extent = Bound > Entry && Bound != InvalidVA ? Bound - Entry : 0;
+  // Mach-O nlist and compact-unwind entries carry no size at all, so a
+  // zero there is unknown rather than disproven. Everywhere else a zero
+  // is the loader's verdict: filling it with the distance to the next
+  // entry would resurrect an extent the proofs rejected.
   if (Listed->Size == 0)
-    return Extent;
+    return Img.isMachO() ? Extent : 0;
   return Extent ? std::min<uint64_t>(Listed->Size, Extent) : Listed->Size;
 }
 
