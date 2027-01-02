@@ -7872,6 +7872,14 @@ in the image, a patched or unconfirmed site, or even one use before a
 full replacement keeps the result. This is a source-only inference for
 linked M-profile code. It does not change the machine return register.
 
+A Thumb setup routine can also leave a called function's result in R0.
+Require a packed bank address and bit index that the callee actually
+splits, plus an independent single-bit store to that bank. Check the
+original store displacement, access width and mask. Only frame saves
+and restores may surround the operation. All observed callers must
+discard the word; an escape, byte patch or explicit result keeps the
+original signature. This changes neither the call nor the store.
+
 For a count passed out through R1, the loop can instead test the old
 count while incrementing the very same stack word. Verify that the
 predicate controls entry to that test and that R0 at the exit joins the

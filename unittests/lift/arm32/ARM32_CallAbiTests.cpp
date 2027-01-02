@@ -881,6 +881,138 @@ TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
   }
 }
 
+TEST(ARM32_DirectCalls, ASetupStoreIsNotAnImplicitStatusReturn) {
+  constexpr va_t Root = 0x401000, Setup = Root + 0x20, Step = Setup + 0x20,
+                 Next = Step + 0x10;
+  enum Case {
+    Direct,
+    Tail,
+    TailEntry,
+    Use,
+    ReadAtTail,
+    ReturnAtTail,
+    HandBack,
+    Narrow,
+    WrongBit,
+    ExtraEffect,
+    Unrelated,
+    DifferentWidth,
+    Clobber,
+    Reused,
+    ResultStored,
+    ResultChanged,
+    NoStore,
+    DifferentBase,
+    CallerPatch,
+    LiteralPatch,
+    CandidatePatch,
+    External,
+    Uncalled,
+    Physical
+  };
+  for (int Index = Direct; Index <= Physical; ++Index) {
+    const auto Mode = static_cast<Case>(Index);
+    SCOPED_TRACE(Mode);
+    std::vector<uint8_t> Code;
+    auto Half = [&](uint16_t H) {
+      Code.push_back(H & 255);
+      Code.push_back(H >> 8);
+    };
+    auto Word = [&](uint32_t V) {
+      Half(V & 65535);
+      Half(V >> 16);
+    };
+    auto Transfer = [&](va_t Target, bool Tail = false) {
+      auto Bytes = thumbBL(Root + Code.size(), Target);
+      if (Tail)
+        Bytes[3] &= ~0x40; // BL to B.W
+      Code.insert(Code.end(), Bytes.begin(), Bytes.end());
+    };
+    Half(0xb508);
+    if (Mode != Uncalled)
+      Transfer(Setup);
+    if (Mode == Tail || Mode == TailEntry || Mode == ReadAtTail ||
+        Mode == ReturnAtTail) {
+      Half(0xe8bd);
+      Half(0x4008); // pop.w {r3,lr}
+      Transfer(Next, true);
+    } else {
+      if (Mode == Use)
+        Half(0x6008);
+      if (Mode != HandBack)
+        Half(0x2001);
+      Half(0xbd08);
+    }
+    Code.resize(Setup - Root);
+    Half(0xb508);
+    Half(0x4804);
+    Half(0x210c);
+    Transfer(Step);
+    Half(0x4b03);
+    Half(Mode == ResultChanged ? 0x2002 : Mode == WrongBit ? 0x2210 : 0x2208);
+    Half(Mode == NoStore        ? 0xbf00
+         : Mode == ResultStored ? 0x80d8
+         : Mode == Narrow       ? 0x719a
+                                : 0x80da); // strh r2,[r3,#6]
+    if (Mode == ExtraEffect)
+      Half(0x80da);
+    Half(0xbd08);
+    if (Mode != ExtraEffect)
+      Half(0xbf00);
+    Word(0x60010003);
+    Word(Mode == DifferentBase ? 0x50000000 : 0x60010000);
+    Code.resize(Step - Root);
+    if (Mode != Unrelated) {
+      const uint16_t Mask = Mode == Narrow || Mode == DifferentWidth ? 7 : 15;
+      Half(0xf020);
+      Half(0x0200 | Mask); // bic.w r2,r0,#mask
+      if (Mode == Clobber)
+        Half(0x2004);
+      if (Mode == Reused)
+        Half(0x2200); // discard the bank
+      Half(0xf000);
+      Half(0x0300 | Mask); // and.w r3,r0,#mask
+    }
+    Half(0x2000);
+    Half(0x4770);
+    Code.resize(Next - Root);
+    Half(0x2303);
+    Half(0x4619);
+    if (Mode == ReadAtTail)
+      Half(0x4601);
+    if (Mode != ReturnAtTail)
+      Half(0x4618);
+    Half(0x4770);
+    if (Mode == External)
+      Word(Setup | 1);
+    // With a known separate entry the transfer is a tail call, an
+    // implicit use until proved otherwise.
+    auto Img = Mode == TailEntry
+                   ? thumbImage(std::move(Code),
+                                {{Setup, "initialize"}, {Next, "follow"}})
+                   : thumbImage(std::move(Code), {{Setup, "initialize"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = true;
+    if (Mode == CallerPatch)
+      Img.BytePatchRanges.emplace_back(Root + 6, 2);
+    if (Mode == LiteralPatch)
+      Img.BytePatchRanges.emplace_back(Setup + 24, 2);
+    if (Mode == CandidatePatch)
+      Img.BytePatchRanges.emplace_back(Setup + 14, 2);
+    PipelineOptions Opt;
+    Opt.EmitDumpOutput = false;
+    Opt.SourceProjection = Mode != Physical;
+    Opt.MedAnalysisOnly = Mode == Physical;
+    Opt.OnlyFunctionEntries = {Setup};
+    llvm::LLVMContext C;
+    auto R = Pipeline().run(Img, C, Opt);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    EXPECT_EQ(R.MedFuncs.front().ReturnsNoValue,
+              Mode == Direct || Mode == Tail || Mode == Narrow);
+  }
+}
+
 TEST(ARM32_DirectCalls, DrainCountNeedsAnUnobservedResultOnEveryPath) {
   constexpr va_t Root = 0x401000, Relay = Root + 0x20, Drain = Root + 0x40;
   enum Case {
