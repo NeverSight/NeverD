@@ -8489,6 +8489,20 @@ environment = dict(kind="linux-kernel", module_id="core", cpu=dict(backend="unic
 This covers memory BARs only. The model records the caller's mapping
 variant without simulating cache attributes, posted writes or host hardware.
 
+### Map a whole PCI memory BAR
+
+For [`pci_ioremap_bar` and `pci_ioremap_wc_bar`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L211-L242)
+use the same `io_mappings` table. Supply `device`, `bar`, `bar_start`
+and `bar_size`. Omit `offset` and `maxlen`. The helper takes only the
+device and BAR index. The resource address may be zero. The size must
+fit an unsigned guest word even with 64-bit resources on i386.
+
+A successful request describes an assigned memory resource and supplies
+complete pages in `bytes_hex`. For an unavailable BAR or failed mapping,
+set `fail=true` and omit the bytes. Unmap the exact returned pointer
+with `iounmap`. The write-combining variant also exposes a read-only
+snapshot. The guest does not interact with a host device.
+
 ### Read a guest I/O mapping
 
 Bind `X64-firmware-O2.ko` or `AArch64-firmware-O2.ko` as `demo`. For

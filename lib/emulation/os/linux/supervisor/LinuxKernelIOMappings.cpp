@@ -31,9 +31,14 @@ bool withProtection(llvm::StringRef Name) {
   return Name == "ioremap_prot" || Name == "__ioremap_prot";
 }
 
+bool mapsWholeBAR(llvm::StringRef Name) {
+  return Name == "pci_ioremap_bar" || Name == "pci_ioremap_wc_bar";
+}
+
 bool mapsPCI(llvm::StringRef Name) {
   return Name == "pci_iomap" || Name == "pci_iomap_range" ||
-         Name == "pci_iomap_wc" || Name == "pci_iomap_wc_range";
+         Name == "pci_iomap_wc" || Name == "pci_iomap_wc_range" ||
+         mapsWholeBAR(Name);
 }
 
 bool mapsIO(llvm::StringRef Name) {
@@ -86,11 +91,17 @@ llvm::Error KernelIOMappings::decodePCI(Request &R, const j::Object &Row,
       return E;
   } else if (Row.get("offset"))
     return failure("PCI offset requires a range mapping");
-  if (auto E = Read("maxlen", P.MaxLength, WordMax))
+  const bool Whole = mapsWholeBAR(R.Function);
+  if (Whole) {
+    if (Row.get("maxlen") || P.Length > WordMax)
+      return failure(
+          "whole PCI BAR requires a guest-sized length and no maxlen");
+  } else if (auto E = Read("maxlen", P.MaxLength, WordMax))
     return E;
   // BAR addresses use resource_size_t, whereas both range arguments
   // are unsigned long even on i386 with 64-bit resources.
-  if (!P.Start || P.Offset >= P.Length) {
+  // pci_ioremap_bar checks memory resource flags, not a zero start.
+  if ((!Whole && !P.Start) || P.Offset >= P.Length) {
     if (Row.getBoolean("fail") != true)
       return failure("unavailable PCI memory range requires fail=true");
     return llvm::Error::success();
@@ -202,7 +213,8 @@ llvm::Error KernelIOMappings::enter(ExecutionBackend &CPU,
     for (auto &R : Requests) {
       if (!R.Active || R.address() != Args[PCI ? 1 : 0])
         continue;
-      if (R.PCI.has_value() != PCI || (PCI && R.PCI->Device != Args[0]))
+      const bool Owned = R.PCI && !mapsWholeBAR(R.Function);
+      if (Owned != PCI || (PCI && R.PCI->Device != Args[0]))
         return failure("I/O mapping owner mismatch");
       if (auto E = CPU.addressSpace()->unmap(R.Page, R.Storage.size()))
         return E;
@@ -239,7 +251,7 @@ llvm::Error KernelIOMappings::enter(ExecutionBackend &CPU,
         return Value.takeError();
       MaxLength = *Value;
     }
-    if (MaxLength != P.MaxLength)
+    if (!mapsWholeBAR(Name) && MaxLength != P.MaxLength)
       return failure("PCI mapping maxlen mismatch");
   } else if (R.Physical != Physical || R.Size != Args[Split ? 2 : 1])
     return failure("I/O mapping operation or range mismatch");
@@ -305,8 +317,10 @@ j::Object KernelIOMappings::report() const {
       O["bar"] = R.PCI->Bar;
       O["bar_start"] = Hex(R.PCI->Start);
       O["bar_size"] = Hex(R.PCI->Length);
-      O["offset"] = Hex(R.PCI->Offset);
-      O["maxlen"] = Hex(R.PCI->MaxLength);
+      if (!mapsWholeBAR(R.Function)) {
+        O["offset"] = Hex(R.PCI->Offset);
+        O["maxlen"] = Hex(R.PCI->MaxLength);
+      }
     }
     if (R.Protection)
       O["prot"] = Hex(*R.Protection);

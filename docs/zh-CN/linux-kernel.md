@@ -4828,6 +4828,12 @@ environment = dict(kind="linux-kernel", module_id="core", cpu=dict(backend="unic
 
 仅支持内存 BAR。保留调用方选择的映射接口名称，不模拟缓存属性、延迟写入或宿主硬件。
 
+### 映射整个 PCI 内存 BAR
+
+[`pci_ioremap_bar` 和 `pci_ioremap_wc_bar`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L211-L242) 也使用 `io_mappings` 表。提供 `device`、`bar`、`bar_start` 和 `bar_size`，省略 `offset` 和 `maxlen`。函数只接收设备和 BAR 编号。资源起始地址允许为零。即使 i386 使用 64 位资源地址，长度也必须能放入一个来宾无符号机器字。
+
+成功请求表示已分配的内存资源，在 `bytes_hex` 中提供完整的来宾页。资源不可用或映射失败时填写 `fail=true`，省略字节。释放时把精确返回指针传给 `iounmap`。写合并接口同样提供只读快照，来宾不会操作宿主设备。
+
 ### 读取访客 I/O 映射
 
 将 `X64-firmware-O2.ko` 或 `AArch64-firmware-O2.ko` 绑定为 `demo`。使用

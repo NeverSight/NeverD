@@ -4116,6 +4116,29 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     prepare(bad)
 
+    def test_whole_pci_bar_has_no_length_argument(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel = images(arch)[0]
+            if arch == "aarch64":
+                kernel["linux_arm64_image"] = {"page_size": 4096}
+            module = dict(self.module, arch=arch)
+
+            def prepare(row):
+                table = dict(address_bits=64, requests=[row])
+                result = module_options(kernel, module, {"environment": {"io_mappings": table}})
+                self.assertEqual(result["environment"]["io_mappings"], table)
+
+            for op in ("pci_ioremap_bar", "pci_ioremap_wc_bar"):
+                row = dict(op=op, device=7, bar=3, bar_start=0, bar_size=16, bytes_hex="aa" * 4096)
+                prepare(row)
+                prepare(dict(row, bar_start="0x100000000"))
+                for bad in (dict(row, maxlen=0), dict(row, offset=0), dict(row, bar_size=0)):
+                    with self.assertRaisesRegex(ValueError, "io_mappings"):
+                        prepare(bad)
+                if arch == "x86":
+                    with self.assertRaisesRegex(ValueError, "io_mappings"):
+                        prepare(dict(op=op, device=7, bar=3, bar_start=16, bar_size=1 << 32, fail=True))
+
     def test_pci_mappings_use_resource_addresses_and_word_sized_limits(self):
         def prepare(arch, row, bits=64, page=None):
             kernel = images(arch)[0]

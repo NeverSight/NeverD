@@ -734,6 +734,9 @@ def check_port_resources(arch, env, rows, queues):
         raise ValueError("inconsistent platform resource_size_t width")
 
 
+PCI_WHOLE_BAR = ("pci_ioremap_bar", "pci_ioremap_wc_bar")
+
+
 def pci_mapping_range(row, bits, arch):
     allowed = {"op", "device", "bar", "bar_start", "bar_size", "offset",
                "maxlen", "fail", "bytes_hex"}
@@ -760,8 +763,11 @@ def pci_mapping_range(row, bits, arch):
         raise ValueError("PCI io_mappings offset requires a range")
     else:
         offset = 0
-    maxlen = number("maxlen", word_max)
-    if not start or length <= offset:
+    whole = row["op"] in PCI_WHOLE_BAR
+    if whole and ("maxlen" in row or length > word_max):
+        raise ValueError("whole PCI io_mappings BAR needs a guest-sized length and no maxlen")
+    maxlen = 0 if whole else number("maxlen", word_max)
+    if (not whole and not start) or length <= offset:
         if row.get("fail") is not True:
             raise ValueError("unavailable PCI io_mappings range requires fail=true")
         return 0, 0
@@ -785,7 +791,7 @@ def check_io_mappings(arch, env):
                   "ioremap_np", "ioremap_prot")
     if arch == "aarch64":
         operations += ("__ioremap_prot",)
-    pci_ops = ("pci_iomap", "pci_iomap_range", "pci_iomap_wc", "pci_iomap_wc_range")
+    pci_ops = ("pci_iomap", "pci_iomap_range", "pci_iomap_wc", "pci_iomap_wc_range") + PCI_WHOLE_BAR
     reserved = 0
     for row in rows:
         if not isinstance(row, dict):

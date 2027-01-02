@@ -164,3 +164,24 @@ Word guest_pci_enable(struct GuestPCI *dev, unsigned mode) {
              ? 42
              : 7;
 }
+
+extern void *pci_ioremap_bar(void *, int);
+extern void *pci_ioremap_wc_bar(void *, int);
+
+Word guest_pci_whole(void *device, Word mode) {
+  volatile unsigned char *p = pci_ioremap_bar(device, 3);
+  if (!p || p[0] != 0x23 || p[3] != 0x76)
+    return 1;
+  if (mode) {
+    pci_iounmap(device, (void *)p);
+    return 2;
+  }
+  iounmap((void *)p);
+  p = pci_ioremap_wc_bar(device, 5);
+  if (!p || p[0] != 0x23 || p[3] != 0x76)
+    return 3;
+  iounmap((void *)p);
+  if (pci_ioremap_bar(device, 1))
+    return 4;
+  return 42;
+}

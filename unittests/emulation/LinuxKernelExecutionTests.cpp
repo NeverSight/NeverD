@@ -286,6 +286,7 @@ protected:
   void checkClocks();
   void checkPCIEnable();
   void checkPCICapabilities();
+  void checkPCIWholeBAR();
   void checkPCIMappings();
   void checkPCIConfig();
   void checkGPIO();
@@ -6978,6 +6979,65 @@ void LinuxKernelExecution::checkPCICapabilities() {
        R"({"op":"pci_find_next_ext_capability","device":7,"cap":9,"value":0})"}) {
     auto Bad = create("pci_config-O2.ko", Fields + Row + "]");
     ASSERT_FALSE(bool(Bad)) << Row;
+    llvm::consumeError(Bad.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, PCIWholeBARsReleaseWithIOUnmap) {
+  checkPCIWholeBAR();
+}
+TEST_P(LinuxI386Execution, PCIWholeBARsReleaseWithIOUnmap) {
+  checkPCIWholeBAR();
+}
+
+void LinuxKernelExecution::checkPCIWholeBAR() {
+  auto Fields = [](unsigned Mode, unsigned Page) {
+    return R"(,"symbol":"guest_pci_whole","arguments":[7,)" +
+           std::to_string(Mode) + R"(],"kernel_page_size":)" +
+           std::to_string(Page) +
+           R"(,"io_mappings":{"address_bits":64,"requests":[)";
+  };
+  auto Rows = [](unsigned Page) {
+    std::string Bytes(2 * Page, '0');
+    Bytes.replace(70, 8, "23010276");
+    auto R =
+        R"({"op":"pci_ioremap_bar","device":7,"bar":3,"bar_start":"0x112340023","bar_size":4,"bytes_hex":")" +
+        Bytes + R"("},)";
+    Bytes.replace(70, 8, "00000000");
+    Bytes.replace(0, 8, "23010276");
+    return R +
+           R"({"op":"pci_ioremap_wc_bar","device":7,"bar":5,"bar_start":0,"bar_size":4,"bytes_hex":")" +
+           Bytes +
+           R"("},{"op":"pci_ioremap_bar","device":7,"bar":1,"bar_start":0,"bar_size":0,"fail":true}]})";
+  };
+  for (unsigned Page : {4096u, 16384u, 65536u}) {
+    if (Page != 4096 && GetParam().ISA != GuestArchitecture::AArch64)
+      continue;
+    for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+      auto Scene = create(File, Fields(0, Page) + Rows(Page));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      const auto *State = Root.getObject("io_mappings");
+      ASSERT_TRUE(State);
+      EXPECT_EQ(State->getString("consumed"), "0x3");
+      EXPECT_EQ(State->getString("released"), "0x2");
+      EXPECT_EQ(State->getString("active"), "0x0");
+    }
+  }
+  auto Wrong = create("pci_config-O2.ko", Fields(1, 4096) + Rows(4096));
+  ASSERT_TRUE(bool(Wrong)) << llvm::toString(Wrong.takeError());
+  auto Stop = llvm::cantFail(Wrong->Run->run());
+  EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+  EXPECT_NE(Stop.Diagnostic.find("owner mismatch"), std::string::npos)
+      << Stop.Diagnostic;
+  for (auto Extra : {R"("offset":0,)", R"("maxlen":0,)"}) {
+    auto Bad = create("pci_config-O2.ko",
+                      Fields(0, 4096) + "{" + Extra + Rows(4096).substr(1));
+    ASSERT_FALSE(bool(Bad));
     llvm::consumeError(Bad.takeError());
   }
 }
