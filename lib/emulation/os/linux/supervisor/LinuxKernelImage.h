@@ -122,8 +122,11 @@ bool isCompletionWait(llvm::StringRef Name);
 inline bool isRWSpin(llvm::StringRef Name) {
   return Name.starts_with("_raw_read_") || Name.starts_with("_raw_write_");
 }
-std::optional<KernelGateCode> emitSpinGate(Arch ISA, llvm::StringRef Name,
-                                           uint8_t *Gate);
+inline bool isDevicePacketFreeAny(llvm::StringRef Name) {
+  return Name == "__dev_kfree_skb_any" || Name == "dev_kfree_skb_any_reason";
+}
+std::optional<KernelGateCode> emitIRQGate(Arch ISA, llvm::StringRef Name,
+                                          uint8_t *Gate);
 
 /// Owned by the published instance. Only original file-backed code may start
 /// a call. A module may have a different translation for every allocated
@@ -206,7 +209,8 @@ struct KernelHeap {
     NetworkNamespace,
     NetDevice,
     SocketBuffer,
-    SocketBufferPageHead
+    SocketBufferPageHead,
+    PendingSocketBuffer
   };
   struct Allocation {
     uint64_t Block, Requested;
@@ -621,7 +625,10 @@ struct KernelSKBAllocator {
   uint32_t Alignment = 0, SharedSize = 0, DataRef = 0;
   uint32_t Socket = 0, RefDst = 0, Destructor = 0, Cloned = 0;
   uint32_t Transport = 0, Mac = 0, TrueSize = 0, Users = 0;
-  std::optional<uint32_t> Conntrack, Extensions, Device;
+  std::optional<uint32_t> Conntrack, Extensions, Device, Control;
+  // Private NET_TX completion list. No softirqs run during a guest call.
+  uint64_t PendingHead = 0;
+  uint32_t PendingCount = 0;
   struct HeadStorage {
     uint32_t Capacity;
     bool PageHead;
@@ -636,7 +643,7 @@ struct KernelSKBAllocator {
   allocate(KernelServices &S, ExecutionBackend &CPU, uint32_t Size,
            uint32_t Flags, std::optional<uint64_t> NetDevice = {}) const;
   llvm::Error release(KernelServices &S, ExecutionBackend &CPU,
-                      uint64_t Address) const;
+                      uint64_t Address, std::optional<uint32_t> DeferredReason);
 };
 class KernelCPUID {
 public:

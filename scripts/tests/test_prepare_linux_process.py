@@ -2811,7 +2811,12 @@ class ModuleImageTests(unittest.TestCase):
         self.assertEqual(socket_allocator_layout(types, netdev=True), dict(expected, dev=16))
         self.assertEqual(socket_allocator_layout(types), expected)
         self.record["members"].pop()
-        for member, key, value in [(owner["members"][0], "offset", 0), (flags[0], "bitWidth", 2),
+        control = field("cb", 40, 48, "char [48]")
+        self.record["members"].append(control)
+        self.assertEqual(socket_allocator_layout(types), dict(expected, cb=40))
+        for member, key, value in [(control, "size", 4), (control, "type", "char *"),
+                                   (control, "bitOffset", 322), (control, "offset", 44),
+                                   (owner["members"][0], "offset", 0), (flags[0], "bitWidth", 2),
                                    (flags[1], "bitOffset", 1012), (flags[2], "type", "uint16_t"),
                                    (types[1]["members"][0], "offset", 320),
                                    (types[2], "target", "int32_t"), (types[3], "size", 8),
@@ -2841,6 +2846,12 @@ class ModuleImageTests(unittest.TestCase):
         self.assertNotIn("layout", request)
         self.assertEqual(options["environment"]["skb_allocator"], dict(request, layout=allocator))
         self.assertEqual(prepare(options["environment"]), options)
+        allocator["cb"] = 40
+        self.assertEqual(prepare(base)["environment"]["skb_allocator"]["layout"]["cb"], 40)
+        self.assertEqual(prepare(options["environment"]), options)
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            prepare(dict(base, skb_allocator=dict(request, layout=dict(allocator, cb=32))))
+        del allocator["cb"]
         with self.assertRaisesRegex(ValueError, "skb_allocator"):
             prepare(dict(skb_allocator=request))
         with self.assertRaisesRegex(ValueError, "skb_allocator"):

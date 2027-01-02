@@ -4043,6 +4043,12 @@ i386、x86-64 和 arm64 独立模块可以调用 [`__alloc_skb`](https://github.
 
 一个来宾堆块依次放置对齐后的头结构、线性区和对齐后的共享结构，三者合计为 `truesize`。两个引用计数初值都是 1，数据和尾部游标都从线性区起点开始，负载按堆策略填充。`consume_skb`、`kfree_skb`、`kfree_skb_reason` 和传入空套接字的 [`sk_skb_reason_drop`](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L1251-L1258) 接受空缓冲区指针或本服务分配的独占缓冲区。释放前须先出队。克隆、分片、共享结构被修改、存在外部引用、重复释放或跨分配器释放时停止执行。此模型不模拟 slab 缓存、设备收发和丢包跟踪。
 
+### 按中断掩码释放网络数据包
+
+单一进程上下文调用 [`__dev_kfree_skb_any`](https://github.com/torvalds/linux/blob/v5.10/net/core/dev.c) 或 [`dev_kfree_skb_any_reason`](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L3213-L3241) 时，按调用点的来宾中断掩码决定释放时机。开中断时立即释放。i386 和 x86-64 的 IF 位为 0，或 arm64 的 DAIF.I 位为 1 时，数据包进入待回收队列。受检 arm64 的初始状态为关中断。`__dev_kfree_skb_irq` 和 `dev_kfree_skb_irq_reason` 始终延迟释放。四个函数均接受空指针，非空数据包须满足 `consume_skb` 的独占条件。
+
+延迟释放需要在 `skb_allocator.layout.cb` 指定 48 字节控制区的起始偏移。`--sk-buff` 可以从 BTF 读取该字段。没有 `cb` 的旧显式布局仍可立即释放。入队时将 32 位原因写入 `cb` 开头，将 `users` 清零，再通过 `next` 插到来宾 CPU 的完成队列头部。首次入队后可以从 `skb_allocator.tx_completion` 的 `head` 和 `pending` 查看队首和数量。排队期间堆块保持占用，不能重复释放。模型不运行网络发送软中断，重新开中断也不会清空队列。
+
 ### 为接收缓冲区预留包头空间
 
 [`__netdev_alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L676-L736) 保存可为空的设备指针，并将 `data` 和尾部游标向前移动 [`NET_SKB_PAD`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L3002-L3004) 字节。用 `skb_allocator.netdev.padding` 指定该值，取 32 到 4096 之间的二次幂。`netdev.capacities` 中的 `size` 是**预留前的请求大小**，`capacity` 是**包含预留区的总可用容量**。只使用接收分配时可以省略普通的 `skb_allocator.capacities`。两张表合计最多 4096 项。

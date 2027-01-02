@@ -236,6 +236,7 @@ protected:
   void checkNestedMutex();
   void checkMutexRefusals();
   void checkPacketAllocations();
+  void checkPacketRelease();
   void checkReceivePackets();
   void checkPacketCursors();
   void checkPacketCopy();
@@ -10142,6 +10143,78 @@ void LinuxKernelExecution::checkPacketAllocations() {
     std::string Bad = Options + "0]";
     Bad.replace(Bad.rfind(From), llvm::StringRef(From).size(), To);
     auto Scene = create("skb_alloc-O2.ko", Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, PacketReleaseHonorsGuestInterruptMask) {
+  checkPacketRelease();
+}
+
+TEST_P(LinuxI386Execution, PacketReleaseHonorsGuestInterruptMask) {
+  checkPacketRelease();
+}
+
+void LinuxKernelExecution::checkPacketRelease() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":112,"len":72,"data_len":76,"tail":88,"end":92,"head":96,"data":100})"
+          : R"(,"sk_buff_layout":{"size":144,"len":96,"data_len":100,"tail":112,"end":116,"head":120,"data":128})";
+  const std::string Fields =
+      Small
+          ? R"({"sk":12,"_skb_refdst":64,"destructor":68,"cloned":80,"active_extensions":81,"transport_header":82,"mac_header":84,"truesize":104,"users":108,"shared_size":24,"dataref":4)"
+          : R"({"sk":24,"_skb_refdst":80,"destructor":88,"cloned":104,"active_extensions":105,"transport_header":106,"mac_header":108,"truesize":136,"users":140,"shared_size":32,"dataref":8)";
+  auto Options = [&](std::string CB, unsigned Mode) {
+    return R"(,"symbol":"guest_packet_release","heap":{"fill":165,"size":4096})" +
+           Layout + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields +
+           CB +
+           R"(},"capacities":[{"size":42,"capacity":128}]},"arguments":[)" +
+           std::to_string(Mode) + "]";
+  };
+  const std::string Control = Small ? R"(,"cb":16)" : R"(,"cb":32)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (unsigned Mode : {0u, 1u, 4u}) {
+      auto Scene = create(Fixture, Options(Mode == 1 ? "" : Control, Mode));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Mode == 4 ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      const auto *Queue = Allocator->getObject("tx_completion");
+      if (Mode == 1) {
+        EXPECT_FALSE(Queue);
+      } else {
+        ASSERT_TRUE(Queue);
+        EXPECT_EQ(Queue->getInteger("pending"), Mode == 4 ? 8 : 4);
+        ASSERT_TRUE(Queue->getString("head"));
+        EXPECT_NE(Queue->getString("head"), "0x0");
+      }
+      const auto *Heap = O.getObject("heap");
+      ASSERT_TRUE(Heap);
+      EXPECT_EQ(Heap->getString("live"), Mode == 1   ? "0x0"
+                                         : Mode == 4 ? "0x8"
+                                                     : "0x4");
+      EXPECT_EQ(Heap->getString("failed"), Mode == 4 ? "0x1" : "0x0");
+      EXPECT_EQ(Heap->getString("frees"), "0x2");
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{0u, "layout.cb"},
+                           {2u, "exclusive sk_buff"},
+                           {3u, "live __alloc_skb"}}) {
+    auto Scene = create("skb_alloc-O2.ko", Options(Mode ? Control : "", Mode));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+  for (auto Bad : {R"(,"cb":4)", R"(,"cb":33)", R"(,"cb":64)"}) {
+    auto Scene = create("skb_alloc-O2.ko", Options(Bad, 0));
     ASSERT_FALSE(bool(Scene)) << Bad;
     llvm::consumeError(Scene.takeError());
   }

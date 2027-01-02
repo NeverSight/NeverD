@@ -172,7 +172,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                           Name == "completion_done" || isCompletionWait(Name);
   const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
                        Name == "__seq_puts" || Name == "seq_putc";
-  const bool ReleasePacket = Name == "consume_skb" || Name == "kfree_skb" ||
+  const bool DeviceIRQ =
+      Name == "__dev_kfree_skb_irq" || Name == "dev_kfree_skb_irq_reason";
+  const bool ReleasePacket = DeviceIRQ || isDevicePacketFreeAny(Name) ||
+                             Name == "consume_skb" || Name == "kfree_skb" ||
                              Name == "kfree_skb_reason" ||
                              Name == "sk_skb_reason_drop";
   const bool Packet =
@@ -693,7 +696,19 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       return llvm::Error::success();
     if (!SKBAllocator)
       return failure(Name + " requires skb_allocator");
-    return SKBAllocator->release(*this, CPU, Address);
+    std::optional<uint32_t> DeferredReason;
+    if (DeviceIRQ) {
+      DeferredReason = uint32_t(Args[1]);
+    } else if (isDevicePacketFreeAny(Name)) {
+      // Single process-context caller. The import prologue puts DAIF or
+      // EFLAGS in Args[2]. DAIF.I masks IRQs, while IF enables them.
+      const bool Masked = Info.Architecture == GuestArchitecture::AArch64
+                              ? (Args[2] & 0x80) != 0
+                              : (Args[2] & 0x200) == 0;
+      if (Masked)
+        DeferredReason = uint32_t(Args[1]);
+    }
+    return SKBAllocator->release(*this, CPU, Address, DeferredReason);
   }
   if (Packet) {
     auto Result = socketBufferCall(CPU, ABI, Name, Args);

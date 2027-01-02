@@ -127,6 +127,15 @@ def socket_allocator_layout(types, arch="x86_64", *, netdev=False):
         if name != "_nfct" or any(m["name"] == name for m in members):
             result[name] = offset(name, word, spelling, end, cursors["len"])
             end = result[name] + word
+    # IRQ releases put a 32-bit reason at the start of skb->cb. The array
+    # itself has an independent size and alignment.
+    if any(m["name"] == "cb" for m in members):
+        cb = next(m["offset"] for m in members if m["name"] == "cb")
+        if (type(cb) is not int or cb % 4 or cb < result["sk"] + word or
+                cb + 48 > result["_skb_refdst"]):
+            raise ValueError("unsupported socket buffer cb layout")
+        require_field(members, "cb", cb, 48, "char [48]")
+        result["cb"] = cb
     cloned = offset("cloned", 1, "uint8_t", cursors["data_len"] + 4, cursors["tail"], bits=1)
     offset("fclone", 1, "uint8_t", cloned, cloned + 1, bit=2, bits=2)
     offset("head_frag", 1, "uint8_t", cloned, cloned + 1, bit=5, bits=1)
@@ -186,7 +195,11 @@ def prepare_socket_allocator(env, arch, reader):
         check_capacities(netdev, pad)
     if reader is not None:
         layout = reader()
-        if "layout" in settings and settings["layout"] != layout:
+        supplied = settings.get("layout")
+        if isinstance(supplied, dict) and "cb" not in supplied:
+            # Keep explicit layouts prepared before deferred release support.
+            layout = {k: v for k, v in layout.items() if k != "cb"}
+        if "layout" in settings and supplied != layout:
             raise ValueError("kernel image conflicts with skb_allocator.layout")
         settings["layout"] = layout
     if not isinstance(settings.get("layout"), dict):

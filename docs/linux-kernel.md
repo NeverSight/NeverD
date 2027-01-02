@@ -1951,6 +1951,7 @@ functions never service a call.
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `__netdev_alloc_skb` | [Receive buffer headroom](#reserve-network-receive-headroom) and a device pointer |
+| `__dev_kfree_skb_any`, `dev_kfree_skb_any_reason`, `__dev_kfree_skb_irq`, `dev_kfree_skb_irq_reason` | [Device packet release](#release-a-network-packet-with-irqs-masked) with a private completion queue |
 | `__alloc_skb`, `consume_skb`, `kfree_skb`, `kfree_skb_reason`, `sk_skb_reason_drop` | [Exclusive linear packets](#allocate-a-linear-packet-buffer) with `heap` and `skb_allocator` |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `nla_memcpy`, `nla_strscpy`, `nla_strlcpy` | [Copy a Netlink attribute](#read-a-netlink-attribute) from a guest `nlattr` |
@@ -7227,6 +7228,27 @@ this service. Unlink the packet before releasing it. Cloned or fragmented
 buffers, modified shared records, external owners, double frees and
 cross-allocator frees stop execution. This model has no slab cache,
 device delivery or drop tracing.
+
+### Release a network packet with IRQs masked
+
+For a single process-context caller, [`__dev_kfree_skb_any`](https://github.com/torvalds/linux/blob/v5.10/net/core/dev.c)
+and [`dev_kfree_skb_any_reason`](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L3213-L3241)
+check the guest mask at the call site. Enabled IRQs allow immediate release.
+A clear IF on i386 or x86-64, or a set DAIF.I on arm64, defers the release.
+[Checked arm64 starts with IRQs masked](#save-and-restore-interrupt-masks).
+`__dev_kfree_skb_irq` and `dev_kfree_skb_irq_reason` always defer. All four
+helpers accept null and otherwise require the same exclusive ownership as
+`consume_skb`.
+
+Deferred release needs `skb_allocator.layout.cb`, the byte offset of the
+48-byte control buffer. `--sk-buff` reads it from BTF when available.
+An older explicit layout without `cb` still permits immediate release.
+The guest writes the 32-bit reason to the start of `cb`, sets `users` to
+zero and prepends the packet to its CPU's completion list using `next`.
+Inspect `skb_allocator.tx_completion.head` and `pending` after the first
+enqueue. Pending packets remain live on the guest heap and cannot be
+released twice. This model does not run a network transmit softirq.
+Re-enabling interrupts leaves the queue intact.
 
 ### Reserve network receive headroom
 

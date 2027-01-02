@@ -8,6 +8,7 @@
 #include "LinuxKernelImage.h"
 #include "LinuxKernelReader.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -49,6 +50,8 @@ bool ordered(const KernelSKBAllocator &A, const KernelSocketBufferLayout &L,
     return true;
   };
   return (!A.Device || Next(*A.Device, Word)) && Next(A.Socket, Word) &&
+         (!A.Control ||
+          (Next(*A.Control, 4) && uint64_t(*A.Control) + 48 <= A.RefDst)) &&
          Next(A.RefDst, Word) && Next(A.Destructor, Word) &&
          (!A.Conntrack || Next(*A.Conntrack, Word)) && Next(L.Length, 4) &&
          Next(L.DataLength, 4) && Next(A.Cloned, 1) &&
@@ -90,7 +93,8 @@ KernelSKBAllocator::decode(const j::Value &Input,
     A.*F.Value = *V;
   }
   for (auto [Name, Slot] :
-       {std::pair{"dev", &A.Device}, std::pair{"_nfct", &A.Conntrack},
+       {std::pair{"dev", &A.Device}, std::pair{"cb", &A.Control},
+        std::pair{"_nfct", &A.Conntrack},
         std::pair{"active_extensions", &A.Extensions}}) {
     if (const auto *Value = Layout->get(Name)) {
       auto Offset = number(Value, Name);
@@ -102,7 +106,7 @@ KernelSKBAllocator::decode(const j::Value &Input,
     }
   }
   if (Layout->size() != std::size(Fields) + A.Device.has_value() +
-                            A.Conntrack.has_value() +
+                            A.Control.has_value() + A.Conntrack.has_value() +
                             A.Extensions.has_value() ||
       !ordered(A, L, Word))
     return failure("invalid skb_allocator layout");
@@ -170,6 +174,8 @@ j::Object KernelSKBAllocator::report() const {
     Layout["active_extensions"] = *Extensions;
   if (Device)
     Layout["dev"] = *Device;
+  if (Control)
+    Layout["cb"] = *Control;
   auto Requests = [](const auto &Table, bool Receive) {
     j::Array Rows;
     for (const auto &[Size, Storage] : Table) {
@@ -187,6 +193,10 @@ j::Object KernelSKBAllocator::report() const {
     Options["netdev"] =
         j::Object{{"padding", NetdevPad},
                   {"capacities", Requests(NetdevCapacities, true)}};
+  if (PendingCount)
+    Options["tx_completion"] =
+        j::Object{{"head", "0x" + llvm::utohexstr(PendingHead)},
+                  {"pending", PendingCount}};
   return Options;
 }
 
@@ -253,9 +263,10 @@ KernelSKBAllocator::allocate(KernelServices &S, ExecutionBackend &CPU,
   return Address;
 }
 
-llvm::Error KernelSKBAllocator::release(KernelServices &S,
-                                        ExecutionBackend &CPU,
-                                        uint64_t Address) const {
+llvm::Error
+KernelSKBAllocator::release(KernelServices &S, ExecutionBackend &CPU,
+                            uint64_t Address,
+                            std::optional<uint32_t> DeferredReason) {
   const auto It = S.Heap.Live.find(Address);
   if (It == S.Heap.Live.end() ||
       (It->second.Source != LinearOwner && It->second.Source != PageHeadOwner))
@@ -301,6 +312,26 @@ llvm::Error KernelSKBAllocator::release(KernelServices &S,
                                      [](uint8_t V) { return V != 0; }))
     return failure(
         "socket buffer release requires pristine private skb_shared_info");
+  if (DeferredReason) {
+    if (!Control)
+      return failure(
+          "deferred packet release requires skb_allocator.layout.cb");
+    // dev_kfree_skb_irq_reason() transfers the final reference to the
+    // per-CPU completion queue. Keep ownership in the heap so the guest
+    // cannot reuse a pending packet, even if it rewrites its header.
+    write32le(Header.data() + Users, 0);
+    write32le(Header.data() + *Control, *DeferredReason);
+    if (Small)
+      write32le(Header.data(), uint32_t(PendingHead));
+    else
+      write64le(Header.data(), PendingHead);
+    if (auto E = S.store(CPU, Address, Header))
+      return E;
+    It->second.Source = KernelHeap::Allocator::PendingSocketBuffer;
+    PendingHead = Address;
+    ++PendingCount;
+    return llvm::Error::success();
+  }
   return S.Heap.release(CPU, Address, 0, S.Transferred, {}, Owner);
 }
 } // namespace neverd::emulation::linux_supervisor

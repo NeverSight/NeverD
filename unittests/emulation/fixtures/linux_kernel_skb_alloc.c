@@ -158,3 +158,79 @@ Word guest_netdev_cycle(unsigned mode) {
   }
   return 42;
 }
+
+extern void __dev_kfree_skb_any(struct Packet *, unsigned);
+extern void dev_kfree_skb_any_reason(struct Packet *, unsigned);
+extern void __dev_kfree_skb_irq(struct Packet *, unsigned);
+extern void dev_kfree_skb_irq_reason(struct Packet *, unsigned);
+
+// A separate layout with a full 48-byte control buffer. The pending
+// packets still belong to the simulated per-CPU completion list.
+struct Queued {
+  Word next, prev, device, socket;
+  unsigned control[12];
+  Word refdst, destructor;
+  unsigned length, nonlinear;
+  Byte cloned, extensions;
+  unsigned short transport, mac;
+  unsigned tail, end;
+  Byte *head, *data;
+  unsigned truesize, users;
+};
+_Static_assert(sizeof(struct Queued) == (sizeof(Word) == 4 ? 112 : 144),
+               "unexpected completion header");
+
+static void irq_enable(void) {
+#if defined(__aarch64__)
+  __asm__ volatile("msr daifclr, #2" ::: "memory");
+#else
+  __asm__ volatile("sti" ::: "memory");
+#endif
+}
+
+static void irq_disable(void) {
+#if defined(__aarch64__)
+  __asm__ volatile("msr daifset, #2" ::: "memory");
+#else
+  __asm__ volatile("cli" ::: "memory");
+#endif
+}
+
+Word guest_packet_release(unsigned mode) {
+  irq_enable();
+  __dev_kfree_skb_any(__alloc_skb(42, 0, 0, -1), 0);
+  dev_kfree_skb_any_reason(__alloc_skb(42, 0, 0, -1), 1);
+  if (mode == 1)
+    return 42;
+  __dev_kfree_skb_irq((void *)0, 0);
+  Word previous = 0;
+  for (unsigned i = 0; i < (mode == 4 ? 9 : 4); ++i) {
+    struct Packet *p = __alloc_skb(42, 0, 0, -1);
+    if (!p)
+      return 99;
+    volatile struct Queued *q = (volatile struct Queued *)p;
+    if (mode == 2)
+      q->users = 2;
+    if (i == 0)
+      __dev_kfree_skb_irq(p, 0);
+    else if (i == 1)
+      dev_kfree_skb_irq_reason(p, 1);
+    else {
+      irq_disable();
+      if (i == 2)
+        __dev_kfree_skb_any(p, 1);
+      else
+        dev_kfree_skb_any_reason(p, i);
+      irq_enable();
+    }
+    if (q->users || q->control[0] != (i == 2 ? 1 : i) || q->next != previous ||
+        q->prev)
+      return 12;
+    previous = (Word)p;
+    if (mode == 3) {
+      q->users = 1;
+      consume_skb(p);
+    }
+  }
+  return 42;
+}
