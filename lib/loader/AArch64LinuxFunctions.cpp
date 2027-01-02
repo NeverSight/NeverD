@@ -2144,10 +2144,12 @@ bool independentSetup(uint32_t Word, unsigned Live, unsigned Other = 31,
     return Wide || !(Word & 0x00400000u);
   return (Word & 0xffc00000u) == 0xb9800000u || // LDRSW, unsigned offset
          (Word & 0x3fc00000u) == 0x39400000u || // LDR B/H/W/X
+         (Word & 0xffe0fc00u) == 0xb8606800u || // LDR Wt, [Xn, Xm]
          (Word & 0x3fe00c00u) == 0x38400000u || // LDUR B/H/W/X
          (Word & 0x7fe0fc00u) == 0x0a000000u || // AND W/X, no shift
          (Word & 0x7fe0fc00u) == 0x2a000000u || // ORR or MOV, no shift
          (Word & 0xffc00000u) == 0x12800000u || // MOVN Wd
+         (Word & 0xff800000u) == 0x92800000u || // MOVN Xd
          (Word & 0xff800000u) == 0xd2800000u || // MOVZ Xd
          (Word & 0xffc00000u) == 0x52800000u || // MOVZ Wd
          (Word & aarch64::kADRP_Mask) == aarch64::kADRP_Op ||

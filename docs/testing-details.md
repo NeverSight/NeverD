@@ -20031,7 +20031,10 @@ all three table widths and each order of the index and address setup.
 Try a short table, a missing case, a rotated mask, a patch on a table
 byte and branches that bypass part of the setup.
 Interleave arithmetic, shifts and loads with table setup, then clobber
-each live value or NZCV and try reserved shift counts. Move a W copy
+each live value or NZCV and try reserved shift counts. For indexed
+word loads and 64-bit `MOVN`, change the destination to the checked
+input, the table pointer and the computed branch target in turn.
+Reject reserved load extensions and invalid W shifts. Move a W copy
 across either table address instruction. Repeat a field extraction at
 X width after a W check, then change the mask, shift or input. Clobber
 the source with either destination of a pair load or bypass the check
