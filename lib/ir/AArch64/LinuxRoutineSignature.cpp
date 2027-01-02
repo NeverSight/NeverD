@@ -1074,11 +1074,16 @@ bool setRoutineHint(AArch64LinuxRoutineABI ABI, bool VariadicForwarder,
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {
         {"command_line", NdType::makePtr(NdType::makeInt(1, true))}};
-  } else if (ABI == AArch64LinuxRoutineABI::EFIEnterKernel ||
-             ABI == AArch64LinuxRoutineABI::EFIEnterKernelMMU) {
+  } else if (ABI == AArch64LinuxRoutineABI::EFIEnterKernel) {
+    // The libstub handoff saves its inputs into callee-saved registers
+    // and clears X0-X3 for the kernel entry: they are the machine-level
+    // boot protocol, not arguments of a C prototype for this body.
     Hint.ReturnType = NdType::makeVoid();
-    Hint.Parameters = {
-        {"entrypoint", Word}, {"fdt_addr", Word}, {"fdt_size", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::EFIEnterKernelMMU) {
+    // The efi-entry.S handoff is naked assembly: X0-X3 are explicitly
+    // cleared on the way to the kernel entry, so they are not arguments
+    // of a C prototype for this body.
+    Hint.ReturnType = NdType::makeVoid();
   } else if (ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper) {
     // Only publish a variadic entry with a verified physical transfer.
     if (!VariadicForwarder)

@@ -19616,10 +19616,13 @@ check for each case; a missing arm can lose exception rows without
 causing a decompilation error. Include `AArch64GuardCoverage.*`,
 `JTE_AArch64.*` and `AArch64_MTE.*` when changing their shared proofs.
 
-Run `JumpTableJoinedGuard.WritableKernelOffsetsUseTheActualLoad` in
-`NeverDJumpTableTests` and the `NeverDArm64LinuxRanges` CLI group for
-module-dependent switches. Check both a single function and a selection
-with a writer. Reorder slots at run time, including a negative word and
+Run `JumpTableJoinedGuard.WritableKernelOffsetsUseTheActualLoad` and
+`ModuleJumpTableBudget.OmittedWritersCanChangeEmbeddedKernelOffsets` in
+`NeverDJumpTableTests` and the `NeverDArm64LinuxRanges` CLI group. A store
+before a separate, named BTI entry must transfer to the dispatcher, not
+absorb it. Export the dispatcher alone as well as with the writer. A
+writable embedded offset still comes from the load when the writer is
+outside the selection. Reorder slots at run time, including a negative word and
 compact offsets with the high bit set. Compare the load and store
 addresses, sizes, final bytes and return values. A non-admitted offset
 must still reach the default trap.

@@ -50,17 +50,37 @@ def check_mutable_offsets(neverd, folder):
         assert body.count("__builtin_trap()") == 1, body
         assert body.index("default:") < body.index("__builtin_trap()"), body
 
-    # --callees selects the default C route. Also exercise the write and
-    # read in a single body so that both LLVM optimization levels see them.
+    # --callees selects the default C route.
     subprocess.run([neverd, "decompile", *opts, f"--func={entry:#x}", "--callees",
                     "-o", str(out)], check=True)
     check(out.read_text())
     direct = dispatch - 8
-    # ADR X8,slots; STRB W1,[X8].
+    # A store just before a named BTI entry which has its own BL caller
+    # must not swallow the dispatcher's switch.
     struct.pack_into("<2I", data, direct, 0x10000008 | ((table - direct) << 3),
                      0x39000101)
-    path = folder / "store-then-read.Image"
+    path = folder / "store-before-dispatch.Image"
     path.write_bytes(data)
+    for body in kernel_sources(neverd, [str(path), *opts[1:]], direct, out):
+        assert re.search(r"\breturn [^;]*\bdispatch\(", body), body
+        assert "switch (" not in body, body
+
+    # Selecting just the callee does not freeze the named data object.
+    # The omitted caller may already have changed the slot at entry.
+    for body in kernel_sources(neverd, [str(path), *opts[1:]], dispatch, out):
+        check(body)
+
+    # To exercise the write and read in one body, put the BTI and symbol
+    # before ADR X8,slots; STRB W1,[X8]. Keep the switch and slots in place.
+    single = make_image(0x1000, extra_symbols=[
+        (direct, "Tdispatch"), (dispatch + 560, "Tafter"),
+        (table, "Dslots"), (table + 4, "Dnext")])
+    struct.pack_into("<3I", single, direct, BTI,
+                     0x10000008 | ((table - direct - 4) << 3), 0x39000101)
+    single[dispatch + 4:dispatch + 560] = data[dispatch + 4:dispatch + 560]
+    single[table:table + 4] = data[table:table + 4]
+    path = folder / "store-then-read.Image"
+    path.write_bytes(single)
     for body in kernel_sources(neverd, [str(path), *opts[1:]], direct, out):
         check(body)
 

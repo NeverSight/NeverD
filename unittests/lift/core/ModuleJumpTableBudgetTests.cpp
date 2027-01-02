@@ -829,6 +829,42 @@ TEST_F(ModuleJumpTableBudget, CountedZeroStoresRetainOnlyTheCoveredBytes) {
   Reject(6, 0x54ffffa0); // B.EQ instead of B.NE
 }
 
+TEST_F(ModuleJumpTableBudget, OmittedWritersCanChangeEmbeddedKernelOffsets) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::Raw;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Img.AArch64LinuxKernel = Kernel;
+  constexpr va_t Table = 0x1100;
+  Img.addSegment("Image", Table - 16, 32,
+                 SegmentFlags::Readable | SegmentFlags::Executable);
+  auto F = ordinaryPadding(1);
+  auto &JT = F.JumpTables.emplace_back();
+  JT.InsnAddr = F.Entry;
+  JT.IsRelative = true;
+  JT.HasBaseAddr = true;
+  JT.BaseAddr = Table;
+  JT.StorageRanges.push_back({Table, 1, 1, 4});
+  auto Unsafe = [&] {
+    const auto R =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {F});
+    EXPECT_TRUE(R.AnalysisComplete);
+    return R.UnsafeBranches.contains(F.Entry);
+  };
+
+  // The data object can start before the table. Neither neighbouring
+  // data nor a read-only mapping makes this dispatch mutable.
+  Kernel->EmbeddedData.emplace_back(Table - 4, 4);
+  EXPECT_FALSE(Unsafe());
+  Kernel->EmbeddedData.front().second = 8;
+  EXPECT_TRUE(Unsafe());
+  Img.Format = BinaryFormat::ELF;
+  EXPECT_FALSE(Unsafe());
+  Img.DataInCode.insert(Table - 4);
+  EXPECT_TRUE(Unsafe());
+}
+
 TEST_F(ModuleJumpTableBudget, TraceSystemPointerMustNameTheAdjacentObject) {
   BinaryImage Img;
   Img.Arch = Arch::AArch64;
