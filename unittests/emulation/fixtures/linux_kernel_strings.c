@@ -88,6 +88,7 @@ extern char *strncpy(char *, const char *, Word);
 extern Word strlcpy(char *, const char *, Word);
 extern Word strlcat(char *, const char *, Word);
 extern int memcmp(const void *, const void *, Word);
+extern int bcmp(const void *, const void *, Word);
 extern void *memchr_inv(const void *, int, Word);
 extern void *memscan(void *, int, Word);
 extern void *__memcpy(void *, const void *, Word);
@@ -96,6 +97,10 @@ extern void *__memset(void *, int, Word);
 extern char *kstrndup(const char *, Word, unsigned);
 extern char *kmemdup_nul(const char *, Word, unsigned);
 extern void kfree(const void *);
+
+Word guest_bcmp(const void *a, const void *b, Word size) {
+  return bcmp(a, b, size) != 0;
+}
 
 Word guest_strings(void) {
   char s[] = "aabaac\0bcd";

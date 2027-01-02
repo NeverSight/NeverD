@@ -1,6 +1,6 @@
 **Sprachen**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
+<!-- i18n-source: 44928f21b9887eb593524e8fa85ff7d0c77dfff0a9845ae57e96400b7000283a -->
 
 [← Dokumentationsindex](README.md)
 
@@ -128,11 +128,15 @@ Diese Ziele bauen ihre Abhängigkeiten und führen CTest aus, zum Beispiel `cmak
 | Loader oder Eingabe-Relokation | Die passende Format-Fixture in `unittests/lift` | Einen vollständigen Lade- und Dekompilierungstest für dieses Format |
 | Rewrite-Codegenerierung | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | LLVM-Transformation, die Patching nutzt | Das fokussierte Transform-Binary | `NeverDPatchFullTests` |
-| C-API oder CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp` | Die zugehörige Pipeline- oder Format-Suite |
+| C-API oder CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` | Die zugehörige Pipeline- oder Format-Suite |
 | EVM oder SBF | Das kleinste zuständige `NeverDEVM*Tests`- oder `NeverDSBF*Tests`-Ziel | Alle Ziele dieser Familie |
+| Cell SPU | Die Fälle `SPUDecoder`, `SPUImage`, `SPUInstruction`, `SPUInstructionShape` und `FastSPU` | `NeverDELFIntegerTargetTests` und `NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests`, `NeverDMedStackAlignmentTests` und `FastM68K.*` | `NeverDObjectInspectorTests` und `NeverDSessionCAPITests`, wenn sich die Zuordnung eines flachen Images ändert |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests` und `GameBoyAdvancePipeline`-Fälle in `NeverDLiftTests` | `NeverDObjectInspectorTests`, wenn sich die Cartridge-Prüfung ändert |
 | Libc-Erkennung | `NeverDLibCTests` | Semantische Aufruf- und ABI-Fälle |
 | Speichersicherheitsanalyse | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | Prozessausführung | `NeverDTestProcessTests` | Einen betroffenen Fall auf jedem unterstützten Host |
+| Offline-Funktionskorpus | `scripts.tests.test_make_function_samples`, `scripts.tests.test_prepare_function_corpus`, `scripts.tests.test_export_function_views`, `scripts.tests.test_check_function_corpus`, `scripts.tests.test_fetch_open_function_sources`, `scripts.tests.test_make_open_function_samples`, `scripts.tests.test_function_corpus_source`, `scripts.tests.test_function_corpus_integer` | Die Pipeline des [Funktionskorpus](../function-corpus.md) |
 
 Testen Sie an der niedrigsten stabilen Grenze. Nutzen Sie einen LowIR-Formtest, um die Form eines Lifters festzuhalten, und einen Roundtrip, wenn zwei plausible Formen sich unterschiedlich verhalten könnten. Bevorzugen Sie eine kleine Assertion gegenüber einem Golden-Dump einer ganzen Funktion.
 

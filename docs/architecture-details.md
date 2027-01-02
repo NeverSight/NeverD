@@ -8,6 +8,7 @@ This reference keeps the detailed ownership rules and contracts behind the [arch
 
 - [Additional notes](#additional-notes)
 - [Cell SPU](#cell-spu)
+- [Motorola 68000](#motorola-68000)
 - [Mach-O object addresses](#mach-o-object-addresses)
 - [Apple arm64e analysis](#apple-arm64e-analysis)
 - [GUI project and search ownership](#gui-project-and-search-ownership)
@@ -80,6 +81,15 @@ This reference keeps the detailed ownership rules and contracts behind the [arch
 ## Additional notes
 
 [← Documentation Index](README.md)
+
+Focused notes for current HighC, HighIR and MBA contracts:
+[wide integer arguments without a C prototype](neverd-highc-unprototyped-arguments.md),
+[common terminal continuations](neverd-highir-common-terminal-continuations.md),
+[guarded address bases](neverd-highir-guarded-address-bases.md),
+[shared indirect call targets](neverd-highir-shared-indirect-call-targets.md),
+[literal XOR equality](neverd-mba-literal-xor-equality.md),
+[observed flag consumers](neverd-mba-observed-flag-consumers.md) and
+[structured exits in HighC and LLVMC](neverd-structured-exception-exits.md).
 
 Compiler and IR architecture-specific implementation belongs beneath its owning
 component and phase in an `X86/`, `ARM/`, or `AArch64/` directory. X86 includes i386, x64 and
@@ -2465,6 +2475,8 @@ argument occupies one register slot even if several words are read. The
 analysis can forward a saved stack value only when the slot is private and
 no callee can observe it.
 
+Local-store offsets, including zero, are device addresses. They are not host pointers. `LocalStore.h` projects a load or store that does not name a proven frame slot onto the local-store device, using an 18-bit offset. A header read needs the entry stack offset. An in-frame displacement alone does not make a load a host dereference. When an indexed or absolute local-store access accompanies an entry save, Fast keeps the physical register save area. An unavailable operand is rejected and a refused transfer is left unchanged. Keep every observable frame access in the local store unless the whole frame has a private transfer proof. Caller-owned slots and back chains keep every word. Bind the guest link and stack words at entry when a nonpreferred lane is read, including before a stack adjustment. Offset-only uses keep the scalar stack interface. A call that can observe the frame carries the next SPU PC and all four adjusted stack words to the callee, then restores the caller context on return. The callee may read the link without touching memory. A forwarded link save can still be used as data. Fast emits the device context change only on the path that executes an indirect call. An event-guarded call uses the link of the whole instruction when the guarded portion completes the same SPU instruction. A simple independent leaf stays free of those device operations. A BRSL to the following instruction materializes a local-store offset. Copying that link or using it in arithmetic keeps the integer; the direct transfer and the event guard remain code targets. A BISLED samples the call target before it checks the external event. If the event skips the call, the incoming result word stays in place and joins with the call result. A validated interrupt-mode update changes interrupt state alone and keeps the sampled call target, even when BISL or BISLED uses the old link. Incoming and prepared argument words still reach a callee that reads the frame. An observable save of r80 through r127 reads the incoming quadword from the entry register file. One entry read is shared across the lanes and uses of that register, and those saved words stay separate from scalar call parameters. A definition before the first read needs no incoming value. An indirect source call stages the prepared argument words, including all four words of each used register, and dispatches with a numeric local-store PC. A skipped event call keeps the incoming result and does not enter the device frame. A loop back edge does not invent an incoming callback argument; later iterations use the words prepared in the loop. A conditional write keeps the earlier scalar argument when the joined preferred word still comes from that parameter. Fast prints an indirect callback as a device-local call: it stages the prepared argument words, dispatches with the masked local-store PC, and does not emit a host function pointer. An event callback forwards only the unchanged preferred input. A loop callback reads an unobserved first argument from the entry register file once. Consecutive callbacks forward only the scalar return. A callback copy reads only the observable entry lanes.
+
 The lifter handles integer operations, extended single precision, double
 precision and conversions. Floating-point helpers preserve the order of
 FPSCR reads and updates. Channel access and interrupt handling require a
@@ -3004,7 +3016,15 @@ Every HighIR DCE phase uses the same private-frame read proof. When the final
 liveness pass removes a frame read, private-store cleanup runs again so an
 unobserved initializer cannot retain an otherwise dead image address. Unknown
 reads, escaping frame addresses and unvalidated calls still prevent that
-cleanup; image relocation validation remains independent.
+cleanup; image relocation validation remains independent. Dead-statement
+elimination may drop a store that writes the preceding load's bytes back to
+the same address, as a lifted stack probe does. A jump or exception handler
+that can enter the write without that load keeps the store, because the local
+may hold another value. Both address evaluations must be free of calls and
+other effects that cannot be repeated. A write of a narrower view of the
+loaded word stays. When the two addresses are distinct nodes, structural
+comparison is bounded; exhausting the visit budget keeps the store. A run of
+such store-backs is compacted in one pass against the last surviving load.
 
 For a slow MedIR-to-HighIR conversion, the `m2h` diagnostic reports the
 elapsed time in all dead-statement elimination calls as `dce`, including
@@ -5444,7 +5464,10 @@ Removing a dead destination can leave an ordinary call in an expression
 statement. HighC prints it through `callStatementText`, just like a call
 statement. Only a use of the result needs the conversion from the declared
 return type to the register width. Calls in the arguments still produce
-their values.
+their values. An indirect call’s C function pointer has no noreturn
+declaration, so a proved unreachable continuation is emitted as
+`(call, __builtin_unreachable())` on that call, assignment or expression
+statement only. Returning callbacks stay returning.
 
 A declaration read twice gives two type graphs, and which worker reads it when
 differs from run to run, so nothing may depend on which object holds a type.
@@ -5565,6 +5588,8 @@ function types under ordinals that survive replacement. Anonymous unions and
 structures stay in place, member offsets are bits from the record that holds
 them, and builtin sizes follow the data model (`BuiltinTypes.def`).
 Importers fill the library; renderers and frontends only read it.
+
+See [Microsoft Windows type libraries](microsoft-windows-types.md) for SDK/WDK declaration priority, and [reproducible type-library dates](type-generation-reproducibility.md) when regenerating libraries.
 
 The C declaration lexer selects punctuation by its first byte, retaining the
 longest supported spelling before parsing declarations or constant expressions.
@@ -7785,6 +7810,15 @@ there are direct callers and all the observed sites replace the whole
 register before reading it. An export, evidence of a read, a typed
 result or an unresolved site prevents that inference. This does not
 prove a private ABI or change the native result.
+
+A counted loop may instead leave its upper bound in EAX. Require a
+single return carrying the exact zero-extended image load used by the
+relational test, a distinct initialized frame counter and a reachable
+update of that counter on the returning edge. Do not treat a reload,
+a narrower comparison or the value of the counter as the bound. For
+this source hint, the full result can pass through one unobserved
+epilogue before all observed callers overwrite it. Another read, an
+incomplete caller or a second forwarding step keeps the result.
 
 On that same route, a function returning the result of a single imported
 routine on every path can inherit its declared 32-bit integer result.
@@ -16433,8 +16467,12 @@ shared library, the entry is dynamic and has the C++ runtime inside it.
 build tree configured before keeps `LLVM_USE_STATIC_ZSTD` as it was.
 
 The light entry reads `fast-decompile FILE [-o OUTPUT]` when the file's first
-bytes identify an ELF, PE or thin Mach-O image and no project belongs to it.
-For ELF it also handles `--func 0xADDRESS` and `--func=0xADDRESS` when the
+bytes identify an ELF, PE or thin Mach-O image or a valid
+[Game Boy Advance cartridge](game-boy-advance.md), and no project belongs to
+it. For a cartridge it shares the loader's reset check and validates the
+branch destination against the complete file size, even beyond the bytes it
+read. Unknown or truncated inputs stay on the full command line. For ELF and
+cartridges it also handles `--func 0xADDRESS` and `--func=0xADDRESS` when the
 address appears in the image's function list. It buffers load progress until
 it knows that. An interior address may need a temporary function and a
 warning. The full command line handles those requests, names, other options,
@@ -20212,7 +20250,8 @@ it answers as the ordinary scan of every relocation does:
 
 | Stage | Files | Owns |
 | --- | --- | --- |
-| Explore | `FastExplore`, `FastElements`, and `FastX64Templates` for x86 | The walk from each entry over direct transfers, with the default decoder and lifters. Instructions of the same bytes share one lift, and a run of its operations that do the same to every element of a register is kept as one. |
+| Explore | `FastExplore`, `FastElements`, and `FastX64Templates` for x86 | The walk from each entry over direct transfers, with the default decoder and lifters. Instructions of the same bytes share one lift, and a run of its operations that do the same to every element of a register is kept as one. Prepared page readers wait for a second page before sharing one bounded x64 lift table. After a worker reuses instruction lifts, Fast keeps one image model with a reader and resets the vector layout to the image view on checkout. A busy slot falls back to a worker-local copy without waiting. Transfer decisions, relocated operands and the instruction budget stay local to each walk. A direct branch to another instruction in the same contiguous walk does not change the listing cost. The evaluated body is kept when the usual facts still match. A cache hit still charges the repeated walk, and a second pass that cannot fit stops before evaluation. A direct returning call outside the current body can reuse a saved body after the usual fact checks, charging every instruction of that walk again. |
+
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
 | Evaluate | `FastEvaluate`, `FastRegisters`, `FastVectors`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters`, `FastM68KRegisters`, `FastSPURegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
@@ -32445,6 +32484,8 @@ A bounded indexed load may rebuild an immutable Objective-C object-pointer table
 
 For an immutable scalar byte table, a small fixed addition or subtraction in the address expression may be folded into the table base before the indexed range proof. The emitted offset then contains only the bounded index and stride. Publication rejects any later fixed-bias edit to that offset, so the helper's base and byte count continue to cover every load exactly.
 
+LLVM C places const on an immutable pointer slot rather than on the writable target it stores, including array elements and function-local label tables. The address of a field in a const or volatile record keeps those qualifiers for ordinary reads and converts to the opaque parameter type only at an indirect call. When a relocated data word names a writable callback table, LLVM keeps one mirror run and matching relocation ownership. The destination bytes need not be constant. The load through the relocated address does not apply the image delta a second time. LLVM C keeps a zero-length global array as an addressable object with no element initializer. It tests a record pointer before reading its first member, and keeps the incoming pointer rather than reading a member one pointer too early.
+
 The LLVM backend embeds neighbouring read-only segments as one run, crossing at most `kMaxRodataRunPaddingBytes` of alignment padding between two of them. No other segment may map that padding. A writable object between two constant sections, such as a relocatable object's `.data` double between its constant pool and its strings, is never part of a run, so an access to it reaches the object itself.
 
 Indexed-base discovery preserves each operand's scalar/address role before
@@ -32568,6 +32609,10 @@ fallback selects the byte, halfword or word instruction from the pointee
 width. The load, clear and store remain separate; the caller sees the
 store's success or failure, not a synthetic retry.
 
+HighC does not fold a read-only word that a relocation rewrites. A named constant can hold the linked address of a writable object; reading its file bytes as a number would keep the old address after relinking. The scalar reader checks the full relocation range, including a slot that starts before a partial read. When both C writers still replace a remaining scalar load with an integer, they read those image bytes in the target byte order. When writable PE data is reached only through a pointer table, HighC uses the loader's data-pointer relocations to keep the bounded storage of an unnamed writable target. The table may be the only path to that storage. Its entries must still address the same bytes after the program moves.
+
+Local type views keep the immediate pointee's qualifiers on a pointer, for scalars as for records and including qualifiers introduced by typedefs. The pointer's own qualifiers and those beyond another pointer stay distinct. When a qualified record view feeds an unqualified temporary or a fixed parameter, HighC keeps the field declaration and converts the expression at that boundary, including an address taken within the record. For an ordering comparison on a recovered pointer local or record member, HighC reads the address bits through `uintptr_t` before applying the operation's width and signedness. Equality and null checks keep their existing path.
+
 Signed 128-bit image initializers convert a constant unsigned bit pattern
 without a file-scope statement expression. A relocated pointer to an
 original-image scalar uses its address even if its bytes look like a string.
@@ -32575,7 +32620,9 @@ Header-backed record checks verify size and public offsets independently
 of glibc's private padding spelling. For a local ELF definition a name-only
 variadic library declaration cannot supply missing fixed arguments.
 
-MedIR source parameter validation traces demanded bytes backward from declared results, control flow, memory effects and calls. COPY, PHI, CONCAT, extraction and extension preserve byte demands; other operations conservatively demand all inputs. Unused upper floating-register lanes do not invent extra arguments. Observable lanes, incomplete graphs and exhausted analysis budgets retain the original rejection. This analysis neither removes machine operations nor grants a rewriting ABI.
+MedIR source parameter validation traces demanded bytes backward from declared results, control flow, memory effects and calls. A full-width null test cannot identify a pointer, but it must not disprove a declaration that consumes the same word. Trace self-AND and subtraction of zero as copies, and keep conflicting uses of their results. Keep narrow observations, masks and distinct unnamed argument slots separate. COPY, PHI, CONCAT, extraction and extension preserve byte demands; other operations conservatively demand all inputs. Unused upper floating-register lanes do not invent extra arguments. Observable lanes, incomplete graphs and exhausted analysis budgets retain the original rejection. This analysis neither removes machine operations nor grants a rewriting ABI.
+
+`MedSourcePointerEvidence` records parameter roles for individual calls to a variadic import. A translation lookup can forward an incoming string as the format; that string takes the imported message role. A separate substitution type needs complete direct caller frames, consistent immutable formats and no conflicting scalar use. A whole-word reload of a unique spill in a private frame transfers uses to the original parameter only. The evidence holds only for the body and call bindings that supplied it.
 
 Conditional structuring keeps fallthrough PHI copies on their original edge. Their provenance address cannot become a newly invented continuation target; when moving a run would require that target, the shared continuation remains in place. An unconditional synthetic loop also shares its first native instruction’s continuation when there are no operations before that exact header; conditional tests and preceding effects prevent this equivalence.
 
@@ -33564,6 +33611,9 @@ selected headers. An array parameter, a callback or an opaque pointer can
 establish a pointer register even when its full type is unknown. Keep such
 declarations out of CFI group inference. They can supply a signature only
 at the matching export CRC or the verified, non-exported definition.
+An explicit `signed` or trailing `int` on a short, long or long long
+integer declaration preserves its C type. In particular, `long` and
+`long long` still have distinct codes even though both use 64 bits.
 An unambiguous scalar or pointer typedef can supply such a register too.
 For a compat build, follow the arm64 header's direct include of
 `asm-generic/compat.h` only for the initial fixed-width scalar typedefs.
@@ -38885,11 +38935,14 @@ memory effects or other targets.
 A whole-image run leaves a refused function out and continues, and so does a
 unit of selected functions (`neverd_decompile_functions`, `--func --callees`),
 which is written as the whole program is (`OmitRefusedFunctions`). The audit
-records `med-ir-failed` with the diagnostic, which the unit names in a
-`neverd.not-decompiled` note. Any other run restricted to requested functions,
-such as a view of one function, still fails with the diagnostic, as does
-`--callees` when the function it names is refused. The lift and patch routes
+records every known refusal as `med-ir-failed` with its diagnostic, including
+a later source refusal that clears an earlier verification. The unit names
+that diagnostic in a `neverd.not-decompiled` note. Any other run restricted
+to requested functions, such as a view of one function, still fails with the
+first diagnostic, as does `--callees` when the function it names is refused.
+The refused function keeps its LowIR. The lift and patch routes
 check again after this proof that every requested function was admitted.
+
 
 SSA liveness includes the implicit full-width SP read of a physical x86 CALL.
 This keeps an exception handler's frame live when its continuation calls before

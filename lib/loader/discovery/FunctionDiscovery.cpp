@@ -582,6 +582,30 @@ bool matchesKernelTextStart(const BinaryImage &Img, va_t Address) {
          Kernel->hasEmbeddedTextStart(Address);
 }
 
+void scanAArch64LinuxReplacementCalls(BinaryImage &Img) {
+  const auto *Kernel = Img.AArch64LinuxKernel.get();
+  if (Img.Arch != Arch::AArch64 || !Kernel ||
+      Kernel->ReplacementTransfers.empty())
+    return;
+  DiscoverySymbols Symbols(Img);
+  std::optional<ExecutableCodeOwnerIndex> Owners;
+  std::set<va_t> Seen;
+  for (const auto &Transfer : Kernel->ReplacementTransfers) {
+    if (!Transfer.IsCall || Transfer.Target % 4 ||
+        !Seen.insert(Transfer.Target).second ||
+        Kernel->isReplacementStorage(Transfer.Target) ||
+        Img.DataInCode.contains(Transfer.Target) ||
+        !Img.readVA(Transfer.Target, 4))
+      continue;
+    if (!Owners)
+      Owners.emplace(Img);
+    if (!Img.hasExecutableCodeOwnerAt(Transfer.Target, &*Owners) ||
+        Symbols.contains(Transfer.Target))
+      continue;
+    Symbols.append(Symbol::makeFunc(Transfer.Target));
+  }
+}
+
 void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
   Progress.check();
   // LC_FUNCTION_STARTS lists every function a linked Mach-O image lays out,

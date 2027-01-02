@@ -63,8 +63,16 @@ def generate(root):
     seen.clear()
     for item in symbols["functions"]:
         values = [text(item, key) for key in
-                  ("id", "feature", "name", "qualified_name", "msvc_export_prefix")]
-        if values[0] in seen or not values[4].startswith("?"):
+                  ("id", "feature", "name", "qualified_name", "msvc_export_prefix",
+                   "itanium_prefix")]
+        owner = text(item, "class")
+        declaration = text(item, "declaration").rstrip()
+        declaration = re.sub(r"\s+(?:override|final)\s*$", "", declaration)
+        declaration = re.sub(r"\s+noexcept(?:\s*\([^)]*\))?\s*$", "", declaration)
+        const = "K" if re.search(r"\sconst$", declaration) else ""
+        expected_itanium = f"_ZN{const}{len(owner)}{owner}{len(values[2])}{values[2]}"
+        if (values[0] in seen or not values[4].startswith("?")
+                or values[5] != expected_itanium):
             raise ValueError(f"invalid or repeated Unreal symbol {values[0]}")
         seen.add(values[0])
         rows.append('  {' + ', '.join(f'"{value}"' for value in values) + '},')

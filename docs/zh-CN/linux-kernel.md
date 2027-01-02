@@ -700,6 +700,7 @@ i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF �
 
 独立模块按 [Linux 字节串规则](https://github.com/torvalds/linux/blob/v6.12/lib/string.c)和[内核字符表](https://github.com/torvalds/linux/blob/v6.12/lib/ctype.c)处理来宾内存。`strcasecmp` 和 `strncasecmp` 不依赖宿主语言环境。查找在页末命中时无需读取下一页。仍需读取而下一页不可访问时，本次调用会停止。
 
+- [`bcmp`](https://github.com/torvalds/linux/blob/v6.12/lib/string.c#L646-L660) 在指定长度内逐字节比较，遇到首个差异即停止，零字节也参与比较。返回零表示相等，需要根据符号判断顺序时请用 `memcmp`。两者都按每对两个字节计入传输量，包含首个不相等的字节对。
 - `strchr`、`strrchr`、`strnchr` 返回来宾中的字符地址，`strchrnul` 未命中时返回终止符地址。`memchr_inv` 找第一个不同的字节。`memscan` 未命中时返回区间末尾之后的地址。调用 `strrchr(s, 0)` 时，[arm64](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/lib/strrchr.S) 返回空指针，x86-64 返回终止符地址。
 - GKI 5.10 的 `memscan` 将每个字节与整个 32 位 `int` 比较。5.15 起只比较低 8 位。如果两者结果不同，需要显式指定 `environment.gki`。长度为零时都返回起始地址。
 - `strstr` 在第一个零字节处停止。`strnstr` 搜索给定长度内的字节，可以匹配中间零字节之后的内容。

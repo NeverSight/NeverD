@@ -613,6 +613,8 @@ private:
   CallArgumentSetup VariableCallSetup;
   void buildSsa(MedFunc &Func, const LowFunc &Low);
   void runDce(MedFunc &Func);
+  // Capture the SSA immediately around this pass, before later folds or DCE.
+  friend struct MedPropagationTestAccess;
   void propagate(MedFunc &Func);
   void resolveSwitchSelectorPlans(MedFunc &Func);
   void projectOriginalAddressSelectors(MedFunc &Func);

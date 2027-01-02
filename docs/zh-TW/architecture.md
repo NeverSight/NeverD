@@ -1,6 +1,6 @@
 **語言**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: 80284fbf9a1150bbe9079d0721542a6f9f02c799824c4e35e381a77b448f251c -->
+<!-- i18n-source: b3d2add07fb9650a7085a7d2cb75c6fb48b40734914d71ec4ed89ae64c0caf3f -->
 
 [← 文件索引](README.md)
 
@@ -116,6 +116,8 @@ Qt 工作臺把專案寫入與瀏覽交給單一 `neverd-worker`，並在最多�
 | `lib/sigs` | 簽章解析、資料庫與比對 |
 | `lib/libc` | C 程式庫常式的呼叫模型 |
 
+見[本機型別邊界](../architecture-details.md#local-types-boundary)、[Microsoft Windows 型別程式庫](../microsoft-windows-types.md)和[可重現的型別程式庫日期](../type-generation-reproducibility.md)。
+
 <a id="analysis-and-proofs"></a>
 <!-- i18n-section: analysis-and-proofs -->
 ### 分析與證明
@@ -182,7 +184,7 @@ Qt 工作臺把專案寫入與瀏覽交給單一 `neverd-worker`，並在最多�
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 
-Lifter 位於 `lib/lift/<ISA>`，涵蓋 X86、AArch64、ARM、MIPS、RISCV 與 PowerPC，宣告則在 `include/neverd/lift`。目標專用的 LLVM 輸出位於 `lib/backend/llvm/<ISA>`，程式碼產生位於 `lib/backend/codegen/<ISA>`。
+Lifter 位於 `lib/lift/<ISA>`，涵蓋 X86、AArch64、ARM、MIPS、RISCV、PowerPC、SPARC、Xtensa、AVR、M68K 與 SPU，宣告則在 `include/neverd/lift`。目標專用的 LLVM 輸出位於 `lib/backend/llvm/<ISA>`，程式碼產生位於 `lib/backend/codegen/<ISA>`。
 
 共用 pass 的新目標專用規則應放入各目標的資料表，不要寫成內嵌的架構檢查：
 
@@ -190,7 +192,7 @@ Lifter 位於 `lib/lift/<ISA>`，涵蓋 X86、AArch64、ARM、MIPS、RISCV 與 P
 - 呼叫慣例規則是 `lib/ir/med/abi/<ISA>/MedCallConvention<Name>.cpp` 中的 `CallArgumentConvention` 項目，並在 `MedCallConvention.cpp` 註冊。
 - 永不返回的函式依執行階段列於 `include/neverd/libc`。
 
-其他目標各有指南：[MIPS 分析](mips.md)、[RISC-V 與 PowerPC](riscv-powerpc.md)、[EVM 反編譯](evm.md) 與 [Solana SBF 反編譯](sbf.md)。 Motorola 68000、AVR、16 位元 NE 契約以及其他指令規則見[架構細節](architecture-details.md)。
+其他目標各有指南：[MIPS 分析](mips.md)、[RISC-V 與 PowerPC](riscv-powerpc.md)、[SPARC](../sparc.md)、[Xtensa](../xtensa.md)、[AVR](../avr.md)、[Game Boy Advance](../game-boy-advance.md)、[16 位元 NE](../ne.md)、[EVM 反編譯](evm.md) 與 [Solana SBF 反編譯](sbf.md)。受控與位元組碼輸入也各有指南：[Java 產物還原](jvm-recovery.md)、[Python 產物還原](python-recovery.md)、[Lua 原始碼還原](lua-recovery.md)、[WebAssembly](../wasm.md) 與 [.NET 組件](../cil.md)。Motorola 68000 契約以及其他指令規則見[架構細節](architecture-details.md#motorola-68000)。另見 [Cell SPU](architecture-details.md#cell-spu)。面向使用者的指令與 IR 說明見[指令參考](../instruction-reference.md)與[IR 參考](../ir-reference.md)。查詢歸屬與目前限制見 [x87 語意契約](../x87-semantics.md)。
 
 <a id="support-and-test-depth"></a>
 <!-- i18n-section: support-and-test-depth -->
@@ -227,7 +229,7 @@ README 支援矩陣的每一格都已實作，但沒有任何一格窮盡涵蓋�
 | 變更結構化控制流程 | `lib/ir/high` | `NeverDCFGLoopXformTests` 與結構化 C 測試 |
 | 新增 LLVM 轉換 | `lib/pass/ir` 與 `include/neverd/pass/ir` | 聚焦的轉換套件；若 patch 輸出變更，另加 `NeverDPatchFullTests` |
 | 新增 C API 操作 | `include/neverd/sdk/NeverDCAPI.h` 與 `lib/sdk/capi/NeverDCAPI*.cpp`；僅狀態才改 `SessionImpl.h` | SDK 與 CLI 測試；維持 `neverd_last_error` 與配置慣例 |
-| 新增 CLI 命令 | `tools/neverd/NeverDCLIOptions.cpp`、`NeverDCLI.h`、`tools/neverd/cmd/NeverDCmd*.cpp` 以及 `neverd.cpp` 中的分派 | `unittests/semantic/common/CLIEndToEndTests.cpp` |
+| 新增 CLI 命令 | `tools/neverd/NeverDCLIOptions.cpp`、`NeverDCLI.h`、`tools/neverd/cmd/NeverDCmd*.cpp` 以及 `neverd.cpp` 中的分派 | `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` |
 | 變更記憶體安全分析 | `lib/safety`、`include/neverd/safety`、`include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests` 與 `NeverDSafetyIntegrationTests` |
 | 新增語意回歸 | `unittests/semantic` 中的聚焦檔案，並在 `unittests/semantic/CMakeLists.txt` 註冊 | 建置其測試二進位，再執行 `ctest -R` |
 
@@ -268,4 +270,4 @@ README 支援矩陣的每一格都已實作，但沒有任何一格窮盡涵蓋�
 
 對於已核對的契約，當 ISA 相符時 `auto` 會選擇宿主的硬體後端，否則使用 Unicorn。硬體不可用即為錯誤，且執行在產生效應後絕不會切換後端。Linux ARM64 KVM 與 Windows ARM64 WHP 仍有驗證缺口。
 
-見[CPU 執行](cpu-execution.md)、[CPU 執行與來賓環境](emulation.md)、[來賓行程模擬](process-emulation.md)、[macOS/iOS 行程環境](darwin-emulation.md)、[macOS HVF](macos-hvf.md) 與 [Windows 驅動模擬](driver-emulation.md)。
+見[CPU 執行](cpu-execution.md)、[CPU 執行與來賓環境](emulation.md)、[來賓行程模擬](process-emulation.md)、[macOS/iOS 行程環境](darwin-emulation.md)、[macOS HVF](macos-hvf.md) 與 [Windows 驅動模擬](driver-emulation.md)。另見[遠端除錯](../remote-debugging.md)、[Android 原生模擬](../android-native-emulation.md)、[已發布 Android GKI 核心](android-gki-kernels.md)、[Linux 與 Android 核心映像檔和模組](../linux-kernel.md)、[執行階段模組](runtime-modules.md)、[脫殼](unpack.md)、[驅動程式排程](driver-scheduling.md) 與 [離線 QEMU 保存檢查](../qemu-save-snapshot.md)。

@@ -8,6 +8,24 @@
 
 物件檢查器在程式分析開始前讀取本機成品的磁碟結構。CLI、版本 1 C API 與 Qt 工作臺共用查詢、欄位 ID、座標、診斷和驗證規則。 (`neverd_object_inspector_json_v1`)
 
+## Unreal Engine 版本證據
+
+在 **物件檢查器 → 標頭** 中開啟資源或 `Build.version`。對 Windows 模組選擇 **版本資訊**。CLI 和物件檢查器 C API 提供同樣的列。
+
+```sh
+neverd objdump example.uasset --headers --json
+neverd objdump Build.version --headers
+neverd objdump Example.dll --table=version --json
+```
+
+- `summary.unreal_file` 標識[指紋資料庫](../../signatures/engines/unreal/fingerprints.json)中的精確 SHA-256 檔案匹配。UE1 和 UE2 對照標為 `out_of_scope`。匹配一個檔案從不標識其目錄中的其他檔案。
+- `summary.unreal_serialization` 列出小端套件版本前綴的候選系列。多個版本共用或來源表有爭議的值仍保持歧義。僅憑標籤不能確立 UDK 身分。該讀取器不驗證資源的其餘部分。
+- `summary.unreal_build` 記錄清單宣告，包括以物件鍵開頭的緊湊 JSON。零變更清單顯示為 null。PE 版本頁上的 `summary.unreal_module` 把固定檔案版本與單個版本資源中的發行分支比較。不一致即為衝突。僅有數字產品字串不能標識 Unreal。
+
+- 當修飾名以 Unreal 符號表中編目的 MSVC 類/名前綴開頭時，PE 匯入列可帶 `evidence.unreal_symbol`，匯出可帶 `evidence.unreal_symbols`。`import_prefix` 匹配只證明該模組透過匯入表參照該符號。`export_prefix` 匹配只證明該模組發布該名稱。二者都不定位已剝離二進位中的實作，不選擇 ABI，也不產生機器碼模式。
+
+設定 CMake 前先初始化固定的 `signatures` 子模組，以便把表嵌入檢查器。缺失子模組初始化後需重新設定。沒有這些表時，套件和清單報告顯示 `unreal_database: false`，並保留已儲存欄位而不推斷系列。這些唯讀結果從不選擇 ABI，也不套用函式名稱。
+
 ## 檢查成品
 
 ```sh

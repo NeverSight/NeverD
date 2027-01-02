@@ -19,9 +19,9 @@ symbols with `rg -n`, then read the surrounding section.
 | Task | Read first |
 | --- | --- |
 | Implement or review code | [Implementation principles](docs/development-principles.md), especially validation and speculative defenses |
-| Locate code or change shared semantics, ISA/format behavior, or pipeline ownership | [Where to edit](docs/architecture.md#where-to-edit) and the relevant architecture section |
+| Locate code or change shared semantics, ISA/format behavior, or pipeline ownership | [Where to edit](docs/architecture.md#where-to-edit) and the relevant contract in [architecture details](docs/architecture-details.md) |
 | Configure/build or change dependencies | [Build profiles](CONTRIBUTING.md#choose-a-build-profile) and [dependency refresh behavior](CONTRIBUTING.md#process-allocator) |
-| Choose tests, targets, labels, or fixtures | [Test layout](docs/testing.md#test-layout) and [incremental CTest workflow](docs/testing.md#incremental-ctest-workflow) |
+| Choose tests, targets, labels, or fixtures | [Test layout](docs/testing.md#test-layout), [incremental CTest workflow](docs/testing.md#incremental-ctest-workflow) and [testing details](docs/testing-details.md) |
 | Change C/C++ code, headers, limits, or defaults | [Code style](CONTRIBUTING.md#code-style), including header layout and policy ownership |
 | Change a hot path, container, index, parallel loop, cache or threshold; claim or review a speedup | [Performance skill](.agents/skills/neverd-performance/SKILL.md) |
 | Diagnose normal/F5 vs Fast failures, rejected-incomplete functions, or instruction-local inline assembly recovery | [Instruction recovery skill](.agents/skills/neverd-instruction-recovery/SKILL.md) |

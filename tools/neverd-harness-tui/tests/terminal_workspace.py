@@ -70,6 +70,12 @@ def exercise(tui, cli, root, server):
         view.expect("草稿🗂!Z", "Project notes")
         view.write(CTRL_B + b"Deliberations\r")
         view.expect("independent draft", "Side answer.")
+        view.resize(28, 20)
+        narrow = view.expect("↳ Deliberations", "independent draft")
+        assert "↳ Deliberations" in narrow.splitlines()[0]
+        view.resize(125)
+        wide = view.expect("Side chat  /  Deliberations", "Project notes", "independent draft")
+        assert "Side chat  /  Deliberations" in wide.splitlines()[0]
         command(view, "messages Side answer", "Message actions", "Side answer.")
         view.write(b"\r")
         view.expect("Quote in the main conversation draft")

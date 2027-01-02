@@ -9898,6 +9898,39 @@ TEST_P(LinuxKernelExecution, StringSearchUsesGKIIntegerWidthForMemscan) {
       "0x3");
 }
 
+TEST_P(LinuxKernelExecution, BinaryCompareStopsAfterTheFirstUnequalPair) {
+  for (auto Fixture : {"strings-O0.ko", "strings-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, R"(,"heap":{"size":8192,"fill":97})",
+                        R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &R = *Scene->Run;
+    ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
+    constexpr auto Middle = HeapBase + 4096;
+    constexpr auto End = Middle + 4096;
+    ASSERT_EQ(llvm::toString(R.writeMemory(Middle - 1, {0, 128, 255})), "");
+    ASSERT_EQ(llvm::toString(R.writeMemory(End - 3, {0, 128, 254})), "");
+    GuestInvocationRequest Call;
+    Call.ABI = ABI;
+    Call.Entry = symbol(R, "guest_bcmp");
+    auto Check = [&](uint64_t A, uint64_t B, uint64_t Count, bool Different) {
+      Call.Arguments = {{A, {}}, {B, {}}, {Count, {}}};
+      ASSERT_EQ(llvm::toString(R.invoke(Call)), "");
+      auto Stop = llvm::cantFail(R.run());
+      ASSERT_TRUE(Stop.Invocation) << Stop.Diagnostic;
+      EXPECT_EQ(Stop.Invocation->Value, uint64_t(Different));
+    };
+    Check(0, 0, 0, false);
+    Check(Middle - 1, End - 3, 2, false);
+    Check(Middle - 1, End - 3, 3, true);
+    Check(End - 3, Middle - 1, 4096, true);
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getObject("kernel_calls")->getString("bcmp"), "0x4");
+    EXPECT_EQ(O.getString("helper_bytes"), "0x10");
+  }
+}
+
 TEST_P(LinuxKernelExecution, StringSearchStopsAtTheMatchOrBound) {
   auto Scene = create("strings-O2.ko", R"(,"heap":{"size":8192,"fill":97})",
                       R"({"pause_stages":["loaded"]})");

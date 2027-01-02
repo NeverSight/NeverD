@@ -222,6 +222,9 @@ template <class ELFT> class ELFInspector {
         Out.addSymbol(
             Search, &Symbol - Table->data(), *Name, Symbol.st_value,
             [&](Field &Row) {
+              if (auto Evidence = unrealItaniumSymbolEvidence(
+                      *Name, "itanium_symbol_prefix"))
+                Row.Evidence["unreal_symbol"] = std::move(*Evidence);
               Row.Encoding = Out.fileSpan(&Symbol, sizeof(Symbol));
               Row.ByteOrder = Order;
               if (Header.e_type != ELF::ET_REL &&

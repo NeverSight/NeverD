@@ -436,6 +436,26 @@ void repeated(compat_other_t other);
             (root / "conflict.h").write_text("typedef u64 compat_long_t;\n")
             self.assertEqual(list(public_declarations(build, config, True)), [])
 
+    def test_explicit_integer_specifiers_keep_their_c_types(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "integers.h"
+            h.write_text("""
+signed short int read_value(signed, short int v, signed short count);
+signed long int offset(signed long n, unsigned long int limit);
+signed long long int scale(signed long long a, long long int b, unsigned long long int c);
+unsigned short int mask(const signed long int *words);
+long int offset(long n, unsigned long limit);
+long mixed(signed long x);
+long mixed(long long int x);
+unsigned signed long invalid(void);
+int duplicate(signed long int int);
+int plain(char c);
+""", encoding="ascii")
+            self.assertEqual(header_prototypes([h]), {
+                "read_value": "siss", "offset": "llm", "scale": "xxxy",
+                "mask": "tPKl",
+            })
+
     def test_scalar_aliases_require_their_configured_width(self):
         with tempfile.TemporaryDirectory() as folder:
             header = Path(folder) / "public.h"

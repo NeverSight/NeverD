@@ -1914,13 +1914,18 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       if (Symbol.starts_with("__kvm_nvhe_handle___") ||
           Symbol == "__kvm_nvhe___kvm_hyp_init")
         HostHandlers.emplace_back(I, Symbol.str());
-      if (auto ABI = routineABI(Symbol))
-        Routines.push_back({Symbol.str(), I, *ABI});
-      else if (Symbol.starts_with("poly1305_") &&
-               Type ==
-                   ((Symbol == "poly1305_mult" || Symbol == "poly1305_splat")
-                        ? 't'
-                        : 'T'))
+      if (auto ABI = routineABI(Symbol)) {
+        // A terminal kernel contract belongs to its public definition.
+        // A private or weak homonym can be an ordinary returning routine.
+        // Compiler runtime failures are terminal wherever they are defined.
+        if (Type == 'T' || libc::isNoReturnWhereverDefined(Symbol) ||
+            !aarch64LinuxNoReturnRoutine(*ABI))
+          Routines.push_back({Symbol.str(), I, *ABI});
+      } else if (Symbol.starts_with("poly1305_") &&
+                 Type ==
+                     ((Symbol == "poly1305_mult" || Symbol == "poly1305_splat")
+                          ? 't'
+                          : 'T'))
         Routines.push_back({Symbol.str(), I, std::nullopt});
       else if ((Type == 'T' &&
                 (Symbol == "primary_entry" || smcccBankABI(Symbol) ||
@@ -2368,9 +2373,15 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   }
   Symbols.Routines.reserve(Routines.size());
   for (auto &Routine : Routines) {
-    if (const auto [Entry, Size] = bounds(Routine.Index); Entry != InvalidVA)
+    if (const auto [Entry, Size] = bounds(Routine.Index); Entry != InvalidVA) {
+      // A versioned routine ABI is part of the kernel's external interface.
+      // Do not let a local, weak or aliased spelling claim that contract.
+      if (Routine.ABI && hasVectorABIVariants(*Routine.ABI) &&
+          !Symbols.soleTextLabel(Entry, Routine.Name, /*RequireGlobal=*/true))
+        continue;
       Symbols.Routines.push_back(
           {std::move(Routine.Name), Entry, Size, Routine.ABI});
+    }
   }
   return Symbols;
 }
@@ -2656,6 +2667,33 @@ std::string KernelSymbols::entryName(llvm::ArrayRef<uint8_t> Group,
       return Label.str();
   }
   return {};
+}
+
+bool KernelSymbols::soleTextLabel(va_t Address, llvm::StringRef Name,
+                                  bool RequireGlobal) const {
+  bool Found = false, Conflict = false;
+  forEachAddress([&](va_t Begin, va_t, KernelAddressKind Kind,
+                     llvm::ArrayRef<uint8_t> Group) {
+    if (Begin != Address || (Kind != KernelAddressKind::Text &&
+                             Kind != KernelAddressKind::LocalText))
+      return;
+    size_t Pos = 0;
+    while (Pos < Group.size()) {
+      KernelName Label;
+      if (!expandName(nextEncodedName(Group, Pos, ExtendedNameLengths), Tokens,
+                      Label) ||
+          !llvm::StringRef("TtWw").contains(Label.front()))
+        continue;
+      const bool Binding = RequireGlobal
+                               ? Label.front() == 'T'
+                               : Label.front() == 'T' || Label.front() == 't';
+      if (llvm::StringRef(Label).drop_front() == Name && Binding)
+        Found = true;
+      else
+        Conflict = true;
+    }
+  });
+  return Found && !Conflict;
 }
 
 static bool isTextName(llvm::StringRef Name) {

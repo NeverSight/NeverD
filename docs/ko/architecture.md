@@ -1,6 +1,6 @@
 **언어**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: 80284fbf9a1150bbe9079d0721542a6f9f02c799824c4e35e381a77b448f251c -->
+<!-- i18n-source: b3d2add07fb9650a7085a7d2cb75c6fb48b40734914d71ec4ed89ae64c0caf3f -->
 
 [← 문서 인덱스](README.md)
 
@@ -116,6 +116,8 @@ Qt 워크벤치는 프로젝트 쓰기와 탐색을 하나의 `neverd-worker`에
 | `lib/sigs` | 시그니처 파싱, 데이터베이스와 매칭 |
 | `lib/libc` | C 라이브러리 루틴의 호출 모델 |
 
+[로컬 타입 경계](../architecture-details.md#local-types-boundary), [Microsoft Windows 타입 라이브러리](../microsoft-windows-types.md), [재현 가능한 타입 라이브러리 날짜](../type-generation-reproducibility.md)를 보세요.
+
 <a id="analysis-and-proofs"></a>
 <!-- i18n-section: analysis-and-proofs -->
 ### 분석과 증명
@@ -182,7 +184,7 @@ Qt 워크벤치는 프로젝트 쓰기와 탐색을 하나의 `neverd-worker`에
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 
-리프터는 X86, AArch64, ARM, MIPS, RISCV, PowerPC에 대해 `lib/lift/<ISA>`에 있으며, 선언은 `include/neverd/lift`에 있습니다. 대상별 LLVM 방출은 `lib/backend/llvm/<ISA>`에, 코드 생성은 `lib/backend/codegen/<ISA>`에 있습니다.
+리프터는 X86, AArch64, ARM, MIPS, RISCV, PowerPC, SPARC, Xtensa, AVR, M68K, SPU에 대해 `lib/lift/<ISA>`에 있으며, 선언은 `include/neverd/lift`에 있습니다. 대상별 LLVM 방출은 `lib/backend/llvm/<ISA>`에, 코드 생성은 `lib/backend/codegen/<ISA>`에 있습니다.
 
 공유 패스의 새 대상별 규칙은 인라인 아키텍처 검사 대신 대상별 표에 두세요.
 
@@ -190,7 +192,7 @@ Qt 워크벤치는 프로젝트 쓰기와 탐색을 하나의 `neverd-worker`에
 - 호출 규약 규칙은 `CallArgumentConvention` 항목이며 `lib/ir/med/abi/<ISA>/MedCallConvention<Name>.cpp`에 있고, `MedCallConvention.cpp`에 등록됩니다.
 - 반환하지 않는 함수는 `include/neverd/libc` 아래에서 런타임별로 나열됩니다.
 
-다른 대상에는 전용 가이드가 있습니다. [MIPS 분석](mips.md), [RISC-V와 PowerPC](riscv-powerpc.md), [EVM 디컴파일](evm.md), [Solana SBF 디컴파일](sbf.md). Motorola 68000, AVR, 16비트 NE 계약과 나머지 명령 규칙은 [아키텍처 세부 사항](architecture-details.md)에 있습니다.
+다른 대상에는 전용 가이드가 있습니다. [MIPS 분석](mips.md), [RISC-V와 PowerPC](riscv-powerpc.md), [SPARC](../sparc.md), [Xtensa](../xtensa.md), [AVR](../avr.md), [Game Boy Advance](../game-boy-advance.md), [16비트 NE](../ne.md), [EVM 디컴파일](evm.md), [Solana SBF 디컴파일](sbf.md). 관리 입력과 바이트코드 입력에도 전용 가이드가 있습니다. [Java 산출물 복원](jvm-recovery.md), [Python 산출물 복원](python-recovery.md), [Lua 소스 복원](lua-recovery.md), [WebAssembly](../wasm.md), [.NET 어셈블리](../cil.md). Motorola 68000 계약과 나머지 명령 규칙은 [아키텍처 세부 사항](architecture-details.md#motorola-68000)에 있습니다. [Cell SPU](architecture-details.md#cell-spu)도 보세요. 사용자를 위한 명령과 IR 설명은 [명령 참조](../instruction-reference.md)와 [IR 참조](../ir-reference.md)에 있습니다. 조회 소유와 현재 제한은 [x87 의미 계약](../x87-semantics.md)을 보세요.
 
 <a id="support-and-test-depth"></a>
 <!-- i18n-section: support-and-test-depth -->
@@ -227,7 +229,7 @@ README 지원 행렬의 모든 칸은 구현되어 있지만, 어떤 칸도 모�
 | 구조화된 제어 흐름 변경 | `lib/ir/high` | `NeverDCFGLoopXformTests`와 구조화 C 테스트 |
 | LLVM 변환 추가 | `lib/pass/ir`와 `include/neverd/pass/ir` | 집중 변환 스위트. 패치 출력이 바뀌면 `NeverDPatchFullTests`도 |
 | C API 연산 추가 | `include/neverd/sdk/NeverDCAPI.h`와 `lib/sdk/capi/NeverDCAPI*.cpp`. 상태만 바꿀 때는 `SessionImpl.h` | SDK와 CLI 테스트. `neverd_last_error`와 할당 관례를 유지 |
-| CLI 명령 추가 | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp`와 `neverd.cpp`의 디스패치 | `unittests/semantic/common/CLIEndToEndTests.cpp` |
+| CLI 명령 추가 | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp`와 `neverd.cpp`의 디스패치 | `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` |
 | 메모리 안전 분석 변경 | `lib/safety`, `include/neverd/safety`, `include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests`와 `NeverDSafetyIntegrationTests` |
 | 의미론 회귀 추가 | `unittests/semantic`의 집중 파일. `unittests/semantic/CMakeLists.txt`에 등록 | 해당 테스트 바이너리를 빌드한 뒤 `ctest -R` 실행 |
 
@@ -268,4 +270,4 @@ README 지원 행렬의 모든 칸은 구현되어 있지만, 어떤 칸도 모�
 
 검사된 계약에서는 `auto`가 ISA가 맞으면 호스트의 하드웨어 백엔드를, 그렇지 않으면 Unicorn을 고릅니다. 사용할 수 없는 하드웨어는 오류이며, 실행은 효과가 발생한 뒤에 백엔드를 바꾸지 않습니다. Linux ARM64 KVM과 Windows ARM64 WHP에는 아직 검증 공백이 있습니다.
 
-[CPU 실행](cpu-execution.md), [CPU 실행과 게스트 환경](emulation.md), [게스트 프로세스 에뮬레이션](process-emulation.md), [macOS/iOS 프로세스 환경](darwin-emulation.md), [macOS HVF](macos-hvf.md), [Windows 드라이버 에뮬레이션](driver-emulation.md)을 보세요.
+[CPU 실행](cpu-execution.md), [CPU 실행과 게스트 환경](emulation.md), [게스트 프로세스 에뮬레이션](process-emulation.md), [macOS/iOS 프로세스 환경](darwin-emulation.md), [macOS HVF](macos-hvf.md), [Windows 드라이버 에뮬레이션](driver-emulation.md)을 보세요. 또한 [원격 디버깅](../remote-debugging.md), [Android 네이티브 에뮬레이션](../android-native-emulation.md), [배포된 Android GKI 커널](android-gki-kernels.md), [Linux 및 Android 커널 이미지와 모듈](../linux-kernel.md), [런타임 모듈](runtime-modules.md), [언패킹](unpack.md), [드라이버 스케줄링](driver-scheduling.md), [오프라인 QEMU 저장 검사](../qemu-save-snapshot.md)를 보세요.

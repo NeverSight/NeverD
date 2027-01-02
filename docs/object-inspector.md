@@ -28,7 +28,7 @@ neverd objdump Example.dll --table=version --json
   package version prefix. A value shared by several releases or disputed
   by source tables remains ambiguous. A tag alone cannot establish UDK
   identity. This reader does not validate the rest of the asset.
-- `summary.unreal_build` records a manifest declaration. A zero changelist
+- `summary.unreal_build` records a manifest declaration, including compact JSON that begins with an object key. A zero changelist
   appears as null. `summary.unreal_module` on the PE version page compares
   the fixed file version with the release branch in a single version
   resource. A disagreement is a conflict. Numeric product strings alone
@@ -38,8 +38,13 @@ neverd objdump Example.dll --table=version --json
   catalogued MSVC class/name prefix from the Unreal symbol table. An
   `import_prefix` match proves only that this module references the symbol
   through its import table. An `export_prefix` match proves only that the
-  module publishes that name. Neither result locates an implementation in a
-  stripped binary, chooses an ABI, or creates a machine-code pattern.
+  module publishes that name. ELF and Mach-O symbol rows can carry
+  `evidence.unreal_symbol` when a symbol begins with the catalogued Itanium
+  class/name prefix for the same declaration; the comparison removes Mach-O's
+  leading symbol underscore. An `itanium_symbol_prefix` match proves only that
+  the name appears in that symbol table. None of these results locates an
+  implementation in a stripped binary, chooses an ABI, or creates a
+  machine-code pattern.
 
 Initialize the pinned `signatures` submodule before configuring CMake to
 embed its tables in the inspector. Reconfigure after initializing a missing

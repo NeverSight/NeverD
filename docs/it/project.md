@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center">
 
@@ -263,6 +263,7 @@ neverd <command> [options] <binary>
 | `decompile --func ADDR --stack-offset-names` | `.c` | Assegna i nomi alle variabili locali indipendenti in base allo [scostamento dal puntatore dello stack (SP) all’ingresso della funzione](../gui-stack-frame.md), ad esempio `local_C` per SP − 12 |
 | `decompile --devirtualize` | `.c` + JSON opzionale | Recupero sperimentale di interpreti x64; richiede `--func`; vedi il [contratto e gli esempi](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudocodice veloce per la lettura; non ricompilabile |
+| `decompile --inline-asm` | text / JSON | Elenco in sola lettura nella firma della funzione; `--asm-syntax=auto|intel|att` su x86; `--language=c` impone il wrapper C |
 | `wasm` | `.c` / JSON | [Moduli binari WebAssembly](../wasm.md) |
 | `cil` | `.c` / JSON | [Assembly .NET gestiti](../cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [Profili di decodifica esterni e osservazioni limitate](../bytecode-profiles.md) |
@@ -272,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Recupero del sorgente Lua, LuaJIT e Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Sperimentale: [Android](android.md), [iOS](ios.md) |
 | `patch` | binario | Riscrive il codice macchina |
+| `patch-bytes` | binario | Anteprima, applicazione, ripristino o esportazione di patch di byte sul posto |
+| `ne` | elenco / C | [Moduli NE a 16 bit](../ne.md) |
+| `unpack` | binario | [Spacchettamento degli eseguibili compressi](unpack.md) |
 
 Per l’ispezione, `decompile --func` (output C predefinito) e le pagine C e da LLVM a C del workbench conservano una vista parziale se un’istruzione impedisce il lifting completo. La vista mostra lo pseudocodice per istruzione e segnala i punti rifiutati con assembly inline e indirizzi. Una lunghezza sconosciuta interrompe solo quel percorso, non gli altri blocchi noti. Il listato non è ricompilabile come C. `--check-all`, l’output dell’intera unità e il lifting nativo continuano a segnalare il rifiuto originale.
 
@@ -286,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# Istruzioni native in sola lettura nella firma della funzione
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # Recupero di interpreti
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -318,26 +325,49 @@ Una dichiarazione in conflitto con i metadati verificati del binario fa fallire 
 |---------|-------|
 | `info` / `dashboard` / `headers` | Metadati e panoramica |
 | `funcs` | Funzioni individuate |
+| `identify` | Modi in cui NeverD può caricare un file, come nella finestra di caricamento |
 | `disasm` | Disassembla una funzione per nome o indirizzo con `--func`; aggiungi `--instruction` e un indirizzo esadecimale per ispezionarne il LowIR recuperato |
+| `objdump` / `objedit` | [Ispettore oggetti](object-inspector.md) |
+| `isa` | [Spiegare le istruzioni macchina nelle 11 lingue dell’interfaccia](../instruction-reference.md) |
+| `ir` | [Spiegare le operazioni LowIR e MedIR nelle 11 lingue dell’interfaccia](../ir-reference.md) |
 | `sym-explore` | Esplorazione limitata dei percorsi del LowIR nativo (`--func`; output JSON) |
+| `concolic` | Semi di rami condizionali LowIR verificati tramite riesecuzione |
+| `simplify` | [Semplificare un’espressione a vettore di bit](solver.md) |
+| `optimize-ir` | Ottimizzare LLVM IR testuale in modo transazionale |
 | `scan --gguf` | [Ispezionare modelli locali, confrontare tensori e verificare una ricostruzione GGUF separata](model-scan.md) |
 | `scan` | [Controllare la durata degli oggetti, l’inizializzazione, i limiti e le stringhe di formato (JSON)](memory-safety-scan.md) |
 | `hex` | Dump esadecimale a partire da un indirizzo |
 | `cfg` / `callgraph` | CFG / grafo delle chiamate (JSON; DOT o SVG opzionali) |
+| `paths` | Percorsi di chiamata tra funzioni tramite punti di passaggio |
+| `calltree` | Chiamanti e chiamati di una funzione, fino a una profondità scelta |
 | `xrefs` | Riferimenti incrociati |
 | `switches` | Tabelle di salto degli `switch` dall’analisi dell’intero programma |
+| `types` | Tipi locali, layout e resa del sorgente |
+| `items` | Definire o elencare elementi di dati |
+| `operands` | Mostrare gli operandi in una base scelta, o elencare quei formati |
+| `function-edits` | Creare, eliminare o elencare modifiche di funzioni |
+| `analysis-sections` | [Elencare, aggiungere o rimuovere sezioni di immagine di analisi](analysis-sections.md) |
 | `strings` / `search` | Stringhe / ricerca di byte o testo |
 | `imports` / `exports` / `symbols` / `relocs` | Tabelle |
 | `segments` / `sections` / `entrypoints` | Layout |
 | `diff` | Confronta due binari (`-a` / `-b`) |
+| `lineage` | [Tracciare funzioni attraverso confronti di binari conservati](../binary-diff-lineage.md) |
 | `bench` | Harness di benchmark (tempi in JSON) |
 | `sigmaker` / `sigmaker --verify` | Generatore di `.pat` da librerie statiche |
 | `emulate` | [Emulazione dei processi guest](process-emulation.md) |
+| `emulate-driver` | [Emulazione dei driver Windows](driver-emulation.md) |
+| `execution` | [Controllare un carico persistente con righe JSON](runtime-modules.md) |
+| `cpu-capabilities` | [Interrogare configurazione, capacità e backend della CPU](cpu-execution.md) |
+| `x87-capabilities` | [Riportare le capacità semantiche x87 delimitate](../x87-semantics.md) |
+| `translate-object` | [Compilare un sottoinsieme x86-64 limitato in un oggetto AArch64 verificato](architecture-details.md) |
+| `debug` | [Debug remoto](../remote-debugging.md) |
 | `sigs` | Pattern di firme (`--auto`) |
+| `modules` | Ispezionare o convalidare risorse esplicite dei moduli di runtime |
 | `rename` / `annotate` / `bookmarks` | Annotazioni di sessione |
 | `export` | Esporta i risultati |
 | `arch` | [Mostrare il disassemblato, il grafo del flusso di controllo o lo pseudocodice con un plugin Python per il processore (esempi Tiny8 e Zenella)](architecture-plugins.md) |
 | `plugins` | Elenca o esegue i plugin |
+| `setup-git` / `merge-project` | Preparare la condivisione git e l’unione a tre vie dei progetti NeverD |
 
 La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme](signature-selection.md)). `sigs --fetch` installa la libreria in `signature/` accanto al programma o alla `.app`. Solo i pacchetti macOS firmati con certificato usano Application Support dell’utente. Nel terminale, `sigs --fetch` mostra le dimensioni del download e chiede conferma. Usa `--yes` per scaricare senza conferma. Questa opzione è obbligatoria se lo standard input non è un terminale. Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
 
@@ -372,7 +402,7 @@ Registra una sola volta i server MCP locali su stdio e i plugin di processo nel 
 
 ## Contribuire
 
-Tutto lo sviluppo confluisce nel branch **`dev`**. [CONTRIBUTING.md](CONTRIBUTING.md) descrive la configurazione, le build Release e Debug, lo stile, i test mirati e i requisiti per le pull request. Le guide all’[architettura](architecture.md) e ai [test](testing.md) collegano le modifiche più comuni al codice e alle suite di test che ne sono responsabili.
+Tutto lo sviluppo confluisce nel branch **`dev`**. [CONTRIBUTING.md](CONTRIBUTING.md) descrive la configurazione, le build Release e Debug, lo stile, i test mirati e i requisiti per le pull request. Le guide all’[architettura](architecture.md), ai [dettagli di architettura](architecture-details.md), ai [principi di implementazione](../development-principles.md), ai [test](testing.md) e ai [dettagli dei test](testing-details.md) collegano le modifiche più comuni al codice e alle suite di test che ne sono responsabili.
 
 <!-- i18n-section: license -->
 

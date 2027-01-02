@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # Contribuir a NeverD
 
@@ -15,8 +15,8 @@ Siga la [guía de atribución](ATTRIBUTION.md), identifique la fuente original
 y la revisión del material reutilizado, y compruebe su licencia antes de enviarlo.
 Mantenga los avisos de terceros bajo sus licencias originales.
 
-Antes de editar, lea la [guía de arquitectura](architecture.md). Use la
-[guía de pruebas](testing.md) para elegir suites y la
+Antes de editar, lea la [guía de arquitectura](architecture.md) y los [detalles de arquitectura](architecture-details.md). Lea los [principios de implementación](../development-principles.md) antes de cambiar código. Use la
+[guía de pruebas](testing.md) para elegir suites, los [detalles de pruebas](testing-details.md) para las pruebas de cada suite y la
 [hoja de ruta](roadmap.md) para consultar el trabajo de producto
 planificado.
 

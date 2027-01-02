@@ -1,6 +1,6 @@
 **Languages**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # NeverD への貢献
 
@@ -14,9 +14,8 @@ NeverD はセマンティクスを最優先するバイナリ解析プロジェ�
 リビジョンを明記し、提出前にライセンスを確認してください。
 第三者に関する表示は、その元のライセンスに従って保持してください。
 
-編集前に[アーキテクチャガイド](architecture.md)を読んでください。
-スイートの選択には[テストガイド](testing.md)、製品計画には
-[ロードマップ](roadmap.md)を参照してください。
+編集前に[アーキテクチャガイド](architecture.md)と[アーキテクチャ詳細](architecture-details.md)を読んでください。コードを変更する前に[実装原則](../development-principles.md)を読んでください。
+スイートの選択には[テストガイド](testing.md)と[テスト詳細](testing-details.md)、製品計画には[ロードマップ](roadmap.md)を参照してください。
 
 <!-- i18n-section: prerequisites -->
 ## 前提条件

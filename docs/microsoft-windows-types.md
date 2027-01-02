@@ -464,3 +464,5 @@ build-release/bin/NeverDAAPCS64CallContractTests
 Run the type suite both with and without the optional official input. The
 public ARM64 driver fixture exercises the NDIS import contracts through both
 HighC and LLVMC. Export names alone never supply parameter types.
+
+Generated library notices can pin a UTC date with `SOURCE_DATE_EPOCH`. See [reproducible type-library dates](type-generation-reproducibility.md).

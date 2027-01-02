@@ -26,6 +26,10 @@ TYPES = {
     "long": "l", "long int": "l", "unsigned long": "m", "size_t": "m",
     "s64": "x", "__s64": "x", "long long": "x",
     "u64": "y", "__u64": "y", "unsigned long long": "y",
+    "signed": "i", "short int": "s", "signed short": "s", "signed short int": "s",
+    "unsigned short int": "t", "signed long": "l", "signed long int": "l",
+    "unsigned long int": "m", "signed long long": "x", "long long int": "x",
+    "signed long long int": "x", "unsigned long long int": "y",
     "phys_addr_t": "y", "resource_size_t": "y", "dma_addr_t": "y",
     # Fixed arm64 aliases from Linux 5.10 types.h, asm-generic/posix_types.h
     # and the scalar time, networking and memory interfaces.
@@ -439,10 +443,6 @@ def register_type(text, result, config, aliases=None):
     plain = normalized.replace("* const *", "* *")
     if plain != normalized and public_type(plain, result, config):
         return "Pv"
-    # A trailing int is optional in the ordinary long integer spellings.
-    canonical = re.sub(r"^(unsigned )?(long(?: long)?) int\b", r"\1\2", normalized)
-    if canonical != normalized:
-        return public_type(canonical, result, config)
     if aliases and (alias := ALIAS.fullmatch(normalized)):
         if (alias[2] in KEYWORDS or alias[1] in KEYWORDS or alias[1] in TYPES or
                 (result and alias[2])):

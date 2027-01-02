@@ -77,6 +77,11 @@ size_t pairVariadicImportJumps(BinaryImage &Img);
 /// Shared by all loaders (COFF IAT thunks, ELF PLT stubs).
 void scanImportThunks(BinaryImage &Img);
 
+/// Register direct-call targets proved by validated AArch64 Linux
+/// alternative replacement code. The call evidence is stronger than the
+/// missing kallsyms label or prologue of small assembly helpers.
+void scanAArch64LinuxReplacementCalls(BinaryImage &Img);
+
 /// Scan executable segments for padding boundaries (int3 / zero runs)
 /// and register functions at the first plausible prologue after each gap.
 void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress = {});
@@ -268,6 +273,7 @@ inline void runPostLoadDiscovery(BinaryImage &Img,
     scanX86HotpatchEntries(Img, Progress);
     Progress.check();
     Progress.report("load-discovery", 0, 1, "padding boundaries");
+    scanAArch64LinuxReplacementCalls(Img);
     scanPaddingBoundaries(Img, Progress);
     Progress.check();
     Progress.report("load-discovery", 0, 1, "data function pointers");

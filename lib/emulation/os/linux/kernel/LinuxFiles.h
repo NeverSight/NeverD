@@ -511,6 +511,9 @@ private:
                                                 ProcessResult &Result);
   std::optional<uint64_t> closeRange(uint32_t First, uint32_t Last,
                                      uint32_t Flags, ProcessResult &Result);
+  std::optional<uint64_t> syncFile(ServiceKind Kind, uint32_t FD,
+                                   uint64_t Offset, uint64_t Bytes,
+                                   uint32_t Flags, ProcessResult &Result) const;
   std::optional<uint64_t> duplicate(ServiceKind Kind, uint32_t Old,
                                     uint32_t New, uint32_t Flags,
                                     ProcessResult &Result);

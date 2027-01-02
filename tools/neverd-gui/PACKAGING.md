@@ -150,6 +150,8 @@ references. The `wasm`, `cil`, `bytecode`, `bytecode-observe`, `sigmaker` and
 file-based process request. Keep the matching runtime libraries and the skill
 tree when moving or updating an installation.
 
+On macOS the standalone CLI archive embeds CPython and omits Tcl/Tk, tkinter and idle. The CLI does not use them, and the python.org Tcl framework cannot be ad-hoc signed because it carries unsigned helper scripts.
+
 Both Windows ZIPs must contain `bin/neverd.exe` at the archive root. Keep
 the version in the filename, not in a wrapper directory: older updaters
 rename the staging directory in place and cannot move a nested payload.

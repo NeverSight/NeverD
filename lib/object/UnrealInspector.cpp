@@ -43,7 +43,7 @@ struct Fingerprint {
 };
 
 struct APISymbol {
-  StringLiteral ID, Feature, Name, QualifiedName, Prefix;
+  StringLiteral ID, Feature, Name, QualifiedName, Prefix, ItaniumPrefix;
 };
 
 #ifdef NEVERD_UNREAL_DATABASE
@@ -56,10 +56,12 @@ constexpr ArrayRef<APISymbol> APISymbols;
 
 } // namespace
 
-std::optional<json::Object> unrealSymbolEvidence(StringRef Symbol,
-                                                 StringRef Lane) {
+static std::optional<json::Object> apiSymbolEvidence(StringRef Symbol,
+                                                     StringRef Lane,
+                                                     bool Itanium) {
   for (const auto &Record : APISymbols) {
-    if (!Symbol.starts_with(Record.Prefix))
+    const StringLiteral &Prefix = Itanium ? Record.ItaniumPrefix : Record.Prefix;
+    if (!Symbol.starts_with(Prefix))
       continue;
     return json::Object{{"id", Record.ID.str()},
                         {"feature", Record.Feature.str()},
@@ -68,6 +70,16 @@ std::optional<json::Object> unrealSymbolEvidence(StringRef Symbol,
                         {"match", Lane.str()}};
   }
   return std::nullopt;
+}
+
+std::optional<json::Object> unrealSymbolEvidence(StringRef Symbol,
+                                                 StringRef Lane) {
+  return apiSymbolEvidence(Symbol, Lane, false);
+}
+
+std::optional<json::Object> unrealItaniumSymbolEvidence(StringRef Symbol,
+                                                        StringRef Lane) {
+  return apiSymbolEvidence(Symbol, Lane, true);
 }
 
 void inspectUnrealFingerprint(Report &Out) {

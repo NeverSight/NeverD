@@ -14,6 +14,12 @@ The full-screen workspace uses the Harness GUI's graphite reading colors.
 The welcome mark collapses in small windows. At 100 columns or more, opening
 an evidence record shows it beside the conversation. Narrower terminals give
 the record the full width. Press Esc to return to the same conversation.
+When the header cannot fit both names, it keeps the active conversation
+title. The header and conversation lists keep both ends of long names
+so a version number or other identifying suffix stays visible. When you
+search for a word in the middle, the list shows that word and keeps
+the suffix when space allows. In a narrow side chat, **↳** marks the
+side chat title. Press Esc while composing to return to the main chat.
 
 On 16-color terminals the NeverD label and code keywords use the terminal's
 bright yellow. Set `NO_COLOR=1` to use your terminal's default colors.

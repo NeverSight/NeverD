@@ -214,12 +214,12 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       !GPIOAccess && !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
-           .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
-                   "__memmove",  "__memset", "strlen",         "strnlen",
-                   "strcpy",     "strncpy",  "strscpy",        "sized_strscpy",
-                   "strlcpy",    "strlcat",  "strnchr",        "strchr",
-                   "memcmp",     "strcmp",   "strncmp",        "memchr",
-                   "memchr_inv", "strrchr",  "check_signature"},
+           .Cases({"memcpy",     "memmove",  "memset",          "__memcpy",
+                   "__memmove",  "__memset", "strlen",          "strnlen",
+                   "strcpy",     "strncpy",  "strscpy",         "sized_strscpy",
+                   "strlcpy",    "strlcat",  "strnchr",         "strchr",
+                   "memcmp",     "strcmp",   "strncmp",         "memchr",
+                   "memchr_inv", "strrchr",  "check_signature", "bcmp"},
                   true)
            .Cases({"nla_memcpy", "nla_strscpy", "nla_strlcpy"}, true)
            .Cases({"rcu_barrier", "mmu_notifier_synchronize",

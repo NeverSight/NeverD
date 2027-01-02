@@ -268,8 +268,10 @@ void WorkspaceScreen::sessions(QString filter) {
         }
         if (!field(row, "lastMessageAt").isEmpty())
           parts << localStamp(field(row, "lastMessageAt"), true);
-        choose((current ? "* " : "  ") + parts.join("  ·  "),
+        const QString marker = current ? "* " : "  ";
+        choose(marker + parts.join("  ·  "),
                [this, projectId, id] { openSession(projectId, id); });
+        Choices.back().ChatTitleEnd = marker.size() + parts.first().size();
         Choices.back().Aliases =
             projectId + " " + id + " " + field(project, "directory");
         Choices.back().FullTitle = parts.first();
@@ -465,12 +467,15 @@ void WorkspaceScreen::sideChats() {
     auto title = field(row, "title");
     if (title.isEmpty())
       title = guiText("Main", "Side chat") + "  ·  " + id.left(8);
+    auto caption = (id == SideId ? "• " : "  ") + title;
+    const auto titleEnd = caption.size();
     if (row.value("running").toBool())
-      title += "  ·  " + guiText("ConversationPicker", "Running");
-    choose((id == SideId ? "• " : "  ") + title, [this, id] {
+      caption += "  ·  " + guiText("ConversationPicker", "Running");
+    choose(std::move(caption), [this, id] {
       if (Client.selectSideChat(id))
         switchChat(true);
     });
+    Choices.back().ChatTitleEnd = titleEnd;
   }
   choose("+ " + guiText("SideChatView",
                         "New side chat from the main conversation"),

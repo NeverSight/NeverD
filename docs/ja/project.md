@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center">
 
@@ -263,6 +263,7 @@ neverd <command> [options] <binary>
 | `decompile --func ADDR --stack-offset-names` | `.c` | [関数入口のスタックポインター（SP）からのオフセット](../gui-stack-frame.md)に基づいて独立したローカル変数に名前を付けます。例えば SP − 12 の変数は `local_C` です |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
+| `decompile --inline-asm` | text / JSON | 関数シグネチャ内の読み取り専用ネイティブ命令一覧。x86 では `--asm-syntax=auto|intel|att`。`--language=c` は C ラッパーを強制 |
 | `wasm` | `.c` / JSON | [WebAssembly バイナリモジュール](../wasm.md) |
 | `cil` | `.c` / JSON | [マネージド .NET アセンブリ](../cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [外部デコーダープロファイルと上限付きの観測](../bytecode-profiles.md) |
@@ -272,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT、Luau のソース復元](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 実験的：[Android](android.md)、[iOS](ios.md) |
 | `patch` | バイナリ | 機械語を書き換え |
+| `patch-bytes` | バイナリ | その場のバイトパッチをプレビュー、適用、取り消し、または書き出し |
+| `ne` | 一覧 / C | [16 ビット NE モジュール](../ne.md) |
+| `unpack` | バイナリ | [パックされた実行ファイルのアンパック](unpack.md) |
 
 調査用の `decompile --func`（既定の C 出力）とワークベンチの C および LLVM から C への変換ページでは、ある命令のためにリフトを完了できない場合でも部分表示を残します。命令ごとの擬似コードを表示し、拒否された箇所をインラインアセンブリとアドレスで示します。命令長が不明な場合はその経路だけを停止し、ほかの既知のブロックには影響しません。この表示は C として再コンパイルできません。`--check-all`、ユニット全体の出力、ネイティブリフトでは引き続き元の拒否理由を報告します。
 
@@ -286,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# 関数シグネチャ内の読み取り専用ネイティブ命令
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # インタープリター復元
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -318,26 +325,49 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |----------|------|
 | `info` / `dashboard` / `headers` | メタデータと概要 |
 | `funcs` | 検出された関数 |
+| `identify` | 読み込みダイアログと同じく、NeverD がそのファイルを読める方法を一覧表示 |
 | `disasm` | `--func` で名前またはアドレスを指定して関数を逆アセンブル。`--instruction` と 16 進アドレスを加えると、復元された LowIR を確認できる |
+| `objdump` / `objedit` | [オブジェクトインスペクタ](object-inspector.md) |
+| `isa` | [11 のインターフェイス言語で機械命令を説明する](../instruction-reference.md) |
+| `ir` | [11 のインターフェイス言語で LowIR と MedIR の操作を説明する](../ir-reference.md) |
 | `sym-explore` | 範囲を制限したネイティブ LowIR のパス探索（`--func`、JSON 出力） |
+| `concolic` | 再実行で検証した LowIR の条件分岐シード |
+| `simplify` | [ビットベクトル式を簡約する](solver.md) |
+| `optimize-ir` | テキストの LLVM IR をトランザクションとして最適化する |
 | `scan --gguf` | [ローカルモデルの検査、テンソルの比較、別途再構築した GGUF の検証](model-scan.md) |
 | `scan` | [オブジェクトの生存期間、初期化、境界、書式文字列の検査（JSON）](memory-safety-scan.md) |
 | `hex` | 指定アドレスの 16 進ダンプ |
 | `cfg` / `callgraph` | CFG / コールグラフ（JSON、DOT または SVG も可） |
+| `paths` | 経由点を通る関数間の呼び出しパス |
+| `calltree` | 指定した深さまでの関数の呼び出し元と呼出先 |
 | `xrefs` | 相互参照 |
 | `switches` | プログラム全体の解析で得たスイッチのジャンプテーブル |
+| `types` | 局所型、レイアウト、ソース表示 |
+| `items` | データ項目を定義または一覧する |
+| `operands` | 指定した基数でオペランドを表示するか、その形式を一覧する |
+| `function-edits` | 関数編集を作成、削除、または一覧する |
+| `analysis-sections` | [解析イメージのセクションを一覧、追加、または削除する](analysis-sections.md) |
 | `strings` / `search` | 文字列 / バイト列またはテキストの検索 |
 | `imports` / `exports` / `symbols` / `relocs` | 各種テーブル |
 | `segments` / `sections` / `entrypoints` | レイアウト |
 | `diff` | 2 つのバイナリを比較（`-a` / `-b`） |
+| `lineage` | [保持したバイナリ比較をまたいで関数を追跡する](../binary-diff-lineage.md) |
 | `bench` | ベンチマークハーネス（JSON で計測結果を出力） |
 | `sigmaker` / `sigmaker --verify` | 静的ライブラリから `.pat` を生成 |
 | `emulate` | [ゲストプロセスのエミュレーション](process-emulation.md) |
+| `emulate-driver` | [Windows ドライバーエミュレーション](driver-emulation.md) |
+| `execution` | [JSON 行で一つの永続ワークロードを制御する](runtime-modules.md) |
+| `cpu-capabilities` | [CPU 構成、能力、バックエンドを問い合わせる](cpu-execution.md) |
+| `x87-capabilities` | [範囲を限定した x87 の意味能力を報告する](../x87-semantics.md) |
+| `translate-object` | [制限した x86-64 部分集合を監査済み AArch64 オブジェクトへコンパイルする](architecture-details.md) |
+| `debug` | [リモートデバッグ](../remote-debugging.md) |
 | `sigs` | シグネチャパターン（`--auto`） |
+| `modules` | 明示的なランタイムモジュール資源の検査または検証 |
 | `rename` / `annotate` / `bookmarks` | セッションの注釈 |
 | `export` | 結果のエクスポート |
 | `arch` | [Python プロセッサープラグインで逆アセンブル結果、制御フローグラフ、擬似コードを表示（Tiny8 と Zenella の例）](architecture-plugins.md) |
 | `plugins` | プラグインの一覧表示と実行 |
+| `setup-git` / `merge-project` | NeverD プロジェクトの git 共有と三者マージを設定する |
 
 ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。`sigs --fetch` はプログラムまたは `.app` と同じ階層の `signature/` に保存します。証明書で署名された macOS 版のみユーザーの Application Support を使います。端末では `sigs --fetch` がダウンロードサイズを表示して確認を求めます。確認を省くには `--yes` を指定します。標準入力が端末でない場合はこの指定が必須です。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
 
@@ -372,7 +402,7 @@ EVM では、`neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` で Sol
 
 ## 貢献方法
 
-開発は **`dev`** ブランチに統合されます。[CONTRIBUTING.md](CONTRIBUTING.md) には、セットアップ、Release ビルドと Debug ビルドの違い、スタイル、対象を絞ったテスト、プルリクエストの要件がまとまっています。[アーキテクチャ](architecture.md)と[テスト](testing.md)のガイドでは、よくある変更を、それを担うコードとテストスイートに対応付けています。
+開発は **`dev`** ブランチに統合されます。[CONTRIBUTING.md](CONTRIBUTING.md) には、セットアップ、Release ビルドと Debug ビルドの違い、スタイル、対象を絞ったテスト、プルリクエストの要件がまとまっています。[アーキテクチャ](architecture.md)、[アーキテクチャの詳細](architecture-details.md)、[実装原則](../development-principles.md)、[テスト](testing.md)、[テストの詳細](testing-details.md)のガイドでは、よくある変更を、それを担うコードとテストスイートに対応付けています。
 
 <!-- i18n-section: license -->
 

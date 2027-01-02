@@ -1,6 +1,6 @@
 **语言**: [English](../../CONTRIBUTING.md) | [简体中文](CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # 为 NeverD 做贡献
 
@@ -11,9 +11,9 @@ NeverD 是一个语义优先的二进制分析项目。有价值的贡献应当�
 请遵循[署名与引用指南](ATTRIBUTION.md)，注明复用内容的原始来源和版本，
 并在提交前检查其许可证。第三方声明应按其原有许可证保留。
 
-开始修改前，请阅读[架构指南](architecture.md)。测试套件的选择请参考
-[测试指南](testing.md)，产品规划请参考
-[路线图](roadmap.md)。
+开始修改前，请阅读[架构指南](architecture.md)和[架构细节](architecture-details.md)。修改代码前请阅读[实现原则](../development-principles.md)。
+测试套件的选择请参考[测试指南](testing.md)与[测试细节](testing-details.md)，
+产品规划请参考[路线图](roadmap.md)。
 
 <!-- i18n-section: prerequisites -->
 ## 前置条件

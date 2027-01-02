@@ -1082,6 +1082,9 @@ The full-width store consumes no incoming word. A 32-bit store reads the
 original word once at the call site and carries its upper half to the result.
 The omitted-callee case also checks that unprototyped wide immediates keep their
 full C carrier rather than relying on default int promotion.
+`HighCIntegerConversion.UnprototypedImmediatesKeepTheirCompleteWord` executes
+the generated C against a callback that observes the full 64-bit argument.
+See [wide integer arguments without a C prototype](neverd-highc-unprototyped-arguments.md).
 
 `X64ContinuationIntegerTest` in `NeverDX64ContinuationSourceTests` compares
 whole machine state and memory with original native vector, 64-bit multiply and
@@ -1821,8 +1824,43 @@ runtime observation still reaches the named call.
 and callee together. `MIPSSourceReturnTargets.PublishedResultNeeds*`
 checks both C and LLVM conversion on o32, n32 and n64. Vary the leaf's
 result, the caller's argument in the delay slot and whether the leaf is
-available for analysis. `HighCIntegerWidths.GuardInsideImageBacking*` checks
+available for analysis. Split data returns and a joined PHI keep the
+published result. A callee store, a frame load, a saved-register load, a
+prior caller store and a patched target still refuse. A 32-bit leaf may
+also reload a private spill into `v0`. `MIPSN32Calls.PointerSpillsPreserveTheIncomingLinkAcrossCalls` checks the
+`tryConvert` diagnostic when the return proof fails. `MIPSSourceReturnTargets.PrivateSpillNeedsEveryCalleesStackBoundary` checks that a
+leaf which only reserves stack space still meets the stack bounds. `MIPSSourceFrame.AShortLoadReadsTheStartOfTheStoredWord` checks a
+narrower load of a naturally aligned integer spill.
+`MIPSSourceReturnTargets.DirectCallsCheckOnlyObservedIntegerSlots` covers
+nested unread wrappers and cycles on n32 and n64, both byte orders and
+both projections. A wrapper may ignore a physical argument only when one
+known target and every later path leave it unread. Forwarding, a later
+read, an indirect call, a patch and a recursive dependency still refuse.
+`MIPSScalarCalls.IndirectTailPreservesTheCapturedTargetAndLink` checks a
+conditional delayed `jr $t9` callback on o32, n32 and n64 in both byte
+orders.
+`MIPSAccessChecks.WordLogicRequiresBothFullWidthOperands` requires both
+operands of bitwise word logic to be full-width words. `MIPSAccessChecks.WordLogicDoesNotCarryAddressAlignment` checks that a
+word-logic result does not carry address alignment. `MIPSAccessChecks.AnUnversionedRegisterCanReadAFreshUnknown` checks that
+an unversioned register cannot carry a word proof. `MIPSWordChecks.LLVMSourceReusesOnlyProvedOperands` checks that LLVM
+source reuses only proved operands. `MIPSAccessChecks.AWordCheckOnSPDoesNotReadTheSaveAtSP` checks that an
+n32 word check of SP does not count the save at `0(sp)` as a read.
+`HighCIntegerWidths.GuardInsideImageBacking*` checks
 the alignment of the emitted image, not just the target address in IR.
+`HighCIntegerWidths.ArmBarriersDoNotRequireNeon` checks that ARM barriers
+do not require NEON. `HighCIntegerWidths.DiscardedX87ConstantStillStoresTenBytes` checks that
+a discarded x87 constant still stores ten bytes. `HighCIntegerWidths.A32BitTargetInitializesASigned128BitObject` and `HighCIntegerWidths.A64BitTargetInitializesASigned128BitObject` check
+signed 128-bit initializers. `HighCSourceCalls.LocalSymbolDoesNotInheritALongerVariadicPrefix` checks
+that a local symbol does not inherit a longer variadic prefix. `TypeRender.HeaderChecksDoNotDependOnGlibcPaddingNames` checks that
+header checks do not depend on glibc padding names. `MedParameterEntry.OnlyAnIntactSpillCarriesAPointerRole` checks that only
+an intact spill can carry a pointer role. `MedParameterEntry.AConstantFallthroughStillProvesALocalLeaf` checks that
+a constant fallthrough still proves a local leaf. `MedParameterEntry.AByteCursorStartsAtOneIntactParameter` checks that a
+byte cursor seeded from one intact entry parameter can refine that input
+to a byte pointer. `MedParameterEntry.AnIndexedByteScanCanStartAtASpilledParameter` checks that an
+indexed byte scan can start at a spilled parameter. `MedParameterEntry.AStackArgumentCanAdvanceInItsIncomingSlot` checks that a
+stack argument can advance in its own incoming slot. `MedParameterEntry.AWordReadBackThroughAnIntegerUpdateHasOneElementType` checks that a
+word read back through an integer update has one element type. `HighCObservedReads.StackCheckKeepsTheReloadAndFailureEdge` checks that a
+direct ELF stack check keeps the reload and the failure edge.
 
 `MIPSScalar.ConditionalTraps*` executes each register and immediate
 comparison in both byte orders at both GPR widths. Pair it with
@@ -3142,9 +3180,13 @@ element widths, canonical HighC Z storage, COPY and real diamond/loop PHIs,
 typed LLVM boundaries and O0/O2 C compilation. Shared MedIR state admission
 rejects undefined, late or dead producers, invalid CFG/PHI edges, exhausted
 budgets, scalable ABI escape, opaque calls and unmodelled V/Z overlap through
-both Med-to-High and masked/unmasked LLVM emission. Run the existing
+both Med-to-High and masked/unmasked LLVM emission.
+`AArch64SVEVector.SharedConsumerVisitsItsInputsOnceButChecksEveryUse` checks
+that a shared vector consumer visits its inputs once and still rejects an
+unsupported use of the same value. Run the existing
 `AArch64_SVEState`, `AArch64_SVEStore`, `AArch64_SVELength` and ordinary NEON/FP
 cases in `NeverDLiftTests` after changing these shared boundaries.
+
 `PhysicalPredicateAndUpperVectorClearsReachBothCSources` lifts a register
 clear sequence, compiles both C outputs at O0 and O2, and checks the register
 fields in the generated objects. Its negative case changes the WRFFR source
@@ -4682,7 +4724,7 @@ match, empty/overlapping inputs, high bytes, page ends, errno and dynamic librar
 closure; `AndroidSearchMemory.*` checks memory/time bounds. The strict directory
 JSON check is `ProcessReport.DirectoryCreationRequiresCompleteBoundedMetadata`.
 
-`LinuxFileNamespace.Rename*`, `Unlink*` and `FileCreation*` check stable objects
+`LinuxFileNamespace.PathHandlesRespectTheLookupAndFlagContracts` and `LinuxFileNamespace.PathHandlesCannotBecomeDataDescriptors` check path-handle lookup, retained flags and refused data operations. `LinuxPIDFDProcess.PathDescriptorsRetainNamesAndSkipDataOperations` keeps path names and skips data operations. `AndroidPoll.PathDescriptorsUseBionicOpenAndOpenAtAliases` uses the Bionic open and openat aliases. `LinuxFileNamespace.Rename*`, `Unlink*` and `FileCreation*` check stable objects
 across name changes, duplicate/open cursors, complete stat bytes, fresh inodes,
 retained reservations, count/byte limits and atomic refusal on both LP64 ABIs.
 The `ParentWalk*`, `RelativeCreation*` and `InteriorDot*` cases preserve visited
@@ -6247,13 +6289,15 @@ order of all four words. Check that a call that can read the stack prevents
 a saved value from being forwarded. Verify that Fast reports unsupported
 inputs explicitly.
 
+Check that local-store offsets, including zero, stay on the device and are not host pointers (`SPUImage.LocalStoreOffsetsAreNotHostPointers`). A header read needs the entry stack offset (`SPUImage.HeaderReadNeedsTheEntryStackOffset`); Fast must not print it as a host dereference (`FastSPU.AHeaderReadIsNotAHostDereference`). A local-store read that accompanies an entry save keeps the physical register save area (`FastSPU.LocalStoreReadKeepsThePhysicalRegisterSaveArea`). An unavailable operand must leave the refused transfer unchanged. Check that caller-owned slots and back chains keep every word (`SPUImage.CallerSlotsAndBackChainsKeepEveryWord`). An entry register read needs the known words in architectural order (`SPUInstruction.EntryRegisterNeedsKnownWordsInArchitecturalOrder`). A callee sees the adjusted stack and the caller recovers its own (`SPUImage.TheCalleeSeesTheAdjustedStackAndTheCallerRecoversItsOwn`). A forwarded link save can still be used as data (`SPUImage.AForwardedLinkSaveCanStillBeUsedAsData`). The call context requires a device PC and four stack words (`SPUInstructionShape.CallContextRequiresADevicePCAndFourStackWords`). Fast does not hide a frame that the callee can read (`FastSPU.DoesNotHideAFrameThatCanBeReadByTheCallee`). A link read is observable even without memory accesses (`FastSPU.ALinkReadIsObservableEvenWithoutMemoryAccesses`). A guarded call uses the link of the whole instruction (`FastSPU.AGuardedCallUsesTheLinkOfTheWholeInstruction`). A private link and back chain do not become free variables (`FastSPU.PrivateLinkAndBackChainDoNotBecomeFreeVariables`). Checking an event preserves the sampled call target (`SPUImage.TestingAnEventPreservesTheSampledCallTarget`). A local link used as data stays a local-store offset (`SPUImage.ALocalLinkUsedAsDataIsAnOffset`). Skipping an event call keeps the incoming result word (`SPUImage.SkippingAnEventCallKeepsTheIncomingResultWord`). Incoming and prepared words reach a callee that reads the frame (`SPUImage.IncomingAndPreparedWordsReachAFrameReadingCallee`). A valid interrupt-mode update keeps the sampled call target (`SPUInstruction.InterruptModeChangeKeepsTheSampledCallTarget`). An observable preserved-register save is a device input and not a call parameter (`SPUImage.PreservedWordsAreDeviceInputsAndNotCallParameters`). Indirect calls pass the local PC and register words to the device (`SPUImage.IndirectCallsPassLocalPCAndRegisterWordsToTheDevice`). A loop back edge does not invent an incoming callback argument (`SPUImage.LoopBackEdgeDoesNotInventAnIncomingCallbackArgument`). Callback words require argument slots and a local PC (`SPUInstructionShape.CallbackWordsRequireArgumentSlotsAndALocalPC`). A conditional callback keeps the earlier scalar argument (`SPUImage.ConditionalCallbackKeepsTheEarlierScalarArgument`). Fast stages callback words and prints a device-local indirect call (`FastSPU.IndirectCallbacksUseADevicePCAndPreparedArgumentWords`). An event callback forwards the unchanged preferred input (`FastSPU.EventCallbacksForwardTheUnchangedPreferredInput`). A loop callback reads its first argument from the entry file once (`FastSPU.LoopCallbackReadsItsFirstArgumentFromTheEntryFileOnce`). Consecutive callbacks forward only the scalar return (`FastSPU.ConsecutiveCallbacksForwardOnlyTheScalarReturn`). A callback copy reads only observable entry lanes (`FastSPU.CallbackCopyReadsOnlyObservableEntryLanes`).
+
 Check rounding modes, exception flags and mailbox widths. Test both outcomes
 of a conditional branch. A link write must preserve the old destination if
 the registers overlap. Check that `iret` resumes through the device state.
 
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
-ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
+ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|SPUInstructionShape|FastSPU)\.' --output-on-failure
 ```
 
 ## Allocator validation
@@ -6862,7 +6906,7 @@ and preservation of earlier output on failure. To repeat it after packaging,
 pass the extracted executable to `tools/neverd/tests/unified_cli_test.py`.
 The package tests check the whole offline skill tree, including component
 installs. Only the retired entrypoints are removed from the CLI allowlist;
-independent worker, MCP, Web MCP and plugin-host programs remain optional.
+independent worker, MCP, Web MCP and plugin-host programs remain optional. The macOS CLI package omits unused Tcl/Tk frameworks so the embedded Python runtime can be signed.
 The tests cover a CLI alone, a CLI with a worker, and all four services.
 With CPU emulation enabled, `NeverDProcessPublicTests` compares file-based
 and inline requests against the process SDK, including a nonzero guest exit.
@@ -8441,6 +8485,8 @@ an origin-only search. Pair it with
 the dialogs already open. In `queryCommandsFitThePane`, zoom with text
 selected and check that only the empty pane announces the hint.
 
+`HighControlFlowSemantics.RejectingCallsGuardTheSuccessfulContinuation` checks that successive rejecting calls become guards around the successful return. `HighControlFlowSemantics.FinalLoopCanReleaseItsOnlyReturningArm` checks that the last loop can place its terminal exit after the loop. `HighValueForward.ReturnTheSelectedWordOnTheEdgeThatComputesIt` checks that a final if/else returns the selected full word on each defining edge. `HighValueForward.EveryLeafMustDefineTheReturnedWord` checks that an inherited value still needs the join when a leaf does not define the word. `HighValueForward.OnlyTheEmptyFinalVoidJoinCanFallThrough` checks that only an empty final void return can fall through to the closing brace. `ReturnContracts.OnlyTheImageEntryNamedByTheCortexMResetVectorIsVoid` checks that only the image entry named by a validated Cortex-M reset vector is void. `ReturnContracts.ClearingCallUsedRegistersIsNotAnIntegerResult` checks that a complete x86-64 call-used register scrub is not an integer result. `MIPSScalarCalls.LocalGOTInitialCallbackForwardsAnUntouchedArgument` checks that a writable local GOT callback forwards an untouched integer argument. `LLVMCPointerAddresses.LocalMIPSGOTWordsReachTheSameMutableCallback` checks that LLVM C keeps local MIPS GOT words on the same mutable callback. `LLVMCValues.ZeroLengthStorageKeepsItsAddressWithoutAnElement` checks that a zero-length global array keeps its address without an element initializer. `LLVMCSourcePointers.TestTheRecordPointerBeforeReadingItsFirstMember` checks that LLVM C tests a record pointer before reading its first member. `HighValueForward.AnAllowedSetKeepsTheAddressOfEachTest` checks that nested rejections of distinct scalar constants become one switch and keep each comparison address. `HighValueForward.ALoopGuardKeepsTheSentinelReadAfterTheNullCheck` checks that a short-circuited cursor check still precedes its sentinel read. `HighValueForward.ADirectFlagOrAnEagerOperatorIsNotACursorGuard` rejects a direct flag or an eager bitwise operator as such a guard. `HighValueForward.AFinalFlagUpdateKeepsTheSameWordOnBothEdges` checks that a void function can show both arms of a complementary flag update. `HighControlFlowSemantics.FallthroughKeepsOneFinalOutputStore` keeps one copy of a shared output calculation at a fallthrough join. `MIPSEntryGP.AnUnmappedDynamicLocalGOTPageNeedsStorageToo` reports a proved load of a dynamic local GOT page cell that lacks relocatable storage. `MIPSEntryGP.StaticGOTPageMustBeRebasedWhenItsCellIsRead` requires the same storage identity for a static GOT page cell. `X86SEHDisplay.NormalAndHandlerReloadsCanReachOnePointerTest` checks a common comparison after independent reloads on the normal path and in the handler. `ARM32_DirectCalls.AJoinConsultsAnUnnamedThumbCallee` checks that a joined M-profile return register can consult an unnamed Thumb callee for zero inputs or a single R0 input, and that an explicit R0 setup remains a lower bound when a secondary argument register joins. `ARM32_DirectCalls.ALoopTestCarriesThePreviousCallsClobber` follows a joined R1 clobber through a loop test. `HighFrameStoreForwarding.RetainsTheHomeOfSuccessiveInPlaceUpdates` keeps the frame home of successive in-place updates. `HighControlFlowSemantics.OnlyOneLatchArmRetriesTheHeader` keeps the header when only one latch arm retries. `HighControlFlowSemantics.UpdatedResultKeepsItsSharedReload` leaves a shared reload at the join. `HighValueForward.AGuardedRetryCallsOnlyForPresentCells` calls a guarded retry only for present cells. `HighValueForward.ALogicalDiamondMaterializesOneTruthValue` materializes one truth value from complementary constants. `HighControlFlowSemantics.MixedTerminationIsLocalToTheProvenCall` keeps a termination proof local to the proven call. `HighControlFlowSemantics.ReturnCopiesCanEndAtTheirRegisterPhi` lets return copies end at their register PHI. `HighControlFlowSemantics.ACheckedSentinelInitializesTheResult` initializes a checked result from its sentinel. `HighValueForward.AFailedGuardAndAnEmptyRangeKeepTheResultZero` keeps a failed guard and an empty range at zero. `HighValueForward.AGuardedStatusReadOnlyCallsOnTheFailurePath` calls a guarded status read only on the failure path. `FastPrototype.PointerResultNeedsTheReturnedAddressAndAFullWrite` requires the returned address and a full write for a pointer result. `X86SEHDisplay.ASecondCallbackCanRestoreTheInitialTarget` distinguishes the initial target a second callback can restore. `HighCIntegerWidths.SignedWordArithmeticNeedsOnlyIntegerTypes` keeps signed word arithmetic on integer types. `MIPSScalarCalls.DirectTailAtAnotherEntryKeepsThePhysicalLink` keeps the physical link for a direct tail at another entry. `HighValueForward.AFinalCallCannotFollowAProvedStop` keeps a final call from following a proved stop. `HighValueForward.EachCheckedCallCanFinishItsOwnCleanup` lets each checked call finish its own cleanup. `HighValueForward.AStoreAndItsChangeFlagShareTheGuard` lets a store and its change flag share the guard. `HighValueForward.ProtectedResultsKeepTheTestAfterEveryLastValue` keeps the protected test after every last value. `HighValueForward.AFinalRetryReturnsItsChosenWord` returns the chosen word from a final retry. `HighControlFlowSemantics.CountdownRetriesDoNotConsumeAnItem` keeps countdown retries off the consuming edge. `HighValueForward.AZeroTestSelectsTheIntegerLiteralAtTheJoin` selects the integer literal at the join from a zero test. `RegistrationInstructionRange.AFilterCanFollowAnIndependentCallee` lets a filter follow an independent callee. `HighControlFlowSemantics.PositiveBoundAndUnitLatchMakeOneSignedTest` recovers one signed loop test from a positive bound and a unit latch. `HighValueForward.ALoopLimitAndASampledBitKeepSeparateExits` keeps a timeout separate from a masked status test on an already captured sample. `HighSourceExpressions.SeparateVoidReturnsKeepTheirInstructionSites` keeps two bare void returns at distinct instruction sites. `HighSourceExpressions.CommonTerminalCallUsesTheValueActuallyPublished` shares one guarded publication call without rereading the slot. `HighSourceExpressions.AGuardedCursorKeepsTheFinalStoreOnZeroTrips` keeps the final terminator store even on a zero-trip fill. `LLVMCSourcePointers.AddressArithmeticCanWrapBeforeTheNullTest` checks that address addition before a null test can wrap without reading the record.
+
 In the Qt appearance suite, `splitterHighlightSpansTheTrack` checks the
 square ends. `splitterHandlesKeepAHairlineInTheirRoom` checks an ordinary
 splitter and a wide gutter in both directions at integer and fractional
@@ -8940,6 +8986,8 @@ Check pointer arguments, loads and stores at their original byte offsets
 in optimized IR. Run cross-view write/read tests on synthetic input only.
 `NeverDWorkerCLIStackFrame` compares default C on stdout, `-o -` and `-o file`
 to `--stack-layout`, `--exact` and original JSON page text on both routes.
+`test_stack_offset_names_use_the_displayed_frame_slots` names standalone
+locals from the displayed frame slots with `--stack-offset-names`.
 `SourceFrameObjects.*` checks argument binding, import identity, aliases
 and the termination boundary. `SourceFrameZeroRuns.*` checks the input
 stores. `StackFillRequiresWholeOrdinaryFields` tests the rendered bounds;
@@ -13623,6 +13671,14 @@ checks with `UseUnalignedPointers`. `HighCIntegerWidths.*`,
 `HighCPointerAddresses.*`, `HighCStoreForwarding.*`, `LLVMCValues.*`, and the
 frame-memory, atomic and segmented-memory suites cover the surrounding paths.
 
+`HighCIntegerWidths.RepeatedSignedDivisionChecksShareBoundsNotOperands`
+executes two signed division checks at `-O0` and `-O2`. Each check must
+use its own operands, preserve their evaluation order and catch a zero
+divisor or an out-of-range quotient before division. HighC shares the
+unsigned magnitude calculation by divisor width, not its result. A
+single use keeps the calculation at the instruction. On Windows, both
+checks still raise the native error directly from the original frame.
+
 `HighCPointerAddresses.PreparedFunctionNamesKeepTheFirstOfEqualRank`
 compares the first and highest-ranked function names when an address
 has several labels. The prepared image test also checks that an import
@@ -15091,6 +15147,8 @@ definition-identity fields, definition order, repeated and differently sized
 definitions, preceding versus conditional/later aliases, missing definitions
 and cyclic references. Address keys and private-frame eligibility must retain
 their existing behavior.
+`HighCStoreForwarding.LivenessVisitsUsesOnlyForLiveCandidates` checks that liveness walks uses only for live candidates. `HighCStoreForwarding.CleanupReturnDoesNotKeepNestedCallResult` keeps a cleanup return independent of an ordinary nested call result. `HighCStoreForwarding.SharedLandingPadInputsHaveOneDeclarationEach` keeps one declaration for each shared landing-pad input.
+
 `FunctionDiscoveryThumb.*IT*` in `NeverDLiftTests` checks both a real
 conditional return within an IT block and an unconditional return at a
 separate entry following a truncated block. `ARM32PredicatedStack.*ThumbIT*`
@@ -15156,6 +15214,28 @@ exposed the reserved-key collision. Host floating-conversion fixtures link
 `HighControlFlowSemantics.ImpliedGuardsPreserveSeparateObservations` checks
 that condition folding keeps distinct atomic, ordered and segment-relative
 observations while still combining tests of one captured scalar.
+`HighControlFlowSemantics.PlainAssignmentsInACatchStillNeedLiveness` keeps a
+catch-local assignment only when a later read still uses it.
+`HighControlFlowSemantics.IndirectNoReturnEndsOnlyItsOwnPath` checks an
+indirect call on Call, Assign and ExprStmt. Only the proved noreturn arm
+writes `__builtin_unreachable()` after the argument; the other arm still
+returns.
+`HighControlFlowSemantics.StoreEntryMayBypassThePrecedingLoad` keeps a store
+that a jump can reach without the preceding load, for both ordinary and
+memory destinations. The taken edge stores the earlier value of the local;
+only the fallthrough path writes back the bytes it read.
+`HighControlFlowSemantics.EqualAddressCallsStillExecuteTwice` keeps both
+address evaluations when they still call a function.
+`HighControlFlowSemantics.UninterruptedStoreBackKeepsOnlyTheRead` drops an
+uninterrupted run of store-backs of the loaded word and keeps the read.
+`HighControlFlowSemantics.StoreEntryCanAlsoBeAnExceptionHandler` keeps a store
+that an exception handler can enter without the preceding load.
+`HighControlFlowSemantics.NarrowViewDoesNotRestoreTheLoadedWord` keeps a
+narrow store that does not restore the loaded word.
+`HighControlFlowDAG.StoreBackBoundsSharedAddressComparison` keeps the store
+when the shared address comparison exceeds the visit bound.
+
+
 
 `HighControlFlowDAG.*` in `NeverDHighControlFlowTests` checks single-use
 condition folding on large shared expression graphs. Shared reads retain
@@ -17659,6 +17739,11 @@ retain the access.
 `CProjectionIdentifiers.*` in `NeverDHighControlFlowTests` checks first-free
 source names after dense and explicit suffix collisions, canonicalization,
 writer copies, moves and resets. Both C emitters share this allocator.
+`CSourceDefinitions.LLVMSourceNamesKeepCollidingSymbolsAndSkipHelpers` keeps
+colliding LLVM source names and skips helper spellings.
+`CSourceDefinitions.LLVMCalleeDeclarationsFollowOnlyAddressPreservingUses`
+follows only address-preserving uses when collecting callee declarations.
+
 
 `HighCPointerAddresses.Required*` / `UnknownConditionsFailOnlyWhenRead` checks that inferred required register arguments retain unknown trailing slots. Evaluating an unknown required argument or condition must trap explicitly; omitted, null and nested operands must not silently become zero. Known values and proven unread extra operands remain executable. A trap is a diagnostic boundary, not evidence of equivalent recovered behavior.
 
@@ -18550,6 +18635,14 @@ being compared and put a store on the path: neither tree may be collapsed.
 Check omitted-function diagnostics separately; an omission is not a successful
 reduction of the jump count.
 
+`FastDecompile.StraightPreviewChargesTheSummaryAndTheListing` checks that a straight x64 preview charges both the summary and the listing before it evaluates a missed body.
+`FastDecompile.IndependentWalkStopsAtCachedTransfers` shares one x64 lift table across walks. An independent read still stops at a cached call or branch and charges the instruction budget locally. A preview of the same entry keeps the uncached transfer targets and the remaining budget.
+`FastDecompile.PreparedPagesKeepTargetsAndArgumentsLocalToTheWalk` compares repeated local, preview and independent reads of the same bodies with a fresh walk. Targets and arguments stay with the current walk.
+`FastDecompile.LocalBranchesKeepThePreviewInstructionLimit` checks that a closed branch still charges the preview instruction limit and that the listing matches a fresh reading.
+`FastDecompile.AReturningCallKeepsThePreviewInstructionLimit` checks that a preview of a function with a direct returning call still charges the preview instruction limit and that the listing matches a fresh preview.
+`FastPrototype.AStatedStubDoesNotChangeItsImportSlot` applies a prototype stated for an import stub only to a direct call of that stub. A call through the import slot keeps the unstated argument list.
+
+
 `NeverDGuiController` clicks Fast on linked ARM64 ELF, Mach-O and PE
 fixtures using the real worker. It checks the resulting arithmetic and
 switches back to the full pseudocode at the same function.
@@ -18564,6 +18657,9 @@ read, one with a project, a run without a home directory, and output that
 cannot be written. Both must give
 the same text, messages and exit status. A copy of the entry without the
 other program shows which runs it takes by itself.
+`test_plain_cartridge` covers valid, distant-reset and invalid Game Boy Advance
+cartridges, and `test_cartridge_rotated_function_pointer` a Thumb entry reached
+through a rotated literal.
 `SessionFunctionDiscovery.ImageAlone*` compares the function list a program
 without a session makes with a session's, on every platform.
 The `FastDecompile.PartialListing*` tests cover the skipped instruction's
@@ -19423,7 +19519,9 @@ and Qt. `findAndEditInWorkbench` and `rightClickEditsThePointedRow` check
 direct editing and cancellation. `objectInspectorRestoresTheCurrentProject`
 restores the inspector both before and during a real file open.
 `objectInspectorFollowsScriptReplacement` checks switching and closing
-script targets.
+script targets. `test_unreal_prefix_evidence_is_shared_and_read_only` and
+`test_unreal_manifest_preserves_declared_version` check Unreal serialization
+prefixes, manifest declarations and read-only reports.
 
 For KVM guest exit, compare `funcs`, `disasm` and all three C projections.
 Verify that both PC-relative exception records point to the same fixup after
@@ -19871,7 +19969,9 @@ Add a caller that reads a value through two tail calls and a conditional
 return. Check that the middle function prints a direct return of the
 now typed call. Only the call that still returns void can leave an
 untyped register value in `__left_by_call(x0)`.
-Compare an error and a zero with two different errors, a repeated
+`FastPrototype.AReadAfterACallRespectsTheRenderedVoidReturn` reprints a
+caller that used a result now shown as void. `FastPrototype.KernelStatusNeedsIndependentResultsAndFourBytes` compares
+an error and a zero with two different errors, a repeated
 error, the all-ones sentinel and an eight-byte error pointer. Check
 the signed result and the unsigned register view at its caller.
 Retain an explicit unsigned declaration and disable inference after
@@ -20916,6 +21016,15 @@ its result: getfp returns a value, its C returns
 LowIR conversion case verifies pipeline integration. Run this target,
 the shared ABI suite and HighIR/control-flow regressions after changing
 the recomposition owner.
+
+`NeverDMedProjectionTests` shares the 42 word slices from
+`MedConstantPropagation.ByteProjectionSelectsOnlyOneConcatPart`. It compares
+values across the real propagation pass and full conversion, including six
+crossing reads, and checks unequal part sizes separately. Run
+`python3 scripts/build.py build-release --target NeverDMedProjectionTests`
+and `ctest --test-dir build-release -C Release -L '^NeverDMedProjectionTests$' --output-on-failure`.
+The [projection checks](ir-reference.md#checking-a-medir-byte-projection)
+use the built-in bitvector solver; they do not require Z3.
 
 `MedConstantPropagation` also checks full SSA identities at maximum integer
 IDs/versions, linear-budget propagation along reverse-ordered width chains,
@@ -24254,8 +24363,10 @@ early to check its C code under MSVC. The job publishes only sccache entries for
 platform and workflow run, retained for one day. `Build and test` configures a
 fresh Release tree from the same sources. It consults the restored disk cache
 before the shared GitHub cache. A miss means compiling from source; neither the
-build completion stamp nor test results come from the prebuild. Compare the
-cache statistics immediately after each build. A long final compilation can
+build completion stamp nor test results come from the prebuild. The two jobs
+require [sccache 0.18 or later](https://github.com/mozilla/sccache/releases/tag/v0.18.0)
+so a read-only GitHub cache still allows local writes. Compare the cache
+statistics immediately after each build. A long final compilation can
 outlast sccache's default idle timer, so the hosted job keeps the server alive.
 On a server connection error the same compiler runs directly; compiler errors
 still fail the build.
@@ -26604,6 +26715,13 @@ after it traps nowhere, and a call into Go code or without the table of
 recorded functions stays Go's.
 `GoStackResults.*` (unittests/lift/core/GoStackResultsTests.cpp) compile and
 run the C of small stack-ABI routines.
+`GoStackResults.ARefusedResultLayoutReplacesTheEarlierVerification` rejects a
+Go result layout after the initial verification. The audit records
+`MedIRFailed`, keeps LowIR, clears MedIR verification, and a strict requested
+run fails with the same diagnostic.
+`SourceFrameAnalysis.ARefusedProjectionCannotPublishAnEmptyFunction` keeps the
+refused entry's LowIR and records that diagnostic on the audit.
+
 `ACallReturnsTheResultItsCalleeStores` checks, on x86-64 and arm64 and through
 both C routes, that `main.caller(x)` returns `main.add(x, 5) + 1`, where the
 caller read an unwritten word of its own frame before.
@@ -30186,6 +30304,42 @@ an explicit upstream profile. It verifies priority order, exclusive
 conflicts, detached entries, invalid backlinks, split-page writes,
 empty wakes and the stop before a callback. The public test also runs
 the [wait queue example](linux-kernel.md#manage-a-wait-queue).
+`LinuxKernelExecution.WaitEventChecksTaskStateAndQueueOwnership` and
+`LinuxI386Execution.WaitEventChecksTaskStateAndQueueOwnership` check one
+task waiting for a condition: queue links, a repeated prepare, an
+exclusive waiter and an interrupted wait. The public test also runs the
+[wait-event example](linux-kernel.md#check-one-task-waiting-for-a-condition).
+`LinuxKernelExecution.WaitEventResumesOnlyRecordedCalls` and
+`LinuxI386Execution.WaitEventResumesOnlyRecordedCalls` replay an
+autoremove event wake and a direct signal wake, then require the following
+interrupted prepare. A missing, unexpected or repeated `schedule` stops
+execution. The public test also runs the
+[wait-loop wake example](linux-kernel.md#replay-a-wake-in-a-wait-loop).
+`LinuxKernelExecution.DriverPolicyOnlyAnswersExplicitRescheduleCheck` and
+`LinuxI386Execution.DriverPolicyOnlyAnswersExplicitRescheduleCheck` answer
+`__cond_resched` and the i386 and x86-64 dynamic `__SCT__cond_resched` and
+`__SCT__might_resched` targets only when `driver_policy.need_resched` is
+explicitly false.
+`LinuxKernelExecution.GPIOTransactionsCheckLifetimeAndABI` and
+`LinuxI386Execution.GPIOTransactionsCheckLifetimeAndABI` match ordered GPIO
+consumer calls, live descriptors and managed or unmanaged release. The public
+test also runs the [GPIO example](linux-kernel.md#replay-a-gpio-consumer).
+`LinuxKernelExecution.DeviceProbeErrorsRetainErrnoAndReason` and
+`LinuxI386Execution.DeviceProbeErrorsRetainErrnoAndReason` keep the original
+errno, optional `-ENOMEM` logging and deferred-probe reasons. The public test
+also runs the [probe example](linux-kernel.md#check-probe-errors-and-deferrals).
+`LinuxKernelExecution.NetworkLogsRetainTheInterfaceAndPriority` and
+`LinuxI386Execution.NetworkLogsRetainTheInterfaceAndPriority` keep the original
+interface pointer, priority and debug descriptor. The public test also runs
+the [network log example](linux-kernel.md#inspect-network-device-logs).
+`LinuxKernelExecution.DeviceTreeSharesRawCellsAcrossTypedHelpers`,
+`LinuxKernelExecution.DeviceTreeSharesReadOnlyStringsAcrossAPIs`,
+`LinuxKernelExecution.DeviceTreeBoundsOutputsAndKeepsNodesDistinct`,
+`LinuxI386Execution.DeviceTreeSharesRawCellsAcrossTypedHelpers`,
+`LinuxI386Execution.DeviceTreeSharesReadOnlyStringsAcrossAPIs`,
+`LinuxI386Execution.DeviceTreeBoundsOutputsAndKeepsNodesDistinct` and
+`LinuxI386Execution.DeviceTreeRejectsWideAndErrorHandles` check the
+device-tree ABI, including the i386 stack and pointer widths.
 `LinuxKernelExecution.Completion*` checks signal counts, saturation,
 broadcast, the full LP64 timeout, interrupt masks and scheduling refusals.
 The CLI and Python SDK run the [completion example](linux-kernel.md#signal-and-consume-a-completion).
@@ -30197,7 +30351,11 @@ negative and zero displacements across nested and main invocations.
 `LinuxKernelExecution.DriverRegistration*` checks the five bus conventions
 at O0 and O2. It injects an error at each registration, checks the module's
 own reverse unwind and verifies the owner and object identities. The
-CLI and SDK compare the same [registration report](linux-kernel.md#replay-driver-registration).
+CLI and SDK compare the same [registration report](linux-kernel.md#replay-driver-registration). `LinuxI386Execution.DriverRegistrationSerialDriverLifetime` and
+`LinuxI386Execution.DriverRegistrationUSBSerialArray` cover the i386 TTY
+and USB serial layouts. `test_request_names_prefer_real_modules_and_verify_alias_only_selections`
+prefers a real module name over an alias. `test_i386_tty_preparation_checks_guest_width_and_ordered_records` prepares
+i386 TTY layouts from the guest pointer width.
 `LinuxPerCPUExecution.StaticCallTailKeyPreservesItsFlag` computes the
 relocated x86-64 static call key in the guest. The import query and
 `LinuxBoot.StaticCallTailFlagIsConfinedToTheTrampolineKey` check the ELF
@@ -30225,10 +30383,14 @@ formatted arguments on the stack, partial writes, exact fits and full
 buffers. The CLI and Python SDK execute both examples in the kernel guide.
 The device tree fixture compares unaligned guest writes, fixed and
 variable array returns, missing and empty properties, both index widths,
-aliasing typed handles and failed cross-page stores. The process and
+aliasing typed handles and failed cross-page stores. On i386 the same
+helpers read stack arguments and four-byte pointers, keep declared cell
+widths and reject handles outside the guest pointer range. The process and
 package suites also cover version 17 DTBs, Android boot v2, vendor_boot
-v3/v4, shared DT table entries, stale padding and compressed bounds.
-The delay fixture tracks seven calls, both sleep states, five clocks,
+v3/v4, shared DT table entries, stale padding and compressed bounds,
+plus ordered overlay selection and merged-tree checks.
+`--list-dtbs` lists base and overlay entries, including Android archive
+images selected with `--dtb-image` and `--dtbo-image`. For i386, `I386-percpu.elf` and `I386-percpu.ko` exercise FS-relative per-CPU data. `LinuxI386Execution.FSImportsPersistAcrossNestedCalls` keeps FS imports across nested calls. `UnicornI386.SavedFSBaseRetainsAll32Bits` keeps all 32 bits of the FS base. `test_matching_a_package_counts_missing_and_ambiguous_files_without_loading_modules` previews a packaged `modules.alias` index. `test_raw_dtb_block_padding_is_outside_the_last_tree` keeps raw DTB block padding outside the last tree. `test_kernel_and_properties_share_the_package_budget` lets a packaged kernel and device tree share one archive budget. `LinuxKernelExecution.ClockTransactionsCheckReferencesAndABI` and `LinuxI386Execution.ClockTransactionsCheckReferencesAndABI` replay clock consumer calls. `TTYBaudTests.test_requires_a_backend_and_the_kernel_encoder` requires a backend and the kernel encoder for `--tty-baud`. `test_documented_clock_enable_failure_releases_preparation` releases the prepare reference after `clk_enable` fails. `test_clock_observations_match_lifetime_and_guest_word_size` matches lifetime and guest word size. `LinuxFileNamespace.FallocateTracksReservedPagesSeparatelyFromData` tracks reserved pages separately from data. `AndroidPoll.FallocateUsesBothBionicAliases` uses both Bionic fallocate aliases. `LinuxKernelExecution.RegulatorConsumersTrackOwnershipAndRanges` and `LinuxI386Execution.RegulatorConsumersTrackOwnershipAndRanges` track regulator consumer ownership and ranges. `LinuxKernelExecution.RegulatorBulkChecksSupplyArrayAndLifetime` and `LinuxI386Execution.RegulatorBulkChecksSupplyArrayAndLifetime` check a bulk regulator array and lifetime. `test_documented_regulator_failure_keeps_the_group_disabled` keeps the group disabled after an enable failure. `LinuxKernelExecution.ResetControlsCheckSharedCountsAndGetterABIs` and `LinuxI386Execution.ResetControlsCheckSharedCountsAndGetterABIs` check shared reset counts and getter ABIs. `HighSourceExpressions.FirstTripEstablishesTheLastValue` recovers the first assignment of a loop-carried value when a zero index proves the first exit unreachable. `FastAArch64.OnlyAVerifiedKernelWarningResumesInsideItsFunction` resumes only at a verified kernel warning. `LinuxKernelExecution.BufferedFirmwareKeepsCallerOwnership` and `LinuxI386Execution.BufferedFirmwareKeepsCallerOwnership` keep caller ownership of buffered firmware. `LinuxKernelExecution.FirmwareCallbacksResumeTheCorrectGate` and `LinuxI386Execution.FirmwareCallbacksResumeTheCorrectGate` resume a firmware callback at the correct gate. `test_firmware_reads_only_selected_files_and_slices` reads only selected firmware files and slices. `test_firmware_file_is_embedded_before_guest_execution` embeds a firmware file before guest execution. `NeverDGameBoyAdvanceTests` and `GameBoyAdvancePipeline` check cartridge recognition, explicit multiboot placement and ARM/Thumb exchanges. `GameBoyAdvance.MultibootRequiresTheRamPlacement` requires an explicitly placed multiboot program in work RAM. `GameBoyAdvance.CartridgeIOCanOverrideTheROMBytes` and `FastARM.CartridgeDataPortIsNotAnImmutableNumber` keep cartridge GPIO loads dynamic. `HighSourceExpressions.ClonedLiteralKeepsTheOriginalReturn`, `HighSourceExpressions.TheEarlyReleaseReturnsOnItsOwnEdge` and `HighSourceExpressions.AGuardedActionSharesItsLiteralExit` keep a literal exit, an early release and a guarded action. `HighSourceExpressions.AGuardedSentinelTestsTheWordJustRead` keeps the first and last reads of a sentinel walk. `ReturnContracts.ATailCanForwardAnOmittedStackCheck` lets a direct tail transfer hand back an omitted stack check. `FastPrototype.KernelCheckedStatusSurvivesAnUnusedCall` keeps an unused arm64 kernel status result. `CSourcePresentation.RelocatedSlotsShareAnUnnamedWritableArray` and `SEHSourceRuns.ACallbackWritesThroughARelocatedTable` keep writable PE data reached only through a relocated pointer table. `LinuxFileNamespace.CreationQuerySurvivesNameLossAndDescriptorReuse`, `LinuxPIDFDProcess.CreationQueryTracksWhichOpenCreatedTheFile` and `AndroidPoll.CreationQueryFollowsTheSelectedKernel` check `F_CREATED_QUERY`. `HighCIntegerWidths.ADeadFetchStillAddsExactlyOnce` still performs a discarded fetch-add exactly once. `ReturnContracts.AnImportedTailDefinesOnlyItsDeclaredResult` lets an imported tail define only its declared result. `SysVCallContract.AProbedStackStillHasARegisterSaveArea` keeps the register save area after a stack probe. `HighSourceExpressions.ExclusiveFinalizersReturnTheirOwnCall` lets exclusive finalizers return their own call. `FastPrototype.RecordMemberAccessDoesNotRetypeTheReceiver` does not retype a BTF receiver from a member access. `LLVMCSourcePointers.ConstantPointerStorageKeepsWritableTargets` and `LLVMCSourcePointers.ConstantObjectAddressesCrossOpaquePointerUses` check LLVM C pointer qualification. `FastARM.DeviceReadsAndWritesAreSeparateStatements` and `GameBoyAdvance.DeviceMemoryRequiresAPlatformAndAnOverlappingByte` keep GBA device accesses observable. `LinuxFileNamespace.MemFDRequiresPositiveBoundedReservations`, `LinuxFileNamespace.MemFDNamesAreBoundedDisplaysAndNeverPaths`, `LinuxFileNamespace.MemFDWritesTouchTimesBeforeCheckingSeals`, `LinuxFileNamespace.MemFDSealsCoverVectorsAndPartialPages`, `LinuxPIDFDProcess.MemFDSealsAndAllocationFollowTheGuestPage` and `AndroidPoll.MemFDUsesRawAndVariadicSyscallRoutes` check anonymous memory files. `LinuxKernelExecution.RuntimePMReadsInlineUpdatesAndCommitsTogether` and `LinuxI386Execution.RuntimePMReadsInlineUpdatesAndCommitsTogether` replay runtime power management. `LinuxFileNamespace.OpenAt2ChecksSizedArgumentsBeforeNames`, `LinuxFileNamespace.OpenAt2WalksCatalogueLinksWithinTheSelectedRoot`, `LinuxPIDFDProcess.OpenAt2UsesTheGuestRootAndStrictArguments` and `AndroidPoll.OpenAt2SharesRawAndBionicSyscallResolution` check `openat2`. `FastARM.OnlyARM7RotatesTheAlignedWord` and `GameBoyAdvancePipeline.MemoryProfileFollowsTheSelectedImage` check ARM7TDMI unaligned transfers. `FastX86Vector.ConcurrentPagesKeepTheirOwnVectorWidths` keeps concurrent pages on their own vector widths. `LLVMCSourcePointers.CallsTakeAnAddressInAQualifiedRecord` lets a call take an address in a qualified record. `FastARM.SignedHalfwordUsesOneByteAtAnOddAddress` reads one signed byte at an odd ARM7TDMI address. `FastARM.AVariableLaneKeepsEachDeviceRead` keeps each device read on a variable lane. `MedParameterEntry.ANullTestNeitherProvesNorConflictsWithAForwardedObject` lets a full-width null test neither prove nor disprove a forwarded object. `SysVCallContract.TheMessageAndItsSubstitutionHaveSeparateEvidence` checks separate evidence for a message and its substitution. `LocalTypesDebugContext.PointerFieldsKeepOnlyImmediatePointeeQualifiers` and `LLVMCSourcePointers.HighCCapturesAQualifiedMemberAcrossACall` check qualified pointer fields. `GameBoyAdvancePipeline.LiteralRangeCoversOnlyTheBusBytes` and `GameBoyAdvancePipeline.ExchangeUsesTheRotatedWordOfTheBusRead` check exchanges through rotated literals. `LinuxFileNamespace.OrdinaryOpenFlagsCheckOnlyTheLastSymlink`, `LinuxPIDFDProcess.OrdinaryOpenFlagsPreserveLookupErrors` and `AndroidPoll.OrdinaryOpenFlagsKeepBionicErrnoAndStatus` check ordinary open flags. `ObjectInspector.CartridgeHeaderUsesTheActualResetTarget` uses the actual reset target. `ObjectInspector.UnrealImportSymbolEvidenceIsRowEvidence` and `ObjectInspector.UnrealExportSymbolEvidenceIsRowEvidence` keep Unreal symbol evidence on the row. The delay fixture tracks seven calls, both sleep states, five clocks,
 64-bit tick wrap and the live read-only word across nested calls. All
 GKI selections check the millisecond timeout floor. Negative cases cover
 argument and state mismatches, exhaustion and cumulative clock overflow.
@@ -32313,9 +32475,18 @@ responses; a primitive improvement alone does not establish GUI latency.
 `NeverDHighExprUseCountsTests` compares shared graphs with independently
 expanded tree reads, retains distinct variable identities and repeated reads,
 and checks an indirect target when a call has no arguments.
+`HighExprUseCounts.ASharedReadCountsItsUnsharedChainTwice` counts a shared
+unshared chain twice and records visits only at the shared nodes.
+`HighExprUseCounts.CountsKeepFullWidthIdsAndParameterVersions` keeps the
+full-width identifier and parameter version of each counted variable.
 
+
+Copy analysis first looks for an applicable copy in each list and walks nested
+lists before scoped propagation. Multi-use folding collects the exact copy
+slots before it walks expression graphs.
 `HighControlFlowSemantics.CopyCandidateCountsRetainMemorySnapshots` checks
 single-use inlining and both copy-folding passes after count-based admission.
+
 Ordinary reads keep their earlier value across an intervening store; atomic
 and segmented reads retain their original expression at the original statement.
 Run the same source suites when changing the order of candidate checks.
@@ -32325,7 +32496,18 @@ uses, and reports no progress when the next simplification leaves them intact.
 
 ### Predicate cleanup and independent call effects
 
+`HighSourceExpressions.CommonTerminalTail*` executes original and folded
+source at O0/O2. `CommonTerminalTailKeepsExceptionEntries` leaves a catch
+continuation, a language table and a dispatcher entry unchanged. See
+[common terminal continuations](neverd-highir-common-terminal-continuations.md).
+`HighSourceExpressions.GuardedAddress*` covers both equality arms, null
+encodings and field loads. See [guarded address bases](neverd-highir-guarded-address-bases.md).
+`HighSourceExpressions.GuardAndCallShareTheComputedTarget` keeps one computed
+indirect-call target when a guard or argument also uses that SSA value. See
+[shared indirect call targets](neverd-highir-shared-indirect-call-targets.md).
+
 `HighSourceExpressions.PredicateCleanupKeepsDistinctIndirectCallEffects`
+
 executes generated C at O0/O2 after HighIR conditional cleanup. A surrounding
 predicate call and an unused-result call before a nested conditional must
 retain their separate effects. Variants cover a shared display name, matching
@@ -32738,6 +32920,9 @@ pointer aliases survive, and the next unsized symbol bounds the storage.
 `CImageObjects.SharedAddressUsesKeepStorageInEitherFunctionOrder` executes a shared address node used by a local byte load and a returning function in both function orders, with the same format, naming, optimization and sanitizer matrix.
 
 `CImageObjects.EscapingUnsizedStorageBeyondTheEmbedLimitIsRefused` rejects an unsized escaped object beyond the shared embedding limit, across COFF, ELF and Mach-O, named and unnamed objects, listing names and ELF relocation admission. Refusal leaves the output empty.
+
+`CImageObjects.AReadOnlyWordABackingHoldsReadsAsItsValue` checks that a relocated word in a read-only backing is read as its loaded value rather than folded from the file bytes. `HighCPointerAddresses.ImmutableSlotLoadsConvertTheirAddressOnce` converts a read-only GOT slot's address to an integer once. `MIPSCallTarget.N32ReadsTheCallbackThroughABoundObjectAddress` checks an n32 callback loaded through a bound object address. `MIPSCallTarget.N32ZeroShiftKeepsTheRuntimeCallee` checks that a zero shift keeps the runtime n32 callee.
+`MedLLVMDirectData.ARelocatedPointerAlreadyAddressesTheWritableTable` checks that a relocated pointer already addresses the writable table and does not apply the image delta again.
 
 Synthetic LLVM C stack slots retain the complete 128-bit integer store before a runtime selection reads either 64-bit half. `LLVMCValues.WideFrameStoreRetainsBothRuntimeSelectedWords` covers addition and alignment-based OR addressing at O0/O2 with ASan/UBSan and the documented `-fno-strict-aliasing` contract. Run `NeverDLLVMCValueTests`; related frame, vector and display-record suites check the surrounding storage paths.
 
@@ -33568,6 +33753,11 @@ SymExprCancellation captured-mask tests use independent exhaustive small-word an
 `SymMBAFiniteSelection` checks exact small ordinal tables and shared Boolean selection trees through the ordinary `simplifyMBADeep` entry. APInt oracles and independent bitvector UNSAT checks cover 8--128 bits, wide out-of-range selectors, unknown defaults, duplicate priorities, complete shifted-bit trees and caller work/storage refusals. No sample-only candidate is published. Tables are read in one final pass that competes with the finished answer and uses only the work it left: a nested table keeps the value set its enclosing equality proves false, and a root whose measurement removes repeated tests keeps the shorter selection. One-condition selections and two-case ordinal chains keep their selection spelling.
 
 SymConditionalControls and SymMBASelector Boolean-word tests use exhaustive small input tables and an independent solver check through 257 bits. Partial-mask and nonfitting-constant controls retain their data semantics; a large opaque predicate must not consume the budget before a complete root choice is recognized.
+`SymConditionalControls.LiteralXorEqualityUsesTheDecodedConstant` checks
+invertible literal XOR in equality. See [literal XOR equality](neverd-mba-literal-xor-equality.md).
+`SymMBAObservedWindow.FinishesFlagWindowsExposedByArithmeticMeasurement`
+finishes observed flag windows without repeating the whole MBA search. See
+[observed flag consumers](neverd-mba-observed-flag-consumers.md).
 
 SymMBARewriteCache regressions compare cold/hot work counts rather than wall-clock thresholds. Completed unchanged subtrees, opaque parent compositions, refused siblings, working-set eviction and option/context/work boundaries retain exact derivation semantics. SymMBASparseContext additionally checks placeholder declaration reuse without hiding caller inputs or carrying declarations across contexts.
 

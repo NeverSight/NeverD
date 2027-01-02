@@ -11,6 +11,39 @@
 #include <algorithm>
 
 namespace neverd::emulation::linux_model {
+std::optional<uint64_t> LinuxFiles::syncFile(ServiceKind Kind, uint32_t FD,
+                                             uint64_t Offset, uint64_t Bytes,
+                                             uint32_t Flags,
+                                             ProcessResult &Result) const {
+  const auto I = findIO(FD);
+  if (I == Descriptors.end())
+    return uint64_t(0) - BadDescriptor;
+  const auto &D = *I->second;
+  // ksys_sync_file_range() gets the file before checking flags and
+  // signed loff_t endpoints. A zero count extends through EOF.
+  if (Kind == ServiceKind::SyncFileRange &&
+      ((Flags & ~SyncRangeMask) || Offset > INT64_MAX ||
+       Bytes > INT64_MAX - Offset))
+    return uint64_t(0) - InvalidArgument;
+  if (std::holds_alternative<Stream>(D) ||
+      std::holds_alternative<OpenDevice>(D) ||
+      std::holds_alternative<ProcessDescriptor>(D))
+    return unsupported(Result, "unmodeled Linux descriptor synchronization");
+
+  // Successful writes are already visible in the process-owned snapshots.
+  // There is no separate writeback queue or host filesystem to flush.
+  if (Kind == ServiceKind::SyncFS || std::holds_alternative<OpenFile>(D))
+    return 0;
+  const auto *Dir = std::get_if<OpenDirectory>(&D);
+  if (Kind == ServiceKind::SyncFileRange)
+    return Dir || std::holds_alternative<OpenProcFile>(D)
+               ? 0
+               : uint64_t(0) - IllegalSeek;
+  if (Dir && !procKind(Dir->Path, true))
+    return 0;
+  return uint64_t(0) - InvalidArgument;
+}
+
 std::optional<uint64_t> LinuxFiles::duplicate(ServiceKind Kind, uint32_t Old,
                                               uint32_t New, uint32_t Flags,
                                               ProcessResult &Result) {

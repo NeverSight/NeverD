@@ -1,6 +1,6 @@
 **Lingue**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # Contribuire a NeverD
 
@@ -16,8 +16,8 @@ di inviare il contributo. Mantieni gli avvisi di terzi sotto le loro licenze
 originali.
 
 Prima di apportare modifiche, leggi la
-[guida all’architettura](architecture.md). Usa la
-[guida ai test](testing.md) per scegliere la suite e la
+[guida all’architettura](architecture.md) e i [dettagli di architettura](architecture-details.md). Leggi i [principi di implementazione](../development-principles.md) prima di modificare il codice. Usa la
+[guida ai test](testing.md) per scegliere la suite, i [dettagli dei test](testing-details.md) per le prove della suite e la
 [roadmap](roadmap.md) per il lavoro di prodotto pianificato.
 
 <!-- i18n-section: prerequisites -->
