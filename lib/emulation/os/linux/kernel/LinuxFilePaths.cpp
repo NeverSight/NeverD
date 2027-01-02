@@ -311,8 +311,13 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
           Result, "O_CREAT with O_DIRECTORY is kernel-version dependent");
     const uint32_t AccessMask =
         3 | OpenCreate | OpenExclusive | OpenTruncate | OpenAppend;
-    if ((Flags & ~(OpenCloseOnExec | OpenNonBlock | LargeFile | Directory |
-                   NoFollow | OpenNoCTTY | Direct | AccessMask)) ||
+    // Linux adds O_DSYNC even when a raw open supplies only __O_SYNC.
+    // Keep both bits on the open description for F_GETFL and fdinfo.
+    if (Flags & OpenFullSyncBit)
+      Flags |= OpenDataSync;
+    if ((Flags & ~(OpenCloseOnExec | OpenNonBlock | OpenDataSync |
+                   OpenFullSyncBit | LargeFile | Directory | NoFollow |
+                   OpenNoCTTY | Direct | AccessMask)) ||
         (Flags & 3) == 3)
       return unsupported(Result, FileOpenFlags);
   }
@@ -402,7 +407,7 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     if (Flags & Direct)
       return unsupported(Result, FileDirectIO);
     const auto &Device = Options->Devices.at(Path->Name);
-    if ((Flags & OpenNonBlock) && !Device.Binder)
+    if ((Flags & OpenDataSync) || ((Flags & OpenNonBlock) && !Device.Binder))
       return unsupported(Result, FileOpenFlags);
     if ((Flags & 3) != Device.AccessMode)
       return unsupported(Result, DeviceOpenMode);
@@ -430,7 +435,7 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
   case PathKind::ProcFile:
     if (PathOnly)
       return KeepPath();
-    if (Flags & OpenNonBlock)
+    if (Flags & (OpenNonBlock | OpenDataSync))
       return unsupported(Result, FileOpenFlags);
     if ((Flags & 3) || (Flags & (OpenTruncate | OpenAppend | Direct)))
       return unsupported(Result, "proc write and direct IO are unmodeled");

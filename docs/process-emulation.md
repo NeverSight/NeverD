@@ -158,8 +158,13 @@ descriptor. Only offset `-1` updates the cursor shared through `dup`.
 Reads accept the same flags without changing the read position they select.
 For nonempty transfers `RWF_NOAPPEND` needs a selected GKI profile.
 Branches through 6.6 return `EOPNOTSUPP`. Versions 6.12 and 6.18 support
-it and reject both flags together with `EINVAL`. Other flag bits stop as
-`unsupported_service`.
+it and reject both append flags together with `EINVAL`.
+
+Regular files also accept the [per-call sync flags](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fs.h#L292-L305)
+`RWF_DSYNC` (`0x02`) and `RWF_SYNC` (`0x04`), alone, together or combined
+with an allowed append flag. Writes reach the guest file immediately.
+These flags leave `F_GETFL` unchanged and do not flush host storage.
+Other flag bits stop as `unsupported_service`.
 
 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
 provides `pread`, `pwrite`, `preadv` and `pwritev` with or without the
@@ -1307,6 +1312,12 @@ keeps `O_NOFOLLOW` and `O_NONBLOCK` in `F_GETFL` and drops `O_NOCTTY`.
 [`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77)
 can toggle `O_NONBLOCK` for all duplicates. `FD_CLOEXEC` remains local to
 each descriptor. Nonblocking device opens still require a Binder device.
+
+Memory files and directories also accept `O_DSYNC` and `O_SYNC`. A raw
+`__O_SYNC` bit [also sets `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216).
+The status returned by `F_GETFL` and live `fdinfo` retains the sync mode
+across `dup` and `F_SETFL`. Device and live proc opens with these flags
+remain outside the model.
 
 **Path-only descriptors**
 

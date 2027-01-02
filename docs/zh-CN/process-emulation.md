@@ -295,6 +295,8 @@ x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述�
 
 内存文件和目录接受 `O_NONBLOCK` 和 `O_NOCTTY`。[打开文件描述](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)在 `F_GETFL` 中保留 `O_NOFOLLOW` 和 `O_NONBLOCK`，去掉 `O_NOCTTY`。[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77) 改动的非阻塞位由所有副本共享。`FD_CLOEXEC` 仍按描述符分别保存。设备非阻塞打开仍限于 Binder。
 
+内存文件和目录也接受 `O_DSYNC` 和 `O_SYNC`。原始调用只传 `__O_SYNC` 位时，[内核会补上 `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216)。`dup` 和 `F_SETFL` 不改变 `F_GETFL` 与动态 `fdinfo` 反映的同步模式。设备和动态 proc 文件仍不支持带同步标志打开。
+
 在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 获取目录描述符，再用 `openat(dir, "data", O_RDONLY)` 打开目录下的 `data`。路径查找仍检查各级目录的搜索权限。
 
 [传统的 open 和 openat](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1127-L1142) 遇到 `O_PATH`（`0x200000`）时只保留该标志以及 `O_DIRECTORY`、`O_NOFOLLOW` 和 `O_CLOEXEC`。即使传入 `O_CREAT` 或 `O_TRUNC` 也不会创建或截断文件。引用设备路径不会触发设备打开操作。
@@ -355,7 +357,9 @@ LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L
 
 [`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 在零标志下沿用原有向量读写语义。仅当偏移为 `-1` 时，传输后才会更新通过 `dup` 共享的文件游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。
 
-普通文件支持[单次追加标志](https://github.com/torvalds/linux/blob/v6.12/include/linux/fs.h)。`RWF_APPEND`（`0x10`）从文件尾写入，`RWF_NOAPPEND`（`0x20`）使以 `O_APPEND` 打开的文件也按指定位置写入。两者均仅作用于本次调用，不改变读操作选择的位置。非空传输使用 `RWF_NOAPPEND` 需要选择 GKI 分支。5.10 至 6.6 返回 `EOPNOTSUPP`，6.12 和 6.18 支持此标志，但与 `RWF_APPEND` 同时指定会返回 `EINVAL`。其余标志位会以 `unsupported_service` 停止。
+普通文件支持[单次追加标志](https://github.com/torvalds/linux/blob/v6.12/include/linux/fs.h)。`RWF_APPEND`（`0x10`）从文件尾写入，`RWF_NOAPPEND`（`0x20`）使以 `O_APPEND` 打开的文件也按指定位置写入。两者均仅作用于本次调用，不改变读操作选择的位置。非空传输使用 `RWF_NOAPPEND` 需要选择 GKI 分支。5.10 至 6.6 返回 `EOPNOTSUPP`，6.12 和 6.18 支持此标志，但与 `RWF_APPEND` 同时指定会返回 `EINVAL`。
+
+普通文件也接受[单次同步标志](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fs.h#L292-L305) `RWF_DSYNC`（`0x02`）和 `RWF_SYNC`（`0x04`）。可单独使用、同时使用，或与允许的追加标志组合。写入的字节立即对来宾可见，同步标志不改变 `F_GETFL`，也不刷新宿主机存储。其余标志位会以 `unsupported_service` 停止。
 
 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。
 
