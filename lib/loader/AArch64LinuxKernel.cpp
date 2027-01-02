@@ -872,7 +872,9 @@ vectorStateEntry(const BinaryImage &Image, va_t Entry, uint64_t Size,
     return std::nullopt;
   if (!Guarded ||
       (FixedFFR && Release.guestSVE() != linux_arm64::GuestSVE::WithFFR))
-    return matched(Kind::SVEStatePair);
+    return matched(Hyp ? Kind::SVEHypStatePair : Kind::SVEStatePair);
+  if (Hyp)
+    return matched(Save ? Kind::SVEHypSaveFFR : Kind::SVEHypRestoreFFR);
   return matched(Save ? Kind::SVESaveFFR : Kind::SVELoadFFR);
 }
 
