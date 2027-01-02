@@ -2,7 +2,6 @@
 
 #include "../Config.h"
 #include "BidiText.h"
-#include "DevicePixels.h"
 #include "FilterExcerpt.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
@@ -237,12 +236,7 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   const auto secondary = key ? QString() : value.toString();
   const bool hasHint = key ? !labels.isEmpty() : !secondary.isEmpty();
   QString alias = index.data(SearchAliasRole).toString();
-  // Return follows the selection, not the pointer, in both the command
-  // palette and Jump. High contrast already outlines the selected row.
-  const bool markSelection = (key || hint_ == Hint::Address) &&
-                             (option.state & QStyle::State_Selected) &&
-                             !Theme::instance().highContrast();
-  if (!markSelection && !hasHint && alias.isEmpty() && words_.isEmpty()) {
+  if (!hasHint && alias.isEmpty() && words_.isEmpty()) {
     QStyledItemDelegate::paint(painter, option, index);
     return;
   }
@@ -327,17 +321,6 @@ void SecondaryTextDelegate::paint(QPainter *painter,
                    : Theme::instance().chrome(QStringLiteral("SecondaryText")),
           item.direction);
     }
-  }
-  if (markSelection) {
-    // Stay inside the six-pixel leading padding, even on a command
-    // with no icon or key. Don't shift text as the selection moves.
-    const int height = item.fontMetrics.height();
-    const QRect mark(item.rect.left() + 2,
-                     item.rect.y() + (item.rect.height() - height) / 2, 2,
-                     height);
-    fillDeviceLine(*painter,
-                   QStyle::visualRect(item.direction, item.rect, mark),
-                   Qt::Vertical, Theme::instance().chrome("RowIconNavigation"));
   }
   if (!showHint)
     return;

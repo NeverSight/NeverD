@@ -62,6 +62,8 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTextDocument>
@@ -91,6 +93,22 @@ QIcon presentationIcon(const QString &value, const QString &manifestPath) {
     return {};
   return iconFromFile(QFileInfo(manifestPath).dir().absoluteFilePath(value));
 }
+
+// Keep command names aligned while an icon path is incomplete. Only the
+// preview slot is reserved; the item still carries the actual draft icon.
+class MenuCommandDelegate final : public QStyledItemDelegate {
+public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+  void initStyleOption(QStyleOptionViewItem *option,
+                       const QModelIndex &index) const override {
+    const auto slot = option->decorationSize;
+    QStyledItemDelegate::initStyleOption(option, index);
+    option->features |= QStyleOptionViewItem::HasDecoration;
+    option->decorationSize = slot;
+  }
+};
 
 class ResultGraph final : public QGraphicsView {
 public:
@@ -568,6 +586,7 @@ void AnalysisPlugins::configureMenus() {
   header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
   const int side = table->style()->pixelMetric(QStyle::PM_SmallIconSize);
   table->setIconSize({side, side});
+  table->setItemDelegateForColumn(1, new MenuCommandDelegate(table));
   auto addEditor = [table, inset = layout->spacing() / 2](int row, int column,
                                                           QWidget *editor) {
     auto *cell = new QWidget(table);

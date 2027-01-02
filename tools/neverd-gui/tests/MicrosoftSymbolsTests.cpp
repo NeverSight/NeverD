@@ -12,6 +12,7 @@
 #include "MicrosoftSymbols.h"
 #include "PdbPromptDialog.h"
 #include "ProjectDatabase.h"
+#include "ReviewAppearance.h"
 #include "Session.h"
 #include "SymbolDownload.h"
 
@@ -22,7 +23,9 @@
 #include <QLabel>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -155,7 +158,19 @@ PdbPromptDialog *prompt(QWidget &window) {
 
 class MicrosoftSymbolsTests final : public QObject {
   Q_OBJECT
+  QTemporaryDir settings_;
+
 private slots:
+  void initTestCase() {
+    QVERIFY(settings_.isValid());
+    QCoreApplication::setOrganizationName(QStringLiteral("NeverDTests"));
+    QCoreApplication::setApplicationName(
+        QStringLiteral("MicrosoftSymbolsTests"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       settings_.path());
+  }
+
   void downloadAsksOnlyHttpServers() {
     QTemporaryDir directory;
     Network network;
@@ -207,6 +222,63 @@ private slots:
     QTest::keyClick(&closed, Qt::Key_Escape);
     QCOMPARE(closed.choice(), (QJsonObject{{"mode", "none"}}));
     QVERIFY(network.requests.isEmpty());
+  }
+
+  void downloadCountsDoNotMoveCancel_data() { test::addThemeChoices(); }
+
+  void downloadCountsDoNotMoveCancel() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    const auto restore = test::applyReviewTheme();
+    QTemporaryDir directory;
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    Network network;
+    network.delayed = true;
+    const auto input = fixture(directory, "symbols-missing.bin");
+    PdbPromptDialog dialog(session, input, reference(session, input), &network);
+    dialog.open();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(shows(dialog, "yes") && shows(dialog, "no"));
+    QCOMPARE(dialog.windowTitle(), PdbPromptDialog::tr("Load PDB file"));
+    QCOMPARE(button(dialog, "yes")->text(),
+             PdbPromptDialog::tr("Download PDB"));
+    QCOMPARE(button(dialog, "no")->text(), PdbPromptDialog::tr("Skip PDB"));
+    QVERIFY(network.requests.isEmpty());
+    button(dialog, "yes")->click();
+    auto *cancel = button(dialog, "cancel");
+    auto *reply = network.findChild<QNetworkReply *>();
+    auto *bar = dialog.findChild<QProgressBar *>("progress");
+    auto *detail = dialog.findChild<QLabel *>("detail");
+    QVERIFY(cancel && cancel->isVisible() && reply && bar && detail);
+    const auto target = [&] {
+      return QRect(cancel->mapTo(&dialog, QPoint()), cancel->size());
+    };
+    const auto capture = [&](const QString &state) {
+      const auto path = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+      if (!path.isEmpty()) {
+        QVERIFY(QDir().mkpath(path));
+        QVERIFY(dialog.grab().save(path + "/transfer-" + state + "-" +
+                                   QTest::currentDataTag() + ".png"));
+      }
+    };
+    capture("waiting");
+    const auto initial = target();
+    const auto size = dialog.size();
+    emit reply->downloadProgress(512, -1);
+    QCoreApplication::processEvents();
+    capture("counting");
+    const auto counting = target();
+    QVERIFY(detail->isVisible() && !detail->text().isEmpty());
+    emit reply->downloadProgress(1024, 4096);
+    QCoreApplication::processEvents();
+    capture("known");
+    QCOMPARE(bar->value() * 4, bar->maximum());
+    QCOMPARE(target(), initial);
+    QCOMPARE(counting, initial);
+    QCOMPARE(dialog.size(), size);
+    cancel->click();
+    QCOMPARE(network.aborted, 1);
+    QVERIFY(shows(dialog, "retry"));
   }
 
   void promptDownloadsIntoTheStoreItNames() {

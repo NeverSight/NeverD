@@ -8563,8 +8563,24 @@ Original target: %1</source>
         <translation>PDB ファイルを読み込む</translation>
     </message>
     <message>
-        <source>The input file was linked with debug information stored here:</source>
-        <translation>入力ファイルは、次の場所に保存されたデバッグ情報とリンクされています：</translation>
+        <source>Recorded PDB path</source>
+        <translation>記録された PDB パス</translation>
+    </message>
+    <message>
+        <source>Load PDB</source>
+        <translation>PDB を読み込む</translation>
+    </message>
+    <message>
+        <source>Skip PDB</source>
+        <translation>PDB をスキップ</translation>
+    </message>
+    <message>
+        <source>Download PDB</source>
+        <translation>PDB をダウンロード</translation>
+    </message>
+    <message>
+        <source>Waiting for data…</source>
+        <translation>データを待機中…</translation>
     </message>
     <message>
         <source>&amp;Browse…</source>
@@ -8589,10 +8605,6 @@ Original target: %1</source>
     <message>
         <source>A matching copy is in the symbol store:</source>
         <translation>シンボルストアに一致するコピーがあります：</translation>
-    </message>
-    <message>
-        <source>Do you want to load it?</source>
-        <translation>読み込みますか？</translation>
     </message>
     <message>
         <source>%1 belongs to another build.</source>
@@ -8960,6 +8972,14 @@ Original target: %1</source>
         <source>Load DWARF debug information?</source>
         <translation>DWARF デバッグ情報を読み込みますか？</translation>
     </message>
+    <message>
+        <source>Load DWARF</source>
+        <translation>DWARF を読み込む</translation>
+    </message>
+    <message>
+        <source>Skip DWARF</source>
+        <translation>DWARF をスキップ</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8974,6 +8994,14 @@ Original target: %1</source>
     <message>
         <source>(%1)</source>
         <translation>（%1）</translation>
+    </message>
+    <message>
+        <source>Load table</source>
+        <translation>テーブルを読み込む</translation>
+    </message>
+    <message>
+        <source>Skip table</source>
+        <translation>テーブルをスキップ</translation>
     </message>
 </context>
 <context>

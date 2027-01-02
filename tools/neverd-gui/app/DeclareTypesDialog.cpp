@@ -1,5 +1,6 @@
 #include "DeclareTypesDialog.h"
 
+#include "FlowLayout.h"
 #include "Icons.h"
 #include "ShortcutHint.h"
 #include "Theme.h"
@@ -7,7 +8,6 @@
 
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
@@ -20,6 +20,7 @@
 #include <QTextBlock>
 #include <QTextEdit>
 #include <QVBoxLayout>
+#include <limits>
 
 namespace neverd::gui {
 namespace {
@@ -41,22 +42,31 @@ constexpr DeclarationLanguage Languages[] = {
 constexpr int LineRole = Qt::UserRole;
 constexpr int ColumnRole = Qt::UserRole + 1;
 
+// Open with room for a declaration, but let a smaller window use the
+// editor's scroll bars rather than imposing that width on the dialog.
+class DeclarationArea final : public QWidget {
+public:
+  using QWidget::QWidget;
+  QSize sizeHint() const override { return {560, 300}; }
+};
+
 } // namespace
 
 DeclareTypesDialog::DeclareTypesDialog(const QString &language,
                                        const QString &source, Submit submit,
                                        QWidget *parent)
-    : QDialog(parent), submit_(std::move(submit)) {
+    : WrappingDialog(parent), submit_(std::move(submit)) {
   setWindowTitle(tr("Declare types"));
   setWindowIcon(icon(QStringLiteral("local_types")));
   setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(this);
 
-  auto *top = new QHBoxLayout;
+  auto *top = new FlowLayout;
   auto *hint = new QLabel(
       tr("Declare structures, unions, enumerations and typedefs. A type "
          "named as one of the program's replaces it."),
       this);
+  hint->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   hint->setWordWrap(true);
   hint->setProperty("statusLine", true);
   language_ = new QComboBox(this);
@@ -69,14 +79,13 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
       language_->findData(language == QLatin1String("cpp") ? QStringLiteral("c")
                                                            : language),
       0));
-  top->addWidget(hint, 1);
   top->addWidget(language_);
+  top->addWidget(hint);
   layout->addLayout(top);
 
   // Share the editor's space with diagnostics instead of growing the window
   // and moving the buttons each time a declaration needs a correction.
-  auto *area = new QWidget(this);
-  area->setMinimumSize(560, 300);
+  auto *area = new DeclarationArea(this);
   auto *body = new QVBoxLayout(area);
   body->setContentsMargins(0, 0, 0, 0);
   layout->addWidget(area, 1);
@@ -84,14 +93,6 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
   editor_->setLayoutDirection(Qt::LeftToRight);
   editor_->setObjectName(QStringLiteral("declareEditor"));
   editor_->setLineWrapMode(QPlainTextEdit::NoWrap);
-  const auto updateFont = [this] {
-    editor_->setFont(Theme::instance().codeFont());
-    editor_->setTabStopDistance(
-        4 * editor_->fontMetrics().horizontalAdvance(QLatin1Char(' ')));
-  };
-  updateFont();
-  editor_->setPlainText(source);
-  highlighter_ = new TypeSourceHighlighter(editor_->document());
   body->addWidget(editor_, 1);
 
   problems_ = new QListWidget(area);
@@ -110,10 +111,28 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
   problems_->hide();
   body->addWidget(problems_);
 
-  auto *footer = new QHBoxLayout;
+  const auto updateFont = [this, area, body] {
+    editor_->setFont(Theme::instance().codeFont());
+    editor_->setTabStopDistance(
+        4 * editor_->fontMetrics().horizontalAdvance(QLatin1Char(' ')));
+    // Leave the four example lines and room for a diagnostic even at the
+    // resize limit. The editor can use both spaces until an answer arrives.
+    area->setMinimumHeight(editor_->minimumSizeHint().height() +
+                           4 * editor_->fontMetrics().lineSpacing() +
+                           body->spacing() + problems_->maximumHeight());
+  };
+  updateFont();
+  editor_->setPlainText(source);
+  highlighter_ = new TypeSourceHighlighter(editor_->document());
+
+  auto *footer = new FlowLayout;
   auto *position = new QLabel(this);
   position->setObjectName(QStringLiteral("declarePosition"));
   position->setProperty("statusLine", true);
+  // Keep the wrap point independent of the number of digits at the caret.
+  const int last = std::numeric_limits<int>::max();
+  position->setMinimumWidth(position->fontMetrics().horizontalAdvance(
+      tr("Line %1, column %2").arg(last).arg(last)));
   const auto updatePosition = [this, position] {
     const auto cursor = editor_->textCursor();
     position->setText(tr("Line %1, column %2")
@@ -123,7 +142,7 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
   connect(editor_, &QPlainTextEdit::cursorPositionChanged, this,
           updatePosition);
   updatePosition();
-  footer->addWidget(position, 1);
+  footer->addWidget(position);
 
   auto *buttons = new QDialogButtonBox(this);
   declare_ = buttons->addButton(tr("Declare"), QDialogButtonBox::AcceptRole);
@@ -133,7 +152,9 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
                            .arg(declareKey.toString(QKeySequence::NativeText)));
   setShortcutHint(*declare_, declareKey);
   buttons->addButton(QDialogButtonBox::Cancel);
+  buttons->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
   footer->addWidget(buttons);
+  footer->setAlignment(buttons, Qt::AlignTrailing);
   layout->addLayout(footer);
 
   // Return writes a line break in the editor; Ctrl+Return declares.

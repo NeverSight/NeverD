@@ -8144,6 +8144,9 @@ chat. Try both press- and release-time context events.
 In `harnessComposerFitsTheWorkbench`, sample the corners of the hint,
 the checked prompt scope and the disabled Save button. They should
 show the parent surface, not a second, squarer button underneath.
+Move down in the slash list and hover a different command. Neither row
+should have a stripe in its leading padding. In high contrast check for a
+solid selection and a dashed hover outline.
 Run `menuColumnsStayTogether` with non-default logical DPI too. Its
 16-pixel icon matches the toolbar; only the device pixels should scale.
 
@@ -8382,8 +8385,11 @@ the layout, rename and delete menus. Include literal markup and ampersands.
 `namedWorkspacesSurviveRestartWithoutReplacingTheDesktop` checks the
 confirmation buttons across themes and cancels with Return or Esc.
 
-Check `quickStartKeepsReturnDistinctFromHover` with no history and with
-a missing entry. In Output, `copyLogSelectionKeepsTheDraft` copies a
+Run `quickStartKeepsReturnDistinctFromHover` and `quickStartHistoryFocus`
+with empty, populated and missing-file histories. The filled shortcut key
+stays with the Return target when the pointer moves to another row. Both
+leading margins stay clear in either direction, including in high contrast.
+In Output, `copyLogSelectionKeepsTheDraft` copies a
 multiline selection, not the command being typed. Run it offscreen or with
 an isolated clipboard. `columnFeedbackFollowsOnlyClickableHeadings` tests
 normal, hovered, pressed and inert headings in each theme.
@@ -8405,6 +8411,27 @@ repeat with `-reverse` and fractional scale. Check the *painted* cross
 against its hit area in both a dock and a plain tab bar. In the same suite,
 `pdbPromptAlignsBothLocations` and `pdbPromptFitsThePolishedPathLines`
 check a local match with long paths and a larger reading font.
+`loadQuestionsNameTheirActions` checks the DWARF, symbol table and
+remote PDB decisions. `loadQuestionLeavesRoomForThePolishedAnswers`
+checks that both actions fit after styling. Repeat with a large Japanese
+UI font: the question may wrap; neither button should clip a character.
+Let the unused worker finish reporting its startup error before capturing
+localized dialogs. In the workbench the PDB question follows a reply.
+In `neverd-gui-symbol-tests`, `downloadCountsDoNotMoveCancel` checks the
+action captions after the fixture worker replies. There should be no
+network request before clicking Download. A delayed in-memory reply lets
+the test compare the Cancel target before the first bytes, with an
+unknown total and after the total becomes available.
+
+Resize General with `generalOptionsKeepCommandsOnShortScreens` in
+`neverd-gui-tests`. Keep the opening width. Scroll the last field into
+view without moving the footer or adding horizontal scrolling. Restore
+the height and check both ends of the form after the bar disappears.
+In `neverd-gui-appearance-tests`,
+`declarationActionsStayPutAtMinimumSize` opens a diagnostic at the resize
+limit. In `neverd-gui-plugin-tests`, compare two long names with the same
+prefix in `managerDistinguishesPluginTargetsWhenNarrow` and a partial
+icon path in `menuSettingsKeepInvalidIconsInReach`.
 
 In `neverd-gui-tests`, `localTypeFilterKeepsFocusWhileBrowsing` covers
 the transition between a match, a miss and the full list, including
@@ -9036,9 +9063,10 @@ and dispatch into the original docked or floating pane.
 of the title-bar highlight. Its key still opens the palette over the
 focused pane. `titleBarDistinguishesHoverFromAnOpenCommand` samples an
 open menu and checks contrast on the command field. In
-`commandPaletteUsesListSelection`, check the leading cue before and after
-moving the keyboard selection and mirroring the list. Filter to one match
-and then none. The field stays put and the empty state uses the footer space.
+`commandPaletteUsesListSelection`, check the full selection color at both
+margins before and after moving the selection and mirroring the list.
+Filter to one match and then none. The field stays put and the empty
+state uses the footer space.
 `findRangeFollowsLanguageWithoutStepping` reaches the search boundary, then
 switches languages without changing the selection or dropping the message.
 `findOptionsFitANarrowWindow` narrows the Spanish dialog and widens it
@@ -9878,8 +9906,8 @@ layout directions, returning to the field with ↑, and preserving the
 search total on selection. Both recent jumps and typed matches use the
 Functions list's icon size.
 `jumpHistoryKeepsTheExpressionEditable` checks that the row under the
-pointer never acquires the Return mark and that typing again clears the
-old gutter while the new expression is pending.
+pointer stays distinct from the selected row without a leading stripe,
+and that typing again clears the old gutter while the new expression is pending.
 `jumpHistoryKeepsTheWholeHintVisible` narrows the history preview until
 its prompt wraps and widens it again. `jumpHistoryReservesThePendingAddress`
 checks the footer while the new address is still pending.

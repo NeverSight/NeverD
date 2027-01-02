@@ -8563,8 +8563,24 @@ Original target: %1</source>
         <translation>載入 PDB 檔案</translation>
     </message>
     <message>
-        <source>The input file was linked with debug information stored here:</source>
-        <translation>輸入檔案連結時使用的偵錯資訊儲存在：</translation>
+        <source>Recorded PDB path</source>
+        <translation>檔案中記錄的 PDB 路徑</translation>
+    </message>
+    <message>
+        <source>Load PDB</source>
+        <translation>載入 PDB</translation>
+    </message>
+    <message>
+        <source>Skip PDB</source>
+        <translation>略過 PDB</translation>
+    </message>
+    <message>
+        <source>Download PDB</source>
+        <translation>下載 PDB</translation>
+    </message>
+    <message>
+        <source>Waiting for data…</source>
+        <translation>正在等候資料…</translation>
     </message>
     <message>
         <source>&amp;Browse…</source>
@@ -8589,10 +8605,6 @@ Original target: %1</source>
     <message>
         <source>A matching copy is in the symbol store:</source>
         <translation>符號存放區中有相符的副本：</translation>
-    </message>
-    <message>
-        <source>Do you want to load it?</source>
-        <translation>是否載入？</translation>
     </message>
     <message>
         <source>%1 belongs to another build.</source>
@@ -8960,6 +8972,14 @@ Original target: %1</source>
         <source>Load DWARF debug information?</source>
         <translation>是否載入 DWARF 偵錯資訊？</translation>
     </message>
+    <message>
+        <source>Load DWARF</source>
+        <translation>載入 DWARF</translation>
+    </message>
+    <message>
+        <source>Skip DWARF</source>
+        <translation>略過 DWARF</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8974,6 +8994,14 @@ Original target: %1</source>
     <message>
         <source>(%1)</source>
         <translation>（%1）</translation>
+    </message>
+    <message>
+        <source>Load table</source>
+        <translation>載入符號表</translation>
+    </message>
+    <message>
+        <source>Skip table</source>
+        <translation>略過符號表</translation>
     </message>
 </context>
 <context>

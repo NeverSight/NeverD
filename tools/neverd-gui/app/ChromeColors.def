@@ -331,7 +331,7 @@ NEVERD_CHROME_COLOR(QuickStartMetadataText, "#626870", "#9FA4AD", "#B2292929",
                     "#B2FFFFFF")
 // The Return target stays neutral. Only hover picks up the same blue-gray
 // as tabs and interactive column headings.
-NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#E8EAEC", "#2C2D2F", "#1A0F4A85",
+NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#E1E3E6", "#343537", "#1A0F4A85",
                     "#1AFFFFFF")
 NEVERD_CHROME_COLOR(QuickStartActionHover, "#E2E9EF", "#30363B", "#1A0F4A85",
                     "#1AFFFFFF")

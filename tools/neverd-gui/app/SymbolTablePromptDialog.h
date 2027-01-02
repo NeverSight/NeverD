@@ -20,9 +20,8 @@ class SymbolTablePromptDialog final : public LoadQuestionDialog {
   Q_OBJECT
 public:
   /// \p reference is the "symbols" of the worker's symbol_table_reference
-  /// for the input: the table and the first names it holds.  Yes accepts
-  /// the dialog; No, Escape and closing it reject it, which loads the input
-  /// as if the table had been stripped.
+  /// for the input: the table and the first names it holds. Skip, Escape
+  /// and closing the dialog open the input as if the table had been stripped.
   explicit SymbolTablePromptDialog(const QJsonObject &reference,
                                    QWidget *parent = nullptr);
 

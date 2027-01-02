@@ -8570,8 +8570,24 @@ Original target: %1</translation>
         <translation>Load PDB file</translation>
     </message>
     <message>
-        <source>The input file was linked with debug information stored here:</source>
-        <translation>The input file was linked with debug information stored here:</translation>
+        <source>Recorded PDB path</source>
+        <translation>Recorded PDB path</translation>
+    </message>
+    <message>
+        <source>Load PDB</source>
+        <translation>Load PDB</translation>
+    </message>
+    <message>
+        <source>Skip PDB</source>
+        <translation>Skip PDB</translation>
+    </message>
+    <message>
+        <source>Download PDB</source>
+        <translation>Download PDB</translation>
+    </message>
+    <message>
+        <source>Waiting for data…</source>
+        <translation>Waiting for data…</translation>
     </message>
     <message>
         <source>&amp;Browse…</source>
@@ -8596,10 +8612,6 @@ Original target: %1</translation>
     <message>
         <source>A matching copy is in the symbol store:</source>
         <translation>A matching copy is in the symbol store:</translation>
-    </message>
-    <message>
-        <source>Do you want to load it?</source>
-        <translation>Do you want to load it?</translation>
     </message>
     <message>
         <source>%1 belongs to another build.</source>
@@ -8968,6 +8980,14 @@ Original target: %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>Load DWARF debug information?</translation>
     </message>
+    <message>
+        <source>Load DWARF</source>
+        <translation>Load DWARF</translation>
+    </message>
+    <message>
+        <source>Skip DWARF</source>
+        <translation>Skip DWARF</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8982,6 +9002,14 @@ Original target: %1</translation>
     <message>
         <source>(%1)</source>
         <translation>(%1)</translation>
+    </message>
+    <message>
+        <source>Load table</source>
+        <translation>Load table</translation>
+    </message>
+    <message>
+        <source>Skip table</source>
+        <translation>Skip table</translation>
     </message>
 </context>
 <context>

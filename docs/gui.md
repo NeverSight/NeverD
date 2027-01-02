@@ -362,9 +362,9 @@ that size. The action pane stays the same width while the recent files use the
 available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
-file. A short mark at the start of a row shows what Enter will do, even
-while the pointer is over another row. A thin outline shows keyboard
-focus. In high contrast it sits inside the selected row.
+file. The shaded action with a filled shortcut key shows what Enter will do.
+Pointing at another action does not move the filled key. A thin outline
+shows keyboard focus. In high contrast it sits inside the selected row.
 In Dark+ and Light+, the line icons distinguish **New**
 (green), **Go** (blue) and **Previous** (apricot). Hover over an action
 or focus it with the keyboard to emphasize its shortcut. Each recent file shows its
@@ -1777,9 +1777,9 @@ to open the palette below it. The command center stays highlighted until
 you dismiss the palette. **Ctrl+Shift+P** opens the palette over the
 focused pane instead, even when the shortcut hint is hidden.
 In the palette and shortcut list, use Up, Down, Page Up or Page Down
-without leaving the search field. In the palette, a short line beside the
-selected command (an outline in high contrast) shows what Return will run,
-even with the pointer over a different command. Matching words stand out in
+without leaving the search field. Return runs the selected command, not the
+one under the pointer. Look for the stronger row shading, or the solid
+outline in high contrast. Matching words stand out in
 command names and, when there is space, their English aliases. If a shortcut
 doesn't fit beside its command, hover over the row to see both. The clear button
 removes the query without closing the list. **Options → Shortcuts**
@@ -1800,9 +1800,9 @@ In a narrow window, the reminder about list commands moves above them.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one
-to return to the typed expression. A short mark at the start of a row
-(an outline in high contrast) shows which match Return will use. Moving
-the pointer over another match does not change it. If an expression resolves
+to return to the typed expression. Return uses the selected row (the solid
+outline in high contrast). Pointing at another match does not select it.
+If an expression resolves
 without matching a name, the preview uses the full width. Clearing the field
 removes the previous preview and restores recent jumps. Select a recent
 item to enable **Jump** when the field is empty. Long expressions keep
@@ -2115,12 +2115,13 @@ build identity is: at that path, beside the input, or in a directory or symbol
 store of the search path. If the copy is elsewhere, the two paths line
 up for comparison. Hover to read a shortened path in full. The answer
 buttons' accessible descriptions include the full paths.
-**Yes** loads that copy; **No** opens the file without
-the PDB, which the project keeps, so reopening it does not load the PDB either.
-Projects, and files opened with **Load debug information** cleared, are not
-asked. With no matching copy, **Yes** downloads the PDB from the first symbol
-server of the search path that has it, sending only the PDB's name and build
-identity, with a progress bar and **Cancel**. The download goes into that
+Choose **Load PDB** to use that copy or **Skip PDB** to open the file
+without it. The project remembers your choice. The question does not appear
+when opening projects or with **Load debug information** cleared.
+If there is no matching copy, **Download PDB** asks the symbol servers
+in order, sending only the PDB's name and build identity. The first server
+that has the file supplies it. The byte count appears below the progress
+bar without moving **Cancel**. The download goes into that
 server's store, where every later load, the command line's included, finds it;
 the engine checks its identity before the file loads. When no server has it, or
 the transfer fails, the dialog offers to try again or to browse for the file on
@@ -2142,7 +2143,7 @@ way before it loads the file, through the system's libcurl or WinHTTP.
 
 The question is shown only for a newly opened input. Existing project folders,
 packed databases and legacy sidecar projects reopen without another automatic
-PDB offer, including older projects that did not record an answer. **No**,
+PDB offer, including older projects that did not record an answer. **Skip PDB**,
 Escape and closing the question keep the declined choice with the project's
 debug settings; reopening or reloading preserves it. To load symbols later,
 use **File → Load file → PDB file...**. A manually selected PDB replaces the
@@ -2159,9 +2160,9 @@ image's `.gnu_debuglink` names, beside it, in `.debug/` beside it or under a
 debug directory, and a split `.debug` file named after it (`<image>.debug`,
 `<stem>.debug` or `.debug/<image>`). A companion that records another build ID
 than the image, or a linked file of another CRC, is passed over, and compressed
-debug sections are read expanded. **Yes** loads it, and the Output window names
+debug sections are read expanded. **Load DWARF** loads it, and the Output window names
 what loaded; for a `.dSYM` bundle it names the image the bundle belongs to.
-**No**, Escape or closing the dialog opens the file without its DWARF, which
+**Skip DWARF**, Escape or closing the dialog opens the file without its DWARF, which
 the project keeps, so reopening it does not load the DWARF either. IDA's import options
 (global names, types, calling conventions, line numbers) are not offered,
 because the engine reads DWARF whole or not at all. Projects, files opened with
@@ -2202,7 +2203,7 @@ Mach-O image does not export — with its first function names, global ones
 first, and its tooltip lists them. A MinGW PE's table also holds a symbol for
 each section an object contributed, at that object's first function or
 variable, and each object's `.file` record; like IDA and `nm`, NeverD takes no
-name from them. **Yes** loads it. **No**, Escape or closing
+name from them. **Load table** uses those names. **Skip table**, Escape or closing
 the dialog opens the image as if it had been stripped: its functions take
 `sub_` names and their extents come from the code, while the names dynamic
 linking needs — imports, exports and `.dynsym` — still load. The project keeps
@@ -2231,6 +2232,8 @@ and `#pragma pack`, shows a problem at its place, and declares the types when
 asked; undo takes them away again. In the same editor, a blank draft shows
 a C/C++, Rust or Go example without inserting it. The footer tracks the
 cursor's line and column. Activate a diagnostic to return to its line.
+In a narrow editor the buttons move below the position. A diagnostic
+takes space from the editor without moving **Declare**.
 A diagnostic without a line clears the previous highlight and leaves the
 caret in place. Switching themes preserves the draft and current diagnostic.
 Editing the draft or changing language clears the old diagnostics.
@@ -2791,6 +2794,8 @@ lines are not rewritten.
 
 **Options → General** groups the theme and listing columns under **Appearance**.
 **Pseudocode** and **Opening files** group the defaults for those tasks.
+On short screens, scroll the settings without losing the OK and Cancel
+buttons at the bottom.
 
 **Theme** chooses NeverD's Dark+, Light+, Dark
 High Contrast or Light High Contrast colors, or **System**, which follows the
@@ -3039,8 +3044,9 @@ Filter by name, ID or path. If only an ID or path matches, look for the
 matching text in the name column. Use Up, Down, Page Up and Page Down to
 browse the results while typing. Enable and Disable share a button, so
 the controls beside it stay in place. In a narrow window, commands for
-the selection move below Import and Register. The details keep the full
-version and path. If nothing matches, the previous details disappear and
+the selection move below Import and Register. Long names and versions keep
+their endings so you can tell similar entries apart. The details keep the
+full version and path. If nothing matches, the previous details disappear and
 commands for that plugin are unavailable. You can still import. Clear the
 filter to return to the last visible plugin, if it is still installed.
 
@@ -3057,7 +3063,8 @@ menu settings choose direct actions with optional icons or a Plugins submenu.
 Hover over a shortened command to see its name and ID. Use **Tab** and
 **Shift+Tab** to move between the placement, icon path and browse button.
 Enter a built-in icon name or browse for an image to preview it beside the
-command. If the icon is unavailable, pressing **OK** scrolls to the field
+command. The name stays in place while you type the path. If the icon
+is unavailable, pressing **OK** scrolls to the field
 and selects the path. **Restore Defaults** resets the placement and icon
 for every command. Choose **OK** to apply the changes or **Cancel** to
 keep the previous settings.

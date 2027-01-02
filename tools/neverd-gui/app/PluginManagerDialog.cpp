@@ -238,6 +238,8 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Plugins->setHeaderLabels(
       {tr("Plugin"), tr("Version"), tr("Enabled"), tr("Activation")});
   Plugins->setRootIsDecorated(false);
+  // Related plugins and builds often differ only in the target suffix.
+  Plugins->setTextElideMode(Qt::ElideMiddle);
   Plugins->headerItem()->setTextAlignment(2, Qt::AlignCenter);
   Plugins->setAllColumnsShowFocus(true);
   Names = new SecondaryTextDelegate(std::nullopt, Plugins,

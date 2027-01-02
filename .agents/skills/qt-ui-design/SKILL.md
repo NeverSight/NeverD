@@ -5,7 +5,7 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.170"
+  version: "1.171"
   qt-version: "6.x"
   category: conceptual
   changelog: "Show differences as labeled values. Compare real defaults before stress cases and check what moves while a result is pending."
@@ -173,8 +173,12 @@ with the quieter Save, Copy, Settings and Zoom. Check the same commands
 when enabled, checked and unavailable. Reserve dimming for unavailable
 actions. Compare the folder with a warning and with a directory list.
 Compare Quick Start with a full history, an empty one and a missing file.
-Sweep the three actions, stop halfway and press. Does the shortcut
-identify the action without flashing? Compare a full toolbar with an
+Hover a second action. The filled shortcut key, not a stroke at the
+start of the row, identifies what Return will do. Repeat in the command
+palette, Jump and the workbench chat picker: use the whole selection
+surface, with a solid outline versus a dashed hover in high contrast.
+Preserve the keyboard focus cue and any actual document or diff marks.
+Compare a full toolbar with an
 idle one. Check that a workbench divider lights from end to end. Drag
 near the ends of both a splitter and the Harness sidebar; the latter
 keeps its short grip. Check reduced motion separately.
