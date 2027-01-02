@@ -11736,6 +11736,61 @@ def check_tick_hook_inputs(neverd, folder):
                 assert re.search(rf"(?m)^ +{target}\(\);", body), text
 
 
+def check_optional_callback_results(neverd, folder):
+    # A non-tail call on one path, an untouched x0 on the other.
+    indirect = (BTI, PUSH_LR, 0xB4000041, 0xD63F0020, POP_LR, RET)
+    cases = [
+        ("Tdiscarded_callback", indirect),
+        ("Tobserved_callback", indirect),
+        ("tprivate_callback", indirect),
+        ("Wweak_callback", indirect),
+        ("Tshared_callback", indirect),
+        ("Tassigned_callback", (BTI, PUSH_LR, 0xB4000061, 0xD63F0020,
+                                0x14000002, 0x528000E0, POP_LR, RET)),
+        ("Ttail_callback", (BTI, 0xB4000041, 0xD61F0020, RET)),
+        ("Tuncalled_callback", indirect),
+    ]
+    symbols = [(0x600, "Tother_callback")]
+    functions = []
+    for i, (name, body) in enumerate(cases):
+        target = 0x400 + i * 0x80
+        symbols.append((target, name))
+        functions.append((target, body))
+        if name == "Tuncalled_callback":
+            continue
+        caller = target + 0x40
+        symbols.append((caller, "Tinvoke_" + name[1:]))
+        # Only one caller uses w0. The rest replace the result.
+        consume = 0x11000400 if name == "Tobserved_callback" else 0x52800220
+        functions.append((caller, (BTI, PUSH_LR, branch(caller + 8, target) | 1 << 31,
+                                   consume, POP_LR, RET)))
+    data = make_image(0x1800, version="5.10.209-android12-9-fixture",
+                      extra_symbols=sorted(symbols),
+                      symbol_prefixes=("Tinvoke_", "callback", "Tdiscarded_", "Tobserved_"))
+    for address, code in functions:
+        struct.pack_into(f"<{len(code)}I", data, address, *code)
+
+    for efi, base in ((False, 0x540000), (True, 0)):
+        path = folder / ("callback.efi" if efi else "callback.Image")
+        path.write_bytes(with_efi_stub(data) if efi else data)
+        opts = [str(path)]
+        if not efi:
+            opts.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
+        output = folder / "callbacks.c"
+        subprocess.run([neverd, "fast-decompile", *opts, "--no-debug", "-o", str(output)],
+                       check=True)
+        text = output.read_text()
+        for i, (name, _) in enumerate(cases):
+            pc = base + 0x400 + i * 0x80
+            match = re.search(rf"(?m)^// {pc:#x}\n([^(\n]+)\(", text)
+            assert match, name
+            result = match[1].split()[0]
+            if name == "Tdiscarded_callback":
+                assert result == "void", match[0]
+            else:
+                assert result in ("uint32_t", "uint64_t"), match[0]
+
+
 def check_split_void_exits(neverd, folder):
     # The fast exit leaves X0 alone; the other path leaves an unrelated
     # word. Neither path returns an integer to the caller.
@@ -14429,6 +14484,7 @@ def check_idle(neverd):
         check_conditional_counter_write(neverd, Path(directory))
         check_widened_store(neverd, Path(directory))
         check_split_void_exits(neverd, Path(directory))
+        check_optional_callback_results(neverd, Path(directory))
         check_kernel_optional_inputs(neverd, Path(directory))
         check_tick_hook_inputs(neverd, Path(directory))
         check_move_wide_inputs(neverd, Path(directory))

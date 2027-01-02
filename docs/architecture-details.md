@@ -33431,6 +33431,14 @@ direct return from the same producer as the checked call, corroborates
 the status. Resolve this after propagating observed reads. A caller
 that simply forwards x0 gains no evidence from the wrapper's own check.
 
+In a complete arm64 kernel image, a function may call an optional
+callback and otherwise leave the incoming x0 untouched. The fast pass
+can infer `void` when the function has one strong global text label,
+all known callers ignore its result, and its address does not escape.
+Require both an indirect call and a separate path preserving x0.
+An assignment on a result path, a tail dispatch, a declaration or a
+result forwarded outside this group of callers prevents that inference.
+
 For an untyped pointer result, require a complete arm64 kernel function
 that writes the entire address register on its own return paths. A direct
 caller must load or store through that result, optionally at a small
