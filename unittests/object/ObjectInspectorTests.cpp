@@ -165,6 +165,8 @@ TEST_F(ObjectInspector, BuildManifestDoesNotDependOnJSONWhitespace) {
     ASSERT_NE(Version, nullptr);
     EXPECT_EQ(Version->getString("version"), "5.3.4");
     EXPECT_EQ(Version->getInteger("changelist"), 21);
+    EXPECT_EQ(Version->getString("branch"), "sample");
+    EXPECT_FALSE(Version->getString("build_id"));
   }
 
   write("other.version", Manifest);
@@ -173,6 +175,32 @@ TEST_F(ObjectInspector, BuildManifestDoesNotDependOnJSONWhitespace) {
       "Build.version",
       R"({"BranchName":"sample","MajorVersion":5,"MinorVersion":3,"PatchVersion":4,"Changelist":-1})");
   EXPECT_EQ(code(query("Build.version", json::Object{})), "malformed");
+}
+
+TEST_F(ObjectInspector, BuildManifestReportsDeclaredModuleIdentity) {
+  write("Build.version",
+        R"({"BranchName":"sample","MajorVersion":5,"MinorVersion":3,"PatchVersion":4,"Changelist":0,"BuildId":"example-build-id"})");
+  const auto Report = query("Build.version", json::Object{});
+  const auto *Summary = Report.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  const auto *Version = Summary->getObject("unreal_build");
+  ASSERT_NE(Version, nullptr);
+  EXPECT_EQ(Version->getString("version"), "5.3.4");
+  EXPECT_EQ(Version->getString("branch"), "sample");
+  EXPECT_EQ(Version->getString("build_id"), "example-build-id");
+  EXPECT_FALSE(Version->getInteger("changelist"));
+
+  for (StringRef Id : {"null", "123", "\"\""}) {
+    write("Build.version",
+          (Twine(R"({"BranchName":"sample","MajorVersion":5,"MinorVersion":3,"PatchVersion":4,"Changelist":0,"BuildId":)") +
+           Id + "}").str());
+    const auto Invalid = query("Build.version", json::Object{});
+    const auto *InvalidSummary = Invalid.getObject("summary");
+    ASSERT_NE(InvalidSummary, nullptr);
+    const auto *InvalidBuild = InvalidSummary->getObject("unreal_build");
+    ASSERT_NE(InvalidBuild, nullptr);
+    EXPECT_FALSE(InvalidBuild->getString("build_id"));
+  }
 }
 
 TEST_F(ObjectInspector, NativeStubKeepsItsReaderUnderAManifestName) {
@@ -3032,5 +3060,487 @@ TEST_F(ObjectInspector, AnImage4ContainerGivesItsPayloadAndManifest) {
             "invalid_selection");
 }
 
+
+namespace {
+
+std::string utf16leString(StringRef S) {
+  std::string Out;
+  Out.reserve((S.size() + 1) * 2);
+  for (char C : S) {
+    Out.push_back(C);
+    Out.push_back('\0');
+  }
+  Out.push_back('\0');
+  Out.push_back('\0');
+  return Out;
+}
+
+/// Build a synthetic 64-bit PE with a .text section (VA ImageBase+0x1000,
+/// file offset 0x200, size 0x400) and a .rdata section (VA ImageBase+0x2000,
+/// file offset 0x600, size 0x400).
+std::string makeUnrealIdentityPE(StringRef TextBytes, StringRef RdataBytes) {
+  auto Bytes = web::test::nativePE();
+  // nativePE() has 1 section (.text at 0x200, VA 0x1000, raw size 0x200).
+  // Extend it to 2 sections: .text (raw 0x200..0x600, VA 0x1000) and
+  // .rdata (raw 0x600..0xA00, VA 0x2000).
+  Bytes.resize(0xA00, '\0');
+  // NumberOfSections at PE header + 6 (PE offset is 0x80 -> COFF header at 0x84)
+  web::test::nativePut(Bytes, 0x84 + 2, 2, 2);
+  // SizeOfImage at OptionalHeader (0x98) + 56
+  web::test::nativePut(Bytes, 0x98 + 56, 0x3000, 4);
+  // First section (.text) header at 0x188:
+  // VirtualSize (+8) = 0x400, VirtualAddress (+12) = 0x1000,
+  // SizeOfRawData (+16) = 0x400, PointerToRawData (+20) = 0x200,
+  // Characteristics (+36) = 0x60000020 (CODE | EXECUTE | READ)
+  web::test::nativePut(Bytes, 0x188 + 8, 0x400, 4);
+  web::test::nativePut(Bytes, 0x188 + 12, 0x1000, 4);
+  web::test::nativePut(Bytes, 0x188 + 16, 0x400, 4);
+  web::test::nativePut(Bytes, 0x188 + 20, 0x200, 4);
+  web::test::nativePut(Bytes, 0x188 + 36, 0x60000020u, 4);
+  // Second section (.rdata) header at 0x1B0:
+  Bytes.replace(0x1B0, 6, ".rdata");
+  web::test::nativePut(Bytes, 0x1B0 + 8, 0x400, 4);
+  web::test::nativePut(Bytes, 0x1B0 + 12, 0x2000, 4);
+  web::test::nativePut(Bytes, 0x1B0 + 16, 0x400, 4);
+  web::test::nativePut(Bytes, 0x1B0 + 20, 0x600, 4);
+  web::test::nativePut(Bytes, 0x1B0 + 36, 0x40000040u, 4);
+
+  if (!TextBytes.empty())
+    Bytes.replace(0x200, std::min<size_t>(TextBytes.size(), 0x400),
+                  TextBytes.data(), std::min<size_t>(TextBytes.size(), 0x400));
+  if (!RdataBytes.empty())
+    Bytes.replace(0x600, std::min<size_t>(RdataBytes.size(), 0x400),
+                  RdataBytes.data(),
+                  std::min<size_t>(RdataBytes.size(), 0x400));
+  return Bytes;
+}
+
+/// Build a synthetic 64-bit little-endian ELF with .text (VA 0x401000,
+/// offset 0x200, size 0x400) and .rodata (VA 0x402000, offset 0x600, size 0x400).
+std::string makeUnrealIdentityELF(uint16_t Machine, StringRef TextBytes,
+                                  StringRef RodataBytes) {
+  std::string Bytes(0xC00, '\0');
+  Bytes.replace(0, 7, "\177ELF\2\1\1", 7);
+  web::test::nativePut(Bytes, 16, 2, 2);       // ET_EXEC
+  web::test::nativePut(Bytes, 18, Machine, 2); // EM_X86_64 (62) or EM_AARCH64 (183)
+  web::test::nativePut(Bytes, 20, 1, 4);       // EV_CURRENT
+  web::test::nativePut(Bytes, 24, 0x401000, 8);
+  web::test::nativePut(Bytes, 40, 0xA40, 8);   // e_shoff
+  web::test::nativePut(Bytes, 52, 64, 2);      // e_ehsize
+  web::test::nativePut(Bytes, 58, 64, 2);      // e_shentsize
+  web::test::nativePut(Bytes, 60, 4, 2);       // e_shnum
+  web::test::nativePut(Bytes, 62, 3, 2);       // e_shstrndx
+
+  if (!TextBytes.empty())
+    Bytes.replace(0x200, std::min<size_t>(TextBytes.size(), 0x400),
+                  TextBytes.data(), std::min<size_t>(TextBytes.size(), 0x400));
+  if (!RodataBytes.empty())
+    Bytes.replace(0x600, std::min<size_t>(RodataBytes.size(), 0x400),
+                  RodataBytes.data(),
+                  std::min<size_t>(RodataBytes.size(), 0x400));
+
+  const std::string ShNames("\0.text\0.rodata\0.shstrtab\0", 25);
+  Bytes.replace(0xA00, ShNames.size(), ShNames);
+
+  const auto PutShdr = [&](size_t Idx, uint32_t NameOff, uint32_t Type,
+                           uint64_t Flags, uint64_t Addr, uint64_t Off,
+                           uint64_t Size) {
+    const size_t Base = 0xA40 + Idx * 64;
+    web::test::nativePut(Bytes, Base + 0, NameOff, 4);
+    web::test::nativePut(Bytes, Base + 4, Type, 4);
+    web::test::nativePut(Bytes, Base + 8, Flags, 8);
+    web::test::nativePut(Bytes, Base + 16, Addr, 8);
+    web::test::nativePut(Bytes, Base + 24, Off, 8);
+    web::test::nativePut(Bytes, Base + 32, Size, 8);
+    web::test::nativePut(Bytes, Base + 48, 16, 8);
+  };
+  PutShdr(1, 1, 1 /*SHT_PROGBITS*/, 6 /*ALLOC|EXECINSTR*/, 0x401000, 0x200, 0x400);
+  PutShdr(2, 7, 1 /*SHT_PROGBITS*/, 2 /*ALLOC*/, 0x402000, 0x600, 0x400);
+  PutShdr(3, 15, 3 /*SHT_STRTAB*/, 0, 0, 0xA00, ShNames.size());
+  return Bytes;
+}
+
+/// Build a synthetic 64-bit Mach-O with a __TEXT segment containing __cstring
+/// at file offset 0x200, VM 0x100000200.
+std::string makeUnrealIdentityMachO(StringRef CStringBytes) {
+  std::string Bytes(0x600, '\0');
+  // mach_header_64 (32 bytes)
+  web::test::nativePut(Bytes, 0, 0xFEEDFACFu, 4);
+  web::test::nativePut(Bytes, 4, 0x0100000Cu, 4); // CPU_TYPE_ARM64
+  web::test::nativePut(Bytes, 8, 0, 4);
+  web::test::nativePut(Bytes, 12, 2, 4); // MH_EXECUTE
+  web::test::nativePut(Bytes, 16, 1, 4); // ncmds
+  web::test::nativePut(Bytes, 20, 72 + 80, 4); // sizeofcmds
+  // LC_SEGMENT_64 (72 bytes) + 1 section_64 (80 bytes) at offset 32
+  web::test::nativePut(Bytes, 32 + 0, 0x19u, 4); // LC_SEGMENT_64
+  web::test::nativePut(Bytes, 32 + 4, 72 + 80, 4);
+  Bytes.replace(32 + 8, 6, "__TEXT");
+  web::test::nativePut(Bytes, 32 + 24, 0x100000000ULL, 8); // vmaddr
+  web::test::nativePut(Bytes, 32 + 32, 0x1000, 8);         // vmsize
+  web::test::nativePut(Bytes, 32 + 40, 0, 8);              // fileoff
+  web::test::nativePut(Bytes, 32 + 48, 0x600, 8);          // filesize
+  web::test::nativePut(Bytes, 32 + 56, 5, 4);              // maxprot
+  web::test::nativePut(Bytes, 32 + 60, 5, 4);              // initprot
+  web::test::nativePut(Bytes, 32 + 64, 1, 4);              // nsects
+  // section_64 at offset 104
+  Bytes.replace(104 + 0, 9, "__cstring");
+  Bytes.replace(104 + 16, 6, "__TEXT");
+  web::test::nativePut(Bytes, 104 + 32, 0x100000200ULL, 8); // addr
+  web::test::nativePut(Bytes, 104 + 40, 0x400, 8);          // size
+  web::test::nativePut(Bytes, 104 + 48, 0x200, 4);          // offset
+  web::test::nativePut(Bytes, 104 + 64, 2, 4);              // S_CSTRING_LITERALS
+  if (!CStringBytes.empty())
+    Bytes.replace(0x200, std::min<size_t>(CStringBytes.size(), 0x400),
+                  CStringBytes.data(),
+                  std::min<size_t>(CStringBytes.size(), 0x400));
+  return Bytes;
+}
+
+/// Encode x86-64 lea rax, [rip+disp32]; ret (8 bytes) padded with 0xCC to 16 bytes.
+std::string encodeX64LeaRet(uint64_t InsnVA, uint64_t TargetVA) {
+  std::string Out(16, static_cast<char>(0xCC));
+  Out[0] = static_cast<char>(0x48);
+  Out[1] = static_cast<char>(0x8D);
+  Out[2] = static_cast<char>(0x05);
+  const int32_t Disp = static_cast<int32_t>(TargetVA - (InsnVA + 7));
+  web::test::nativePut(Out, 3, static_cast<uint32_t>(Disp), 4);
+  Out[7] = static_cast<char>(0xC3);
+  return Out;
+}
+
+/// Encode AArch64 adrp x0, page; add x0, x0, #off12; ret; nop (16 bytes).
+std::string encodeARM64AdrpAddRet(uint64_t InsnVA, uint64_t TargetVA) {
+  std::string Out(16, '\0');
+  const int64_t PageDelta =
+      static_cast<int64_t>((TargetVA & ~0xFFFULL) - (InsnVA & ~0xFFFULL)) >> 12;
+  const uint32_t ImmLo = static_cast<uint32_t>(PageDelta & 0x3);
+  const uint32_t ImmHi = static_cast<uint32_t>((PageDelta >> 2) & 0x7FFFF);
+  const uint32_t Adrp = 0x90000000u | (ImmLo << 29) | (ImmHi << 5);
+  const uint32_t Add = 0x91000000u | (static_cast<uint32_t>(TargetVA & 0xFFF) << 10);
+  const uint32_t Ret = 0xD65F03C0u;
+  const uint32_t Nop = 0xD503201Fu;
+  web::test::nativePut(Out, 0, Adrp, 4);
+  web::test::nativePut(Out, 4, Add, 4);
+  web::test::nativePut(Out, 8, Ret, 4);
+  web::test::nativePut(Out, 12, Nop, 4);
+  return Out;
+}
+
+} // namespace
+
+TEST_F(ObjectInspector, UnrealBuildIdentityDetectsPEFullVersionExactAndDeclared) {
+  // 1. Official release match -> Exact
+  write("ue561.exe",
+        makeUnrealIdentityPE({}, utf16leString("5.6.1-44394996+++UE5+Release-5.6")));
+  {
+    const auto Report = query("ue561.exe", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("engine"), "unreal");
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "5.6.1");
+    EXPECT_EQ(Id->getInteger("major"), 5);
+    EXPECT_EQ(Id->getInteger("minor"), 6);
+    EXPECT_EQ(Id->getInteger("patch"), 1);
+    EXPECT_EQ(Id->getInteger("changelist"), 44394996);
+    EXPECT_EQ(Id->getString("branch"), "++UE5+Release-5.6");
+    EXPECT_EQ(Id->getString("official_release"), "5.6.1-release");
+    const auto *Ev = Id->getArray("evidence");
+    ASSERT_NE(Ev, nullptr);
+    ASSERT_EQ(Ev->size(), 1u);
+    EXPECT_EQ(Ev->front().getAsObject()->getString("kind"), "full_version_utf16");
+  }
+
+  // 2. ASCII custom changelist (not in official table, no manifest) -> DeclaredOnly
+  write("ue_custom.exe",
+        makeUnrealIdentityPE({}, "5.6.1-99999999+++UE5+Release-5.6\0"));
+  {
+    const auto Report = query("ue_custom.exe", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "declared_only");
+    EXPECT_EQ(Id->getString("version"), "5.6.1");
+    EXPECT_EQ(Id->getInteger("changelist"), 99999999);
+    EXPECT_FALSE(Id->getString("official_release"));
+  }
+}
+
+TEST_F(ObjectInspector, UnrealBuildIdentityDetectsPEEngineVersionStringsTriplet) {
+  std::string Rdata(0x200, '\0');
+  const std::string Branch = utf16leString("++UE5+Release-5.4");
+  const std::string Date = utf16leString("Oct 10 2024");
+  const std::string BuildVer = utf16leString("5.4.4-35576357+++UE5+Release-5.4");
+  Rdata.replace(0x00, Branch.size(), Branch);
+  Rdata.replace(0x60, Date.size(), Date);
+  Rdata.replace(0xA0, BuildVer.size(), BuildVer);
+
+  const uint64_t ImageBase = 0x140000000ULL;
+  const uint64_t TextVA = ImageBase + 0x1000;
+  const uint64_t RdataVA = ImageBase + 0x2000;
+  std::string Text;
+  Text += encodeX64LeaRet(TextVA + 0x00, RdataVA + 0x00);
+  Text += encodeX64LeaRet(TextVA + 0x10, RdataVA + 0x60);
+  Text += encodeX64LeaRet(TextVA + 0x20, RdataVA + 0xA0);
+
+  write("ue_triplet.exe", makeUnrealIdentityPE(Text, Rdata));
+  const auto Report = query("ue_triplet.exe", json::Object{{"table", "headers"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  const auto *Id =
+      Report.getObject("summary")->getObject("engine_build_identity");
+  ASSERT_NE(Id, nullptr);
+  EXPECT_EQ(Id->getString("state"), "exact");
+  EXPECT_EQ(Id->getString("version"), "5.4.4");
+  EXPECT_EQ(Id->getInteger("changelist"), 35576357);
+  EXPECT_EQ(Id->getString("official_release"), "5.4.4-release");
+  bool SawTriplet = false;
+  for (const auto &Item : *Id->getArray("evidence")) {
+    if (Item.getAsObject()->getString("kind") == "engine_version_strings_x64") {
+      SawTriplet = true;
+      EXPECT_EQ(Item.getAsObject()->getString("build_date"), "Oct 10 2024");
+    }
+  }
+  EXPECT_TRUE(SawTriplet);
+}
+
+TEST_F(ObjectInspector, UnrealBuildIdentityDetectsFEngineVersionStoreAndGuards40) {
+  // mov dword ptr [rdi+0x20], 0x00060005  (C7 47 20 05 00 06 00)
+  // mov word  ptr [rdi+0x24], 0x0001      (66 C7 47 24 01 00)
+  // mov dword ptr [rdi+0x28], 44394996    (C7 47 28 F4 67 A5 02)
+  const uint8_t Store561[] = {
+      0xC7, 0x47, 0x20, 0x05, 0x00, 0x06, 0x00,
+      0x66, 0xC7, 0x47, 0x24, 0x01, 0x00,
+      0xC7, 0x47, 0x28, 0xF4, 0x69, 0xA5, 0x02,
+      0xC3};
+  write("ue_store.exe",
+        makeUnrealIdentityPE(
+            StringRef(reinterpret_cast<const char *>(Store561), sizeof(Store561)),
+            {}));
+  {
+    const auto Report = query("ue_store.exe", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "5.6.1");
+    EXPECT_EQ(Id->getInteger("changelist"), 44394996);
+    EXPECT_EQ(Id->getString("official_release"), "5.6.1-release");
+  }
+
+  // 4.0 false-positive guard: register-sourced patch & CL must NOT fire for 4.0.
+  const uint8_t Store40NoImm[] = {
+      0xC7, 0x47, 0x20, 0x04, 0x00, 0x00, 0x00,
+      0x66, 0x89, 0x47, 0x24,
+      0x89, 0x4F, 0x28,
+      0xC3};
+  write("ue_store40_fp.exe",
+        makeUnrealIdentityPE(
+            StringRef(reinterpret_cast<const char *>(Store40NoImm),
+                      sizeof(Store40NoImm)),
+            {}));
+  {
+    const auto Report =
+        query("ue_store40_fp.exe", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "unknown");
+  }
+}
+
+TEST_F(ObjectInspector, UnrealBuildIdentityBranchOnlyConflictAndUnknown) {
+  // Branch string only -> DeclaredOnly
+  write("ue_branch.exe",
+        makeUnrealIdentityPE({}, utf16leString("++UE4+Release-4.27")));
+  {
+    const auto Report = query("ue_branch.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "declared_only");
+    EXPECT_EQ(Id->getString("version"), "4.27");
+    EXPECT_EQ(Id->getString("branch"), "++UE4+Release-4.27");
+  }
+
+  // Conflicting binary evidence -> Conflict
+  std::string ConflictRdata =
+      utf16leString("5.6.1-44394996+++UE5+Release-5.6") +
+      utf16leString("++UE5+Release-5.4");
+  write("ue_conflict.exe", makeUnrealIdentityPE({}, ConflictRdata));
+  {
+    const auto Report =
+        query("ue_conflict.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "conflict");
+    EXPECT_FALSE(Id->getString("version"));
+    ASSERT_NE(Id->getArray("conflicts"), nullptr);
+    EXPECT_FALSE(Id->getArray("conflicts")->empty());
+  }
+
+  // No evidence at all -> Unknown
+  write("plain.exe", makeUnrealIdentityPE({}, {}));
+  {
+    const auto Report = query("plain.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "unknown");
+  }
+}
+
+TEST_F(ObjectInspector, UnrealBuildIdentityCrossChecksAdjacentBuildManifest) {
+  // 1. Consistent custom binary + adjacent Build.version -> Exact (with BuildId separate)
+  write("custom_game.exe",
+        makeUnrealIdentityPE({}, "5.6.1-88888888+++UE5+Release-5.6\0"));
+  write("Build.version",
+        R"({"MajorVersion":5,"MinorVersion":6,"PatchVersion":1,"Changelist":88888888,"BranchName":"++UE5+Release-5.6","BuildId":"mod-compat-uuid-1"})");
+  {
+    const auto Report =
+        query("custom_game.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "5.6.1");
+    EXPECT_EQ(Id->getInteger("changelist"), 88888888);
+    EXPECT_EQ(Id->getString("declared_build_id"), "mod-compat-uuid-1");
+  }
+
+  // 2. Mismatched manifest vs binary -> Conflict
+  write("Build.version",
+        R"({"MajorVersion":5,"MinorVersion":4,"PatchVersion":4,"Changelist":35576357,"BranchName":"++UE5+Release-5.4"})");
+  {
+    const auto Report =
+        query("custom_game.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "conflict");
+  }
+
+  // 3. Manifest alone next to plain binary -> DeclaredOnly
+  write("plain_with_manifest.exe", makeUnrealIdentityPE({}, {}));
+  {
+    const auto Report =
+        query("plain_with_manifest.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "declared_only");
+    EXPECT_EQ(Id->getString("version"), "5.4.4");
+  }
+
+  // 4. Corrupted manifest next to plain binary -> Unknown + diagnostic
+  write("Build.version", "{not valid json");
+  {
+    const auto Report =
+        query("plain_with_manifest.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "unknown");
+    EXPECT_TRUE(Id->getString("manifest_error").has_value());
+  }
+
+  // 5. BuildId-only manifest must NEVER turn BuildId into a version -> Unknown
+  write("Build.version", R"({"BuildId":"only-a-module-build-id"})");
+  {
+    const auto Report =
+        query("plain_with_manifest.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "unknown");
+    EXPECT_FALSE(Id->getString("version"));
+  }
+}
+
+TEST_F(ObjectInspector, UnrealBuildIdentityDetectsELFAndMachOFixtures) {
+  // 1. ELF x86-64 full version string -> Exact
+  write("ue427.elf",
+        makeUnrealIdentityELF(62, {}, "4.27.2-18319896+++UE4+Release-4.27\0"));
+  {
+    const auto Report = query("ue427.elf", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "4.27.2");
+    EXPECT_EQ(Id->getInteger("changelist"), 18319896);
+    EXPECT_EQ(Id->getString("official_release"), "4.27.2-release");
+  }
+
+  // 2. ELF AArch64 EngineVersionStrings adrp+add+ret triplet -> Exact
+  {
+    std::string Rodata(0x200, '\0');
+    const std::string Branch = "++UE5+Release-5.6";
+    const std::string Date = "Jul 15 2025";
+    const std::string Ver = "5.6.1-44394996+++UE5+Release-5.6";
+    Rodata.replace(0x00, Branch.size(), Branch);
+    Rodata.replace(0x40, Date.size(), Date);
+    Rodata.replace(0x80, Ver.size(), Ver);
+    std::string Text;
+    Text += encodeARM64AdrpAddRet(0x401000, 0x402000);
+    Text += encodeARM64AdrpAddRet(0x401010, 0x402040);
+    Text += encodeARM64AdrpAddRet(0x401020, 0x402080);
+    write("ue_arm64.elf", makeUnrealIdentityELF(183, Text, Rodata));
+    const auto Report =
+        query("ue_arm64.elf", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "5.6.1");
+    EXPECT_EQ(Id->getString("official_release"), "5.6.1-release");
+    bool SawArm64 = false;
+    for (const auto &Item : *Id->getArray("evidence"))
+      if (Item.getAsObject()->getString("kind") == "engine_version_strings_arm64")
+        SawArm64 = true;
+    EXPECT_TRUE(SawArm64);
+  }
+
+  // 3. Plain ELF -> Unknown
+  write("plain.elf", makeUnrealIdentityELF(62, {}, {}));
+  {
+    const auto Report = query("plain.elf", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "unknown");
+  }
+
+  // 4. Mach-O full version string -> Exact, plain Mach-O -> Unknown
+  write("ue554.macho",
+        makeUnrealIdentityMachO("5.5.4-40574608+++UE5+Release-5.5\0"));
+  {
+    const auto Report = query("ue554.macho", json::Object{{"table", "headers"}});
+    ASSERT_EQ(Report.getString("status"), "ok");
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "5.5.4");
+    EXPECT_EQ(Id->getString("official_release"), "5.5.4-release");
+  }
+  write("plain.macho", makeUnrealIdentityMachO({}));
+  {
+    const auto Report = query("plain.macho", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "unknown");
+  }
+}
+
 } // namespace
 } // namespace neverd::object
+

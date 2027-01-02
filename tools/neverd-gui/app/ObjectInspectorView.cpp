@@ -1612,6 +1612,24 @@ void ObjectInspectorView::showSummary(const QJsonObject &Report) {
   }
   if (Source["signature"] == "present_unverified")
     Parts.append(tr("Signature present, unverified"));
+  if (const auto EngineId = Source["engine_build_identity"].toObject();
+      !EngineId.isEmpty()) {
+    const auto State = EngineId["state"].toString();
+    if (State != QLatin1String("unknown") && !State.isEmpty()) {
+      QString Label = tr("Unreal Engine");
+      if (const auto Ver = EngineId["version"].toString(); !Ver.isEmpty())
+        Label += QLatin1Char(' ') + Ver;
+      if (EngineId.contains(QLatin1String("changelist")) &&
+          !EngineId["changelist"].isNull())
+        Label += tr(" CL %1").arg(EngineId["changelist"].toInteger());
+      const QString StateLabel =
+          State == QLatin1String("exact")          ? tr("exact")
+          : State == QLatin1String("declared_only") ? tr("declared only")
+          : State == QLatin1String("conflict")      ? tr("conflict")
+                                                    : State;
+      Parts.append(tr("%1 (%2)").arg(Label, StateLabel));
+    }
+  }
   auto *Description = InputBar ? InputInfo : Summary;
   const auto Text = Parts.join(QStringLiteral("  ·  "));
   Description->setFullText(Text);

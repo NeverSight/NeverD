@@ -783,8 +783,30 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
     peHeader(*Optional, Out, Sections, Obj);
 
   if (PE && !Out.Selection &&
-      (Out.wants("headers") || Out.wants("version") || Out.wants("")))
+      (Out.wants("headers") || Out.wants("version") || Out.wants(""))) {
     inspectUnrealFingerprint(Out);
+    const uint64_t ImageBase =
+        Obj.is64() ? Obj.getPE32PlusHeader()->ImageBase
+                   : uint64_t(Obj.getPE32Header()->ImageBase);
+    std::vector<UnrealSectionView> UnrealSections;
+    const auto RawFile = arrayRefFromStringRef(Out.data());
+    for (const auto &Sec : Obj.sections()) {
+      const auto *Header = Obj.getCOFFSection(Sec);
+      if (!Header || Header->SizeOfRawData == 0)
+        continue;
+      if (Header->PointerToRawData >= RawFile.size())
+        continue;
+      const size_t Avail = std::min<size_t>(
+          Header->SizeOfRawData, RawFile.size() - Header->PointerToRawData);
+      const bool Exec =
+          (Header->Characteristics & COFF::IMAGE_SCN_MEM_EXECUTE) != 0 ||
+          (Header->Characteristics & COFF::IMAGE_SCN_CNT_CODE) != 0;
+      UnrealSections.push_back(
+          {Header->PointerToRawData, ImageBase + Header->VirtualAddress,
+           RawFile.slice(Header->PointerToRawData, Avail), Exec});
+    }
+    inspectUnrealBinaryIdentity(Out, UnrealSections);
+  }
 
   if (Out.wants("headers")) {
     if (auto *DOS = Obj.getDOSHeader()) {

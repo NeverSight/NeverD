@@ -1,5 +1,6 @@
 add_neverd_component_library(NeverDObjectInspector
   ObjectInspector.cpp
+  UnrealBuildIdentity.cpp
   UnrealInspector.cpp
   ObjectEditor.cpp
   PlayStationMedia.cpp
