@@ -42,6 +42,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSaveFile>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStringList>
@@ -73,6 +74,23 @@ protected:
     if (Direction != orientation())
       setOrientation(Direction);
     QSplitter::resizeEvent(Event);
+  }
+};
+
+// Keep the catalog columns still while filtering. Qt paints a full-height
+// thumb even on a disabled, always-on bar. Leave only the gutter then.
+class CatalogScrollBar final : public QScrollBar {
+public:
+  CatalogScrollBar() : QScrollBar(Qt::Vertical) {
+    setEnabled(false);
+    connect(this, &QScrollBar::rangeChanged, this,
+            [this](int Min, int Max) { setEnabled(Min < Max); });
+  }
+
+protected:
+  void paintEvent(QPaintEvent *Event) override {
+    if (minimum() < maximum())
+      QScrollBar::paintEvent(Event);
   }
 };
 
@@ -234,6 +252,9 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Splitter->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   Plugins = new QTreeWidget(Splitter);
   Plugins->setObjectName(QStringLiteral("pluginManagerList"));
+  Plugins->setProperty("readPanel", true);
+  Plugins->setVerticalScrollBar(new CatalogScrollBar);
+  Plugins->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
   Plugins->setAccessibleName(tr("Installed plugins"));
   Plugins->setHeaderLabels(
       {tr("Plugin"), tr("Version"), tr("Enabled"), tr("Activation")});

@@ -15,6 +15,7 @@
 #include "../Config.h"
 #include "AddressSpace.h"
 #include "AnalysisPlugins.h"
+#include "BidiText.h"
 #include "ChooserView.h"
 #include "CodeTextTestAccess.h"
 #include "CodeView.h"
@@ -4752,6 +4753,8 @@ private slots:
   }
 
   void shortcutsKeepTheCountAndCloseTogether() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     Theme::instance().apply();
     Workbench bench;
     bench.action(ActionId::OptionsShortcuts)->trigger();
@@ -4766,6 +4769,9 @@ private slots:
     auto *count = dialog->findChild<QLabel *>("shortcutsCount");
     auto *box = dialog->findChild<QDialogButtonBox *>();
     QVERIFY(filter && tree && count && box);
+    QVERIFY(tree->property("readPanel").toBool());
+    if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+      checkOpenTypeView(*dialog, "shortcuts-open", [](const Theme &) {});
     auto *button = box->button(QDialogButtonBox::Close);
     QVERIFY(button);
     auto *note = dialog->findChild<QLabel *>("shortcutsNote");
@@ -4773,9 +4779,14 @@ private slots:
     const auto center = [dialog](QWidget *w) {
       return w->mapTo(dialog, w->rect().center()).y();
     };
+    // Some translations already fit on a single line at 325 px. Leave
+    // less than the preferred row width including spacing and margins.
+    const int narrow =
+        qMin(325, note->sizeHint().width() + count->sizeHint().width() +
+                      box->sizeHint().width());
     for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
       dialog->setLayoutDirection(direction);
-      dialog->resize(325, 400);
+      dialog->resize(narrow, 400);
       QTRY_VERIFY(note->geometry().bottom() < count->geometry().top());
       QVERIFY(note->width() >= tree->width());
       QVERIFY(note->height() >= note->heightForWidth(note->width()));
@@ -4856,10 +4867,12 @@ private slots:
       auto *header = tree->header();
       auto *grip = header->viewport();
       const auto drag = [&](int column, int delta) {
-        const QPoint from(header->sectionViewportPosition(column) +
-                              header->sectionSize(column) - 1,
+        // Drag the trailing edge, not the leading edge of its neighbour.
+        const bool rtl = header->isRightToLeft();
+        const int edge = rtl ? 0 : header->sectionSize(column) - 1;
+        const QPoint from(header->sectionViewportPosition(column) + edge,
                           grip->height() / 2);
-        const QPoint to = from + QPoint(delta, 0);
+        const QPoint to = from + QPoint(rtl ? -delta : delta, 0);
         QTest::mouseMove(grip, from);
         QTest::mousePress(grip, Qt::LeftButton, Qt::NoModifier, from);
         QTest::mouseMove(grip, to);
@@ -4944,7 +4957,8 @@ private slots:
           tree->itemDelegateForIndex(index)->sizeHint(option, index);
       QVERIFY(size.width() > keyHintSize(option.fontMetrics, ";").width() +
                                  keyHintSize(option.fontMetrics, "/").width());
-      QCOMPARE(index.data(Qt::ToolTipRole).toString(), index.data().toString());
+      QCOMPARE(index.data(Qt::ToolTipRole).toString(),
+               leftToRight(index.data().toString()));
 
       // A scrolled column may have room for two caps while the viewport
       // only shows one. Only then should a tooltip repeat the bindings.
@@ -5718,6 +5732,7 @@ private slots:
                                          : widget->x();
         };
         QCOMPARE(leading(status), leading(caseSensitive));
+        QCOMPARE(leading(input), leading(status));
         if (palette.highContrast()) {
           QCOMPARE(leading(close), leading(status));
           return;
@@ -20056,6 +20071,8 @@ private slots:
   }
 
   void typePickerWaitsForTheCurrentSearchAndRestoresThePreview() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
@@ -20127,6 +20144,16 @@ private slots:
     splitter->setSizes({width + 30, evidence->width() - 30});
     QVERIFY(list->width() > width);
     QCOMPARE(preview->text(), selected);
+    // A partial match must keep the full identifier and its score in place,
+    // even when the surrounding controls are mirrored.
+    filter->setText("LIST");
+    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 1, OpenTimeoutMs);
+    QVERIFY(list->currentItem());
+    QCOMPARE(list->currentItem()->text(), QStringLiteral("_LIST_ENTRY"));
+    checkOpenTypeView(picker, "type-match", [&](const Theme &) {
+      QCOMPARE(preview->text(), selected);
+      QVERIFY(apply->isEnabled());
+    });
   }
 
   void structureOffsetsRankTypesByTheCodesAccesses() {

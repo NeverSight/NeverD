@@ -8498,7 +8498,10 @@ the transition between a match, a miss and the full list, including
 an origin-only search. Pair it with
 `typePickerWaitsForTheCurrentSearchAndRestoresThePreview` and
 `typeLibraryPickerKeepsTheVisibleChoice` to check a palette switch with
-the dialogs already open. In `queryCommandsFitThePane`, zoom with text
+the dialogs already open. Compare the compact type picker before and after
+searching for `LIST`: the middle of `_LIST_ENTRY` should be highlighted
+without moving the suffix. Check the score and metadata in high contrast.
+In `queryCommandsFitThePane`, zoom with text
 selected and check that only the empty pane announces the hint.
 
 `HighControlFlowSemantics.RejectingCallsGuardTheSuccessfulContinuation` checks that successive rejecting calls become guards around the successful return. `HighControlFlowSemantics.FinalLoopCanReleaseItsOnlyReturningArm` checks that the last loop can place its terminal exit after the loop. `HighValueForward.ReturnTheSelectedWordOnTheEdgeThatComputesIt` checks that a final if/else returns the selected full word on each defining edge. `HighValueForward.EveryLeafMustDefineTheReturnedWord` checks that an inherited value still needs the join when a leaf does not define the word. `HighValueForward.OnlyTheEmptyFinalVoidJoinCanFallThrough` checks that only an empty final void return can fall through to the closing brace. `ReturnContracts.OnlyTheImageEntryNamedByTheCortexMResetVectorIsVoid` checks that only the image entry named by a validated Cortex-M reset vector is void. `ReturnContracts.ClearingCallUsedRegistersIsNotAnIntegerResult` checks that a complete x86-64 call-used register scrub is not an integer result. `MIPSScalarCalls.LocalGOTInitialCallbackForwardsAnUntouchedArgument` checks that a writable local GOT callback forwards an untouched integer argument. `LLVMCPointerAddresses.LocalMIPSGOTWordsReachTheSameMutableCallback` checks that LLVM C keeps local MIPS GOT words on the same mutable callback. `LLVMCValues.ZeroLengthStorageKeepsItsAddressWithoutAnElement` checks that a zero-length global array keeps its address without an element initializer. `LLVMCSourcePointers.TestTheRecordPointerBeforeReadingItsFirstMember` checks that LLVM C tests a record pointer before reading its first member. `HighValueForward.AnAllowedSetKeepsTheAddressOfEachTest` checks that nested rejections of distinct scalar constants become one switch and keep each comparison address. `HighValueForward.ALoopGuardKeepsTheSentinelReadAfterTheNullCheck` checks that a short-circuited cursor check still precedes its sentinel read. `HighValueForward.ADirectFlagOrAnEagerOperatorIsNotACursorGuard` rejects a direct flag or an eager bitwise operator as such a guard. `HighValueForward.AFinalFlagUpdateKeepsTheSameWordOnBothEdges` checks that a void function can show both arms of a complementary flag update. `HighControlFlowSemantics.FallthroughKeepsOneFinalOutputStore` keeps one copy of a shared output calculation at a fallthrough join. `MIPSEntryGP.AnUnmappedDynamicLocalGOTPageNeedsStorageToo` reports a proved load of a dynamic local GOT page cell that lacks relocatable storage. `MIPSEntryGP.StaticGOTPageMustBeRebasedWhenItsCellIsRead` requires the same storage identity for a static GOT page cell. `X86SEHDisplay.NormalAndHandlerReloadsCanReachOnePointerTest` checks a common comparison after independent reloads on the normal path and in the handler. `ARM32_DirectCalls.AJoinConsultsAnUnnamedThumbCallee` checks that a joined M-profile return register can consult an unnamed Thumb callee for zero inputs or a single R0 input, and that an explicit R0 setup remains a lower bound when a secondary argument register joins. `ARM32_DirectCalls.ALoopTestCarriesThePreviousCallsClobber` follows a joined R1 clobber through a loop test. `HighFrameStoreForwarding.RetainsTheHomeOfSuccessiveInPlaceUpdates` keeps the frame home of successive in-place updates. `HighControlFlowSemantics.OnlyOneLatchArmRetriesTheHeader` keeps the header when only one latch arm retries. `HighControlFlowSemantics.UpdatedResultKeepsItsSharedReload` leaves a shared reload at the join. `HighValueForward.AGuardedRetryCallsOnlyForPresentCells` calls a guarded retry only for present cells. `HighValueForward.ALogicalDiamondMaterializesOneTruthValue` materializes one truth value from complementary constants. `HighControlFlowSemantics.MixedTerminationIsLocalToTheProvenCall` keeps a termination proof local to the proven call. `HighControlFlowSemantics.ReturnCopiesCanEndAtTheirRegisterPhi` lets return copies end at their register PHI. `HighControlFlowSemantics.ACheckedSentinelInitializesTheResult` initializes a checked result from its sentinel. `HighValueForward.AFailedGuardAndAnEmptyRangeKeepTheResultZero` keeps a failed guard and an empty range at zero. `HighValueForward.AGuardedStatusReadOnlyCallsOnTheFailurePath` calls a guarded status read only on the failure path. `FastPrototype.PointerResultNeedsTheReturnedAddressAndAFullWrite` requires the returned address and a full write for a pointer result. `X86SEHDisplay.ASecondCallbackCanRestoreTheInitialTarget` distinguishes the initial target a second callback can restore. `HighCIntegerWidths.SignedWordArithmeticNeedsOnlyIntegerTypes` keeps signed word arithmetic on integer types. `MIPSScalarCalls.DirectTailAtAnotherEntryKeepsThePhysicalLink` keeps the physical link for a direct tail at another entry. `HighValueForward.AFinalCallCannotFollowAProvedStop` keeps a final call from following a proved stop. `HighValueForward.EachCheckedCallCanFinishItsOwnCleanup` lets each checked call finish its own cleanup. `HighValueForward.AStoreAndItsChangeFlagShareTheGuard` lets a store and its change flag share the guard. `HighValueForward.ProtectedResultsKeepTheTestAfterEveryLastValue` keeps the protected test after every last value. `HighValueForward.AFinalRetryReturnsItsChosenWord` returns the chosen word from a final retry. `HighControlFlowSemantics.CountdownRetriesDoNotConsumeAnItem` keeps countdown retries off the consuming edge. `HighValueForward.AZeroTestSelectsTheIntegerLiteralAtTheJoin` selects the integer literal at the join from a zero test. `RegistrationInstructionRange.AFilterCanFollowAnIndependentCallee` lets a filter follow an independent callee. `HighControlFlowSemantics.PositiveBoundAndUnitLatchMakeOneSignedTest` recovers one signed loop test from a positive bound and a unit latch. `HighValueForward.ALoopLimitAndASampledBitKeepSeparateExits` keeps a timeout separate from a masked status test on an already captured sample. `HighSourceExpressions.SeparateVoidReturnsKeepTheirInstructionSites` keeps two bare void returns at distinct instruction sites. `HighSourceExpressions.CommonTerminalCallUsesTheValueActuallyPublished` shares one guarded publication call without rereading the slot. `HighSourceExpressions.AGuardedCursorKeepsTheFinalStoreOnZeroTrips` keeps the final terminator store even on a zero-trip fill. `LLVMCSourcePointers.AddressArithmeticCanWrapBeforeTheNullTest` checks that address addition before a null test can wrap without reading the record.
@@ -8780,7 +8783,8 @@ unassigned actions using native and portable key spellings.
 `commandPickerUsesOneSurface` mirrors a comma key and a multi-stroke shortcut
 as separate caps without reversing the text on either one.
 The shortcut browser test also filters until the scrollbar disappears,
-drags both dividers and clears the filter without resetting them. Compare
+drags both dividers and clears the filter without resetting them. Repeat
+with `-reverse` to drag the left edge of each mirrored column. Compare
 hover over two fully visible keys with hover when the viewport hides one.
 `shortcutsKeepTheCountAndCloseTogether` checks the filter width, the
 priority note above the actions in a narrow window, and the count beside
@@ -9136,8 +9140,9 @@ state uses the footer space.
 `findRangeFollowsLanguageWithoutStepping` reaches the search boundary, then
 switches languages without changing the selection or dropping the message.
 `findOptionsFitANarrowWindow` narrows the Spanish dialog and widens it
-again. Whole options should move between rows without clipping the scope
-or boundary message or taking focus from the query.
+again. The query spans the content width, with its label and search scope
+above it. Whole options should move between rows without clipping the
+scope or boundary message or taking focus from the query.
 `findInViewUnfoldsHiddenMatchesAndHonorsOptions` checks pointer edits,
 keyboard access and the boundary message in both directions.
 `calculatorKeepsTheExpressionAndCopiesOneValue` checks the elided expression,
@@ -9164,7 +9169,10 @@ invalid range: only the accent moves, not the error or the disabled state.
 `NeverDGuiLanguages` checks the file-only format still fits at a narrow
 width in every bundled language. In Edit function,
 `functionFactsAreSelectableButMissingSizesAreNotInputs` distinguishes
-copyable bounds and a measured zero from missing frame sizes. The same
+copyable bounds and a measured zero from missing frame sizes.
+`functionBoundsFitBesideTranslatedCaptions` checks that a 28-character
+bound fits at minimum width and that a longer frame caption moves both
+groups of fields together. The same
 `NEVERD_SHORTCUT_CAPTURES` directory captures the workbench dialogs and
 windows. Repeat with the native Qt platform for compositor behavior;
 offscreen checks alone do not exercise native dragging or window stacking.
@@ -33626,7 +33634,9 @@ the plugin manager at both sides of its layout change, including a text
 selection and a filter with no matches. In
 `managerBrowsesFilteredInstallationsWithoutLeavingTheQuery`, changing
 between enabled and disabled registrations must not move the adjacent
-command or the query. Check the body type when the heading has no
+command or the query. Filter down to one plugin and clear the filter:
+the name column should keep its width when scrolling becomes unnecessary.
+Check the body type when the heading has no
 metadata, then retry the unavailable registration and disable it to
 verify that the earlier failure cue clears. The shared adversarial
 fixture is `unittests/plugin/process_provider.py`.

@@ -49,6 +49,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
@@ -586,6 +587,7 @@ raise SystemExit(run(handler))
     auto *filter = manager.findChild<QLineEdit *>("pluginManagerFilter");
     auto *details = manager.findChild<QPlainTextEdit *>("pluginManagerDetails");
     QVERIFY(list && filter && details);
+    QVERIFY(list->property("readPanel").toBool());
     QCOMPARE(list->topLevelItemCount(), 12);
     filter->setFocus();
     QTRY_VERIFY(filter->hasFocus());
@@ -650,11 +652,19 @@ raise SystemExit(run(handler))
     QCOMPARE(filter->cursorPosition(), 2);
 
     // Revealing the preceding rows must not scroll the selection out of view.
+    const int nameWidth = list->columnWidth(0);
+    QVERIFY(list->verticalScrollBar()->isEnabled());
     filter->setText("reports-11");
     auto *last = list->topLevelItem(11);
     QCOMPARE(list->currentItem(), last);
+    QCoreApplication::processEvents();
+    capture("single");
+    QTRY_VERIFY(!list->verticalScrollBar()->isEnabled());
+    QCOMPARE(list->columnWidth(0), nameWidth);
     filter->clear();
     QCOMPARE(list->currentItem(), last);
+    QTRY_VERIFY(list->verticalScrollBar()->isEnabled());
+    QTRY_COMPARE(list->columnWidth(0), nameWidth);
     QTRY_VERIFY(
         list->viewport()->rect().intersects(list->visualItemRect(last)));
     filter->setText("no-match");

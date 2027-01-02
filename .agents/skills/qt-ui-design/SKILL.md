@@ -36,7 +36,10 @@ label each stress case separately.
 Check what Return will do while hovering a different row. Follow a
 popup from hover to open to dismissal. If it takes window activation,
 its origin should still be legible. Check the shortcut against the
-field behind it, not the window. In narrow panes,
+field behind it, not the window. Filter a full list to one row, then
+none and back. Watch the column edges as the scrollbar disappears.
+Check that a hit in the middle of a name doesn't move its suffix.
+In narrow panes,
 compare two long titles that differ only at the end. After browsing a
 preview and backing out, check the original cursor and selection, not
 just the text.

@@ -7,6 +7,7 @@
 #include "EmptyState.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
+#include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "Theme.h"
 #include "TypeTreeItem.h"
@@ -106,35 +107,27 @@ QList<QPair<int, int>> litRuns(const QString &text, const QJsonValue &runs) {
   return result;
 }
 
-/// Draws \p text from \p x in \p rect, the runs a match lit bold in the
-/// match color; returns where it ends.
+/// Shape the identifier once. A bold substring used to move its suffix
+/// and sometimes elide it in the space reserved for the regular face.
 int drawLit(QPainter *painter, const QRect &rect, int x, const QString &text,
             const QList<QPair<int, int>> &runs, const QFont &font,
-            const QColor &color, const QColor &lit) {
-  QFont bold = font;
-  bold.setBold(true);
-  int at = 0;
-  const auto piece = [&](int from, int to, bool matched) {
-    if (to <= from || x >= rect.right())
-      return;
-    const QString part = text.mid(from, to - from);
-    const QFont &face = matched ? bold : font;
-    const QFontMetrics metrics(face);
-    const QString shown =
-        metrics.elidedText(part, Qt::ElideRight, rect.right() - x);
-    painter->setFont(face);
-    painter->setPen(matched ? lit : color);
-    painter->drawText(QRect(x, rect.top(), rect.right() - x, rect.height()),
-                      Qt::AlignLeft | Qt::AlignVCenter, shown);
-    x += metrics.horizontalAdvance(shown);
-  };
-  for (const auto &[from, length] : runs) {
-    piece(at, from, false);
-    piece(from, from + length, true);
-    at = from + length;
+            const QColor &color, bool selected) {
+  if (x > rect.right() || text.isEmpty())
+    return x;
+  const QRect slot(x, rect.top(), rect.right() - x + 1, rect.height());
+  const QFontMetrics metrics(font);
+  const auto shown = metrics.elidedText(text, Qt::ElideRight, slot.width());
+  if (shown.isEmpty())
+    return x;
+  if (runs.isEmpty()) {
+    painter->setFont(font);
+    painter->setPen(color);
+    painter->drawText(slot, Qt::AlignLeft | Qt::AlignVCenter, shown);
+  } else {
+    paintMatchRanges(*painter, slot, font, shown, runs, color, Qt::LeftToRight,
+                     selected);
   }
-  piece(at, text.size(), false);
-  return x;
+  return x + metrics.horizontalAdvance(shown);
 }
 
 QString candidateOrigin(const QJsonObject &candidate) {
@@ -187,12 +180,10 @@ public:
                                                     : QPalette::Text);
     QColor dim =
         selected ? text : theme.chrome(QStringLiteral("SecondaryText"));
-    if (selected)
+    if (selected && !theme.highContrast())
       dim.setAlphaF(0.75);
-    const QColor lit = selected ? text : theme.color(ColorRole::MatchHighlight);
     painter->save();
-    // drawLit advances from the left for each run of a code identifier.
-    // Mirroring each run separately piles the whole name on the right.
+    // Identifiers, member suffixes and aliases share one code direction.
     painter->setLayoutDirection(Qt::LeftToRight);
     QRect rect = item.rect.adjusted(6, 0, -10, 0);
     rowIcon(QStringLiteral("local_types"))
@@ -251,7 +242,7 @@ public:
     int x = drawLit(painter, left, left.left(), name,
                     matched == name ? litRuns(name, runs)
                                     : QList<QPair<int, int>>(),
-                    font, text, lit);
+                    font, text, selected);
     if (candidate.contains(QStringLiteral("matchedMember"))) {
       const QString member =
           QLatin1Char('.') +
@@ -262,7 +253,7 @@ public:
         memberRuns.append({from + 1, length});
       x = drawLit(painter, left, x, member, memberRuns, font,
                   selected ? text : theme.color(ColorRole::ListingStructOffset),
-                  lit);
+                  selected);
     }
     QStringList aliases;
     for (const char *key : {"aliases", "pointerAliases"})
@@ -282,7 +273,7 @@ public:
           at += alias.size() + 3;
         }
       }
-      drawLit(painter, left, x, joined, aliasRuns, small, dim, lit);
+      drawLit(painter, left, x, joined, aliasRuns, small, dim, selected);
     }
     painter->restore();
   }
