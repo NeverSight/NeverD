@@ -215,7 +215,7 @@ PUBLIC_FUNCTION = re.compile(
 PUBLIC_TYPE = re.compile(
     rf"(?:(const) )?(struct {IDENTIFIER}|" +
     "|".join(sorted(TYPES | SPECIAL_TYPES, key=len, reverse=True)) +
-    rf")( const)?((?: \*){{0,2}})(?: ({IDENTIFIER}))?"
+    rf")( const)?((?: \*){{0,3}})(?: ({IDENTIFIER}))?"
 )
 KEYWORDS = set("int short char unsigned signed long struct union enum static "
                "const void extern volatile register restrict float double "

@@ -381,6 +381,22 @@ enum event {
             with self.subTest(values=values):
                 self.assertIsNone(enum_register(values))
 
+    def test_public_out_parameters_preserve_three_pointer_levels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "buffers.h"
+            h.write_text("""
+int buffers(char ***names, void __rcu ***slots);
+struct page ***pages(const unsigned int ***items);
+long extra(char ****names);
+int element(char c);
+int different(char **names);
+int different(char ***names);
+int alias(char *const **names);
+""")
+            self.assertEqual(header_prototypes([h]), {
+                "buffers": "iPPPcPPPv", "pages": "PPP4pagePPPKj",
+            })
+
     def test_scalar_aliases_require_their_configured_width(self):
         with tempfile.TemporaryDirectory() as folder:
             header = Path(folder) / "public.h"

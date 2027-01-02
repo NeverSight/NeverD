@@ -33551,6 +33551,9 @@ An unambiguous scalar or pointer typedef can supply such a register too.
 Resolve simple typedef chains after visiting all headers. A cycle, conflict
 or unresolved name leaves the whole dependent chain unknown. Array
 parameters with a literal or named bound still pass a pointer.
+A complete header prototype can preserve up to three pointer levels,
+including the base qualifier. An output parameter for an array of
+strings (`char ***`) stays distinct from a `char **` parameter.
 Accept an unpacked enum when every value fits one 32-bit carrier.
 Simple sums may use earlier nonnegative enumerators from the same enum
 if the sum fits signed int. For an included UAPI enum with a final
