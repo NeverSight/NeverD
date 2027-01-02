@@ -1157,7 +1157,11 @@ def check_vgic_phys_state(neverd, folder):
                                      text), text
                     assert text.count("irq_set_irqchip_state(") == 2, text
                     assert text.count("brk #0x800") == 1 and "__builtin_unreachable" not in text, text
-                    assert "return;" in text and not re.search(r"\breturn [^;]+;", text), text
+                    # HighC can fall off the end of the void setter after
+                    # the conditional WARN. No path may return the status.
+                    assert not re.search(r"\breturn\b(?!\s*;)", text), text
+                    assert "return;" in text or re.search(
+                        r'brk #0x800"[^;]*;\s*\}\s*\}\s*\Z', text), text
                 elif addr == getter:
                     assert re.search(r"\buint8_t vgic_get_phys_line_level\([^,)]*\*[^,)]*\)\s*\{",
                                      text), text
