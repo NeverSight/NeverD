@@ -134,23 +134,23 @@ the ones a machine ran (see [The data](#the-data)):
 
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
-| x86, x86-64 | 1,025 | 715 | 736 | 607 |
-| AArch64 | 796 | 430 | 617 | 525 |
-| ARM (A32/T32) | 472 | 55 | 473 | 440 |
-| MIPS | 392 | 778 | 255 | 199 |
-| RISC-V | 462 | 876 | 407 | 206 |
-| PowerPC | 847 | 579 | 688 | 297 |
-| EVM | 89 | 1 | 82 | 82 |
+| x86, x86-64 | 1,025 | 715 | 1,043 | 607 |
+| AArch64 | 796 | 430 | 816 | 525 |
+| ARM (A32/T32) | 472 | 55 | 529 | 440 |
+| MIPS | 392 | 778 | 399 | 199 |
+| RISC-V | 462 | 876 | 498 | 206 |
+| PowerPC | 847 | 581 | 949 | 297 |
+| EVM | 89 | 1 | 91 | 82 |
 | Solana SBF | 80 | 0 | 84 | 84 |
-| JVM | 202 | 0 | 181 | 181 |
-| Dalvik / DEX | 224 | 0 | 163 | 163 |
-| CPython bytecode | 258 | 0 | 122 | 122 |
-| Lua | 89 | 0 | 66 | 66 |
-| LuaJIT | 96 | 0 | 63 | 63 |
-| Luau | 94 | 0 | 58 | 58 |
-| Classic Lua | 203 | 0 | 152 | 152 |
-| WebAssembly | 496 | 0 | 426 | 426 |
-| CIL | 218 | 0 | 175 | 175 |
+| JVM | 202 | 0 | 202 | 181 |
+| Dalvik / DEX | 224 | 0 | 224 | 163 |
+| CPython bytecode | 258 | 0 | 258 | 122 |
+| Lua | 89 | 0 | 89 | 66 |
+| LuaJIT | 96 | 0 | 96 | 63 |
+| Luau | 94 | 0 | 94 | 58 |
+| Classic Lua | 203 | 0 | 203 | 152 |
+| WebAssembly | 496 | 0 | 496 | 426 |
+| CIL | 218 | 0 | 218 | 175 |
 | AVR | 110 | 0 | 110 | 110 |
 | M68000 | 158 | 0 | 158 | 148 |
 | SPARC | 410 | 0 | 410 | 396 |
@@ -283,7 +283,7 @@ all present, a text is not left in English, each language is in its own script,
 and every register, flag, number and mixed letter-digit word of the English
 text reappears in each translation (`{n}` and the other placeholders too).
 
-To add an instruction, add its entry with all 11 texts, run `format`, `run
+To add an instruction, add its entry with all 11 texts and an example, run `format`, `run
 --write` and `check`. To add a language, add it to
 `lib/sdk/capi/InstructionHelpLanguages.def` and the workbench's `Languages.def`
 (the validator requires them to agree), then translate every text.
@@ -300,34 +300,27 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   instead of showing the signature.
 - Some examples are worked out by hand because no emulator here runs the
   instruction: they show no recorded state, say so in every language, and
-  `check` cannot compare them with a machine. Most of them are PowerPC,
-  RISC-V, x86 (AVX-512, TBM, ADX, decimal adjust) and AArch64 (SVE, I8MM)
-  examples. Lists of vector elements in those notes start with element 0. The M68000 privileged traps, SPARC reserved encodings and
+  `check` cannot compare them with a machine. Every entry has an example, so
+  this group holds the system and virtualization instructions, the extensions
+  the emulators lack (AVX-512, AMX, SVE, SME, MIPS DSP and MSA, RISC-V vector,
+  PowerPC vector and decimal floating point, ...) and the bytecode
+  instructions that need a call, an object or a wider runtime. Lists of
+  vector elements in those notes start with element 0, and a stack written as
+  `[a, b]` has `b` on top. Where the result depends on a callee or on state
+  outside the instruction, the note states what it assumes. The M68000
+  privileged traps, SPARC reserved encodings and
   privileged returns, and the Xtensa divide/square-root adjustment helpers
   (`divn.s`, `mkdadj.s`, `mksadj.s`) and privileged returns stay in that
   group. Cell SPU `stop`, `stopd`, the halt-if compares, `bisled` and `fi`
   stay there as well.
-- Some entries have no example. Many are instructions that cannot run in an
-  emulator here: system and virtualization instructions (`wrmsr`, `lgdt`,
-  `vmcall`, `tlbi`, `mret`, ...), the AArch64 memory-tagging instructions
-  (`addg`, `subg`; Unicorn has no MTE), SHA-NI and AMX on x86 (neither
-  Unicorn nor the Rosetta 2 oracle runs them), the RISC-V vector crypto and
-  hypervisor extensions, the MIPS DSP and microMIPS extensions, and the
-  PowerPC decimal floating-point, transactional-memory and ISA Future
-  instructions. The rest are not written yet: AArch64 SM3 and many SVE2, SME
-  and SME2 entries, part of the AVX-512, RISC-V vector and MIPS MSA
-  extensions, and a few x87 and string-I/O instructions on x86.
-  `python3 scripts/isa_help.py stats` shows the entry counts, and
-  `neverd isa --arch=<name> <mnemonic>` shows whether an entry has an example.
 - The bytecode evaluators run an integer subset of each family, IEEE
   floating-point bits, a small array or table heap, classic-Lua locals, CIL
   arguments, and WebAssembly linear memory and integer and floating-point
-  SIMD. Lua `nil` and `false` and Python `None` are shown as 0. An example
-  that would need a call, a garbage-collected object or a wider runtime is
-  left unwritten, and the entry then has no example. The EVM evaluator takes
-  `address`, `caller` and the other context values from the example's input
-  state, and one `balance` and `code` stand for every address. The call and
-  create opcodes, `blobhash`, `invalid` and `selfdestruct` have no example.
+  SIMD. Lua `nil` and `false` and Python `None` are shown as 0. The EVM
+  evaluator takes `address`, `caller` and the other context values from the
+  example's input state, and one `balance` and `code` stand for every address.
+  The examples of the call and create opcodes, `blobhash`, `invalid` and
+  `selfdestruct` are worked out by hand.
 - The native families other than EVM and SBF do not document every
   instruction. The engine answers `no_entry` for what is missing; the counts
   are those of the table in

@@ -1676,6 +1676,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v0, \"hello\"\ncheck-cast v0, Ljava/lang/CharSequence;",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: String <: CharSequence; v0 = \"hello\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：String <: CharSequence; v0 = \"hello\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：String <: CharSequence; v0 = \"hello\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: String <: CharSequence; v0 = \"hello\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: String <: CharSequence; v0 = \"hello\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : String <: CharSequence; v0 = \"hello\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: String <: CharSequence; v0 = \"hello\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: String <: CharSequence; v0 = \"hello\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: String <: CharSequence; v0 = \"hello\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: String <: CharSequence; v0 = \"hello\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: String <: CharSequence; v0 = \"hello\"."
+          }
+        }
       ]
     },
     "cmp-long": {
@@ -2027,6 +2045,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-class v0, I",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = int.class; v0.getName() = \"int\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = int.class; v0.getName() = \"int\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = int.class; v0.getName() = \"int\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = int.class; v0.getName() = \"int\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = int.class; v0.getName() = \"int\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = int.class; v0.getName() = \"int\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = int.class; v0.getName() = \"int\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = int.class; v0.getName() = \"int\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = int.class; v0.getName() = \"int\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = int.class; v0.getName() = \"int\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = int.class; v0.getName() = \"int\"."
+          }
+        }
       ]
     },
     "const-method-handle": {
@@ -2059,6 +2095,24 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-method-handle v0, invoke-static@Ljava/lang/Math;->max(II)I",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = MethodHandle(Math.max); v0.type() = (int,int)int.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = MethodHandle(Math.max); v0.type() = (int,int)int。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = MethodHandle(Math.max); v0.type() = (int,int)int。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = MethodHandle(Math.max); v0.type() = (int,int)int。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = MethodHandle(Math.max); v0.type() = (int,int)int.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = MethodHandle(Math.max); v0.type() = (int,int)int.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = MethodHandle(Math.max); v0.type() = (int,int)int.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = MethodHandle(Math.max); v0.type() = (int,int)int.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = MethodHandle(Math.max); v0.type() = (int,int)int.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = MethodHandle(Math.max); v0.type() = (int,int)int.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = MethodHandle(Math.max); v0.type() = (int,int)int."
+          }
         }
       ]
     },
@@ -2093,6 +2147,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-method-type v0, (ILjava/lang/String;)J",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = MethodType; v0.toString() = \"(int,String)long\"; v0.parameterCount() = 2."
+          }
+        }
       ]
     },
     "const-string": {
@@ -2126,6 +2198,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v0, \"hello\"",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = \"hello\"; v0.length() = 5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = \"hello\"; v0.length() = 5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = \"hello\"; v0.length() = 5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = \"hello\"; v0.length() = 5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = \"hello\"; v0.length() = 5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = \"hello\"; v0.length() = 5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = \"hello\"; v0.length() = 5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = \"hello\"; v0.length() = 5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = \"hello\"; v0.length() = 5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = \"hello\"; v0.length() = 5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = \"hello\"; v0.length() = 5."
+          }
+        }
       ]
     },
     "const-string/jumbo": {
@@ -2158,6 +2248,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-string/jumbo v1, \"world\"",
+          "before": [["string_idx", "0x12345"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: string_idx = 0x12345 > 0xffff; v1 = string[0x12345] = \"world\"."
+          }
         }
       ]
     },
@@ -3252,6 +3361,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fill-array-data v0, :array_0\nreturn-void\n:array_0\n.array-data 4\n10\n20\n30\n.end array-data",
+          "before": [["v0[0]", "9"], ["v0[1]", "9"], ["v0[2]", "9"], ["v0[3]", "9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = [9, 9, 9, 9] → [10, 20, 30, 9].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = [9, 9, 9, 9] → [10, 20, 30, 9]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = [9, 9, 9, 9] → [10, 20, 30, 9]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = [9, 9, 9, 9] → [10, 20, 30, 9]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = [9, 9, 9, 9] → [10, 20, 30, 9].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = [9, 9, 9, 9] → [10, 20, 30, 9].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = [9, 9, 9, 9] → [10, 20, 30, 9].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = [9, 9, 9, 9] → [10, 20, 30, 9].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = [9, 9, 9, 9] → [10, 20, 30, 9].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = [9, 9, 9, 9] → [10, 20, 30, 9].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = [9, 9, 9, 9] → [10, 20, 30, 9]."
+          }
+        }
       ]
     },
     "filled-new-array": {
@@ -3285,6 +3413,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "filled-new-array {v2, v0, v1}, [I\nmove-result-object v3",
+          "before": [["v0", "10"], ["v1", "20"], ["v2", "30"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = int[3]; v3 = [30, 10, 20].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = int[3]; v3 = [30, 10, 20]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = int[3]; v3 = [30, 10, 20]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = int[3]; v3 = [30, 10, 20]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = int[3]; v3 = [30, 10, 20].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = int[3]; v3 = [30, 10, 20].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = int[3]; v3 = [30, 10, 20].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = int[3]; v3 = [30, 10, 20].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = int[3]; v3 = [30, 10, 20].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = int[3]; v3 = [30, 10, 20].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = int[3]; v3 = [30, 10, 20]."
+          }
+        }
       ]
     },
     "filled-new-array/range": {
@@ -3317,6 +3464,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "filled-new-array/range {v1 .. v6}, [I\nmove-result-object v0",
+          "before": [["v1", "5"], ["v2", "10"], ["v3", "15"], ["v4", "20"], ["v5", "25"], ["v6", "30"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = int[6]; v0 = [5, 10, 15, 20, 25, 30].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = int[6]; v0 = [5, 10, 15, 20, 25, 30]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = int[6]; v0 = [5, 10, 15, 20, 25, 30]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = int[6]; v0 = [5, 10, 15, 20, 25, 30]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = int[6]; v0 = [5, 10, 15, 20, 25, 30].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = int[6]; v0 = [5, 10, 15, 20, 25, 30].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = int[6]; v0 = [5, 10, 15, 20, 25, 30].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = int[6]; v0 = [5, 10, 15, 20, 25, 30].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = int[6]; v0 = [5, 10, 15, 20, 25, 30].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = int[6]; v0 = [5, 10, 15, 20, 25, 30].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = int[6]; v0 = [5, 10, 15, 20, 25, 30]."
+          }
         }
       ]
     },
@@ -4305,6 +4471,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/graphics/Point;\ninvoke-direct {v1, v2, v3}, Landroid/graphics/Point;-><init>(II)V\niget v0, v1, Landroid/graphics/Point;->y:I",
+          "before": [["v2", "3"], ["v3", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v1 = Point(x=3, y=8); v0 = v1.y = 8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v1 = Point(x=3, y=8); v0 = v1.y = 8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v1 = Point(x=3, y=8); v0 = v1.y = 8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v1 = Point(x=3, y=8); v0 = v1.y = 8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v1 = Point(x=3, y=8); v0 = v1.y = 8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v1 = Point(x=3, y=8); v0 = v1.y = 8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v1 = Point(x=3, y=8); v0 = v1.y = 8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v1 = Point(x=3, y=8); v0 = v1.y = 8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v1 = Point(x=3, y=8); v0 = v1.y = 8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v1 = Point(x=3, y=8); v0 = v1.y = 8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v1 = Point(x=3, y=8); v0 = v1.y = 8."
+          }
+        }
       ]
     },
     "iget-boolean": {
@@ -4337,6 +4522,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/content/pm/ResolveInfo;\ninvoke-direct {v1}, Landroid/content/pm/ResolveInfo;-><init>()V\niput-boolean v2, v1, Landroid/content/pm/ResolveInfo;->isDefault:Z\niget-boolean v0, v1, Landroid/content/pm/ResolveInfo;->isDefault:Z",
+          "before": [["v2", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = v1.isDefault = 1 (true).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = v1.isDefault = 1 (true)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = v1.isDefault = 1 (true)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = v1.isDefault = 1 (true)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = v1.isDefault = 1 (true).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = v1.isDefault = 1 (true).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = v1.isDefault = 1 (true).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = v1.isDefault = 1 (true).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = v1.isDefault = 1 (true).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = v1.isDefault = 1 (true).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = v1.isDefault = 1 (true)."
+          }
         }
       ]
     },
@@ -4371,6 +4575,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/util/MutableByte;\ninvoke-direct {v1, v2}, Landroid/util/MutableByte;-><init>(B)V\niget-byte v0, v1, Landroid/util/MutableByte;->value:B",
+          "before": [["v2", "-56"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = sext8(v1.value) = -56 = 0xffffffc8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = sext8(v1.value) = -56 = 0xffffffc8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = sext8(v1.value) = -56 = 0xffffffc8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = sext8(v1.value) = -56 = 0xffffffc8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = sext8(v1.value) = -56 = 0xffffffc8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = sext8(v1.value) = -56 = 0xffffffc8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = sext8(v1.value) = -56 = 0xffffffc8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = sext8(v1.value) = -56 = 0xffffffc8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = sext8(v1.value) = -56 = 0xffffffc8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = sext8(v1.value) = -56 = 0xffffffc8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = sext8(v1.value) = -56 = 0xffffffc8."
+          }
+        }
       ]
     },
     "iget-char": {
@@ -4403,6 +4626,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/util/MutableChar;\ninvoke-direct {v1, v2}, Landroid/util/MutableChar;-><init>(C)V\niget-char v0, v1, Landroid/util/MutableChar;->value:C",
+          "before": [["v2", "0xfffe"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = zext16(v1.value) = 0xfffe = 65534.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = zext16(v1.value) = 0xfffe = 65534。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = zext16(v1.value) = 0xfffe = 65534。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = zext16(v1.value) = 0xfffe = 65534。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = zext16(v1.value) = 0xfffe = 65534.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = zext16(v1.value) = 0xfffe = 65534.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = zext16(v1.value) = 0xfffe = 65534.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = zext16(v1.value) = 0xfffe = 65534.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = zext16(v1.value) = 0xfffe = 65534.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = zext16(v1.value) = 0xfffe = 65534.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = zext16(v1.value) = 0xfffe = 65534."
+          }
         }
       ]
     },
@@ -4437,6 +4679,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v2, \"key\"\nconst-string v3, \"val\"\nnew-instance v1, Landroid/util/Pair;\ninvoke-direct {v1, v2, v3}, Landroid/util/Pair;-><init>(Ljava/lang/Object;Ljava/lang/Object;)V\niget-object v0, v1, Landroid/util/Pair;->second:Ljava/lang/Object;",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v1 = Pair(\"key\", \"val\"); v0 = v1.second = \"val\"."
+          }
+        }
       ]
     },
     "iget-short": {
@@ -4469,6 +4729,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/util/MutableShort;\ninvoke-direct {v1, v2}, Landroid/util/MutableShort;-><init>(S)V\niget-short v0, v1, Landroid/util/MutableShort;->value:S",
+          "before": [["v2", "-300"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = sext16(v1.value) = -300 = 0xfffffed4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = sext16(v1.value) = -300 = 0xfffffed4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = sext16(v1.value) = -300 = 0xfffffed4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = sext16(v1.value) = -300 = 0xfffffed4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = sext16(v1.value) = -300 = 0xfffffed4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = sext16(v1.value) = -300 = 0xfffffed4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = sext16(v1.value) = -300 = 0xfffffed4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = sext16(v1.value) = -300 = 0xfffffed4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = sext16(v1.value) = -300 = 0xfffffed4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = sext16(v1.value) = -300 = 0xfffffed4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = sext16(v1.value) = -300 = 0xfffffed4."
+          }
         }
       ]
     },
@@ -4503,6 +4782,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v4, Landroid/util/MutableLong;\ninvoke-direct {v4, v2, v3}, Landroid/util/MutableLong;-><init>(J)V\niget-wide v0, v4, Landroid/util/MutableLong;->value:J",
+          "before": [["v2", "0x100000002"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0:v1 = v4.value = 0x100000002 (v0 = 0x2, v1 = 0x1)."
+          }
+        }
       ]
     },
     "instance-of": {
@@ -4535,6 +4833,24 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v1, \"hello\"\ninstance-of v0, v1, Ljava/lang/CharSequence;",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: String <: CharSequence; v0 = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：String <: CharSequence; v0 = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：String <: CharSequence; v0 = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: String <: CharSequence; v0 = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: String <: CharSequence; v0 = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : String <: CharSequence; v0 = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: String <: CharSequence; v0 = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: String <: CharSequence; v0 = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: String <: CharSequence; v0 = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: String <: CharSequence; v0 = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: String <: CharSequence; v0 = 1."
+          }
         }
       ]
     },
@@ -4887,6 +5203,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-custom {v0, v1}, call_site_0(\"min\", (II)I, invoke-static@Ljava/lang/Math;->min(II)I)@Lcom/example/Boot;->link(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/CallSite;",
+          "before": [["v0", "3"], ["v1", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Boot.link(h) = ConstantCallSite(h); call_site_0.target = Math.min; result = Math.min(3, 8) = 3."
+          }
+        }
       ]
     },
     "invoke-custom/range": {
@@ -4919,6 +5254,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-custom/range {v16 .. v18}, call_site_1(\"rgb\", (III)I, invoke-static@Landroid/graphics/Color;->rgb(III)I)@Lcom/example/Boot;->link(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/CallSite;",
+          "before": [["v16", "0x12"], ["v17", "0x34"], ["v18", "0x56"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Boot.link(h) = ConstantCallSite(h); call_site_1.target = Color.rgb; result = Color.rgb(0x12, 0x34, 0x56) = 0xff123456."
+          }
         }
       ]
     },
@@ -4953,6 +5307,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v0, Ljava/util/concurrent/atomic/AtomicInteger;\ninvoke-direct {v0, v1}, Ljava/util/concurrent/atomic/AtomicInteger;-><init>(I)V",
+          "before": [["v1", "25"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: AtomicInteger.<init>(v0, 25); v0.get() = 25.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：AtomicInteger.<init>(v0, 25); v0.get() = 25。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：AtomicInteger.<init>(v0, 25); v0.get() = 25。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: AtomicInteger.<init>(v0, 25); v0.get() = 25。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: AtomicInteger.<init>(v0, 25); v0.get() = 25.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : AtomicInteger.<init>(v0, 25); v0.get() = 25.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: AtomicInteger.<init>(v0, 25); v0.get() = 25.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: AtomicInteger.<init>(v0, 25); v0.get() = 25.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: AtomicInteger.<init>(v0, 25); v0.get() = 25.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: AtomicInteger.<init>(v0, 25); v0.get() = 25.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: AtomicInteger.<init>(v0, 25); v0.get() = 25."
+          }
+        }
       ]
     },
     "invoke-direct/range": {
@@ -4985,6 +5358,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v0, Ljava/util/GregorianCalendar;\ninvoke-direct/range {v0 .. v6}, Ljava/util/GregorianCalendar;-><init>(IIIIII)V",
+          "before": [["v1", "2024"], ["v2", "1"], ["v3", "29"], ["v4", "13"], ["v5", "45"], ["v6", "30"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: GregorianCalendar.<init>(v0, 2024, 1, 29, 13, 45, 30); v0.get(YEAR) = 2024; v0.get(MONTH) = 1 (February); v0.get(DAY_OF_MONTH) = 29; v0.get(HOUR_OF_DAY) = 13."
+          }
         }
       ]
     },
@@ -5019,6 +5411,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v0, \"hello\"\ninvoke-interface {v0, v1}, Ljava/lang/CharSequence;->charAt(I)C",
+          "before": [["v1", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: target = String.charAt; result = \"hello\".charAt(4) = 111 ('o').",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：target = String.charAt; result = \"hello\".charAt(4) = 111 ('o')。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：target = String.charAt; result = \"hello\".charAt(4) = 111 ('o')。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: target = String.charAt; result = \"hello\".charAt(4) = 111 ('o')。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: target = String.charAt; result = \"hello\".charAt(4) = 111 ('o').",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : target = String.charAt; result = \"hello\".charAt(4) = 111 ('o').",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: target = String.charAt; result = \"hello\".charAt(4) = 111 ('o').",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: target = String.charAt; result = \"hello\".charAt(4) = 111 ('o').",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: target = String.charAt; result = \"hello\".charAt(4) = 111 ('o').",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: target = String.charAt; result = \"hello\".charAt(4) = 111 ('o').",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: target = String.charAt; result = \"hello\".charAt(4) = 111 ('o')."
+          }
+        }
       ]
     },
     "invoke-interface/range": {
@@ -5051,6 +5462,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-static/range {v17 .. v17}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;\nmove-result-object v16\ninvoke-static/range {v18 .. v18}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;\nmove-result-object v17\ninvoke-interface/range {v16 .. v17}, Ljava/lang/Comparable;->compareTo(Ljava/lang/Object;)I",
+          "before": [["v17", "9"], ["v18", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v16 = Integer(9), v17 = Integer(4); target = Integer.compareTo; result = 1."
+          }
         }
       ]
     },
@@ -5085,6 +5515,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-method-handle v0, invoke-static@Ljava/lang/Math;->max(II)I\ninvoke-polymorphic {v0, v1, v2}, Ljava/lang/invoke/MethodHandle;->invokeExact([Ljava/lang/Object;)Ljava/lang/Object;, (II)I",
+          "before": [["v1", "3"], ["v2", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = Math.max(3, 8) = 8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = Math.max(3, 8) = 8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = Math.max(3, 8) = 8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = Math.max(3, 8) = 8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = Math.max(3, 8) = 8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = Math.max(3, 8) = 8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = Math.max(3, 8) = 8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = Math.max(3, 8) = 8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = Math.max(3, 8) = 8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = Math.max(3, 8) = 8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = Math.max(3, 8) = 8."
+          }
+        }
       ]
     },
     "invoke-polymorphic/range": {
@@ -5117,6 +5566,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-method-handle v16, invoke-static@Ljava/lang/Math;->multiplyFull(II)J\ninvoke-polymorphic/range {v16 .. v18}, Ljava/lang/invoke/MethodHandle;->invokeExact([Ljava/lang/Object;)Ljava/lang/Object;, (II)J",
+          "before": [["v17", "100000"], ["v18", "100000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = Math.multiplyFull(100000, 100000) = 10000000000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = Math.multiplyFull(100000, 100000) = 10000000000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = Math.multiplyFull(100000, 100000) = 10000000000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = Math.multiplyFull(100000, 100000) = 10000000000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = Math.multiplyFull(100000, 100000) = 10000000000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = Math.multiplyFull(100000, 100000) = 10000000000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = Math.multiplyFull(100000, 100000) = 10000000000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = Math.multiplyFull(100000, 100000) = 10000000000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = Math.multiplyFull(100000, 100000) = 10000000000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = Math.multiplyFull(100000, 100000) = 10000000000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = Math.multiplyFull(100000, 100000) = 10000000000."
+          }
         }
       ]
     },
@@ -5151,6 +5619,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-static {v0, v1}, Ljava/lang/Math;->floorDiv(II)I",
+          "before": [["v0", "-7"], ["v1", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = Math.floorDiv(-7, 2) = -4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = Math.floorDiv(-7, 2) = -4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = Math.floorDiv(-7, 2) = -4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = Math.floorDiv(-7, 2) = -4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = Math.floorDiv(-7, 2) = -4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = Math.floorDiv(-7, 2) = -4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = Math.floorDiv(-7, 2) = -4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = Math.floorDiv(-7, 2) = -4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = Math.floorDiv(-7, 2) = -4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = Math.floorDiv(-7, 2) = -4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = Math.floorDiv(-7, 2) = -4."
+          }
+        }
       ]
     },
     "invoke-static/range": {
@@ -5183,6 +5670,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-static/range {v0 .. v5}, Ljava/time/LocalDateTime;->of(IIIIII)Ljava/time/LocalDateTime;",
+          "before": [["v0", "2024"], ["v1", "3"], ["v2", "15"], ["v3", "10"], ["v4", "20"], ["v5", "30"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = LocalDateTime.of(2024, 3, 15, 10, 20, 30) = 2024-03-15T10:20:30."
+          }
         }
       ]
     },
@@ -5217,6 +5723,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-super {v0}, Ljava/util/ArrayList;->size()I",
+          "before": [["MyList.size", "99"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: this = v0 = MyList <: ArrayList = [\"a\", \"b\", \"c\"]; MyList.size() = 99; target = ArrayList.size; result = 3."
+          }
+        }
       ]
     },
     "invoke-super/range": {
@@ -5249,6 +5774,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v17, \"a\"\ninvoke-super/range {v16 .. v17}, Ljava/util/ArrayList;->lastIndexOf(Ljava/lang/Object;)I",
+          "before": [["MyList.lastIndexOf", "-1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: this = v16 = MyList <: ArrayList = [\"a\", \"b\", \"a\", \"c\"]; MyList.lastIndexOf(\"a\") = -1; target = ArrayList.lastIndexOf; result = 2."
+          }
         }
       ]
     },
@@ -5283,6 +5827,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v0, \"abc\"\ninvoke-virtual {v0}, Ljava/lang/Object;->hashCode()I",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: target = String.hashCode; result = 96354.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：target = String.hashCode; result = 96354。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：target = String.hashCode; result = 96354。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: target = String.hashCode; result = 96354。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: target = String.hashCode; result = 96354.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : target = String.hashCode; result = 96354.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: target = String.hashCode; result = 96354.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: target = String.hashCode; result = 96354.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: target = String.hashCode; result = 96354.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: target = String.hashCode; result = 96354.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: target = String.hashCode; result = 96354."
+          }
+        }
       ]
     },
     "invoke-virtual/range": {
@@ -5315,6 +5877,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sget-object v16, Ljava/util/concurrent/TimeUnit;->MINUTES:Ljava/util/concurrent/TimeUnit;\ninvoke-virtual/range {v16 .. v18}, Ljava/util/concurrent/TimeUnit;->toMillis(J)J",
+          "before": [["v17", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v16 = TimeUnit.MINUTES; result = 3 × 60 × 1000 = 180000."
+          }
         }
       ]
     },
@@ -5349,6 +5930,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/graphics/Point;\ninvoke-direct {v1}, Landroid/graphics/Point;-><init>()V\niput v0, v1, Landroid/graphics/Point;->x:I",
+          "before": [["v0", "42"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v1.x = 0 → 42.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v1.x = 0 → 42。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v1.x = 0 → 42。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v1.x = 0 → 42。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v1.x = 0 → 42.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v1.x = 0 → 42.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v1.x = 0 → 42.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v1.x = 0 → 42.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v1.x = 0 → 42.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v1.x = 0 → 42.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v1.x = 0 → 42."
+          }
+        }
       ]
     },
     "iput-boolean": {
@@ -5381,6 +5981,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/content/pm/ResolveInfo;\ninvoke-direct {v1}, Landroid/content/pm/ResolveInfo;-><init>()V\niput-boolean v0, v1, Landroid/content/pm/ResolveInfo;->isDefault:Z",
+          "before": [["v0", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v1.isDefault = 0 → 1 (true).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v1.isDefault = 0 → 1 (true)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v1.isDefault = 0 → 1 (true)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v1.isDefault = 0 → 1 (true)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v1.isDefault = 0 → 1 (true).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v1.isDefault = 0 → 1 (true).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v1.isDefault = 0 → 1 (true).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v1.isDefault = 0 → 1 (true).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v1.isDefault = 0 → 1 (true).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v1.isDefault = 0 → 1 (true).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v1.isDefault = 0 → 1 (true)."
+          }
         }
       ]
     },
@@ -5415,6 +6034,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/util/MutableByte;\ninvoke-direct {v1, v2}, Landroid/util/MutableByte;-><init>(B)V\niput-byte v0, v1, Landroid/util/MutableByte;->value:B",
+          "before": [["v0", "100"], ["v2", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v1.value = 0 → 100.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v1.value = 0 → 100。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v1.value = 0 → 100。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v1.value = 0 → 100。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v1.value = 0 → 100.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v1.value = 0 → 100.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v1.value = 0 → 100.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v1.value = 0 → 100.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v1.value = 0 → 100.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v1.value = 0 → 100.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v1.value = 0 → 100."
+          }
+        }
       ]
     },
     "iput-char": {
@@ -5447,6 +6085,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/util/MutableChar;\ninvoke-direct {v1, v2}, Landroid/util/MutableChar;-><init>(C)V\niput-char v0, v1, Landroid/util/MutableChar;->value:C",
+          "before": [["v0", "90"], ["v2", "65"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v1.value = 'A' → 'Z' (90).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v1.value = 'A' → 'Z' (90)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v1.value = 'A' → 'Z' (90)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v1.value = 'A' → 'Z' (90)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v1.value = 'A' → 'Z' (90).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v1.value = 'A' → 'Z' (90).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v1.value = 'A' → 'Z' (90).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v1.value = 'A' → 'Z' (90).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v1.value = 'A' → 'Z' (90).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v1.value = 'A' → 'Z' (90).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v1.value = 'A' → 'Z' (90)."
+          }
         }
       ]
     },
@@ -5481,6 +6138,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/os/Message;\ninvoke-direct {v1}, Landroid/os/Message;-><init>()V\nconst-string v0, \"done\"\niput-object v0, v1, Landroid/os/Message;->obj:Ljava/lang/Object;",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v1.obj = null → \"done\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v1.obj = null → \"done\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v1.obj = null → \"done\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v1.obj = null → \"done\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v1.obj = null → \"done\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v1.obj = null → \"done\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v1.obj = null → \"done\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v1.obj = null → \"done\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v1.obj = null → \"done\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v1.obj = null → \"done\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v1.obj = null → \"done\"."
+          }
+        }
       ]
     },
     "iput-short": {
@@ -5514,6 +6189,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v1, Landroid/util/MutableShort;\ninvoke-direct {v1, v2}, Landroid/util/MutableShort;-><init>(S)V\niput-short v0, v1, Landroid/util/MutableShort;->value:S",
+          "before": [["v0", "1000"], ["v2", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v1.value = 0 → 1000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v1.value = 0 → 1000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v1.value = 0 → 1000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v1.value = 0 → 1000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v1.value = 0 → 1000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v1.value = 0 → 1000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v1.value = 0 → 1000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v1.value = 0 → 1000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v1.value = 0 → 1000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v1.value = 0 → 1000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v1.value = 0 → 1000."
+          }
+        }
       ]
     },
     "iput-wide": {
@@ -5546,6 +6240,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v4, Landroid/util/MutableLong;\ninvoke-direct {v4, v2, v3}, Landroid/util/MutableLong;-><init>(J)V\niput-wide v0, v4, Landroid/util/MutableLong;->value:J",
+          "before": [["v0", "5000000000"], ["v2", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v4.value = 1 → v0:v1 = 5000000000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v4.value = 1 → v0:v1 = 5000000000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v4.value = 1 → v0:v1 = 5000000000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v4.value = 1 → v0:v1 = 5000000000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v4.value = 1 → v0:v1 = 5000000000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v4.value = 1 → v0:v1 = 5000000000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v4.value = 1 → v0:v1 = 5000000000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v4.value = 1 → v0:v1 = 5000000000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v4.value = 1 → v0:v1 = 5000000000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v4.value = 1 → v0:v1 = 5000000000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v4.value = 1 → v0:v1 = 5000000000."
+          }
         }
       ]
     },
@@ -5739,6 +6452,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v0, Ljava/lang/Object;\ninvoke-direct {v0}, Ljava/lang/Object;-><init>()V\nmonitor-enter v0",
+          "before": [["monitor_count", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: monitor(v0).owner = current_thread; monitor(v0).count = 0 → 1."
+          }
+        }
       ]
     },
     "monitor-exit": {
@@ -5771,6 +6503,24 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v0, Ljava/lang/Object;\ninvoke-direct {v0}, Ljava/lang/Object;-><init>()V\nmonitor-enter v0\nmonitor-exit v0",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: monitor(v0).owner = current_thread → none; monitor(v0).count = 1 → 0."
+          }
         }
       ]
     },
@@ -5857,6 +6607,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": ":try_start\ninvoke-static {v1, v2}, Ljava/lang/Math;->addExact(II)I\n:try_end\nreturn-void\n:catch_0\nmove-exception v0\n.catch Ljava/lang/ArithmeticException\n{:try_start .. :try_end} :catch_0",
+          "before": [["v1", "2147483647"], ["v2", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Math.addExact(2147483647, 1) → ArithmeticException; v0 = ArithmeticException."
+          }
         }
       ]
     },
@@ -6050,6 +6819,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-static {v1}, Ljava/lang/Integer;->bitCount(I)I\nmove-result v0",
+          "before": [["v1", "0xff0f"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = Integer.bitCount(0xff0f) = 12; v0 = 12.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = Integer.bitCount(0xff0f) = 12; v0 = 12。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = Integer.bitCount(0xff0f) = 12; v0 = 12。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = Integer.bitCount(0xff0f) = 12; v0 = 12。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = Integer.bitCount(0xff0f) = 12; v0 = 12.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = Integer.bitCount(0xff0f) = 12; v0 = 12.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = Integer.bitCount(0xff0f) = 12; v0 = 12.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = Integer.bitCount(0xff0f) = 12; v0 = 12.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = Integer.bitCount(0xff0f) = 12; v0 = 12.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = Integer.bitCount(0xff0f) = 12; v0 = 12.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = Integer.bitCount(0xff0f) = 12; v0 = 12."
+          }
+        }
       ]
     },
     "move-result-object": {
@@ -6083,6 +6871,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-static {v1}, Ljava/lang/String;->valueOf(I)Ljava/lang/String;\nmove-result-object v0",
+          "before": [["v1", "42"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = String.valueOf(42) = \"42\"; v0 = \"42\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = String.valueOf(42) = \"42\"; v0 = \"42\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = String.valueOf(42) = \"42\"; v0 = \"42\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = String.valueOf(42) = \"42\"; v0 = \"42\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = String.valueOf(42) = \"42\"; v0 = \"42\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = String.valueOf(42) = \"42\"; v0 = \"42\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = String.valueOf(42) = \"42\"; v0 = \"42\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = String.valueOf(42) = \"42\"; v0 = \"42\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = String.valueOf(42) = \"42\"; v0 = \"42\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = String.valueOf(42) = \"42\"; v0 = \"42\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = String.valueOf(42) = \"42\"; v0 = \"42\"."
+          }
+        }
       ]
     },
     "move-result-wide": {
@@ -6115,6 +6922,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "invoke-static {v2}, Ljava/lang/Integer;->toUnsignedLong(I)J\nmove-result-wide v0",
+          "before": [["v2", "-16"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: result = Integer.toUnsignedLong(-16) = 4294967280; v0:v1 = 4294967280."
+          }
         }
       ]
     },
@@ -7208,6 +8034,24 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v0, Landroid/graphics/Point;",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = Point(x=0, y=0, uninitialized).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = Point(x=0, y=0, uninitialized)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = Point(x=0, y=0, uninitialized)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = Point(x=0, y=0, uninitialized)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = Point(x=0, y=0, uninitialized).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = Point(x=0, y=0, uninitialized).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = Point(x=0, y=0, uninitialized).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = Point(x=0, y=0, uninitialized).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = Point(x=0, y=0, uninitialized).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = Point(x=0, y=0, uninitialized).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = Point(x=0, y=0, uninitialized)."
+          }
         }
       ]
     },
@@ -8355,6 +9199,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v0, \"hello\"\nreturn-object v0",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: caller_result = \"hello\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：caller_result = \"hello\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：caller_result = \"hello\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: caller_result = \"hello\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: caller_result = \"hello\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : caller_result = \"hello\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: caller_result = \"hello\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: caller_result = \"hello\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: caller_result = \"hello\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: caller_result = \"hello\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: caller_result = \"hello\"."
+          }
+        }
       ]
     },
     "return-void": {
@@ -8600,6 +9462,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "sget v0, Ljava/lang/Integer;->MAX_VALUE:I",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = Integer.MAX_VALUE = 2147483647.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = Integer.MAX_VALUE = 2147483647。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = Integer.MAX_VALUE = 2147483647。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = Integer.MAX_VALUE = 2147483647。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = Integer.MAX_VALUE = 2147483647.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = Integer.MAX_VALUE = 2147483647.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = Integer.MAX_VALUE = 2147483647.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = Integer.MAX_VALUE = 2147483647.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = Integer.MAX_VALUE = 2147483647.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = Integer.MAX_VALUE = 2147483647.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = Integer.MAX_VALUE = 2147483647."
+          }
+        }
       ]
     },
     "sget-boolean": {
@@ -8632,6 +9512,24 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sget-boolean v0, Landroid/util/Config;->LOGD:Z",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = Config.LOGD = 1 (true).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = Config.LOGD = 1 (true)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = Config.LOGD = 1 (true)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = Config.LOGD = 1 (true)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = Config.LOGD = 1 (true).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = Config.LOGD = 1 (true).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = Config.LOGD = 1 (true).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = Config.LOGD = 1 (true).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = Config.LOGD = 1 (true).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = Config.LOGD = 1 (true).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = Config.LOGD = 1 (true)."
+          }
         }
       ]
     },
@@ -8666,6 +9564,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "sget-byte v0, Ljava/lang/Byte;->MIN_VALUE:B",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = Byte.MIN_VALUE = -128 = 0xffffff80.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = Byte.MIN_VALUE = -128 = 0xffffff80。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = Byte.MIN_VALUE = -128 = 0xffffff80。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = Byte.MIN_VALUE = -128 = 0xffffff80。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = Byte.MIN_VALUE = -128 = 0xffffff80.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = Byte.MIN_VALUE = -128 = 0xffffff80.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = Byte.MIN_VALUE = -128 = 0xffffff80.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = Byte.MIN_VALUE = -128 = 0xffffff80.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = Byte.MIN_VALUE = -128 = 0xffffff80.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = Byte.MIN_VALUE = -128 = 0xffffff80.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = Byte.MIN_VALUE = -128 = 0xffffff80."
+          }
+        }
       ]
     },
     "sget-char": {
@@ -8698,6 +9614,24 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sget-char v0, Ljava/io/File;->separatorChar:C",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = File.separatorChar = 47 ('/').",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = File.separatorChar = 47 ('/')。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = File.separatorChar = 47 ('/')。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = File.separatorChar = 47 ('/')。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = File.separatorChar = 47 ('/').",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = File.separatorChar = 47 ('/').",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = File.separatorChar = 47 ('/').",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = File.separatorChar = 47 ('/').",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = File.separatorChar = 47 ('/').",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = File.separatorChar = 47 ('/').",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = File.separatorChar = 47 ('/')."
+          }
         }
       ]
     },
@@ -8732,6 +9666,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "sget-object v0, Ljava/math/BigInteger;->TEN:Ljava/math/BigInteger;",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = BigInteger.TEN; v0.intValue() = 10.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = BigInteger.TEN; v0.intValue() = 10。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = BigInteger.TEN; v0.intValue() = 10。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = BigInteger.TEN; v0.intValue() = 10。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = BigInteger.TEN; v0.intValue() = 10.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = BigInteger.TEN; v0.intValue() = 10.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = BigInteger.TEN; v0.intValue() = 10.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = BigInteger.TEN; v0.intValue() = 10.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = BigInteger.TEN; v0.intValue() = 10.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = BigInteger.TEN; v0.intValue() = 10.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = BigInteger.TEN; v0.intValue() = 10."
+          }
+        }
       ]
     },
     "sget-short": {
@@ -8765,6 +9717,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "sget-short v0, Ljava/lang/Short;->MIN_VALUE:S",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = Short.MIN_VALUE = -32768 = 0xffff8000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = Short.MIN_VALUE = -32768 = 0xffff8000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = Short.MIN_VALUE = -32768 = 0xffff8000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = Short.MIN_VALUE = -32768 = 0xffff8000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = Short.MIN_VALUE = -32768 = 0xffff8000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = Short.MIN_VALUE = -32768 = 0xffff8000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = Short.MIN_VALUE = -32768 = 0xffff8000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = Short.MIN_VALUE = -32768 = 0xffff8000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = Short.MIN_VALUE = -32768 = 0xffff8000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = Short.MIN_VALUE = -32768 = 0xffff8000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = Short.MIN_VALUE = -32768 = 0xffff8000."
+          }
+        }
       ]
     },
     "sget-wide": {
@@ -8797,6 +9767,24 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sget-wide v0, Landroid/text/format/DateUtils;->WEEK_IN_MILLIS:J",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0:v1 = 7 × 24 × 3600 × 1000 = 604800000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0:v1 = 7 × 24 × 3600 × 1000 = 604800000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0:v1 = 7 × 24 × 3600 × 1000 = 604800000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0:v1 = 7 × 24 × 3600 × 1000 = 604800000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0:v1 = 7 × 24 × 3600 × 1000 = 604800000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0:v1 = 7 × 24 × 3600 × 1000 = 604800000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0:v1 = 7 × 24 × 3600 × 1000 = 604800000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0:v1 = 7 × 24 × 3600 × 1000 = 604800000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0:v1 = 7 × 24 × 3600 × 1000 = 604800000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0:v1 = 7 × 24 × 3600 × 1000 = 604800000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0:v1 = 7 × 24 × 3600 × 1000 = 604800000."
+          }
         }
       ]
     },
@@ -9414,6 +10402,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "sput v0, Lcom/example/Config;->retries:I",
+          "before": [["v0", "3"], ["Config.retries", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Config.retries = 0 → 3.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Config.retries = 0 → 3。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Config.retries = 0 → 3。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Config.retries = 0 → 3。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Config.retries = 0 → 3.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Config.retries = 0 → 3.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Config.retries = 0 → 3.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Config.retries = 0 → 3.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Config.retries = 0 → 3.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Config.retries = 0 → 3.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Config.retries = 0 → 3."
+          }
+        }
       ]
     },
     "sput-boolean": {
@@ -9446,6 +10453,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sput-boolean v0, Lcom/example/Config;->verbose:Z",
+          "before": [["v0", "1"], ["Config.verbose", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Config.verbose = 0 → 1 (true).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Config.verbose = 0 → 1 (true)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Config.verbose = 0 → 1 (true)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Config.verbose = 0 → 1 (true)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Config.verbose = 0 → 1 (true).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Config.verbose = 0 → 1 (true).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Config.verbose = 0 → 1 (true).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Config.verbose = 0 → 1 (true).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Config.verbose = 0 → 1 (true).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Config.verbose = 0 → 1 (true).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Config.verbose = 0 → 1 (true)."
+          }
         }
       ]
     },
@@ -9480,6 +10506,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "sput-byte v0, Lcom/example/Config;->level:B",
+          "before": [["v0", "-5"], ["Config.level", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Config.level = 1 → -5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Config.level = 1 → -5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Config.level = 1 → -5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Config.level = 1 → -5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Config.level = 1 → -5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Config.level = 1 → -5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Config.level = 1 → -5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Config.level = 1 → -5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Config.level = 1 → -5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Config.level = 1 → -5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Config.level = 1 → -5."
+          }
+        }
       ]
     },
     "sput-char": {
@@ -9512,6 +10557,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sput-char v0, Lcom/example/Config;->sep:C",
+          "before": [["v0", "58"], ["Config.sep", "44"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Config.sep = ',' → ':' (58).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Config.sep = ',' → ':' (58)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Config.sep = ',' → ':' (58)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Config.sep = ',' → ':' (58)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Config.sep = ',' → ':' (58).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Config.sep = ',' → ':' (58).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Config.sep = ',' → ':' (58).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Config.sep = ',' → ':' (58).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Config.sep = ',' → ':' (58).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Config.sep = ',' → ':' (58).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Config.sep = ',' → ':' (58)."
+          }
         }
       ]
     },
@@ -9546,6 +10610,24 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "const-string v0, \"dark\"\nsput-object v0, Lcom/example/Config;->theme:Ljava/lang/String;",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Config.theme = null → \"dark\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Config.theme = null → \"dark\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Config.theme = null → \"dark\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Config.theme = null → \"dark\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Config.theme = null → \"dark\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Config.theme = null → \"dark\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Config.theme = null → \"dark\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Config.theme = null → \"dark\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Config.theme = null → \"dark\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Config.theme = null → \"dark\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Config.theme = null → \"dark\"."
+          }
+        }
       ]
     },
     "sput-short": {
@@ -9579,6 +10661,25 @@
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
         }
+      ],
+      "examples": [
+        {
+          "asm": "sput-short v0, Lcom/example/Config;->port:S",
+          "before": [["v0", "8080"], ["Config.port", "80"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Config.port = 80 → 8080.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Config.port = 80 → 8080。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Config.port = 80 → 8080。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Config.port = 80 → 8080。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Config.port = 80 → 8080.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Config.port = 80 → 8080.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Config.port = 80 → 8080.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Config.port = 80 → 8080.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Config.port = 80 → 8080.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Config.port = 80 → 8080.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Config.port = 80 → 8080."
+          }
+        }
       ]
     },
     "sput-wide": {
@@ -9611,6 +10712,25 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sput-wide v2, Lcom/example/Config;->timeout:J",
+          "before": [["v2", "6000000000"], ["Config.timeout", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Config.timeout = 0 → v2:v3 = 6000000000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Config.timeout = 0 → v2:v3 = 6000000000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Config.timeout = 0 → v2:v3 = 6000000000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Config.timeout = 0 → v2:v3 = 6000000000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Config.timeout = 0 → v2:v3 = 6000000000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Config.timeout = 0 → v2:v3 = 6000000000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Config.timeout = 0 → v2:v3 = 6000000000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Config.timeout = 0 → v2:v3 = 6000000000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Config.timeout = 0 → v2:v3 = 6000000000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Config.timeout = 0 → v2:v3 = 6000000000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Config.timeout = 0 → v2:v3 = 6000000000."
+          }
         }
       ]
     },
@@ -10068,6 +11188,24 @@
           "it": "Dalvik e ART usano registri numerati come v0. Una forma /2addr scrive il primo registro, e una forma /range prende un intervallo di registri.",
           "ru": "Dalvik и ART используют нумерованные регистры вроде v0. Форма /2addr пишет первый регистр, форма /range берёт диапазон регистров.",
           "ar": "تستخدم Dalvik وART سجلات مرقمة مثل v0. تكتب صيغة /2addr السجل الأول، وتأخذ صيغة /range مدى سجلات."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new-instance v0, Ljava/lang/IllegalStateException;\ninvoke-direct {v0}, Ljava/lang/IllegalStateException;-><init>()V\nthrow v0",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: catch_type = IllegalStateException; pc = handler; caught = v0 (IllegalStateException)."
+          }
         }
       ]
     },

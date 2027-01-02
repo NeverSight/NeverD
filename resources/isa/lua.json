@@ -567,6 +567,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "call r1, 3, 2",
+          "before": [["r2", "4"], ["r3", "9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = max, max(4, 9) = 9; r1 = 9.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = max, max(4, 9) = 9; r1 = 9。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = max, max(4, 9) = 9; r1 = 9。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = max, max(4, 9) = 9; r1 = 9。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = max, max(4, 9) = 9; r1 = 9.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = max, max(4, 9) = 9; r1 = 9.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = max, max(4, 9) = 9; r1 = 9.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = max, max(4, 9) = 9; r1 = 9.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = max, max(4, 9) = 9; r1 = 9.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = max, max(4, 9) = 9; r1 = 9.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = max, max(4, 9) = 9; r1 = 9."
+          }
+        }
       ]
     },
     "close": {
@@ -599,6 +618,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "close r2",
+          "before": [["r1", "3"], ["r2", "15"], ["r3", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: upval(r2) → closed(15), upval(r3) → closed(8), upval(r1) = open."
+          }
         }
       ]
     },
@@ -633,6 +671,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "closure r1, 0",
+          "before": [["r0", "12"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: proto[0].upval[0] = r0; r1 = closure(proto[0], upval[0] = &r0 = 12)."
+          }
+        }
       ]
     },
     "concat": {
@@ -665,6 +722,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "concat r1, 3",
+          "before": [["r1", "12"], ["r2", "7"], ["r3", "30"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.4: r1 = 12 .. 7 .. 30 = \"12730\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.4: r1 = 12 .. 7 .. 30 = \"12730\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.4: r1 = 12 .. 7 .. 30 = \"12730\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.4: r1 = 12 .. 7 .. 30 = \"12730\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.4: r1 = 12 .. 7 .. 30 = \"12730\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.4: r1 = 12 .. 7 .. 30 = \"12730\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.4: r1 = 12 .. 7 .. 30 = \"12730\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.4: r1 = 12 .. 7 .. 30 = \"12730\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.4: r1 = 12 .. 7 .. 30 = \"12730\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.4: r1 = 12 .. 7 .. 30 = \"12730\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.4: r1 = 12 .. 7 .. 30 = \"12730\"."
+          }
         }
       ]
     },
@@ -966,6 +1042,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "errnnil r0, 4",
+          "before": [["r0", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\").",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\")。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\")。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\")。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\").",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\").",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\").",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\").",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\").",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\").",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.5: k3 = \"score\"; r0 = 10 ≠ nil → error(global_already_defined, \"score\")."
+          }
+        }
       ]
     },
     "extraarg": {
@@ -998,6 +1093,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadkx r0\nextraarg 140000",
+          "before": [["k140000", "77"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Ax = 140000 > 131071; r0 = k140000 = 77.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Ax = 140000 > 131071; r0 = k140000 = 77。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Ax = 140000 > 131071; r0 = k140000 = 77。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Ax = 140000 > 131071; r0 = k140000 = 77。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Ax = 140000 > 131071; r0 = k140000 = 77.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Ax = 140000 > 131071; r0 = k140000 = 77.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Ax = 140000 > 131071; r0 = k140000 = 77.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Ax = 140000 > 131071; r0 = k140000 = 77.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Ax = 140000 > 131071; r0 = k140000 = 77.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Ax = 140000 > 131071; r0 = k140000 = 77.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Ax = 140000 > 131071; r0 = k140000 = 77."
+          }
         }
       ]
     },
@@ -1032,6 +1146,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "forloop r0, 6",
+          "before": [["pc", "16"], ["r0", "2"], ["r1", "3"], ["r2", "3"], ["r3", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.4: r1 = 3 - 1 = 2, r0 = 2 + 3 = 5, r3 = 5, pc = 16 + 1 - 6 = 11."
+          }
+        }
       ]
     },
     "forprep": {
@@ -1064,6 +1197,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "forprep r0, 5",
+          "before": [["pc", "10"], ["r0", "2"], ["r1", "11"], ["r2", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.4: r1 = floor((11 - 2) / 3) = 3, r3 = 2, pc = 10 + 1 = 11."
+          }
         }
       ]
     },
@@ -1364,6 +1516,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "gettabup r1, 0, k2",
+          "before": [["upval[0][\"width\"]", "640"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k2 = \"width\"; r1 = upval[0][\"width\"] = 640.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k2 = \"width\"; r1 = upval[0][\"width\"] = 640。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k2 = \"width\"; r1 = upval[0][\"width\"] = 640。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k2 = \"width\"; r1 = upval[0][\"width\"] = 640。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k2 = \"width\"; r1 = upval[0][\"width\"] = 640.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k2 = \"width\"; r1 = upval[0][\"width\"] = 640.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k2 = \"width\"; r1 = upval[0][\"width\"] = 640.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k2 = \"width\"; r1 = upval[0][\"width\"] = 640.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k2 = \"width\"; r1 = upval[0][\"width\"] = 640.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k2 = \"width\"; r1 = upval[0][\"width\"] = 640.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k2 = \"width\"; r1 = upval[0][\"width\"] = 640."
+          }
+        }
       ]
     },
     "getupval": {
@@ -1449,6 +1620,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getvarg r3, r1, r2",
+          "before": [["r2", "2"], ["vararg[1]", "40"], ["vararg[2]", "50"], ["vararg[3]", "60"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.5: vararg = [40, 50, 60]; r3 = vararg[2] = 50."
+          }
         }
       ]
     },
@@ -2440,6 +2630,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "add r2, r0, r1\nmmbin r0, r1, 6",
+          "before": [["vec.x", "5"], ["r1", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: C = 6 → __add; r0 = vec, __add(v, x) = v.x + x; r2 = __add(vec, 3) = 5 + 3 = 8."
+          }
+        }
       ]
     },
     "mmbini": {
@@ -2473,6 +2682,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "addi r2, r0, -4\nmmbini r0, 4, 7, 0",
+          "before": [["vec.x", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: C = 7 → __sub; r0 = vec, __sub(v, x) = v.x - x; r2 = __sub(vec, 4) = 10 - 4 = 6."
+          }
+        }
       ]
     },
     "mmbink": {
@@ -2505,6 +2733,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "mulk r2, r0, k1\nmmbink r0, k1, 8, 0",
+          "before": [["vec.x", "6"], ["k1", "300"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: C = 8 → __mul; r0 = vec, __mul(v, x) = v.x × x; r2 = __mul(vec, 300) = 6 × 300 = 1800."
+          }
         }
       ]
     },
@@ -3178,6 +3425,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "self r2, r0, k1",
+          "before": [["sprite.x", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = \"draw\", r0 = sprite; r3 = sprite, r2 = sprite[\"draw\"] = draw_fn."
+          }
+        }
       ]
     },
     "setfield": {
@@ -3424,6 +3690,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "setlisto r0, 32",
+          "before": [["r1", "5"], ["r2", "9"], ["top", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.0: base = 32 - 32 % 32 = 32, n = 3 - 0 - 1 = 2; r0[33] = 5, r0[34] = 9."
+          }
+        }
       ]
     },
     "settable": {
@@ -3509,6 +3794,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "settabup 0, k3, r1",
+          "before": [["r1", "480"], ["upval[0][\"height\"]", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k3 = \"height\"; upval[0][\"height\"] = 480.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k3 = \"height\"; upval[0][\"height\"] = 480。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k3 = \"height\"; upval[0][\"height\"] = 480。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k3 = \"height\"; upval[0][\"height\"] = 480。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k3 = \"height\"; upval[0][\"height\"] = 480.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k3 = \"height\"; upval[0][\"height\"] = 480.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k3 = \"height\"; upval[0][\"height\"] = 480.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k3 = \"height\"; upval[0][\"height\"] = 480.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k3 = \"height\"; upval[0][\"height\"] = 480.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k3 = \"height\"; upval[0][\"height\"] = 480.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k3 = \"height\"; upval[0][\"height\"] = 480."
+          }
         }
       ]
     },
@@ -3915,6 +4219,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "tailcall r1, 2, 0",
+          "before": [["r2", "-6"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = abs, abs(-6) = 6; return(6).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = abs, abs(-6) = 6; return(6)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = abs, abs(-6) = 6; return(6)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = abs, abs(-6) = 6; return(6)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = abs, abs(-6) = 6; return(6).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = abs, abs(-6) = 6; return(6).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = abs, abs(-6) = 6; return(6).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = abs, abs(-6) = 6; return(6).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = abs, abs(-6) = 6; return(6).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = abs, abs(-6) = 6; return(6).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = abs, abs(-6) = 6; return(6)."
+          }
+        }
       ]
     },
     "tbc": {
@@ -3947,6 +4270,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "tbc r1\nclose r1",
+          "before": [["file.open", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = file, __close(f) → f.open = 0; tbc_list = [r1]; close r1 → __close(file), file.open = 0."
+          }
         }
       ]
     },
@@ -4087,6 +4429,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "tforcall r0, 2",
+          "before": [["r2", "2"], ["t[3]", "70"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.4: r0 = iter, r1 = t, t[3] = 70; r4, r5 = iter(t, 2) = (3, 70)."
+          }
+        }
       ]
     },
     "tforloop": {
@@ -4120,6 +4481,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "tforloop r0, 7",
+          "before": [["pc", "25"], ["r2", "2"], ["r4", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.4: r4 = 3 ≠ nil → r2 = 3, pc = 25 + 1 - 7 = 19."
+          }
+        }
       ]
     },
     "tforprep": {
@@ -4152,6 +4532,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "tforprep r0, 4",
+          "before": [["pc", "20"], ["r2", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.4: r3 = file → tbc_list = [r3]; pc = 20 + 1 + 4 = 25 (tforcall)."
+          }
         }
       ]
     },
@@ -4239,6 +4638,25 @@
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
         }
+      ],
+      "examples": [
+        {
+          "asm": "vararg r2, 0, 4",
+          "before": [["vararg[1]", "11"], ["vararg[2]", "22"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.4: C - 1 = 3; vararg = [11, 22]; r2 = 11, r3 = 22, r4 = nil."
+          }
+        }
       ]
     },
     "varargprep": {
@@ -4271,6 +4689,25 @@
           "it": "Il bytecode di Lua 5 è una macchina a registri. R(A) è una destinazione o un registro verificato, e un operando RK è un registro o una costante.",
           "ru": "Байт-код Lua 5 — регистровая машина. R(A) — приёмник или проверяемый регистр, а операнд RK — регистр или константа.",
           "ar": "بايتكود Lua 5 آلة سجلات. R(A) سجل وجهة أو سجل يُختبر، ومعامل RK إما سجل أو ثابت."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "varargprep 1",
+          "before": [["args[1]", "5"], ["args[2]", "6"], ["args[3]", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua5.4: args = [5, 6, 7]; r0 = 5, nextraargs = 3 - 1 = 2, vararg = [6, 7]."
+          }
         }
       ]
     }

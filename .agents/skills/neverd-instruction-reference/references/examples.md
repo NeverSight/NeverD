@@ -27,7 +27,10 @@ with `after`; `--write` records them. `check` fails when `after` does not follow
   lower-case English words in a row in the notes of the languages written in
   Chinese, Japanese, Korean, Cyrillic or Arabic script.
 - An example that cannot run has no `report`. Its note says so in every
-  language when it states a result.
+  language when it states a result. Every entry has at least one example.
+  In such notes a list of vector elements starts with element 0, a stack
+  `[a, b]` has `b` on top, and any assumption about a callee or outside state
+  is written in the note.
 
 ## Names and modes by family
 
