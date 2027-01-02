@@ -33604,9 +33604,11 @@ name and can begin with digits. A unique trace iterator must reference its
 own named descriptor. For additional event declarations from built
 components or parameter typedefs, require the same embedded configuration
 check as for non-exported functions.
-For a single-argument `DEFINE_EVENT` wrapper, require one definition before
-the invocation, a literal event token and the same prototype and arguments
-as a class in that header. Accept the RCU event alias only for its exact
+For a `DEFINE_EVENT` or `DEFINE_EVENT_CONDITION` wrapper, require one
+definition before the invocation, a literal event token and the same
+prototype and arguments as a class in that header. An optional second
+macro parameter may supply a simple predicate only in `TP_CONDITION`.
+Accept the RCU event alias only for its exact
 trace or no-op conditional with RCU tracing enabled.
 The descriptor's CFI slot must lead back to that iterator. Check the
 saved argument widths, callback loop and zero return against the prototype

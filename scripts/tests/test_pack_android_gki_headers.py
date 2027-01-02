@@ -466,6 +466,43 @@ DECLARE_HOOK(mixed, TP_PROTO(int i), TP_ARGS(i))
                 ("level", "iPvPv", 0, False), ("multi", "iPvPvji", 0, False),
                 ("restricted", "iPvi", 0, True), ("stub", "iPvi", 0, False)])
 
+    def test_event_filters_leave_the_class_prototype_intact(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "events.h"
+            header = r"""
+DECLARE_EVENT_CLASS(sample, TP_PROTO(struct task *t, bool ok), TP_ARGS(t, ok), assign);
+EARLY(before);
+#define EARLY(n) DEFINE_EVENT_CONDITION(sample, n, \
+    TP_PROTO(struct task *t, bool ok), TP_ARGS(t, ok), TP_CONDITION(allow(t)))
+#define LIMIT(n, cond) DEFINE_EVENT_CONDITION(sample, n, \
+    TP_PROTO(struct task *t, bool ok), TP_ARGS(t, ok), TP_CONDITION(allow(t) && (cond)))
+#define CHECK(n, cond) DEFINE_EVENT_CONDITION(sample, n, \
+    TP_PROTO(struct task *t, bool ok), TP_ARGS(t, ok), TP_CONDITION(cond))
+EARLY(simple);
+LIMIT(combined, check(t, ok));
+CHECK(direct, check(t));
+LIMIT(missing);
+EARLY(extra, check(t));
+CHECK(expression, check(t) && ok);
+CHECK(nested, check(other(t)));
+"""
+
+            def rows(text):
+                h.write_text(text)
+                return {name for name, code, mask, _ in declarations([h], (), {})
+                        if code == "iPvPvb" and mask == 4}
+
+            self.assertEqual(rows(header), {"simple", "combined", "direct"})
+            self.assertEqual(rows(header + "#undef EARLY\n"), {"combined", "direct"})
+            for before, after in (("TP_ARGS(t, ok), assign", "TP_ARGS(ok, t), assign"),
+                                  ("sample, n,", "sample, n##suffix,"),
+                                  ("sample, n,", "other, n,"),
+                                  ("TP_CONDITION(", "TP_ARGS("),
+                                  ("TP_CONDITION(", "TP_CONDITION(extra(), ")):
+                with self.subTest(change=after):
+                    self.assertEqual(rows(header.replace(before, after)), set())
+            self.assertEqual(rows(header.replace("cond", "ok")), {"simple"})
+
     def test_event_wrappers_repeat_a_class_in_the_same_header(self):
         with tempfile.TemporaryDirectory() as folder:
             h = Path(folder) / "events.h"

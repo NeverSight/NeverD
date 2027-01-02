@@ -109,19 +109,21 @@ def signature(match, config, aliases):
     return result, bools
 
 
-# Some headers repeat the class prototype in a one-argument DEFINE_EVENT
-# wrapper. Require a literal event token, and an identical class declaration
-# in this header. Do not preprocess arbitrary macro bodies.
+# A wrapper must repeat the class signature in the same header. A
+# condition can select when to emit the event but cannot supply its types.
 CLASS = re.compile(rf"\bDECLARE_EVENT_CLASS\s*\(\s*({IDENTIFIER})\s*,\s*")
+PREDICATE = rf"{IDENTIFIER}[ \t]*\([ \t]*{IDENTIFIER}(?:[ \t]*,[ \t]*{IDENTIFIER})*[ \t]*\)"
 WRAPPER = re.compile(
-    rf"(?m)^[ \t]*#[ \t]*define[ \t]+({IDENTIFIER})\([ \t]*({IDENTIFIER})[ \t]*\)"
-    rf"[ \t]+DEFINE_EVENT[ \t]*\([ \t]*({IDENTIFIER})[ \t]*,[ \t]*\2[ \t]*,[ \t]*"
-    r"(TP_PROTO[ \t]*\([^()\n]*\)[ \t]*,[ \t]*TP_ARGS[ \t]*\([^()\n]*\)"
-    r"[ \t]*\))[ \t]*;?[ \t]*$"
+    rf"(?m)^[ \t]*#[ \t]*define[ \t]+({IDENTIFIER})\([ \t]*({IDENTIFIER})[ \t]*"
+    rf"(?:,[ \t]*({IDENTIFIER})[ \t]*)?\)[ \t]+DEFINE_EVENT(_CONDITION)?"
+    rf"[ \t]*\([ \t]*({IDENTIFIER})[ \t]*,[ \t]*\2[ \t]*,[ \t]*"
+    r"(TP_PROTO[ \t]*\([^()\n]*\)[ \t]*,[ \t]*TP_ARGS[ \t]*\([^()\n]*\))"
+    r"(?(4)[ \t]*,[ \t]*TP_CONDITION[ \t]*\(([^\n]*)\))[ \t]*\)[ \t]*;?[ \t]*$"
 )
 DIRECTIVE = re.compile(rf"(?m)^[ \t]*#[ \t]*(?:define|undef)[ \t]+({IDENTIFIER})\b")
 INSTANCE = re.compile(
-    rf"(?m)^[ \t]*({IDENTIFIER})[ \t]*\([ \t]*({EVENT_SUFFIX})[ \t]*\)[ \t]*;[ \t]*$"
+    rf"(?m)^[ \t]*({IDENTIFIER})[ \t]*\([ \t]*({EVENT_SUFFIX})[ \t]*"
+    rf"(?:,[ \t]*({PREDICATE})[ \t]*)?\)[ \t]*;[ \t]*$"
 )
 RCU = re.compile(
     r"(?m)^[ \t]*#ifdef[ \t]+CONFIG_RCU_TRACE\s+"
@@ -144,16 +146,23 @@ def wrapped_events(raw, text, config, aliases):
         agree(classes, item[1], shape)
     names = {}
     for wrapper in wrappers:
-        macro, name, group, proto = wrapper.groups()
-        args = EXPLICIT.fullmatch(proto)
+        macro, name, cond, _, group, proto, test = wrapper.groups()
+        if cond:
+            if (cond in (name, group) or re.search(rf"\b{cond}\b", proto)
+                    or not test or not re.fullmatch(
+                        rf"{cond}|{PREDICATE}\s*&&\s*\(\s*{cond}\s*\)", test.strip())):
+                continue
+        elif test is not None and not re.fullmatch(PREDICATE, test.strip()):
+            continue
+        args = EXPLICIT.fullmatch(proto + ")")
         if (not args or defs[macro] != 1 or name == group or
                 re.search(rf"\b{name}\b", proto) or
                 tuple(" ".join(x.split()) for x in args.groups()) != classes.get(group)):
             continue
-        names[macro] = (wrapper.end(), signature(args, config, aliases))
+        names[macro] = (wrapper.end(), signature(args, config, aliases), bool(cond))
     for call in INSTANCE.finditer(text):
         item = names.get(call[1])
-        if item and call.start() >= item[0]:
+        if item and call.start() >= item[0] and bool(call[3]) == item[2]:
             yield call[2], item[1]
 
 
