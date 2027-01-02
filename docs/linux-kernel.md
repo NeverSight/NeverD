@@ -9107,6 +9107,19 @@ directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
 
+Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
+`memscan` in the image. The script also calls `bcmp` when it can resolve
+that symbol. It checks the first matching or differing byte, zero-length
+ranges and no-match pointers, including unaligned buffers and bytes past
+an embedded NUL. Each call must leave the entire input unchanged.
+
+`byte_search.entries` and `byte_search.calls` give the addresses and call
+counts. `byte_search.memscan_low_byte` reports whether `memscan` converts its
+second argument to a byte before comparing. The verifier measures this
+with a positive value above 255 and checks the result again with negative
+32-bit values. This distinguishes the two [GKI conventions](#parse-driver-strings)
+even with no version label.
+
 Use `--seq-file` with `--backend` to call the image's
 [`seq_file` writers](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c).
 The image must provide `seq_putc`, `seq_write` and at least one of `seq_puts`

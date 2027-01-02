@@ -239,6 +239,75 @@ class KernelSleepTests(unittest.TestCase):
             self.assertEqual(self.flags, [b"\x80"])
 
 
+class KernelByteSearchTests(unittest.TestCase):
+    def run_probe(self, arch, narrow=True, bcmp=True, fault=None):
+        names = ["memchr", "memchr_inv", "memscan", "bcmp"]
+        base = 0x12000 if arch == "x86" else 0xffff800000012000
+
+        def request(op, **kw):
+            if op == "lookup":
+                name = kw["symbol"]
+                return {"found": bcmp or name != "bcmp", "address": hex(16 + names.index(name))}
+            if op == "invoke":
+                self.call = kw["invocation"]
+                return {}
+            self.assertEqual(op, "run")
+            self.assertEqual(self.call["abi"], verify_cli.KERNEL_ABI[arch])
+            self.assertEqual(self.call["limits"], {"instructions": 100000, "timeout_microseconds": 10000000})
+            name = names[int(self.call["entry"], 16) - 16]
+            a, b, c = self.call["arguments"]
+            buf, = self.call["buffers"]
+            data = bytes.fromhex(buf["input_hex"])
+            start, size = a["offset"], c["value"]
+            block = data[start:start + size]
+            self.assertTrue(buf["capture"])
+            self.assertEqual(len(data), buf["size"])
+            if name == "bcmp":
+                other = data[b["offset"]:b["offset"] + size]
+                equal = block == other
+                if fault == "zero":
+                    equal = block.split(b"\0")[0] == other.split(b"\0")[0]
+                result = 0 if equal else 0x81234567
+                if arch != "x86":
+                    result |= 0xaabbccdd << 32
+            else:
+                target = b["value"]
+                if name != "memscan" or narrow:
+                    target &= 0xff
+                index = next((i for i, v in enumerate(block)
+                              if (v == target) != (name == "memchr_inv")), None)
+                if fault == "last" and name == "memchr" and index is not None:
+                    index = block.rindex(target)
+                if index is None and name == "memscan" and fault != "null":
+                    index = size
+                result = base + start + index if index is not None else 0
+            if fault == "write":
+                data = bytes([data[0] ^ 1]) + data[1:]
+            captured = {"address": hex(base), "bytes_hex": data.hex()}
+            return {"reason": "invocation_complete",
+                    "invocation": {"value": hex(result), "buffers": [captured]}}
+
+        return verify_cli.check_byte_search(request, arch)
+
+    def test_compares_binary_ranges_and_identifies_memscan_conversion(self):
+        for arch in verify_cli.KERNEL_ABI:
+            for narrow in (False, True):
+                with self.subTest(arch=arch, narrow=narrow):
+                    result = self.run_probe(arch, narrow)
+                    self.assertEqual(result["memscan_low_byte"], narrow)
+                    self.assertEqual(result["calls"],
+                                     {"memchr": 40, "memchr_inv": 40, "memscan": 81, "bcmp": 40})
+        self.assertNotIn("bcmp", self.run_probe("aarch64", bcmp=False)["calls"])
+
+    def test_rejects_corrupted_input_wrong_match_and_string_equality(self):
+        for fault, reason in (("zero", "bcmp"), ("last", "memchr"), ("null", "memscan"),
+                              ("write", "changed its input")):
+            with self.assertRaisesRegex(ValueError, reason):
+                self.run_probe("x86_64", fault=fault)
+        with self.assertRaisesRegex(ValueError, "missing memchr"):
+            verify_cli.check_byte_search(lambda *a, **k: {"found": False}, "x86")
+
+
 class KernelRCUReadTests(unittest.TestCase):
     def guest(self, arch, *, depth=0, special=0, broken=None):
         task, slot = 0x3200, 0x3100
@@ -298,7 +367,7 @@ class KernelRCUReadTests(unittest.TestCase):
 
     def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
         options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
-                                     shadow_call_stack=False, mount_options=False)
+                                     shadow_call_stack=False, mount_options=False, byte_search=False)
         with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
             verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
 
@@ -322,7 +391,7 @@ class KernelRCUReadTests(unittest.TestCase):
 
 class KernelDecimalTests(unittest.TestCase):
     def test_requires_a_backend_and_the_kernel_formatter(self):
-        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read"):
+        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read", "--byte-search"):
             with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
                   mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
                   self.assertRaises(SystemExit) as exit_code):
