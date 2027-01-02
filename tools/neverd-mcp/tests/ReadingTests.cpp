@@ -40,6 +40,61 @@ bool contains(const std::string &Text, const std::string &Part) {
 }
 } // namespace
 
+MCP_TEST(StatusRecordNeedsAProvedSecondArgument) {
+  using namespace neverd::reading;
+  const std::string Source = R"(#include <stdint.h>
+#include <sys/stat.h>
+int example(char *path, int id) {
+    _Alignas(16) struct frame_1000 {
+        uint8_t var_mE8[28];
+        int32_t var_mCC;
+        uint8_t var_mC8[120];
+    } stack_storage;
+    int64_t var_m50;
+    if (stat(path, (struct stat *)&stack_storage.var_mE8)) return 0;
+    return stack_storage.var_mCC == id;
+}
+)";
+  StackProof Proof;
+  Proof.Bytes = 152;
+  Proof.Objects.push_back({0, "linux_x64_stat"});
+  const auto Compact = compactStacks(Source, Proof);
+  require(Compact && contains(*Compact, "struct stat var_mE8;") &&
+              contains(*Compact, "uint8_t var_mE8_tail[8];") &&
+              contains(*Compact, "stat(path, &var_mE8)") &&
+              contains(*Compact, "(int32_t)var_mE8.st_uid == id"),
+          "the typed status, spare bytes and signed use must survive");
+  auto Named =
+      nameStackOffsets(*Compact, {{"var_mE8", -232}, {"var_m50", -80, 8}});
+  require(Named && contains(*Named, "struct stat local_E8;") &&
+              contains(*Named, "int64_t stack_guard_m50;") &&
+              contains(*Named, "stat(path, &local_E8)") &&
+              contains(*Named, "local_E8.st_uid"),
+          "the saved guard must stay distinct from the program local");
+  require(!nameStackOffsets(*Compact, {{"var_m50", -80, 4}}),
+          "the declaration must match the saved width");
+  auto Reject = [&](const std::string &Old, const std::string &New) {
+    std::string Text = Source;
+    Text.replace(Text.find(Old), Old.size(), New);
+    auto Result = compactStacks(Text, Proof);
+    require(!Result || !contains(*Result, "struct stat var_mE8;"),
+            "only a complete bound status object may be separated");
+  };
+  Reject("stat(path, ", "read_stat(path, ");
+  Reject("stat(path, ", "stat(path, 1, ");
+  Reject("stat(path, ", "stat((path, ");
+  Reject("return stack_storage", "return (uintptr_t)&stack_storage");
+  Reject("_Alignas(16)", "_Alignas(4)");
+  Reject("[28]", "[24]");
+  Reject(" == id", " + id");
+  Reject("#include <sys/stat.h>", "/* no layout */");
+  Reject("int64_t var_m50;", "int64_t var_mE8_tail;");
+  Proof.Objects.front().Offset = 8;
+  auto Result = compactStacks(Source, Proof);
+  require(!Result || !contains(*Result, "struct stat var_mE8;"),
+          "proof for a different record start cannot move the address");
+}
+
 MCP_TEST(CompactStackPlansBelongToOneFunction) {
   using neverd::reading::compactStacks;
   const std::string First = R"(void f(void) {

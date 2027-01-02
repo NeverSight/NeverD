@@ -1829,6 +1829,8 @@ llvm::StringRef objectKind(SourceFrameObject::Kind K) {
     return "wide_view";
   case Kind::PointerOutput:
     return "pointer_output";
+  case Kind::LinuxX64Stat:
+    return "linux_x64_stat";
   case Kind::ByteOutput:
     return "byte_output";
   case Kind::Word:
@@ -1884,6 +1886,11 @@ void writeFrameViews(llvm::json::OStream &J, const MedFunc &Func,
     return;
   J.attributeObject("frame_views", [&] {
     J.attribute("bytes", Bytes);
+    if (!Objects.empty() && Objects.back().FollowingGuard)
+      J.attributeObject("following_guard", [&] {
+        J.attribute("stack_offset", *Objects.back().FollowingGuard);
+        J.attribute("bytes", S.Img.getPointerSize());
+      });
     J.attributeArray("objects", [&] {
       for (const auto &Object : Objects)
         J.object([&] {
@@ -1934,7 +1941,8 @@ void writeFrameProof(llvm::json::OStream &J, const Session &S,
           return Body.get();
     return nullptr;
   };
-  auto Objects = sourceFrameObjects(*Func, S.Img);
+  auto Objects =
+      sourceFrameObjects(*Func, S.Img, S.PipeResult.CallUserPrototypes.get());
   std::optional<SourceFrameSuffix> Suffix;
   std::optional<SourceFrameAlignment> Whole;
   if (!Func->CallInfos.empty()) {
