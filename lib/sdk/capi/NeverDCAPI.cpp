@@ -242,6 +242,15 @@ uint64_t Session::listedFunctionDisplaySize(va_t Entry) {
   // entry would resurrect an extent the proofs rejected.
   if (Listed->Size == 0)
     return Img.isMachO() ? Extent : 0;
+  // The clamp to the nearest following entry is a Mach-O display
+  // heuristic: nlist aliases there routinely overlap. Everywhere else the
+  // loader proves or states each size, and legitimate extents do span
+  // further entries - a proven exception-vector array covers its labelled
+  // hardware slots, and an ELF CFI jump-table group states one size for
+  // all of its slot aliases. Clamping those would discard every byte
+  // past the first interior entry.
+  if (!Img.isMachO())
+    return Listed->Size;
   return Extent ? std::min<uint64_t>(Listed->Size, Extent) : Listed->Size;
 }
 
