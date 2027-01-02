@@ -1753,7 +1753,7 @@ public:
     if (!OmittedBodyDemand && Projection == MedStackProjection::Source &&
         Img.Arch == Arch::ARM && Img.ARMMicrocontrollerProfile && Img.isELF() &&
         !Img.IsRelocatable && !Img.ExceptionMetadata.GoModule)
-      checkThumbGuardResults();
+      checkThumbSourceResults();
     if (!OmittedBodyDemand && Projection == MedStackProjection::Source &&
         Img.Arch == Arch::X64 && Img.isELF() && !Img.IsRelocatable) {
       checkTailReturns();
@@ -1898,8 +1898,8 @@ private:
     bool PreservesInput = false;
     /// The one unselected import every return directly forwards.
     va_t TailImport = InvalidVA;
-    /// The register holds only a discarded test or loop limit.
-    bool DiscardedPredicate = false;
+    /// The source-level result is incidental and its callers discard it.
+    bool DiscardedWord = false;
     /// Whether what it returns may be what the integer return register
     /// holds (returnsInIntegerRegister).
     bool IntegerResult = true;
@@ -2559,7 +2559,122 @@ private:
     return advancesFrameCount(F, Guard, *Header, Old);
   }
 
-  void checkThumbGuardResults() {
+  // MedIR may have folded the entire address. Check that the original
+  // store used the proposed bank, not merely a nearby constant.
+  static bool storesInBank(const LowBlock &Block, va_t At,
+                           uint64_t Displacement, unsigned Bytes) {
+    const auto &Low = Block.Ops;
+    for (size_t J = 2; J < Low.size(); ++J) {
+      const auto &Write = Low[J], &Add = Low[J - 1], &Base = Low[J - 2];
+      if (Write.Addr != At || Write.Opcode != NdOp::STORE)
+        continue;
+      if (Base.Addr == Write.Addr && Add.Addr == Write.Addr &&
+          Base.Opcode == NdOp::COPY && Base.NumInputs == 1 &&
+          Base.Output.isTemp() && Base.Inputs[0].isReg() &&
+          Base.Inputs[0].Size == 4 && Add.Opcode == NdOp::INT_ADD &&
+          Add.NumInputs == 2 && Add.Output.isTemp() &&
+          Add.Inputs[0] == Base.Output && Add.Inputs[1].isConst() &&
+          Add.Inputs[1].Offset == Displacement && Write.NumInputs == 2 &&
+          Write.Inputs[0] == Add.Output && Write.Inputs[1].Size == Bytes)
+        return true;
+    }
+    return false;
+  }
+
+  // A setup routine can pass a packed (bank, bit) and a mode, then
+  // independently write that very bit to a register in the same bank.
+  // Verify the actual base used by the store before associating the two.
+  // Neither the callee's contract nor the physical return is affected.
+  std::optional<pipeline_detail::ThumbBankSelector>
+  setupBitStore(const FunctionFacts &F) {
+    if (F.Func->Blocks.size() != 1 || !F.Func->Params.empty() ||
+        F.Returns.size() != 1 || F.SelectsReturnValue ||
+        !Img.BytePatchRanges.empty())
+      return std::nullopt;
+    const auto &R = F.Returns.front();
+    if (R.Origin != ReturnRegister::Origin::Definition || !R.Value ||
+        !thumbWord(*R.Value))
+      return std::nullopt;
+    const auto *Call = F.Defs.lookup(keyOf(*R.Value));
+    if (!thumbDirect(Call) || Call->NumInputs != 1)
+      return std::nullopt;
+    const auto &B = *R.Block;
+    if (!B.Preds.empty() || !B.Succs.empty() || !B.ExceptionalPreds.empty() ||
+        !B.ExceptionalSuccs.empty())
+      return std::nullopt;
+    const auto Ops = llvm::ArrayRef(B.Ops);
+    const size_t I = Call - Ops.data();
+    if (I < 2 || I + 1 >= Ops.size())
+      return std::nullopt;
+    auto Sets = [&](const MedOp &Op, unsigned Slot) {
+      return Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+             Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4 &&
+             Op.Output.Kind == MedVar::Reg && Op.Output.Size == 4 &&
+             Op.Output.RegOff == TRI.IntParamRegs[Slot];
+    };
+    if (!Sets(Ops[I - 2], 0) || !Sets(Ops[I - 1], 1))
+      return std::nullopt;
+    const auto Packed = Ops[I - 2].Inputs[0].ConstVal;
+    auto After = Ops.drop_front(I + 1);
+    const auto *Copy =
+        After.front().Opcode == NdOp::COPY ? &After.front() : nullptr;
+    if (Copy)
+      After = After.drop_front();
+    if (After.empty())
+      return std::nullopt;
+    const auto &Store = After.front();
+    if (Store.Opcode != NdOp::STORE || Store.NumInputs != 2 ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.MemoryOrdering != NdMemoryOrdering::None)
+      return std::nullopt;
+    if (Copy && (Copy->NumInputs != 1 || Copy->Output != Store.Inputs[0] ||
+                 Copy->Output.Kind != MedVar::Temp))
+      return std::nullopt;
+    const auto &Address = Copy ? Copy->Inputs[0] : Store.Inputs[0];
+    const auto &Mask = Store.Inputs[1];
+    if (!Address.isConst() || Address.Size != 4 || !isScalarLiteral(Mask) ||
+        (Mask.Size != 1 && Mask.Size != 2 && Mask.Size != 4) ||
+        !std::has_single_bit(Mask.ConstVal))
+      return std::nullopt;
+    const unsigned Bit = std::countr_zero(Mask.ConstVal);
+    const unsigned Bits = Mask.Size * 8;
+
+    if (Packed <= Bit || Bit >= Bits || Packed % Bits != Bit)
+      return std::nullopt;
+    const auto Bank = Packed - Bit;
+    if (Address.ConstVal < Bank || Address.ConstVal % Mask.Size)
+      return std::nullopt;
+    // Only private frame saves and restores may surround the operation.
+    EntryStackOffsetProof Stack(*F.Func, Img.Arch, F.Format, F.Func->EntryKind);
+    for (const auto &Op : Ops) {
+      if (&Op == &Store || &Op == Call)
+        continue;
+      if (Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::LOAD) {
+        const bool Save = Op.Opcode == NdOp::STORE;
+        if (Op.NumInputs != (Save ? 2 : 1) || Save != (&Op < Call) ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
+          return std::nullopt;
+        auto Off = Stack.offset(Op.Inputs[0]);
+        const int64_t Width = Save ? Op.Inputs[1].Size : Op.Output.Size;
+        if (!Off || !Width || *Off > -Width)
+          return std::nullopt;
+      } else if (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ADD &&
+                 Op.Opcode != NdOp::INT_SUB && Op.Opcode != NdOp::RETURN)
+        return std::nullopt;
+    }
+    const LowFunc *Body = lowBody(F.Func->Entry);
+    if (!Body || Body->Blocks.size() != 1)
+      return std::nullopt;
+    if (!storesInBank(Body->Blocks.front(), Store.Addr, Address.ConstVal - Bank,
+                      Mask.Size))
+      return std::nullopt;
+    return pipeline_detail::ThumbBankSelector{Call->Inputs[0].ConstVal,
+                                              Bits - 1};
+  }
+
+  void checkThumbSourceResults() {
+    std::map<va_t, pipeline_detail::ThumbBankSelector> Setups;
     std::set<va_t> Counts;
     std::map<va_t, va_t> Actions;
     for (const auto &S : States) {
@@ -2575,8 +2690,11 @@ private:
           Img.instructionModeAt(Entry) != InstructionMode::Thumb)
         continue;
       const auto *Choice = thumbExitChoice(S.Facts);
-      if (!Choice)
+      if (!Choice) {
+        if (auto Setup = setupBitStore(S.Facts))
+          Setups.emplace(Entry, *Setup);
         continue;
+      }
       const auto *Call = guardedStreamAction(S.Facts, *Choice);
       if (Call || guardedCount(S.Facts, *Choice)) {
         if (!Img.BytePatchRanges.empty() &&
@@ -2594,7 +2712,7 @@ private:
           Counts.insert(Entry);
       }
     }
-    if (Actions.empty() && Counts.empty())
+    if (Actions.empty() && Counts.empty() && Setups.empty())
       return;
     for (const auto &F : Result.MedFuncs)
       for (const auto &B : F.Blocks)
@@ -2604,15 +2722,20 @@ private:
               const auto Target = Op.Inputs[I].ConstVal & ~va_t(1);
               Actions.erase(Target);
               Counts.erase(Target);
+              Setups.erase(Target);
             }
     if (!Counts.empty() &&
         pipeline_detail::thumbCallersDiscardResult(Img, Result, Dbg, Counts))
       for (auto E : Counts)
-        States[IndexOf.at(E)].DiscardedPredicate = true;
+        States[IndexOf.at(E)].DiscardedWord = true;
+    if (!Setups.empty())
+      for (auto E :
+           pipeline_detail::discardedThumbSetups(Img, Result, Dbg, Setups))
+        States[IndexOf.at(E)].DiscardedWord = true;
     if (!Actions.empty())
       for (auto E :
            pipeline_detail::discardedThumbStreamResults(Img, Result, Actions))
-        States[IndexOf.at(E)].DiscardedPredicate = true;
+        States[IndexOf.at(E)].DiscardedWord = true;
   }
 
   // A guarded action can return the zero which skipped the action
@@ -2659,7 +2782,7 @@ private:
       return;
     for (va_t Entry : Dropped) {
       if (Bounds.contains(Entry))
-        States[IndexOf.at(Entry)].DiscardedPredicate = true;
+        States[IndexOf.at(Entry)].DiscardedWord = true;
       else
         Targets.insert(Drains.at(Entry));
     }
@@ -2676,7 +2799,7 @@ private:
                              });
     for (va_t Entry : Dropped)
       if (!Bounds.contains(Entry) && Proven.contains(Drains.at(Entry)))
-        States[IndexOf.at(Entry)].DiscardedPredicate = true;
+        States[IndexOf.at(Entry)].DiscardedWord = true;
   }
 
   // A signature summary can already account for all the arguments. It
@@ -4027,7 +4150,7 @@ private:
       return {true, Shown};
     if (Read || S.Facts.SelectsReturnValue)
       return {};
-    if (S.DiscardedPredicate)
+    if (S.DiscardedWord)
       return {true, false};
     // What a compiler computes for a return alone outweighs a path that hands
     // back what a call left: a way its tests rule out (`x >= 0x5a`, then

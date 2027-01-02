@@ -463,6 +463,84 @@ bool thumbCallersDiscardResult(const BinaryImage &Img,
   return true;
 }
 
+// Check the callee too. A matching literal near a store is not evidence
+// that the first argument actually packs an address and a bit number.
+static bool splitsBankAndBit(const LowBlock &B, uint64_t Reg, unsigned Mask) {
+  const LowOp *Bank = nullptr, *Index = nullptr, *Prev = nullptr;
+  for (const auto &O : B.Ops) {
+    if ((Bank && O.Output == Bank->Output) ||
+        (Index && O.Output == Index->Output) || overlapsResult(O.Output, Reg) ||
+        O.Opcode == NdOp::CALL || O.Opcode == NdOp::INDIR_CALL ||
+        O.Opcode == NdOp::INTRINSIC)
+      return false;
+    if (O.Opcode == NdOp::INT_AND && O.NumInputs == 2 && O.Output.isReg() &&
+        O.Output.Size == 4 && O.Inputs[0].isReg() &&
+        O.Inputs[0].Offset == Reg && O.Inputs[0].Size == 4) {
+      const auto &M = O.Inputs[1];
+      if (M.isConst() && M.Offset == Mask)
+        Index = &O;
+      if (M.isTemp() && Prev && Prev->Addr == O.Addr && Prev->Output == M &&
+          Prev->Opcode == NdOp::INT_NOT && Prev->NumInputs == 1 &&
+          Prev->Inputs[0].isConst() && Prev->Inputs[0].Offset == Mask)
+        Bank = &O;
+      if (Bank && Index)
+        return Bank->Output != Index->Output;
+    }
+    Prev = &O;
+  }
+  return false;
+}
+
+std::set<va_t>
+discardedThumbSetups(const BinaryImage &Img, const PipelineResult &Result,
+                     const DebugContext *Dbg,
+                     const std::map<va_t, ThumbBankSelector> &Setups) {
+  CallerBudget Budget;
+  std::set<va_t> Candidates;
+  std::map<std::pair<va_t, unsigned>, bool> Splits;
+  Decoder Dec;
+  if (!Dec.init(Img))
+    return {};
+  Dec.readsWholeFunctions();
+  CFGBuilder Builder;
+  for (const auto &[Entry, Selector] : Setups) {
+    const auto [Step, Mask] = Selector;
+    auto [It, New] = Splits.try_emplace({Step, Mask}, false);
+    if (!New) {
+      if (It->second)
+        Candidates.insert(Entry);
+      continue;
+    }
+    if (!Budget.Frames || !Budget.Bytes)
+      break;
+    if (Img.instructionModeAt(Step) != InstructionMode::Thumb ||
+        !Img.hasExecutableCodeOwnerRange(Step, 2) || Img.findImportAt(Step) ||
+        Img.functionHasBytePatch(Step) || Img.findImportStubAt(Step) ||
+        Result.CallUserPrototypes.count(Step) ||
+        Result.CallPrototypeArguments.count(Step))
+      continue;
+    --Budget.Frames;
+    const auto F = Builder.buildIntegerFrameProof(Img, Dec, Step, "");
+    if (F.AnalysisOnly || F.Blocks.empty() || !F.hasCompleteLiftCoverage() ||
+        !F.UnsafeIndirectBranchAddresses.empty())
+      continue;
+    const auto &B = F.Blocks.front();
+    const auto Size = B.EndAddr - B.StartAddr;
+    if (Size > Budget.Bytes)
+      break;
+    Budget.Bytes -= Size;
+    if (B.StartAddr == Step && B.Preds.empty() && B.ExceptionalPreds.empty() &&
+        splitsBankAndBit(B, getTargetRegInfo(Img.Arch).IntReturnReg, Mask)) {
+      It->second = true;
+      Candidates.insert(Entry);
+    }
+  }
+  if (!Candidates.empty() &&
+      thumbCallersDiscardResult(Img, Result, Dbg, Candidates))
+    return Candidates;
+  return {};
+}
+
 std::set<va_t>
 discardedThumbStreamResults(const BinaryImage &Img,
                             const PipelineResult &Result,

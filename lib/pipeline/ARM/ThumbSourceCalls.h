@@ -35,6 +35,17 @@ bool visitDirectThumbCalls(
 bool thumbCallersDiscardResult(const BinaryImage &, const PipelineResult &,
                                const DebugContext *, const std::set<va_t> &);
 
+struct ThumbBankSelector {
+  va_t Step;
+  unsigned Mask;
+};
+
+/// Check the split of a packed first argument at its callee and prove
+/// the setup routine's callers discard its result.
+std::set<va_t> discardedThumbSetups(const BinaryImage &, const PipelineResult &,
+                                    const DebugContext *,
+                                    const std::map<va_t, ThumbBankSelector> &);
+
 /// For guarded walks, map entries to the step they call. Keep only those
 /// whose step leaves its input address in R0 and whose callers discard it.
 std::set<va_t> discardedThumbStreamResults(const BinaryImage &Image,
