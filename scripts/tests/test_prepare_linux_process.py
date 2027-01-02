@@ -4453,6 +4453,83 @@ class ModuleImageTests(unittest.TestCase):
                 with self.subTest(arch=arch, rows=invalid), self.assertRaisesRegex(ValueError, "runtime_pm"):
                     module_options(kernel, module, {"environment": spec})
 
+    def test_usb_runtime_pm_layout_and_transactions(self):
+        def field(name, offset, size, spelling, **extra):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
+                        size=size, type=spelling, **extra)
+
+        def struct(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        depth = dict(kind="bitfield", name="disable_depth", type="uint32_t", size=4,
+                     offset=8, storageOffset=8, bitOffset=64, bitWidth=3)
+        busy = field("last_busy", 40, 8, "u64")
+        power = struct("dev_pm_info", 64, field("usage_count", 0, 4, "struct atomic_t"), depth,
+                       field("runtime_status", 12, 4, "enum rpm_status"),
+                       field("runtime_error", 20, 4, "int32_t"), busy)
+        layout = dict(usage_count=32, disable_depth=40, runtime_status=44, runtime_error=52,
+                      usb_interface_dev=16, device_parent=8, last_busy=72)
+        for arch in ("x86", "x86_64", "aarch64"):
+            word = 4 if arch == "x86" else 8
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            device, parent = "0x60000010", "0x60001000"
+            get = dict(op="usb_autopm_get_interface", device=device, errno=5, latch_error=False)
+            put = dict(op="usb_autopm_put_interface", device=device, parent=parent, defer=True)
+            rows = [get, dict(op="usb_autopm_get_interface_async", device=device),
+                    dict(op="usb_autopm_get_interface_no_resume", device=device, parent=parent),
+                    dict(op="usb_autopm_put_interface_no_suspend", device=device, parent=parent),
+                    dict(op="usb_autopm_put_interface_async", device=device, parent=parent), put]
+            env = dict(monotonic_ns=0, runtime_pm=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=r["op"], kind="function", branches=1) for r in rows])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(names), set(kernel_cli.RUNTIME_PM_TYPES) | {"usb_interface"})
+            self.assertEqual(set(kernel_cli.driver_btf_types(names, arch)), set(names))
+            dev = struct("device", 128, field("parent", 8, word, "struct device *"),
+                         field("power", 32, 64, "struct dev_pm_info"))
+            interface = struct("usb_interface", 160, field("dev", 16, 128, "struct device"))
+            types = [dev, power, struct("atomic_t", 4, field("counter", 0, 4, "int32_t")),
+                     dict(name="rpm_status", kind="enum", size=4, origin="btf",
+                          values=[dict(name="RPM_ACTIVE", value=0), dict(name="RPM_SUSPENDED", value=2)]),
+                     interface]
+
+            def select(records):
+                return driver_layouts(records, names, i386=word == 4)
+
+            kernel_cli.read_usb_pm_types(types, lambda _: self.fail("unexpected BTF query"))
+            self.assertEqual(select(types), {"runtime_pm": layout})
+            ready = module_options(kernel, module, {"environment": env}, driver_reader=lambda: select(types),
+                                   driver_objects=lambda _: None)
+            self.assertEqual(ready["environment"]["runtime_pm"]["layout"], layout)
+            # Some GKI images use separately numbered tags in the interface.
+            tag, pm = "device__btf_34", "dev_pm_info__btf_59"
+            actual = struct(tag, 128, field("parent", 8, word, f"struct {tag} *"),
+                            field("power", 32, 64, f"struct {pm}", refers=pm))
+            other = dict(power, name=pm)
+            member = field("dev", 16, 128, f"struct {tag}", refers=tag)
+            tagged = [*types[:-1], struct("usb_interface", 160, member)]
+            kernel_cli.read_usb_pm_types(tagged, lambda keys: [{tag: actual, pm: other}[n] for n in keys])
+            self.assertEqual(select(tagged), select(types))
+            for bad in (dict(busy, offset=48, bitOffset=384), dict(busy, type="int64_t")):
+                with self.assertRaisesRegex(ValueError, "conflicting USB"):
+                    select([*tagged[:-1], dict(other, members=[*power["members"][:-1], bad])])
+            with self.assertRaisesRegex(ValueError, "conflicting USB"):
+                select([*tagged[:-2], dict(actual, members=[field("parent", 16, word, f"struct {tag} *"),
+                                                          actual["members"][1]]), other])
+            with self.assertRaisesRegex(ValueError, "USB dev"):
+                select([*types[:-1], struct("usb_interface", 160, dict(member, refers="device"))])
+            with self.assertRaisesRegex(ValueError, "monotonic_ns"):
+                module_options(kernel, module, {"environment": dict(runtime_pm=dict(layout=layout, transactions=rows))})
+            for bad in (dict(put, parent=0), dict(put, parent=device), dict(put, parent=0x60000000),
+                        dict(put, device=16), dict(get, parent=parent), dict(get, flags=4),
+                        dict(rows[1], errno=5), dict(rows[2], defer=True), dict(rows[4], defer=False)):
+                with self.assertRaisesRegex(ValueError, "runtime_pm"):
+                    kernel_cli.check_runtime_pm(arch, dict(layout=layout, transactions=[bad]))
+            for bad in (dict(layout, last_busy=52), dict(layout, device_parent=32),
+                        dict(layout, usb_interface_dev=2), dict(layout, last_busy=65532)):
+                with self.assertRaisesRegex(ValueError, "USB layout"):
+                    kernel_cli.check_runtime_pm(arch, dict(layout=bad, transactions=rows))
+
     def test_reset_control_getter_abis_and_shared_counts(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

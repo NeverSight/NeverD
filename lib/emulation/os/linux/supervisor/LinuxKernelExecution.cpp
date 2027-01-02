@@ -676,6 +676,10 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     auto Plan = decodeRuntimePM(*Records, I386);
     if (!Plan)
       return Plan.takeError();
+    if (!C.Time.MonotonicNS &&
+        llvm::any_of(Plan->Transactions,
+                     [](const auto &T) { return T.Parent != 0; }))
+      return failure("USB runtime PM requires monotonic_ns");
     C.RuntimePM = std::move(*Plan);
   }
   if (const auto *Records = O->get("reset_controls")) {

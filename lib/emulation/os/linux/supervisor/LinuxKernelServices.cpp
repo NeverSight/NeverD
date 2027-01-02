@@ -132,7 +132,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       (Name.starts_with("regulator_") || Name.starts_with("devm_regulator_"));
   const bool RuntimePMAccess =
       !RuntimePM.Transactions.empty() &&
-      (Name.starts_with("__pm_runtime_") || Name.starts_with("pm_runtime_"));
+      (Name.starts_with("__pm_runtime_") || Name.starts_with("pm_runtime_") ||
+       Name.starts_with("usb_autopm_"));
   const bool ResetAccess =
       !Resets.Transactions.empty() &&
       (Name == "__reset_control_get" || Name == "__devm_reset_control_get" ||

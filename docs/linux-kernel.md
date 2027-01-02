@@ -5030,6 +5030,64 @@ workers, expire timers, maintain accounting clocks or control hardware.
 Unbalanced releases, transitions in progress and unused callback outcomes
 stop the run. The report gives `transactions` and `consumed`.
 
+### Replay USB interface power management
+
+With the same module, `guest_usb_pm` tests a failed resume, a successful
+retry and a mix of synchronous and asynchronous references. It checks
+both devices in guest memory before returning `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_usb_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "monotonic_ns": "0x123456789abcdef0",
+    "runtime_pm": {
+      "layout": {
+        "usage_count":16, "disable_depth":20, "runtime_status":24,
+        "last_status":28, "runtime_error":32, "usb_interface_dev":16,
+        "device_parent":8, "last_busy":40
+      },
+      "transactions": [
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}
+      ]
+    }
+  }
+}
+```
+
+- For the [USB interface helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/driver.c),
+  `device` identifies `&intf->dev`. The guest passes `intf`. The
+  `usb_interface_dev` offset connects those two addresses. The other
+  offsets are relative to `struct device`. With `--driver-layouts`, BTF
+  supplies all three additional offsets. When the interface uses a
+  separate device type, the script checks the fields it will access
+  against the primary type.
+- `usb_autopm_get_interface` and `usb_autopm_get_interface_async`
+  return zero on success and drop the acquired reference on failure.
+  `usb_autopm_put_interface` can use `defer` or a synchronous idle
+  `errno`. Asynchronous get and put only change the reference count,
+  leaving the power state unchanged. No worker runs.
+- `usb_autopm_get_interface_no_resume` increments the count without
+  resuming. `usb_autopm_put_interface_no_suspend` decrements a positive
+  count without triggering idle. For these two calls and every USB put,
+  specify `parent` and `monotonic_ns`. The model checks `intf->dev.parent`
+  at `device_parent` and writes the timestamp to the parent's 64-bit
+  `power.last_busy` at `last_busy`. A pointer mismatch leaves both
+  devices and the transaction cursor unchanged.
+
 ### Replay autosuspend policy
 
 Load `I386-runtime_pm-O2.ko`, `X64-runtime_pm-O2.ko` or

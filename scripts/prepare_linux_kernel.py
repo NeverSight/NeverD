@@ -1085,6 +1085,46 @@ RUNTIME_PM_POLICY = ("pm_runtime_allow", "pm_runtime_forbid", "pm_runtime_set_au
                      "__pm_runtime_use_autosuspend")
 
 
+USB_PM_GET = ("usb_autopm_get_interface", "usb_autopm_get_interface_async")
+USB_PM_PUT = ("usb_autopm_put_interface", "usb_autopm_put_interface_async")
+USB_PM_COUNT = ("usb_autopm_get_interface_no_resume", "usb_autopm_put_interface_no_suspend")
+USB_PM_FIELDS = ("usb_interface_dev", "device_parent", "last_busy")
+
+
+def usb_pm_offsets(layout, word, previous):
+    interface, parent, busy = (guest_unsigned(layout.get(name)) for name in USB_PM_FIELDS)
+    usage = guest_unsigned(layout.get("usage_count"))
+    if (None in (interface, parent, busy, usage) or not 0 < interface <= 65532 or
+            not 0 < parent <= usage - word or not previous < busy <= 65528 or
+            any(v % word for v in (interface, parent, busy))):
+        raise ValueError("invalid runtime_pm USB layout")
+    return interface, busy + 4
+
+
+def usb_pm_tag(record, name, tag):
+    fields = [m for m in record["members"] if m["name"] == name]
+    if len(fields) != 1:
+        raise ValueError(f"expected one {name} in {record['name']}")
+    member = fields[0]
+    target = member.get("refers", tag)
+    if (not isinstance(target, str) or not re.fullmatch(tag + r"(?:__btf_[1-9][0-9]*)?", target) or
+            member.get("type") != f"struct {target}"):
+        raise ValueError(f"unsupported USB {name} type in kernel BTF")
+    return target
+
+
+def read_usb_pm_types(types, reader):
+    """Follow the actual embedded tags, including distinct device definitions on GKI."""
+    records = btf_records(types, ["usb_interface"])
+    owner = records["usb_interface"]
+    for name, tag in (("dev", "device"), ("power", "dev_pm_info")):
+        target = usb_pm_tag(owner, name, tag)
+        if target not in records:
+            types.extend(reader([target]))
+            records = btf_records(types, [target])
+        owner = records[target]
+
+
 def runtime_pm_policy(env):
     pm = env.get("runtime_pm", {})
     return ("autosuspend_delay" in pm.get("layout", {}) or
@@ -1098,11 +1138,13 @@ def check_runtime_pm(arch, spec, *, infer=False):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
         raise ValueError("runtime_pm requires 1 to 4096 transactions")
     last = 0
+    word = 4 if arch == "x86" else 8
+    interface = None
     if "layout" in spec or not infer:
         layout = spec.get("layout")
         fields = ("usage_count", "disable_depth", "runtime_status", "last_status", "runtime_error",
                   "autosuspend_delay")
-        if not isinstance(layout, dict) or layout.keys() - set(fields):
+        if not isinstance(layout, dict) or layout.keys() - set(fields + USB_PM_FIELDS):
             raise ValueError("expected runtime_pm.layout")
         for name in fields:
             if name in ("last_status", "autosuspend_delay") and name not in layout:
@@ -1111,7 +1153,9 @@ def check_runtime_pm(arch, spec, *, infer=False):
             if pos is None or pos % 4 or not last < pos <= 65532:
                 raise ValueError(f"invalid runtime_pm.layout.{name}")
             last = pos
-    address = (1 << (32 if arch == "x86" else 64)) - 4096 - last - 3
+        if any(name in layout for name in USB_PM_FIELDS):
+            interface, last = usb_pm_offsets(layout, word, last)
+    address = (1 << (word * 8)) - 4096 - last - 3
     legacy = None
     names = set()
 
@@ -1128,6 +1172,15 @@ def check_runtime_pm(arch, spec, *, infer=False):
         usage = guest_unsigned(row.get("usage", 0))
         require(dev is not None and 0 < dev <= address and not dev % 4 and
                 usage is not None and usage <= 0x7fffffff)
+        if op in USB_PM_GET + USB_PM_PUT + USB_PM_COUNT:
+            require(not dev % word and ((infer and "layout" not in spec) or
+                                        (interface is not None and dev > interface)))
+            if op not in USB_PM_GET:
+                allowed.add("parent")
+                parent = guest_unsigned(row.get("parent"))
+                require(parent is not None and 0 < parent <= address and not parent % word)
+                if interface is not None:
+                    require(parent + last + 4 <= dev - interface or parent >= dev + last + 4)
         if op in RUNTIME_PM_POLICY:
             require((infer and "layout" not in spec) or "autosuspend_delay" in spec["layout"])
             if op in ("pm_runtime_set_autosuspend_delay", "__pm_runtime_use_autosuspend"):
@@ -1157,10 +1210,17 @@ def check_runtime_pm(arch, spec, *, infer=False):
             two_args = type(value) is bool
             require((two_args or value == "implicit") and (legacy is None or legacy == two_args))
             legacy = two_args
-        elif op in ("__pm_runtime_resume", "__pm_runtime_suspend", "__pm_runtime_idle"):
-            allowed.update(("flags", "errno"))
-            resume, idle = op == "__pm_runtime_resume", op == "__pm_runtime_idle"
-            flags = guest_unsigned(row.get("flags"))
+        elif op in USB_PM_COUNT:
+            pass
+        elif op in ("__pm_runtime_resume", "__pm_runtime_suspend", "__pm_runtime_idle") + USB_PM_GET + USB_PM_PUT:
+            allowed.add("errno")
+            resume = op == "__pm_runtime_resume" or op in USB_PM_GET
+            idle = op == "__pm_runtime_idle" or op in USB_PM_PUT
+            if op in USB_PM_GET + USB_PM_PUT:
+                flags = 5 if op.endswith("_async") else 4
+            else:
+                allowed.add("flags")
+                flags = guest_unsigned(row.get("flags"))
             err = guest_unsigned(row.get("errno", 0))
             require(flags is not None and flags <= 15 and not (resume and flags & 8))
             if not resume and not flags & 1 and (idle or flags & 8):
@@ -2539,6 +2599,8 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
     requested = list(MUTEX_TYPES) if "mutex" in names else []
     if "dev_pm_info" in names:
         requested.extend(RUNTIME_PM_TYPES)
+        if "usb_interface" in names:
+            requested.append("usb_interface")
     if "regulator_bulk_data" in names:
         requested.append("regulator_bulk_data")
     if "urb" in names:
@@ -2744,9 +2806,13 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         if arch != "x86":
             names.append("uart_driver")
     if power:
-        for op in check_runtime_pm(arch, env["runtime_pm"], infer=True):
+        ops = check_runtime_pm(arch, env["runtime_pm"], infer=True)
+        for op in ops:
             direct((op,), f"expected a direct {op} import")
         names.extend(RUNTIME_PM_TYPES)
+        if (any(op.startswith("usb_autopm_") for op in ops) or
+                "usb_interface_dev" in env["runtime_pm"].get("layout", {})):
+            names.append("usb_interface")
     if regulators:
         for op in check_regulator_bulk(arch, env["regulator_bulk"], infer=True):
             direct((op,), f"expected a direct {op} import")
@@ -3122,6 +3188,33 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
             fields["autosuspend_delay"] = base + offset(power, "autosuspend_delay", 4, "int32_t", 4)
         if list(fields.values()) != sorted(set(fields.values())) or max(fields.values()) > 65532:
             raise ValueError("unsupported runtime_pm field order")
+        if "usb_interface" in names:
+            dev = struct("device", word_size)
+            interface = struct("usb_interface", word_size)
+            previous = max(fields.values())
+            tag = usb_pm_tag(interface, "dev", "device")
+            btf_records(types, [tag])
+            actual = struct(tag, word_size)
+            fields["usb_interface_dev"] = offset(interface, "dev", actual["size"], f"struct {tag}", word_size)
+            fields["device_parent"] = offset(dev, "parent", word_size, "struct device *", word_size)
+            fields["last_busy"] = base + offset(power, "last_busy", 8, "u64", word_size)
+            if tag != "device":
+                # The interface and its parent share the regular runtime_pm
+                # offsets. Check each accessed member of the alternate tag.
+                pm_tag = usb_pm_tag(actual, "power", "dev_pm_info")
+                btf_records(types, [pm_tag])
+                alt = struct(pm_tag, word_size)
+                parent = offset(actual, "parent", word_size, f"struct {tag} *", word_size)
+                start = offset(actual, "power", alt["size"], f"struct {pm_tag}", word_size)
+                used = {"usage_count", "disable_depth", "runtime_status", "last_status", "runtime_error", "last_busy"}
+                if pm_policy:
+                    used.update(("runtime_auto", "use_autosuspend", "autosuspend_delay"))
+                if (actual["size"] != dev["size"] or parent != fields["device_parent"] or
+                        alt["size"] != power["size"] or start != base or
+                        [m for m in alt["members"] if m["name"] in used] !=
+                        [m for m in power["members"] if m["name"] in used]):
+                    raise ValueError("conflicting USB runtime_pm layouts in kernel BTF")
+            usb_pm_offsets(fields, word_size, previous)
         layouts["runtime_pm"] = fields
 
     if "net_device" in names:
@@ -4438,7 +4531,9 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 if not isinstance(pm, dict) or not expected or pm.get("layout", expected) != expected:
                     raise ValueError("kernel BTF conflicts with runtime_pm")
                 pm["layout"] = expected
-            check_runtime_pm(arch, pm)
+            ops = check_runtime_pm(arch, pm)
+            if any(op in USB_PM_PUT + USB_PM_COUNT for op in ops) and guest_unsigned(env.get("monotonic_ns")) is None:
+                raise ValueError("USB runtime PM requires monotonic_ns")
         if "regulator_bulk" in env:
             bulk = env["regulator_bulk"]
             if selected is not None:
@@ -4731,6 +4826,8 @@ def prepare(args, cli):
                         extra.append(tag)
             if extra:
                 records.extend(read_kernel_types(cli, source, args.timeout, list(dict.fromkeys(extra)), paired))
+            if "usb_interface" in names:
+                read_usb_pm_types(records, lambda tags: read_kernel_types(cli, source, args.timeout, tags, paired))
             return records
 
         def layout():

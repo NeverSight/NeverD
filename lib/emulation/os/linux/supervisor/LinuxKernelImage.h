@@ -434,10 +434,11 @@ struct KernelRuntimePM {
   struct Layout {
     uint32_t Usage = 0, Depth = 0, Status = 0, Error = 0;
     std::optional<uint32_t> Last, Delay;
+    uint32_t InterfaceDev = 0, DeviceParent = 0, LastBusy = 0;
   } Fields;
   struct Transaction {
     std::string Function;
-    uint64_t Device = 0;
+    uint64_t Device = 0, Parent = 0;
     std::optional<uint32_t> Argument, ExpectedUsage;
     uint32_t Error = 0;
     bool Boolean = false, Defer = false, Latch = false;

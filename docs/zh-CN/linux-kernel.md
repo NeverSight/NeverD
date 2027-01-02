@@ -2648,6 +2648,46 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 模型适用于状态稳定、配置普通回调、无活动父设备或供应方依赖的设备，不实际运行回调、工作队列或计时器，不维护时间统计，也不控制硬件。未配对的释放、尚在切换的状态和未生效的回调观测会停止执行。报告给出 `transactions` 与 `consumed`。
 
+### 回放 USB 接口电源管理
+
+使用同一模块的 `guest_usb_pm` 入口。它先验证恢复失败后引用计数是否回滚，重试成功后交替使用同步和异步接口。来宾代码检查两个设备的内存，成功时返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_usb_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "monotonic_ns": "0x123456789abcdef0",
+    "runtime_pm": {
+      "layout": {
+        "usage_count":16, "disable_depth":20, "runtime_status":24,
+        "last_status":28, "runtime_error":32, "usb_interface_dev":16,
+        "device_parent":8, "last_busy":40
+      },
+      "transactions": [
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}
+      ]
+    }
+  }
+}
+```
+
+- 对[这些 USB 接口](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/driver.c)，`device` 填 `&intf->dev`。来宾传入 `intf`，两者相差 `usb_interface_dev` 字节，其余偏移均相对 `struct device`。`--driver-layouts` 可从 BTF 推断三个新增偏移。若接口内嵌的是另一份设备类型，脚本会逐一核对用到的字段。
+- `usb_autopm_get_interface` 和 `usb_autopm_get_interface_async` 成功返回零，失败时归还本次获取的引用。`usb_autopm_put_interface` 可用 `defer` 表示推迟，也可提供同步空闲回调的 `errno`。异步获取和归还成功时只改引用计数，保留当前电源状态，不调度工作线程。
+- `usb_autopm_get_interface_no_resume` 增加引用但不恢复设备。`usb_autopm_put_interface_no_suspend` 仅在计数为正时减一，不触发空闲处理。以上两项和所有 USB 归还操作都要指定 `parent` 并配置 `monotonic_ns`。模型按 `device_parent` 偏移核对 `intf->dev.parent`，再按 `last_busy` 偏移写父设备的 64 位 `power.last_busy`。指针不符时两个设备都保持原值，事务也不会被消耗。
+
 ### 回放自动挂起策略
 
 把 `I386-runtime_pm-O2.ko`、`X64-runtime_pm-O2.ko` 或 `AArch64-runtime_pm-O2.ko` 加载为 `demo`。驱动因负延迟持有一次引用，禁止运行时电源管理后再持有一次。两次引用独立释放。入口返回 `0x2A`。

@@ -6115,6 +6115,71 @@ TEST_P(LinuxI386Execution, RuntimePMReadsInlineUpdatesAndCommitsTogether) {
 }
 
 void LinuxKernelExecution::checkRuntimePM() {
+  const std::string USB = R"(
+    ,"heap":{"size":4096,"fill":0},"symbol":"guest_usb_pm",
+    "arguments":["0x60000000"],"monotonic_ns":"0x123456789abcdef0",
+    "runtime_pm":{"layout":{"usage_count":16,"disable_depth":20,
+      "runtime_status":24,"last_status":28,"runtime_error":32,
+      "usb_interface_dev":16,"device_parent":8,"last_busy":40},
+    "transactions":[
+      {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+      {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+      {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+      {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+      {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+      {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+      {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+      {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+      {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}]})";
+  for (auto File : {"runtime_pm-O0.ko", "runtime_pm-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = create(File, USB);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    EXPECT_EQ(Root.getObject("runtime_pm")->getString("consumed"), "0x9");
+  }
+  {
+    auto WrongParent = USB;
+    WrongParent.replace(WrongParent.find("0x60000200"), 10, "0x60000300");
+    auto Scene = create("runtime_pm-O2.ko", WrongParent);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find("parent mismatch"), std::string::npos)
+        << Stop.Diagnostic;
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000020, 4));
+    EXPECT_EQ(read32le(Bytes.data()), 2u);
+    for (uint64_t Address : {0x60000228, 0x60000328})
+      EXPECT_EQ(llvm::cantFail(Scene->Run->readMemory(Address, 8)),
+                std::vector<uint8_t>(8));
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(
+        Snapshot.getAsObject()->getObject("runtime_pm")->getString("consumed"),
+        "0x3");
+  }
+  for (auto [From, To] :
+       {std::pair<llvm::StringRef, llvm::StringRef>{R"("device_parent":8)",
+                                                    R"("device_parent":16)"},
+        {R"("last_busy":40)", R"("last_busy":32)"},
+        {R"("usb_interface_dev":16)", R"("usb_interface_dev":2)"},
+        {R"(,"monotonic_ns":"0x123456789abcdef0")", ""},
+        {R"(,"parent":"0x60000200")", ""},
+        {R"("parent":"0x60000200")", R"("parent":"0x60000000")"},
+        {R"("usb_autopm_get_interface_async")",
+         R"("usb_autopm_get_interface_async","flags":5)"}}) {
+    SCOPED_TRACE(From.str());
+    auto Invalid = USB;
+    auto Pos = Invalid.find(From.str());
+    ASSERT_NE(Pos, std::string::npos);
+    Invalid.replace(Pos, From.size(), To.str());
+    auto Scene = create("runtime_pm-O2.ko", Invalid);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
   const std::string Layout =
       R"({"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20})";
   auto Create = [&](const char *File, const std::string &Rows,
