@@ -1547,6 +1547,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
       "kernel_neon_",
       "kfree",
       "kill_fasync",
+      "kimage_vaddr",
       "kimage_voffset",
       "kretprobe_trampoline",
       "kthread_exit",
@@ -1785,6 +1786,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   std::optional<size_t> RelocateKernel, PrimarySwitch;
   bool RelrPI = false, RelrEndPI = false;
   std::optional<size_t> HoldingPenRelease;
+  std::optional<size_t> KImageSlot, InitialStack;
   bool AmbiguousRela = false;
   auto recordRela = [&](std::optional<size_t> &Slot, size_t Index) {
     if (Slot)
@@ -1854,6 +1856,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           Symbol == "__pi___eh_frame_end")) ||
         ((Type == 'T' || Type == 't') && isVectorTable(Symbol)))
       LinkerAddresses.emplace_back(I, Symbol.str());
+    if (Type == 'T' && Symbol == "kimage_vaddr")
+      KImageSlot = KImageSlot ? Count : I;
+    if ((Type == 'D' || Type == 'd') && Symbol == "init_thread_union")
+      InitialStack = InitialStack ? Count : I;
     if (Type == 'B' && Symbol == "__bss_stop")
       BSSStop = I;
     if (Type == 'B' && Symbol == "__bss_start")
@@ -2277,8 +2283,18 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       (RelocateKernel || (PrimarySwitch && *PrimarySwitch < Count))) {
     const auto [At, Length] =
         bounds(RelocateKernel ? *RelocateKernel : *PrimarySwitch);
-    if (At >= ImageBase && At != InvalidVA)
-      readLegacyBootRelocations(Symbols, Bytes, At - ImageBase, Length);
+    if (At >= ImageBase && At != InvalidVA &&
+        readLegacyBootRelocations(Symbols, Bytes, At - ImageBase, Length) &&
+        KImageSlot && *KImageSlot < Count) {
+      // kimage_vaddr can coincide with __hyp_text_end. The public linker
+      // map retains one label per address, so keep this evidence separately.
+      auto Slot = address(*KImageSlot);
+      if (Slot && *Slot % 8 == 0 && Bytes.size() - (*Slot - ImageBase) >= 8)
+        Symbols.LegacyBoot =
+            AArch64LinuxLegacyBoot{*Slot, InitialStack && *InitialStack < Count
+                                              ? address(*InitialStack)
+                                              : std::nullopt};
+    }
   }
   for (size_t I = 0; I != SyscallTables.size(); ++I)
     if (SyscallTables[I])
@@ -2456,7 +2472,7 @@ va_t KernelSymbols::linkedAddress(size_t Index) const {
 }
 
 KernelTextNames::KernelTextNames(const KernelSymbols &Symbols)
-    : Extended(Symbols.ExtendedNameLengths) {
+    : LegacyBoot(Symbols.LegacyBoot), Extended(Symbols.ExtendedNameLengths) {
   static_assert(KernelNameLength < UINT16_MAX);
   for (size_t I = 0; I < Dictionary.size(); ++I) {
     // A longer token cannot belong to a valid name. Retain the first

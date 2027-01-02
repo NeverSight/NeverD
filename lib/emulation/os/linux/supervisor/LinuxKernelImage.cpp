@@ -27,30 +27,40 @@
 
 namespace neverd::emulation::linux_supervisor {
 namespace {
-// Early arm64 EFI stubs give the entire kernel one writable .text section.
-// Require the branch into the first text page and the kernel's own linker
-// bounds before replacing those flags. No inference from PE names alone.
-// https://github.com/torvalds/linux/blob/v3.18/arch/arm64/kernel/vmlinux.lds.S
-struct LegacyEFI {
-  const Segment *Text;
-  va_t Rodata, Init, EndInit, Data;
+// An older EFI stub or flat loader can describe the whole file with one
+// text segment. Use the boot branch and kernel linker bounds to divide it.
+// https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/vmlinux.lds.S
+struct LegacySections {
+  const Segment *Storage;
+  va_t Text, Rodata, Init, EndInit, Data;
 };
 
-std::optional<LegacyEFI> legacyEFI(const BinaryImage &Image, const Segment &S) {
+std::optional<LegacySections> legacySections(const BinaryImage &Image,
+                                             const Segment &S) {
   const auto &K = Image.AArch64LinuxKernel;
   const auto Header = linuxArm64ImageHeader(Image);
   if (!Header || !K || !K->LinkedTextBase || !*K->LinkedTextBase ||
-      Image.Format != BinaryFormat::COFF || S.Name != ".text" ||
-      !S.isReadable() || S.VA <= Image.Base || S.VA % PageSize ||
-      S.Size % PageSize || S.VA + S.Size - Image.Base != Header->ImageSize ||
-      S.FileOff != S.VA - Image.Base || S.FileOff > Image.Raw.size() ||
-      S.FileSz > Image.Raw.size() - S.FileOff || !K->hasEmbeddedTextStart(S.VA))
+      !S.isReadable() || S.VA % PageSize || S.FileOff > Image.Raw.size() ||
+      S.FileSz > Image.Raw.size() - S.FileOff)
     return std::nullopt;
-  const auto Branch = llvm::support::endian::read32le(Image.Raw.data() + 4);
-  if (Image.Raw[0] != 'M' || Image.Raw[1] != 'Z' ||
-      !branch::A64Branch.matches(Branch) ||
-      branch::a64BranchTarget(Branch, Image.Base + 4) != S.VA)
+  const bool EFI = Image.Format == BinaryFormat::COFF;
+  const auto Legacy = K->legacyBoot();
+  if (EFI) {
+    if (S.Name != ".text" || S.VA <= Image.Base || S.Size % PageSize ||
+        S.VA + S.Size - Image.Base != Header->ImageSize ||
+        S.FileOff != S.VA - Image.Base || Image.Raw[0] != 'M' ||
+        Image.Raw[1] != 'Z')
+      return std::nullopt;
+  } else if (Image.Format != BinaryFormat::Raw || !Legacy ||
+             S.VA != Image.Base || S.isWritable() || S.FileOff ||
+             S.Size != Image.Raw.size() || S.Size != S.FileSz ||
+             S.Size > Header->ImageSize)
     return std::nullopt;
+  const unsigned PC = EFI ? 4 : 0;
+  const auto Branch = llvm::support::endian::read32le(Image.Raw.data() + PC);
+  if (!branch::A64Branch.matches(Branch))
+    return std::nullopt;
+  const auto Entry = branch::a64BranchTarget(Branch, Image.Base + PC);
   auto Find = [&](llvm::StringRef Name) -> va_t {
     va_t Result = 0;
     for (const auto &[At, Label] : K->LinkerAddresses)
@@ -64,12 +74,27 @@ std::optional<LegacyEFI> legacyEFI(const BinaryImage &Image, const Segment &S) {
   const auto [RO, EndRO] = K->ReadOnlyData;
   const auto Init = Find("_sinittext");
   const auto EndInit = Find("_einittext");
-  const auto Data = Find("init_thread_union");
+  auto Data = Find("init_thread_union");
+  auto Text = S.VA;
+  if (Legacy) {
+    // Some 4.x kernels enter stext at _sinittext. The regular _stext
+    // boundary can alias __exception_text_start instead of a function.
+    Text = Find("_stext");
+    auto First = llvm::lower_bound(K->EmbeddedTextStarts, Text);
+    if (Entry != Init || !Legacy->InitialStack ||
+        (Data && Data != *Legacy->InitialStack) || Text % PageSize ||
+        (EFI ? Text != S.VA : Text <= S.VA) ||
+        First == K->EmbeddedTextStarts.end() || *First >= RO ||
+        *First - Text >= PageSize)
+      return std::nullopt;
+    Data = *Legacy->InitialStack;
+  } else if (Entry != S.VA || !K->hasEmbeddedTextStart(S.VA))
+    return std::nullopt;
   const auto FileEnd = S.VA + S.FileSz;
   // _sinittext is a section boundary. It can alias a local label that
   // does not establish its own function entry. Check the first init page.
   const auto FirstInit = llvm::lower_bound(K->EmbeddedTextStarts, Init);
-  if (S.VA >= RO || RO >= EndRO || EndRO > Init || Init >= EndInit ||
+  if (Text >= RO || RO >= EndRO || EndRO > Init || Init >= EndInit ||
       EndInit > Data || Data >= FileEnd || RO % PageSize || Init % PageSize ||
       EndInit % 4 || Data % PageSize ||
       FirstInit == K->EmbeddedTextStarts.end() || *FirstInit >= EndInit ||
@@ -79,7 +104,7 @@ std::optional<LegacyEFI> legacyEFI(const BinaryImage &Image, const Segment &S) {
   if (!Stack || Stack->first != Data || Stack->second < PageSize ||
       Stack->second > FileEnd - Data)
     return std::nullopt;
-  return LegacyEFI{&S, RO, Init, EndInit, Data};
+  return LegacySections{&S, Text, RO, Init, EndInit, Data};
 }
 
 // A Linux linker script can place .init.text in a data PT_LOAD and mix
@@ -130,16 +155,36 @@ llvm::Error mapSections(const BinaryImage &Image,
   return llvm::Error::success();
 }
 
+// Only the two adjacent unsigned-long CRC arrays validated by the export
+// reader contain non-pointer version values in this early RELA layout.
+std::optional<va_t> legacyCRCs(const AArch64LinuxKernelMetadata &Kernel,
+                               llvm::ArrayRef<LinuxKernelExport> Entries) {
+  const auto &B = Kernel.ExportBoundaries;
+  const auto Start = B.find("__start___kcrctab");
+  const auto Mid = B.find("__stop___kcrctab");
+  const auto GPL = B.find("__start___kcrctab_gpl");
+  const auto Stop = B.find("__stop___kcrctab_gpl");
+  if (Entries.empty() || Start == B.end() || Mid == B.end() || GPL == B.end() ||
+      Stop == B.end() || Start->second % 8 || Mid->second != GPL->second ||
+      Start->second > Mid->second || Mid->second > Stop->second ||
+      Stop->second - Start->second != Entries.size() * 8)
+    return std::nullopt;
+  return Start->second;
+}
+
 // Apply the same RELATIVE subset as the arm64 early boot relocator. The
 // guest uses the link address without a randomized slide, so RELR entries
 // (in-place addends) already have their final values. RELA has an explicit
 // addend and the on-disk destination can still contain zero.
 llvm::Error applyBootRelocations(const BinaryImage &Image,
-                                 ModuleMappingPlan &Plan,
-                                 KernelLayout &Layout) {
+                                 ModuleMappingPlan &Plan, KernelLayout &Layout,
+                                 llvm::ArrayRef<LinuxKernelExport> Exports) {
   using namespace llvm::support::endian;
   const auto &Kernel = *Image.AArch64LinuxKernel;
   const auto [Table, Size] = Kernel.BootRelocations;
+  const auto Legacy = Kernel.legacyBoot();
+  if (!Size && Legacy)
+    return failure("missing legacy arm64 boot relocations");
   if (!Size)
     return llvm::Error::success();
   constexpr uint64_t RecordSize = 24;
@@ -154,6 +199,9 @@ llvm::Error applyBootRelocations(const BinaryImage &Image,
   if (!Records)
     return failure("missing arm64 boot relocation bytes");
   const auto Begin = Base + (Table - Original);
+  const auto Header = Legacy ? linuxArm64ImageHeader(Image) : std::nullopt;
+  const auto CRCs = Legacy ? legacyCRCs(Kernel, Exports) : std::nullopt;
+  bool FoundBase = false;
   auto &Pointers = Layout.BootPointers;
   for (uint64_t I = 0; I < Size; I += RecordSize) {
     const auto Info = read64le(Records + I + 8);
@@ -162,26 +210,55 @@ llvm::Error applyBootRelocations(const BinaryImage &Image,
     const auto Field = read64le(Records + I);
     const auto Value = read64le(Records + I + 16);
     const auto *Range = Layout.range(Field);
-    if ((Info >> 32) || Field % 8 || !Range ||
-        Range->Size - (Field - Range->Guest) < 8 ||
-        (Field >= Begin && Field - Begin < Size) ||
-        (Value && (Value < Base || Value - Base > Plan.Size)))
+    if ((Info >> 32) || !Range || Range->Size - (Field - Range->Guest) < 8 ||
+        (Field >= Begin ? Field - Begin < Size : Begin - Field < 8))
+      return failure("invalid arm64 relative relocation");
+    const auto Address = Range->Original + (Field - Range->Guest);
+    if (Legacy && Address == Legacy->ImageBaseSlot) {
+      // The kimage_vaddr literal holds KIMAGE_VADDR, just below _text.
+      if (FoundBase || Field % 8 || !Header || Header->TextOffset > Base ||
+          Header->TextOffset % PageSize || Value != Base - Header->TextOffset)
+        return failure("invalid arm64 image base relocation");
+      FoundBase = true;
+    } else if (CRCs && Address >= *CRCs &&
+               (Address - *CRCs) / 8 < Exports.size()) {
+      const auto Version = Exports[(Address - *CRCs) / 8].Version;
+      if (Field % 8 || !Version || Value != *Version)
+        return failure("invalid arm64 export version relocation");
+    } else if (Value && (Value < Base || Value - Base > Plan.Size))
       return failure("invalid arm64 relative relocation");
     auto Region = llvm::upper_bound(
         Plan.Image.Regions, Field,
         [](uint64_t VA, const auto &R) { return VA < R.Address; });
-    // Ranges are backed by complete pages in the unpublished mapping.
+    // A packed object can contain a pointer at a byte offset. Require the
+    // complete field within one recorded object and one writable mapping.
+    if (Region == Plan.Image.Regions.begin())
+      return failure("unmapped arm64 relative relocation");
     --Region;
-    auto *Slot = Region->Bytes.data() + (Field - Region->Address);
+    const auto Offset = Field - Region->Address;
+    if (Offset > Region->Bytes.size() || Region->Bytes.size() - Offset < 8)
+      return failure("arm64 relocation crosses mapping boundary");
+    if (Field % 8) {
+      const auto Data = Kernel.embeddedDataAt(Address);
+      if (!Legacy || Range->CodeSize || Region->Permissions != (Read | Write) ||
+          !Data || Data->second - (Address - Data->first) < 8 ||
+          !Image.readVA(Address, 8))
+        return failure("invalid packed arm64 relative relocation");
+    }
+    auto *Slot = Region->Bytes.data() + Offset;
     const auto Prior = read64le(Slot);
     if (Prior && Prior != Value)
       return failure("conflicting arm64 relative relocation bytes");
     write64le(Slot, Value);
     Pointers.push_back(Field);
   }
+  if (Legacy && !FoundBase)
+    return failure("missing arm64 image base relocation");
   llvm::sort(Pointers);
-  if (std::adjacent_find(Pointers.begin(), Pointers.end()) != Pointers.end())
-    return failure("duplicate arm64 relative relocation");
+  if (std::adjacent_find(Pointers.begin(), Pointers.end(), [](auto A, auto B) {
+        return B - A < 8;
+      }) != Pointers.end())
+    return failure("overlapping arm64 relative relocation");
   Layout.Relocations = Pointers.size();
   return llvm::Error::success();
 }
@@ -206,7 +283,7 @@ bool KernelLayout::executable(uint64_t Address, uint64_t Size) const {
     return false;
   if (BootPointers.empty())
     return true;
-  auto Slot = llvm::lower_bound(BootPointers, llvm::alignDown(Address, 8));
+  auto Slot = llvm::lower_bound(BootPointers, Address < 7 ? 0 : Address - 7);
   return Slot == BootPointers.end() || *Slot >= Address + Size;
 }
 
@@ -322,7 +399,7 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
     return failure("x86 execution requires a decoded ELF kernel");
 
   std::vector<const Segment *> Segments;
-  std::optional<LegacyEFI> Mixed;
+  std::optional<LegacySections> Mixed;
   const auto PerCPU = linuxX86PerCPU(Image);
   for (const auto &S : Image.Segments)
     if (S.Size) {
@@ -333,8 +410,14 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
       if (PerCPU && PerCPU->Storage == &S)
         continue;
       if (!Image.isELF() && S.isWritable() && S.isExecutable()) {
-        if (Mixed || !(Mixed = legacyEFI(Image, S)))
+        if (Mixed || !(Mixed = legacySections(Image, S)))
           return failure("writable executable kernel segment");
+      } else if (Image.Format == BinaryFormat::Raw && S.isExecutable() &&
+                 S.VA == Image.Base && S.FileSz == Image.Raw.size() &&
+                 Image.AArch64LinuxKernel &&
+                 Image.AArch64LinuxKernel->legacyBoot()) {
+        if (Mixed || !(Mixed = legacySections(Image, S)))
+          return failure("incomplete arm64 boot segment boundaries");
       }
       Segments.push_back(&S);
     }
@@ -344,7 +427,33 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
              [](const auto *A, const auto *B) { return A->VA < B->VA; });
   const auto Base = llvm::alignDown(Segments.front()->VA, PageSize);
   const auto *Last = Segments.back();
-  const auto End = llvm::alignTo(Last->VA + Last->Size, PageSize);
+  const auto SegmentEnd = Last->VA + Last->Size;
+  auto End = llvm::alignTo(SegmentEnd, PageSize);
+  // Old raw Images may end at _edata or __bss_stop, before the boot
+  // allocation's page directories. Their link-time addresses can occur in
+  // RELA addends. Honor a checked, page-aligned image_size only for this
+  // layout, and count the zero-filled pages against the ordinary RAM limit.
+  // https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/vmlinux.lds.S
+  bool Extend = false;
+  if (Image.Format == BinaryFormat::Raw && Image.AArch64LinuxKernel &&
+      Image.AArch64LinuxKernel->legacyBoot()) {
+    const auto H = linuxArm64ImageHeader(Image);
+    if (!H || Base != Image.Base || H->ImageSize % PageSize ||
+        H->ImageSize > UINT64_MAX - Base || H->ImageSize < End - Base ||
+        SegmentEnd - Base < Image.Raw.size())
+      return failure("invalid arm64 boot allocation");
+    const auto BootEnd = Base + H->ImageSize;
+    if (Image.AArch64LinuxKernel->BootEnd &&
+        Image.AArch64LinuxKernel->BootEnd != BootEnd)
+      return failure("conflicting arm64 boot allocation");
+    if (SegmentEnd < BootEnd) {
+      if ((!Mixed || Mixed->Storage != Last) &&
+          (!Last->isWritable() || Last->isExecutable()))
+        return failure("arm64 boot allocation lacks a data boundary");
+      End = BootEnd;
+      Extend = true;
+    }
+  }
   if (I386 && End > (uint64_t{1} << 32))
     return failure("i386 kernel segment exceeds 32-bit storage");
   if (End - Base > Available)
@@ -384,7 +493,7 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
     const auto First = (S->VA - Base) / PageSize;
     const auto Limit = llvm::divideCeil(PriorEnd - Base, PageSize);
     const bool Code = !Image.isELF() && S->isExecutable();
-    const bool Split = Mixed && Mixed->Text == S;
+    const bool Split = Mixed && Mixed->Storage == S;
     const unsigned Permissions =
         Split ? Read
               : Read | (Code ? Execute : 0u) | (S->isWritable() ? Write : 0u);
@@ -415,10 +524,11 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
                   Pages.begin() + llvm::divideCeil(Stop - Base, PageSize),
                   Flags);
       };
-      Mark(S->VA, Mixed->Rodata, Read | Execute);
+      Mark(Mixed->Text, Mixed->Rodata, Read | Execute);
       Mark(Mixed->Init, Mixed->EndInit, Read | Execute);
       Mark(Mixed->Data, PriorEnd, Read | Write);
-      AddRange(S->VA, Mixed->Rodata, true);
+      AddRange(S->VA, Mixed->Text, false);
+      AddRange(Mixed->Text, Mixed->Rodata, true);
       AddRange(Mixed->Rodata, Mixed->Init, false);
       AddRange(Mixed->Init, Mixed->EndInit, true);
       AddRange(Mixed->EndInit, Mixed->Data, false);
@@ -440,6 +550,14 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
       }
     }
     AddRange(S->VA, PriorEnd, Code);
+  }
+  if (Extend) {
+    const auto First = (SegmentEnd - Base) / PageSize;
+    if (SegmentEnd % PageSize && Pages[First] != (Read | Write))
+      return failure("arm64 boot allocation shares a non-data page");
+    std::fill(Pages.begin() + First, Pages.end(), Read | Write);
+    Layout->Ranges.push_back(
+        {SegmentEnd, GuestBase + (SegmentEnd - Base), End - SegmentEnd, 0});
   }
   if (Image.isELF())
     if (auto E = mapSections(Image, Segments, *Layout, Pages, Base,
@@ -504,10 +622,10 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
     llvm::sort(Plan.Image.Regions, [](const auto &A, const auto &B) {
       return A.Address < B.Address;
     });
-  if (!Image.isELF() && Image.AArch64LinuxKernel)
-    if (auto E = applyBootRelocations(Image, Plan, *Layout))
-      return std::move(E);
   auto Entries = linuxKernelExports(Image);
+  if (!Image.isELF() && Image.AArch64LinuxKernel)
+    if (auto E = applyBootRelocations(Image, Plan, *Layout, Entries))
+      return std::move(E);
   if (GuestBase != Base)
     for (auto &E : Entries)
       E.Address = E.Address >= Base && E.Address < End

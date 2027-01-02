@@ -133,6 +133,7 @@ struct KernelSymbols {
   std::vector<Symbol> KVMHostHandlers;
   std::optional<va_t> RelaStart, RelaEnd;
   std::optional<size_t> RelativeBaseField;
+  std::optional<AArch64LinuxLegacyBoot> LegacyBoot;
 
   /// The candidate text symbol containing an alternatives site or target.
   /// Local inner labels must be the sole symbol at their address.
@@ -171,6 +172,7 @@ struct KernelSymbols {
 /// a transient input buffer. Entry order follows EmbeddedTextStarts.
 struct KernelTextNames {
   explicit KernelTextNames(const KernelSymbols &Symbols);
+  std::optional<AArch64LinuxLegacyBoot> LegacyBoot;
   void append(va_t Limit, va_t Bound, llvm::ArrayRef<uint8_t> Group);
   void visit(llvm::ArrayRef<va_t> Starts,
              llvm::function_ref<void(va_t, llvm::StringRef)> Visit) const;

@@ -1059,9 +1059,11 @@ the same arm64 workload.
   `cleanup:true` is valid only with `init_module` and no arguments. It
   calls `cleanup_module` only on a zero signed 32-bit initialization result.
 * Older arm64 EFI kernels can put code and data in a single writable
-  executable PE `.text` section. The execution environment requires the
-  head branch to target the section start and corroborates the section
-  with the kernel's read-only bounds, `_sinittext`, `_einittext` and the
+  executable PE `.text` section. The entry branch normally targets the
+  section start. On older relocatable EFI and raw Images with a verified
+  early relocation loop, the header can branch to `_sinittext` instead.
+  In that layout `_stext` and the first regular code page must agree.
+  Both layouts require read-only bounds, `_sinittext`, `_einittext` and the
   [initial thread union at the start of writable data](https://github.com/torvalds/linux/blob/v3.18/include/asm-generic/vmlinux.lds.h).
   Permanent and init text pages are read/execute. Writable data and BSS
   are read/write. Other pages in the section are read-only. A partial
@@ -1820,7 +1822,16 @@ At least two distinct relocated pointers must agree with recovered code
 labels. A zero addend at zero slide must leave a null pointer.
 The [arm64 early relocation loop](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/kernel/pi/relocate.c)
 uses in-place RELR addends, which require no change at zero slide.
-`relocations` counts explicit relative records. Duplicates, conflicting
+For the legacy literal loop, the `kimage_vaddr` field must match the
+[link origin before the text offset](https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/head.S).
+A 64-bit CRC slot must agree with an independently checked export version.
+Packed fields require all eight bytes in a single file-backed data object
+and a single writable mapping. A legacy raw Image ending before its page
+directories can use zero-filled data pages through the verified
+[boot allocation](https://github.com/torvalds/linux/blob/v4.9/Documentation/arm64/booting.txt).
+These pages count towards the RAM limit and contain no executable code.
+
+`relocations` counts explicit relative records. Overlaps, conflicting
 initial bytes and out-of-bounds fields reject the mapping. Literal slots
 are excluded from callable entries. Other boot-time changes, such as
 device setup and task initialization, remain outside the model.

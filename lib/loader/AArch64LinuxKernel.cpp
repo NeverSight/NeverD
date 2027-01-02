@@ -2688,6 +2688,11 @@ bool AArch64LinuxKernelMetadata::isNoReturnTextLabel(
              /*RequireUniqueGlobal=*/false);
 }
 
+std::optional<AArch64LinuxLegacyBoot>
+AArch64LinuxKernelMetadata::legacyBoot() const {
+  return EmbeddedTextNames ? EmbeddedTextNames->LegacyBoot : std::nullopt;
+}
+
 bool AArch64LinuxKernelMetadata::hasEmbeddedTextStart(va_t Address) const {
   return std::binary_search(EmbeddedTextStarts.begin(),
                             EmbeddedTextStarts.end(), Address);

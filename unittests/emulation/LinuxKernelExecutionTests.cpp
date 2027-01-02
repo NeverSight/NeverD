@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/loader/AArch64LinuxKallsyms.h"
 #include "HvfTestPolicy.h"
 #include "gtest/gtest.h"
 #include "os/linux/supervisor/LinuxKernelImage.h"
@@ -16710,6 +16711,139 @@ TEST(LinuxKernelMapping, SplitsLegacyArm64EFIOnlyAtProvenBoundaries) {
   Reject();
   Meta->EmbeddedData.front().second -= 1;
   Meta->LinkerAddresses.erase(0x7000);
+  Reject();
+}
+
+TEST(LinuxKernelMapping,
+     LegacyBootSeparatesPointersVersionValuesAndPackedData) {
+  constexpr uint64_t Link = 0xffffff8008080000;
+  constexpr uint64_t Table = 0x6000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Base = 0;
+  Image.Raw.assign(0x9000, 0);
+  auto *H = Image.Raw.data();
+  write32le(H, 0x14001400); // b _sinittext
+  write64le(H + 8, 0x80000);
+  write64le(H + 16, Image.Raw.size());
+  write32le(H + 56, 0x644d5241);
+  std::copy_n("alpha\0zeta", 11, H + 0x3030);
+  auto &S = Image.addSegment("Image", 0, Image.Raw.size());
+  S.FileSz = S.Size;
+  S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->LinkedTextBase = Link;
+  Meta->ReadOnlyData = {0x3000, 0x4000};
+  Meta->EmbeddedTextStarts = {0x1100, 0x5040};
+  Meta->LinkerAddresses[0x1000].Name = "_stext";
+  Meta->LinkerAddresses[0x2000].Name = "__hyp_text_end";
+  Meta->LinkerAddresses[0x5000].Name = "_sinittext";
+  Meta->LinkerAddresses[0x5800].Name = "_einittext";
+  Meta->EmbeddedData = {{0x7000, 0x1000}, {0x8000, 17}};
+  linux_arm64::KernelSymbols Symbols;
+  Symbols.LegacyBoot = AArch64LinuxLegacyBoot{0x2000, 0x7000};
+  Meta->EmbeddedTextNames =
+      std::make_shared<linux_arm64::KernelTextNames>(Symbols);
+  Meta->ExportBoundaries = {
+      {"__start___ksymtab", 0x3000},     {"__stop___ksymtab", 0x3010},
+      {"__start___ksymtab_gpl", 0x3010}, {"__stop___ksymtab_gpl", 0x3020},
+      {"__start___kcrctab", 0x3020},     {"__stop___kcrctab", 0x3028},
+      {"__start___kcrctab_gpl", 0x3028}, {"__stop___kcrctab_gpl", 0x3030}};
+  Image.AArch64LinuxKernel = Meta;
+  Meta->BootRelocations = {Table, 9 * 24};
+  const auto Record = [&](unsigned I, uint64_t Offset, uint64_t Value) {
+    auto *At = H + Table + I * 24;
+    write64le(At, Link + Offset);
+    write64le(At + 8, R_AARCH64_RELATIVE);
+    write64le(At + 16, Value);
+  };
+  Record(0, 0x2000, Link - 0x80000);
+  Record(1, 0x3000, Link + 0x1100);
+  Record(2, 0x3008, Link + 0x3030);
+  Record(3, 0x3010, Link + 0x8000);
+  Record(4, 0x3018, Link + 0x3036);
+  Record(5, 0x3028, 0xffffffff);
+  Record(6, 0x3020, 9);
+  Record(7, 0x8001, Link + 0x1100);
+  Record(8, 0x8009, Link + 0x2000);
+  const auto Map = [&](uint64_t Available = 0x9000) {
+    S.Data.assign(Image.Raw.begin(), Image.Raw.end());
+    return mapKernelImage(Image, Available);
+  };
+  auto Plan = Map();
+  ASSERT_TRUE(bool(Plan)) << llvm::toString(Plan.takeError());
+  const auto &Layout = static_cast<const KernelLayout &>(*Plan->RuntimeData);
+  EXPECT_EQ(Layout.Relocations, 9u);
+  EXPECT_TRUE(Layout.executable(Link + 0x1100));
+  EXPECT_FALSE(Layout.executable(Link + 0x2004));
+  EXPECT_FALSE(Layout.executable(Link + 0x8000));
+  const auto &Regions = Plan->Image.Regions;
+  ASSERT_EQ(Regions.size(), 6u);
+  EXPECT_EQ(Regions.front().Permissions, Read);
+  EXPECT_EQ(read64le(Regions[1].Bytes.data() + 0x1000), Link - 0x80000);
+  EXPECT_EQ(read64le(Regions[2].Bytes.data() + 0x20), 9u);
+  EXPECT_EQ(read64le(Regions[2].Bytes.data() + 0x28), 0xffffffffu);
+  EXPECT_EQ(Regions.back().Permissions, Read | Write);
+  EXPECT_EQ(read64le(Regions.back().Bytes.data() + 0x1001), Link + 0x1100);
+  EXPECT_EQ(read64le(Regions.back().Bytes.data() + 0x1009), Link + 0x2000);
+  EXPECT_EQ(read64le(S.Data.data() + 0x8001), 0u);
+  const auto Reject = [&] {
+    auto Bad = Map();
+    ASSERT_FALSE(bool(Bad));
+    llvm::consumeError(Bad.takeError());
+    EXPECT_EQ(read64le(S.Data.data() + 0x8001), 0u);
+  };
+  // The final page-directory pages are part of the boot allocation,
+  // even if the raw file stops at the end of the data segment.
+  write64le(H + 16, 0xc000);
+  Record(8, 0x8009, Link + 0xb000);
+  Reject(); // boot size exceeds the available RAM
+  auto Extended = Map(0xc000);
+  ASSERT_TRUE(bool(Extended)) << llvm::toString(Extended.takeError());
+  EXPECT_EQ(Extended->Image.MappedBytes, 0xc000u);
+  const auto &Tail = Extended->Image.Regions.back();
+  EXPECT_EQ(Tail.Permissions, Read | Write);
+  ASSERT_EQ(Tail.Bytes.size(), 0x5000u);
+  EXPECT_EQ(read64le(Tail.Bytes.data() + 0x1009), Link + 0xb000);
+  EXPECT_EQ(read64le(Tail.Bytes.data() + 0x4000), 0u);
+  const auto &Full = static_cast<const KernelLayout &>(*Extended->RuntimeData);
+  EXPECT_TRUE(Full.range(Link + 0xbfff));
+  EXPECT_FALSE(Full.executable(Link + 0xb000));
+  EXPECT_FALSE(Full.range(Link + 0xc000));
+  Meta->BootEnd = 0xb000;
+  auto Conflict = Map(0xc000);
+  ASSERT_FALSE(bool(Conflict));
+  llvm::consumeError(Conflict.takeError());
+  Meta->BootEnd = 0;
+  write64le(H + 16, 0x8000);
+  Record(8, 0x8009, Link + 0x2000);
+  Reject();
+  write64le(H + 16, 0x9000);
+  Meta->BootRelocations.second = 0;
+  Reject();
+  Meta->BootRelocations.second = 9 * 24;
+  Record(0, 0x2000, Link - 0x1000);
+  Reject();
+  Record(0, 0x2008, Link);
+  Reject();
+  Record(0, 0x2000, Link - 0x80000);
+  Record(8, 0x8009, 9);
+  Reject();
+  Record(8, 0x8009, Link - 0x80000);
+  Reject();
+  Record(8, 0x800a, Link);
+  Reject();
+  Record(8, 0x1001, Link);
+  Reject();
+  Record(7, 0x8001, 0);
+  Record(8, 0x8008, 0);
+  Reject();
+  Record(8, 0x8009, Link);
+  Meta->EmbeddedData.pop_back();
+  Reject();
+  Meta->EmbeddedData.emplace_back(0x8000, 17);
+  write32le(H, 0x14000400);
   Reject();
 }
 
