@@ -890,6 +890,10 @@ i386、x86-64 和 arm64 可用 `device-O2.ko` 的 `guest_probe`。下面的配�
 - [`vmalloc_array`、`vcalloc` 以及双下划线形式](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L733-L771) 接收元素数和单个元素大小。双下划线形式还接收标志。`vzalloc`、`vcalloc` 或 `__GFP_ZERO` 会清零，否则使用 `heap.fill`。零字节、乘法溢出和连续空间不足返回空指针。要求特定内存区、指定节点或保证成功时停止调用。
 - [`is_vmalloc_addr`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L74-L79) 按虚拟区地址范围判断，包含空闲页。`vfree` 接受尚未释放的虚拟块首地址或空指针。`kfree` 拒绝虚拟块。[`kvfree` 和 `kvfree_sensitive`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L654-L678) 可以释放来自两区的普通来宾分配，清零长度上限是原始请求字节数。当前不模拟物理页查找、回收、异步释放或用户映射。
 
+### 分配内核位图
+
+[位图分配](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L681-L709)使用普通客户堆。`bitmap_alloc`、`bitmap_zalloc` 取 32 位无符号位数和标志。`bitmap_alloc_node`、`bitmap_zalloc_node` 还要求 `NUMA_NO_NODE` 且未设置 `__GFP_THISNODE`。位数按客户机 `unsigned long` 向上取整，i386 对最大的 31 个位数加 31 时发生 32 位回绕。零字请求返回 `ZERO_SIZE_PTR`，清零版本追加 `__GFP_ZERO`。`bitmap_free` 使用 `kfree` 的所有权规则，接受空指针和 `ZERO_SIZE_PTR`。这五个符号也可用于 `heap.linked_imports`。
+
 ### 选择带 NUMA 节点参数的分配接口
 
 `__kmalloc_node`、`kvmalloc_node` 和 `kvmalloc_node_noprof` 使用 `size, flags, node` 三个参数。对于[参数可变的接口](https://github.com/torvalds/linux/blob/v7.0/mm/slub.c#L6338)，请先从目标内核的函数定义或 BTF 核对原型。相同的符号名可能对应不同数量的实参。

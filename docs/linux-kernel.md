@@ -2021,6 +2021,7 @@ functions never service a call.
 | `down_read`, `down_write`, `up_read`, `up_write`, `downgrade_write` | [Exercise a reader-writer semaphore](#exercise-a-reader-writer-semaphore) |
 | `__kmalloc`, `__kmalloc_noprof`, `kfree`, `kfree_sensitive`, `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kstrdup`, `kstrndup` | Optional private allocation arena |
 | `vmalloc`, `vzalloc`, `vcalloc`, `is_vmalloc_addr`, `vfree` and variants | [Virtual kernel pages](#allocate-virtual-kernel-pages) |
+| `bitmap_alloc`, `bitmap_zalloc`, `bitmap_alloc_node`, `bitmap_zalloc_node`, `bitmap_free` | [Whole guest words in the private heap](#allocate-kernel-bitmaps) |
 | `__kmalloc_node`, `kvmalloc_node`, `kvmalloc_node_noprof`, `__kmalloc_node_noprof`, `__kvmalloc_node_noprof`, `kvfree`, `kvfree_sensitive` | [Private heap with an explicit node ABI](#select-a-node-allocation-abi) |
 | `bitmap_parse` | [Hexadecimal groups, partial writes and bit limits](#parse-a-hexadecimal-bitmap) |
 | `devm_kmalloc`, `devm_kmemdup`, `devm_kstrdup`, `devm_kasprintf`, `devm_kfree` | Arena storage owned by one guest device |
@@ -9193,6 +9194,17 @@ counts both arenas in live blocks, failures, bytes and peak usage.
   can release either kind of ordinary guest allocation. The sensitive
   variant clears at most the requested length. No physical page lookup,
   reclaim, asynchronous freeing or user mapping is modeled.
+
+### Allocate kernel bitmaps
+
+The [bitmap allocators](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L681-L709)
+`bitmap_alloc` and `bitmap_zalloc` take an unsigned 32-bit bit count
+and flags. `bitmap_alloc_node` and `bitmap_zalloc_node` also require
+`NUMA_NO_NODE` and reject `__GFP_THISNODE`. The count rounds up to a guest
+`unsigned long`. On i386 the addition of 31 wraps for the top 31 counts.
+A zero-word request returns `ZERO_SIZE_PTR`. The zeroing variants set
+`__GFP_ZERO`. `bitmap_free` shares `kfree` ownership and accepts null and
+`ZERO_SIZE_PTR`. All five names are eligible for `heap.linked_imports`.
 
 ### Select a node allocation ABI
 

@@ -340,6 +340,7 @@ protected:
   void checkIdleTeardown();
   void checkMemoryPages();
   void checkNodeHeap();
+  void checkBitmapStorage();
   void checkKvmallocFallback();
   void checkVirtualHeap();
   void checkLargeHeap();
@@ -9327,6 +9328,47 @@ void LinuxKernelExecution::checkX86CPUIds() {
                Entry + Base + R"("id_layout":"flags","vendor":5,)" + Bad + "}");
     EXPECT_FALSE(bool(Scene));
     llvm::consumeError(Scene.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, BitmapStorageUsesGuestWordsAndOneHeap) {
+  checkBitmapStorage();
+}
+TEST_P(LinuxI386Execution, BitmapStorageUsesGuestWordsAndOneHeap) {
+  checkBitmapStorage();
+}
+
+void LinuxKernelExecution::checkBitmapStorage() {
+  for (auto Fixture : {"memory-O0.ko", "memory-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    const std::string Fields =
+        R"(,"symbol":"guest_bitmap_alloc","heap":{"size":4096,"fill":165},"arguments":[)";
+    auto Scene = create(Fixture, Fields + "0]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Result = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Result.Reason, Reason::Completed) << Result.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *H = Root.getObject("heap");
+    ASSERT_TRUE(H);
+    EXPECT_EQ(H->getString("allocations"), "0x5");
+    EXPECT_EQ(H->getString("frees"), "0x5");
+    EXPECT_EQ(H->getString("failed"),
+              GetParam().ISA == GuestArchitecture::X86 ? "0x2" : "0x3");
+    EXPECT_EQ(H->getString("live"), "0x0");
+    for (auto [Mode, Why] : {std::pair{1, "NUMA_NO_NODE"},
+                             {2, "NUMA_NO_NODE"},
+                             {3, "zone"},
+                             {4, "live kernel allocation"}}) {
+      SCOPED_TRACE(Mode);
+      auto Invalid = create(Fixture, Fields + std::to_string(Mode) + "]");
+      ASSERT_TRUE(bool(Invalid)) << llvm::toString(Invalid.takeError());
+      auto Stop = llvm::cantFail(Invalid->Run->run());
+      EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+      EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos)
+          << Stop.Diagnostic;
+    }
   }
 }
 

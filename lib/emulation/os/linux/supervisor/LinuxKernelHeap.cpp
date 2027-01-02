@@ -124,6 +124,32 @@ llvm::Error KernelMemoryPages::write(ExecutionBackend &CPU, uint64_t Address,
   return writeMemoryInfo<8>(CPU, Address, Transferred, Info);
 }
 
+bool KernelHeap::bitmapHelper(llvm::StringRef Name) {
+  return Name == "bitmap_alloc" || Name == "bitmap_zalloc" ||
+         Name == "bitmap_alloc_node" || Name == "bitmap_zalloc_node" ||
+         Name == "bitmap_free";
+}
+
+llvm::Expected<uint64_t> KernelHeap::allocateBitmap(ExecutionBackend &CPU,
+                                                    llvm::StringRef Name,
+                                                    const uint64_t (&Args)[3],
+                                                    uint64_t &Transferred) {
+  auto Flags = uint32_t(Args[1]);
+  if (Name.ends_with("_node") &&
+      (uint32_t(Args[2]) != UINT32_MAX || (Flags & GFPThisNode)))
+    return failure("kernel bitmap allocation requires NUMA_NO_NODE without "
+                   "__GFP_THISNODE");
+  if (Name.starts_with("bitmap_zalloc"))
+    Flags |= GFPZero;
+  // BITS_TO_LONGS rounds an unsigned int in guest unsigned long arithmetic.
+  // On i386 the addition can wrap before the division.
+  const bool I386 = CPU.architecture() == GuestArchitecture::X86;
+  const unsigned Width = I386 ? 4 : 8;
+  const auto Bits = uint32_t(Args[0]);
+  const uint64_t Rounded = I386 ? uint32_t(Bits + 31) : uint64_t(Bits) + 63;
+  return allocate(CPU, Rounded / (8 * Width) * Width, Flags, Transferred);
+}
+
 bool KernelHeap::nodeHelper(llvm::StringRef Name) {
   return Name == "__kmalloc_node" || Name == "__kmalloc_node_noprof" ||
          Name == "kvmalloc_node" || Name == "kvmalloc_node_noprof" ||

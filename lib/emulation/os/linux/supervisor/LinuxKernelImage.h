@@ -240,6 +240,11 @@ struct KernelHeap {
   bool isVmallocAddress(uint64_t Address) const {
     return Address - vmallocBase() < VmallocSize;
   }
+  static bool bitmapHelper(llvm::StringRef Name);
+  llvm::Expected<uint64_t> allocateBitmap(ExecutionBackend &CPU,
+                                          llvm::StringRef Name,
+                                          const uint64_t (&Args)[3],
+                                          uint64_t &Transferred);
   static bool nodeHelper(llvm::StringRef Name);
   static llvm::StringRef vmallocHelper(llvm::StringRef Name);
   llvm::Expected<uint64_t> allocateVirtualBlock(ExecutionBackend &CPU,

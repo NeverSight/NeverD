@@ -134,6 +134,62 @@ extern void *kmalloc_large_node(Word, unsigned, int);
 extern void *__kmalloc_large_node_noprof(Word, unsigned, int);
 extern void kfree(void *);
 
+extern Word *bitmap_alloc(unsigned, unsigned);
+extern Word *bitmap_zalloc(unsigned, unsigned);
+extern Word *bitmap_alloc_node(unsigned, unsigned, int);
+extern Word *bitmap_zalloc_node(unsigned, unsigned, int);
+extern void bitmap_free(const Word *);
+
+Word guest_bitmap_alloc(Word mode) {
+  if (mode == 1)
+    return (Word)bitmap_alloc_node(16, 0, 0);
+  if (mode == 2)
+    return (Word)bitmap_zalloc_node(16, 0x200000, -1);
+  if (mode == 3)
+    return (Word)bitmap_zalloc(16, 1);
+  if (mode == 4) {
+    Word *p = bitmap_alloc(1, 0);
+    bitmap_free(p);
+    bitmap_free(p);
+    return 4;
+  }
+
+  const Word width = sizeof(Word) * 8;
+  Word *a = bitmap_alloc(129, 0);
+  Word *b = bitmap_zalloc(257, 0);
+  if (!a || !b)
+    return 1;
+  for (unsigned i = 0; i <= 128 / width; ++i)
+    if (a[i] != ~0UL / 255 * 165)
+      return 2;
+  for (unsigned i = 0; i <= 256 / width; ++i)
+    if (b[i])
+      return 3;
+  bitmap_free(a);
+  kfree(b);
+
+  Word *c = bitmap_alloc_node(129, 0x100, -1);
+  Word *d = bitmap_zalloc_node(257, 0, -1);
+  if (a != c || b != d || c[128 / width] || d[256 / width])
+    return 5;
+  bitmap_free(c);
+  bitmap_free(d);
+
+  Word *full = bitmap_zalloc(32768, 0);
+  if (!full || full[4096 / sizeof(Word) - 1] || bitmap_alloc(1, 0))
+    return 6;
+  bitmap_free(full);
+  if (bitmap_zalloc(32769, 0))
+    return 7;
+  Word *empty = bitmap_alloc(0, 0);
+  if ((Word)empty != 16 ||
+      (Word)bitmap_zalloc(~0U, 0) != (sizeof(Word) == 4 ? 16 : 0))
+    return 8;
+  bitmap_free(empty);
+  bitmap_free(0);
+  return 42;
+}
+
 Word guest_large_alloc(Word page, Word mode) {
   unsigned char *p;
   Word bytes = page * 3;

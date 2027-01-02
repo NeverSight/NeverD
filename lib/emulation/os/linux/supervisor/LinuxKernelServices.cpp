@@ -159,6 +159,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
           .Default(false);
 
   const bool BitmapCall = bitmapHelper(Name);
+  const bool BitmapHeap = KernelHeap::bitmapHelper(Name);
   const bool RWSem =
       llvm::StringSwitch<bool>(Name)
           .Cases({"down_read", "down_write", "down_read_trylock",
@@ -209,13 +210,13 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "remove_wait_queue" || Name == "init_wait_entry" ||
       Name == "prepare_to_wait_event" || Name == "finish_wait" ||
       (Name == "schedule" && WaitEvent);
-  if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
-      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !Purge &&
-      !SeqText && !KernelURBs::handles(Name) && Name != "seq_write" &&
-      Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
-      !SupplyAccess && !RuntimePMAccess && !ResetAccess && !ClockAccess &&
-      !GPIOAccess && !RegisterAccess && !I2CAccess && !SMBusAccess &&
-      BufferOp == KernelUserBuffer::Operation::None &&
+  if (I386 && !Number && !BitmapCall && !BitmapHeap && !Large && !USB &&
+      !RWSem && !Spin && !Completion && !Queue && !Packet && !Enqueue &&
+      !Dequeue && !Purge && !SeqText && !KernelURBs::handles(Name) &&
+      Name != "seq_write" && Name != "skb_unlink" && !PropertyAccess &&
+      !RegulatorAccess && !SupplyAccess && !RuntimePMAccess && !ResetAccess &&
+      !ClockAccess && !GPIOAccess && !RegisterAccess && !I2CAccess &&
+      !SMBusAccess && BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",          "__memcpy",
                    "__memmove",  "__memset", "strlen",          "strnlen",
@@ -861,6 +862,11 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                                       *KernelPageSize));
     return Return(Heap.allocate(CPU, Args[0], Args[1], Transferred, {},
                                 KernelHeap::Allocator::Guest, *KernelPageSize));
+  }
+  if (BitmapHeap) {
+    if (Name == "bitmap_free")
+      return Heap.release(CPU, Args[0], 0, Transferred);
+    return Return(Heap.allocateBitmap(CPU, Name, Args, Transferred));
   }
   if (KernelHeap::nodeHelper(Name))
     return Return(Heap.allocateNode(CPU, ABI, Name, Args, Transferred));
