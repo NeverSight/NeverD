@@ -88,7 +88,7 @@ def exercise(tui, cli, root, server):
             # A short split still shows the entire URL and longest protocol.
             view.resize(28, 8)
             view.expect(*(labels[key] for key in ("Protocol", "API URL", "Model ID", "API key")),
-                        "responses", "https://api.openai.com/v1", "F5", "Esc")
+                        "responses", "https://api.openai.com/v1", labels["If required"], "F5", "Esc")
             view.write(b"\x1b[A\x1b[C")
             view.expect("chat-completions", "https://api.openai.com/v1", "F5")
             view.write(b"\x1b[D\t")
@@ -144,7 +144,9 @@ def exercise(tui, cli, root, server):
             view.expect(labels["Enter a model ID or press F3 to choose one."])
             view.resize(28, 8)
             view.expect("https://resume.invalid/v1", "F5", "Esc")
-            view.write(b"fixture\tmask")
+            view.write(b"fixture\t")
+            view.expect("▎" + labels["If required"])
+            view.write(b"mask")
             masked = view.expect(labels["API key"], "••••")
             assert "mask" not in masked
             view.quit()

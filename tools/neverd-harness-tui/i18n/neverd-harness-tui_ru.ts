@@ -766,8 +766,12 @@ F10      Выход
       <translation>ID или F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 удалит ключ</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
-      <translation>Пусто: оставить ключ</translation>
+      <translation>Без изменений</translation>
     </message>
     <message>
       <source>If required</source>

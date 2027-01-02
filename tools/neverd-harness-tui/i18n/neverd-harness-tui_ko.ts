@@ -766,6 +766,10 @@ F10      종료
       <translation>ID 또는 F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5로 키 삭제</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
       <translation>비우면 키 유지</translation>
     </message>

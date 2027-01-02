@@ -766,6 +766,10 @@ F10      Quit
       <translation>ID or F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 removes key</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
       <translation>Blank keeps key</translation>
     </message>

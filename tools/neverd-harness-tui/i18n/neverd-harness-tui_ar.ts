@@ -766,8 +766,12 @@ F10      خروج
       <translation>المعرّف أو F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 للحذف</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
-      <translation>فارغ لحفظ المفتاح</translation>
+      <translation>فارغ للإبقاء</translation>
     </message>
     <message>
       <source>If required</source>

@@ -59,6 +59,10 @@ For API providers:
    **F5** in the conversation to send it.
 
 Harness masks the API key and saves it in its normal credential store.
+Leave the key field blank to keep a saved key. To remove it, choose **F6 →
+Remove saved key** and confirm. The key field shows the pending removal.
+Press **F5** to save or **Esc** to discard the change. Typing a replacement
+key cancels the pending removal.
 Existing installations use their saved model and tool access settings.
 
 For a custom API serving multiple model families, open **F9 → F6** and

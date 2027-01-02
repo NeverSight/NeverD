@@ -221,10 +221,10 @@ bool editInput(const Component &input, const std::string &value, Event event) {
 }
 
 Element inputView(const Component &input, const std::string &value,
-                  const QString &placeholder = {}) {
+                  const QString &placeholder = {}, Color hintColor = Muted) {
   if (!value.empty())
     return input->Render();
-  auto hint = label(placeholder) | color(Muted);
+  auto hint = label(placeholder) | color(hintColor);
   if (!input->Focused())
     return hint;
   // Anchor IME popups to the first cell. The narrow mark stays visible
@@ -1975,10 +1975,21 @@ Element WorkspaceScreen::providerView(int width, int height) {
   int captionWidth = 0;
   for (const auto &name : names)
     captionWidth = std::max(captionWidth, columns(name) + 4);
-  const int minWidth = std::max(suggestedWidth, captionWidth + 8);
+  // Keep the key hint and the caret visible even if the stacked URL
+  // has a wider caption. Reserve the same space when clearing a saved key.
+  const auto keep = TerminalText::tr("Blank keeps key");
+  const auto optional = TerminalText::tr("If required");
+  const auto remove = TerminalText::tr("F5 removes key");
+  const int keyHint =
+      std::max({columns(keep), columns(optional), columns(remove)}) + 1;
+  const int keyLabel = columns(names.back()) + 4;
+  const int minWidth =
+      std::max({suggestedWidth, captionWidth + 8, keyLabel + keyHint});
   const int column = std::min({width, 66, std::max(width - 4, minWidth)});
   const int inset = std::clamp(column - suggestedWidth, 0, 3);
   captionWidth = std::min(captionWidth, std::max(1, column - 8));
+  const int keyCaption =
+      std::min(captionWidth, std::max(keyLabel, column - keyHint));
   const bool spacious = height >= 10;
   // Keep the compact layout stable when switching fields or accepting
   // a suggestion. Field labels vary in width with the interface language.
@@ -1996,13 +2007,17 @@ Element WorkspaceScreen::providerView(int width, int height) {
   const int hintWidth = column - (spacious ? inset : captionWidth) - 1;
   if (columns(hints[2]) > hintWidth)
     hints[2] = TerminalText::tr("ID or F3");
-  if (columns(hints[3]) > hintWidth)
-    hints[3] = savedKey ? TerminalText::tr("Blank keeps key")
-                        : TerminalText::tr("If required");
   if (columns(hints[2]) > hintWidth)
     hints[2] = "F3";
-  if (columns(hints[3]) > hintWidth)
-    hints[3] = QString::fromStdString(clipped(hints[3], hintWidth));
+  const int keySpace = column - (spacious ? inset : keyCaption) - 1;
+  // Show a pending removal in the field itself. An extra row can push
+  // the protocol out of a short form or disappear when focus moves.
+  if (ClearKey)
+    hints[3] = remove;
+  else if (columns(hints[3]) > keySpace)
+    hints[3] = savedKey ? keep : optional;
+  if (columns(hints[3]) > keySpace)
+    hints[3] = QString::fromStdString(clipped(hints[3], keySpace));
   const auto editHint = ReplaceDefaultUrl && ProviderInputs[1]->Active()
                             ? TerminalText::tr("Type to replace")
                             : TerminalText::tr("Ctrl-U Clear");
@@ -2032,12 +2047,12 @@ Element WorkspaceScreen::providerView(int width, int height) {
     auto focus = [this, i] { ProviderInputs[i]->TakeFocus(); };
     if (active)
       caption |= color(Accent) | bold;
-    auto input =
-        i == 1 && active && ReplaceDefaultUrl
-            ? hbox({text(ProviderValues[i]) | bgcolor(Color::RGB(88, 88, 88)) |
-                        bold,
-                    filler()})
-            : inputView(ProviderInputs[i], ProviderValues[i], hints[i]);
+    auto input = i == 1 && active && ReplaceDefaultUrl
+                     ? hbox({text(ProviderValues[i]) |
+                                 bgcolor(Color::RGB(88, 88, 88)) | bold,
+                             filler()})
+                     : inputView(ProviderInputs[i], ProviderValues[i], hints[i],
+                                 i == 3 && ClearKey ? Gold : Muted);
     input |= xflex;
     if (active)
       input |= bgcolor(Panel);
@@ -2056,8 +2071,9 @@ Element WorkspaceScreen::providerView(int width, int height) {
       form.push_back(clickable(hbox({text(std::string(inset, ' ')), input}),
                                names[i], focus));
     } else {
+      const int labelWidth = i == 3 ? keyCaption : captionWidth;
       form.push_back(
-          clickable(hbox({caption | size(WIDTH, EQUAL, captionWidth), input}),
+          clickable(hbox({caption | size(WIDTH, EQUAL, labelWidth), input}),
                     names[i], focus));
     }
   }
@@ -2068,10 +2084,7 @@ Element WorkspaceScreen::providerView(int width, int height) {
                              ? TerminalText::tr("← → Switch")
                              : editHint) |
                    color(Muted));
-  if (ClearKey)
-    form.push_back(label(guiText("ModelSettings", "Remove saved key")) |
-                   color(Gold));
-  else if (height >= 15 && !Client.credentialStatus().isEmpty())
+  if (!ClearKey && height >= 15 && !Client.credentialStatus().isEmpty())
     form.push_back(label(Client.credentialStatus()) | color(Muted));
   return vbox(std::move(form)) | size(WIDTH, EQUAL, column) | yframe | center |
          flex;

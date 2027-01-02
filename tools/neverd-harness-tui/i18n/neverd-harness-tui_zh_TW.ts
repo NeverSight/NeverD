@@ -766,6 +766,10 @@ F10      結束
       <translation>輸入 ID 或按 F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 將移除金鑰</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
       <translation>留空保留金鑰</translation>
     </message>

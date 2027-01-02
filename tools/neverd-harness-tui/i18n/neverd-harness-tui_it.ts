@@ -766,8 +766,12 @@ F10      Esci
       <translation>ID o F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 elimina</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
-      <translation>Vuoto: mantieni</translation>
+      <translation>Come prima</translation>
     </message>
     <message>
       <source>If required</source>

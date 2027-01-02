@@ -766,8 +766,12 @@ F10      終了
       <translation>ID または F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 でキー削除</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
-      <translation>空欄でキーを維持</translation>
+      <translation>空欄で保持</translation>
     </message>
     <message>
       <source>If required</source>

@@ -28,7 +28,8 @@ def serve(root):
         if call["command"] == "initialize":
             project = dict(id="project", title="Sign-in fixture", directory=str(root / "book"),
                            sessionTitle="Offline notes", sessionId="")
-            profile = dict(protocol="chat-completions", url="http://127.0.0.1", model="fixture")
+            profile = dict(protocol="chat-completions", url="http://127.0.0.1",
+                           model="fixture", hasKey=True)
             emit("workspace_state", values=dict(activeId=project["id"], activeProject=project,
                  projects=[project], modelSettings=profile, subscriptionLogin=dict(status="idle")))
             emit("ready", protocol=1)
@@ -82,7 +83,32 @@ def exercise(tui, cli, root, server):
     backend.chmod(0o700)
     with patch.dict(os.environ, PATH=str(folder)), terminal(program, root) as view:
         view.expect("Offline notes")
-        view.write(F9 + F6)
+        # The fixture only reports that a key exists. Focusing the empty
+        # input must leave the whole retention hint alongside the caret.
+        view.write(F9)
+        view.expect("Leave blank to keep the saved key")
+        view.resize(28, 8)
+        view.expect("chat-completions", "API key", "Blank keeps key")
+        view.write(b"\t\t\t")
+        view.expect("▎Blank keeps key")
+        view.resize(125)
+        view.expect("▎Leave blank to keep the saved key")
+
+        view.write(F6 + b"remove saved key\r")
+        view.expect("Remove saved key", "Y Confirm", "http://127.0.0.1")
+        view.write(b"y")
+        view.expect("F5 removes key", absent=("Leave blank to keep",))
+        view.resize(28, 8)
+        view.expect("Protocol", "chat-completions", "API key", "F5 removes key")
+        view.write(b"\t")
+        view.expect("▎F5 removes key")
+        view.write(b"mask")
+        view.expect("••••", absent=("mask", "F5 removes key"))
+        view.write(b"\x15")
+        view.expect("▎Blank keeps key", absent=("F5 removes key",))
+        view.resize(125)
+        view.expect("▎Leave blank to keep the saved key")
+        view.write(F6)
         view.expect("Sign in with OpenCode Go")
         view.write(b"sign in with opencode go\r")
         view.expect("Fixture expired", "Enter Try again")
