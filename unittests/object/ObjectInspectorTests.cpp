@@ -165,6 +165,8 @@ TEST_F(ObjectInspector, BuildManifestDoesNotDependOnJSONWhitespace) {
     ASSERT_NE(Version, nullptr);
     EXPECT_EQ(Version->getString("version"), "5.3.4");
     EXPECT_EQ(Version->getInteger("changelist"), 21);
+    EXPECT_EQ(Version->getString("branch"), "sample");
+    EXPECT_FALSE(Version->getString("build_id"));
   }
 
   write("other.version", Manifest);
@@ -173,6 +175,32 @@ TEST_F(ObjectInspector, BuildManifestDoesNotDependOnJSONWhitespace) {
       "Build.version",
       R"({"BranchName":"sample","MajorVersion":5,"MinorVersion":3,"PatchVersion":4,"Changelist":-1})");
   EXPECT_EQ(code(query("Build.version", json::Object{})), "malformed");
+}
+
+TEST_F(ObjectInspector, BuildManifestReportsDeclaredModuleIdentity) {
+  write("Build.version",
+        R"({"BranchName":"sample","MajorVersion":5,"MinorVersion":3,"PatchVersion":4,"Changelist":0,"BuildId":"example-build-id"})");
+  const auto Report = query("Build.version", json::Object{});
+  const auto *Summary = Report.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  const auto *Version = Summary->getObject("unreal_build");
+  ASSERT_NE(Version, nullptr);
+  EXPECT_EQ(Version->getString("version"), "5.3.4");
+  EXPECT_EQ(Version->getString("branch"), "sample");
+  EXPECT_EQ(Version->getString("build_id"), "example-build-id");
+  EXPECT_FALSE(Version->getInteger("changelist"));
+
+  for (StringRef Id : {"null", "123", "\"\""}) {
+    write("Build.version",
+          (Twine(R"({"BranchName":"sample","MajorVersion":5,"MinorVersion":3,"PatchVersion":4,"Changelist":0,"BuildId":)") +
+           Id + "}").str());
+    const auto Invalid = query("Build.version", json::Object{});
+    const auto *InvalidSummary = Invalid.getObject("summary");
+    ASSERT_NE(InvalidSummary, nullptr);
+    const auto *InvalidBuild = InvalidSummary->getObject("unreal_build");
+    ASSERT_NE(InvalidBuild, nullptr);
+    EXPECT_FALSE(InvalidBuild->getString("build_id"));
+  }
 }
 
 TEST_F(ObjectInspector, NativeStubKeepsItsReaderUnderAManifestName) {
