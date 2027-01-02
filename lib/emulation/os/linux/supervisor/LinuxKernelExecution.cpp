@@ -145,7 +145,7 @@ struct Configuration {
   std::optional<IntegerABI> CDeclEntry;
   bool ReturnU64 = false;
   uint64_t Memory = limits::emulation::kLinuxKernelDefaultRAM;
-  uint64_t HeapSize = 0;
+  uint64_t HeapSize = 0, VmallocSize = 0;
   uint8_t HeapFill = 0;
   KernelHeap::NodeABI HeapNode;
   std::map<uint64_t, uint64_t> Caches;
@@ -161,7 +161,7 @@ struct Configuration {
     return ReservedBytes + Imports.MappedBytes + Tree.Data.size() +
            (DMI ? DMI->bytes().size() : 0) + Firmware.Reserved +
            IOMappings.reserved() + Drivers.reservedBytes() + HeapSize +
-           CurrentTask.size() + PerCPU.size() + UserPages.size() +
+           VmallocSize + CurrentTask.size() + PerCPU.size() + UserPages.size() +
            (Caches.empty() ? 0 : PageSize) + (Time.Jiffies ? PageSize : 0) +
            Timers.reservedBytes() + DeferredWork.reservedBytes() +
            (DeviceNames ? PageSize : 0) + (ShadowCallStack ? 2 * PageSize : 0) +
@@ -443,8 +443,9 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     auto *H = O->getObject("heap");
     if (!H || !H->get("size") || !H->get("fill"))
       return failure("heap requires size and fill");
-    if (auto E = keys(*H, {"size", "fill", "kmalloc_caches", "linked_imports",
-                           "slab_buckets", "kvmalloc_align_arg"}))
+    if (auto E =
+            keys(*H, {"size", "fill", "vmalloc_size", "kmalloc_caches",
+                      "linked_imports", "slab_buckets", "kvmalloc_align_arg"}))
       return std::move(E);
     if (auto E = positive(*H, "size", C.HeapSize,
                           limits::emulation::kLinuxKernelMaxHeap))
@@ -453,6 +454,15 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
         C.HeapSize >= C.Memory - ReservedBytes)
       return failure("heap size must fit memory_limit and be a power of two in "
                      "whole pages");
+    if (H->get("vmalloc_size")) {
+      if (auto E = positive(*H, "vmalloc_size", C.VmallocSize,
+                            limits::emulation::kLinuxKernelMaxHeap))
+        return std::move(E);
+      if (C.VmallocSize % PageSize ||
+          C.VmallocSize + C.HeapSize > limits::emulation::kLinuxKernelMaxHeap)
+        return failure("heap.vmalloc_size must use whole pages and fit the "
+                       "combined heap limit");
+    }
     auto Fill = number(H->get("fill"), "fill");
     if (!Fill)
       return Fill.takeError();
@@ -1630,6 +1640,11 @@ struct Observation {
       for (auto [Key, Field] : HeapArguments)
         if (auto Present = H.Node.*Field)
           (*O.getObject("heap"))[Key] = *Present;
+      if (H.VmallocSize) {
+        auto *Fields = O.getObject("heap");
+        (*Fields)["vmalloc_base"] = hex(H.vmallocBase());
+        (*Fields)["vmalloc_size"] = hex(H.VmallocSize);
+      }
       if (H.Managed) {
         auto *Fields = O.getObject("heap");
         (*Fields)["managed_allocations"] = hex(H.Managed);
@@ -2149,6 +2164,18 @@ public:
       State->Services.UserBuffer.Size = Config.UserPages.size();
       Private.push_back(
           {KernelUserBuffer::Base, Read | Write, Config.UserPages});
+    }
+    std::vector<uint8_t> Virtual;
+    if (Config.VmallocSize) {
+      auto Page = State->Services.KernelPageSize;
+      if (!Page || Config.VmallocSize % *Page)
+        return failure("heap.vmalloc_size requires whole guest pages with a "
+                       "known kernel_page_size");
+      auto &Heap = State->Services.Heap;
+      Heap.VmallocSize = Config.VmallocSize;
+      Heap.VmallocPage = *Page;
+      Virtual.assign(Heap.VmallocSize, Config.HeapFill);
+      Private.push_back({Heap.vmallocBase(), Read | Write, Virtual});
     }
     std::vector<uint8_t> Arena(Config.HeapSize, Config.HeapFill);
     if (!Arena.empty()) {

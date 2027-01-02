@@ -13082,6 +13082,42 @@ TEST(X86LinuxKernelSource, PausedReaderComparesItsOwnSequenceWord) {
     }
 }
 
+TEST(X86LinuxKernelSource, PausedReaderRechecksTheSameSequenceField) {
+  enum class Path { Retry, OtherField, OtherBase, OtherValue, NoPause };
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (auto P : {Path::Retry, Path::OtherField, Path::OtherBase,
+                   Path::OtherValue, Path::NoPause}) {
+      SCOPED_TRACE(unsigned(A));
+      SCOPED_TRACE(unsigned(P));
+      // jmp poll; spin: pause; poll: mov ecx,[arg+disp]; test cl,1;
+      // jnz spin; mov edx,[arg+disp]; cmp edx,ecx; jne poll; ret
+      uint8_t Base = A == Arch::X86 ? 0 : 7; // EAX or RDI
+      uint8_t Again = P != Path::OtherBase ? Base : A == Arch::X86 ? 2 : 6;
+      std::vector<uint8_t> Code = {
+          0xeb, 2,    0xf3, 0x90, 0x8b, uint8_t(0x88 | Base),  0, 0, 0, 0, 0xf6,
+          0xc1, 1,    0x75, 0xf3, 0x8b, uint8_t(0x90 | Again), 0, 0, 0, 0, 0x39,
+          0xca, 0x75, 0xeb, 0xc3};
+      if (P == Path::NoPause)
+        Code[2] = 0x90;
+      if (P == Path::OtherValue)
+        Code[22] = 0xc2;
+      llvm::support::endian::write32le(Code.data() + 6, 0x128);
+      llvm::support::endian::write32le(Code.data() + 17,
+                                       P == Path::OtherField ? 0x12c : 0x128);
+      auto I = linkedSiteImage(A, std::move(Code), ".rodata", 8);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        unsigned Observed = 0;
+        for (const auto &Block : F.Blocks)
+          for (const auto &Op : Block.Ops)
+            if (!Op.Dead && Op.Opcode == NdOp::LOAD && Op.SourceObserved)
+              ++Observed;
+        EXPECT_EQ(Observed, P == Path::Retry ? 2u : 0u) << Text.str();
+        if (P == Path::Retry)
+          EXPECT_GE(Text.count("volatile"), 2u) << Text.str();
+      });
+    }
+}
+
 TEST(X86LinuxKernelSource, RecomputedFieldGuardRequiresTheSameDisplacement) {
   for (Arch A : {Arch::X86, Arch::X64})
     for (bool Same : {true, false}) {

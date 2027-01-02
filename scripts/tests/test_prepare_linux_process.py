@@ -307,6 +307,90 @@ class KernelFormatTests(unittest.TestCase):
                                       "aarch64")
 
 
+class KernelDeviceNameTests(unittest.TestCase):
+    def run_probe(self, arch, fault=None, explicit=False):
+        width = 4 if arch == "x86" else 8
+        offsets = [width * k for k in (3, 1, 4)]
+        base = 0x11000 if width == 4 else 0xffff800000010000
+        order = ("driver", "bus", "class")
+        owners = ("device_driver", "bus_type", "class")
+        self.seen = set()
+
+        def field(name, offset, spelling):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8, size=width, type=spelling)
+
+        def record(name, size, members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=members)
+
+        records = [record("device", 6 * width, [field(key, offset, f"struct {tag} *")
+                                               for key, tag, offset in zip(order, owners, offsets)])]
+        records.extend(record(name, 2 * width, [field("name", 0, "const char *")]) for name in owners)
+
+        def request(op, **kw):
+            if op == "lookup":
+                self.assertEqual(kw, {"instance_id": "core", "symbol": "dev_driver_string"})
+                return {"found": fault != "missing", "address": "0x1000"}
+            if op == "read":
+                self.assertEqual(kw, {"address": "0x8000", "size": 1})
+                return {"bytes_hex": "78" if fault == "empty" else "00"}
+            if op == "invoke":
+                call = kw["invocation"]
+                self.assertEqual(call["entry"], "0x1000")
+                self.assertEqual(call["abi"], verify_cli.KERNEL_ABI[arch])
+                self.assertEqual(call["arguments"], [{"buffer": 0}])
+                buffer, = call["buffers"]
+                self.assertTrue(buffer["capture"])
+                raw = bytearray.fromhex(buffer["input_hex"])
+                self.assertEqual(len(raw), buffer["size"])
+                for ptr in buffer.get("pointers", []):
+                    at = ptr["at"]
+                    self.assertEqual(ptr["buffer"], 0)
+                    raw[at:at + width] = (base + ptr["offset"]).to_bytes(width, "little")
+
+                def word(at):
+                    return int.from_bytes(raw[at:at + width], "little")
+
+                values = []
+                for name, at in zip(order, offsets):
+                    owner = word(at)
+                    address = word(owner - base) if owner else None
+                    if address:
+                        self.assertEqual(raw[address - base:].split(b"\0")[0], name.encode("ascii"))
+                    values.append(address)
+                self.seen.add(tuple(values))
+                value = next((p for p in values if p is not None), 0x8000)
+                if fault == "skip_null" and value == 0:
+                    value = next((p for p in values if p), 0)
+                if fault == "copy" and value not in (0, 0x8000):
+                    value += 1
+                if fault == "overwrite":
+                    raw[-1] ^= 1
+                self.result = {"value": hex(value), "buffers": [{"bytes_hex": raw.hex(), "address": hex(base)}]}
+                return {}
+            self.assertEqual(op, "run")
+            return {"reason": "invocation_complete", "invocation": self.result}
+
+        return verify_cli.check_device_names(request, arch, None if explicit else records,
+                                              offsets if explicit else None)
+
+    def test_three_owners_and_pointer_identity_on_every_abi(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            for explicit in (False, True):
+                with self.subTest(arch=arch, explicit=explicit):
+                    result = self.run_probe(arch, explicit=explicit)
+                    self.assertEqual(result["calls"], 27)
+                    self.assertEqual(len(self.seen), 27)
+                    self.assertEqual(result["layout"], "explicit" if explicit else "btf")
+
+    def test_rejects_changed_pointers_and_out_of_range_layouts(self):
+        for fault in ("missing", "empty", "skip_null", "copy", "overwrite"):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                self.run_probe("x86_64", fault=fault)
+        for offsets in ([0, 8], [8, 4, 8], [-4, 4, 8], [8, 3, 4], [0, 4, 65536]):
+            with self.subTest(offsets=offsets), self.assertRaises(ValueError):
+                verify_cli.check_device_names(None, "x86", None, offsets)
+
+
 class KernelByteSearchTests(unittest.TestCase):
     def run_probe(self, arch, narrow=True, bcmp=True, fault=None):
         names = ["memchr", "memchr_inv", "memscan", "bcmp"]
@@ -435,7 +519,8 @@ class KernelRCUReadTests(unittest.TestCase):
 
     def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
         options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
-                                     shadow_call_stack=False, mount_options=False, byte_search=False, snprintf=False)
+                                     shadow_call_stack=False, mount_options=False, byte_search=False, snprintf=False,
+                                     device_names=False)
         with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
             verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
 
@@ -2943,6 +3028,26 @@ class ModuleImageTests(unittest.TestCase):
         for key in ("layout_reader", "queue_reader", "per_cpu_reader", "import_reader"):
             with self.assertRaisesRegex(ValueError, "standalone"):
                 module_options(self.kernel, self.module, {}, kernel_id="core", **{key: dict})
+
+    def test_virtual_heap_shares_the_budget_and_uses_the_guest_page_size(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, module = dict(self.kernel, arch=arch), dict(self.module, arch=arch)
+            page = 16384 if arch == "aarch64" else 4096
+            if arch == "aarch64":
+                kernel["linux_config"] = {"features": {"CONFIG_ARM64_16K_PAGES": "y"}}
+            heap = dict(size=4096, fill=165, vmalloc_size=hex(3 * page))
+            opts = {"environment": dict(heap=heap)}
+            result = module_options(kernel, module, opts)
+            self.assertEqual(result["environment"]["heap"], heap)
+            self.assertEqual(result["environment"]["kernel_page_size"], page)
+            for size in (True, 0, None, page - 1, page + 4095, 64 << 20):
+                bad = {"environment": dict(heap=dict(heap, vmalloc_size=size))}
+                with self.subTest(arch=arch, size=size), self.assertRaisesRegex(ValueError, "vmalloc_size"):
+                    module_options(kernel, module, bad)
+        with self.assertRaisesRegex(ValueError, "kernel_page_size"):
+            module_options(self.kernel, self.module, opts)
+        opts["environment"]["kernel_page_size"] = 16384
+        self.assertEqual(module_options(self.kernel, self.module, opts)["environment"]["heap"], heap)
 
     def test_linked_heap_is_scoped_to_module_ids(self):
         links = {"phy": ["__kmalloc", "kmalloc_trace", "kfree"]}

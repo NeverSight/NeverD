@@ -123,14 +123,24 @@ void paintOccurrence(QPainter &painter, QStyleOptionViewItem item, int start,
   const auto code = leftToRight(label);
   if (code != label)
     ++start;
-  auto hit = matchFormat();
   const bool selected = item.state & QStyle::State_Selected;
-  if (selected)
-    hit.setFontUnderline(true);
   const auto ink = selected ? Theme::instance().chrome("ListSelectionText")
                             : item.palette.color(QPalette::Text);
-  paintMarked(painter, rect, item.font, code, {{start, length, hit}}, ink,
-              item.direction);
+  paintMatchRanges(painter, rect, item.font, code, {{start, length}}, ink,
+                   item.direction, selected);
+}
+
+void paintMatchRanges(QPainter &painter, const QRect &rect, const QFont &font,
+                      const QString &label, const QList<QPair<int, int>> &runs,
+                      const QColor &ink, Qt::LayoutDirection direction,
+                      bool selected) {
+  auto hit = matchFormat();
+  if (selected)
+    hit.setFontUnderline(true);
+  QList<QTextLayout::FormatRange> marks;
+  for (const auto &[start, length] : runs)
+    marks.append({start, length, hit});
+  paintMarked(painter, rect, font, label, marks, ink, direction);
 }
 
 void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,

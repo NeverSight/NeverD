@@ -34580,17 +34580,17 @@
           "report": ["x0"],
           "after": [["x0", "0x1ffffffff"]],
           "note": {
-            "en": "Result: x0 = 1 + 0xffffffff * 2 = 0x1fffffffd. w1 and w2 are zero-extended to 64 bits before they are multiplied, and the product is added to x3.",
-            "zh-CN": "结果：x0 = 1 + 0xffffffff * 2 = 0x1fffffffd。w1 和 w2 先被零扩展到 64 位再相乘，乘积再加上 x3。",
-            "zh-TW": "結果：x0 = 1 + 0xffffffff * 2 = 0x1fffffffd。w1 和 w2 先被零擴展到 64 位元再相乘，乘積再加上 x3。",
-            "ja": "結果: x0 = 1 + 0xffffffff * 2 = 0x1fffffffd。w1 と w2 は 64 ビットにゼロ拡張されてから乗算され、積が x3 に加算されます。",
-            "ko": "결과: x0 = 1 + 0xffffffff * 2 = 0x1fffffffd. w1과 w2는 64비트로 0 확장된 뒤 곱해지고, 곱이 x3에 더해집니다.",
-            "fr": "Résultat : x0 = 1 + 0xffffffff * 2 = 0x1fffffffd. w1 et w2 sont étendus par des zéros sur 64 bits avant d'être multipliés, puis le produit est ajouté à x3.",
-            "de": "Ergebnis: x0 = 1 + 0xffffffff * 2 = 0x1fffffffd. w1 und w2 werden vor der Multiplikation auf 64 Bit nullerweitert, das Produkt wird zu x3 addiert.",
-            "es": "Resultado: x0 = 1 + 0xffffffff * 2 = 0x1fffffffd. w1 y w2 se extienden con ceros a 64 bits antes de multiplicarse y el producto se suma a x3.",
-            "it": "Risultato: x0 = 1 + 0xffffffff * 2 = 0x1fffffffd. w1 e w2 vengono estesi con zeri a 64 bit prima di essere moltiplicati e il prodotto viene sommato a x3.",
-            "ru": "Результат: x0 = 1 + 0xffffffff * 2 = 0x1fffffffd. w1 и w2 дополняются нулями до 64 бит, затем перемножаются, а произведение прибавляется к x3.",
-            "ar": "النتيجة: x0 = 1 + 0xffffffff * 2 = 0x1fffffffd. تُمدَّد w1 وw2 بالأصفار إلى 64 بتًا قبل ضربهما، ثم يُضاف الناتج إلى x3."
+            "en": "Result: x0 = 1 + 0xffffffff * 2 = 0x1ffffffff. w1 and w2 are zero-extended to 64 bits before they are multiplied, and the product is added to x3.",
+            "zh-CN": "结果：x0 = 1 + 0xffffffff * 2 = 0x1ffffffff。w1 和 w2 先被零扩展到 64 位再相乘，乘积再加上 x3。",
+            "zh-TW": "結果：x0 = 1 + 0xffffffff * 2 = 0x1ffffffff。w1 和 w2 先被零擴展到 64 位元再相乘，乘積再加上 x3。",
+            "ja": "結果: x0 = 1 + 0xffffffff * 2 = 0x1ffffffff。w1 と w2 は 64 ビットにゼロ拡張されてから乗算され、積が x3 に加算されます。",
+            "ko": "결과: x0 = 1 + 0xffffffff * 2 = 0x1ffffffff. w1과 w2는 64비트로 0 확장된 뒤 곱해지고, 곱이 x3에 더해집니다.",
+            "fr": "Résultat : x0 = 1 + 0xffffffff * 2 = 0x1ffffffff. w1 et w2 sont étendus par des zéros sur 64 bits avant d'être multipliés, puis le produit est ajouté à x3.",
+            "de": "Ergebnis: x0 = 1 + 0xffffffff * 2 = 0x1ffffffff. w1 und w2 werden vor der Multiplikation auf 64 Bit nullerweitert, das Produkt wird zu x3 addiert.",
+            "es": "Resultado: x0 = 1 + 0xffffffff * 2 = 0x1ffffffff. w1 y w2 se extienden con ceros a 64 bits antes de multiplicarse y el producto se suma a x3.",
+            "it": "Risultato: x0 = 1 + 0xffffffff * 2 = 0x1ffffffff. w1 e w2 vengono estesi con zeri a 64 bit prima di essere moltiplicati e il prodotto viene sommato a x3.",
+            "ru": "Результат: x0 = 1 + 0xffffffff * 2 = 0x1ffffffff. w1 и w2 дополняются нулями до 64 бит, затем перемножаются, а произведение прибавляется к x3.",
+            "ar": "النتيجة: x0 = 1 + 0xffffffff * 2 = 0x1ffffffff. تُمدَّد w1 وw2 بالأصفار إلى 64 بتًا قبل ضربهما، ثم يُضاف الناتج إلى x3."
           }
         }
       ],

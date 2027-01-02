@@ -821,6 +821,7 @@ private slots:
       QVERIFY(option->width() >= option->sizeHint().width());
     QVERIFY(scope->height() >= scope->heightForWidth(scope->width()));
     QVERIFY(input->y() > scope->geometry().bottom());
+    QCOMPARE(input->geometry().left(), dialog.layout()->contentsRect().left());
     QVERIFY(edge->y() > wrap->geometry().bottom());
     const int narrowHeight = dialog.minimumHeight();
     dialog.resize(dialog.sizeHint().width(), narrowHeight);
@@ -846,6 +847,11 @@ private slots:
     auto *edge = dialog.findChild<QLabel *>("findInViewBoundary");
     auto *status = dialog.findChild<QLabel *>("findInViewStatus");
     QVERIFY(input && wrap && edge && status);
+    QLabel *caption = nullptr;
+    for (auto *label : dialog.findChildren<QLabel *>())
+      if (label->buddy() == input)
+        caption = label;
+    QVERIFY(caption);
     wrap->setChecked(false);
     input->setText("width");
     QTRY_COMPARE(text->selectedText(), QStringLiteral("width"));
@@ -860,6 +866,10 @@ private slots:
       QVERIFY(input->accessibleDescription().contains(status->text()));
       dialog.layout()->activate();
       QVERIFY(!edge->geometry().intersects(status->geometry()));
+      QVERIFY(caption->geometry().bottom() < input->y());
+      const auto content = dialog.layout()->contentsRect();
+      QCOMPARE(input->geometry().left(), content.left());
+      QCOMPARE(input->geometry().right(), content.right());
       const auto folder = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
       if (!folder.isEmpty())
         QVERIFY(dialog.grab().save(folder + "/find-end-" + code + ".png"));

@@ -893,8 +893,14 @@ def vector_state_sources(neverd, folder, tag, version, entries, *, check_extents
                 if types is not None:
                     assert sizes[at] == 4 * len(body), (name, sizes[at], 4 * len(body))
         for (at, _), (name, _, types) in zip(bodies, entries):
-            for text in kernel_sources(neverd, opts, base + at, folder / (tag + ".c")):
+            sources = kernel_sources(neverd, opts, base + at, folder / (tag + ".c"))
+            for index, text in enumerate(sources):
                 assert "__builtin_trap(" not in text, text
+                # LLVM renames arguments. The plain C export retains the source names.
+                if index == 0 and types and name.endswith(
+                        ("sve_save_state", "sve_load_state", "sve_restore_state")):
+                    first, second = ("sve_pffr", "fpsr") if name.startswith("__") else ("state", "pfpsr")
+                    assert re.search(rf"void {name}\(void\* {first}, uint32_t\* {second}[,)]", text), text
                 yield name, types, text
 
 

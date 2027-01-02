@@ -1125,17 +1125,25 @@ bool setRoutineHint(AArch64LinuxRoutineABI ABI, bool VariadicForwarder,
   } else if (ABI == AArch64LinuxRoutineABI::SVEStatePair ||
              ABI == AArch64LinuxRoutineABI::SVESaveFFR ||
              ABI == AArch64LinuxRoutineABI::SVELoadFFR ||
-             ABI == AArch64LinuxRoutineABI::SVELoadQuads) {
+             ABI == AArch64LinuxRoutineABI::SVELoadQuads ||
+             ABI == AArch64LinuxRoutineABI::SVEHypStatePair ||
+             ABI == AArch64LinuxRoutineABI::SVEHypSaveFFR ||
+             ABI == AArch64LinuxRoutineABI::SVEHypRestoreFFR) {
+    using Kind = AArch64LinuxRoutineABI;
+    const bool Hyp = ABI == Kind::SVEHypStatePair ||
+                     ABI == Kind::SVEHypSaveFFR ||
+                     ABI == Kind::SVEHypRestoreFFR;
     Hint.ReturnType = NdType::makeVoid();
-    Hint.Parameters = {{"state", NdType::makePtr(NdType::makeVoid())},
-                       {"pfpsr", NdType::makePtr(U32)}};
-    if (ABI == AArch64LinuxRoutineABI::SVELoadQuads)
+    Hint.Parameters = {
+        {Hyp ? "sve_pffr" : "state", NdType::makePtr(NdType::makeVoid())},
+        {Hyp ? "fpsr" : "pfpsr", NdType::makePtr(U32)}};
+    if (ABI == Kind::SVELoadQuads)
       Hint.Parameters.push_back({"vq_minus_1", Word});
-    else if (ABI != AArch64LinuxRoutineABI::SVEStatePair)
-      Hint.Parameters.push_back({ABI == AArch64LinuxRoutineABI::SVESaveFFR
-                                     ? "save_ffr"
-                                     : "restore_ffr",
-                                 NdType::makeInt(4, true)});
+    else if (ABI != Kind::SVEStatePair && ABI != Kind::SVEHypStatePair) {
+      const bool Save = ABI == Kind::SVESaveFFR || ABI == Kind::SVEHypSaveFFR;
+      Hint.Parameters.push_back(
+          {Save ? "save_ffr" : "restore_ffr", NdType::makeInt(4, true)});
+    }
   } else if (ABI == AArch64LinuxRoutineABI::SVEFlushFFR) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"flush_ffr", NdType::makeInt(1, false)},

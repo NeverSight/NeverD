@@ -1621,11 +1621,15 @@ Commands and forms:
   Explain the existing size limit when exceeded and restore the hint and
   OK together when the size fits. Test both inputs, the limit, a larger
   product and a narrow translated form.
-- Two `QFormLayout`s in one column size two label columns: Edit function's
-  frame sizes started 17 pixels right of its name. Give every label of both
-  the wider width. When the sections share a parent, as in General
-  options, use one form with headings spanning both columns. Compare
-  leading edges, not left edges, in mirrored windows.
+- Use a single `QFormLayout` with headings spanning both columns in
+  Edit function and General options. Change a lower caption after opening
+  the dialog: its field and the name above should still line up. Measure
+  a full address in the polished field's code font, with its own insets,
+  not the dialog's average character width. At minimum width the segment
+  prefix and the last digit must both be visible. Repeat in a mirrored window.
+- Give the vertical scrollbar its space in the outer trailing margin of
+  General, not in the form. At a fixed width compare both edges of the
+  sample before and after overflow, including in a mirrored window.
 - Edit function keeps the same columns for editable names and read-only
   facts. A frameless read-only `QLineEdit` shows a known address or size
   on the form surface, selectable and copyable; focus and high contrast
@@ -1905,6 +1909,11 @@ action for both replacement and deletion.
   On Escape or an outside click, show the field's value again, which can
   differ from the application theme. Verify this without relying on a
   change signal: closing the list may not change the index at all.
+- Keep native group titles and keyboard associations for short paired
+  sections (Analysis and Options, Effects and Sample). Use `optionSection`
+  with zero inner layout margins instead of nested frames. Leave checkable
+  and untitled groups alone. Inset the selected rows in the three font
+  lists so even the high-contrast highlight clears the panel corners.
 - Caption the listing in Colors and Code font with its accessible name.
   Preserve the Qt font picker's separate writing-system sample and buttons.
   Leave a gap between the font fields and lists. Measure the change in the
@@ -1952,7 +1961,8 @@ action for both replacement and deletion.
 ### Find and string settings
 
 - In Find in view, pair the scope with the originating tab's glyph, not
-  the active tab of another pane. Narrow it with a long translation:
+  the active tab of another pane. Keep the query label and scope above
+  the full-width input. Narrow it with a long translation:
   wrap the scope beside its icon and move whole options to the next row.
   Widen it again without losing the match, focus or keyboard order.
   Keep the result on a line of its own:
@@ -2107,6 +2117,14 @@ action for both replacement and deletion.
 
 ### Filtered lists and previews
 
+- In Shortcuts and Plugin manager, compare the same column edges with
+  a full list, one match, no matches and the original list restored.
+  Reserve scrollbar space without drawing a full-height idle thumb. In
+  a mirrored header drag the left edge of a column, not its neighbour.
+- In the type chooser, search for `LIST` in `_LIST_ENTRY`. Shape the
+  identifier once and mark the matched range with the filter ink.
+  Underline it when selected or in high contrast. Changing the font
+  weight mid-word can move or truncate the suffix.
 - In a report with a filter and a detail pane, let Up, Down and page keys
   browse without leaving the filter. Show matches out of the total while
   narrowing. Clear stale details on no matches; restore a real selection
@@ -2350,6 +2368,10 @@ action for both replacement and deletion.
   canvas. Check the fifth row again after changing the reading size.
   Align a header's processor value with the fields that follow it. Let a
   long translated label take its own row before clipping the input example.
+- Only reserve a feedback line for formats with live validation. Measure
+  an actual translated field caption: a fallback font can be taller than
+  the empty label's font. Let longer messages wrap, with the status icon
+  beside the first line. Verify the buttons stay put for a single line.
 - In **Load as**, distinguish a focused row from an explicit choice.
   A format inferred only from the name must not enable OK on open.
   Mark the first invalid field's label and show a short reason with a

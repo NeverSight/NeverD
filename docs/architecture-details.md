@@ -1669,6 +1669,17 @@ When a secondary argument register joins at a block that immediately sets
 R0 to a literal and calls, check whether the callee reads only R0. The
 explicit setup is a lower bound for this query, including when different
 join sites call the same entry. A missing callee input cannot erase it.
+A frame address formed in R3 and copied into R1 just before a word
+reload into R0 can leave a second copy live above the arguments. Ask the
+same reader about the two prepared words. Accept only an ordinary leaf
+with inputs in R0 and R1 and no other inputs. A higher input,
+a potential forwarding call, or a truncated path leaves the original
+argument recovery in place.
+For a Thumb BL after a store and a literal pair, an unrelated save can
+look like the beginning of the outgoing stack arguments. Query the
+callee before counting that save. A byte or halfword confined to one
+register still occupies the entire register slot. Bound argument count
+only; never truncate the value passed or change a literal-pool load.
 If a join takes R1 from an actual call clobber on one incoming edge,
 the R0 setup may follow a loop test. In that case the first instruction
 before the call may instead copy a register to R0 or load a full word
@@ -16667,6 +16678,14 @@ pipeline must also prove that the callee never reads the incoming `r0`
 and overwrites the whole register in the entry block. Later arguments
 keep their positions.
 
+The source projection asks a separate question about a byte parameter
+of a Thumb function. The low byte must be the only part read. A direct
+caller must extend a byte load into the whole argument register; other
+calls may also supply representable constants. Check every candidate BL
+at an actual instruction boundary in its caller. An ambiguous frame,
+conflicting use, patch or exhausted budget leaves a word in C. These
+observations do not rule out indirect callers or change the machine ABI.
+
 For the numeric helpers in `LibCCompilerRuntime.h`, both C routes count
 the input words of the base procedure call standard even in a VFP build.
 For example, `__aeabi_i2d` takes one word and `__aeabi_dadd` takes four.
@@ -17921,6 +17940,22 @@ A locally defined SSA version zero never acquires an entry identity, while
 independent explicit parameter uses remain eligible. Target-only calls without
 a complete zero-argument contract prevent a whole-function pointer-use proof.
 
+HighIR can refine a generic parameter from its callers' frames on
+SysV x86-64 ELF. Check every use of the parameter and every recovered
+direct call in a complete, unpatched unwind range. A callee that reads
+only mode, owner or group words can name a GNU `struct stat *` when a
+registered status routine received the same aligned frame address and
+a preserved register kept it on every path. Keep the actual load width,
+signedness and byte displacement. A type name is not a member layout.
+
+A low-byte zero test alone is not a Boolean. Require the caller to
+zero-extend a byte initialized to zero and passed by address to a local
+writer of one. Follow an exact private spill only if the original pointer
+is overwritten before another read and the reloaded pointer dies after
+the store. An unrelated overwrite, conflicting call or unresolved site
+withholds the hint. Neither observation changes physical register demand,
+certifies a private calling convention or permits a memory rewrite.
+
 Local MedIR address-role inference and direct-caller pointer propagation share
 an entry-value index. A call clobber, local definition or PHI owning SSA version
 zero cannot retype an incoming parameter merely by sharing its register.
@@ -17944,6 +17979,14 @@ at the first loop test, an unscaled sign or zero extension, and a unit
 update of that same index on the back edge. Only the first visit proves
 the base came from the parameter. A call on a later trip can change
 memory, so keep every reload rather than forwarding the entry value.
+
+When both words have pointer width, use the loop test to distinguish
+them. The index is the word initialized to zero in the preheader, used
+in the bound check and incremented on the only back edge. The other
+word must come from a whole entry parameter spill. The body must read a
+byte through their unscaled sum. Reject alternate entries, overlapping
+writes and ambiguous calls before the first read. This recovers a byte
+pointer, not a bound or an immutable value.
 
 When a stack argument advances in its own incoming slot, use the ABI's
 mutable home and entry-SP offsets. Require the very same reload to supply
@@ -24335,8 +24378,11 @@ other members, keep its alignment relative to the relocated byte array.
 A check after a traversal must see a possible change; neither duplicate
 the read nor split it into bytes.
 For a reader without a lock call, require both a PAUSE loop and a
-second edge that compares a fresh read of the same global word with
-the polled SSA value. A WARN checking a pointer against its own
+second edge that compares a fresh read of the same 32-bit word with
+the polled SSA value. Match a global address or the same SSA base,
+address width and field displacement. Preserve both reads so the C
+compiler cannot reuse the retry sample on the next iteration.
+A WARN checking a pointer against its own
 pointer-sized contents also observes the reload: a preceding store
 must not let the C compiler remove the warning and its continuation.
 
@@ -26352,8 +26398,11 @@ touches the environment itself. A source view built with
 recompiled C that must reproduce the flags and NaN bits of each
 instruction. HighIR folds a boolean combination of
 comparisons of one floating pair into the fewest comparisons that hold for
-the same orderings (`foldFloatRelation`). FAST reads the instructions by the
-same rules.
+the same orderings (`foldFloatRelation`). This includes equality of two
+zero-or-one flags. After an ARM floating comparison, `N == V` means greater
+or equal, but `Z || N != V` also accepts unordered operands. The fold keeps
+both sides' NaN cases and does not merge independent memory observations.
+FAST reads the instructions by the same rules.
 
 Legacy/VEX ADD/SUB/MUL/DIV/SQRT/MIN/MAX scalar and packed forms, plus packed
 HADD/HSUB and ADDSUB, extend this
@@ -27246,6 +27295,14 @@ a load and a scalar update. Keep both assignments in order on the right
 of `||`: their names can still be read after the second check. A failed
 first check must not touch memory. Keep separate tests for distinct
 return values, addressable storage, alternate entries or exception paths.
+
+In a sequence of Thumb status checks, a final comparison can survive
+even when success and failure now jump to the same return. HighC shows
+the nonzero exit followed by success only for a private word after
+repeated checks of that same callee. Decode the original call, register
+copy, comparison with zero and unconditional branch to the actual join.
+Do not infer a second machine edge. Each call still executes once, and
+the two returns keep their source locations.
 
 For a postincrement walk over fixed-width slots, a final equality with
 base plus a constant span can establish a trip count. Require a positive
@@ -32732,6 +32789,13 @@ operands' results to the machine width before converting to that width's
 signed type on two's complement targets. This keeps signed overflow out
 of the C arithmetic and needs no bit-cast macro in a copied function.
 
+For an ARM32 or x86-64 ELF function view, HighC can transfer a float or
+double between integer and floating registers with a C union of matching
+width. The initializer evaluates the source once. Reading the other member
+preserves the representation without the unit's bit-cast fallback. This
+does not replace a floating-to-integer conversion: the conversion helper
+still computes its result before the signed view of its bits.
+
 For ordinary FS/GS scalars HighC keeps Clang's target address spaces and
 uses GCC C's named segments when available. The packed, aliasing access
 preserves the segment even for unaligned addresses; passing that pointer
@@ -33496,6 +33560,13 @@ direct return from the same producer as the checked call, corroborates
 the status. Resolve this after propagating observed reads. A caller
 that simply forwards x0 gains no evidence from the wrapper's own check.
 
+In a single arm64 kernel function, a resumable warning can leave x0
+untouched on one path and clobbered by `__warn_printk` on the other.
+The fast pass can recover a void return if the declared logger is
+followed immediately by a verified warning at every such call. A
+written, consumed or forwarded result prevents this inference. The
+input still belongs in the signature when the guard reads it.
+
 In a complete arm64 kernel image, a function may call an optional
 callback and otherwise leave the incoming x0 untouched. The fast pass
 can infer `void` when the function has one strong global text label,
@@ -33674,6 +33745,13 @@ Compare the original types by ID, checking both IDs against the same
 BTF table. Duplicate names, external declarations and non-function
 records cannot supply IDs. A linear walk over the sorted entry addresses
 marks known functions before matching slots to bodies.
+
+When several functions share a name in an arm64 kernel Image, reserve
+the unsuffixed spelling for a sole strong global if every other address
+has a matching local definition in embedded kallsyms. Number the locals
+in address order and skip literal names already in use. Weak or conflicting
+labels keep the original order. This affects listing names only. Each
+address retains its own symbols and type evidence.
 
 A local definition in a checked range needs two other matching bodies.
 Each can be a local definition or a strong global accepted directly
@@ -35120,6 +35198,9 @@ A single load whose patch changes only ordering does not need two blocks.
 For an unsigned zero-offset LDR to LDAR or LDAR to LDAPR pair, the loader
 checks the width, address register, destination and unique ownership of
 both words. MedIR keeps one read with the capability and both orderings.
+A validated load supplies pointer evidence for the common address input
+and its full-width base through a single immediate field offset. The width,
+capability and ordering selector supply no pointer evidence.
 Both C writers emit the patch on that read. Only its explicit result can
 replace a register argument. An unrecognised pair is not proof that the
 word is immutable. In a typed leaf, a proven straight-line alternative

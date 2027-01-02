@@ -17,7 +17,7 @@ const GKIRules *gkiRules(AndroidGKIKernel Kernel) {
     SeparateExclusive, WaitState, NextArgs, ClampNth, StackNumber, Flags,      \
     Import, NonLeader, NameFirst, ExactWrite, Query, SelfGroup, FutexMode,     \
     ModeFirst, TimerIter, Epoll2, NullStat, ExtPolicy, RseqFields, MemFDExec,  \
-    RejectDirectoryCreate, StripNonotify, NoAppend)                            \
+    RejectDirectoryCreate, StripNonotify, NoAppend, Fchmod2)                   \
   case AndroidGKIKernel::Name: {                                               \
     static constexpr GKIRules Rules{                                           \
         Flags,                                                                 \
@@ -38,7 +38,8 @@ const GKIRules *gkiRules(AndroidGKIKernel Kernel) {
         MemFDExec,                                                             \
         RejectDirectoryCreate,                                                 \
         StripNonotify,                                                         \
-        NoAppend};                                                             \
+        NoAppend,                                                              \
+        Fchmod2};                                                              \
     return &Rules;                                                             \
   }
 #include "neverd/emulation/LinuxGKIKernels.def"
@@ -197,6 +198,8 @@ llvm::Error validateKernelOptions(const LinuxKernelOptions &Options) {
         Absent.contains(LinuxUnavailableSyscall::CloseRange) ||
         Absent.contains(LinuxUnavailableSyscall::Statx) ||
         Absent.contains(LinuxUnavailableSyscall::FaccessAt2) ||
+        (Rules->FchmodAt2 &&
+         Absent.contains(LinuxUnavailableSyscall::FchmodAt2)) ||
         (Rules->EpollPwait2 &&
          Absent.contains(LinuxUnavailableSyscall::EpollPwait2)))
       return failure(KernelOptions);
@@ -317,9 +320,11 @@ bool unavailableKernelService(
     ServiceKind Kind, const std::optional<LinuxKernelOptions> &Options) {
   if (!Options)
     return false;
-  if (Kind == ServiceKind::EpollPwait2 && Options->GKI)
+  if (Options->GKI &&
+      (Kind == ServiceKind::EpollPwait2 || Kind == ServiceKind::FchmodAt2))
     if (const auto *Rules = gkiRules(*Options->GKI))
-      return !Rules->EpollPwait2;
+      return Kind == ServiceKind::EpollPwait2 ? !Rules->EpollPwait2
+                                              : !Rules->FchmodAt2;
   switch (Kind) {
 #define NEVERD_LINUX_UNAVAILABLE_SYSCALL(Name, Label, X64, ARM, Count)         \
   case ServiceKind::Name:                                                      \

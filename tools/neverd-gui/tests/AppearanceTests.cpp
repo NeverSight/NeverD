@@ -2409,6 +2409,9 @@ private slots:
     auto *note = dialog.findChild<QLabel *>("note");
     auto *ok = dialog.findChild<QPushButton *>("ok");
     QVERIFY(list && modes && analysis && note && ok);
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    auto *debug = dialog.findChild<QCheckBox *>("debugInfo");
+    QVERIFY(buttons && debug);
     const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     const auto capture = [&](const QString &state) {
       if (!folder.isEmpty()) {
@@ -2420,6 +2423,8 @@ private slots:
     dialog.resize(1, dialog.height());
     QCoreApplication::processEvents();
     capture("header");
+    const auto firstOption = analysis->mapTo(&dialog, QPoint());
+    const auto acceptAt = ok->mapTo(&dialog, QPoint());
     auto *processor = dialog.findChild<QLabel *>("loadProcessor");
     QVERIFY(processor && processor->isVisible());
     auto *form = dialog.findChild<QFormLayout *>();
@@ -2443,6 +2448,10 @@ private slots:
     QTRY_VERIFY(note->isVisible() && !ok->isEnabled());
     QCoreApplication::processEvents();
     capture("invalid");
+    const auto optionOnError = analysis->mapTo(&dialog, QPoint());
+    const auto acceptOnError = ok->mapTo(&dialog, QPoint());
+    const bool singleLine = note->heightForWidth(note->width()) <=
+                            note->heightForWidth(QWIDGETSIZE_MAX);
     const bool besideField =
         modes->geometry().bottom() < note->y() &&
         note->geometry().bottom() < analysis->parentWidget()->y();
@@ -2477,6 +2486,13 @@ private slots:
     QTRY_VERIFY(!note->isVisible() && ok->isEnabled());
     QCoreApplication::processEvents();
     capture("large");
+    QCOMPARE(analysis->mapTo(&dialog, QPoint()).y(),
+             debug->mapTo(&dialog, QPoint()).y());
+    QVERIFY(!buttons->centerButtons());
+    if (singleLine) {
+      QCOMPARE(optionOnError, firstOption);
+      QCOMPARE(acceptOnError, acceptAt);
+    }
   }
 
   void loadListKeepsFiveCompleteRows() {
@@ -5765,6 +5781,57 @@ private slots:
     QTRY_VERIFY(format->width() >= format->sizeHint().width());
     QVERIFY(save->width() >= save->sizeHint().width());
     QVERIFY(status->height() >= status->heightForWidth(status->width()));
+  }
+
+  void functionBoundsFitBesideTranslatedCaptions_data() { addThemeChoices(); }
+
+  void functionBoundsFitBesideTranslatedCaptions() {
+    QFETCH(int, choice);
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    auto &theme = Theme::instance();
+    const auto saved = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(saved); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    FunctionEditDialog dialog(
+        QJsonObject{{"name", "read_record"}, {"purged_bytes", 16}},
+        QStringLiteral(".text.start:0000000000401000"),
+        QStringLiteral(".text.start:0000000000401040"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *name = dialog.findChild<QLineEdit *>("name");
+    auto *start = dialog.findChild<QLineEdit *>("start");
+    auto *end = dialog.findChild<QLineEdit *>("end");
+    auto *purged = dialog.findChild<QLineEdit *>("purged");
+    QVERIFY(name && start && end && purged);
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!folder.isEmpty()) {
+      QVERIFY(QDir().mkpath(folder));
+      QVERIFY(dialog.grab().save(folder + "/function-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    dialog.resize(1, 1);
+    dialog.layout()->activate();
+    // Even at minimum width, the segment and low digits must both fit.
+    const int inset =
+        ::neverd::limits::gui_config::kWorkbenchStyleFieldTextInset;
+    for (const auto *bound : {start, end}) {
+      QCOMPARE(bound->layoutDirection(), Qt::LeftToRight);
+      const int text = bound->fontMetrics().horizontalAdvance(bound->text());
+      QVERIFY(bound->width() >= text + 2 * inset);
+    }
+    // A wider caption in the lower group must also move the upper fields.
+    QLabel *caption = nullptr;
+    for (auto *label : dialog.findChildren<QLabel *>())
+      if (label->buddy() == purged)
+        caption = label;
+    QVERIFY(caption);
+    caption->setText(QStringLiteral("Stack space released by the callee"));
+    dialog.adjustSize();
+    dialog.layout()->activate();
+    QCOMPARE(name->geometry().left(), purged->geometry().left());
+    QCOMPARE(name->geometry().right(), purged->geometry().right());
   }
 
   void editFunctionStartsItsFieldsAndItsFlagsLevel() {

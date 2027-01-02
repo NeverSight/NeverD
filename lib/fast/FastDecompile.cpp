@@ -248,6 +248,8 @@ struct Summary {
   /// A different assignment or indirect tail exit defeats the check.
   bool PreservesInputOnExit = false;
   bool OtherDispatchExit = false;
+  /// An untouched exit or a call to __warn_printk at a resumable WARN.
+  bool WarningExit = false;
   bool ResultUsed = false;
   bool ResultUnknown = false;
   /// An unknown result may come from a call through a base restored from
@@ -2420,6 +2422,38 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
                         !Out.ResultFloats && Out.SharedAddressesOnly &&
                         isMIPSO32(Image.Arch) && Image.isELF();
     resultSources(Out);
+    // A resumable WARN is a real exit path. Its variadic logger leaves
+    // no result in x0. Require the embedded warning entry for each call
+    // and an independent path carrying the incoming x0 to the return.
+    if (!Facts.CheckKernelCalls && Out.CheckVoidExit && Out.MayReturn &&
+        Out.PreservesInputOnExit && !Out.OtherDispatchExit && !Out.ResultSet &&
+        !Out.ResultUnknown && !Out.ResultUsed && !Out.CallsUnknown &&
+        Out.SlotResultFrom.empty() && Out.ResultFrom.size() == 1 &&
+        Out.ResultAgain.empty() && Out.Tails.empty() && Out.SlotTails.empty() &&
+        !Out.UnknownTail && !Function.OverlappingStreams &&
+        Image.BytePatchRanges.empty()) {
+      const va_t Target = Out.ResultFrom.front();
+      const auto &Kernel = *Image.AArch64LinuxKernel;
+      const auto It = Kernel.RoutineABIs.find(Target);
+      if (It != Kernel.RoutineABIs.end() &&
+          It->second == AArch64LinuxRoutineABI::WarnPrintk) {
+        const auto Reads = [Target](const auto &Use) {
+          return Use.From == Target;
+        };
+        const auto *Logger = Facts.stated(Target);
+        Out.WarningExit =
+            Logger && Logger->Variadic &&
+            Logger->Stated->Returns == StatedFunction::Result::Nothing &&
+            llvm::none_of(Out.ResultReads, Reads) &&
+            llvm::none_of(Out.ResultPassed, Reads) &&
+            llvm::all_of(this->Body.Statements, [&](const Statement &Call) {
+              return Call.Kind != StatementKind::Call ||
+                     Call.Target != Target ||
+                     (Call.A == NoValue && !Call.ThroughSlot &&
+                      Kernel.isWarningAt(Call.Address + 4, Image));
+            });
+      }
+    }
     // A return after a conditional write of x0 can make its incoming
     // value live on the other arm solely to return it. Keep the original
     // result and transfer evidence, then check for any other use.
@@ -2436,8 +2470,8 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
           (Known->Stated->Arguments.empty() ||
            (Image.AArch64LinuxKernel->UnusedArgumentRegisters.lookup(Entry) &
             1));
-      const bool Untyped = Facts.CheckKernelCalls && !Known &&
-                           Out.CheckVoidExit && Out.ResultUnset &&
+      const bool Untyped = (Facts.CheckKernelCalls || Out.WarningExit) &&
+                           !Known && Out.CheckVoidExit && Out.ResultUnset &&
                            !Out.ResultSet && !Out.ResultUnknown &&
                            !Out.CallsUnknown && Out.SlotCallees.empty();
       if (DeclaredVoid || Untyped) {
@@ -4084,6 +4118,7 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
   Out.KernelStatus = false;
+  Out.WarningExit = false;
   Out.SharedAddressesOnly = true;
   Out.Shape = {};
   Out.ResultAgain.clear();
@@ -7371,6 +7406,15 @@ llvm::Error run(const BinaryImage &Image,
   }
   // What a function passes on to a callee it reads as passed if the callee
   // does: to a fixed point.
+  if (Only && !CalledFunctions && !Prepared->HasOverrides &&
+      *Only != Image.Entry && !Facts.stated(*Only)) {
+    Summary &S = Summaries[IndexOf.find(*Only)->second];
+    if (S.WarningExit) {
+      Facts.VoidResults.insert(*Only);
+      if (S.InputOnlyForResult)
+        S.Arguments = {};
+    }
+  }
   std::vector<ArgumentShape> Shape(Count);
   // A function that saves its argument registers for a variable argument
   // list takes the cells it names; past them, what it is passed is what

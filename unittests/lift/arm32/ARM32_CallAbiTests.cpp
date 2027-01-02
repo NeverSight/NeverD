@@ -881,6 +881,254 @@ TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
   }
 }
 
+TEST(ARM32_DirectCalls, OnlyUseABytePrototypeWithAnExtendedIncomingWord) {
+  constexpr va_t Caller = 0x401000, Callee = 0x401040;
+  enum Case {
+    Bytes,
+    ImmAndByte,
+    OnlyImmediate,
+    Mixed,
+    Signed,
+    WordUse,
+    Patched,
+    NoOwner,
+    NotThumbOnly,
+    CalledOwner,
+    OtherCall,
+    UnreachableSite
+  };
+  for (auto Mode :
+       {Bytes, ImmAndByte, OnlyImmediate, Mixed, Signed, WordUse, Patched,
+        NoOwner, NotThumbOnly, CalledOwner, OtherCall, UnreachableSite}) {
+    SCOPED_TRACE(Mode);
+    std::vector<uint8_t> Code;
+    if (Mode == CalledOwner) {
+      Code = {0x10, 0xb5};
+      for (auto X : thumbBL(Caller + 2, Caller + 0x20))
+        Code.push_back(X);
+      Code.insert(Code.end(), {0x10, 0xbd});
+      Code.resize(0x20);
+    }
+    // push {r4,lr}; mov r4,r0
+    Code.insert(Code.end(), {0x10, 0xb5, 0x04, 0x46});
+    auto Call = [&](uint8_t Low, uint8_t High) {
+      Code.insert(Code.end(), {Low, High});
+      for (auto X : thumbBL(Caller + Code.size(), Callee))
+        Code.push_back(X);
+    };
+    if (Mode == OnlyImmediate)
+      Call(4, 0x20);
+    else
+      Call(0x20, 0x78); // ldrb r0,[r4]
+    if (Mode == Mixed)
+      Call(0x20, 0x68); // ldr r0,[r4]
+    else if (Mode == Signed)
+      Call(0x60, 0xb2); // sxtb r0,r4
+    else if (Mode == Bytes)
+      Call(0x60, 0x78); // ldrb r0,[r4,#1]
+    else if (Mode == OtherCall)
+      Call(0x00, 0xbf); // nop: the earlier call clobbered r0
+    else
+      Call(14, 0x20);
+    Code.insert(Code.end(), {0x10, 0xbd}); // pop {r4,pc}
+    if (Mode == UnreachableSite)
+      Call(0x60, 0x78); // BL-shaped bytes outside the caller
+    Code.resize(Callee - Caller);
+    Code.insert(Code.end(), {0x80, 0xb4, 0x81, 0xb0, 0x00,
+                             0xaf}); // push {r7}; sub sp,#4; mov r7,sp
+    Code.insert(Code.end(),
+                {0x03, 0x46, 0xfb, 0x70}); // mov r3,r0; strb r3,[r7,#3]
+    if (Mode == WordUse)
+      Code.insert(Code.end(),
+                  {0x00, 0x28, 0x00, 0xd0}); // cmp r0,#0; beq epilogue
+    Code.insert(Code.end(), {0xf8, 0x78, 0x01, 0xb0, 0x80, 0xbc, 0x70, 0x47});
+    auto Img = thumbImage(std::move(Code), {{Callee, "read_byte"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = Mode != NotThumbOnly;
+    if (Mode == Patched)
+      Img.BytePatchRanges.emplace_back(Caller + 4, 2);
+    if (Mode == NoOwner)
+      Img.Entry = 0;
+    PipelineOptions Opt;
+    Opt.EmitDumpOutput = false;
+    Opt.SourceProjection = true;
+    Opt.OnlyFunctionEntries = {Callee};
+    llvm::LLVMContext C;
+    auto Result = Pipeline().run(Img, C, Opt);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.HighFuncs.size(), 1u);
+    auto &H = Result.HighFuncs.front();
+    ASSERT_EQ(H.Params.size(), 1u);
+    auto Type = H.Params.front().Type;
+    ASSERT_TRUE(Type);
+    ASSERT_EQ(Type->Kind, NdTypeKind::Int);
+    if (Mode == Bytes || Mode == ImmAndByte || Mode == CalledOwner) {
+      EXPECT_EQ(Type->Size, 1u);
+      EXPECT_FALSE(Type->IsSigned);
+    } else
+      EXPECT_EQ(Type->Size, 4u);
+  }
+}
+
+TEST(ARM32_DirectCalls, TwoConstantsCanFollowUnrelatedFrameStores) {
+  constexpr va_t Caller = 0x401000, Callee = 0x401040;
+  enum Example {
+    Pair,
+    Third,
+    Fourth,
+    Forward,
+    Half,
+    HalfStore,
+    Patched,
+    StackRead,
+    Indirect,
+    RealThird,
+    Reserved
+  };
+  for (auto K : {Pair, Third, Fourth, Forward, Half, HalfStore, Patched,
+                 StackRead, Indirect, RealThird, Reserved}) {
+    SCOPED_TRACE(static_cast<int>(K));
+    // Four private saves just before a two-register call do not give
+    // the leaf four additional arguments above sp.
+    std::vector<uint8_t> Code{
+        0x80, 0xb5, 0x86, 0xb0,
+        0x00, 0xaf, // push {r7,lr}; sub sp,#24; mov r7,sp
+        0xb9, 0x60, 0x7a, 0x60,
+        0x3b, 0x60,              // save r1,r2,r3
+        0x03, 0x46, 0xfb, 0x73,  // mov r3,r0; strb r3,[r7,#15]
+        0x09, 0x21, 0x03, 0x20}; // movs r1,#9; movs r0,#3
+    for (uint8_t Byte : thumbBL(Caller + Code.size(), Callee))
+      Code.push_back(Byte);
+    Code.insert(Code.end(), {0x06, 0xb0, 0x80, 0xbd});
+    Code.resize(Callee - Caller);
+    if (K == StackRead) {
+      Code.insert(Code.end(),
+                  {0x00, 0x9a, 0x40, 0x18, 0x80, 0x18, 0x70,
+                   0x47}); // ldr r2,[sp]; adds r0,r0,r1; adds r0,r0,r2; bx lr
+    } else if (K == Indirect) {
+      Code.insert(Code.end(),
+                  {0x00, 0xb5, 0x40, 0x18, 0x98, 0x47, 0x00, 0xbd}); // blx r3
+    } else if (K == RealThird) {
+      Code.insert(Code.end(), {0xd2, 0xb2, 0x80, 0x18, 0x40, 0x18, 0x70,
+                               0x47}); // uxtb r2,r2; reads three words
+    } else if (K == Reserved) {
+      Code.insert(Code.end(), {0x40, 0x18, 0x00, 0xde, 0x70, 0x47}); // UDF
+    } else if (K == HalfStore) {
+      Code.insert(Code.end(),
+                  {0x80, 0xb4, 0x83, 0xb0,
+                   0x00, 0xaf, // make a private frame
+                   0x78, 0x60, 0x0b, 0x46,
+                   0x7b, 0x80, // str r0,[r7,#4]; mov r3,r1; strh r3,[r7,#2]
+                   0x7b, 0x88, 0x7a, 0x68,
+                   0x13, 0x60, // store zero-extended half through r0
+                   0x03, 0xb0, 0x80, 0xbc,
+                   0x70, 0x47});
+    } else if (K == Forward) {
+      Code.insert(Code.end(), {0x00, 0xb5, 0x40, 0x18});
+      for (uint8_t Byte : thumbBL(Caller + Code.size(), Callee + 10))
+        Code.push_back(Byte);
+      Code.insert(Code.end(), {0x00, 0xbd, 0x18, 0x46, 0x70, 0x47});
+    } else {
+      if (K == Third || K == Fourth)
+        Code.insert(Code.end(),
+                    {static_cast<uint8_t>(K == Third ? 0x80 : 0xc0), 0x18});
+      if (K == Half)
+        Code.insert(Code.end(), {0x89, 0xb2});           // uxth r1,r1
+      Code.insert(Code.end(), {0x40, 0x18, 0x70, 0x47}); // adds r0,r0,r1; bx lr
+    }
+    auto Img = thumbImage(std::move(Code), {{Caller, "two_words"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = true;
+    if (K == Patched)
+      Img.BytePatchRanges.emplace_back(Callee, 2);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OnlyFunctionEntries = {Caller};
+    const auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 1u);
+    const auto &Call = Calls.front();
+    ASSERT_EQ(Call.TargetAddr, Callee);
+    if (K == Pair || K == Half || K == HalfStore) {
+      ASSERT_EQ(Call.Args.size(), 2u);
+      ASSERT_TRUE(Call.Args[0].isConst() && Call.Args[1].isConst());
+      EXPECT_EQ(Call.Args[0].ConstVal, 3u);
+      EXPECT_EQ(Call.Args[1].ConstVal, 9u);
+      EXPECT_EQ(Call.Args[1].Size, 4u);
+    } else {
+      EXPECT_GE(Call.Args.size(), 4u);
+    }
+    EXPECT_FALSE(Img.hasFunctionSymbolAt(Callee));
+  }
+}
+
+TEST(ARM32_DirectCalls, AStackAddressCanLeaveAScratchCopyAfterTheArguments) {
+  constexpr va_t Caller = 0x401000, Callee = 0x401030;
+  // A temporary spelling of &out stays in r3 after r1 gets the same
+  // address. The untouched r2 need not be an incoming argument at all.
+  enum class Use { Pair, Third, Fourth, Forward, OtherSource };
+  auto Check = [&](Use Reads, bool MProfile, va_t Patch, size_t Expected) {
+    SCOPED_TRACE(::testing::Message()
+                 << int(Reads) << ":" << MProfile << ":" << Patch);
+    std::vector<uint8_t> Code = {
+        0x00, 0xB5, 0x85, 0xB0, // push {lr}; sub sp,#20
+        0x01, 0x90, 0x03, 0xAB, // str r0,[sp,#4]; add r3,sp,#12
+        0x19, 0x46, 0x01, 0x98, // mov r1,r3; ldr r0,[sp,#4]
+    };
+    if (Reads == Use::OtherSource)
+      Code[8] = 0x11; // mov r1,r2
+    for (uint8_t Byte : thumbBL(Caller + Code.size(), Callee))
+      Code.push_back(Byte);
+    Code.insert(Code.end(), {0x05, 0xB0, 0x00, 0xBD}); // add sp,#20; pop {pc}
+    Code.resize(Callee - Caller);
+    if (Reads == Use::Forward) {
+      Code.insert(Code.end(),
+                  {0x00, 0xB5, 0x08, 0x60}); // push {lr}; str r0,[r1]
+      for (uint8_t Byte : thumbBL(Caller + Code.size(), Callee + 10))
+        Code.push_back(Byte);
+      Code.insert(Code.end(), {0x00, 0xBD, 0x18, 0x46, 0x70,
+                               0x47}); // pop {pc}; mov r0,r3; bx lr
+    } else if (Reads == Use::Third || Reads == Use::Fourth)
+      Code.insert(Code.end(),
+                  {static_cast<uint8_t>(Reads == Use::Third ? 0x80 : 0xC0),
+                   0x18}); // adds r0,r0,r2/r3
+    Code.insert(Code.end(), {0x08, 0x60, 0x00, 0x20, 0x70,
+                             0x47}); // str r0,[r1]; movs r0,#0; bx lr
+    auto Img = thumbImage(std::move(Code), {{Caller, "copy_address"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = MProfile;
+    if (Patch)
+      Img.BytePatchRanges.emplace_back(Patch, 2);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OnlyFunctionEntries = {Caller};
+    const auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    auto Call = llvm::find_if(Calls, [Callee](const MedCallInfo &C) {
+      return !C.IsIndirect && C.TargetAddr == Callee;
+    });
+    ASSERT_NE(Call, Calls.end());
+    EXPECT_EQ(Call->Args.size(), Expected);
+    EXPECT_FALSE(Img.hasFunctionSymbolAt(Callee));
+  };
+  Check(Use::Pair, true, 0, 2);
+  Check(Use::Third, true, 0, 4);
+  Check(Use::Fourth, true, 0, 4);
+  Check(Use::Forward, true, 0, 4);
+  Check(Use::OtherSource, true, 0, 4);
+  Check(Use::Pair, false, 0, 4);
+  Check(Use::Pair, true, Callee, 4);
+  Check(Use::Pair, true, Caller + 8, 4);
+}
+
 TEST(ARM32_DirectCalls, ALoopTestCarriesThePreviousCallsClobber) {
   constexpr va_t Caller = 0x401000, Callee = 0x401020;
   // Compare the remaining count and limit in r2 and r3. At the loop

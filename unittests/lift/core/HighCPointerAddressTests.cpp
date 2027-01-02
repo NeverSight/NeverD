@@ -46866,8 +46866,12 @@ TEST(LLVMCPointerAddresses, CorpusFuncLoadSehProbeLlvmcExceptContainsHandler) {
   ASSERT_FALSE(Source.empty()) << Source;
   const auto ExceptAt =
       Source.find("} __except (sub_1400024E0(GetExceptionInformation(), ");
-  const auto HandlerAt = Source.find("L_bb_4:");
+  auto HandlerAt = Source.find("L_bb_4:");
   ASSERT_NE(ExceptAt, std::string::npos) << Source;
+  // The handler falls through, so an unreferenced entry label is omitted.
+  // The handler body still starts inside __except.
+  if (HandlerAt == std::string::npos)
+    HandlerAt = Source.find("GetExceptionCode();", ExceptAt);
   ASSERT_NE(HandlerAt, std::string::npos) << Source;
   EXPECT_LT(ExceptAt, HandlerAt) << Source;
   EXPECT_EQ(Source.find(
@@ -55327,8 +55331,12 @@ TEST(HighCPointerAddresses, FloatingLocalsKeepTheirRegistersBits) {
   OS.flush();
   EXPECT_NE(Source.find(" = difftime(later, earlier);"), std::string::npos)
       << Source;
-  EXPECT_NE(Source.find("return __builtin_bit_cast(uint64_t, "),
+  const std::string BitsOfElapsed =
+      "((union { double value; uint64_t bits; }){t7}).bits";
+  EXPECT_NE(Source.find("record_bits(" + BitsOfElapsed + ");"),
             std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("return " + BitsOfElapsed + ";"), std::string::npos)
       << Source;
   expectCSyntax(Source);
 }

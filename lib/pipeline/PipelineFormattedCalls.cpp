@@ -14,6 +14,7 @@
 
 #include "PipelineLowIRDetail.h"
 #include "X86/X64DirectBranchSites.h"
+#include "X86/X64FrameArguments.h"
 
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
@@ -920,6 +921,17 @@ std::set<va_t> overwrittenDirectResults(const BinaryImage &Img,
         Dropped.erase(Entry);
   }
   return Dropped;
+}
+
+std::set<va_t> observeX64CallerFrames(
+    const BinaryImage &Img, const PipelineResult &Result,
+    const std::set<va_t> &Targets,
+    llvm::function_ref<bool(const LowFunc &, const LowBlock &, const LowOp &)>
+        Accept) {
+  return observeDirectCalls(
+      Img, Result.LowFuncs, Targets,
+      [&](const LowFunc &F, const LowBlock &B, const LowOp &Call,
+          const FamilyConstants &) { return Accept(F, B, Call); });
 }
 
 ObservedArguments observeDirectArguments(const BinaryImage &Img,

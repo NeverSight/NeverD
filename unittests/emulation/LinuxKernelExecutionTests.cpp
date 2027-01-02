@@ -276,6 +276,7 @@ protected:
   void checkTimerWheel();
   void checkDynamicDebug();
   void checkManagedDevice();
+  void checkDeviceEmit();
   void checkDeviceProbeErrors();
   void checkNetworkLogs();
   void checkSupplies();
@@ -339,6 +340,7 @@ protected:
   void checkIdleTeardown();
   void checkMemoryPages();
   void checkNodeHeap();
+  void checkVirtualHeap();
   void checkLargeHeap();
   void checkACPITables();
   void checkIdleQueues();
@@ -6919,6 +6921,56 @@ void LinuxKernelExecution::checkNetworkLogs() {
   }
 }
 
+TEST_P(LinuxKernelExecution, DeviceEmitReturnsBodyBytes) { checkDeviceEmit(); }
+TEST_P(LinuxI386Execution, DeviceEmitReturnsBodyBytes) { checkDeviceEmit(); }
+
+void LinuxKernelExecution::checkDeviceEmit() {
+  auto Create = [&](const char *Fixture, unsigned Mode) {
+    return create(Fixture, R"(,"symbol":"guest_emit","arguments":["0x1230",)" +
+                               std::to_string(Mode) + "]");
+  };
+  for (auto File : {"device-O0.ko", "device-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *Records = Root.getArray("printk");
+    ASSERT_TRUE(Records && Records->size() == 3);
+    auto Check = [&](unsigned I, unsigned Level, llvm::StringRef Text) {
+      auto *Entry = (*Records)[I].getAsObject();
+      ASSERT_NE(Entry, nullptr);
+      EXPECT_EQ(Entry->getString("text"), Text);
+      EXPECT_EQ(Entry->getInteger("level"), Level);
+      EXPECT_EQ(Entry->getString("device"), "0x1230");
+      EXPECT_EQ(Entry->getBoolean("newline"), true);
+      EXPECT_EQ(Entry->getBoolean("continuation"), I == 0);
+    };
+    Check(0, 0, "bus 12 -7 12345678deadbeef -3 98");
+    Check(1, 7, "");
+    Check(2, 5, "ready");
+  }
+  auto Reject = [&](unsigned Mode, llvm::StringRef Error) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("device-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains(Error))
+        << Stop.Diagnostic;
+    EXPECT_FALSE(report(*Scene).getAsObject()->get("printk"));
+  };
+  Reject(1, "requires a priority");
+  Reject(2, "requires a priority");
+  Reject(3, "invalid device pointer");
+  Reject(4, "invalid device pointer");
+  Reject(5, "kernel log record budget");
+  Reject(6, "unsupported kernel format");
+}
+
 TEST_P(LinuxKernelExecution, DeviceProbeErrorsRetainErrnoAndReason) {
   checkDeviceProbeErrors();
 }
@@ -9274,6 +9326,85 @@ void LinuxKernelExecution::checkX86CPUIds() {
                Entry + Base + R"("id_layout":"flags","vendor":5,)" + Bad + "}");
     EXPECT_FALSE(bool(Scene));
     llvm::consumeError(Scene.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, VirtualHeapAllocatesWholeGuestPages) {
+  checkVirtualHeap();
+}
+TEST_P(LinuxI386Execution, VirtualHeapAllocatesWholeGuestPages) {
+  checkVirtualHeap();
+}
+
+void LinuxKernelExecution::checkVirtualHeap() {
+  const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
+  const char *Errors[] = {"",
+                          "original device or allocator",
+                          "NUMA_NO_NODE",
+                          "no-fail policy",
+                          "allocation zone",
+                          "heap.vmalloc_size",
+                          "original device or allocator",
+                          "live virtual allocation",
+                          "length exceeds",
+                          "live virtual allocation"};
+  for (auto File : {"vmalloc-O0.ko", "vmalloc-O2.ko"}) {
+    SCOPED_TRACE(File);
+    for (unsigned Page : {4096u, 16384u, 65536u}) {
+      if (!Arm && Page != 4096)
+        continue;
+      SCOPED_TRACE(Page);
+      for (unsigned Mode = 0; Mode < std::size(Errors); ++Mode) {
+        SCOPED_TRACE(Mode);
+        std::string Fields = R"(,"symbol":"guest_virtual","arguments":[)" +
+                             std::to_string(Page) + "," + std::to_string(Mode) +
+                             R"(],"heap":{"fill":165,"size":4096)";
+        if (Mode != 5)
+          Fields += R"(,"vmalloc_size":)" + std::to_string(3 * Page);
+        Fields += "}";
+        if (Arm)
+          Fields += R"(,"kernel_page_size":)" + std::to_string(Page);
+        auto Scene = create(File, Fields);
+        ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+        auto Stop = llvm::cantFail(Scene->Run->run());
+        auto Snapshot = report(*Scene);
+        auto &Root = *Snapshot.getAsObject();
+        auto &H = *Root.getObject("heap");
+        if (Mode) {
+          EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+          EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+              << Stop.Diagnostic;
+          EXPECT_EQ(H.getString("live"),
+                    Mode == 1 || (Mode >= 6 && Mode <= 8) ? "0x1" : "0x0");
+          if (Mode == 5)
+            EXPECT_FALSE(H.get("vmalloc_base"));
+          continue;
+        }
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+        EXPECT_EQ(Root.getString("return_value"), "0x2A");
+        EXPECT_EQ(H.getString("size"), "0x1000");
+        EXPECT_EQ(H.getString("vmalloc_size"),
+                  "0x" + llvm::utohexstr(3 * Page));
+        EXPECT_EQ(H.getString("peak_bytes"),
+                  "0x" + llvm::utohexstr(3 * Page + 16));
+        EXPECT_EQ(H.getString("allocated_bytes"), "0x0");
+        EXPECT_EQ(H.getString("live"), "0x0");
+        EXPECT_EQ(H.getString("failed"), "0x5");
+        EXPECT_EQ(H.getString("allocations"), "0x8");
+        EXPECT_EQ(H.getString("frees"), "0x8");
+      }
+    }
+  }
+  for (const char *Bytes : {"0", "4097", "67108864"}) {
+    auto Bad = create(
+        "vmalloc-O2.ko",
+        std::string(
+            R"(,"symbol":"guest_virtual","heap":{"fill":0,"size":4096,"vmalloc_size":)") +
+            Bytes + "}");
+    EXPECT_FALSE(bool(Bad));
+    if (!Bad)
+      EXPECT_NE(llvm::toString(Bad.takeError()).find("vmalloc_size"),
+                std::string::npos);
   }
 }
 

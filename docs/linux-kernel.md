@@ -2020,12 +2020,14 @@ functions never service a call.
 | `kstrto*_from_user`, `simple_strtol`, `simple_strtoul`, `simple_strtoll`, `simple_strtoull`, `memparse` | [Read user parameters and kernel numeric prefixes](#read-numeric-driver-parameters) |
 | `down_read`, `down_write`, `up_read`, `up_write`, `downgrade_write` | [Exercise a reader-writer semaphore](#exercise-a-reader-writer-semaphore) |
 | `__kmalloc`, `__kmalloc_noprof`, `kfree`, `kfree_sensitive`, `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kstrdup`, `kstrndup` | Optional private allocation arena |
+| `vmalloc`, `vzalloc`, `vcalloc`, `is_vmalloc_addr`, `vfree` and variants | [Virtual kernel pages](#allocate-virtual-kernel-pages) |
 | `__kmalloc_node`, `kvmalloc_node`, `kvmalloc_node_noprof`, `__kmalloc_node_noprof`, `__kvmalloc_node_noprof`, `kvfree`, `kvfree_sensitive` | [Private heap with an explicit node ABI](#select-a-node-allocation-abi) |
 | `bitmap_parse` | [Hexadecimal groups, partial writes and bit limits](#parse-a-hexadecimal-bitmap) |
 | `devm_kmalloc`, `devm_kmemdup`, `devm_kstrdup`, `devm_kasprintf`, `devm_kfree` | Arena storage owned by one guest device |
 | `kmem_cache_alloc_trace`, `kmalloc_trace`, `__kmalloc_cache_noprof`, `kmem_cache_alloc` | Allocation from an explicitly declared kernel cache slot |
 | `printk`, `_printk`, `sprintf`, `snprintf`, `scnprintf`, `kasprintf` | LP64 integer, byte string and character conversions, %% and bounded widths and precision |
 | `dev_err_probe`, `dev_warn_probe` | [Probe errors and deferrals](#check-probe-errors-and-deferrals) with the original errno |
+| `dev_printk_emit` | Numeric priority, guest device address and returned message length |
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
 | `netdev_printk`, `netdev_emerg` through `netdev_info`, `__dynamic_netdev_dbg` | [Network device log](#inspect-network-device-logs) with the original interface pointer |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
@@ -2378,6 +2380,17 @@ add `device` to each `printk` row. The helper supplies the level, or
 `_dev_printk` takes a kernel priority prefix as its first argument.
 The message retains bytes supplied by the driver, including embedded
 priority-like prefixes. No host device, driver name or bus is consulted.
+
+[`dev_printk_emit`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L4654-L4667)
+takes a priority from 0 to 7, a nonzero guest device pointer and a
+variadic format. It returns the number of bytes in the recorded body.
+[The kernel log path](https://github.com/torvalds/linux/blob/v6.12/kernel/printk/printk.c#L2131-L2193)
+removes leading kernel control prefixes and one final LF. The explicit
+level wins even when it is zero. The record keeps the continuation flag
+and sets `newline` even when the format supplies no LF. Each call records
+one message. No console output or merging with earlier records occurs.
+Try `guest_emit` in `device-O2.ko` with arguments `["0x1230",0]`. A return
+value of 42 checks the three lengths 32, 0 and 5.
 
 The [dynamic debug helpers](https://github.com/torvalds/linux/blob/v6.1/lib/dynamic_debug.c)
 `__dynamic_pr_debug` and `__dynamic_dev_dbg` record a level 7 body and
@@ -9124,6 +9137,50 @@ is 16384 bytes and the live count returns to zero.
   `kvfree_sensitive` cannot exceed the original byte count, even if the
   block is larger. The model uses the private guest arena.
 
+### Allocate virtual kernel pages
+
+Set `heap.vmalloc_size` to reserve a separate virtual address range.
+Use `I386-vmalloc-O2.ko`, `X64-vmalloc-O2.ko` or `AArch64-vmalloc-O2.ko`
+as `demo`. The fixture allocates two pages for 4097 bytes, fills the
+remaining page, then checks exhaustion, reuse and clearing. It returns
+42 with eight allocations and eight releases.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel", "module_id": "demo", "cpu": {"backend": "unicorn"},
+    "symbol": "guest_virtual", "arguments": [4096, 0],
+    "kernel_page_size": 4096,
+    "heap": {"size": 4096, "fill": 165, "vmalloc_size": 12288}
+  }
+}
+```
+
+Use a positive multiple of the kernel page size. x86 uses 4096. For
+arm64 with 16384 or 65536, also change the first argument and reserve
+three corresponding pages. The two arenas together must fit 64 MiB
+and the execution memory limit. `heap.size` remains the capacity of the
+ordinary heap. The report adds `vmalloc_base` and `vmalloc_size` and
+counts both arenas in live blocks, failures, bytes and peak usage.
+
+- [`vmalloc`, `vzalloc` and `__vmalloc`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L3671-L3731)
+  allocate whole guest pages in first-fit order. The `_node` forms of
+  `vmalloc` and `vzalloc` require `NUMA_NO_NODE`. Use the same names with
+  `_noprof` for allocation hooks from newer builds.
+- [`vmalloc_array`, `vcalloc` and their double-underscore variants](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L733-L771)
+  accept element count and size. Double-underscore forms also take
+  flags. `vzalloc`, `vcalloc` and `__GFP_ZERO` clear the block. Other
+  requests use `heap.fill`. Zero bytes, multiplication overflow and
+  insufficient contiguous space return NULL. Zone, node-placement and
+  no-fail policies stop the call.
+- [`is_vmalloc_addr`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L74-L79)
+  tests membership in the configured range, including free pages.
+  `vfree` accepts a live virtual base or NULL. `kfree` rejects virtual
+  blocks. [`kvfree` and `kvfree_sensitive`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L654-L678)
+  can release either kind of ordinary guest allocation. The sensitive
+  variant clears at most the requested length. No physical page lookup,
+  reclaim, asynchronous freeing or user mapping is modeled.
+
 ### Select a node allocation ABI
 
 `__kmalloc_node`, `kvmalloc_node` and `kvmalloc_node_noprof` take
@@ -9210,7 +9267,8 @@ module still reads 5 and 3 from the provider. Expect `init_status` 42248
 for `heap_function` and `heap_caches`.
 
 - Supported direct imports are `__kmalloc`, `__kmalloc_noprof`,
-  `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kfree` and `kfree_sensitive`.
+  `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kfree`, `kfree_sensitive` and
+  the [virtual heap helpers](#allocate-virtual-kernel-pages).
 - Selecting `kmem_cache_alloc_trace`, `kmalloc_trace` or
   `__kmalloc_cache_noprof` also selects that module's `kmalloc_caches`
   reference. Supply the exact slots as described below. All selected
@@ -9329,6 +9387,25 @@ and both input buffers after each call. On i386 the verifier selects
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --snprintf /images/kernel
 ```
+
+Use `--device-names` with `--backend` on an i386, x86-64 or arm64
+kernel that provides `dev_driver_string`. For each of the driver, bus and
+class, the object can be absent, have a null name or supply a name.
+The script checks all 27 combinations for the exact guest pointer or
+an empty string when all owners are absent. It also compares the guest
+buffer after every call.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd /path/to/neverd \
+  --backend unicorn --device-names /images/kernel
+```
+
+`device_names` reports the call count, layout source and offsets in
+`struct device`. By default the script verifies the four structures
+using the image's BTF. On a build without BTF, add
+`--device-offsets DRIVER BUS CLASS` with three distinct, pointer-aligned
+byte offsets from that build. The fields and sample owners must fit in
+64 KiB.
 
 Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
 `memscan` in the image. The script also calls `bcmp` when it can resolve

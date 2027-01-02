@@ -14091,7 +14091,7 @@
     "kmovb": {
       "group": "data",
       "summary": {
-        "en": "Copies a 8-bit mask value between an opmask register, a general-purpose register or memory, depending on the form (AVX-512); only the low 8 bits take part and a mask destination is zero-extended to 64 bits.",
+        "en": "Copies an 8-bit mask value between an opmask register, a general-purpose register or memory, depending on the form (AVX-512); only the low 8 bits take part and a mask destination is zero-extended to 64 bits.",
         "zh-CN": "在 opmask 寄存器、通用寄存器或内存之间复制一个 8 位的掩码值，具体取决于形式（AVX-512）；只有低 8 位参与，掩码目的寄存器会零扩展到 64 位。",
         "zh-TW": "在 opmask 暫存器、通用暫存器或記憶體之間複製一個 8 位元的遮罩值，具體取決於形式（AVX-512）；只有低 8 位元參與，遮罩目的暫存器會零擴展到 64 位元。",
         "ja": "形式に応じて、opmask レジスタ、汎用レジスタ、メモリの間で 8 ビットのマスク値をコピーします（AVX-512）。下位 8 ビットだけが対象で、マスクのデスティネーションは 64 ビットにゼロ拡張されます。",
@@ -14711,7 +14711,7 @@
     "kshiftlb": {
       "group": "shift",
       "summary": {
-        "en": "Shifts a 8-bit opmask register left by the immediate count, filling with zeros (AVX-512).",
+        "en": "Shifts an 8-bit opmask register left by the immediate count, filling with zeros (AVX-512).",
         "zh-CN": "把 8 位 opmask 寄存器按立即数指定的位数左移，补零（AVX-512）。",
         "zh-TW": "把 8 位元 opmask 暫存器按立即值指定的位數左移，補零（AVX-512）。",
         "ja": "8 ビットの opmask レジスタを即値で指定した数だけ左シフトし、空いたビットをゼロで埋めます（AVX-512）。",
@@ -14863,7 +14863,7 @@
     "kshiftrb": {
       "group": "shift",
       "summary": {
-        "en": "Shifts a 8-bit opmask register right by the immediate count, filling with zeros (AVX-512).",
+        "en": "Shifts an 8-bit opmask register right by the immediate count, filling with zeros (AVX-512).",
         "zh-CN": "把 8 位 opmask 寄存器按立即数指定的位数右移，补零（AVX-512）。",
         "zh-TW": "把 8 位元 opmask 暫存器按立即值指定的位數右移，補零（AVX-512）。",
         "ja": "8 ビットの opmask レジスタを即値で指定した数だけ右シフトし、空いたビットをゼロで埋めます（AVX-512）。",
@@ -15191,24 +15191,24 @@
         "ru": "Склеивает два 8-битных значения opmask в одну 16-битную маску: первый источник становится старшей половиной, второй — младшей (AVX-512).",
         "ar": "يدمج قيمتي opmask بحجم 8 بت في قناع واحد بحجم 16 بت: يصبح المصدر الأول النصف الأعلى والثاني النصف الأدنى (AVX-512)."
       },
-      "operation": "dest <- (src1 << half) OR src2",
+      "operation": "dest <- (src1 << 8) OR src2",
       "forms": ["kunpckbw k, k, k"],
       "examples": [
         {
           "asm": "kunpckbw k1, k2, k3",
           "before": [["k2", "0xa"], ["k3", "0x5"]],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = (0xa << 4) | 0x5 = 0xa5.",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = (0xa << 4) | 0x5 = 0xa5。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = (0xa << 4) | 0x5 = 0xa5。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = (0xa << 4) | 0x5 = 0xa5。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = (0xa << 4) | 0x5 = 0xa5.",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = (0xa << 4) | 0x5 = 0xa5.",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = (0xa << 4) | 0x5 = 0xa5.",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = (0xa << 4) | 0x5 = 0xa5.",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = (0xa << 4) | 0x5 = 0xa5.",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = (0xa << 4) | 0x5 = 0xa5.",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = (0xa << 4) | 0x5 = 0xa5."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = (0xa << 8) | 0x5 = 0xa05.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = (0xa << 8) | 0x5 = 0xa05。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = (0xa << 8) | 0x5 = 0xa05。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = (0xa << 8) | 0x5 = 0xa05。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = (0xa << 8) | 0x5 = 0xa05.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = (0xa << 8) | 0x5 = 0xa05.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = (0xa << 8) | 0x5 = 0xa05.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = (0xa << 8) | 0x5 = 0xa05.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = (0xa << 8) | 0x5 = 0xa05.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = (0xa << 8) | 0x5 = 0xa05.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = (0xa << 8) | 0x5 = 0xa05."
           }
         }
       ],
@@ -15229,24 +15229,24 @@
         "ru": "Склеивает два 32-битных значения opmask в одну 64-битную маску: первый источник становится старшей половиной, второй — младшей (AVX-512).",
         "ar": "يدمج قيمتي opmask بحجم 32 بت في قناع واحد بحجم 64 بت: يصبح المصدر الأول النصف الأعلى والثاني النصف الأدنى (AVX-512)."
       },
-      "operation": "dest <- (src1 << half) OR src2",
+      "operation": "dest <- (src1 << 32) OR src2",
       "forms": ["kunpckdq k, k, k"],
       "examples": [
         {
           "asm": "kunpckdq k1, k2, k3",
           "before": [["k2", "0xa"], ["k3", "0x5"]],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = (0xa << 16) | 0x5 = 0xa0005.",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = (0xa << 16) | 0x5 = 0xa0005。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = (0xa << 16) | 0x5 = 0xa0005。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = (0xa << 16) | 0x5 = 0xa0005。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = (0xa << 16) | 0x5 = 0xa0005.",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = (0xa << 16) | 0x5 = 0xa0005.",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = (0xa << 16) | 0x5 = 0xa0005.",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = (0xa << 16) | 0x5 = 0xa0005.",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = (0xa << 16) | 0x5 = 0xa0005.",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = (0xa << 16) | 0x5 = 0xa0005.",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = (0xa << 16) | 0x5 = 0xa0005."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = (0xa << 32) | 0x5 = 0xa00000005.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = (0xa << 32) | 0x5 = 0xa00000005。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = (0xa << 32) | 0x5 = 0xa00000005。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = (0xa << 32) | 0x5 = 0xa00000005。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = (0xa << 32) | 0x5 = 0xa00000005.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = (0xa << 32) | 0x5 = 0xa00000005.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = (0xa << 32) | 0x5 = 0xa00000005.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = (0xa << 32) | 0x5 = 0xa00000005.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = (0xa << 32) | 0x5 = 0xa00000005.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = (0xa << 32) | 0x5 = 0xa00000005.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = (0xa << 32) | 0x5 = 0xa00000005."
           }
         }
       ],
@@ -15267,24 +15267,24 @@
         "ru": "Склеивает два 16-битных значения opmask в одну 32-битную маску: первый источник становится старшей половиной, второй — младшей (AVX-512).",
         "ar": "يدمج قيمتي opmask بحجم 16 بت في قناع واحد بحجم 32 بت: يصبح المصدر الأول النصف الأعلى والثاني النصف الأدنى (AVX-512)."
       },
-      "operation": "dest <- (src1 << half) OR src2",
+      "operation": "dest <- (src1 << 16) OR src2",
       "forms": ["kunpckwd k, k, k"],
       "examples": [
         {
           "asm": "kunpckwd k1, k2, k3",
           "before": [["k2", "0xa"], ["k3", "0x5"]],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = (0xa << 8) | 0x5 = 0xa05.",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = (0xa << 8) | 0x5 = 0xa05。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = (0xa << 8) | 0x5 = 0xa05。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = (0xa << 8) | 0x5 = 0xa05。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = (0xa << 8) | 0x5 = 0xa05.",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = (0xa << 8) | 0x5 = 0xa05.",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = (0xa << 8) | 0x5 = 0xa05.",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = (0xa << 8) | 0x5 = 0xa05.",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = (0xa << 8) | 0x5 = 0xa05.",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = (0xa << 8) | 0x5 = 0xa05.",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = (0xa << 8) | 0x5 = 0xa05."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = (0xa << 16) | 0x5 = 0xa0005.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = (0xa << 16) | 0x5 = 0xa0005。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = (0xa << 16) | 0x5 = 0xa0005。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = (0xa << 16) | 0x5 = 0xa0005。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = (0xa << 16) | 0x5 = 0xa0005.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = (0xa << 16) | 0x5 = 0xa0005.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = (0xa << 16) | 0x5 = 0xa0005.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = (0xa << 16) | 0x5 = 0xa0005.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = (0xa << 16) | 0x5 = 0xa0005.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = (0xa << 16) | 0x5 = 0xa0005.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = (0xa << 16) | 0x5 = 0xa0005."
           }
         }
       ],

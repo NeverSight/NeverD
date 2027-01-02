@@ -529,6 +529,14 @@ int fixedDeviceLevel(llvm::StringRef Name) {
 llvm::Expected<unsigned> deviceLevel(KernelServices &Services,
                                      ExecutionBackend &CPU,
                                      llvm::StringRef Name, NextWord Next) {
+  if (Name == "dev_printk_emit") {
+    auto Priority = Next();
+    if (!Priority)
+      return Priority.takeError();
+    if (uint32_t(*Priority) > 7)
+      return failure("dev_printk_emit requires a priority from 0 to 7");
+    return uint32_t(*Priority);
+  }
   if (Name == "_dev_printk" || Name == "netdev_printk") {
     auto Address = Next();
     if (!Address)
@@ -605,7 +613,9 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
                      Name == "__dynamic_netdev_dbg";
   const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
   const bool Network = netDeviceLog(Name);
-  const bool DeviceLog = Probe || Network || Name.starts_with("_dev_") ||
+  const bool Emit = Name == "dev_printk_emit";
+  const bool DeviceLog = Emit || Probe || Network ||
+                         Name.starts_with("_dev_") ||
                          Name == "__dynamic_dev_dbg";
   const bool Bluetooth = Name.starts_with("bt_");
   const bool Logging =
@@ -660,7 +670,7 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
     auto Device = Next();
     if (!Device)
       return Device.takeError();
-    if (*Device > ABI.info().wordMax() - 4095)
+    if ((Emit && !*Device) || *Device > ABI.info().wordMax() - 4095)
       return failure("invalid device pointer in kernel formatting");
     if (Network)
       R.NetDevice = *Device;
@@ -781,8 +791,12 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
     DeferredProbes.push_back({*R.Device, Rendered->substr(ProbePrefix)});
   llvm::StringRef Body(*Rendered);
   R.Newline = Body.consume_back("\n");
-  // Device and debug helpers supply the priority separately.
-  while (!DeviceLog && !Debug && Body.size() >= 2 && Body[0] == '\1') {
+  // dev_printk_emit passes the format directly to vprintk_emit with
+  // device metadata. The record is complete even without a trailing LF.
+  if (Emit)
+    R.Newline = true;
+  while ((!DeviceLog || Emit) && !Debug && Body.size() >= 2 &&
+         Body[0] == '\1') {
     if (Body[1] == 'c')
       R.Continuation = true;
     else if (Body[1] >= '0' && Body[1] <= '7') {

@@ -787,6 +787,8 @@ i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参�
 
 `_dev_emerg` 到 `_dev_info` 的日志在 `printk` 记录中增加 `device`，级别由函数决定。`_dev_printk` 从第一个参数读取内核优先级前缀。正文中形似前缀的字节会保留。记录不会补造主机上的设备名或总线信息。格式化缓冲区还支持 `sprintf`、`snprintf` 和 `scnprintf`。
 
+[`dev_printk_emit`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L4654-L4667) 接收 0 到 7 的整数优先级、非零来宾设备指针和变参格式串，返回记录正文的字节数。[内核日志路径](https://github.com/torvalds/linux/blob/v6.12/kernel/printk/printk.c#L2131-L2193) 会去掉开头的内核控制前缀和末尾的一个换行符。显式级别 0 也会保留。记录会保存 `continuation` 标志，即使原文没有换行符也会设置 `newline`。每次调用单独记录一条消息，不合并历史记录，也不写主机控制台。可用参数 `["0x1230",0]` 调用 `device-O2.ko` 的 `guest_emit`，返回 42 表示三次长度检查分别得到 32、0 和 5。
+
 三种架构的 [`%pe` 错误指针](https://docs.kernel.org/core-api/printk-formats.html#error-pointers)接受按有符号数解释后介于 −4095 到 −1 的参数。输出使用 [Linux 6.12 的符号名称](https://github.com/torvalds/linux/blob/v6.12/lib/errname.c)，例如 `ERR_PTR(-16)` 显示为 `-EBUSY`。未知错误码以十进制输出。
 
 - `%pV` 按来宾布局读取 [`va_format`](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L1584-L1596)，用临时游标读取整数和指针参数，保留调用者的参数位置。支持 i386 cdecl、x86-64 SysV 和 arm64 AAPCS64 对应的寄存器保存区与栈，最多嵌套四层，共用 64 个参数字的额度。
@@ -865,6 +867,27 @@ i386、x86-64 和 arm64 可用 `device-O2.ko` 的 `guest_probe`。下面的配�
 - `kmalloc_large`、`kmalloc_large_node`、[`__kmalloc_large_noprof` 和 `__kmalloc_large_node_noprof`](https://github.com/torvalds/linux/blob/v6.12/mm/slub.c#L3935-L3975) 从请求长度计算阶数。带节点参数的接口只接受 `NUMA_NO_NODE`，不能带 `__GFP_THISNODE`。
 - 每块至少占一页，页数向上取整为 2 的幂。来宾私有堆空间不足时返回空指针。即使实际占用更大，`kvfree_sensitive` 指定的清零长度仍不能超过最初请求的字节数。
 
+### 分配内核虚拟页
+
+设置 `heap.vmalloc_size` 可以单独保留一段虚拟地址。将 `I386-vmalloc-O2.ko`、`X64-vmalloc-O2.ko` 或 `AArch64-vmalloc-O2.ko` 绑定为 `demo`。样例用 4097 字节的请求占两页，再占用最后一页，检查空间耗尽、地址复用和清零。成功时返回 42，分配和释放各八次。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel", "module_id": "demo", "cpu": {"backend": "unicorn"},
+    "symbol": "guest_virtual", "arguments": [4096, 0],
+    "kernel_page_size": 4096,
+    "heap": {"size": 4096, "fill": 165, "vmalloc_size": 12288}
+  }
+}
+```
+
+虚拟区大小必须是内核页大小的正整数倍。x86 使用 4096 字节。arm64 使用 16384 或 65536 字节页时，同时替换第一个参数并保留三页虚拟区。两个区域合计最多 64 MiB，并受执行内存限制。`heap.size` 仍表示普通堆容量。报告增加 `vmalloc_base` 和 `vmalloc_size`，未释放块数、失败次数、已用字节和峰值均统计两个区域。
+
+- [`vmalloc`、`vzalloc` 和 `__vmalloc`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L3671-L3731) 从低地址开始找第一段能容纳请求的整页空间。`vmalloc` 和 `vzalloc` 的 `_node` 形式只接受 `NUMA_NO_NODE`。分配函数也支持带 `_noprof` 后缀的名称。
+- [`vmalloc_array`、`vcalloc` 以及双下划线形式](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L733-L771) 接收元素数和单个元素大小。双下划线形式还接收标志。`vzalloc`、`vcalloc` 或 `__GFP_ZERO` 会清零，否则使用 `heap.fill`。零字节、乘法溢出和连续空间不足返回空指针。要求特定内存区、指定节点或保证成功时停止调用。
+- [`is_vmalloc_addr`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L74-L79) 按虚拟区地址范围判断，包含空闲页。`vfree` 接受尚未释放的虚拟块首地址或空指针。`kfree` 拒绝虚拟块。[`kvfree` 和 `kvfree_sensitive`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L654-L678) 可以释放来自两区的普通来宾分配，清零长度上限是原始请求字节数。当前不模拟物理页查找、回收、异步释放或用户映射。
+
 ### 选择带 NUMA 节点参数的分配接口
 
 `__kmalloc_node`、`kvmalloc_node` 和 `kvmalloc_node_noprof` 使用 `size, flags, node` 三个参数。对于[参数可变的接口](https://github.com/torvalds/linux/blob/v7.0/mm/slub.c#L6338)，请先从目标内核的函数定义或 BTF 核对原型。相同的符号名可能对应不同数量的实参。
@@ -936,7 +959,7 @@ python3 scripts/prepare_linux_kernel.py --kernel "$fixtures/X64-linked-heap.elf"
 
 依赖读取填充值 165 和清零字节，主模块仍从内核读取 5 和 3。`init_status` 应为 42248（`0xA508`）。来宾堆分配和释放各两次，没有在用块。可在主模块或 `dependencies` 对应条目的 `declared_imports` 中查看 `heap_function` 和 `heap_caches`。
 
-- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kfree`、`kfree_sensitive`。
+- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kfree`、`kfree_sensitive` 和[内核虚拟页辅助函数](#分配内核虚拟页)。
 - 选择 `kmem_cache_alloc_trace`、`kmalloc_trace` 或 `__kmalloc_cache_noprof` 时同时选中该模块的 `kmalloc_caches` 引用。按上节填写准确的槽位。选用缓存的模块共享这张表，内核的代码和数据保持原样。
 
 ### 绑定内核并重放总线驱动注册
@@ -5500,6 +5523,15 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --snprintf /images/kernel
 ```
+
+对提供 `dev_driver_string` 的 i386、x86-64 或 arm64 内核，同时使用 `--device-names` 与 `--backend`。驱动、总线和设备类各有三种状态，分别为对象不存在、对象的名称指针为空、对象提供名称。脚本检查全部 27 种组合是否返回对应的来宾指针，或在三个对象都缺失时返回空字符串。每次调用后还会逐字节比较来宾缓冲区。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd /path/to/neverd \
+  --backend unicorn --device-names /images/kernel
+```
+
+`device_names` 报告调用次数、布局来源和 `struct device` 中的偏移。默认用镜像内的 BTF 核对四个结构体。没有 BTF 时，追加 `--device-offsets DRIVER BUS CLASS` 并传入同一构建的三个互不相同且按指针宽度对齐的字节偏移。相关字段和样例对象总共应能放入 64 KiB。
 
 同时指定 `--backend` 和 `--byte-search`，脚本会调用镜像中的 `memchr`、`memchr_inv` 和 `memscan`，能解析 `bcmp` 时还会验证二进制相等性。检查覆盖首个匹配或不同字节、零长度、未命中时的指针、未对齐缓冲区和内嵌零字节之后的差异。每次调用都核对整个输入区保持不变。
 

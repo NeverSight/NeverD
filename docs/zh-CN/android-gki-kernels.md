@@ -160,6 +160,10 @@ Bionic 将原始负错误转换为 `-1` 和线程局部 `errno`，成功时保�
 
 `pidfd_send_signal` 支持空的 siginfo 指针。信号编号为零时检查目标，普通信号进入来宾进程或线程的待处理队列。6.12 和 6.18 支持显式选择线程或线程组，两者都用 `-10000` 表示当前线程。当前线程组的值在 [6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/uapi/linux/pidfd.h) 为 `-20000`，在 [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/linux/fcntl.h) 为 `-10001`。这些特殊值只用于信号调用。指定进程组、传入自定义 siginfo 或请求外部任务的信号与描述符都会明确停止。
 
+## 文件权限修改
+
+Android 15 的 6.6、Android 16 的 6.12 和 Android 17 的 6.18 支持 [`fchmodat2`](https://github.com/torvalds/linux/blob/v6.6/fs/open.c#L636-L665)。5.10、5.15 和 6.1 在检查参数前返回 `ENOSYS`。未选择 GKI 时，可以在 `linux_kernel.unavailable_syscalls` 中列出 `fchmodat2`。若所选版本提供该调用，声明缺失会导致配置冲突。此选择不影响旧的三参数 `fchmodat` 或 Bionic 同名包装器。
+
 ## 进程描述符轮询
 
 原始 x64／AArch64 `ppoll`、x64 `poll` 与 Bionic 命名/variadic 包装共用描述符所有者，轮询本身不要求选择 GKI；pidfd 的创建仍遵循所选内核契约。`linux_files.descriptor_limit` 提供来宾 RLIMIT_NOFILE 上限，`nfds` 的低 32 位无符号值不能超过它。存活 pidfd 无就绪状态，负描述符被忽略，已关闭描述符返回 `POLLNVAL`（`0x20`）；重复条目分别计数。

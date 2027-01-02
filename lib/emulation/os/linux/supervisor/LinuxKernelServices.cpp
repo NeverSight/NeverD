@@ -168,6 +168,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                  true)
           .Default(false);
 
+  const auto Virtual = KernelHeap::vmallocHelper(Name);
   const bool Ordered = Name == "kmalloc_order" || Name == "kmalloc_order_trace";
   const bool LargeNode =
       Name == "kmalloc_large_node" || Name == "__kmalloc_large_node_noprof";
@@ -229,7 +230,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                   true)
            .Cases({"_printk", "printk", "snprintf", "scnprintf", "sprintf",
                    "sscanf", "__request_module", "__symbol_get", "___drm_dbg",
-                   "__drm_dev_dbg", "kasprintf", "devm_kasprintf"},
+                   "__drm_dev_dbg", "dev_printk_emit", "kasprintf",
+                   "devm_kasprintf"},
                   true)
            .Cases(
                {"devm_kmalloc", "devm_kfree", "devm_kmemdup", "devm_kstrdup"},
@@ -307,7 +309,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "debugfs_create_file_unsafe", "debugfs_create_file_size"},
                   true)
            .Default(false) &&
-      !TimeHelper && !Delay && !DeviceLog && !Probe &&
+      !TimeHelper && !Delay && !DeviceLog && !Probe && Virtual.empty() &&
       Name != "dev_driver_string" && !KernelDMI::handles(Name) &&
       !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
       !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
@@ -363,7 +365,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return print(CPU, ABI, Name).takeError();
   if (Name == "sscanf")
     return Return(scanKernelInput(*this, CPU, ABI));
-  if (Probe || (Name == "__request_module" && !ModuleRequests.empty()) ||
+  if (Probe || Name == "dev_printk_emit" ||
+      (Name == "__request_module" && !ModuleRequests.empty()) ||
       Name == "_printk" || Name == "printk" || Name == "snprintf" ||
       Name == "scnprintf" || Name == "sprintf" || Name == "kasprintf" ||
       Name == "devm_kasprintf" || Name == "sysfs_emit" ||
@@ -833,6 +836,16 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return Return(smbusCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (TimeHelper)
     return timeCall(CPU, ABI, Name, Args);
+  if (!Virtual.empty()) {
+    if (Virtual == "vfree")
+      return Heap.release(CPU, Args[0], 0, Transferred, {},
+                          KernelHeap::Allocator::Virtual);
+    if (!Heap.VmallocSize)
+      return failure(Name + " requires heap.vmalloc_size");
+    if (Virtual == "is_vmalloc_addr")
+      return Return(Heap.isVmallocAddress(Args[0]));
+    return Return(Heap.allocateVirtual(CPU, Virtual, Args, Transferred));
+  }
   if (Large) {
     if (!KernelPageSize)
       return failure(Name + " requires kernel_page_size");
@@ -867,12 +880,15 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return Return(
         Heap.allocateFromCache(CPU, Args[0], Args[1], Size, Transferred));
   }
-  if (Name == "kfree" || Name == "kvfree")
+  if (Name == "kfree")
     return Heap.release(CPU, Args[0], 0, Transferred);
   if (Name == "kfree_sensitive")
     return Heap.release(CPU, Args[0], std::nullopt, Transferred);
-  if (Name == "kvfree_sensitive")
-    return Heap.release(CPU, Args[0], Args[1], Transferred);
+  if (Name == "kvfree" || Name == "kvfree_sensitive")
+    return Heap.release(
+        CPU, Args[0], Name == "kvfree" ? 0 : Args[1], Transferred, {},
+        Heap.isVmallocAddress(Args[0]) ? KernelHeap::Allocator::Virtual
+                                       : KernelHeap::Allocator::Guest);
   if (Name == "devm_kfree")
     return Heap.release(CPU, Args[1], 0, Transferred, Args[0]);
   if (BitmapCall) {

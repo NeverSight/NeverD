@@ -72,6 +72,10 @@ public:
   }
   /// rt_sigreturn restores a continuation; it has no ordinary call result.
   bool takeSignalRestore() { return std::exchange(SignalRestored, false); }
+  std::optional<uint64_t> chmodProcLink(uint32_t FD, uint32_t Mode) {
+    return Files.chmodDescriptor(FD, Mode, Result,
+                                 LinuxFiles::ChmodTarget::ProcLink);
+  }
   auto descriptorStatus(uint32_t FD) const {
     return Files.descriptorStatus(FD, Result);
   }

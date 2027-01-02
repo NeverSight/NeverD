@@ -426,7 +426,11 @@ enum class AArch64LinuxRoutineABI {
   SVEProbeVQs,
   CurrentAllocFlags,
   StaticKeyCount,
-  PageFragCacheRefill
+  PageFragCacheRefill,
+  // Complete KVM transfers use a pointer to FFR and the FPSR/FPCR pair.
+  SVEHypStatePair,
+  SVEHypSaveFFR,
+  SVEHypRestoreFFR
 };
 
 constexpr bool aarch64LinuxMMIOTrace(AArch64LinuxRoutineABI ABI) {

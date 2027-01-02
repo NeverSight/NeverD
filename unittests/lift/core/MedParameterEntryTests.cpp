@@ -13,6 +13,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
@@ -143,6 +144,104 @@ TEST(MedParameterEntry, AddressUsesNeedTheIncomingValue) {
 
 TEST(MedParameterEntry, ForwardedUsesNeedTheIncomingValue) {
   checkEntryIdentity(true);
+}
+
+TEST(MedParameterEntry, AlternativeLoadUsesOnlyTheSharedAddress) {
+  MedOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.Output.Kind = MedVar::Temp;
+  Op.Output.Size = 8;
+  MedVar Address;
+  Address.Kind = MedVar::Reg;
+  Address.Size = 8;
+  Op.addInput(
+      MedVar::makeConst(unsigned(Intrinsic::A64_LinuxAlternativeLoad), 2));
+  Op.addInput(Address);
+  Op.addInput(MedVar::makeConst(8, 2));
+  Op.addInput(MedVar::makeConst(59, 4));
+  Op.addInput(MedVar::makeConst(1, 4));
+
+  std::map<std::pair<int, int>, const MedOp *> Defs;
+  const auto Check = [&](unsigned Expected) {
+    unsigned Seen = 0;
+    EXPECT_TRUE(
+        visitOriginalMemoryPointerInputs(Op, Defs, [&](const MedVar &Input) {
+          EXPECT_EQ(&Input, &Op.Inputs[1]);
+          ++Seen;
+        }));
+    EXPECT_EQ(Seen, Expected);
+  };
+  Check(1);
+  Op.Inputs[4] = MedVar::makeConst(0, 4);
+  Check(1);
+  Op.Inputs[4] = MedVar::makeConst(2, 4);
+  Check(0);
+  Op.Inputs[4] = MedVar::makeConst(1, 4);
+  Op.Inputs[1].Size = 4;
+  Check(0);
+  Op.Inputs[1] = Address;
+  Op.Output.Size = 4;
+  Check(0);
+  Op.Inputs[2] = MedVar::makeConst(4, 2);
+  Check(1);
+  Op.MemoryOrdering = NdMemoryOrdering::Acquire;
+  Check(0);
+  Op.MemoryOrdering = NdMemoryOrdering::None;
+  Op.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  Check(0);
+  Op.MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  Op.DoesNotReturn = true;
+  Check(0);
+  Op.DoesNotReturn = false;
+  Op.IntrinsicOutputs.push_back(Op.Output);
+  Check(0);
+  Op.IntrinsicOutputs.clear();
+  Op.Inputs[3] = Address;
+  Check(0);
+  Op.Inputs[3] = MedVar::makeConst(59, 4);
+  Check(1);
+  Op.NumInputs = 4;
+  Check(0);
+
+  Op.NumInputs = 5;
+  Op.Inputs[1].SSAVer = 2;
+  MedOp Add;
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = Op.Inputs[1];
+  Add.addInput(Address);
+  Add.addInput(MedVar::makeConst(0xD38, 4));
+  Defs[{Address.Id, 2}] = &Add;
+  const auto Count = [&] {
+    unsigned Seen = 0;
+    EXPECT_TRUE(
+        visitOriginalMemoryPointerInputs(Op, Defs, [&](const MedVar &Input) {
+          EXPECT_EQ(&Input, Seen ? &Add.Inputs[0] : &Op.Inputs[1]);
+          ++Seen;
+        }));
+    return Seen;
+  };
+  EXPECT_EQ(Count(), 2u);
+  Add.Output.SSAVer = 1;
+  Check(1);
+  Add.Output = Op.Inputs[1];
+  Add.Inputs[0].Size = 4;
+  Check(1);
+  Add.Inputs[0] = Address;
+  Add.Inputs[1] = Address;
+  Check(1);
+
+  // X9 is defined here for the first time. Its zero SSA version has
+  // a producer, unlike an incoming parameter with the same version.
+  ++Op.Inputs[1].Id;
+  Op.Inputs[1].RegOff += 8;
+  Op.Inputs[1].SSAVer = 0;
+  Add.Output = Op.Inputs[1];
+  Add.Inputs[1] = MedVar::makeConst(0xD38, 4);
+  Check(1);
+  Defs[{Add.Output.Id, 0}] = &Add;
+  EXPECT_EQ(Count(), 2u);
+  Add.Inputs[0] = Add.Output;
+  Check(1);
 }
 
 TEST(MedParameterEntry, AByteCursorStartsAtOneIntactParameter) {
@@ -499,6 +598,176 @@ TEST(MedParameterEntry, AnIndexedByteScanCanStartAtASpilledParameter) {
                   Mode == Reversed || Mode == IndependentCall);
     EXPECT_EQ(F.Params.front(), P);
     EXPECT_EQ(F.Blocks[2].Ops.back().Opcode, NdOp::STORE);
+  }
+}
+
+TEST(MedParameterEntry, ACountedLoopCanReadBytesThroughAWordSpill) {
+  enum Case {
+    Plain,
+    Bridge,
+    Reversed,
+    ChangedBase,
+    OtherIndex,
+    OtherSeed,
+    StepTwo,
+    Wide,
+    BadPredicate,
+    NoAdvance,
+    Escaped,
+    UnknownWrite,
+    ReloadBase,
+    SplitLatch,
+    OtherEntry,
+    Exceptional,
+    Redefined,
+    Volatile,
+    Aliased,
+    NoInfo,
+    StackArg,
+    Foreign,
+    Copied,
+    Alternate,
+    Overlaid,
+    Indirect,
+    TestBase,
+    DeadRead,
+    DisplacedCall,
+    WrongTarget,
+    OnStack
+  };
+  for (auto Mode :
+       {Plain,       Bridge,       Reversed,   ChangedBase,   OtherIndex,
+        OtherSeed,   StepTwo,      Wide,       BadPredicate,  NoAdvance,
+        Escaped,     UnknownWrite, ReloadBase, SplitLatch,    OtherEntry,
+        Exceptional, Redefined,    Volatile,   Aliased,       NoInfo,
+        StackArg,    Foreign,      Copied,     Alternate,     Overlaid,
+        Indirect,    TestBase,     DeadRead,   DisplacedCall, WrongTarget,
+        OnStack}) {
+    SCOPED_TRACE(Mode);
+    constexpr auto A = Arch::ARM;
+    const auto &TRI = getTargetRegInfo(A);
+    MedVar P;
+    P.Kind = MedVar::Param;
+    P.Size = 4;
+    P.TheArch = A;
+    P.Id = 0;
+    P.RegOff = TRI.IntParamRegs.front();
+    auto SP = P, V = P;
+    SP.Kind = V.Kind = MedVar::Reg;
+    SP.RegOff = TRI.StackPointer;
+    SP.Id = 1;
+    V.Id = 2;
+    V.SSAVer = Mode == Redefined;
+    MedFunc F;
+    F.Params = {P};
+    F.Blocks.resize(Mode == Bridge ? 6 : 5);
+    for (unsigned J = 0; J < F.Blocks.size(); ++J)
+      F.Blocks[J].Id = J;
+    auto Edge = [&](int I, int J) {
+      F.Blocks[I].Succs.push_back(J);
+      F.Blocks[J].Preds.push_back(I);
+    };
+    Edge(0, 1);
+    Edge(0, 4);
+    Edge(1, 2);
+    Edge(2, 4);
+    if (Mode == Bridge) {
+      Edge(2, 5);
+      Edge(5, 3);
+    } else
+      Edge(2, 3);
+    Edge(3, 2);
+    if (Mode == SplitLatch)
+      Edge(3, 4);
+    if (Mode == OtherEntry)
+      Edge(0, 3);
+    if (Mode == Exceptional)
+      F.Blocks[3].ExceptionalPreds.emplace_back();
+    int I = 0, Next = 10;
+    auto Op = [&](NdOp Code, std::initializer_list<MedVar> Args,
+                  uint16_t Bytes = 4) {
+      auto &O = F.Blocks[I].Ops.emplace_back();
+      O.Opcode = Code;
+      if (Bytes) {
+        O.Output.Id = Next++;
+        O.Output.Size = Bytes;
+        O.Output.Kind = MedVar::Temp;
+        O.Output.TheArch = A;
+      }
+      for (const auto &Arg : Args)
+        O.addInput(Arg);
+      return O.Output;
+    };
+    auto K = [](int N) { return MedVar::makeConst(N, 4); };
+    auto Slot = [&](int Off) { return Op(NdOp::INT_ADD, {SP, K(Off)}); };
+    auto Read = [&](int Off) { return Op(NdOp::LOAD, {Slot(Off)}); };
+    auto Call = [&](MedVar Param) {
+      auto &C = F.CallInfos.emplace_back();
+      C.BlockId = I;
+      C.OpIdx = F.Blocks[I].Ops.size();
+      C.Args = {Param};
+      C.TargetAddr = 0x3000;
+      Op(NdOp::CALL, {K(C.TargetAddr)});
+    };
+    Op(NdOp::STORE, {Slot(-32), V}, 0);
+    auto Argument = Mode == Escaped ? Slot(-32) : K(9);
+    if (Mode == Copied)
+      Argument = Op(NdOp::COPY, {Argument});
+    if (Mode == Foreign)
+      Argument = Op(NdOp::LOAD, {Slot(-8)});
+    if (Mode == Alternate)
+      Argument = Op(NdOp::INT_OR, {Slot(-32), K(1)});
+    Call(Argument);
+    if (Mode == StackArg)
+      F.CallInfos.front().Args.resize(5);
+    if (Mode == Indirect)
+      F.CallInfos.front().IsIndirect = true;
+    if (Mode == DisplacedCall)
+      --F.CallInfos.front().OpIdx;
+    if (Mode == WrongTarget)
+      ++F.CallInfos.front().TargetAddr;
+    if (Mode == OnStack)
+      F.CallInfos.front().StackArgumentOffsets.push_back(0);
+    if (Mode == NoInfo)
+      F.CallInfos.clear();
+    if (Mode == Overlaid)
+      Op(NdOp::STORE, {Slot(-30), MedVar::makeConst(0, 1)}, 0);
+    I = 1;
+    if (Mode == ChangedBase)
+      Op(NdOp::STORE, {Slot(-32), K(0)}, 0);
+    if (Mode == UnknownWrite)
+      Op(NdOp::STORE, {V, K(0)}, 0);
+    const int Counter = Mode == Aliased ? -32 : -12;
+    Op(NdOp::STORE, {Slot(Counter), K(Mode == OtherSeed)}, 0);
+    I = 2;
+    auto Index = Read(Mode == BadPredicate ? -16 : Counter);
+    auto Less =
+        Op(NdOp::INT_LESS, {Index, Mode == TestBase ? Read(-32) : K(128)}, 1);
+    Op(NdOp::COND_BR, {K(0x2000), Less}, 0);
+    I = 3;
+    auto Base = Read(-32), Offset = Read(Mode == OtherIndex ? -16 : Counter);
+    if (Mode == Reversed)
+      std::swap(Base, Offset);
+    auto Addr = Op(NdOp::INT_ADD, {Base, Offset});
+    auto Byte = Op(NdOp::LOAD, {Addr}, Mode == Wide ? 2 : 1);
+    F.Blocks[I].Ops.back().SourceObserved = Mode == Volatile;
+    F.Blocks[I].Ops.back().Dead = Mode == DeadRead;
+    Call(Op(NdOp::INT_ZEXT, {Byte}));
+    if (Mode == ReloadBase)
+      Read(-32);
+    auto NextIndex =
+        Op(NdOp::INT_ADD, {Read(Counter), K(Mode == StepTwo ? 2 : 1)});
+    if (Mode != NoAdvance)
+      Op(NdOp::STORE, {Slot(Counter), NextIndex}, 0);
+    refreshInferredMedParameters(F, A);
+    ASSERT_EQ(F.TypedParams.size(), 1u);
+    const auto &T = F.TypedParams.front().Type;
+    ASSERT_TRUE(T);
+    EXPECT_EQ(T->Kind == NdTypeKind::Ptr && T->Pointee &&
+                  T->Pointee->Kind == NdTypeKind::Int && T->Pointee->Size == 1,
+              Mode == Plain || Mode == Copied || Mode == Bridge ||
+                  Mode == Reversed);
+    EXPECT_EQ(F.Params.front(), P);
   }
 }
 

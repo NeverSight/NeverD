@@ -412,6 +412,16 @@ uses `getname_maybe_null` and accepts both combinations. Without a selected
 release the null-path case stays unsupported. `faccessat2` reads the
 pathname even with `AT_EMPTY_PATH` and a null pointer gives `EFAULT`.
 
+## File mode changes
+
+Use [`fchmodat2`](https://github.com/torvalds/linux/blob/v6.6/fs/open.c#L636-L665)
+on Android 15 with 6.6, Android 16 with 6.12 or Android 17 with 6.18.
+The 5.10, 5.15 and 6.1 profiles return `ENOSYS` before argument checks.
+Outside the GKI profiles you can declare `fchmodat2` in
+`linux_kernel.unavailable_syscalls`. An absence declaration conflicts
+with a profile that provides the call. This selection does not affect
+the older three-argument `fchmodat` or Bionic's named wrapper.
+
 ## Process-descriptor polling
 
 Raw x64/AArch64 `ppoll`, x64 `poll` and Bionic named/variadic wrappers use

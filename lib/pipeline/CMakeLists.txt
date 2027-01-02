@@ -18,6 +18,7 @@ add_neverd_component_library(NeverDPipeline
   X86/X64ContinuationSchedule.cpp
   X86/X64FunctionContext.cpp
   X86/X64DirectBranchSites.cpp
+  X86/X64FrameArguments.cpp
   X86/X64FunctionCalls.cpp
   X86/X64FunctionCallSites.cpp
   X86/X64FunctionCallHandlers.cpp
@@ -46,6 +47,7 @@ add_neverd_component_library(NeverDPipeline
   PipelineLLVMPlan.cpp
   PipelineLibraryRecognition.cpp
   PipelineLowIR.cpp
+  ARM/ThumbByteArguments.cpp
   MIPS/MIPS16EntryAdapter.cpp
   MIPS/MIPS16ReturnAdapter.cpp
   PipelineSEHRuntimeMemory.cpp

@@ -4137,6 +4137,43 @@ def check_initcall_links(neverd, folder):
         assert found and found[1] != "int32_t", (case, text)
 
 
+def check_shared_kernel_names(neverd, folder):
+    # A private callback can precede an unrelated strong global of the
+    # same name. Keep literal suffixes and the stable order among locals.
+    labels = [(0x400, "tread_mode"), (0x440, "tread_mode"), (0x480, "Tread_mode"),
+              (0x4C0, "Tread_mode_0"), (0x500, "tset_mode"),
+              (0x500, "tset_mode.0123456789abcdef0123456789abcdef"), (0x540, "Tset_mode"),
+              (0x580, "tget_limit"), (0x5C0, "Tget_limit"), (0x600, "Tget_limit"),
+              (0x640, "tdo_work"), (0x680, "Wdo_work"), (0x6C0, "tget_state"),
+              (0x700, "Tget_state"), (0x700, "Tother_state")]
+    data = make_image(0x1000, version="5.15.1-android13-1-fixture",
+                      modern_kallsyms=True, extra_symbols=labels,
+                      symbol_prefixes=("tset_mode.", "0123456789abcdef", "tread_", "Tget_"),
+                      banner_offset=0xB00)
+    for pc, _ in labels:
+        struct.pack_into("<5I", data, pc, BTI, PUSH_LR, 0x528000E0, POP_LR, RET)
+    for efi, base in ((False, 0x540000), (True, 0)):
+        path = folder / ("shared.efi" if efi else "shared.Image")
+        path.write_bytes(with_efi_stub(data) if efi else data)
+        opts = [str(path), "--no-debug"]
+        if not efi:
+            opts.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
+        listed = {int(row["addr"], 16) - base: row["name"] for row in rows}
+        assert listed[0x480] == "read_mode" and listed[0x4C0] == "read_mode_0", listed
+        assert (listed[0x400], listed[0x440]) == ("read_mode_1", "read_mode_2"), listed
+        assert (listed[0x500], listed[0x540]) == ("set_mode_0", "set_mode"), listed
+        for pc, name in ((0x580, "get_limit"), (0x640, "do_work"), (0x6C0, "get_state")):
+            assert listed[pc] == name, listed
+        output = folder / "shared.c"
+        for mode in ("decompile", "fast-decompile"):
+            for pc in (0x400, 0x480, 0x500, 0x540):
+                subprocess.run([neverd, mode, *opts, f"--func={base + pc:#x}",
+                                "-o", str(output)], check=True)
+                text = output.read_text()
+                assert re.search(rf"\b{listed[pc]}\(", text), text
+
+
 def check_cfi_scalar_groups(neverd, folder):
     path, output = folder / "kernel", folder / "group.c"
     opts = [str(path), "--loader=binary", "--processor=aarch64",
@@ -11966,6 +12003,68 @@ def check_tick_hook_inputs(neverd, folder):
                 assert re.search(rf"(?m)^ +{target}\(\);", body), text
 
 
+def check_warning_results(neverd, folder):
+    # Each return can keep x0 from the entry or leave it from the logger.
+    # Only the first variant gets a confirmed void warning on every call.
+    warn, printk, table = 0xA00, 0xA40, 0x900
+    labels = [(warn, "T__warn_printk"), (printk, "Tprintk"),
+              (table, "D__start___bug_table")]
+    cases = ("discarded", "assigned", "read", "print", "ordinary", "different")
+    functions = []
+    sites = []
+    for i, name in enumerate(cases):
+        target = 0x400 + i * 0x80
+        labels.append((target, "Twarn_" + name))
+        log = printk if name == "print" else warn
+        after = {"assigned": [0x528000E0], "read": [0x11000400]}.get(name, [])
+        before = [NOP] if name == "different" else []
+        site = target + 20 + len(before) * 4
+        if name != "ordinary":
+            sites.append(site)
+        # cbz x0, epilogue ; mov w0, #1 ; bl <log> ; brk #0x800
+        guard = 0xB4000000 | ((4 + len(before) + len(after)) << 5)
+        body = [BTI, PUSH_LR, guard, 0x52800020, branch(target + 16, log) | 1 << 31,
+                *before, NOP if name == "ordinary" else 0xD4210000, *after, POP_LR, RET]
+        functions.append((target, body))
+    labels.append((table + len(sites) * 8, "D__stop___bug_table"))
+    data = make_image(0x1000, version="5.10.209-android12-9-fixture",
+                      modern_kallsyms=True, extra_symbols=sorted(labels),
+                      symbol_prefixes=("Twarn_", "T__warn_"))
+    for address, code in functions:
+        struct.pack_into(f"<{len(code)}I", data, address, *code)
+    for address in (warn, printk):
+        struct.pack_into("<3I", data, address, BTI, 0x52800120, RET)
+    for i, site in enumerate(sites):
+        row = table + i * 8
+        struct.pack_into("<iH", data, row, site - row, 1)
+    for efi, base in ((False, 0x540000), (True, 0)):
+        path = folder / ("warn.efi" if efi else "warn.Image")
+        path.write_bytes(with_efi_stub(data) if efi else data)
+        args = [neverd, "fast-decompile", str(path), "--no-debug"]
+        if not efi:
+            args.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
+        for i, name in enumerate(cases):
+            pc = base + 0x400 + i * 0x80
+            out = folder / f"warn-{name}-{base:x}.c"
+            subprocess.run([*args, f"--func={pc:#x}", "-o", str(out)], check=True)
+            src = out.read_text()
+            if name == "discarded":
+                assert "void warn_discarded(uint64_t x0)" in src, src
+                assert "__warn_printk(1);" in src and "brk #0x800" in src, src
+                assert not re.search(r"\breturn\s+[^;]+;", src), src
+            else:
+                assert re.search(rf"\buint(?:32|64)_t warn_{name}\(uint64_t x0\)", src), src
+                assert "return x0;" in src, src
+                if name == "assigned":
+                    assert "return 7;" in src, src
+        whole = folder / f"warnings-{base:x}.c"
+        subprocess.run([*args, "-o", str(whole)], check=True)
+        text = whole.read_text()
+        assert "void warn_discarded(uint64_t x0)" in text, text
+        for name in ("assigned", "read"):
+            assert re.search(rf"\buint(?:32|64)_t warn_{name}\(", text), text
+
+
 def check_optional_callback_results(neverd, folder):
     # A non-tail call on one path, an untouched x0 on the other.
     indirect = (BTI, PUSH_LR, 0xB4000041, 0xD63F0020, POP_LR, RET)
@@ -12894,7 +12993,13 @@ def check_load_alternatives(neverd, folder):
     opts = [str(path), "--loader=binary", "--processor=aarch64"]
     for text in kernel_sources(neverd, opts, pc, folder / "pass.c"):
         assert "__builtin_trap" not in text and ".pushsection .altinstructions" in text, text
-        assert re.search(rf"(?:fold_fields|sub_{callee:X})\(arg0, arg1, arg2, arg3\);", text), text
+        # The memory operand makes arg0 a pointer. LLVM may materialize
+        # its full-width integer conversion before the call.
+        cast = re.search(r"\b(\w+) = \(uint64_t\)arg0;", text)
+        first = re.escape(cast[1]) if cast else r"(?:\(uintptr_t\))?arg0"
+        if cast:
+            assert len(re.findall(rf"\b{first} = ", text)) == 1, text
+        assert re.search(rf"(?:fold_fields|sub_{callee:X})\({first}, arg1, arg2, arg3\);", text), text
 
 
 def check_priority_mask_patches(neverd, folder):
@@ -13759,6 +13864,38 @@ def check_lock_class_slots(neverd, folder):
             call = next((line for line in text.split(") {", 1)[1].splitlines()
                          if "__init_rwsem(" in line), "")
             assert call.count(",") == 2 and "return " not in call and "=" not in call, text
+
+
+def check_alternative_pointer_input(neverd, folder):
+    # Both choices address memory through the same full-width operand.
+    # The arithmetic in the control has no dereference.
+    start, entry, repl = 0x1000, 0x640, 0x780
+    for case in ("plain", "selected", "displaced", "integer", "narrow"):
+        data = make_image(start, extra_symbols=[(entry, "Tread_member")])
+        offset = 0xD38 if case in ("displaced", "integer") else 0
+        # add x9, x0, #offset; ldar x8, [x9]; mov x0, x8; ret
+        insn = 0xAA0903E8 if case == "integer" else 0xC8DFFD28
+        add = 0x11000009 if case == "narrow" else 0x91000009
+        struct.pack_into("<5I", data, entry, BTI, add | offset << 10,
+                         insn, 0xAA0803E0, RET)
+        if case in ("selected", "displaced", "narrow"):
+            record = start + TABLE_OFFSET
+            struct.pack_into("<I", data, repl, 0xF8BFC128)
+            struct.pack_into("<iiHBB", data, record, entry + 8 - record,
+                             repl - record - 4, 59, 4, 4)
+        path = folder / f"pointer-{case}.Image"
+        path.write_bytes(data)
+        output = folder / "pointer.c"
+        for mode in ("decompile", "fast-decompile"):
+            subprocess.run([neverd, mode, str(path), "--loader=binary", "--processor=aarch64",
+                            "--no-debug", f"--func={entry:#x}", "-o", str(output)], check=True)
+            src = output.read_text()
+            arg = re.search(r"\bread_member\(([^)]*)\)", src)
+            pointer = case not in ("integer", "narrow")
+            assert arg and ("*" in arg[1]) == pointer, (case, mode, src)
+            if mode == "decompile":
+                both = "ldar " in src and "ldapr " in src
+                assert both == (case in ("selected", "displaced", "narrow")), src
 
 
 def check_relocated_selected_load(neverd, folder):
@@ -14740,6 +14877,7 @@ def check_idle(neverd):
         check_widened_store(neverd, Path(directory))
         check_split_void_exits(neverd, Path(directory))
         check_optional_callback_results(neverd, Path(directory))
+        check_warning_results(neverd, Path(directory))
         check_kernel_optional_inputs(neverd, Path(directory))
         check_tick_hook_inputs(neverd, Path(directory))
         check_move_wide_inputs(neverd, Path(directory))
@@ -14803,6 +14941,7 @@ def main():
             check_relocated_type_comparison(args.neverd, Path(directory))
             check_relocated_acquire_load(args.neverd, Path(directory))
             check_relocated_selected_load(args.neverd, Path(directory))
+            check_alternative_pointer_input(args.neverd, Path(directory))
             check_lock_class_slots(args.neverd, Path(directory))
             check_mgmt_stack_slots(args.neverd, Path(directory))
             check_kernel_absolute_zero(args.neverd, Path(directory))
@@ -14857,6 +14996,7 @@ def main():
             check_kernel_entry_prototypes(args.neverd, Path(directory))
             check_initcall_links(args.neverd, Path(directory))
             check_cfi_scalar_groups(args.neverd, Path(directory))
+            check_shared_kernel_names(args.neverd, Path(directory))
             check_logged_access(args.neverd, Path(directory))
             check_preserved_destination(args.neverd, Path(directory))
             check_embedded_extents(args.neverd, Path(directory))

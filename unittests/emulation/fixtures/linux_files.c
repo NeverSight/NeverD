@@ -12,6 +12,8 @@ enum {
   FaccessAt = 48,
   MkdirAt = 34,
   Umask = 166,
+  Fchmod = 52,
+  FchmodAt = 53,
   UnlinkAt = 35,
   RenameAt = 38,
   OpenAt = 56,
@@ -41,6 +43,8 @@ enum {
   FaccessAt = 269,
   MkdirAt = 258,
   Umask = 95,
+  Fchmod = 91,
+  FchmodAt = 268,
   UnlinkAt = 263,
   RenameAt = 264,
   OpenAt = 257,
@@ -865,6 +869,109 @@ U64 files_creation_raw(void) {
   return creation_verify(old, created, &Before);
 }
 
+static U64 mode_status(U64 FD, U32 Mode) {
+  struct FileStatus Current;
+  CHECK(raw(Fstat, FD, (U64)&Current, 0, 0), 0);
+  CHECK(Current.Mode, Mode);
+  CHECK(Current.Change.Seconds, 100);
+  CHECK(Current.Change.Nanoseconds, 123);
+  return 0;
+}
+
+U64 files_modes_raw(void) {
+  struct FileStatus Before, After;
+  const char *Dir = "/fixture";
+  CHECK(rename_prepare(&Before), 3);
+  CHECK(raw(OpenAt, -1UL, (U64)Path, 010000000, 0), 4);
+  CHECK(raw(OpenAt, -1UL, (U64)Dir, DirectoryOnly, 0), 5);
+  CHECK(raw(Fchmod, 4, 0600, 0, 0), -9);
+  CHECK(raw(Fchmod, 23, 0600, 0, 0), -9);
+  CHECK(raw(FchmodAt, 3, (U64) "data", 0, 0), -20);
+  CHECK(raw(FchmodAt, -1UL, (U64) "data", 0, 0), -9);
+  CHECK(raw(FchmodAt, 5, 0, 0, 0), -14);
+  CHECK(raw(FchmodAt, 5, (U64) "", 0, 0), -2);
+  CHECK(raw(FchmodAt, 5, (U64) "data/", 0, 0), -20);
+  CHECK(raw(FchmodAt, 5, (U64) "missing", 0, 0), -2);
+  CHECK(raw(FchmodAt, 5, (U64) "data", 0xffffffffffff8100UL, ~0UL), 0);
+  Before.Mode = 0100400;
+  Before.Change.Seconds = 100;
+  Before.Change.Nanoseconds = 123;
+  CHECK(raw(Fstat, 4, (U64)&After, 0, 0), 0);
+  for (unsigned i = 0; i != sizeof(After); ++i)
+    CHECK(((unsigned char *)&Before)[i], ((unsigned char *)&After)[i]);
+  CHECK(raw(OpenAt, 5, (U64) "data", 1, 0), -13);
+  CHECK(raw(OpenAt, 5, (U64) "data", 01000, 0), -13);
+  CHECK(raw(Write, 3, (U64) "Z", 1, 0), 1);
+  CHECK(raw(Dup3, 3, 6, 0, 0), 6);
+  CHECK(raw(Fchmod, 6, 0200, 0, 0), 0);
+  CHECK(raw(OpenAt, 5, (U64) "data", 0, 0), -13);
+  CHECK(mode_status(4, 0100200), 0);
+  CHECK(raw(RenameAt, 5, (U64) "data", -1UL, (U64)RenamedPath), 0);
+#if defined(__x86_64__)
+  CHECK(raw(90, (U64)RenamedPath, 01600, 0, 0), 0);
+#else
+  CHECK(raw(FchmodAt, -1UL, (U64)RenamedPath, 01600, 0), 0);
+#endif
+  CHECK(mode_status(3, 0101600), 0);
+  CHECK(raw(Fchmod, 5, 0000, 0, 0), 0);
+  CHECK(raw(OpenAt, 5, (U64) "moved", 0, 0), -13);
+  CHECK(raw(OpenAt, -1UL, (U64)Dir, DirectoryOnly, 0), -13);
+  CHECK(mode_status(5, 0040000), 0);
+  CHECK(raw(Fchmod, 5, 01700, 0, 0), 0);
+  CHECK(raw(UnlinkAt, 5, (U64) "moved", 0, 0), 0);
+  CHECK(raw(Fchmod, 6, 0640, 0, 0), 0);
+  CHECK(mode_status(4, 0100640), 0);
+  CHECK(raw(OpenAt, 5, (U64) "data", 0102, 0666), 7);
+  CHECK(raw(FchmodAt, 5, (U64) "data", 0600, 0), 0);
+  CHECK(mode_status(7, 0100600), 0);
+  CHECK(mode_status(3, 0100640), 0);
+  for (U64 FD = 3; FD != 8; ++FD)
+    CHECK(raw(Close, FD, 0, 0, 0), 0);
+  return 0;
+}
+
+static U64 change_mode_at2(U64 Present) {
+  const U64 Call = 452, EmptyPath = 0x1000, NoFollow = 0x100;
+  CHECK(raw(Call, 99, 1, 0, 2), Present ? -22 : -38);
+  if (!Present) {
+    CHECK(raw(Call, 99, (U64)Path, 0600, 0), -38);
+    return 0;
+  }
+  CHECK(raw(Call, 99, 0, 0600, EmptyPath), -14);
+  CHECK(raw(Call, 99, (U64) "", 0600, 0), -2);
+  CHECK(raw(Call, 99, (U64) "", 0600, EmptyPath), -9);
+  CHECK(raw(Call, -100UL, (U64) "/mode-link", 0, NoFollow), -95);
+  CHECK(raw(OpenAt, -1UL, (U64)Path, 010000000, 0), 3);
+  CHECK(raw(Call, 3, (U64) "", 0400, EmptyPath), 0);
+  CHECK(mode_status(3, 0100400), 0);
+  CHECK(raw(Fchmod, 3, 0600, 0, 0), -9);
+  CHECK(raw(OpenAt, -1UL, (U64) "/fixture", DirectoryOnly, 0), 4);
+  CHECK(raw(Call, 4, (U64) "data", 0644, NoFollow), 0);
+  CHECK(mode_status(3, 0100644), 0);
+  CHECK(raw(UnlinkAt, 4, (U64) "data", 0, 0), 0);
+  CHECK(raw(Call, 3, (U64) "", 0600, EmptyPath | NoFollow), 0);
+  CHECK(mode_status(3, 0100600), 0);
+  CHECK(raw(Call, -1UL, (U64)Path, 0666, EmptyPath), -2);
+  CHECK(raw(Close, 4, 0, 0, 0), 0);
+  CHECK(raw(Close, 3, 0, 0, 0), 0);
+  return 0;
+}
+
+static U64 mode_sealed(void) {
+#if defined(__aarch64__)
+  const U64 Create = 279;
+#else
+  const U64 Create = 319;
+#endif
+  CHECK(raw(Create, (U64) "mode", 8, 0, 0), 3);
+  CHECK(raw(Fchmod, 3, 0700, 0, 0), -1);
+  CHECK(mode_status(3, 0100666), 0);
+  CHECK(raw(Fchmod, 3, 0600, 0, 0), 0);
+  CHECK(mode_status(3, 0100600), 0);
+  CHECK(raw(Close, 3, 0, 0, 0), 0);
+  return 0;
+}
+
 static U64 mask_creation(U64 Previous) {
   struct FileStatus Before, File, Dir;
   CHECK(Previous, 0022);
@@ -1511,6 +1618,77 @@ extern int pthread_join(U64, void **);
 extern void *dlopen(const char *, int);
 extern void *dlsym(void *, const char *);
 extern int dlclose(void *);
+extern int chmod(const char *, U32);
+extern int fchmod(int, U32);
+extern int fchmodat(int, const char *, U32, int);
+
+U64 files_mode_at2(U64 Present) {
+  *__errno() = 73;
+  CHECK(syscall(452, 99UL, 1UL, 0UL, 2UL), -1);
+  CHECK(*__errno(), Present ? 22 : 38);
+  if (Present) {
+    CHECK(syscall(452, -1UL, Path, 0600UL, 0x100UL), 0);
+    CHECK(*__errno(), 22);
+    CHECK(fchmodat(-1, "/mode-link", 0600, 0x100), -1);
+    CHECK(*__errno(), 95);
+  }
+  return change_mode_at2(Present);
+}
+
+U64 files_modes(U64 Route) {
+  if (Route == 0)
+    return files_modes_raw();
+  struct FileStatus Before;
+  CHECK(rename_prepare(&Before), 3);
+  CHECK(raw(OpenAt, -1UL, (U64)Path, 010000000, 0), 4);
+  int (*ByName)(const char *, U32) = 0;
+  int (*ByFD)(int, U32) = 0;
+  int (*At)(int, const char *, U32, int) = 0;
+  void *Library = 0;
+  if (Route == 3) {
+    Library = dlopen("libfiles.so", 2);
+    CHECK(Library != 0, 1);
+    ByName = dlsym(Library, "chmod");
+    ByFD = dlsym(Library, "fchmod");
+    At = dlsym(Library, "fchmodat");
+    CHECK(ByName && ByFD && At, 1);
+  }
+  *__errno() = 73;
+  if (Route == 2) {
+    CHECK(syscall(Fchmod, 3UL, 0040UL), 0);
+    CHECK(*__errno(), 73);
+    CHECK(syscall(Fchmod, 4UL, 0UL), -1);
+    CHECK(*__errno(), 9);
+    CHECK(syscall(FchmodAt, -1UL, Path, 0600UL, 0x1000UL), 0);
+    CHECK(*__errno(), 9);
+  } else {
+    CHECK(Library ? ByName(Path, 0040) : chmod(Path, 0040), 0);
+    CHECK(*__errno(), 73);
+    CHECK(mode_status(4, 0100040), 0);
+    CHECK(Library ? ByFD(4, 0640) : fchmod(4, 0640), 0);
+    CHECK(mode_status(3, 0100640), 0);
+    CHECK(*__errno(), 73);
+    CHECK(Library ? At(-1, (void *)1, 0, 0x1000)
+                  : fchmodat(-1, (void *)1, 0, 0x1000),
+          -1);
+    CHECK(*__errno(), 22);
+    CHECK(Library ? At(-1, Path, 0600, 0x100) : fchmodat(-1, Path, 0600, 0x100),
+          0);
+    CHECK(*__errno(), 22);
+    CHECK(raw(OpenAt, -1UL, (U64)Path, 0, 0), 5);
+    CHECK(raw(Close, 5, 0, 0, 0), 0);
+    CHECK(Library ? ByFD(-1, 0) : fchmod(-1, 0), -1);
+    CHECK(*__errno(), 9);
+    CHECK(Library ? At(-1, Path, 0600, 0) : fchmodat(-1, Path, 0600, 0), 0);
+  }
+  CHECK(mode_status(3, 0100600), 0);
+  CHECK(raw(Close, 4, 0, 0, 0), 0);
+  CHECK(raw(Close, 3, 0, 0, 0), 0);
+  if (Library)
+    CHECK(dlclose(Library), 0);
+  return 0;
+}
+
 extern U32 umask(U32);
 
 U64 files_umask(U64 Route) {
@@ -2268,6 +2446,11 @@ void process_main(U64 *Stack) {
                : Mode == 'M' ? files_creation_counted_raw()
                : Mode == 'N' ? files_creation_raw()
                : Mode == 'u' ? files_umask_raw()
+               : Mode == 'i' ? change_mode_at2(0)
+               : Mode == 'r' ? change_mode_at2(1)
+               : Mode == 'h' ? files_modes_raw()
+               : Mode == 'b' ? mode_sealed()
+               : Mode == 'z' ? raw(FchmodAt, -1UL, (U64)Path, 0600, 0) + 1
                : Mode == 'Q' ? files_rename_raw()
                : Mode == 'T' ? files_rename_reuse(0)
                : Mode == '1' ? files_rename_fdinfo(0)

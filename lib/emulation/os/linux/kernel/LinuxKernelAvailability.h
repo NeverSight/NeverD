@@ -30,6 +30,7 @@ struct GKIRules {
   bool RejectDirectoryCreate;
   bool StripNonotify;
   bool NoAppend;
+  bool FchmodAt2;
 };
 const GKIRules *gkiRules(AndroidGKIKernel Kernel);
 std::optional<uint32_t> rseqAuxValue(const LinuxKernelOptions &Kernel,

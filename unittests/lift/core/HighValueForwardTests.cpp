@@ -1598,6 +1598,118 @@ int main(void) {
   EXPECT_EQ(emit({F}).find("} else {", At), std::string::npos);
 }
 
+TEST(HighValueForward, ThumbStatusChecksIncludeAComparedSuccessExit) {
+  // Three calls of check. All copy r0 to r3 and compare r3 with zero;
+  // the first two branch on NE, the last jumps straight to the join.
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.ARMRequiredMode = InstructionMode::Thumb;
+  Segment Code;
+  Code.VA = 0x1000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {0x10, 0xb5, 0x00, 0xf0, 0x0f, 0xf8, 0x03, 0x46, 0x00, 0x2b,
+               0x09, 0xd1, 0x00, 0xf0, 0x0a, 0xf8, 0x03, 0x46, 0x00, 0x2b,
+               0x04, 0xd1, 0x00, 0xf0, 0x05, 0xf8, 0x03, 0x46, 0x00, 0x2b,
+               0x00, 0xe0, 0x00, 0xbf, 0x10, 0xbd, 0x70, 0x47};
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(std::move(Code));
+  auto Word = NdType::makeInt(4, false);
+  auto V = local(3, Word);
+  V->Var.TheArch = Arch::ARM;
+  V->Var.Size = 4;
+  HighFunc F;
+  F.Name = "validate";
+  F.Entry = 0x1000;
+  F.ReturnType = Word;
+  for (va_t At : {0x1002, 0x100c, 0x1016}) {
+    auto Call = HighExpr::makeCall("check", 0x1024, {});
+    Call->CallSiteAddr = At;
+    Call->Type = Word;
+    F.Body.push_back(assign(V, Call));
+    F.Body.back().Addr = At;
+    F.Body.push_back(At == 0x1016 ? result(V)
+                                  : when(op(NdOp::INT_NOTEQUAL, V,
+                                            HighExpr::makeConst(0, 4), true),
+                                         {result(V)}));
+    F.Body.back().Addr = At + 8;
+  }
+  F.Body.emplace_back().Addr = 0x1020;
+  F.Body.emplace_back().Addr = 0x1022;
+  F.Body.push_back(result(V));
+  F.Body.back().Addr = 0x1022;
+  auto Source = [&](CSourceMap *Map = nullptr) {
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    Options.SourceMap = Map;
+    EXPECT_TRUE(HighCEmitter().emit({F}, Out, Options));
+    return Text;
+  };
+  HighSourceMap Sources;
+  for (auto &S : F.Body)
+    if (S.Kind == StmtKind::Return)
+      Sources.push_back(observeHighStatement(F.Entry, {S.Addr, 1}, S));
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  auto C = Source(&Map);
+  auto At = C.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  auto View = llvm::StringRef(C).substr(At);
+  EXPECT_EQ(View.count("if ("), 3u) << View.str();
+  EXPECT_EQ(View.count("return 0;"), 1u) << View.str();
+  EXPECT_EQ(View.count("check("), 3u) << View.str();
+  for (auto &S : F.Body) {
+    if (S.Kind != StmtKind::Return)
+      continue;
+    auto Offset = C.rfind(S.Addr == 0x101e ? "if (" : "return 0;");
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occ : A.Occurrences)
+        Mapped |= Occ.Address == S.Addr && A.Span.Begin <= Offset &&
+                  A.Span.End > Offset;
+    EXPECT_TRUE(Mapped) << S.Addr;
+  }
+  compileAndRun("#include <stdint.h>\nstatic unsigned calls, fail;\n"
+                "static uint32_t check(void) {return ++calls == fail ? "
+                "0x80000001U : 0;}\n" +
+                View.str() + R"c(
+int main(void) {
+  for (fail=0; fail<=3; ++fail) {
+    calls=0;
+    if (validate()!=(fail ? 0x80000001U : 0) || calls!=(fail ? fail : 3))return 1;
+  }
+  return 0;
+}
+)c");
+  auto &Bytes = Image.Segments.front().Data;
+  auto Plain = [&] {
+    const auto C = Source();
+    auto At = C.find("/* neverd.entry:");
+    ASSERT_NE(At, std::string::npos);
+    EXPECT_EQ(llvm::StringRef(C).substr(At).count("if ("), 2u) << C.substr(At);
+    EXPECT_EQ(C.find("return 0;", At), std::string::npos);
+  };
+  Bytes[0x1c] = 1; // cmp r3, #1
+  Plain();
+  Bytes[0x1c] = 0;
+  Bytes[0x1a] = 2; // mov r2, r0
+  Plain();
+  Bytes[0x1a] = 3;
+  Bytes[0x1e] = 1; // branch past the join
+  Plain();
+  Bytes[0x1e] = 0;
+  Image.BytePatchRanges = {{0x101c, 2}};
+  Plain();
+  Image.BytePatchRanges.clear();
+  F.Body[3].Cond = op(NdOp::INT_EQUAL, V, HighExpr::makeConst(0, 4), true);
+  Plain();
+}
+
 TEST(HighValueForward, ACallbackTableUsesItsVerifiedEntry) {
   BinaryImage Image;
   Image.Arch = Arch::ARM;

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QFont>
+#include <QList>
+#include <QPair>
 #include <QStringList>
 #include <QStyledItemDelegate>
 #include <optional>
@@ -16,6 +18,13 @@ QRect cellTextRect(const QStyleOptionViewItem &item, const QWidget &view);
 /// Mark one source range (UTF-16), even when the name occurs twice.
 void paintOccurrence(QPainter &painter, QStyleOptionViewItem item, int start,
                      int length);
+
+/// Highlight specific UTF-16 ranges without changing the identifier's width.
+/// Selection and high contrast also distinguish matches by an underline.
+void paintMatchRanges(QPainter &painter, const QRect &rect, const QFont &font,
+                      const QString &label, const QList<QPair<int, int>> &runs,
+                      const QColor &ink, Qt::LayoutDirection direction,
+                      bool selected);
 
 /// Change the ink, not the font. Lay out a single line so ligatures,
 /// right-to-left scripts and the baseline survive a change of query.

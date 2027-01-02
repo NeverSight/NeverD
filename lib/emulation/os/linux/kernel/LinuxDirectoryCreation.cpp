@@ -23,15 +23,17 @@ LinuxFiles::directoryMetadata(const std::string &Path) const {
   return nullptr;
 }
 
+bool LinuxFiles::metadataGroup(uint32_t GID) const {
+  const auto *Proc =
+      Options && Options->DynamicProc ? &*Options->DynamicProc : nullptr;
+  return GID == GroupID ||
+         (Proc && Proc->Groups && llvm::is_contained(*Proc->Groups, GID));
+}
+
 uint32_t LinuxFiles::metadataPermissions(const LinuxFileMetadata &M) const {
   if (M.UID == UserID)
     return (M.Mode >> 6) & 7;
-  const auto *Proc =
-      Options && Options->DynamicProc ? &*Options->DynamicProc : nullptr;
-  const bool InGroup =
-      M.GID == GroupID ||
-      (Proc && Proc->Groups && llvm::is_contained(*Proc->Groups, M.GID));
-  return (M.Mode >> (InGroup ? 3 : 0)) & 7;
+  return (M.Mode >> (metadataGroup(M.GID) ? 3 : 0)) & 7;
 }
 
 llvm::Expected<std::optional<uint64_t>>

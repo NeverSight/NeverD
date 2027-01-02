@@ -20,15 +20,19 @@
 
 #include <map>
 #include <set>
+#include <utility>
 
 namespace neverd {
 
 /// Visit pointer-capable inputs of validated original memory instructions.
+/// For a selected load this can include the entry value before a constant
+/// field displacement. Defs indexes SSA definitions by id and version.
 /// This is a type heuristic, not permission to replace address semantics.
 /// Returns true for a recognized intrinsic, including a malformed one whose
 /// operands must not contribute pointer evidence through another fallback.
 bool visitOriginalMemoryPointerInputs(
-    const MedOp &Op, llvm::function_ref<void(const MedVar &)> Record);
+    const MedOp &Op, const std::map<std::pair<int, int>, const MedOp *> &Defs,
+    llvm::function_ref<void(const MedVar &)> Record);
 
 /// Inferred source result of an AArch64 wrapper whose exits all forward
 /// a declared W0 result. Its physical X0 still contains the zero extension.

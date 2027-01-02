@@ -895,7 +895,9 @@ vectorStateEntry(const BinaryImage &Image, llvm::StringRef Name, va_t Entry,
     PassFFR = Release.atLeast(6, 10);
   }
   if (!PassFFR)
-    return matched(Kind::SVEStatePair);
+    return matched(Hyp ? Kind::SVEHypStatePair : Kind::SVEStatePair);
+  if (Hyp)
+    return matched(Save ? Kind::SVEHypSaveFFR : Kind::SVEHypRestoreFFR);
   return matched(Save ? Kind::SVESaveFFR : Kind::SVELoadFFR);
 }
 

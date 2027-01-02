@@ -18681,6 +18681,9 @@ TEST(HighControlFlowSemantics, TestsOfOneFloatingPairMergeIntoOneComparison) {
     case NdOp::BOOL_OR:
     case NdOp::INT_OR:
       return holds(E->Operands[0], A, B, C) || holds(E->Operands[1], A, B, C);
+    case NdOp::INT_EQUAL:
+      return holds(E->Operands[0], A, B, C) == holds(E->Operands[1], A, B, C);
+    case NdOp::INT_NOTEQUAL:
     case NdOp::BOOL_XOR:
     case NdOp::INT_XOR:
       return holds(E->Operands[0], A, B, C) != holds(E->Operands[1], A, B, C);
@@ -18701,8 +18704,8 @@ TEST(HighControlFlowSemantics, TestsOfOneFloatingPairMergeIntoOneComparison) {
   };
   const double NaN = std::numeric_limits<double>::quiet_NaN();
   const std::vector<std::array<double, 3>> Orderings{
-      {1, 2, 3},   {2, 1, 3},   {1, 1, 3},      {NaN, 1, 3},
-      {1, NaN, 3}, {1, 2, NaN}, {-0.0, 0.0, 3}, {2, 1, 1}};
+      {1, 2, 3},   {2, 1, 3},     {1, 1, 3},      {NaN, 1, 3}, {1, NaN, 3},
+      {1, 2, NaN}, {NaN, NaN, 3}, {-0.0, 0.0, 3}, {2, 1, 1}};
   struct Case {
     const char *Name;
     ExprPtr Cond;
@@ -18772,6 +18775,21 @@ TEST(HighControlFlowSemantics, TestsOfOneFloatingPairMergeIntoOneComparison) {
        both(NdOp::BOOL_AND, Self.Zero, one(NdOp::BOOL_NOT, Self.Parity)),
        NdOp::BOOL_NOT});
   Cases.push_back({"self jp", Self.Parity, NdOp::FLOAT_ISNAN});
+  // VFP puts less in N and unordered in V. GE tests N == V, GT
+  // also tests !Z. LE includes unordered, not just less or equal.
+  auto N = both(NdOp::FLOAT_LESS, floating(0), floating(1));
+  auto Z = both(NdOp::FLOAT_EQUAL, floating(0), floating(1));
+  auto GE = both(NdOp::INT_EQUAL, N, F.Parity);
+  auto LT = both(NdOp::INT_NOTEQUAL, N, F.Parity);
+  Cases.push_back({"N == V", GE, NdOp::FLOAT_LESSEQUAL});
+  Cases.push_back({"N != V", LT, NdOp::BOOL_NOT});
+  Cases.push_back({"!Z && N == V",
+                   both(NdOp::BOOL_AND, one(NdOp::BOOL_NOT, Z), GE),
+                   NdOp::FLOAT_LESS});
+  Cases.push_back({"Z || N != V", both(NdOp::BOOL_OR, Z, LT), NdOp::BOOL_NOT});
+  Cases.push_back({"different flag pairs",
+                   both(NdOp::INT_EQUAL, N, flags(2, 1).Parity),
+                   NdOp::INT_EQUAL});
   // Another pair's test stays its own.
   const Flags G = flags(2, 0);
   Cases.push_back({"two pairs",
@@ -18794,6 +18812,19 @@ TEST(HighControlFlowSemantics, TestsOfOneFloatingPairMergeIntoOneComparison) {
           << Folded->str() << " at " << A << ", " << B << ", " << X;
     }
   }
+
+  // Matching flags must not collapse two memory observations.
+  auto Read =
+      HighExpr::makeLoad(HighExpr::makeConst(0x2000, 8), NdType::makeFloat(8));
+  Read->SourceObservedLoad = true;
+  auto Different =
+      both(NdOp::INT_EQUAL, both(NdOp::FLOAT_LESS, Read, floating(1)),
+           both(NdOp::BOOL_OR, one(NdOp::FLOAT_ISNAN, Read),
+                one(NdOp::FLOAT_ISNAN, floating(1))));
+  HighFunc Kept;
+  Kept.Body = {result(0x10, Different)};
+  simplifyAllExprs(Kept.Body);
+  EXPECT_EQ(Kept.Body[0].RetVal->Op, NdOp::INT_EQUAL);
 
   // Flags a SETA and a JBE both test live in locals of their own. While names
   // are SSA, each test reads through them to the one comparison it is; a

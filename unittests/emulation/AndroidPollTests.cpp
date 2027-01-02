@@ -203,6 +203,42 @@ TEST_P(AndroidPoll, PositionedFileIOUsesRawLibcAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, FchmodAt2AvailabilityPrecedesBionicArgumentChecks) {
+  selectFixture("files");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxFiles->SymbolicLinks["/mode-link"] = {'a'};
+  Options.InstructionQuantum = 50000;
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  for (auto Branch :
+       {AndroidGKIKernel::Android14_6_1, AndroidGKIKernel::Android15_6_6}) {
+    Options.LinuxKernel.emplace().GKI = Branch;
+    auto R = run("files_mode_at2",
+                 {Branch == AndroidGKIKernel::Android15_6_6 ? 1u : 0u});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+  }
+}
+
+TEST_P(AndroidPoll, FileModeChangesRespectBionicPathDescriptors) {
+  selectFixture("files");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.Android->ThreadLimit = 1;
+  Options.Android->Libraries["libfiles.so"] = {"chmod", "fchmod", "fchmodat"};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("files_modes", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    EXPECT_EQ(Options.LinuxFiles->Metadata.at("/fixture/data").Mode, 0100644u);
+  }
+  Options.LinuxFiles->DynamicProcFDs = false;
+  auto Unknown = run("files_modes", {1});
+  EXPECT_EQ(Unknown.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_NE(Unknown.Diagnostic.find("live proc FD links"), std::string::npos);
+}
+
 TEST_P(AndroidPoll, UmaskSharesOneCreationMaskAcrossCallABIs) {
   selectFixture("files");
   Options.LinuxFiles = fileCreationTestInput();

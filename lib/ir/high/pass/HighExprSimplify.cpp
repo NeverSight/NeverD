@@ -848,11 +848,20 @@ floatRelation(const ExprPtr &E, FloatPair &Pair, unsigned &Nodes,
       return RelationAll & ~RelationEqual;
     }
   }
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL:
   case NdOp::INT_AND:
   case NdOp::INT_OR:
   case NdOp::INT_XOR:
-    // Bitwise operations of two truths are the boolean ones.
+    // Integer comparisons and bitwise operations on two truths.
     if (!zeroOrOne(E->Operands[0]) || !zeroOrOne(E->Operands[1]))
+      return std::nullopt;
+    // Equality can remove an independent evaluation of each flag
+    // (e.g. N == V after a VFP comparison). Do not merge observations,
+    // even where the two predicates share the same load node.
+    if ((E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL) &&
+        !canCompareIntegerTree(
+            E, ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget))
       return std::nullopt;
     [[fallthrough]];
   case NdOp::BOOL_AND:
@@ -866,6 +875,10 @@ floatRelation(const ExprPtr &E, FloatPair &Pair, unsigned &Nodes,
         floatRelation(E->Operands[1], Pair, Nodes, Words, Counted, Depth + 1);
     if (!Right)
       return std::nullopt;
+    // Inequality is XOR on zero and one. Equality is its complement
+    // over all six outcomes, including all three unordered cases.
+    if (E->Op == NdOp::INT_EQUAL)
+      return RelationAll & ~(*Left ^ *Right);
     return E->Op == NdOp::BOOL_AND || E->Op == NdOp::INT_AND ? *Left & *Right
            : E->Op == NdOp::BOOL_OR || E->Op == NdOp::INT_OR ? *Left | *Right
                                                              : *Left ^ *Right;
@@ -998,13 +1011,14 @@ static ExprPtr foldFloatRelation(const ExprPtr &E,
        (E->Op == NdOp::BOOL_AND || E->Op == NdOp::BOOL_OR ||
         E->Op == NdOp::BOOL_XOR));
   // An integer holding such a truth: a view or extension of one, or a
-  // bitwise operation of two.
+  // bitwise operation or comparison of two.
   const bool Integer =
       ((E->Kind == ExprKind::UnaryOp && E->Op == NdOp::INT_ZEXT) ||
        E->Kind == ExprKind::Cast ||
        (E->Kind == ExprKind::BinOp &&
         (E->Op == NdOp::INT_AND || E->Op == NdOp::INT_OR ||
-         E->Op == NdOp::INT_XOR))) &&
+         E->Op == NdOp::INT_XOR || E->Op == NdOp::INT_EQUAL ||
+         E->Op == NdOp::INT_NOTEQUAL))) &&
       zeroOrOne(E);
   if (!Boolean && !Integer)
     return nullptr;
@@ -1030,7 +1044,7 @@ static ExprPtr foldFloatRelation(const ExprPtr &E,
 }
 
 /// Whether truth \p E tests floating values: a comparison or NaN test of
-/// floats, or a boolean or bitwise operation, view or extension of such
+/// floats, or a boolean operation, equality, bitwise operation or view of such
 /// truths, as deep as a relation is read (floatRelation).
 static bool testsFloats(const HighExpr *E, unsigned Depth = 0) {
   if (!E ||
@@ -1053,6 +1067,8 @@ static bool testsFloats(const HighExpr *E, unsigned Depth = 0) {
     case NdOp::INT_AND:
     case NdOp::INT_OR:
     case NdOp::INT_XOR:
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
       return testsFloats(Operand(0), Depth + 1) ||
              testsFloats(Operand(1), Depth + 1);
     default:
