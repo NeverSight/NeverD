@@ -1256,6 +1256,66 @@ TEST(HighCFrameStorage, AnObjectIsAsAlignedAsItsUsesNeed) {
             "__int128 var_m18; } stack_storage;");
 }
 
+TEST(HighCFrameStorage, ACallCanObserveTheLowBitsOfASmallObject) {
+  Printed C({{-16, -8, 16}});
+  C.store(P::at(-16), P::parameter(0))
+      .call("change", {P::at(-16)})
+      .returns(word(-16));
+  EXPECT_EQ(C.declares(),
+            "_Alignas(16) struct frame_1000 { uint8_t gap0[8]; uint64_t "
+            "var_m10; } stack_storage;");
+  C.runs(R"(
+    int change(uintptr_t p) {
+      *(uint64_t *)p += p & 15;
+      return 0;
+    }
+    int main(void) { return f(5, 7) != 13; }
+  )");
+}
+
+TEST(HighCFrameStorage, AnObservedByteNeedsOnlyTheBorrowedResidue) {
+  Printed C({{-13, -12, 8}});
+  C.store(P::at(-13), number(7, 1))
+      .call("change", {P::at(-13)})
+      .returns(word(-13, 1));
+  // The entry is eight past a multiple of sixteen. The byte lies three
+  // past a multiple of eight, not necessarily eleven past one of sixteen.
+  const std::string Decl = C.declares();
+  EXPECT_NE(Decl.find("_Alignas(8)"), std::string::npos) << Decl;
+  EXPECT_NE(Decl.find("gap0[3]"), std::string::npos) << Decl;
+  C.runs(R"(
+    int change(uintptr_t p) {
+      *(uint8_t *)p += p & 7;
+      return 0;
+    }
+    int main(void) { return f(0, 0) != 10; }
+  )");
+}
+
+TEST(HighCFrameStorage, AnIndexKeepsABorrowFromEitherRegion) {
+  // An index the regions did not account for joins two separate bytes.
+  // Their span alone needs less alignment than the address given to change.
+  for (const bool First : {false, true}) {
+    SCOPED_TRACE(First);
+    Printed C({{-13, -12, First ? 8u : 0u}, {-10, -9, First ? 0u : 8u}});
+    C.store(P::at(-13), number(7, 1))
+        .store(P::at(-10), number(7, 1))
+        .call("change", {P::at(First ? -13 : -10)})
+        .returns(P::load(plus(P::at(-13), P::parameter(0)),
+                         NdType::makeInt(1, false)));
+    const std::string Decl = C.declares();
+    EXPECT_NE(Decl.find("_Alignas(8)"), std::string::npos) << Decl;
+    EXPECT_NE(Decl.find("gap0[3]"), std::string::npos) << Decl;
+    C.runs(R"(
+      int change(uintptr_t p) {
+        *(uint8_t *)p += p & 7;
+        return 0;
+      }
+    )" + std::string(First ? "int main(void) { return f(0, 0) != 10; }"
+                           : "int main(void) { return f(3, 0) != 13; }"));
+  }
+}
+
 TEST(HighCFrameStorage, AMembersTypeAsksForItsAlignment) {
   // The function takes the low half of a number of sixteen bytes, which no
   // compiler put at the other place.

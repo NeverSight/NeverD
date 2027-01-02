@@ -69,18 +69,18 @@ BinaryImage image(Arch A) {
   return Image;
 }
 
-unsigned registerCount(Arch A) {
+unsigned registerCount(Arch A, BinaryFormat Format = BinaryFormat::ELF) {
   return A == Arch::X86 ? 0
                         : getTargetRegInfo(A)
-                              .integerArgumentLayout(BinaryFormat::ELF)
+                              .integerArgumentLayout(Format)
                               .Registers.size();
 }
 
-MedFunc callWithSetup(Arch A, unsigned StackArguments, bool Indirect,
-                      bool Tail) {
+MedFunc callWithSetup(Arch A, unsigned StackArguments, bool Indirect, bool Tail,
+                      BinaryFormat Format = BinaryFormat::ELF) {
   const auto &TRI = getTargetRegInfo(A);
-  const auto Layout = TRI.integerArgumentLayout(BinaryFormat::ELF);
-  const unsigned Registers = registerCount(A);
+  const auto Layout = TRI.integerArgumentLayout(Format);
+  const unsigned Registers = registerCount(A, Format);
   MedFunc Function;
   Function.Entry = Entry;
   Function.Blocks.emplace_back();
@@ -432,6 +432,67 @@ TEST(CallArgumentRecovery, OnlyWhatTheCalleeTakesCountsAsItsStackArguments) {
       EXPECT_EQ(Call.StackArgumentsCounted,
                 LeavesOut || What == Both || What == More || What == Pointee);
     }
+}
+
+TEST(CallArgumentRecovery, Win64ImportSetupDoesNotDeclareAnArity) {
+  constexpr auto A = Arch::X64;
+  auto Image = image(A);
+  Image.Format = BinaryFormat::COFF;
+  auto &Import = Image.Imports.emplace_back();
+  Import.Name = "take_record";
+  Import.IATAddr = Slot;
+  auto &Stub = Image.Segments.emplace_back();
+  Stub.VA = Callee;
+  Stub.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Stub.Data.resize(16);
+  Stub.Size = Stub.FileSz = Stub.Data.size();
+  Image.ImportStubIndices.emplace(Callee, 0);
+  ASSERT_EQ(Image.findImportStubAt(Callee), &Import);
+  const auto Layout = getTargetRegInfo(A).integerArgumentLayout(Image.Format);
+  for (const unsigned Words : {1u, 3u}) {
+    SCOPED_TRACE(Words);
+    auto Function = callWithSetup(A, Words, false, false, Image.Format);
+    Function.CC = CallingConv::Win64;
+    recoverCallAbi(Function, A, {}, &Image);
+    ASSERT_EQ(Function.CallInfos.size(), 1u);
+    const auto &Call = Function.CallInfos.front();
+    EXPECT_FALSE(Call.ArgumentsFromPrototype);
+    EXPECT_FALSE(Call.StackArgumentsCounted);
+    ASSERT_EQ(Call.Args.size(), Layout.Registers.size() + Words);
+    ASSERT_EQ(Call.StackArgumentOffsets.size(), Words);
+    EXPECT_EQ(Call.StackArgumentSlotBytes, Layout.SlotBytes);
+    for (unsigned I = 0; I < Words; ++I)
+      EXPECT_EQ(Call.StackArgumentOffsets[I], I * Layout.SlotBytes);
+  }
+}
+
+TEST(CallArgumentRecovery,
+     BoundRegisterOperandsDoNotWidenAVariadicDeclaration) {
+  constexpr auto A = Arch::X64;
+  auto Image = image(A);
+  const auto Layout = getTargetRegInfo(A).integerArgumentLayout(Image.Format);
+  auto Function = callWithSetup(A, 0, true, false);
+  auto &Site = Function.Blocks.front().Ops.back();
+  Site.CalleeRegisterArgs = Layout.Registers.size();
+  Site.CalleeStackArgs = 0;
+  Site.CalleeVectorArgs = 0;
+  for (unsigned I = 0; I != Layout.Registers.size(); ++I)
+    Site.addInput(MedVar::makeConst(41 + I, Layout.SlotBytes));
+  std::map<va_t, int> Registers{{Callee, 2}};
+  std::map<va_t, int> Total{{Callee, limits::kMaxCallArgs}};
+  std::map<va_t, bool> Variadic{{Callee, true}};
+  const std::map<va_t, PointerVariableCallee> Pointers{{Slot, {"", Callee}}};
+  recoverCallAbi(Function, A, {}, &Image, &Registers, &Total, nullptr, nullptr,
+                 nullptr, nullptr, &Variadic, nullptr, nullptr, nullptr,
+                 nullptr, &Pointers);
+  ASSERT_EQ(Function.CallInfos.size(), 1u);
+  const auto &Call = Function.CallInfos.front();
+  EXPECT_TRUE(Call.IsIndirect);
+  EXPECT_FALSE(Call.ArgumentsFromPrototype);
+  EXPECT_EQ(Call.VarArgFixedCount, 2);
+  ASSERT_EQ(Call.Args.size(), Layout.Registers.size());
+  for (unsigned I = 0; I < Call.Args.size(); ++I)
+    EXPECT_EQ(Call.Args[I], MedVar::makeConst(41 + I, Layout.SlotBytes));
 }
 
 TEST(CallArgumentRecovery, WideIndirectStackValuesSkipOnlyTheirCoveredSlots) {

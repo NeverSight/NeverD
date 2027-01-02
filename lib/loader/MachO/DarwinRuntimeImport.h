@@ -4,6 +4,10 @@
 #include "neverd/loader/BinaryImage.h"
 
 namespace neverd {
+/// The imported storage, not the routine called on a failed check.
+inline constexpr llvm::StringLiteral kDarwinStackGuardSymbol =
+    "___stack_chk_guard";
+
 /// Match an exact install name or an alias explicitly present in an SDK row.
 inline bool darwinExportModuleMatches(llvm::StringRef Modules,
                                       llvm::StringRef Module) {

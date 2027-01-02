@@ -186,17 +186,91 @@ MCP_TEST(CompactStackAlignmentKeepsTheRecordSize) {
     use(&stack_storage.var_m10);
 }
 )";
-  const auto Known =
-      compactStacks(Prefix + "        uint64_t var_m8;\n" + Suffix);
-  require(Known && contains(*Known, "_Alignas(16) struct frame_1") &&
-              contains(*Known, "_Alignas(8) uint64_t var_m10;") &&
-              !contains(*Known, "gap4"),
-          "an eight-byte member alignment keeps both the offset and extent");
+  for (const auto *Tail :
+       {"uint64_t var_m8;", "uint16_t var_m8[4];", "uint64_t var_m8[2];"}) {
+    const auto Known =
+        compactStacks(Prefix + "        " + Tail + "\n" + Suffix);
+    require(Known && contains(*Known, "_Alignas(16) struct frame_1") &&
+                contains(*Known, "_Alignas(8) uint64_t var_m10;") &&
+                contains(*Known, Tail) && !contains(*Known, "gap4"),
+            "an eight-byte member alignment keeps both the offset and extent");
+  }
   const auto Opaque =
       compactStacks(Prefix + "        Other var_m8;\n" + Suffix);
   require(Opaque && contains(*Opaque, "_Alignas(16) struct frame_1") &&
               contains(*Opaque, "uint8_t gap4[4];"),
           "an unknown tail cannot justify changing the type alignment");
+}
+
+MCP_TEST(CompactStackChoosesAlignmentPerGap) {
+  const auto Compact = neverd::reading::compactStacks(R"(void f(void) {
+    _Alignas(16) struct {
+        uint16_t var_m20;
+        uint8_t gap2[14];
+        uint32_t var_m10;
+        uint8_t gap14[4];
+        uint64_t var_m8;
+    } frame0;
+    frame0.var_m20 = 1;
+    frame0.var_m10 = 2;
+    use(&frame0.var_m8);
+}
+)");
+  require(Compact && contains(*Compact, "_Alignas(16) uint32_t var_m10;") &&
+              contains(*Compact, "_Alignas(8) uint64_t var_m8;") &&
+              !contains(*Compact, "_Alignas(16) struct") &&
+              !contains(*Compact, "gap"),
+          "the second alignment must not undo the first one's proof");
+}
+
+MCP_TEST(CompactStackKeepsTheProvedObjectAlignment) {
+  const auto Source = R"(void f(void) {
+    _Alignas(16) struct {
+        uint16_t var_m18;
+        uint8_t gap2[6];
+        uint16_t var_m10;
+        uint8_t var_mE[14];
+    } frame0;
+    frame0.var_m18 = 7;
+    use(&frame0.var_m10);
+}
+)";
+  const neverd::reading::StackProof Whole{24, 0, 0, 4, true};
+  const auto Compact = neverd::reading::compactStacks(Source, Whole);
+  require(Compact && contains(*Compact, "_Alignas(4) struct") &&
+              contains(*Compact, "uint16_t var_m18;  uint8_t gap2[6];") &&
+              !contains(*Compact, "_Alignas(8)"),
+          "member alignment cannot exceed the projected object's alignment");
+}
+
+MCP_TEST(CompactStackChecksBothEndsBeforeMovingAlignment) {
+  const auto view = [](const std::string &Tail) {
+    return neverd::reading::compactStacks(R"(void f(void) {
+    _Alignas(32) struct {
+        uint16_t var_m50;
+        uint8_t gap2[30];
+        uint32_t var_m30;
+        )" + Tail + R"(;
+    } frame0;
+    use(&frame0.var_m30);
+}
+)");
+  };
+  for (const auto *Tail : {"uint8_t var_m2C[28]", "int32_t var_m2C[7]"}) {
+    const auto Compact = view(Tail);
+    require(Compact && contains(*Compact, "_Alignas(32) uint32_t var_m30;") &&
+                contains(*Compact, Tail) && !contains(*Compact, "gap2"),
+            "a known 64-byte record needs no explicit inner padding");
+  }
+  for (const auto *Tail :
+       {"uint8_t var_m2C[24]", "int32_t var_m2C[6]", "Opaque var_m2C",
+        "uint64_t var_m2C[3]", "uint8_t var_m2C[034]"}) {
+    const auto Compact = view(Tail);
+    require(Compact && contains(*Compact, "_Alignas(32) struct") &&
+                contains(*Compact, "uint16_t var_m50;  uint8_t gap2[30];") &&
+                contains(*Compact, Tail),
+            "keep padding when the record would grow or its end is unknown");
+  }
 }
 
 MCP_TEST(CompactStackKeepsDeclarationRunsLocal) {
