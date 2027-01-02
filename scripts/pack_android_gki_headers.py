@@ -61,8 +61,17 @@ EVENT = re.compile(
     rf"|DEFINE_EVENT(?:_PRINT|_CONDITION|_FN)?\s*\(\s*{EVENT_SUFFIX}\s*,"
     rf")\s*({EVENT_SUFFIX})\s*,\s*"
 )
+# Match one named function pointer, with a flat list of ordinary C types.
+TRACE_TYPE = rf"{IDENTIFIER}(?:\s+{IDENTIFIER})*(?:\s*\*+(?:\s*{IDENTIFIER})?)?"
+TRACE_PARAMETERS = rf"\(\s*{TRACE_TYPE}(?:\s*,\s*{TRACE_TYPE})*\s*\)"
+TRACE_FUNCTION = rf"\(\s*\*\s*{IDENTIFIER}\s*\)\s*{TRACE_PARAMETERS}"
 EXPLICIT = re.compile(
-    r"TP_PROTO\s*\(([^()]*)\)\s*,\s*TP_ARGS\s*\(([^()]*)\)\s*[,)]"
+    rf"TP_PROTO\s*\(([^()]*(?:{TRACE_FUNCTION}[^()]*)?)\)\s*,\s*"
+    r"TP_ARGS\s*\(([^()]*)\)\s*[,)]"
+)
+TRACE_CALLBACK = re.compile(
+    rf"(?:^|(?<=,))\s*(?:void|bool|int|long|unsigned(?: int| long)?)\s*"
+    rf"\(\s*\*\s*({IDENTIFIER})\s*\)\s*{TRACE_PARAMETERS}\s*(?=,|$)"
 )
 
 
@@ -80,18 +89,27 @@ def scalar(parameter, argument, config, aliases):
     if not name:
         return None
     spelling = parameter[:name.start()].strip()
+    if aliases is not None:
+        spelling = re.sub(r"\*\s*const$", "*", spelling)
+        if "*" not in spelling:
+            spelling = spelling.removeprefix("const ")
     if re.fullmatch(r"(?:[A-Za-z_]\w* )*[A-Za-z_]\w*\s*\*[\s*]*", spelling):
         return "Pv"
     code = scalar_type(spelling, config)
-    if code or aliases is None or spelling.removeprefix("const ") in ADDRESS_CONFIG:
+    if code or aliases is None or spelling in ADDRESS_CONFIG:
         return code
-    return aliases.get(spelling.removeprefix("const "))
+    return aliases.get(spelling)
 
 
 def signature(match, config, aliases):
     if not match:
         return None
-    parameters = [" ".join(p.split()) for p in match[1].split(",")]
+    proto = match[1]
+    if aliases is not None and "(" in proto:
+        # A callback occupies one register. Its inner commas do not
+        # separate trace arguments. Still check the name against TP_ARGS.
+        proto = TRACE_CALLBACK.sub(r"void *\1", proto)
+    parameters = [" ".join(p.split()) for p in proto.split(",")]
     arguments = [a.strip() for a in match[2].split(",")]
     if not 1 <= len(arguments) <= 7 or len(set(arguments)) != len(arguments):
         return None

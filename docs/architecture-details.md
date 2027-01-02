@@ -33603,7 +33603,10 @@ single unambiguous declaration. Event tokens are suffixes of the iterator
 name and can begin with digits. A unique trace iterator must reference its
 own named descriptor. For additional event declarations from built
 components or parameter typedefs, require the same embedded configuration
-check as for non-exported functions.
+check as for non-exported functions. In that configuration a named
+function pointer in an explicit trace prototype occupies one register,
+including when its own parameter list contains commas. Top-level `const`
+on an integer or pointer parameter leaves the register unchanged.
 For a `DEFINE_EVENT` or `DEFINE_EVENT_CONDITION` wrapper, require one
 definition before the invocation, a literal event token and the same
 prototype and arguments as a class in that header. An optional second

@@ -503,6 +503,31 @@ CHECK(nested, check(other(t)));
                     self.assertEqual(rows(header.replace(before, after)), set())
             self.assertEqual(rows(header.replace("cond", "ok")), {"simple"})
 
+    def test_trace_parameters_need_matching_names_and_complete_declarators(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "events.h"
+            h.write_text(r"""
+TRACE_EVENT(install,
+    TP_PROTO(unsigned cpu, int (*fn)(unsigned, struct node *), struct node *n),
+    TP_ARGS(cpu, fn, n), ...)
+TRACE_EVENT(update,
+    TP_PROTO(const int prev, const int next, const struct info *const ptr),
+    TP_ARGS(prev, next, ptr), ...)
+TRACE_EVENT(bad, TP_PROTO(int (*cb)(int), int v), TP_ARGS(v, cb), ...)
+TRACE_EVENT(no_name, TP_PROTO(int (*)(unsigned)), TP_ARGS(fn), ...)
+TRACE_EVENT(macro, TP_PROTO(int (*cb)(ARG(int))), TP_ARGS(cb), ...)
+TRACE_EVENT(expr, TP_PROTO(int (*cb)(int) + value), TP_ARGS(value), ...)
+TRACE_EVENT(missing, TP_PROTO(const dma_addr_t addr), TP_ARGS(addr), ...)
+TRACE_EVENT(comma, TP_PROTO(int (*cb)(int,)), TP_ARGS(cb), ...)
+TRACE_EVENT(empty, TP_PROTO(int (*cb)()), TP_ARGS(cb), ...)
+TRACE_EVENT(list, TP_PROTO(int (*cb)(int, , int)), TP_ARGS(cb), ...)
+TRACE_EVENT(unknown, TP_PROTO(const data value), TP_ARGS(value), ...)
+""")
+            self.assertEqual(declarations([h]), [])
+            self.assertEqual(declarations([h], (), {}),
+                             [("install", "iPvjPvPv", 0, False),
+                              ("update", "iPviiPv", 0, False)])
+
     def test_event_wrappers_repeat_a_class_in_the_same_header(self):
         with tempfile.TemporaryDirectory() as folder:
             h = Path(folder) / "events.h"
