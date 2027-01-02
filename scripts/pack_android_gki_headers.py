@@ -485,6 +485,45 @@ def c_declarations(raw):
     return text.replace('"C"', " ")
 
 
+def paired_prototypes(lines, text):
+    # Trace printers declare a function and a format array together. The
+    # previous two definitions must each describe just a name, and their
+    # only inputs must be literal suffixes. Never substitute into a type.
+    prefix = re.compile(rf"#\s*define\s+({IDENTIFIER})\(({IDENTIFIER})\)\s+({IDENTIFIER})##\2")
+    pair = re.compile(
+        rf"#\s*define\s+({IDENTIFIER})\(({IDENTIFIER})\)\s+"
+        rf"([\w *]+? )({IDENTIFIER})\(\2\)(\([^()#;{{}}]*\));\s*"
+        rf"extern const char ({IDENTIFIER})\(\2\)\[\]"
+    )
+    names = {}
+    counts = Counter(DIRECTIVE.findall(text))
+    for i, raw in enumerate(lines):
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        if match := prefix.fullmatch(line):
+            if counts[match[1]] == 1 and match[2] != match[3]:
+                names[match[1]] = match[3]
+                continue
+        if len(names) == 2 and len(line) <= 1024 and (match := pair.fullmatch(line)):
+            macro, arg, result, function, params, array = match.groups()
+            if (counts[macro] == 1 and function in names and array in names and
+                    names[function] != names[array] and
+                    arg not in {function, array} and
+                    not re.search(rf"\b{arg}\b", result + params)):
+                call = re.compile(rf"{macro}\s*\(\s*({IDENTIFIER})\s*\)\s*;")
+                for j in range(i + 1, len(lines)):
+                    invocation = lines[j].strip()
+                    if not invocation:
+                        continue
+                    actual = call.fullmatch(invocation)
+                    if (not actual or counts[actual[1]] or
+                            counts[names[function] + actual[1]] or counts[names[array] + actual[1]]):
+                        break
+                    lines[j] = result + names[function] + actual[1] + params + ";"
+        names.clear()
+
+
 def prototype_groups(text):
     """Recognize adjacent declarations like BFQ's mark, clear and test helpers."""
     if "##" not in text:
@@ -493,6 +532,8 @@ def prototype_groups(text):
     definition = re.compile(rf"#\s*define\s+({IDENTIFIER})\(({IDENTIFIER})\)\s+(.+;)")
     invocation = re.compile(rf"({IDENTIFIER})\s*\(\s*({IDENTIFIER})\s*\)\s*;")
     lines = text.split("\n")
+    if "extern const char" in text:
+        paired_prototypes(lines, text)
     for i, line in enumerate(lines):
         if "##" not in line or not (match := definition.fullmatch(line.strip())):
             continue

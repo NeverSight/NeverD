@@ -33614,7 +33614,9 @@ For a configured libfdt object, recognize its C wrapper and read the two
 interfaces alongside the included library source. Recognize paired C++
 linkage guards around C prototypes. A group of adjacent macro invocations
 can supply declarations when the sole argument only supplies a literal
-suffix of each function name, as in BFQ's queue flags. Do not substitute
+suffix of each function name, as in BFQ's queue flags. For paired trace
+printer and format declarations, require adjacent literal name prefixes
+and use only the function prototype. Do not substitute
 types or execute directives. Require consistent declarations across the
 selected headers. An array parameter, a callback or an opaque pointer can
 establish a pointer register even when its full type is unknown. Keep such
