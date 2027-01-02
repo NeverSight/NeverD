@@ -33137,6 +33137,12 @@ source-pointer suites. Windows qualifier execution checks retain independent
 record/union providers; target compilation and host C execution do not certify
 native Windows kernel or ARM64 execution.
 
+`LLVMCSourcePointers.ParameterCannotHideARecordTypeUsedOnlyInTheBody`
+passes a machine word to a typed callee. The caller's two parameter names
+compete with the callee's record typedef and the first replacement name.
+Compile and run both C projections at O0 and O2; the result checks the
+record read and the distinct second argument.
+
 `LLVMCSourcePointers.InferredPointeesSurviveSerializationAndShareCalls` serializes
 and reloads LLVM IR, checks the absence of transported record layouts, and
 executes generated definitions/calls at O0/O2 with undefined-behavior checks.

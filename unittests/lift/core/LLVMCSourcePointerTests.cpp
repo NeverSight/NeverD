@@ -1422,6 +1422,97 @@ int main(void) { return try_tiles() != UINT64_C(0x100000005); }
   }
 }
 
+TEST(LLVMCSourcePointers, ParameterCannotHideARecordTypeUsedOnlyInTheBody) {
+  for (bool Imported : {false, true})
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(Imported);
+      SCOPED_TRACE(LLVM);
+      PointerContext Debug;
+      auto Word = NdType::makeInt(8, false);
+      auto Pointer = NdType::makePtr(NdType::makeNamedRecord("Tile", 8));
+      auto &Read = Debug.Functions[0x2000];
+      Read.Addr = 0x2000;
+      Read.Name = "read_tile";
+      Read.Params = {{"item", Pointer}};
+      Read.ReturnType = Word;
+      Read.PrototypeLibrary = "fixture-api";
+      auto *Info = Imported ? &Debug : nullptr;
+      CEmitterOptions Options;
+      Options.TheArch = Arch::X64;
+      Options.Format = BinaryFormat::COFF;
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      if (LLVM) {
+        llvm::LLVMContext Context;
+        llvm::SMDiagnostic Error;
+        auto Module = llvm::parseAssemblyString(R"(
+        target datalayout = "e-p:64:64"
+        declare i64 @read_tile(ptr)
+        define i64 @load_tile(i64 %Tile, i64 %Tile_2) {
+          %item = inttoptr i64 %Tile to ptr
+          %read = call i64 @read_tile(ptr %item)
+          %sum = add i64 %read, %Tile_2
+          ret i64 %sum
+        }
+      )",
+                                                Error, Context);
+        ASSERT_TRUE(Module) << Error.getMessage().str();
+        if (!Imported)
+          writeLLVMSourcePointerParameter(
+              *Module->getFunction("read_tile")->getArg(0), Pointer);
+        ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, Info));
+      } else {
+        HighFunc Fn;
+        Fn.Name = "load_tile";
+        Fn.Entry = 0x1000;
+        Fn.ReturnType = Word;
+        Fn.Params = {{"Tile", Word}, {"Tile_2", Word}};
+        if (Imported) {
+          auto &Caller = Debug.Functions[Fn.Entry];
+          Caller.Addr = Fn.Entry;
+          Caller.Name = Fn.Name;
+          Caller.Params = {{"Tile", Word}, {"Tile_2", Word}};
+          Caller.ReturnType = Word;
+        } else {
+          SourceFunctionTypeHint Hint;
+          Hint.ReturnType = Word;
+          Hint.Parameters = {{"Tile", Word}, {"Tile_2", Word}};
+          Fn.SourceTypeHint = Hint;
+        }
+        auto Arg = [](int Index, TypeRef Type) {
+          MedVar V;
+          V.Kind = MedVar::Param;
+          V.Id = Index;
+          V.Size = 8;
+          V.TheArch = Arch::X64;
+          return HighExpr::makeVar(V, Type);
+        };
+        auto Call = HighExpr::makeCall(Read.Name, Read.Addr, {Arg(0, Word)});
+        Call->Type = Word;
+        if (!Imported)
+          Call->SourceCalleeType = NdType::makeFunc(Word, {Pointer});
+        HighStmt Ret;
+        Ret.Kind = StmtKind::Return;
+        Ret.RetVal = HighExpr::makeBinop(NdOp::INT_ADD, Call, Arg(1, Word));
+        Ret.RetVal->Type = Word;
+        Fn.Body.push_back(std::move(Ret));
+        ASSERT_TRUE(HighCEmitter().emit({Fn}, OS, Options, Info));
+      }
+      EXPECT_NE(Source.find("read_tile(Tile*"), std::string::npos) << Source;
+      const std::string Program = Source + R"c(
+struct Tile { uint64_t value; };
+uint64_t read_tile(Tile *slot) { return slot->value; }
+int main(void) {
+  Tile slot = { UINT64_C(0x100000005) };
+  return load_tile((uintptr_t)&slot, 2) != UINT64_C(0x100000007);
+}
+)c";
+      for (llvm::StringRef Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(
+            Program, {Level, "-Werror=int-conversion"});
+    }
+}
+
 TEST(LLVMCSourcePointers, SyntheticMemberPointersReturnThroughTheMachineWord) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
