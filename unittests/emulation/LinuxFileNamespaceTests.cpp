@@ -1149,6 +1149,58 @@ TEST_P(LinuxFileNamespace, MemFDSealsCoverVectorsAndPartialPages) {
   EXPECT_EQ(llvm::support::endian::read64le(stat(4).data() + 48), 4103u);
 }
 
+TEST_P(LinuxFileNamespace, SyncFlagsBelongToTheOpenDescription) {
+  const bool X64 = GetParam() == GuestArchitecture::X64;
+  const unsigned Large = X64 ? 00100000 : 0400000;
+  constexpr unsigned Data = 010000, Full = 04000000, Sync = Full | Data;
+  Options.LinuxFiles->Devices["/dev/board"].OpenErrno = 19;
+  Options.LinuxFiles->DynamicProc = LinuxProcOptions{"fixture", 12};
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  ASSERT_EQ(open("/files/data", 2 | Full), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+  ASSERT_EQ(open("/files/data", 2 | Data), 5u);
+  ASSERT_EQ(open("/files/data", 2), 6u);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 4, 4, 0), 0u);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 5, 4, Full), 0u);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 6, 4, Sync), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 3), 2 | Large | Sync);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 3), 2 | Large | Sync);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 5, 3), 2 | Large | Data);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 6, 3), 2 | Large);
+  ASSERT_EQ(open("/proc/self/fdinfo/3"), 7u);
+  const std::string Info = std::string("pos:\t0\nflags:\t") +
+                           (X64 ? "04110002" : "04410002") +
+                           "\nmnt_id:\t1\nino:\t42\n";
+  ASSERT_EQ(call(ServiceKind::Read, 7, Base + 512, 256), Info.size());
+  EXPECT_EQ(bytes(Base + 512, Info.size()),
+            std::vector<uint8_t>(Info.begin(), Info.end()));
+  EXPECT_FALSE(openResult("/proc/self/fdinfo/3", Data));
+  EXPECT_FALSE(openResult("/dev/board", Full));
+}
+
+TEST_P(LinuxFileNamespace, VectorSyncKeepsAppendAndOffsetRules) {
+  Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android16_6_12;
+  const auto FD = open("/files/data", 2 | 02000);
+  const auto Flags = call(ServiceKind::Fcntl, FD, 3);
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 1, 0), 1u);
+  llvm::cantFail(cpu().write(Base + 512, {'X', 'Y'}));
+  vectors({{Base + 512, 1}, {Base + 513, 1}});
+  ASSERT_EQ(call(ServiceKind::PWriteV2, FD, Base + 256, 2, UINT64_MAX, 0, 0x22),
+            2u);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 3u);
+  ASSERT_EQ(call(ServiceKind::PWriteV2, FD, Base + 256, 1, 0, 0, 0x14), 1u);
+  EXPECT_EQ(call(ServiceKind::PWriteV2, FD, Base + 256, 1, 0, 0, 0x36),
+            uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::PReadV2, FD, Base + 256, 1, INT64_MAX, 0, 6),
+            uint64_t(-22));
+  vectors({{Base + 1024, 4}});
+  ASSERT_EQ(call(ServiceKind::PReadV2, FD, Base + 256, 1, 0, 0, 6), 4u);
+  EXPECT_EQ(bytes(Base + 1024, 4), (std::vector<uint8_t>{'a', 'X', 'Y', 'X'}));
+  EXPECT_EQ(call(ServiceKind::Fcntl, FD, 3), Flags);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 3u);
+}
+
 TEST_P(LinuxFileNamespace, OrdinaryOpenFlagsCheckOnlyTheLastSymlink) {
   const bool X64 = GetParam() == GuestArchitecture::X64;
   const unsigned Dir = X64 ? 00200000 : 040000;

@@ -34,15 +34,18 @@ neverd objdump Example.dll --table=version --json
   resource. A disagreement is a conflict. Numeric product strings alone
   cannot identify Unreal.
 - PE import rows can carry `evidence.unreal_symbol`, and export rows can
-  carry `evidence.unreal_symbols`, when a decorated name begins with a
+  carry `evidence.unreal_symbols`, when a decorated function name begins with a
   catalogued MSVC class/name prefix from the Unreal symbol table. An
   `import_prefix` match proves only that this module references the symbol
   through its import table. An `export_prefix` match proves only that the
   module publishes that name. ELF and Mach-O symbol rows can carry
-  `evidence.unreal_symbol` when a symbol begins with the catalogued Itanium
-  class/name prefix for the same declaration; the comparison removes Mach-O's
-  leading symbol underscore. An `itanium_symbol_prefix` match proves only that
-  the name appears in that symbol table. None of these results locates an
+  `evidence.unreal_symbol` when a function symbol begins with the catalogued
+  Itanium class/name prefix for the same declaration; the comparison removes
+  Mach-O's leading symbol underscore. An `itanium_symbol_prefix` match proves
+  only that the name appears in that symbol table. Exact exported global names
+  (`GEngine`, `GWorld`, `GUObjectArray` and `GUObjectClusters`, when present in
+  the catalog) instead report `symbol_kind: "global"` and the catalogued type;
+  their match names end in `_symbol`. None of these results locates data or an
   implementation in a stripped binary, chooses an ABI, or creates a
   machine-code pattern.
 

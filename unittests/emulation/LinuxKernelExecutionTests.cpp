@@ -295,6 +295,8 @@ protected:
   void checkDelayMismatch();
   void checkCalendar();
   void checkFixedTime();
+  void checkDeviceNames();
+  void checkRateLimit();
   void checkTimeErrors();
   void checkRoundedJiffies();
   void checkModuleParameters();
@@ -353,6 +355,8 @@ protected:
   void checkEmptyIDR();
   void checkISCSITransport();
   void checkTransportHandles(bool SAS);
+  void checkBottomHalves();
+  void checkBottomHalfLocks();
   void checkNetlinkNotifier();
   void checkInlineIDs();
   void checkEmptyXArrays();
@@ -459,6 +463,8 @@ TEST_P(LinuxKernelExecution,
     Call.Entry = symbol(R, "guest_add");
     Call.Arguments = {{9, {}}, {7, {}}};
     Call.ABI = IntegerCallingConvention::Win64;
+    EXPECT_NE(llvm::toString(R.invoke(Call)), "");
+    Call.ABI = IntegerCallingConvention::LinuxKernelI386CDecl;
     EXPECT_NE(llvm::toString(R.invoke(Call)), "");
     Call.ABI = ABI;
     ASSERT_EQ(llvm::toString(R.invoke(Call)), "");
@@ -3232,6 +3238,13 @@ TEST_P(LinuxKernelExecution, PerNetOwnsItsFilesAndTimer) {
 }
 
 TEST_P(LinuxKernelExecution, BottomHalvesPreserveTheIdleRescheduleBit) {
+  checkBottomHalves();
+}
+TEST_P(LinuxI386Execution, BottomHalvesPreserveTheIdleRescheduleBit) {
+  checkBottomHalves();
+}
+
+void LinuxKernelExecution::checkBottomHalves() {
   const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
   for (auto File : {"softirq-O0.ko", "softirq-O2.ko"}) {
     for (unsigned Offset : {0u, 8u, 16u}) {
@@ -3284,6 +3297,171 @@ TEST_P(LinuxKernelExecution, BottomHalvesPreserveTheIdleRescheduleBit) {
       }
     }
   }
+}
+
+void LinuxKernelExecution::checkDeviceNames() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small ? R"(,"device_name_layout":{"driver":8,"bus":4,"class":12})"
+            : R"(,"device_name_layout":{"driver":16,"bus":8,"class":24})";
+  for (auto File : {"device_names-O0.ko", "device_names-O2.ko"}) {
+    for (unsigned Mode = 0; Mode <= 6; ++Mode) {
+      SCOPED_TRACE(File);
+      SCOPED_TRACE(Mode);
+      std::string Fields = R"(,"symbol":"guest_driver_name","arguments":[)";
+      Fields += std::to_string(Mode) + "]";
+      if (Mode != 6)
+        Fields += Layout;
+      auto Scene = create(File, Fields);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      if (Mode) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed) << Stop.Diagnostic;
+        if (Mode == 6)
+          EXPECT_NE(Stop.Diagnostic.find("device_name_layout"),
+                    std::string::npos);
+        continue;
+      }
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      EXPECT_EQ(Root.getObject("kernel_calls")->getString("dev_driver_string"),
+                "0x6");
+      auto *Offsets = Root.getObject("device_name_layout");
+      ASSERT_NE(Offsets, nullptr);
+      EXPECT_EQ(Offsets->getInteger("driver"), Small ? 8 : 16);
+      EXPECT_EQ(Offsets->getInteger("bus"), Small ? 4 : 8);
+      EXPECT_EQ(Offsets->getInteger("class"), Small ? 12 : 24);
+    }
+  }
+  for (auto Fields :
+       {R"({"driver":0,"bus":8})", R"({"driver":0,"bus":0,"class":16})",
+        R"({"driver":1,"bus":8,"class":16})",
+        R"({"driver":4294967296,"bus":8,"class":16})"}) {
+    auto Invalid = create(
+        "device_names-O2.ko",
+        std::string(R"(,"symbol":"guest_driver_name","device_name_layout":)") +
+            Fields);
+    ASSERT_FALSE(bool(Invalid));
+    EXPECT_NE(llvm::toString(Invalid.takeError()).find("device_name_layout"),
+              std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, DeviceNamesFollowTheFirstPresentOwner) {
+  checkDeviceNames();
+}
+TEST_P(LinuxI386Execution, DeviceNamesFollowTheFirstPresentOwner) {
+  checkDeviceNames();
+}
+
+void LinuxKernelExecution::checkBottomHalfLocks() {
+  const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
+  auto Fields = [&](unsigned Step, bool Imported) {
+    std::string Text =
+        R"(,"spinlock_layout":"qspinlock","rwlock_layout":"qrwlock")";
+    if (Arm)
+      Text +=
+          R"(,"current_task":{"size":4096,"bytes_hex":"00000000000000000000000001000000"})";
+    else {
+      Text +=
+          R"(,"per_cpu":{"size":4096,"bytes_hex":"000000000000000000000080"})";
+      if (Imported)
+        Text +=
+            R"(,"import_data":{"__preempt_count":{"size":4,"per_cpu_offset":8}})";
+    }
+    Text +=
+        R"(,"driver_policy":{"need_resched":false,"softirqs":{"pending":0,"lock_offset":)";
+    Text += std::to_string(Step);
+    if (Arm)
+      Text += R"(,"preempt_count_offset":8)";
+    else if (!Imported)
+      Text += R"(,"per_cpu_offset":8)";
+    return Text + "}}";
+  };
+  for (unsigned Step : {512, 513}) {
+    for (auto File : {"softirq-O0.ko", "softirq-O2.ko"}) {
+      SCOPED_TRACE(Step);
+      SCOPED_TRACE(File);
+      auto Scene =
+          create(File, Fields(Step, true) +
+                           R"(,"symbol":"guest_bh_locks","arguments":[)" +
+                           std::to_string(Step) + ",8]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      auto &B = *Root.getObject("driver_policy")->getObject("softirqs");
+      EXPECT_EQ(B.getInteger("lock_offset"), Step);
+      EXPECT_EQ(B.getString("disables"), "0x7");
+      EXPECT_EQ(B.getString("enables"), "0x8");
+    }
+    auto Plain = create("spinlock-O2.ko",
+                        Fields(Step, false) +
+                            R"(,"symbol":"guest_spinlock","arguments":[8,0])");
+    ASSERT_TRUE(bool(Plain)) << llvm::toString(Plain.takeError());
+    auto Done = llvm::cantFail(Plain->Run->run());
+    ASSERT_EQ(Done.Reason, Reason::Completed) << Done.Diagnostic;
+    auto Snapshot = report(*Plain);
+    EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+  }
+  for (unsigned Mode = 0; Mode != 7; ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("softirq-O2.ko", Fields(513, true),
+                        R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &Run = *Scene->Run;
+    ASSERT_EQ(llvm::cantFail(Run.run()).Stage, "loaded");
+    auto Before = report(*Scene);
+    const auto &B = *Before.getAsObject()
+                         ->getObject("driver_policy")
+                         ->getObject("softirqs");
+    uint64_t Address = 0;
+    ASSERT_FALSE(B.getString("counter").value_or("").getAsInteger(0, Address));
+    const auto Lock = symbol(Run, "bh_test_lock");
+    GuestInvocationRequest Req;
+    Req.Entry = symbol(Run, "guest_bad_bh_lock");
+    Req.ABI = ABI;
+    Req.Arguments = {{Mode, {}}, {8, {}}, {Address, {}}};
+    ASSERT_EQ(llvm::toString(Run.invoke(Req)), "");
+    auto Stop = llvm::cantFail(Run.run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed) << Stop.Diagnostic;
+    const char *Why[] = {"not writable", "nesting", "would block",
+                         "nesting",      "queues",  "overlapping",
+                         "nesting"};
+    EXPECT_NE(Stop.Diagnostic.find(Why[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    const auto Value = llvm::cantFail(Run.readMemory(Address, 4));
+    EXPECT_EQ(read32le(Value.data()),
+              (Arm ? 0u : 0x80000000u) + (Mode == 3   ? 0xfe00u
+                                          : Mode == 6 ? 0x200u
+                                                      : 0u));
+    const auto Bytes = llvm::cantFail(Run.readMemory(Lock, 8));
+    EXPECT_EQ(read32le(Bytes.data()),
+              unsigned(Mode == 1 || Mode == 2 || Mode == 6));
+    EXPECT_EQ(read32le(Bytes.data() + 4), unsigned(Mode == 4));
+    auto After = report(*Scene);
+    auto &BH =
+        *After.getAsObject()->getObject("driver_policy")->getObject("softirqs");
+    EXPECT_EQ(BH.getString("disables"), "0x0");
+    EXPECT_EQ(BH.getString("enables"), "0x0");
+  }
+  for (auto Step : {0u, 1u, 511u, 514u}) {
+    auto Invalid = create("softirq-O2.ko", Fields(Step, true));
+    ASSERT_FALSE(bool(Invalid));
+    EXPECT_NE(llvm::toString(Invalid.takeError()).find("LOCK_OFFSET"),
+              std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, BottomHalfLocksPublishTheLockAndCountTogether) {
+  checkBottomHalfLocks();
+}
+TEST_P(LinuxI386Execution, BottomHalfLocksPublishTheLockAndCountTogether) {
+  checkBottomHalfLocks();
 }
 
 TEST_P(LinuxKernelExecution, NetlinkNotifiersCheckTheCallbackAndChain) {
@@ -6115,6 +6293,71 @@ TEST_P(LinuxI386Execution, RuntimePMReadsInlineUpdatesAndCommitsTogether) {
 }
 
 void LinuxKernelExecution::checkRuntimePM() {
+  const std::string USB = R"(
+    ,"heap":{"size":4096,"fill":0},"symbol":"guest_usb_pm",
+    "arguments":["0x60000000"],"monotonic_ns":"0x123456789abcdef0",
+    "runtime_pm":{"layout":{"usage_count":16,"disable_depth":20,
+      "runtime_status":24,"last_status":28,"runtime_error":32,
+      "usb_interface_dev":16,"device_parent":8,"last_busy":40},
+    "transactions":[
+      {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+      {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+      {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+      {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+      {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+      {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+      {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+      {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+      {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}]})";
+  for (auto File : {"runtime_pm-O0.ko", "runtime_pm-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = create(File, USB);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    EXPECT_EQ(Root.getObject("runtime_pm")->getString("consumed"), "0x9");
+  }
+  {
+    auto WrongParent = USB;
+    WrongParent.replace(WrongParent.find("0x60000200"), 10, "0x60000300");
+    auto Scene = create("runtime_pm-O2.ko", WrongParent);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find("parent mismatch"), std::string::npos)
+        << Stop.Diagnostic;
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000020, 4));
+    EXPECT_EQ(read32le(Bytes.data()), 2u);
+    for (uint64_t Address : {0x60000228, 0x60000328})
+      EXPECT_EQ(llvm::cantFail(Scene->Run->readMemory(Address, 8)),
+                std::vector<uint8_t>(8));
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(
+        Snapshot.getAsObject()->getObject("runtime_pm")->getString("consumed"),
+        "0x3");
+  }
+  for (auto [From, To] :
+       {std::pair<llvm::StringRef, llvm::StringRef>{R"("device_parent":8)",
+                                                    R"("device_parent":16)"},
+        {R"("last_busy":40)", R"("last_busy":32)"},
+        {R"("usb_interface_dev":16)", R"("usb_interface_dev":2)"},
+        {R"(,"monotonic_ns":"0x123456789abcdef0")", ""},
+        {R"(,"parent":"0x60000200")", ""},
+        {R"("parent":"0x60000200")", R"("parent":"0x60000000")"},
+        {R"("usb_autopm_get_interface_async")",
+         R"("usb_autopm_get_interface_async","flags":5)"}}) {
+    SCOPED_TRACE(From.str());
+    auto Invalid = USB;
+    auto Pos = Invalid.find(From.str());
+    ASSERT_NE(Pos, std::string::npos);
+    Invalid.replace(Pos, From.size(), To.str());
+    auto Scene = create("runtime_pm-O2.ko", Invalid);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
   const std::string Layout =
       R"({"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20})";
   auto Create = [&](const char *File, const std::string &Rows,
@@ -11441,7 +11684,7 @@ void LinuxKernelExecution::checkSpinlockRefusals() {
                            {"5,0", "would block"},
                            {"6,0", "not locked"},
                            {"7,0", "queues"},
-                           {"8,0", "unmodeled kernel import"}}) {
+                           {"8,0", "softirqs.lock_offset"}}) {
     SCOPED_TRACE(Args);
     auto Scene = create(
         "spinlock-O2.ko",
@@ -14012,6 +14255,77 @@ void LinuxKernelExecution::checkFixedTime() {
   }
 }
 
+TEST_P(LinuxKernelExecution, RateLimitWindowsTrackSuppressedMessages) {
+  checkRateLimit();
+}
+TEST_P(LinuxI386Execution, RateLimitWindowsTrackSuppressedMessages) {
+  checkRateLimit();
+}
+
+void LinuxKernelExecution::checkRateLimit() {
+  const std::string Fields =
+      R"(,"jiffies":3,"heap":{"size":4096,"fill":0},"arguments":["0x60000000"],"ratelimit_layout":)";
+  const std::string Legacy =
+      R"({"lock_size":4,"counter":"printed","flags_first":false})";
+  struct Case {
+    std::string Layout;
+    const char *Entry;
+    bool Logs;
+  };
+  for (const auto &C :
+       {Case{Legacy, "guest_rate_printed", true},
+        Case{R"({"lock_size":4,"counter":"printed","flags_first":true})",
+             "guest_rate_compact", false},
+        Case{R"({"lock_size":64,"counter":"remaining","flags_first":true})",
+             "guest_rate_remaining", true}}) {
+    SCOPED_TRACE(C.Entry);
+    for (auto File : {"time-O0.ko", "time-O2.ko"}) {
+      auto Scene =
+          create(File, Fields + C.Layout + R"(,"symbol":")" + C.Entry + "\"");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), "0x2A");
+      ASSERT_TRUE(O.getObject("ratelimit_layout"));
+      auto *Messages = O.getArray("printk");
+      if (!C.Logs) {
+        EXPECT_EQ(Messages, nullptr);
+        continue;
+      }
+      ASSERT_TRUE(Messages);
+      ASSERT_EQ(Messages->size(), 1u);
+      const auto *R = Messages->front().getAsObject();
+      ASSERT_TRUE(R);
+      EXPECT_EQ(R->getInteger("level"), 4);
+      EXPECT_EQ(R->getBoolean("newline"), true);
+      EXPECT_EQ(R->getString("text"), "rate_sample: 1 callbacks suppressed");
+    }
+  }
+  auto Fault = create("time-O2.ko",
+                      Fields + Legacy + R"(,"symbol":"guest_rate_bad_name")");
+  ASSERT_TRUE(bool(Fault)) << llvm::toString(Fault.takeError());
+  auto Stop = llvm::cantFail(Fault->Run->run());
+  EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+  auto Bytes = llvm::cantFail(Fault->Run->readMemory(0x60000000, 20));
+  EXPECT_EQ(read32le(Bytes.data() + 12), 2u);
+  EXPECT_EQ(read32le(Bytes.data() + 16), 1u);
+  EXPECT_FALSE(report(*Fault).getAsObject()->get("printk"));
+  for (auto Layout :
+       {R"({"lock_size":5,"counter":"printed","flags_first":true})",
+        R"({"lock_size":4,"counter":"remaining","flags_first":false})",
+        R"({"lock_size":4,"counter":"unknown","flags_first":false})"}) {
+    auto Invalid = create("time-O2.ko", Fields + Layout);
+    ASSERT_FALSE(bool(Invalid));
+    llvm::consumeError(Invalid.takeError());
+  }
+  auto Missing = create("time-O2.ko", R"(,"ratelimit_layout":)" + Legacy);
+  ASSERT_FALSE(bool(Missing));
+  EXPECT_NE(llvm::toString(Missing.takeError()).find("jiffies"),
+            std::string::npos);
+}
+
 TEST_P(LinuxKernelExecution, TimeRejectsMissingObservationsAndGuestWrites) {
   checkTimeErrors();
 }
@@ -14358,6 +14672,10 @@ TEST_P(LinuxI386Execution, RejectsWideValuesAndWrongCPU) {
         R"(,"symbol":"spill_pair","arguments":[{"u64":-1}])",
         R"(,"symbol":"spill_pair","arguments":[{"u64":1,"value":2}])",
         R"(,"symbol":"spill_pair","arguments":[{}])",
+        R"(,"symbol":"spill_pair","entry_abi":false)",
+        R"(,"symbol":"spill_pair","entry_abi":"aapcs64")",
+        R"(,"entry_abi":"linux_kernel_i386_cdecl")",
+        R"(,"symbol":"init_module","entry_abi":"linux_kernel_i386_cdecl")",
         R"(,"symbol":"spill_pair","return_u64":"yes")",
         R"(,"symbol":"init_module","return_u64":true)", R"(,"return_u64":true)",
         R"(,"current_task":{"size":4096})", R"(,"per_cpu":{"size":4096})",
@@ -14472,6 +14790,42 @@ TEST_P(LinuxI386Execution,
          R"({"empty_zero_page":{"size":4096,"i386_page_offset":"0xc0000000"},
                             "other":{"size":4096,"i386_page_offset":"0x80000000"}})",
          "inconsistent i386_page_offset");
+}
+
+TEST_P(LinuxI386Execution, StackEntriesKeepRegisterBasedHelpers) {
+  for (auto File : {"services-O0.ko", "services-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = create(
+        File, R"(,"symbol":"stack_sum","entry_abi":"linux_kernel_i386_cdecl",
+        "arguments":[1,2,{"u64":"0x1234567887654321"},4],"return_u64":true)",
+        R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &Run = *Scene->Run;
+    ASSERT_EQ(llvm::cantFail(Run.run()).Stage, "loaded");
+    GuestInvocationRequest Call;
+    Call.Entry = symbol(Run, "stack_variadic");
+    Call.ABI = IntegerCallingConvention::LinuxKernelI386CDecl;
+    Call.Buffers = {{4, {'a', 'b', 'c', 0}, false}, {4, {}, true}};
+    Call.Arguments = {{0, 0},           {27, {}}, {0xFFFFFFF0, {}},
+                      {0x12345678, {}}, {0, 1},   {12, {}}};
+    Call.ReturnU64 = true;
+    ASSERT_EQ(llvm::toString(Run.invoke(Call)), "");
+    auto Event = llvm::cantFail(Run.run());
+    ASSERT_TRUE(Event.Invocation) << Event.Diagnostic;
+    EXPECT_EQ(Event.Invocation->Value, 0x123456790000001AULL);
+    ASSERT_EQ(Event.Invocation->Buffers.size(), 2u);
+    EXPECT_EQ(Event.Invocation->Buffers[1].Bytes,
+              (std::vector<uint8_t>{42, 0, 0, 0}));
+    ASSERT_EQ(llvm::toString(Run.resume()), "");
+    auto Done = llvm::cantFail(Run.run());
+    ASSERT_EQ(Done.Reason, Reason::Completed) << Done.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("entry_abi"), "linux_kernel_i386_cdecl");
+    EXPECT_EQ(O.getString("return_value"), "0x123456798765432C");
+    ASSERT_TRUE(O.getObject("kernel_calls"));
+    EXPECT_EQ(O.getObject("kernel_calls")->getString("strlen"), "0x2");
+  }
 }
 
 TEST_P(LinuxI386Execution, ModuleGatesAndLifecycleUseGuestWords) {

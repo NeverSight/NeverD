@@ -17,6 +17,7 @@
 #include "PipelineLowIRDetail.h"
 #include "PipelineReturnModelingDetail.h"
 #include "PipelineSourceStackAccesses.h"
+#include "X86/X64LoadReturn.h"
 
 #include "neverd/Common.h"
 #include "neverd/debug/DebugContext.h"
@@ -43,6 +44,7 @@
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
+#include "neverd/object/SectionNames.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Parallel.h"
@@ -1412,6 +1414,17 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
               continue;
             if (Cold && Op.CalleeStackArgs > 0)
               return true;
+            // A local function reached through .plt.got can have an
+            // open suffix without an import. Bind its operands before
+            // deriving source parameter roles from this caller.
+            if (Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+                Op.VariadicVectorCount >= 0 && !Op.ExactArguments &&
+                !Op.SourceCallHint && Img.Arch == Arch::X64 && Img.isELF() &&
+                !Result.CallVariadicFrom.empty() &&
+                Result.CallVariadicFrom.count(Op.Inputs[0].ConstVal))
+              if (const auto *Sec = Img.getSectionFor(Op.Inputs[0].ConstVal);
+                  Sec && Sec->Name == section_names::elf::PltGot)
+                return true;
             // A direct variadic call can pass a full incoming word after
             // reading just its low bytes. Recover that use even in a unit
             // with no indirect calls to trigger argument recovery.
@@ -1521,6 +1534,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     recoverModuleCallAbi(Img, Result, AllFuncNames,
                          /*SourceDeclarations=*/false,
                          /*SourceParameterReads=*/true, Dbg, PairTails);
+    bindWin64LoadResult(Img, Result, Dbg);
     propagateForwardedPointerParams(Result.MedFuncs, Img.Arch,
                                     FrameLocalLeaves);
   } else if (KernelSetup) {

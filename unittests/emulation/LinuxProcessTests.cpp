@@ -572,6 +572,21 @@ TEST_P(LinuxProcess,
   }
 }
 
+TEST_P(LinuxProcess, UmaskAffectsOnlyLaterFileAndDirectoryCreations) {
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.Arguments = {"files", "u"};
+  for (const char *Opt : {"O0", "O2"}) {
+    auto File =
+        Path.parent_path() / (Path.stem().string() + "-files-" + Opt + ".elf");
+    auto R = llvm::cantFail(
+        emulateProcess(File, ProcessProfile::LinuxELF64, Options));
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+    EXPECT_EQ(Options.LinuxFiles->DirectoryCreation->Umask, 0022u);
+  }
+}
+
 TEST_P(LinuxProcess, FileCreationCountsExecuteIndependentRawLifecycles) {
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
   for (const char *Opt : {"O0", "O2"}) {

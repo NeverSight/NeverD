@@ -9,6 +9,66 @@ section(".modinfo") static const
     char info[] = "vermagic=6.12.0-neverd\0name=guest_runtime_pm\0depends=";
 section(".gnu.linkonce.this_module") Word descriptor;
 
+struct USBPower {
+  unsigned Guard[2];
+  struct USBPower *Parent;
+#if defined(__i386__)
+  unsigned Reserved;
+#endif
+  int Usage;
+  unsigned Depth, Status, Last;
+  int Error, Delay;
+  unsigned long long LastBusy;
+};
+struct Interface {
+  unsigned Guard[4];
+  struct USBPower Device;
+};
+extern int usb_autopm_get_interface(struct Interface *);
+extern int usb_autopm_get_interface_async(struct Interface *);
+extern void usb_autopm_get_interface_no_resume(struct Interface *);
+extern void usb_autopm_put_interface(struct Interface *);
+extern void usb_autopm_put_interface_async(struct Interface *);
+extern void usb_autopm_put_interface_no_suspend(struct Interface *);
+
+Word guest_usb_pm(struct Interface *intf) {
+  struct USBPower *dev = &intf->Device;
+  struct USBPower *parent = (struct USBPower *)((char *)intf + 512);
+  const unsigned long long now = 0x123456789abcdef0ULL;
+  dev->Parent = parent;
+  dev->Status = 2;
+  dev->LastBusy = 123;
+  if (usb_autopm_get_interface(intf) != -5 || dev->Usage || dev->Error ||
+      dev->Status != 2 || parent->LastBusy)
+    return 1;
+  if (usb_autopm_get_interface(intf) || dev->Usage != 1 || dev->Status ||
+      usb_autopm_get_interface_async(intf) || dev->Usage != 2 ||
+      parent->LastBusy)
+    return 2;
+  usb_autopm_put_interface_no_suspend(intf);
+  if (dev->Usage != 1 || dev->Status || parent->LastBusy != now)
+    return 3;
+  parent->LastBusy = 0;
+  usb_autopm_get_interface_no_resume(intf);
+  if (dev->Usage != 2 || dev->Status || parent->LastBusy != now)
+    return 4;
+  parent->LastBusy = 0;
+  usb_autopm_put_interface_async(intf);
+  if (dev->Usage != 1 || dev->Status || parent->LastBusy != now)
+    return 5;
+  parent->LastBusy = 0;
+  usb_autopm_put_interface(intf);
+  if (dev->Usage || dev->Status != 2 || parent->LastBusy != now)
+    return 6;
+  if (usb_autopm_get_interface_async(intf) || dev->Usage != 1 ||
+      dev->Status != 2)
+    return 7;
+  usb_autopm_put_interface_no_suspend(intf);
+  if (dev->Usage || dev->Status != 2 || dev->LastBusy != 123)
+    return 8;
+  return 42;
+}
+
 struct Device {
   unsigned Guard;
   int Usage;

@@ -53,6 +53,8 @@ CLI 只调用这些函数：`inspect` 报告声明而不准备输入，`validate
 
 `debug.kind` 选择 `pdb`、`dwarf` 或 `map`。没有声明时模块只含映像，绝不搜索构建路径和相邻文件。已声明的配套文件具有权威性，也绝不回退到其他格式：PDB 使用共享的 PE/PDB 身份加载器，拆分 DWARF 保留配套文件的信任，MAP 只提供名称，不含经认证的 ABI 或布局声明。`attachDebug(id, input)` 发布共享同一二进制快照的新观察结果，附加失败则不改变任何状态。`lookupSymbol()` 返回原始映像地址和符号种类，绝不返回隐式选择的来宾地址，有歧义的名称会失败。符号名称和调试信息的存在都不授权原生执行。
 
+复用同一份已准备的 Linux 内核时，前八次有效的名称查询会扫描映像表。如果表非空且总条目数未超过符号上限，第九次查询会建立名称索引。每个映像符号、导出项或恢复出的代码导出项额外使用两个 32 位索引项，单独计入内存开销，不计入保留的源字节。索引记录条目位置。每次查询仍会核对完整名称，拒绝地址或类型冲突，并选取匹配项中最小的非零大小。即使未命中，整张表仍计入查询上限。附加调试信息后生成的快照独立计数。
+
 ## 检查与上限
 
 `inspect()` 和 `moduleSetJSON()` 从不物化延迟输入，并报告路径、加载策略、准备状态、大小、哈希、格式、原始基址、CodeView 身份和提供者能力。`debug_loaded` 表示提供者已成功加载，而 `debug_identity_verified` 目前只适用于匹配的 PDB。默认值为 256 个模块、每个映像 256 MiB、每个调试文件 512 MiB、保留的源字节共 1 GiB，以及每次查询 1000000 个符号观察结果；`limits` 可设置不超过模式上限的有限值，配置 JSON 限制为 2 MiB。
@@ -173,7 +175,7 @@ C++ [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJSON.h) 编�
 }
 ```
 
-时间策略为 `active_work` 或 `absolute_deadline`，解码它既不创建也不重置预算。`executionSupplyFromJSON` 只接受 `token` 和 `bindings`，令牌由 `owner`、`version` 和 `sequence` 构成。`guestInvocationFromJSON` 需要显式的入口和标量 ABI，包括 `win64`、`sysv_amd64`、`aapcs64` 和 [`linux_kernel_i386`](linux-kernel.md#调用-i386-内核函数)。最后一种的来宾地址和参数槽均为 32 位。参数中用 `{"u64":"0x1234567800000001"}` 声明 64 位整数，调用对象中的 `"return_u64":true` 表示合并两个返回字。为避免拆分双字而跳过的寄存器槽也计入 64 个字的上限。空的 `instance_id` 选择绝对来宾地址，非空则使 `entry` 成为 RVA，缓冲区指针使用 `buffer` 和可选的 `offset`。所有输入至多 2 MiB，未知或重复字段、小数和 uint64 溢出会明确失败，无符号字段接受 JSON 整数或十进制/`0x` 字符串。编码器返回 `schema_version: 1`，并把每个 uint64 值写成十六进制字符串。
+时间策略为 `active_work` 或 `absolute_deadline`，解码它既不创建也不重置预算。`executionSupplyFromJSON` 只接受 `token` 和 `bindings`，令牌由 `owner`、`version` 和 `sequence` 构成。`guestInvocationFromJSON` 需要显式的入口和标量 ABI，包括 `win64`、`sysv_amd64`、`aapcs64` 和[两种 i386 内核调用约定](linux-kernel.md#调用-i386-内核函数)。`linux_kernel_i386` 使用 regparm(3)，`linux_kernel_i386_cdecl` 将全部参数放在栈上，可用于整数变参。两种约定的来宾地址和参数槽均为 32 位。参数中用 `{"u64":"0x1234567800000001"}` 声明 64 位整数，调用对象中的 `"return_u64":true` 表示合并两个返回字。为避免拆分双字而跳过的寄存器槽也计入 64 个字的上限。空的 `instance_id` 选择绝对来宾地址，非空则使 `entry` 成为 RVA，缓冲区指针使用 `buffer` 和可选的 `offset`。所有输入至多 2 MiB，未知或重复字段、小数和 uint64 溢出会明确失败，无符号字段接受 JSON 整数或十进制/`0x` 字符串。编码器返回 `schema_version: 1`，并把每个 uint64 值写成十六进制字符串。
 
 ## 持久工作负载与环境
 

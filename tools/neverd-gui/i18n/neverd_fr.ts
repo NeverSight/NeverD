@@ -8570,8 +8570,24 @@ Cible d’origine : %1</translation>
         <translation>Charger un fichier PDB</translation>
     </message>
     <message>
-        <source>The input file was linked with debug information stored here:</source>
-        <translation>Le fichier d'entrée a été lié avec des informations de débogage enregistrées ici :</translation>
+        <source>Recorded PDB path</source>
+        <translation>Chemin du PDB enregistré</translation>
+    </message>
+    <message>
+        <source>Load PDB</source>
+        <translation>Charger le PDB</translation>
+    </message>
+    <message>
+        <source>Skip PDB</source>
+        <translation>Sans PDB</translation>
+    </message>
+    <message>
+        <source>Download PDB</source>
+        <translation>Télécharger le PDB</translation>
+    </message>
+    <message>
+        <source>Waiting for data…</source>
+        <translation>En attente de données…</translation>
     </message>
     <message>
         <source>&amp;Browse…</source>
@@ -8596,10 +8612,6 @@ Cible d’origine : %1</translation>
     <message>
         <source>A matching copy is in the symbol store:</source>
         <translation>Une copie correspondante se trouve dans le magasin de symboles :</translation>
-    </message>
-    <message>
-        <source>Do you want to load it?</source>
-        <translation>Voulez-vous la charger ?</translation>
     </message>
     <message>
         <source>%1 belongs to another build.</source>
@@ -8968,6 +8980,14 @@ Cible d’origine : %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>Charger les informations de débogage DWARF ?</translation>
     </message>
+    <message>
+        <source>Load DWARF</source>
+        <translation>Charger DWARF</translation>
+    </message>
+    <message>
+        <source>Skip DWARF</source>
+        <translation>Sans DWARF</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8982,6 +9002,14 @@ Cible d’origine : %1</translation>
     <message>
         <source>(%1)</source>
         <translation>(%1)</translation>
+    </message>
+    <message>
+        <source>Load table</source>
+        <translation>Charger la table</translation>
+    </message>
+    <message>
+        <source>Skip table</source>
+        <translation>Sans la table</translation>
     </message>
 </context>
 <context>

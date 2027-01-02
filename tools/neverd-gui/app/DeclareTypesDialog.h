@@ -13,7 +13,8 @@
 
 #pragma once
 
-#include <QDialog>
+#include "WrappingDialog.h"
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
@@ -29,7 +30,7 @@ namespace neverd::gui {
 
 class TypeSourceHighlighter;
 
-class DeclareTypesDialog final : public QDialog {
+class DeclareTypesDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   /// Sends \p source in \p language and calls \p answered with the reply:

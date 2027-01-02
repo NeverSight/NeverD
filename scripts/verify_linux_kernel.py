@@ -248,6 +248,61 @@ def check_memory_ops(request, arch):
     return counts
 
 
+def check_snprintf(request, arch):
+    """Call both variadic formatters and check the entire destination and inputs."""
+    entries = {}
+    for name in ("snprintf", "scnprintf"):
+        found = request("lookup", instance_id="core", symbol=name)
+        require(found["found"], f"missing {name}")
+        entries[name] = found["address"]
+    counts = dict.fromkeys(entries, 0)
+    abi = "linux_kernel_i386_cdecl" if arch == "x86" else KERNEL_ABI[arch]
+    maximum = (1 << (32 if arch == "x86" else 64)) - 1
+
+    def word(n):
+        return {"value": hex(n & maximum)}
+
+    def wide(n):
+        return {"u64": hex(n & ((1 << 64) - 1))}
+
+    cases = [
+        ("ticks=%lu/%d", [word(maximum), word(-2147483648)], f"ticks={maximum}/-2147483648"),
+        ("row=%*.*s %llu %#08x", [word(7), word(3), {"buffer": 2}, wide(-1), word(42)],
+         "row=    And 18446744073709551615 0x00002a"),
+        ("[%#llx] %lld %c%% %u", [wide(0x12345678abcdef01), wide(-(1 << 63)), word(65), word(-1)],
+         "[0x12345678abcdef01] -9223372036854775808 A% 4294967295"),
+        ("%hhd %hu %+06d/%-4u%03o", [word(254), word(-1), word(42), word(12), word(9)],
+         "-2 65535 +00042/12  011"),
+        ("%.*s", [word(0), {"buffer": 2}], ""),
+    ]
+    start, data = 5, bytes(range(128))
+    for fmt, args, expected in cases:
+        raw = fmt.encode("ascii") + b"\0"
+        text = expected.encode("ascii")
+        for capacity in sorted({0, 1, 2, len(text), len(text) + 1, len(text) + 7}):
+            n = min(len(text), max(0, capacity - 1))
+            changed = text[:n] + (b"\0" if capacity else b"")
+            output = data[:start] + changed + data[start + len(changed):]
+            for name, address in entries.items():
+                buffers = (data, raw, b"Android\0")
+                request("invoke", invocation={
+                    "entry": address, "abi": abi,
+                    "limits": {"instructions": 100000, "timeout_microseconds": 10000000},
+                    "arguments": [{"buffer": 0, "offset": start}, word(capacity), {"buffer": 1}, *args],
+                    "buffers": [{"size": len(buf), "input_hex": buf.hex(), "capture": True} for buf in buffers],
+                })
+                event = request("run")
+                require(event.get("reason") == "invocation_complete", event)
+                result = event["invocation"]
+                label = f"{name}({fmt!r}, size={capacity})"
+                length = len(text) if name == "snprintf" else n
+                require(int(result["value"], 16) == length, f"{label} returned the wrong length")
+                captured = tuple(bytes.fromhex(b["bytes_hex"]) for b in result["buffers"])
+                require(captured == (output, raw, buffers[2]), f"{label} output or sentinel differs")
+                counts[name] += 1
+    return counts
+
+
 def check_byte_search(request, arch):
     """Check guest pointers, bounded binary comparisons and memscan's int conversion."""
     entries = {}
@@ -799,8 +854,8 @@ def call(cli, directory, options, arch, kernel_config):
     shadow = use_shadow_call_stack(arch, kernel_config, options.shadow_call_stack)
     if shadow:
         config["environment"]["shadow_call_stack"] = True
-    if options.byte_search:
-        # Up to 201 calls share a run budget. Each invocation also has
+    if options.byte_search or options.snprintf:
+        # Multiple calls share a run budget. Each invocation also has
         # its own timeout and instruction limit.
         config["run"]["limits"]["timeout_microseconds"] = options.timeout * 1000000
     if options.mount_options:
@@ -817,12 +872,13 @@ def call(cli, directory, options, arch, kernel_config):
     measure_ticks = options.ticks or options.interruptible_sleep
     paused = (options.parameters or measure_ticks or options.edge_cases or options.rcu_read or
               options.bit_counts or options.mount_options or options.memory_ops or options.byte_search or
-              options.seq_file or options.tty_baud or options.calendar or options.decimal)
+              options.seq_file or options.tty_baud or options.calendar or options.decimal or options.snprintf)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or measure_ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
-                                  options.calendar or options.decimal or options.rcu_read or options.byte_search):
+                                  options.calendar or options.decimal or options.rcu_read or options.byte_search or
+                                  options.snprintf):
             task_size = 16384
             if options.rcu_read:
                 end = rcu_records[0]["size"] if rcu_records else max(options.rcu_offsets) + 4
@@ -875,6 +931,8 @@ def call(cli, directory, options, arch, kernel_config):
                     checks["bit_counts"] = check_bit_counts(request, arch)
                 if options.memory_ops:
                     checks["memory_ops"] = check_memory_ops(request, arch)
+                if options.snprintf:
+                    checks["formatted_output"] = check_snprintf(request, arch)
                 if options.byte_search:
                     checks["byte_search"] = check_byte_search(request, arch)
                 if options.seq_file:
@@ -1073,6 +1131,8 @@ def main():
                         help="check guest word boundaries for int_sqrt against Python math.isqrt")
     parser.add_argument("--memory-ops", action="store_true",
                         help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
+    parser.add_argument("--snprintf", action="store_true",
+                        help="check snprintf and scnprintf lengths, integer widths, truncation and sentinels")
     parser.add_argument("--byte-search", action="store_true",
                         help="check memchr, memchr_inv and memscan, plus bcmp when available")
     parser.add_argument("--decimal", action="store_true",
@@ -1109,6 +1169,8 @@ def main():
         parser.error("--shadow-call-stack requires --backend")
     if args.edge_cases and not args.backend:
         parser.error("--edge-cases requires --backend")
+    if args.snprintf and not args.backend:
+        parser.error("--snprintf requires --backend")
     if args.byte_search and not args.backend:
         parser.error("--byte-search requires --backend")
     if args.memory_ops and not args.backend:

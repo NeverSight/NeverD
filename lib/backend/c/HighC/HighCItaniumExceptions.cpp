@@ -182,6 +182,7 @@ std::string HighCWriter::itaniumSupportGap(const HighFunc &Func) const {
 
 void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
   ItaniumInvokes.clear();
+  ItaniumRelays.clear();
   ItaniumPads.clear();
   ItaniumInvokesPrinted.clear();
   ItaniumCallSites.clear();
@@ -561,26 +562,62 @@ void HighCWriter::writeBracedBody(const std::vector<HighStmt> &Stmts,
                                   int Indent) {
   if (!ItaniumInvokes.empty() && MsvcInvokes.empty()) {
     ItaniumInvoke *Last = nullptr;
+    auto Flat = [&](const HighStmt &T, bool Nested) {
+      if (!T.IsPhiCopy)
+        return isItaniumStep(T) || T.Kind == StmtKind::Return ||
+               T.Kind == StmtKind::Goto || T.Kind == StmtKind::Break ||
+               T.Kind == StmtKind::Continue;
+      // With no interior entry or deferred continuation, an ordinary
+      // copy stays after the failure guard in the same arm. For a copy
+      // in a second choice also require a private terminating failure.
+      if (Last->NormalExit || !Last->Landing || T.Kind != StmtKind::Assign ||
+          !T.Val ||
+          (T.Val->Kind != ExprKind::Var && T.Val->Kind != ExprKind::Const))
+        return false;
+      if (!Nested)
+        return true;
+      const auto Pad = ItaniumRelays.find(Last->Landing);
+      return Pad != ItaniumRelays.end() && Pad->second.Calls == 1 &&
+             isNoReturnCallStmt(Pad->second.Body.back());
+    };
+    auto Local = [&](const HighStmt &T) {
+      return Flat(T, /*Nested=*/true) && !isLabelAddress(T.Addr) &&
+             !ItaniumInvokes.count(&T);
+    };
+    bool Entry = false;
     for (const auto &S : Stmts) {
       // A label may mark an empty anchor just before the record.
+      // A visible store or ordinary call already supplies its statement.
       if (isLabelAddress(S.Addr)) {
         Last = nullptr;
-        break;
+        Entry = true;
       }
-      // A flat suffix does not introduce a second entry or another
-      // record. Do not extend a bridge across a PHI transfer.
-      if (auto I = ItaniumInvokes.find(&S); I != ItaniumInvokes.end())
+      if (Entry) {
+        if ((S.Kind == StmtKind::Store || S.Kind == StmtKind::Call) &&
+            !ItaniumInvokes.count(&S) && !stmtHiddenFromC(S) &&
+            !stmtSuppressedAsDead(S))
+          Entry = false;
+        continue;
+      }
+      // A guard on the remaining work can use these braces too.
+      // Neither arm may introduce an entry or a call record.
+      if (auto I = ItaniumInvokes.find(&S); I != ItaniumInvokes.end()) {
+        // A preceding call also fits in this arm, but the next
+        // record needs its own names. A label above ends the search.
+        if (Last)
+          Last->RecordScope = ItaniumInvoke::Scope::Named;
         Last = &I->second;
-      else if (S.IsPhiCopy ||
-               (!isItaniumStep(S) && S.Kind != StmtKind::Return &&
-                S.Kind != StmtKind::Goto && S.Kind != StmtKind::Break &&
-                S.Kind != StmtKind::Continue))
+      } else if (Last && !Flat(S, /*Nested=*/false) &&
+                 (S.IsPhiCopy ||
+                  (S.Kind != StmtKind::If && S.Kind != StmtKind::IfElse) ||
+                  !llvm::all_of(S.Body, Local) ||
+                  !llvm::all_of(S.ElseBody, Local)))
         Last = nullptr;
     }
     if (Last && !MemoryIdentifiers.holds("neverd_eh_call") &&
         !MemoryIdentifiers.holds("neverd_eh_exception") &&
         !MemoryIdentifiers.holds("neverd_eh_selector"))
-      Last->EndsBlock = true;
+      Last->RecordScope = ItaniumInvoke::Scope::Last;
   }
   writeStmtsIsolated(Stmts, Indent);
 }
@@ -647,22 +684,33 @@ void HighCWriter::writeItaniumLandingValues(int Indent, llvm::StringRef Object,
   }
 }
 
+static bool isItaniumScalarCopy(const HighStmt &S) {
+  return S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+         S.Val &&
+         (S.Val->Kind == ExprKind::Var || S.Val->Kind == ExprKind::Const);
+}
+
 // Distinct landing labels can denote the same cleanup. Establish that
 // once, on the statement list that owns them. This does not change the
 // action table, the actual pad passed to the runtime or the labels printed.
 void HighCWriter::collectItaniumRunTargets() {
-  if (ItaniumPads.size() < 2 || !MsvcInvokes.empty())
+  if (!MsvcInvokes.empty() || ItaniumPads.empty())
     return;
   struct Entry {
     const HighStmt *First = nullptr;
     va_t To = 0;
+    size_t Calls = 0;
   };
   llvm::DenseMap<va_t, Entry> Entries;
   Entries.reserve(ItaniumPads.size());
   for (const auto &Pad : ItaniumPads)
     if (Pad.Landing)
       Entries.try_emplace(Pad.Landing);
-  if (Entries.size() < 2)
+  // A single call can still have a private terminal cleanup, e.g.
+  // in one arm of a choice. Leave labelled continuations and shared
+  // entries to the existing normal-exit planner.
+  if (Entries.empty() || (Entries.size() == 1 && (ItaniumInvokes.size() != 1 ||
+                                                  !GotoTargetUses.empty())))
     return;
   const auto &Body = CurrentFunc->Body;
   // A label belongs to its first occurrence. A nested entry, even an
@@ -677,32 +725,216 @@ void HighCWriter::collectItaniumRunTargets() {
     if (S.Kind == StmtKind::While)
       Notice(S.LoopHeaderAddr, S);
   });
-  va_t To = 0;
-  for (const auto &S : llvm::reverse(Body)) {
-    const bool Plain = !S.AbnormalExit && !S.LeavesTry &&
-                       !BitFieldStatements.count(&S) &&
-                       S.CxxContinuationReturnTargets.empty() &&
-                       !SEHLandings.count(&S) && !SEHLandingsBehind.count(&S);
-    if (Plain && S.Kind == StmtKind::Goto && isLabelAddress(S.GotoTarget) &&
-        !isFallthroughTryExit(S) && !stmtHiddenFromC(S) &&
-        !stmtSuppressedAsDead(S))
-      To = S.GotoTarget;
-    else if (!Plain || (S.Kind != StmtKind::Nop &&
-                        (S.Kind != StmtKind::Block || !S.Body.empty())))
-      To = 0;
-    auto I = Entries.find(S.Addr);
-    if (I == Entries.end() || I->second.First != &S)
-      continue;
-    if (!To)
-      To = S.Addr;
-    I->second.To = To;
-  }
+  auto Ordinary = [&](const HighStmt &S) {
+    return !S.AbnormalExit && !S.LeavesTry && !BitFieldStatements.count(&S) &&
+           S.CxxContinuationReturnTargets.empty() && !SEHLandings.count(&S) &&
+           !SEHLandingsBehind.count(&S);
+  };
+  // An arm can contain two landings of its own. Never use the
+  // next action of the parent or of the other arm as their target.
+  auto Resolve = [&](auto &&Self, llvm::ArrayRef<HighStmt> List) -> void {
+    va_t To = 0;
+    for (const auto &S : llvm::reverse(List)) {
+      const bool Plain = Ordinary(S);
+      if (Plain && (S.Kind == StmtKind::If || S.Kind == StmtKind::IfElse)) {
+        Self(Self, S.Body);
+        Self(Self, S.ElseBody);
+      }
+      if (Plain && S.Kind == StmtKind::Goto && isLabelAddress(S.GotoTarget) &&
+          !isFallthroughTryExit(S) && !stmtHiddenFromC(S) &&
+          !stmtSuppressedAsDead(S))
+        To = S.GotoTarget;
+      else if (!Plain || (S.Kind != StmtKind::Nop &&
+                          (S.Kind != StmtKind::Block || !S.Body.empty())))
+        To = 0;
+      auto I = Entries.find(S.Addr);
+      if (I == Entries.end() || I->second.First != &S)
+        continue;
+      if (!To)
+        To = S.Addr;
+      I->second.To = To;
+    }
+  };
+  Resolve(Resolve, Body);
   for (auto &Pair : ItaniumInvokes) {
     auto &Site = Pair.second;
     auto I = Entries.find(Site.Landing);
-    if (I != Entries.end() && I->second.To)
-      Site.RunTarget = I->second.To;
+    if (I != Entries.end()) {
+      ++I->second.Calls;
+      if (I->second.To)
+        Site.RunTarget = I->second.To;
+    }
   }
+
+  // Clause targets have already been reserved before LandingPadLabels.
+  // Ordinary jumps are recorded separately in GotoTargetUses.
+  // Require no fallthrough and no interior entry. A short terminal
+  // cleanup can move only when one failure arm accounts for every
+  // bridge. Never move a shared prefix or copy a cleanup.
+  for (size_t I = 1; I < Body.size(); ++I) {
+    const auto &Start = Body[I];
+    const auto Here = Entries.find(Start.Addr);
+    if (Here == Entries.end() || Here->second.First != &Start ||
+        !Here->second.Calls || GotoTargetUses.count(Start.Addr) ||
+        !LandingPadLabels.count(Start.Addr) ||
+        CatchContinuationLabels.count(Start.Addr))
+      continue;
+    const auto &Prev = Body[I - 1];
+    // A nonreturning call also closes the previous path. Only a
+    // single bridge may take a landing after such a call. For a
+    // group, keep the handlers in order at a direct transfer.
+    if ((Prev.Kind != StmtKind::Return && Prev.Kind != StmtKind::Goto &&
+         (Here->second.Calls != 1 || !isNoReturnCallStmt(Prev))) ||
+        !Ordinary(Prev) || ItaniumInvokes.count(&Prev) ||
+        stmtHiddenFromC(Prev) || stmtSuppressedAsDead(Prev) ||
+        (Prev.Kind == StmtKind::Goto && isFallthroughTryExit(Prev)))
+      continue;
+    bool Copies = false;
+    size_t Actions = 0;
+    bool TerminalOnly = false;
+    const HighExpr *Saved = nullptr;
+    bool SavedSelector = false;
+    for (size_t J = I; J < Body.size(); ++J) {
+      const auto &S = Body[J];
+      if (!Ordinary(S) || ItaniumInvokes.count(&S) ||
+          (S.Addr != Start.Addr && isLabelAddress(S.Addr)))
+        break;
+      if ((S.Kind == StmtKind::Nop ||
+           (S.Kind == StmtKind::Block && S.Body.empty())) &&
+          stmtHiddenFromC(S))
+        continue;
+      if (isItaniumScalarCopy(S)) {
+        // The terminal call can use a copy already folded into its
+        // arguments. As in writeStmts, never emit the folded lvalue.
+        if (stmtSuppressedAsDead(S) || stmtHiddenFromC(S)) {
+          const auto Value = ValueForward.find(varName(S.Dst->Var));
+          if (!isHiddenCopyForwardAssign(S) &&
+              (Value == ValueForward.end() || Value->second != S.Val.get()))
+            break;
+          TerminalOnly = true;
+        }
+        if (Actions && !S.IsPhiCopy)
+          TerminalOnly = true;
+        Copies = true;
+        continue;
+      }
+      if (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))
+        break;
+      // A private cleanup can save its incoming exception before a
+      // destructor and reload it afterwards. Keep the actual store and
+      // load: the destructor can alias the slot. Matching addresses
+      // limit the shape, not the value the load will see.
+      if (!Actions && S.Kind == StmtKind::Store && S.StoreAddr && S.StoreVal &&
+          S.MemoryOrdering == NdMemoryOrdering::None &&
+          S.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          !highCExpressionHasEffect(*S.StoreAddr)) {
+        const auto *Value = unwrapIntegerView(S.StoreVal.get());
+        if (!Value || Value->Kind != ExprKind::Var)
+          break;
+        if (!Saved && Value->Var.Kind == MedVar::EHException)
+          Saved = S.StoreAddr.get();
+        else if (Saved && !SavedSelector &&
+                 Value->Var.Kind == MedVar::EHSelector)
+          SavedSelector = true;
+        else
+          break;
+        TerminalOnly = true;
+        continue;
+      }
+      if (Saved && Actions && S.Kind == StmtKind::Assign && S.Dst &&
+          S.Dst->Kind == ExprKind::Var && S.Val) {
+        const auto *Load = unwrapIntegerView(S.Val.get());
+        if (Load && Load->Kind == ExprKind::Load &&
+            Load->MemoryOrdering == NdMemoryOrdering::None &&
+            Load->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            Load->Operands.size() == 1 && Load->Operands[0] &&
+            Saved->structuralEq(*Load->Operands[0])) {
+          Saved = nullptr;
+          continue;
+        }
+      }
+      // A landing PHI can extend the selector or clear availability.
+      // Unlike a forwarded value, the visible assignment still prints
+      // before the relay's outgoing jump, including its known bit.
+      if (S.Kind == StmtKind::Assign && S.IsPhiCopy && S.Dst &&
+          S.Dst->Kind == ExprKind::Var && S.Val) {
+        const auto *Value = unwrapIntegerView(S.Val.get());
+        if (Value &&
+            (Value->Kind == ExprKind::Var || Value->Kind == ExprKind::Undef)) {
+          Copies = true;
+          continue;
+        }
+      }
+      // A call with a discarded primary result can still be
+      // an assignment in HighIR. Do not move a live definition.
+      if ((S.Kind == StmtKind::Call && S.CallExpr) ||
+          (S.Kind == StmtKind::Assign && S.Dst &&
+           S.Dst->Kind == ExprKind::Var && S.Val &&
+           S.Val->Kind == ExprKind::Call)) {
+        if (!isNoReturnCallStmt(S)) {
+          if (Actions == limits::backend::kHighCItaniumPrivateActions ||
+              (S.Kind == StmtKind::Assign &&
+               !Analysis.OmittedCallResults.count(&S)))
+            break;
+          // Before jumping to the shared tail, allow just one
+          // cleanup action followed by its outgoing PHI copies.
+          // Keep mixed computation and longer prefixes detached.
+          if (Actions || Copies)
+            TerminalOnly = true;
+          ++Actions;
+          continue;
+        }
+      } else if (S.Kind != StmtKind::Goto || Here->second.Calls != 1 ||
+                 !Copies || TerminalOnly || S.GotoTarget == Start.Addr ||
+                 !isLabelAddress(S.GotoTarget) || isFallthroughTryExit(S) ||
+                 (J + 1 < Body.size() && Body[J + 1].Addr == S.GotoTarget)) {
+        break;
+      }
+      if (Saved)
+        break;
+      if (J + 1 == Body.size() ||
+          (Body[J + 1].Addr != Start.Addr && isLabelAddress(Body[J + 1].Addr)))
+        ItaniumRelays[Start.Addr] = {
+            llvm::ArrayRef<HighStmt>(Body).slice(I, J - I + 1),
+            Here->second.Calls};
+      break;
+    }
+  }
+}
+
+bool HighCWriter::tryWriteItaniumRelay(va_t Target, size_t Calls, int Indent) {
+  const auto Pad = ItaniumRelays.find(Target);
+  if (Pad == ItaniumRelays.end() || Pad->second.Calls != Calls ||
+      EmittedLabels.count(Target) || !LeaveTargets.empty() ||
+      InCxxCleanupBody || InEHClauseBody)
+    return false;
+  auto &Relay = Pad->second;
+  // A simple copy just retargets the jump in this arm. A call or
+  // a selector with its own availability bit can take several lines.
+  if (Indent - 1 > limits::backend::kHighCItaniumPrivateDepth &&
+      llvm::any_of(Relay.Body, [](const HighStmt &T) {
+        return T.Kind == StmtKind::Call ||
+               (T.Kind == StmtKind::Assign && !isItaniumScalarCopy(T));
+      }))
+    return false;
+  // Neither the successful continuation nor this one may use
+  // the other's catch bindings or proved flags.
+  llvm::SaveAndRestore Ptrs(ReachingCatchPtrs);
+  llvm::SaveAndRestore Fields(ReachingCatchFields);
+  llvm::SaveAndRestore Proved(DeferredFlagConstants);
+  ReachingCatchPtrs.clear();
+  ReachingCatchFields.clear();
+  DeferredFlagConstants.clear();
+  // The landing still belongs to the function, not to the
+  // call whose failure placed its steps here.
+  llvm::SaveAndRestore<va_t> Origin(EmittingAddr, 0);
+  for (const auto &T : Relay.Body)
+    if (T.Kind == StmtKind::Goto || T.Kind == StmtKind::Call ||
+        T.Kind == StmtKind::Store ||
+        (T.Kind == StmtKind::Assign && !stmtHiddenFromC(T)))
+      writeStmt(T, Indent);
+  Relay.Printed = true;
+  return true;
 }
 
 // Calls to the same out-of-line pad need not repeat the transfer after
@@ -711,8 +943,29 @@ void HighCWriter::collectItaniumRunTargets() {
 // object, selects the common failure edge.
 bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
                                      size_t &Index, size_t End, int Indent) {
-  if (GoLowered || Index >= End || !ItaniumInvokes.count(&Body[Index]))
+  const auto &First = Body[Index];
+  const bool Choice = First.Kind == StmtKind::IfElse;
+  const bool Optional = First.Kind == StmtKind::If && First.ElseBody.empty() &&
+                        ItaniumException && ItaniumSelector && Index + 1 < End;
+  const auto Start = ItaniumInvokes.find(&First);
+  if (GoLowered || (!Choice && !Optional && Start == ItaniumInvokes.end()))
     return false;
+  if (Start != ItaniumInvokes.end() && Start->second.NormalExit) {
+    // A choice may have put this arm's PHI copies in its result
+    // guard. This call, not the outer list, now owns the suffix.
+    const auto &Tail = *Start->second.NormalExit;
+    if (!Tail.Shared || Tail.Leave != ItaniumExit::Neither ||
+        &Tail.Statements != &Body || Tail.Begin != Index + 1 ||
+        Tail.Begin == End || Tail.End != End)
+      return false;
+    writeStmt(First, Indent);
+    Index = End - 1;
+    return true;
+  }
+  // Two calls to the same earlier pad have no fallthrough to reserve.
+  // Keep both original records and the jump; share only the failure arm.
+  const bool Earlier =
+      !Choice && !Optional && EmittedLabels.count(Start->second.Landing);
   llvm::SmallVector<ItaniumInvoke *, 4> Run;
   size_t Last = Index;
   auto SingleEntry = [&](const HighStmt &T) {
@@ -726,29 +979,109 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
       return false;
     auto C = ItaniumInvokes.find(&T);
     if (C == ItaniumInvokes.end()) {
-      ++Steps;
+      // Distance is about the work the reader sees. Hidden anchors
+      // still take part in the single-entry check above.
+      if (!Choice && Steps <= limits::backend::kHighCItaniumPairGap &&
+          !stmtHiddenFromC(T) && !stmtSuppressedAsDead(T))
+        ++Steps;
       return true;
     }
     auto &Site = C->second;
     if (!Site.Landing || Site.NormalExit || MsvcInvokes.count(&T) ||
-        EmittedLabels.count(Site.Landing) || stmtHiddenFromC(T) ||
-        stmtSuppressedAsDead(T) ||
+        (Earlier ? Site.Landing != Start->second.Landing
+                 : EmittedLabels.count(Site.Landing)) ||
+        stmtHiddenFromC(T) || stmtSuppressedAsDead(T) ||
         (!Run.empty() && Run.front()->RunTarget != Site.RunTarget))
       return false;
     Run.push_back(&Site);
     return true;
   };
+  if (Choice || Optional) {
+    auto Test = [&](const HighStmt &T) {
+      return T.Cond && ElseIf != &T && FinallyTest != &T && SingleEntry(T) &&
+             !BitFieldStatements.count(&T);
+    };
+    // Each arm ends with one call. A returning call can feed the
+    // join through copies, but only after the bridge reports success.
+    llvm::SmallVector<std::pair<ItaniumInvoke *, ItaniumExit>, 3> Tails;
+    auto EndsInCall = [&](const auto &Arm) {
+      size_t Stop = Arm.size();
+      while (Choice && Stop && Arm[Stop - 1].Kind == StmtKind::Assign &&
+             Arm[Stop - 1].IsPhiCopy && !ItaniumInvokes.count(&Arm[Stop - 1]))
+        --Stop;
+      const size_t Before = Run.size();
+      if (!Stop || !ItaniumInvokes.count(&Arm[Stop - 1]) ||
+          !llvm::all_of(Arm, Include) || Run.size() != Before + 1)
+        return false;
+      if (Stop < Arm.size()) {
+        if (!Run.back()->Result)
+          return false;
+        Tails.emplace_back(Run.back(), ItaniumExit{Arm, Stop, Arm.size(),
+                                                   ItaniumExit::Neither});
+      }
+      return true;
+    };
+    if (!MsvcInvokes.empty() || !Test(First) || !EndsInCall(First.Body))
+      return false;
+    if (Choice) {
+      // One more alternative needs no extra level or initial status.
+      const auto &Other = First.ElseBody;
+      if (Other.size() == 1 && Other.front().Kind == StmtKind::IfElse) {
+        const auto &Inner = Other.front();
+        if (!Test(Inner) || !EndsInCall(Inner.Body) ||
+            !EndsInCall(Inner.ElseBody))
+          return false;
+      } else if (!EndsInCall(Other)) {
+        return false;
+      }
+      writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice,
+                      [&] {
+                        for (auto &[Site, Tail] : Tails) {
+                          Tail.Shared = Site->NormalExit->Shared;
+                          Site->NormalExit = &Tail;
+                        }
+                        writeStmt(First, Indent);
+                      });
+      return true;
+    }
+    // With one optional call, keep its guard at the original depth.
+    // The skipped path still reaches the unconditional call. Sharing
+    // both landing values pays for the initial success status; avoid
+    // nesting a second result guard to do so.
+    while (Run.size() == 1)
+      if (++Last == End || !Include(Body[Last]) ||
+          Steps > limits::backend::kHighCItaniumPairGap)
+        return false;
+    if (Run.front()->Result || Run.back()->Result)
+      return false;
+    writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice, [&] {
+      const auto &Status = Run.front()->NormalExit->Shared->Status;
+      emitIndent(Indent);
+      OS << Status << " = 0;\n";
+      writeStmt(First, Indent);
+      emitIndent(Indent);
+      OS << "if (!" << Status << ") {\n";
+      writeStmts(Body, Indent + 1, Last + 1, Index + 1);
+      emitIndent(Indent);
+      OS << "}\n";
+    });
+    Index = Last;
+    return true;
+  }
   auto IncludeArm = [&](const auto &Arm) {
     const size_t Before = Run.size();
-    // Keep ordinary work outside the extra scope. A nonempty arm
-    // pays for it with its own protected call and a short gap.
-    return Arm.empty() || (llvm::all_of(Arm, Include) && Run.size() > Before &&
-                           (Arm.size() == 1 ||
+    // A short ordinary arm can skip the next call. It still
+    // needs a single entrance and cannot leave the group. On that
+    // arm the preceding bridge has already reported success.
+    return Arm.empty() || (llvm::all_of(Arm, Include) &&
+                           ((Arm.size() == 1 && Run.size() > Before) ||
                             Steps <= limits::backend::kHighCItaniumPairGap));
   };
   for (size_t I = Index; I < End; ++I) {
     const auto &T = Body[I];
     const size_t Before = Run.size();
+    if (Earlier && (Before == 2 || !isItaniumStep(T)))
+      break;
     // A branch can't capture a break. If it skips every call, the
     // unconditional first one already reported success. Keep or
     // reject both arms together: they share exactly one failure.
@@ -768,33 +1101,82 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
       Gap = Steps;
     }
   }
-  // For a pair, the extra test pays off only when both landing
-  // values are shared and the intervening work stays short.
-  if (Run.size() < 2 ||
-      (Run.size() == 2 && (!ItaniumException || !ItaniumSelector ||
-                           Gap > limits::backend::kHighCItaniumPairGap)))
+  // With one result to protect, the consumer can stay next
+  // to the copy in the success arm. A conditional consumer that
+  // ends its arm can fall straight into the common status test.
+  // A skipped consumer leaves the first call's success intact.
+  auto EndsPair = [&] {
+    const auto &End = Body[Last];
+    if (ItaniumInvokes.count(&End)) {
+      if (Run.front()->Result)
+        return !Run.back()->Result || !ItaniumSelector;
+      // A plain call needs no second result guard.
+      return End.Kind == StmtKind::Call ||
+             Analysis.OmittedCallResults.count(&End);
+    }
+    // Do not nest another result guard under a conditional call
+    // or run a suffix of that arm on failure.
+    auto LastCall = [&](const auto &Arm) {
+      return !Arm.empty() && ItaniumInvokes.count(&Arm.back());
+    };
+    return !Run.back()->Result &&
+           (LastCall(End.Body) || LastCall(End.ElseBody));
+  };
+  if (Run.size() < 2)
     return false;
-  writeItaniumRun(Run, Indent, Run.front()->Landing, /*Returns=*/false,
-                  [&] { writeStmts(Body, Indent + 1, Last + 1, Index); });
+  if (Run.size() == 2) {
+    if (!ItaniumException || Gap > limits::backend::kHighCItaniumPairGap)
+      return false;
+    if (Earlier || EndsPair()) {
+      ItaniumExit Next{Body, Index + 1, Last + 1, ItaniumExit::Neither};
+      writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice,
+                      [&] {
+                        Next.Shared = Run.front()->NormalExit->Shared;
+                        Run.front()->NormalExit = &Next;
+                        writeStmts(Body, Indent, Index + 1, Index);
+                      });
+      Index = Last;
+      return true;
+    }
+    // A final, unconditional result copy can follow a short break
+    // on failure, even for an object-only cleanup. Do not indent
+    // another branch just to share one landing assignment.
+    if (!ItaniumSelector && !ItaniumInvokes.count(&Body[Last]))
+      return false;
+  }
+  // Normal control flow already reaches the common test from the
+  // final statement of each arm. Keep earlier failure edges and any
+  // failure edge needed to skip a result assignment.
+  ItaniumExit Tail{Body, 0, 0, ItaniumExit::BeforeResult};
+  auto Write = [&] {
+    Tail.Shared = Run.front()->NormalExit->Shared;
+    auto Finish = [&](const HighStmt &T) {
+      if (auto It = ItaniumInvokes.find(&T); It != ItaniumInvokes.end())
+        It->second.NormalExit = &Tail;
+    };
+    const auto &End = Body[Last];
+    if (End.Kind == StmtKind::If || End.Kind == StmtKind::IfElse) {
+      if (!End.Body.empty())
+        Finish(End.Body.back());
+      if (!End.ElseBody.empty())
+        Finish(End.ElseBody.back());
+    } else {
+      Finish(End);
+    }
+    writeStmts(Body, Indent + 1, Last + 1, Index);
+  };
+  writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Sequence,
+                  Write);
   Index = Last;
   return true;
 }
 
-void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
-                                  int Indent, va_t Target, bool Returns,
-                                  llvm::function_ref<void()> Write) {
-  ItaniumExit Exit{CurrentFunc->Body, 0, 0, ItaniumExit::OnFailure};
+HighCWriter::ItaniumLanding
+HighCWriter::writeItaniumLandingVariables(int Indent, bool Returns) {
   const ItaniumLanding Landing{
       Returns ? "" : MemoryIdentifiers.allocate("eh_landed"),
       MemoryIdentifiers.allocate("eh_object"),
       MemoryIdentifiers.allocate("eh_kind")};
-  Exit.Shared = &Landing;
-  for (auto *Call : Run)
-    Call->NormalExit = &Exit;
-  llvm::scope_exit Clear([&] {
-    for (auto *Call : Run)
-      Call->NormalExit = nullptr;
-  });
   if (!Returns) {
     emitIndent(Indent);
     OS << "uint32_t " << Landing.Status << ";\n";
@@ -803,17 +1185,43 @@ void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
   OS << "void *" << Landing.Object << ";\n";
   emitIndent(Indent);
   OS << "intptr_t " << Landing.Selector << ";\n";
-  emitIndent(Indent);
-  OS << "do {\n";
-  Write();
-  emitIndent(Indent);
-  OS << "} while (0);\n";
+  return Landing;
+}
+
+void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
+                                  int Indent, va_t Target, ItaniumRun Kind,
+                                  llvm::function_ref<void()> Write) {
+  const bool Returns = Kind == ItaniumRun::Returns;
+  const bool Choice = Kind == ItaniumRun::Choice;
+  ItaniumExit Exit{CurrentFunc->Body, 0, 0,
+                   Choice ? ItaniumExit::Neither : ItaniumExit::OnFailure};
+  const auto Landing = writeItaniumLandingVariables(Indent, Returns);
+  Exit.Shared = &Landing;
+  for (auto *Call : Run)
+    Call->NormalExit = &Exit;
+  llvm::scope_exit Clear([&] {
+    for (auto *Call : Run)
+      Call->NormalExit = nullptr;
+  });
+  if (Choice) {
+    Write();
+  } else {
+    emitIndent(Indent);
+    OS << "do {\n";
+    Write();
+    emitIndent(Indent);
+    OS << "} while (0);\n";
+  }
   if (Returns)
     return writeItaniumLandingValues(Indent, Landing.Object, Landing.Selector);
   emitIndent(Indent);
   OS << "if (" << Landing.Status << ") {\n";
   writeItaniumLandingValues(Indent + 1, Landing.Object, Landing.Selector);
-  if (Target) {
+  // A common continuation does not imply a common entry: different
+  // landings may supply their own values before joining.
+  if (Target && (!llvm::all_of(Run, [&](const ItaniumInvoke *Site) {
+        return Site->Landing == Target;
+      }) || !tryWriteItaniumRelay(Target, Run.size(), Indent + 1))) {
     emitIndent(Indent + 1);
     OS << "goto L_" << llvm::utohexstr(Target) << ";\n";
   }
@@ -824,9 +1232,9 @@ void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
 // Keep the original statements: their identities own their observations,
 // variable bindings and visibility decisions. Never move a pad into a
 // call record, or step across another possible entry.
-bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
+bool HighCWriter::tryWriteItaniumExit(const std::vector<HighStmt> &Body,
+                                      size_t &Index, size_t End, int Indent,
                                       size_t &NextGroup) {
-  const auto &Body = CurrentFunc->Body;
   const auto &S = Body[Index];
   llvm::SmallVector<ItaniumInvoke *, 2> Calls;
   auto WithExit = [&](ItaniumExit &Exit, auto Write) {
@@ -868,6 +1276,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     if (Calls.empty())
       return false;
     ItaniumExit Exit{Body, 0, 0, ItaniumExit::OnFailure};
+    const llvm::SaveAndRestore Broken(ItaniumBreakLoop, &S);
     WithExit(Exit, [&] { writeStmt(S, Indent); });
     return true;
   }
@@ -900,6 +1309,7 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
   };
   const bool Try = S.Kind == StmtKind::ItaniumTry && !S.Body.empty();
   size_t LastSite = Index;
+  va_t PreviousPad = 0;
   auto IncludeSite = [&](const HighStmt &T, size_t J, bool Group) {
     auto Site = ItaniumInvokes.find(&T);
     if (Site == ItaniumInvokes.end())
@@ -910,8 +1320,10 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       return false;
     // On failure retry at the last change of pad. A change within
     // the leading statement still leaves the entire suffix eligible.
-    if (!Calls.empty() && To != Calls.back()->Landing)
+    if (!Calls.empty() && To != Calls.back()->Landing) {
       NextGroup = std::max(LastSite, Index + 1);
+      PreviousPad = LastSite > Index ? Calls.back()->Landing : 0;
+    }
     LastSite = J;
     Calls.push_back(&Site->second);
     return true;
@@ -984,8 +1396,11 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
     Calls.push_back(&It->second);
   }
   const va_t Landing = Calls.front()->Landing;
-  if (!Landing || EmittedLabels.count(Landing))
+  if (!Landing)
     return false;
+  if (EmittedLabels.count(Landing))
+    return !Leading && !Guard && !Try &&
+           tryWriteItaniumRun(Body, Index, End, Indent);
   // The normal continuation may already jump over the pad. Keep
   // that jump and any guarded exit to the very same continuation.
   // Only the failure edges can become breaks to the adjacent pad.
@@ -1017,6 +1432,78 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       }
       if (!Straight(T) || Ends(T) || !IncludeSite(T, Index, true))
         return false;
+    }
+  }
+  // A second, exceptional entry can make a shared return look like
+  // an infinite loop. If the header stops on both outcomes, only
+  // the pad reaches the latch, and does so just once.
+  auto LandingTail = [&](const HighStmt &Loop) -> size_t {
+    if (Loop.Kind != StmtKind::While || Loop.Cond || Loop.LoopHeaderAddr ||
+        !SingleEntry(Loop) || Loop.Body.empty() ||
+        Loop.Body.back().Kind != StmtKind::Continue ||
+        !SingleEntry(Loop.Body.back()))
+      return 0;
+    const auto &List = Loop.Body;
+    size_t I = 0;
+    while (I < List.size() && SingleEntry(List[I]) &&
+           (List[I].Kind == StmtKind::Nop ||
+            (List[I].Kind == StmtKind::Block && List[I].Body.empty())))
+      ++I;
+    if (List.size() - I < 4 || !StopCheck(List[I]) || !Straight(List[I + 1]) ||
+        !Ends(List[I + 1]) ||
+        !List[I + 1].CxxContinuationReturnTargets.empty() ||
+        stmtHiddenFromC(List[I + 1]) || stmtSuppressedAsDead(List[I + 1]))
+      return 0;
+    const size_t Start = I + 2;
+    if (List[Start].Addr != Landing)
+      return 0;
+    for (size_t J = Start; J + 1 < List.size(); ++J) {
+      const auto &Step = List[J];
+      if (!SingleEntry(Step, J == Start) || !isItaniumStep(Step) ||
+          !Step.CxxContinuationReturnTargets.empty() || Ends(Step))
+        return 0;
+    }
+    return Start;
+  };
+  if (TryScope && &Body == &CurrentFunc->Body && End == Body.size() &&
+      !GoLowered && !isLabelAddress(S.Addr) && ItaniumPads.size() == 1 &&
+      Calls.size() > 1 && Calls.size() == ItaniumInvokes.size() &&
+      GotoTargetUses.empty() && MsvcInvokes.empty() &&
+      llvm::all_of(Calls,
+                   [&](auto *Site) { return Site->Landing == Landing; })) {
+    size_t Join = Index + 1;
+    while (Join < End && Body[Join].Kind == StmtKind::Assign &&
+           Body[Join].IsPhiCopy && SingleEntry(Body[Join]))
+      ++Join;
+    if (Join + 1 == End) {
+      const auto &Loop = Body[Join];
+      if (const size_t Pad = LandingTail(Loop)) {
+        // The first call is unconditional. A failure skips the
+        // remaining calls and any normal-edge copies. The handler
+        // has its own incoming values, before the common epilogue.
+        const auto State = writeItaniumLandingVariables(Indent, false);
+        ItaniumExit Exit{Body, Index + 1, Join, ItaniumExit::OnFailure};
+        Exit.Shared = &State;
+        WithExit(Exit, [&] { writeStmt(S, Indent); });
+        if (!Exit.Printed)
+          refuse("the protected scope did not emit its normal exit");
+        emitIndent(Indent);
+        OS << "if (" << State.Status << ") {\n";
+        writeItaniumLandingValues(Indent + 1, State.Object, State.Selector);
+        {
+          llvm::SaveAndRestore Ptrs(ReachingCatchPtrs);
+          llvm::SaveAndRestore Fields(ReachingCatchFields);
+          ReachingCatchPtrs.clear();
+          ReachingCatchFields.clear();
+          writeStmts(Loop.Body, Indent + 1, Loop.Body.size() - 1, Pad);
+        }
+        emitIndent(Indent);
+        OS << "}\n";
+        DeferredFlagConstants.clear();
+        writeStmts(Loop.Body, Indent, Pad);
+        Index = Join;
+        return true;
+      }
     }
   }
   bool NormalPad = false;
@@ -1061,14 +1548,14 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       SkipsPad ? Index + 2 : Terminal(Body, Index + 1, End, Group);
   const bool Several = Group && Calls.size() > 1;
   const bool OnePad = Several && NextGroup <= Index;
-  if (OnePad) {
-    // A direct call at the end of this run has the same remaining
-    // path as the whole run. If that path didn't reach a pad, there
-    // is no fallthrough to reserve the last call for.
+  if (OnePad)
     NextGroup = LastSite;
-    if ((!Pad || Pad >= End) && ItaniumInvokes.count(&Body[LastSite]))
-      ++NextGroup;
-  }
+  // The last direct call before a change of pad has the same
+  // continuation as the group. Keep it available to its peers
+  // when its own landing cannot be reached by falling through.
+  if (Several && (OnePad || PreviousPad) && (!Pad || Pad >= End) &&
+      ItaniumInvokes.count(&Body[NextGroup]))
+    ++NextGroup;
   const bool CheckPads = Several || (TryScope && Calls.size() > 1);
   if (!Pad || Pad >= End || (!CheckPads && Body[Pad].Addr != Landing))
     return false;
@@ -1114,6 +1601,15 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
       });
     };
     const auto Targets = TargetsAt(Pad);
+    // A jump cannot serve as a separate terminating cleanup. Even
+    // when the penultimate pad is here, a suffix ending at another
+    // destination cannot use it. Let the preceding run try that call.
+    if (Several && PreviousPad &&
+        (!llvm::binary_search(Targets, PreviousPad) ||
+         (Body[Pad].Kind == StmtKind::Goto &&
+          !llvm::binary_search(Targets, Calls.back()->Landing))) &&
+        ItaniumInvokes.count(&Body[NextGroup]))
+      ++NextGroup;
     if (!llvm::binary_search(Targets, Landing)) {
       // No suffix with the same landing can reach it by falling
       // through. Include the last call in the out-of-line group.
@@ -1153,10 +1649,11 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
                        !ItaniumInvokes.count(&Body[Pad - 1]);
   if ((NormalPad || Returns) && !Leading && !isLabelAddress(S.Addr) &&
       (ItaniumException || ItaniumSelector)) {
-    writeItaniumRun(Calls, Indent, /*Target=*/0, Returns, [&] {
-      writeStmt(S, Indent + 1);
-      writeStmts(Body, Indent + 1, Pad, Index + 1);
-    });
+    writeItaniumRun(Calls, Indent, /*Target=*/0,
+                    Returns ? ItaniumRun::Returns : ItaniumRun::Sequence, [&] {
+                      writeStmt(S, Indent + 1);
+                      writeStmts(Body, Indent + 1, Pad, Index + 1);
+                    });
     Index = Pad - 1;
     return true;
   }
@@ -1225,9 +1722,10 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
            " prints twice");
   // A run already owns one scope, with distinct names for its records.
   const auto *Shared = Invoke.NormalExit ? Invoke.NormalExit->Shared : nullptr;
-  const bool Braced = Shared || Invoke.EndsBlock;
-  const auto Record = Shared ? MemoryIdentifiers.allocate("eh_call")
-                             : std::string("neverd_eh_call");
+  const bool Named = Invoke.RecordScope == ItaniumInvoke::Scope::Named;
+  const bool Braced = Shared || Invoke.RecordScope != ItaniumInvoke::Scope::Own;
+  const auto Record = Shared || Named ? MemoryIdentifiers.allocate("eh_call")
+                                      : std::string("neverd_eh_call");
   if (Braced)
     --Indent;
   else {
@@ -1272,15 +1770,20 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     Copies = isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
              DeclaredCNames.count(printedForwardedVar(Dest, 0));
   }
+  std::string SharedAssignment;
   bool NormalArm = false;
   if (MsvcInvokes.count(&Stmt)) {
     writeMsvcInvokeCall(Stmt, Invoke.Thunk, Indent + 1);
   } else {
     llvm::StringRef Object = "neverd_eh_exception";
     llvm::StringRef Selector = "neverd_eh_selector";
-    if (Shared) {
-      Object = Shared->Object;
-      Selector = Shared->Selector;
+    std::optional<ItaniumLanding> Local;
+    if (Named && !Shared)
+      Local = writeItaniumLandingVariables(Indent + 1, /*Returns=*/true);
+    if (Shared || Local) {
+      const auto &Landing = Shared ? *Shared : *Local;
+      Object = Landing.Object;
+      Selector = Landing.Selector;
     } else {
       emitIndent(Indent + 1);
       OS << "void *" << Object << ";\n";
@@ -1292,7 +1795,7 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     // outside the record's scope, available to every other incoming edge.
     auto *Exit = Invoke.NormalExit;
     const bool Leave = Exit && Exit->Leave == ItaniumExit::OnFailure;
-    if (Exit && !Leave) {
+    if (Exit && !Shared && !Leave) {
       // An empty continuation belongs to a guarded non-returning call.
       // The other arm already returned, so the pad now follows the call.
       NormalArm =
@@ -1326,19 +1829,32 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
       OS << ")) break;\n";
     else if (Shared) {
       OS << ");\n";
-      emitIndent(Indent + 1);
-      OS << "if (" << Shared->Status << ") break;\n";
+      if (VoidDestination)
+        SharedAssignment = voidCallDestinationText(Stmt);
+      const bool HasResult = Copies || !SharedAssignment.empty();
+      if (Leave || (HasResult && Exit->Leave == ItaniumExit::BeforeResult)) {
+        emitIndent(Indent + 1);
+        OS << "if (" << Shared->Status << ") break;\n";
+      } else if (HasResult || Exit->Begin != Exit->End) {
+        // Only a successful arm supplies a result. Its own record
+        // goes out of scope before the common failure test.
+        NormalArm = true;
+        emitIndent(Indent + 1);
+        OS << "if (!" << Shared->Status << ") {\n";
+      }
     } else
       OS << (Direct ? ");\n" : ")) {\n");
     if (!Shared && Invoke.Landing && !SuccessOnly) {
       const int Failure = Indent + (Direct ? 1 : 2);
       writeItaniumLandingValues(Failure, Object, Selector);
       if (!NextPad && !NormalArm) {
-        emitIndent(Failure);
-        if (Leave)
-          OS << "break;\n";
-        else
-          OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
+        if (Leave || !tryWriteItaniumRelay(Invoke.Landing, 1, Failure)) {
+          emitIndent(Failure);
+          if (Leave)
+            OS << "break;\n";
+          else
+            OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
+        }
       }
       if (!Direct) {
         emitIndent(Indent + 1);
@@ -1347,8 +1863,12 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     }
   }
   const int Success = Indent + (NormalArm ? 2 : 1);
-  if (VoidDestination)
+  if (!SharedAssignment.empty()) {
+    emitIndent(Success);
+    OS << SharedAssignment;
+  } else if (VoidDestination && (!Shared || Shared->Status.empty())) {
     writeVoidCallDestination(Stmt, Success);
+  }
   if (Stmt.Kind == StmtKind::Return) {
     // The return, of the call's value when the call has one.
     HighStmt Copy = Stmt;

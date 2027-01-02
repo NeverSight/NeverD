@@ -21,7 +21,9 @@
 #include "neverd/ir/med/MedFrameRegions.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/ELFOperatingSystem.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -867,8 +869,130 @@ std::map<uint64_t, uint64_t> sourceFrameZeroRuns(const MedFunc &Func,
   return Runs;
 }
 
-std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
-                                                  const BinaryImage &Image) {
+// The GNU x86-64 stat family borrows a 144-byte, naturally eight-aligned
+// record. Prove the actual pointer, the complete extent and all independent
+// accesses before the reading view may give that record its own declaration.
+static std::optional<SourceFrameObject>
+fileStatusOutput(const MedFunc &F, const BinaryImage &Image,
+                 const std::set<va_t> &UserPrototypes) {
+  if (!F.CallInfos.empty() || !F.ObjectRegions ||
+      F.ObjectRegions->Regions.empty() || F.ObjectRegions->Regions.size() > 2 ||
+      F.ObjectRegions->ByNumber || F.ObjectRegions->ReturnsAgain ||
+      F.ObjectRegions->Indexed || !ordinaryBody(F) || !supportedABI(F, Image) ||
+      UserPrototypes.count(F.Entry) || Image.getPointerSize() != 8 ||
+      !Image.ELFMetadata || linuxLibC(Image) != LinuxLibC::GNU ||
+      elfInterpreterLibC(Image.ELFMetadata->Interpreter) != LinuxLibC::GNU)
+    return std::nullopt;
+  const auto &Regions = F.ObjectRegions->Regions;
+  const auto [Start, End] = Regions.front();
+  constexpr int64_t Bytes = 144;
+  if (F.FrameSize <= 0 || End > 0 || End <= Start || Start < -F.FrameSize ||
+      Start % 8 != 0 || End - Start < Bytes || End - Start >= Bytes + 16 ||
+      (Regions.size() == 2 && (Regions.back().Begin != End || End > -8 ||
+                               Regions.back().End != End + 8)))
+    return std::nullopt;
+  const auto &Regs = getTargetRegInfo(Image.Arch);
+  const auto Layout = Regs.integerArgumentLayout(Image.abiFormat());
+  const MedOp *Output = nullptr;
+  size_t Work = limits::ir::kSourceFrameBorrowWork;
+  for (const auto &B : F.Blocks) {
+    if (B.Ops.size() >= Work || !B.ExceptionalPreds.empty() ||
+        !B.ExceptionalSuccs.empty())
+      return std::nullopt;
+    Work -= B.Ops.size();
+    for (const auto &Op : B.Ops) {
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::INDIR_CALL)
+        return std::nullopt;
+      if (Op.Opcode != NdOp::CALL)
+        continue;
+      if (!Op.NumInputs || !Op.Inputs[0].isConst() || Op.SourceCallHint ||
+          Op.IsTailCall)
+        return std::nullopt;
+      const auto Target = Op.Inputs[0].ConstVal;
+      const auto *Import = Image.findImportStubAt(Target);
+      if (!Import || Import->IsDelayImport ||
+          importCalleeName(Image, Target) != Import->Name ||
+          UserPrototypes.count(Target))
+        return std::nullopt;
+      const auto &Name = Import->Name;
+      if (Op.NumInputs == 1) {
+        if ((Op.DoesNotReturn && Name == "__stack_chk_fail") ||
+            (Name == "__errno_location" && Op.IntegerCallSignature &&
+             Op.IntegerCallSignature->Parameters.empty()))
+          continue;
+        return std::nullopt;
+      }
+      if (Output || (Name != "stat" && Name != "lstat" && Name != "fstat") ||
+          Op.NumInputs != 3 || !Op.IntegerCallSignature ||
+          Op.IntegerCallSignature->Parameters.size() != 2 || Op.DoesNotReturn ||
+          &B != &F.Blocks.front() || Layout.Registers.size() < 2)
+        return std::nullopt;
+      for (unsigned I = 0; I < 2; ++I) {
+        const auto &Arg = Op.IntegerCallSignature->Parameters[I];
+        const unsigned Width = !I && Name == "fstat" ? 4 : 8;
+        if (Arg.Kind != SourceABICarrierKind::IntegerRegister ||
+            Arg.Register != Layout.Registers[I] || Arg.Bytes != Width ||
+            Op.Inputs[I + 1].Size != Width)
+          return std::nullopt;
+      }
+      Output = &Op;
+    }
+  }
+  if (!Output)
+    return std::nullopt;
+  AddressUses Uses(F, Regs, Work);
+  if (!Uses.index())
+    return std::nullopt;
+  EntryStackOffsetProof Entry(F, Image.Arch, Image.abiFormat());
+  if (!Uses.derived(Output->Inputs[2]) ||
+      Entry.offset(Output->Inputs[2]) != Start)
+    return std::nullopt;
+  bool Read = false;
+  if (!Uses.check([&](const MedBlock &B, const MedOp &Op, unsigned I) {
+        if (&Op == Output)
+          return I == 2;
+        if (I || (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE))
+          return false;
+        const auto At = Entry.offset(Op.Inputs[0]);
+        const auto Width = memoryBytes(Op);
+        if (!Width || !At || *At < Start || *At >= 0)
+          return false;
+        // Independent save/restore slots beyond the settled record are
+        // not members, and neither is an adjacent guard.
+        if (*At >= End)
+          return Width == 8 && !(*At % 8) &&
+                 (*At >= Regions.back().End ||
+                  (Regions.size() == 2 && *At == End));
+        if (Op.Opcode != NdOp::LOAD || Width != 4 || *At % Width ||
+            *At + Width > Start + Bytes ||
+            (&B == &F.Blocks.front() && &Op < Output))
+          return false;
+        Read = true;
+        return true;
+      }) ||
+      !Read)
+    return std::nullopt;
+  SourceFrameObject Object{SourceFrameObject::Kind::LinuxX64Stat, 0};
+  if (Regions.size() == 2) {
+    const auto Guards = stackGuardWords(
+        F, Image, [&](const MedVar &V) { return Entry.offset(V); });
+    if (Guards.size() != 1 || !Guards.contains(End))
+      return std::nullopt;
+    Object.FollowingGuard = End;
+  }
+  return Object;
+}
+
+std::vector<SourceFrameObject>
+sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
+                   const std::set<va_t> &UserPrototypes) {
+  if (Image.Arch == Arch::X64 && Image.isELF()) {
+    if (auto Status = fileStatusOutput(Func, Image, UserPrototypes))
+      return {*Status};
+    return {};
+  }
   if (Func.CC != CallingConv::Win64 || Image.Format != BinaryFormat::COFF ||
       llvm::none_of(Func.CallInfos, [](const MedCallInfo &C) {
         return C.TargetName == "RtlInitUnicodeString" ||

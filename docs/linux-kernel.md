@@ -1112,8 +1112,9 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   build/unittests/emulation/kernel-fixtures/I386-linked-O2.elf
 ```
 
-Use `linux_kernel_i386` for a nested call. Plain arguments and the default
-result are unsigned 32-bit words. Pass a negative number as its bit pattern.
+For a nested call to an ordinary i386 function, use `linux_kernel_i386`.
+Plain arguments and the default result are unsigned 32-bit words.
+Pass a negative number as its bit pattern.
 The [Linux i386 compile flags](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)
 select [regparm(3)](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html).
 The first three word slots use EAX, EDX and ECX. Stack arguments start
@@ -1127,10 +1128,36 @@ along with all following arguments. The unused ECX slot counts toward the
 64-word limit. Set `"return_u64":true` to read EDX:EAX. The default reads
 EAX alone. `init_module` always uses a signed 32-bit status. On x86-64 and
 arm64 each `u64` occupies one native word and the result already has 64 bits.
-Variadic, stack-only, aggregate and floating-point signatures are outside this
-call interface.
+For an i386 [asmlinkage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/linkage.h#L18)
+or [variadic](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)
+function, select `linux_kernel_i386_cdecl`. The first word is at ESP + 4.
+Each `u64` takes two consecutive stack words, low word first. Supply the
+promoted integer widths yourself. Aggregate and floating-point arguments
+are unsupported. The selection applies only to the requested function.
+Ordinary imported helpers retain their own calling conventions.
 
-For example, use `I386-linked-O2.elf` as `core`. Two single words leave only
+Bind `I386-services-O2.ko` as `core` to check the entry call below.
+`stack_sum` calls `strlen` and returns `0x123456798765432C`. Use
+`entry_abi` only with an explicit i386 symbol or image address outside
+module initialization. For a nested `invoke`, set `"abi":"linux_kernel_i386_cdecl"`
+on the invocation itself.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "stack_sum",
+    "entry_abi": "linux_kernel_i386_cdecl",
+    "arguments": [1, 2, {"u64": "0x1234567887654321"}, 4],
+    "return_u64": true
+  }
+}
+```
+
+For the default regparm(3) convention, use `I386-linked-O2.elf` as `core`.
+Two single words leave only
 ECX free, so the pair and the last argument go on the stack. The expected
 `return_value` is `"0x9234567900000002"`.
 
@@ -1927,7 +1954,8 @@ remains 16-byte aligned.
 For a nested call, add `"pause_stages":["loaded"]` to `run`. Issue `run`
 to reach the pause and `lookup` to resolve a function in a published
 instance. Issue `invoke` with the resolved absolute address and the matching
-`linux_kernel_i386`, `sysv_amd64` or `aapcs64` ABI. The [invocation format](runtime-modules.md)
+`linux_kernel_i386`, `linux_kernel_i386_cdecl`, `sysv_amd64` or `aapcs64` ABI.
+The [invocation format](runtime-modules.md)
 accepts caller-owned buffers, scalar arguments and tighter limits. Passing
 `instance_id` inside the invocation makes its entry an RVA. Use `resume`
 and `run` to continue the original workload. Calls are admitted only at
@@ -2357,6 +2385,45 @@ the caller's nonzero `debug_descriptor` address. The device form also
 reports `device`, including a null device. The caller must already
 have taken the logging branch. NeverD does not change static keys,
 read descriptor flags or synthesize source, driver or task prefixes.
+
+### Check rate-limited logging
+
+Bind `time-O2.ko` as `demo` on i386, x86-64 or arm64. The fixture calls
+`___ratelimit` twice across a tick wrap. It returns 42 and records
+`rate_sample: 1 callbacks suppressed` at level 4 in `printk`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_rate_printed",
+    "cpu": {"backend": "unicorn"},
+    "arguments": ["0x60000000"],
+    "heap": {"size": 4096, "fill": 0},
+    "jiffies": 3,
+    "ratelimit_layout": {"lock_size": 4, "flags_first": false, "counter": "printed"}
+  }
+}
+```
+
+For a module that calls the helper directly, set `ratelimit_layout` to
+`"btf"` and use `prepare_linux_kernel.py --driver-layouts` with matching
+BTF. The report includes the resolved layout. If supplying offsets by
+hand, use the actual raw spinlock size in bytes. Check whether `flags`
+precedes `begin` separately from the choice of
+[printed](https://github.com/torvalds/linux/blob/v6.12/lib/ratelimit.c)
+or [remaining](https://github.com/torvalds/linux/blob/v6.18/lib/ratelimit.c)
+credits. The latter requires `flags_first: true` and atomic counters.
+
+Each guest state has its own window. Exactly reaching the deadline keeps
+the current window. With the release flag set, misses stay in the state
+for the caller to report. A busy lock blocks renewal. Only the atomic
+layout can spend available credits or record a miss on this path.
+Use nonnegative signed counters, an inline qspinlock and explicit
+`jiffies`. The helper models a single caller, leaves lock metadata intact
+and records messages locally. It does not run lockdep or schedule a
+background console writer.
 
 ### Inspect network device logs
 
@@ -4255,9 +4322,10 @@ underflow, overflow, other preemption state or task switch stops the
 call. Only calls through the helper gates contribute to `enables` and
 `disables`. These counters do not count inline instructions.
 
-### Track bottom halves on x86-64
+### Track bottom halves on i386 and x86-64
 
-Load `X64-softirq-O2.ko` as `demo`. This runs the same nesting check and returns 42.
+Bind `I386-softirq-O2.ko` or `X64-softirq-O2.ko` as `demo`. Each runs the
+same nesting check and returns 42.
 
 ```json
 {
@@ -4274,10 +4342,90 @@ Load `X64-softirq-O2.ko` as `demo`. This runs the same nesting check and returns
 }
 ```
 
-The [x86-64 counter](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)
-is a four-byte, GS-relative `__preempt_count` in `per_cpu`. This
+The [x86 counter](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)
+is a four-byte `__preempt_count` in `per_cpu`. The guest reads this slot
+relative to FS on i386 or GS on x86-64. This
 fixture places it at offset 8 with bit 31 set. The report includes
 the effective guest address and the two helper call counts.
+
+### Combine bottom-half masking with spin and reader/writer locks
+
+Bind `I386-softirq-O2.ko` or `X64-softirq-O2.ko` as `demo`.
+The guest takes nested locks, tries a busy lock, then releases the
+locks. It returns 42 after checking the lock words and the counter.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_bh_locks",
+    "arguments": [513, 8],
+    "per_cpu": {"size": 4096, "bytes_hex": "000000000000000000000080"},
+    "import_data": {"__preempt_count": {"size": 4, "per_cpu_offset": 8}},
+    "driver_policy": {
+      "need_resched": false,
+      "softirqs": {"pending": 0, "lock_offset": 513}
+    },
+    "spinlock_layout": "qspinlock",
+    "rwlock_layout": "qrwlock"
+  }
+}
+```
+
+Match [SOFTIRQ_LOCK_OFFSET](https://github.com/torvalds/linux/blob/v6.12/include/linux/preempt.h#L155-L163)
+to the module build. Set `lock_offset` to 513 with `CONFIG_PREEMPT_COUNT=y`
+or 512 without it. The guest argument 513 in this example is the same
+value. On arm64 use the `current_task` and `preempt_count_offset`
+settings above in place of `per_cpu` and `import_data`. When an x86
+module has no `__preempt_count` import, declare the four-byte counter
+in `softirqs.per_cpu_offset` within `per_cpu` instead. Reserve a separate
+slot for it.
+
+This enables the [spin](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h#L114-L165)
+and [reader/writer](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)
+`_raw_*_lock_bh` and `_raw_*_unlock_bh` imports for the selected layouts.
+The model updates the lock and the counter together. A busy
+`_raw_spin_trylock_bh` returns zero with both unchanged and records a
+disable and an enable. Counters in the report cover modeled calls only.
+Use the guest counter for inline operations. Pending softirqs, rescheduling
+and RT layouts are unsupported.
+
+### Read a device's driver, bus or class name
+
+Bind `X64-device_names-O2.ko` as `demo`. This standalone module checks
+which name the helper selects and returns 42.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_driver_name",
+    "arguments": [0],
+    "device_name_layout": {"driver": 16, "bus": 8, "class": 24}
+  }
+}
+```
+
+The offsets are byte positions of three distinct, pointer-aligned
+members of `struct device`. These example values match the fixture.
+For `I386-device_names-O2.ko` use 8, 4 and 12 respectively. For a real
+module set `device_name_layout` to `"btf"` in the options file and
+run `prepare_linux_kernel.py` with `--driver-layouts`. It checks for a
+direct import and verifies each pointer type and the initial
+`const char *name` field in each owner. If BTF is unavailable, supply
+the three offsets from the matching build and omit `--driver-layouts`.
+
+[Linux's `dev_driver_string`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L2249-L2267)
+selects the first present owner in driver, bus, class order. The service
+returns that owner's guest name pointer, even if null. When all three
+owners are absent, it returns a stable pointer to a read-only empty
+string. It reads only the selected path. Keep the device, owners and
+names in guest memory while using the result. No registration or
+driver binding takes place.
 
 ### Allocate and reuse small IDs
 
@@ -5029,6 +5177,64 @@ parent or supplier dependencies. It does not run callbacks, schedule
 workers, expire timers, maintain accounting clocks or control hardware.
 Unbalanced releases, transitions in progress and unused callback outcomes
 stop the run. The report gives `transactions` and `consumed`.
+
+### Replay USB interface power management
+
+With the same module, `guest_usb_pm` tests a failed resume, a successful
+retry and a mix of synchronous and asynchronous references. It checks
+both devices in guest memory before returning `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_usb_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "monotonic_ns": "0x123456789abcdef0",
+    "runtime_pm": {
+      "layout": {
+        "usage_count":16, "disable_depth":20, "runtime_status":24,
+        "last_status":28, "runtime_error":32, "usb_interface_dev":16,
+        "device_parent":8, "last_busy":40
+      },
+      "transactions": [
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}
+      ]
+    }
+  }
+}
+```
+
+- For the [USB interface helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/driver.c),
+  `device` identifies `&intf->dev`. The guest passes `intf`. The
+  `usb_interface_dev` offset connects those two addresses. The other
+  offsets are relative to `struct device`. With `--driver-layouts`, BTF
+  supplies all three additional offsets. When the interface uses a
+  separate device type, the script checks the fields it will access
+  against the primary type.
+- `usb_autopm_get_interface` and `usb_autopm_get_interface_async`
+  return zero on success and drop the acquired reference on failure.
+  `usb_autopm_put_interface` can use `defer` or a synchronous idle
+  `errno`. Asynchronous get and put only change the reference count,
+  leaving the power state unchanged. No worker runs.
+- `usb_autopm_get_interface_no_resume` increments the count without
+  resuming. `usb_autopm_put_interface_no_suspend` decrements a positive
+  count without triggering idle. For these two calls and every USB put,
+  specify `parent` and `monotonic_ns`. The model checks `intf->dev.parent`
+  at `device_parent` and writes the timestamp to the parent's 64-bit
+  `power.last_busy` at `last_busy`. A pointer mismatch leaves both
+  devices and the transaction cursor unchanged.
 
 ### Replay autosuspend policy
 
@@ -7778,8 +7984,9 @@ pair disables and then enables interrupts unconditionally. On i386,
 passes the lock address in EAX. The save call returns the flags in EAX
 and the restore call takes them in EDX. The checked CPU executes the mask instructions and charges them to the instruction
 budget. An import must be entered at its first byte. The model assumes
-one synchronous caller. It does not modify preemption counters, schedule
-waiters, emulate bottom halves, track lockdep or support RT/debug layouts.
+one synchronous caller. Only `_bh` calls with `softirqs.lock_offset`
+adjust the preemption counter. Scheduling waiters, lockdep and RT/debug
+layouts are unsupported.
 Omit this setting with `kernel_id` to use the linked kernel.
 
 ### Use a queued reader-writer lock
@@ -7819,8 +8026,9 @@ A spinlock or a sleeping `rw_semaphore` uses a different layout.
   `guest_rwlock_irq` without arguments to check nested restoration.
 - The model has a single caller and no scheduler. A blocking conflict,
   a mismatched release, reader count overflow, a pending writer or a
-  nonempty wait lock stops the run. It does not change preemption
-  counters, service bottom halves, or support RT and debug layouts.
+  nonempty wait lock stops the run. Only `_bh` calls with
+  `softirqs.lock_offset` adjust the preemption counter. RT and debug
+  layouts are unsupported.
 
 ### Use a module mutex
 
@@ -9106,6 +9314,21 @@ covers zero lengths, unaligned ranges, large zero fills, overlap in both
 directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
+
+Use `--snprintf` with `--backend` on an i386, x86-64 or arm64 image
+that exposes both [formatters](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L2772-L2823).
+The `formatted_output` result counts 28 calls to each function. For
+`snprintf` the expected length is the full output length. For `scnprintf`
+it is the number of bytes actually stored, excluding the terminator.
+The checks include zero capacity, truncation, dynamic width and precision,
+promoted integers and 64-bit pairs. They compare the entire destination
+and both input buffers after each call. On i386 the verifier selects
+`linux_kernel_i386_cdecl`.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --snprintf /images/kernel
+```
 
 Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
 `memscan` in the image. The script also calls `bcmp` when it can resolve

@@ -49,6 +49,17 @@ class JumpMatches final : public QListWidget {
 public:
   using QListWidget::QListWidget;
 
+  QSize minimumSizeHint() const override {
+    auto size = QListWidget::minimumSizeHint();
+    // A stacked preview can leave only two rows on a scaled desktop.
+    // Qt keeps a row of overlap when paging through the list.
+    const int rows = ::neverd::limits::gui_config::kJumpDialogPageRows;
+    if (count() >= rows)
+      size.setHeight(
+          qMax(size.height(), rows * sizeHintForRow(0) + 2 * frameWidth()));
+    return size;
+  }
+
 protected:
   void resizeEvent(QResizeEvent *event) override {
     QListWidget::resizeEvent(event);

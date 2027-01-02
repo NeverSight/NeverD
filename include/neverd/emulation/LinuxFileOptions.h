@@ -52,6 +52,7 @@ struct LinuxFileMetadata {
 /// fixed UID/GID; neither permissions nor timestamps come from the host.
 struct LinuxDirectoryCreationOptions {
   std::map<std::string, LinuxFileMetadata> Parents;
+  /// Initial creation mask shared by the guest process's threads.
   uint32_t Umask = 0022;
   uint32_t Limit = 64;
 };

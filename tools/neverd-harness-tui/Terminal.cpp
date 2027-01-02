@@ -621,7 +621,13 @@ WorkspaceScreen::WorkspaceScreen(WorkspaceClient &client, App &screen,
   auxiliarySignals();
   toolSignals();
   updateSignals();
-  connect(&client, &WorkspaceClient::notice, this, message);
+  connect(&client, &WorkspaceClient::notice, this,
+          [this, message](const QString &text) {
+            // Attaching evidence can post its notice after F5 opens setup.
+            // Keep setup guidance visible. Errors use operationError.
+            if (Current != Page::Provider || SetupHint == ProviderHint::None)
+              message(text);
+          });
   connect(&client, &WorkspaceClient::modelSettingsSaved, this,
           [message] { message(TerminalText::tr("Model settings saved.")); });
   connect(&client, &WorkspaceClient::modelListResolved, this,

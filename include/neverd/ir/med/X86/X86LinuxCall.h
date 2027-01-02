@@ -248,6 +248,8 @@ struct X86LinuxCalls {
   // different objects. Retain only unambiguous, half-open template ranges.
   va_t PerCpuOffsetTable = InvalidVA;
   std::vector<std::pair<va_t, va_t>> PerCpuObjects;
+  // FS:[this_cpu_off] supplies the current CPU's delta, not a flat pointer.
+  va_t ThisCpuOffset = InvalidVA;
 };
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
@@ -316,6 +318,13 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
 /// of the preceding object. Run after SSA and dead flag elimination.
 void bindI386LinuxReadCursors(const BinaryImage &Image, const LowFunc &Low,
                               MedFunc &Func, llvm::function_ref<int()> NewId);
+
+/// Revisit a literal transfer when i386 regparm recovery supplied the
+/// operands after lowering. The calls have already passed the argument
+/// order check; insertion keeps their operation indices current.
+void bindI386LinuxLiteralSlices(
+    const BinaryImage &Image, const LowFunc &Low, MedFunc &Func,
+    llvm::ArrayRef<std::pair<MedBlock *, MedCallInfo *>> Calls);
 
 /// Keep a passed one-past operand in its array when this direct call's
 /// original fields and its callee's forward walk identify the same range.

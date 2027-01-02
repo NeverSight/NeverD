@@ -156,7 +156,8 @@ foreach(capstone_object IN ITEMS capstone capstone_x86_iter32 capstone_x86_iter6
         target_compile_options(${capstone_object} PRIVATE
             "$<$<NOT:$<CONFIG:Debug>>:-O3;-fomit-frame-pointer>"
             # glibc/clang 21 treat strchr(const char*) as returning const char*.
-            "$<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang>:${NEVERD_CAPSTONE_CLANG_QUALIFIERS}>")
+            "$<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang>:${NEVERD_CAPSTONE_CLANG_QUALIFIERS}>"
+            "$<$<COMPILE_LANG_AND_ID:C,GNU>:-Wno-enum-compare>")
     endif()
     target_compile_definitions(${capstone_object} PRIVATE
         "$<$<NOT:$<CONFIG:Debug>>:NDEBUG>")

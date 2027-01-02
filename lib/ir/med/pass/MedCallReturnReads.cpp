@@ -471,6 +471,31 @@ static bool checkSourceCallReturnReads(
             A.Op->Inputs[1].isConst())
           Store = A.Op;
       }
+    } else if (Position >= 2) {
+      if (const auto StackIt = StackPointers.find(Call);
+          StackIt != StackPointers.end()) {
+        const MedBlock *Block = nullptr;
+        for (const MedBlock &B : Func.Blocks)
+          if (B.Id == BlockId) {
+            Block = &B;
+            break;
+          }
+        const auto SameVar = [](const MedVar &A, const MedVar &B) {
+          return A.Kind == B.Kind && A.Id == B.Id && A.SSAVer == B.SSAVer &&
+                 A.RegOff == B.RegOff && A.Size == B.Size;
+        };
+        if (Block) {
+          const MedOp &SubOp = Block->Ops[Position - 2];
+          const MedOp &StoreOp = Block->Ops[Position - 1];
+          if (SubOp.Opcode == NdOp::INT_SUB && SubOp.NumInputs == 2 &&
+              SameVar(SubOp.Inputs[0], StackIt->second) &&
+              SubOp.Inputs[1].isConst() && SubOp.Inputs[1].ConstVal == Width &&
+              StoreOp.Opcode == NdOp::STORE && StoreOp.NumInputs >= 2 &&
+              SameVar(StoreOp.Inputs[0], SubOp.Output) &&
+              StoreOp.Inputs[1].isConst() && StoreOp.Inputs[1].Size == Width)
+            Store = &StoreOp;
+        }
+      }
     }
     if (Store) {
       if (!Decode) {
@@ -1661,6 +1686,23 @@ bool preserveSourceCallReturnWrites(MedFunc &Func, const BinaryImage &Image,
     return Refuse();
   const auto Offsets = entryStackOffsets(Func, Values, Image.Arch,
                                          Image.abiFormat(), Func.EntryKind);
+  std::vector<std::optional<int64_t>> UpperBounds;
+  if (llvm::any_of(Offsets, [](const auto &O) { return !O; })) {
+    std::vector<ProvenStackAllocation> Lowering;
+    if (FreshSource) {
+      Lowering = x64_stack_probe::probedStackAllocationDefinitions(
+          Func, *FreshSource, Image, Remaining);
+      if (!Remaining)
+        return Refuse();
+    }
+    UpperBounds =
+        Lowering.empty()
+            ? entryStackOffsetUpperBounds(Func, Values, Image.Arch,
+                                          Image.abiFormat(), Func.EntryKind)
+            : entryStackOffsetUpperBoundsWithAllocations(
+                  Func, Values, Lowering, Image.Arch, Image.abiFormat(),
+                  Func.EntryKind);
+  }
   Decoder Decode;
   if (!Decode.init(Image))
     return Refuse();
@@ -1671,17 +1713,24 @@ bool preserveSourceCallReturnWrites(MedFunc &Func, const BinaryImage &Image,
   std::map<const MedOp *, Write> Writes;
   const auto Width = getTargetRegInfo(Image.Arch).PointerSize;
   int64_t FrameSize = Func.FrameSize;
+  int64_t FrameHeadroom = Func.FrameHeadroom;
   size_t Index = 0;
   for (const MedOp *Call : Observed) {
-    const auto Offset = Offsets[Index++];
-    if (!Offset || *Offset > 0 ||
-        *Offset < -limits::ir::kSourceStackFrameMaxFrame + Width)
+    const auto Offset = Offsets[Index];
+    const auto Bound =
+        Offset ? Offset
+               : (Index < UpperBounds.size() ? UpperBounds[Index] : std::nullopt);
+    ++Index;
+    if (!Bound || *Bound > 0 ||
+        *Bound < -limits::ir::kSourceStackFrameMaxFrame + Width)
       return Refuse();
     const auto PC = callFallthrough(Image, Call->Addr, Decode);
     if (!PC)
       return Refuse();
     Writes.emplace(Call, Write{Stacks.at(Call), *PC});
-    FrameSize = std::max(FrameSize, Width - *Offset);
+    FrameSize = std::max(FrameSize, Width - *Bound);
+    if (!Offset)
+      FrameHeadroom = std::max<int64_t>(FrameHeadroom, Width);
   }
   int MaximumId = 0;
   const auto Visit = [&](const MedVar &V) {
@@ -1745,6 +1794,7 @@ bool preserveSourceCallReturnWrites(MedFunc &Func, const BinaryImage &Image,
     Block.Ops = std::move(Ops);
   }
   Func.FrameSize = FrameSize;
+  Func.FrameHeadroom = FrameHeadroom;
   return true;
 }
 } // namespace neverd

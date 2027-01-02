@@ -239,6 +239,74 @@ class KernelSleepTests(unittest.TestCase):
             self.assertEqual(self.flags, [b"\x80"])
 
 
+class KernelFormatTests(unittest.TestCase):
+    def probe(self, arch, fault=None):
+        self.calls = {}
+        abi = "linux_kernel_i386_cdecl" if arch == "x86" else verify_cli.KERNEL_ABI[arch]
+
+        def request(op, **kw):
+            if op == "lookup":
+                return dict(found=True, address={"snprintf": "0x20", "scnprintf": "0x40"}[kw["symbol"]])
+            if op == "invoke":
+                self.call = kw["invocation"]
+                return {}
+            self.assertEqual(op, "run")
+            call = self.call
+            self.assertEqual(call["abi"], abi)
+            dest, capacity, fmt, *args = call["arguments"]
+            self.assertEqual((dest["buffer"], fmt), (0, {"buffer": 1}))
+            for item in call["buffers"]:
+                self.assertTrue(item["capture"])
+                self.assertEqual(item["size"] * 2, len(item["input_hex"]))
+            data, raw, source = [bytes.fromhex(b["input_hex"]) for b in call["buffers"]]
+            self.assertEqual(raw[-1], 0)
+            self.assertEqual(source, b"Android\0")
+            spec = raw[:-1]
+            self.calls.setdefault(spec, set()).add(call["entry"])
+            if spec == b"ticks=%lu/%d":
+                self.assertEqual(int(args[0]["value"], 0), (1 << (32 if arch == "x86" else 64)) - 1)
+                text = b"ticks=%d/%d" % (int(args[0]["value"], 0), -2147483648)
+            elif spec == b"row=%*.*s %llu %#08x":
+                self.assertEqual(args[2], {"buffer": 2})
+                text = b"row=%*.*s %d %#08x" % (7, 3, source, int(args[3]["u64"], 0), 42)
+            elif spec == b"[%#llx] %lld %c%% %u":
+                text = b"[%#x] %d %c%% %u" % (int(args[0]["u64"], 0), int(args[1]["u64"], 0) - (1 << 64),
+                                              65, 0xffffffff)
+            elif spec.startswith(b"%hhd"):
+                text = b"%d %d %+06d/%-4u%03o" % (-2, 65535, 42, 12, 9)
+            else:
+                self.assertEqual(spec, b"%.*s")
+                text = b""
+            size, offset = int(capacity["value"], 0), dest["offset"]
+            out = bytearray(data)
+            prefix = text[:max(0, size - 1)]
+            if size:
+                out[offset:offset + len(prefix) + 1] = prefix + b"\0"
+            if fault == "padding":
+                out[offset - 1] ^= 1
+            if fault == "source":
+                source = source[:-1] + b"x"
+            length = len(prefix) if call["entry"] == "0x40" or fault == "length" else len(text)
+            return dict(reason="invocation_complete", invocation=dict(value=hex(length),
+                        buffers=[dict(bytes_hex=b.hex()) for b in (out, raw, source)]))
+
+        return verify_cli.check_snprintf(request, arch)
+
+    def test_variadic_calls_use_stack_words_on_i386_and_native_slots_on_lp64(self):
+        for arch in verify_cli.KERNEL_ABI:
+            self.assertEqual(self.probe(arch), dict(snprintf=28, scnprintf=28))
+            self.assertEqual(len(self.calls), 5)
+            self.assertTrue(all(v == {"0x20", "0x40"} for v in self.calls.values()))
+
+    def test_detects_incorrect_length_and_writes_outside_the_destination(self):
+        for fault, message in (("length", "length"), ("source", "sentinel"), ("padding", "sentinel")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.probe("x86", fault)
+        with self.assertRaisesRegex(ValueError, "missing scnprintf"):
+            verify_cli.check_snprintf(lambda op, **kw: dict(found=kw["symbol"] == "snprintf", address="0x20"),
+                                      "aarch64")
+
+
 class KernelByteSearchTests(unittest.TestCase):
     def run_probe(self, arch, narrow=True, bcmp=True, fault=None):
         names = ["memchr", "memchr_inv", "memscan", "bcmp"]
@@ -367,7 +435,7 @@ class KernelRCUReadTests(unittest.TestCase):
 
     def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
         options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
-                                     shadow_call_stack=False, mount_options=False, byte_search=False)
+                                     shadow_call_stack=False, mount_options=False, byte_search=False, snprintf=False)
         with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
             verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
 
@@ -3056,6 +3124,26 @@ class ModuleImageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no Android branch"):
             module_options(kernel, module, {}, gki_from_image=True)
 
+    def test_i386_stack_entry_abi_requires_an_explicit_scalar_target(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        name = "linux_kernel_i386_cdecl"
+        env = dict(entry_abi=name, symbol="stack_sum", arguments=[1, 2, {"u64": "0x1234567887654321"}, 4],
+                   return_u64=True)
+        for target in (module, None):
+            for abi in (name, "linux_kernel_i386"):
+                result = module_options(kernel, target, {"environment": dict(env, entry_abi=abi)})
+                self.assertEqual(result["environment"]["entry_abi"], abi)
+                self.assertEqual(result["environment"]["arguments"], env["arguments"])
+            for bad in (dict(entry_abi=name), dict(env, symbol="init_module"),
+                        dict(env, entry_abi=True), dict(env, entry_abi="cdecl")):
+                with self.assertRaisesRegex(ValueError, "entry_abi"):
+                    module_options(kernel, target, {"environment": bad})
+        for arch in ("x86_64", "aarch64"):
+            other, _ = images(arch)
+            with self.assertRaisesRegex(ValueError, "entry_abi"):
+                module_options(other, None, {"environment": env})
+
     def test_i386_image_options_do_not_assume_a_64_bit_driver(self):
         kernel, _ = images("x86")
         options = {"environment": {"arguments": [42], "symbol": "int_sqrt"}}
@@ -4452,6 +4540,208 @@ class ModuleImageTests(unittest.TestCase):
                 spec = dict(runtime_pm=dict(layout=layout, transactions=invalid))
                 with self.subTest(arch=arch, rows=invalid), self.assertRaisesRegex(ValueError, "runtime_pm"):
                     module_options(kernel, module, {"environment": spec})
+
+    def test_device_names_require_three_typed_owner_pointers(self):
+        def field(name, offset, spelling):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
+                        size=word, type=spelling)
+
+        def record(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        for arch in ("x86", "x86_64", "aarch64"):
+            word = 4 if arch == "x86" else 8
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            env = dict(device_name_layout="btf")
+            table = dict(arch=arch, imports=[dict(name="dev_driver_string", kind="function", branches=2)])
+            names = driver_types(env, arch, lambda: table)
+            self.assertIn("device", kernel_cli.driver_btf_types(names, arch))
+            with self.assertRaisesRegex(ValueError, "direct dev_driver_string"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            layout = {"driver": 2 * word, "bus": word, "class": 3 * word}
+            for const in ("", "const "):
+                fields = [field("driver", 2 * word, "struct device_driver *"),
+                          field("bus", word, const + "struct bus_type *"),
+                          field("class", 3 * word, const + "struct class *")]
+                types = [record("device", 4 * word, *fields)]
+                types.extend(record(name, word, field("name", 0, "const char *"))
+                             for name in ("device_driver", "bus_type", "class"))
+
+                def select():
+                    return driver_layouts(types, names, i386=word == 4, device_names=True)
+
+                def prepare(request):
+                    return module_options(kernel, module, {"environment": request}, driver_reader=select,
+                                          driver_objects=lambda _: None)["environment"]["device_name_layout"]
+
+                self.assertEqual(select(), {"device_name_layout": layout})
+                self.assertEqual(prepare(env), layout)
+                self.assertEqual(prepare(dict(device_name_layout=layout)), layout)
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    prepare(dict(device_name_layout=dict(layout, bus=0)))
+                for value in (True, -word, 1, word * 2, 1 << 32):
+                    with self.assertRaises(ValueError):
+                        prepare(dict(device_name_layout=dict(layout, bus=value)))
+                for item, key, bad in ((fields[1], "offset", 1), (fields[1], "bitOffset", 0),
+                                       (fields[2], "type", "struct device_driver *"),
+                                       (fields[0], "type", "void *"), (types[0], "size", 3 * word),
+                                       (types[2]["members"][0], "type", "char *"),
+                                       (types[3]["members"][0], "offset", word)):
+                    original = item[key]
+                    item[key] = bad
+                    with self.assertRaises(ValueError):
+                        select()
+                    item[key] = original
+                types.pop()
+                with self.assertRaisesRegex(ValueError, "missing class"):
+                    select()
+
+    def test_ratelimit_layout_tracks_lock_width_and_counter_generation(self):
+        def field(name, offset, size, spelling):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
+                        size=size, type=spelling)
+
+        def record(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        def alias(name, target, size):
+            return dict(name=name, size=size, kind="typedef", origin="btf", target="struct " + target)
+
+        for arch in ("x86", "x86_64", "aarch64"):
+            word = 4 if arch == "x86" else 8
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            env = dict(ratelimit_layout="btf", jiffies=3)
+            table = dict(arch=arch, imports=[dict(name="___ratelimit", kind="function", branches=2)])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(kernel_cli.driver_btf_types(names, arch)), set(kernel_cli.RATELIMIT_TYPES))
+            with self.assertRaisesRegex(ValueError, "direct ___ratelimit"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            for lock, first, left in ((4, False, False), (4, True, False), (4, True, True),
+                                      (64, False, False), (64, True, False), (64, True, True)):
+                layout = dict(lock_size=lock, flags_first=first, counter="remaining" if left else "printed")
+                if lock == 4:
+                    begin = 20 if word == 4 and not first else 24
+                else:
+                    begin = 80 if not first else 84 if word == 4 else 88
+                size = begin + word * (1 if first else 2)
+                width = 4 if first else word
+                flags = field("flags", lock + 16 if first else begin + word, width, f"uint{8 * width}_t")
+                counter = field("rs_n_left" if left else "printed", lock + 8, 4,
+                                "struct atomic_t" if left else "int32_t")
+                state = record("ratelimit_state", size, field("lock", 0, lock, "raw_spinlock_t"),
+                               field("interval", lock, 4, "int32_t"), field("burst", lock + 4, 4, "int32_t"),
+                               counter, field("missed", lock + 12, 4, counter["type"]),
+                               field("begin", begin, word, f"uint{8 * word}_t"), flags)
+                types = [state, alias("raw_spinlock_t", "raw_spinlock", lock),
+                         record("raw_spinlock", lock, field("raw_lock", 0, 4, "arch_spinlock_t")),
+                         alias("arch_spinlock_t", "qspinlock", 4),
+                         record("qspinlock", 4, field("locked", 0, 1, "u8"), field("pending", 1, 1, "u8"),
+                                field("tail", 2, 2, "u16")),
+                         record("atomic_t", 4, field("counter", 0, 4, "int32_t"))]
+
+                def select():
+                    return driver_layouts(types, names, i386=word == 4)
+
+                self.assertEqual(select(), {"ratelimit_layout": layout})
+                prepared = module_options(kernel, module, {"environment": env}, driver_reader=select,
+                                          driver_objects=lambda _: None)
+                self.assertEqual(prepared["environment"]["ratelimit_layout"], layout)
+                mismatch = dict(env, ratelimit_layout=dict(layout, lock_size=12))
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    module_options(kernel, module, {"environment": mismatch}, driver_reader=select,
+                                   driver_objects=lambda _: None)
+                for item, key, bad in ((flags, "offset", lock), (counter, "type", "uint16_t"),
+                                       (types[2], "size", 0), (types[4]["members"][0], "offset", 1)):
+                    original = item[key]
+                    item[key] = bad
+                    with self.assertRaises(ValueError):
+                        select()
+                    item[key] = original
+            with self.assertRaisesRegex(ValueError, "requires jiffies"):
+                module_options(kernel, module, {"environment": dict(ratelimit_layout=layout)})
+            for update in (dict(lock_size=0), dict(lock_size=6), dict(lock_size=260), dict(extra=True),
+                           dict(counter="unknown"), dict(flags_first=1), dict(flags_first=False)):
+                with self.assertRaises(ValueError):
+                    kernel_cli.check_ratelimit_layout(dict(layout, **update))
+
+    def test_usb_runtime_pm_layout_and_transactions(self):
+        def field(name, offset, size, spelling, **extra):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
+                        size=size, type=spelling, **extra)
+
+        def struct(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        depth = dict(kind="bitfield", name="disable_depth", type="uint32_t", size=4,
+                     offset=8, storageOffset=8, bitOffset=64, bitWidth=3)
+        busy = field("last_busy", 40, 8, "u64")
+        power = struct("dev_pm_info", 64, field("usage_count", 0, 4, "struct atomic_t"), depth,
+                       field("runtime_status", 12, 4, "enum rpm_status"),
+                       field("runtime_error", 20, 4, "int32_t"), busy)
+        layout = dict(usage_count=32, disable_depth=40, runtime_status=44, runtime_error=52,
+                      usb_interface_dev=16, device_parent=8, last_busy=72)
+        for arch in ("x86", "x86_64", "aarch64"):
+            word = 4 if arch == "x86" else 8
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            device, parent = "0x60000010", "0x60001000"
+            get = dict(op="usb_autopm_get_interface", device=device, errno=5, latch_error=False)
+            put = dict(op="usb_autopm_put_interface", device=device, parent=parent, defer=True)
+            rows = [get, dict(op="usb_autopm_get_interface_async", device=device),
+                    dict(op="usb_autopm_get_interface_no_resume", device=device, parent=parent),
+                    dict(op="usb_autopm_put_interface_no_suspend", device=device, parent=parent),
+                    dict(op="usb_autopm_put_interface_async", device=device, parent=parent), put]
+            env = dict(monotonic_ns=0, runtime_pm=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=r["op"], kind="function", branches=1) for r in rows])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(names), set(kernel_cli.RUNTIME_PM_TYPES) | {"usb_interface"})
+            self.assertEqual(set(kernel_cli.driver_btf_types(names, arch)), set(names))
+            dev = struct("device", 128, field("parent", 8, word, "struct device *"),
+                         field("power", 32, 64, "struct dev_pm_info"))
+            interface = struct("usb_interface", 160, field("dev", 16, 128, "struct device"))
+            types = [dev, power, struct("atomic_t", 4, field("counter", 0, 4, "int32_t")),
+                     dict(name="rpm_status", kind="enum", size=4, origin="btf",
+                          values=[dict(name="RPM_ACTIVE", value=0), dict(name="RPM_SUSPENDED", value=2)]),
+                     interface]
+
+            def select(records):
+                return driver_layouts(records, names, i386=word == 4)
+
+            kernel_cli.read_usb_pm_types(types, lambda _: self.fail("unexpected BTF query"))
+            self.assertEqual(select(types), {"runtime_pm": layout})
+            ready = module_options(kernel, module, {"environment": env}, driver_reader=lambda: select(types),
+                                   driver_objects=lambda _: None)
+            self.assertEqual(ready["environment"]["runtime_pm"]["layout"], layout)
+            # Some GKI images use separately numbered tags in the interface.
+            tag, pm = "device__btf_34", "dev_pm_info__btf_59"
+            actual = struct(tag, 128, field("parent", 8, word, f"struct {tag} *"),
+                            field("power", 32, 64, f"struct {pm}", refers=pm))
+            other = dict(power, name=pm)
+            member = field("dev", 16, 128, f"struct {tag}", refers=tag)
+            tagged = [*types[:-1], struct("usb_interface", 160, member)]
+            kernel_cli.read_usb_pm_types(tagged, lambda keys: [{tag: actual, pm: other}[n] for n in keys])
+            self.assertEqual(select(tagged), select(types))
+            for bad in (dict(busy, offset=48, bitOffset=384), dict(busy, type="int64_t")):
+                with self.assertRaisesRegex(ValueError, "conflicting USB"):
+                    select([*tagged[:-1], dict(other, members=[*power["members"][:-1], bad])])
+            with self.assertRaisesRegex(ValueError, "conflicting USB"):
+                select([*tagged[:-2], dict(actual, members=[field("parent", 16, word, f"struct {tag} *"),
+                                                          actual["members"][1]]), other])
+            with self.assertRaisesRegex(ValueError, "USB dev"):
+                select([*types[:-1], struct("usb_interface", 160, dict(member, refers="device"))])
+            with self.assertRaisesRegex(ValueError, "monotonic_ns"):
+                module_options(kernel, module, {"environment": dict(runtime_pm=dict(layout=layout, transactions=rows))})
+            for bad in (dict(put, parent=0), dict(put, parent=device), dict(put, parent=0x60000000),
+                        dict(put, device=16), dict(get, parent=parent), dict(get, flags=4),
+                        dict(rows[1], errno=5), dict(rows[2], defer=True), dict(rows[4], defer=False)):
+                with self.assertRaisesRegex(ValueError, "runtime_pm"):
+                    kernel_cli.check_runtime_pm(arch, dict(layout=layout, transactions=[bad]))
+            for bad in (dict(layout, last_busy=52), dict(layout, device_parent=32),
+                        dict(layout, usb_interface_dev=2), dict(layout, last_busy=65532)):
+                with self.assertRaisesRegex(ValueError, "USB layout"):
+                    kernel_cli.check_runtime_pm(arch, dict(layout=bad, transactions=rows))
 
     def test_reset_control_getter_abis_and_shared_counts(self):
         for arch in ("x86", "x86_64", "aarch64"):
@@ -6251,6 +6541,51 @@ class ModuleImageTests(unittest.TestCase):
             with self.subTest(abi=bad), self.assertRaisesRegex(ValueError, "waitqueue_abi"):
                 module_options(kernel, module, {"environment": dict(env, waitqueue_abi=bad)},
                                queue_reader=read_small)
+
+    def test_bottom_half_locks_require_a_supported_step_and_distinct_per_cpu_storage(self):
+        for arch in ("x86", "x86_64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(irq, **data):
+                env = dict(driver_policy=dict(need_resched=False, softirqs=dict(pending=0, **irq)),
+                           per_cpu=dict(size=4096), spinlock_layout="qspinlock", import_data=data)
+                return module_options(kernel, module, {"environment": env})["environment"]
+
+            other = dict(size=8, per_cpu_offset=8)
+            for step in (512, "0x201"):
+                irq = dict(per_cpu_offset=16, lock_offset=step)
+                result = prepare(irq, other=other)
+                self.assertEqual(result["driver_policy"]["softirqs"], dict(irq, pending=0))
+                prepare(dict(lock_offset=step), __preempt_count=dict(size=4, per_cpu_offset=0))
+            for offset in (7, 8, 12, 4096, False, "not a counter"):
+                with self.assertRaisesRegex(ValueError, "softirq"):
+                    prepare(dict(per_cpu_offset=offset), other=other)
+            with self.assertRaisesRegex(ValueError, "softirq"):
+                prepare(dict(per_cpu_offset=0), __preempt_count=dict(size=4, per_cpu_offset=0))
+            for step in (0, 1, 511, 514, True, "none"):
+                with self.assertRaisesRegex(ValueError, "lock_offset"):
+                    prepare(dict(per_cpu_offset=0, lock_offset=step), other=other)
+        with self.assertRaisesRegex(ValueError, "per_cpu_offset"):
+            kernel_cli.prepare_softirqs("aarch64", dict(driver_policy=dict(
+                need_resched=False, softirqs=dict(pending=0, per_cpu_offset=0))), None)
+
+    def test_i386_bottom_halves_share_the_fs_preemption_slot(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        policy = dict(need_resched=False, softirqs=dict(pending=0))
+        for offset in (0, 8, 4092):
+            env = dict(driver_policy=policy, per_cpu=dict(size=4096),
+                       import_data=dict(__preempt_count=dict(per_cpu_offset=offset, size=4)))
+            ready = module_options(kernel, module, {"environment": env})["environment"]
+            self.assertEqual(ready["driver_policy"], policy)
+            self.assertEqual(ready["import_data"], env["import_data"])
+        for slot in (dict(per_cpu_offset=1, size=4), dict(per_cpu_offset=4096, size=4),
+                     dict(per_cpu_offset=0, size=8), dict(size=4)):
+            with self.assertRaisesRegex(ValueError, "__preempt_count"):
+                module_options(kernel, module, {"environment": dict(env, import_data=dict(__preempt_count=slot))})
+        with self.assertRaisesRegex(ValueError, "softirqs"):
+            module_options(kernel, module, {"environment": dict(env, driver_policy=dict(softirqs=dict(pending=0)))})
 
     def test_softirqs_require_an_aligned_x64_preemption_counter(self):
         kernel, _ = images("x86_64")

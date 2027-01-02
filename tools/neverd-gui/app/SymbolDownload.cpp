@@ -62,8 +62,7 @@ bool transient(QNetworkReply::NetworkError error, int status) {
 } // namespace
 
 SymbolDownload::SymbolDownload(QNetworkAccessManager *network, QObject *parent)
-    : QObject(parent),
-      network_(network ? network : new QNetworkAccessManager(this)) {
+    : QObject(parent), network_(network) {
   deadline_.setSingleShot(true);
   connect(&deadline_, &QTimer::timeout, this,
           [this] { fail(tr("The symbol download timed out.")); });
@@ -158,6 +157,10 @@ void SymbolDownload::request(bool compressed) {
       ::neverd::limits::gui::kSymbolDownloadMaxRedirects);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
+  // Opening a localized load question should not start Qt's network
+  // backend. Create it only for the first requested transfer.
+  if (!network_)
+    network_ = new QNetworkAccessManager(this);
   reply_ = network_->get(request);
   reply_->setReadBufferSize(
       ::neverd::limits::gui::kSymbolDownloadReadBufferBytes);

@@ -3803,6 +3803,20 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
             Collect(F, B, Index, nullptr);
       continue;
     }
+    // A local regparm call may have only a target in MedIR. Its arguments
+    // arrive here, after SSA. Bind literal slices before Collect saves any
+    // pointers into the operation vectors that the new offsets can grow.
+    const LowFunc *Original = nullptr;
+    if (Img.Arch == Arch::X86 && F.CallInfos.size() >= 2 && !F.SkippedSSA &&
+        !Img.X86LinuxSites->CodeRelocations.empty()) {
+      const auto Pos = size_t(&F - Result.MedFuncs.data());
+      if (Pos < Result.LowFuncs.size() &&
+          Result.LowFuncs[Pos].Entry == F.Entry &&
+          Result.LowFuncs[Pos].hasCompleteLiftCoverage() &&
+          Result.LowFuncs[Pos].UnsafeIndirectBranchAddresses.empty())
+        Original = &Result.LowFuncs[Pos];
+    }
+    llvm::SmallVector<std::pair<MedBlock *, MedCallInfo *>, 4> Pending;
     for (auto &CI : F.CallInfos) {
       if (CI.IsIndirect || CI.SourceCallHint || CI.VarArgFixedCount >= 0 ||
           CI.FloatingRegisterArgCount > 0)
@@ -3824,7 +3838,15 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
             !llvm::equal(R->second, Bank))
           continue;
       }
-      Collect(F, *B, CI.OpIdx, &CI);
+      if (!Original)
+        Collect(F, *B, CI.OpIdx, &CI);
+      else if (!Result.CallUserPrototypes.count(CI.TargetAddr))
+        Pending.emplace_back(B, &CI);
+    }
+    if (Original) {
+      bindI386LinuxLiteralSlices(Img, *Original, F, Pending);
+      for (const auto &[B, CI] : Pending)
+        Collect(F, *B, CI->OpIdx, CI);
     }
   }
   if (Sites.empty())

@@ -450,6 +450,8 @@ build-release/bin/NeverDLowUndefinedDigestTests
 
 ## 结构化 C 控制流与调用检查
 
+`LLVMCSourcePointers.ParameterCannotHideARecordTypeUsedOnlyInTheBody` 检查只在调用转换中使用的记录类型。两个形参名分别与类型名和第一个备选名冲突。将 HighC 和 LLVMC 输出分别按 O0、O2 编译执行，核对记录读取和第二个实参的值。
+
 `HighControlFlowSemantics.*` 检查移动循环出口或尾部时是否保留其他跳转仍引用的标签。测试覆盖直接进入循环头部、尾部出口及替换后的 break，并以独立返回值预期执行 O0/O2 编译的生成 C。
 
 `HighCPointerAddresses.Required*` / `UnknownConditionsFailOnlyWhenRead` 检查推断出的必需寄存器参数是否保留末尾未知槽位。读取未知的必需参数或条件必须明确触发陷阱；省略、空指针和嵌套操作数不能被悄悄替换为零。已知值和已证明不被读取的多余操作数仍可执行。陷阱是诊断边界，不是恢复行为等价的证明。
@@ -492,6 +494,8 @@ ctest --test-dir build-cpu/unittests/emulation -L '^NeverD(ParallelExecution|MMI
 ## i386 内核调用测试
 
 `LinuxI386Execution` 在 32 位 Unicorn 上执行 `-O0` 和 `-O2` 编译的链接镜像和 ELF32 模块，检查寄存器和栈参数、暂停后的缓冲区调用、代码与数据的 REL 重定位、版本和拒绝路径。`IntegerCallLayout.KernelI386*` 核对字长越界与失败后栈内容不变。`UnicornI386` 在来宾地址上限区分 DEC 与 REX 前缀。
+
+验证字符串短拷贝时，在原字符串末尾紧接另一串，分别选中和省略读取函数。减去的寄存器与实参不一致，或者读取函数只接收两个参数时，不应把减法改成对原串的索引。插入长度差后，每条调用记录仍应指向原来的 CALL。分段计数器则只统计函数体内交替出现的两次读写，不计编译器条件分支中的辅助函数定义。
 
 ## Linux 进程配置测试
 

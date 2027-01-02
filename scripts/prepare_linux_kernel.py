@@ -1080,9 +1080,109 @@ def check_regulators(arch, spec):
         require(row.keys() <= allowed)
 
 
+RATELIMIT_TYPES = ("ratelimit_state", "raw_spinlock_t", "raw_spinlock",
+                   "arch_spinlock_t", "qspinlock", "atomic_t")
+
+
+DEVICE_NAME_FIELDS = {"driver": "device_driver", "bus": "bus_type", "class": "class"}
+
+
+def check_device_name_layout(layout, word):
+    if not isinstance(layout, dict) or layout.keys() != DEVICE_NAME_FIELDS.keys():
+        raise ValueError("device_name_layout requires driver, bus and class")
+    if (any(type(field) is not int or not 0 <= field <= 0xffffffff or field % word
+            for field in layout.values()) or len(set(layout.values())) != len(layout)):
+        raise ValueError("expected distinct aligned device_name_layout offsets")
+
+
+def check_ratelimit_layout(layout):
+    if not isinstance(layout, dict) or set(layout) != {"lock_size", "counter", "flags_first"}:
+        raise ValueError("expected ratelimit_layout with lock_size, counter and flags_first")
+    size = guest_unsigned(layout["lock_size"])
+    first = layout["flags_first"]
+    if (not size or size > 256 or size % 4 or type(first) is not bool or
+            layout["counter"] not in ("printed", "remaining") or
+            (layout["counter"] == "remaining" and not first)):
+        raise ValueError("unsupported ratelimit_layout")
+
+
+def ratelimit_layout(records, word):
+    """Validate the lock, counter and timestamp layout independently."""
+    raw = records["raw_spinlock"]
+    lock = raw["size"]
+    if (type(lock) is not int or not 4 <= lock <= 256 or lock % 4 or
+            raw["kind"] != "struct" or raw.get("defined") is not True):
+        raise ValueError("unsupported ratelimit_state lock")
+    check_lock_alias(records["raw_spinlock_t"], "raw_spinlock", lock)
+    require_field(raw["members"], "raw_lock", 0, 4, "arch_spinlock_t")
+    check_qspinlock(records)
+    members = records["ratelimit_state"]["members"]
+    left = any(m["name"] == "rs_n_left" for m in members)
+    if left:
+        check_queue_struct(records, "atomic_t", 4, [("counter", 0, 4, "int32_t")])
+    if left == any(m["name"] == "printed" for m in members):
+        raise ValueError("expected one ratelimit_state counter")
+    # The flags field moved before begin and became 32-bit while older
+    # counters were still in use. Debug lock metadata can shift both.
+    first = any(m["name"] == "flags" and m["offset"] == lock + 16 for m in members)
+    begin = (lock + (20 if first else 16) + word - 1) // word * word
+    unsigned = f"uint{8 * word}_t"
+    flags = (lock + 16, 4, "uint32_t") if first else (begin + word, word, unsigned)
+    size = begin + word * (1 if first else 2)
+    counter = "struct atomic_t" if left else "int32_t"
+    check_queue_struct(records, "ratelimit_state", size, [
+        ("lock", 0, lock, "raw_spinlock_t"), ("interval", lock, 4, "int32_t"),
+        ("burst", lock + 4, 4, "int32_t"),
+        ("rs_n_left" if left else "printed", lock + 8, 4, counter),
+        ("missed", lock + 12, 4, counter), ("begin", begin, word, unsigned), ("flags", *flags)])
+    result = dict(lock_size=lock, flags_first=first, counter="remaining" if left else "printed")
+    check_ratelimit_layout(result)
+    return result
+
+
 RUNTIME_PM_TYPES = ("device", "dev_pm_info", "atomic_t", "rpm_status")
 RUNTIME_PM_POLICY = ("pm_runtime_allow", "pm_runtime_forbid", "pm_runtime_set_autosuspend_delay",
                      "__pm_runtime_use_autosuspend")
+
+
+USB_PM_GET = ("usb_autopm_get_interface", "usb_autopm_get_interface_async")
+USB_PM_PUT = ("usb_autopm_put_interface", "usb_autopm_put_interface_async")
+USB_PM_COUNT = ("usb_autopm_get_interface_no_resume", "usb_autopm_put_interface_no_suspend")
+USB_PM_FIELDS = ("usb_interface_dev", "device_parent", "last_busy")
+
+
+def usb_pm_offsets(layout, word, previous):
+    interface, parent, busy = (guest_unsigned(layout.get(name)) for name in USB_PM_FIELDS)
+    usage = guest_unsigned(layout.get("usage_count"))
+    if (None in (interface, parent, busy, usage) or not 0 < interface <= 65532 or
+            not 0 < parent <= usage - word or not previous < busy <= 65528 or
+            any(v % word for v in (interface, parent, busy))):
+        raise ValueError("invalid runtime_pm USB layout")
+    return interface, busy + 4
+
+
+def usb_pm_tag(record, name, tag):
+    fields = [m for m in record["members"] if m["name"] == name]
+    if len(fields) != 1:
+        raise ValueError(f"expected one {name} in {record['name']}")
+    member = fields[0]
+    target = member.get("refers", tag)
+    if (not isinstance(target, str) or not re.fullmatch(tag + r"(?:__btf_[1-9][0-9]*)?", target) or
+            member.get("type") != f"struct {target}"):
+        raise ValueError(f"unsupported USB {name} type in kernel BTF")
+    return target
+
+
+def read_usb_pm_types(types, reader):
+    """Follow the actual embedded tags, including distinct device definitions on GKI."""
+    records = btf_records(types, ["usb_interface"])
+    owner = records["usb_interface"]
+    for name, tag in (("dev", "device"), ("power", "dev_pm_info")):
+        target = usb_pm_tag(owner, name, tag)
+        if target not in records:
+            types.extend(reader([target]))
+            records = btf_records(types, [target])
+        owner = records[target]
 
 
 def runtime_pm_policy(env):
@@ -1098,11 +1198,13 @@ def check_runtime_pm(arch, spec, *, infer=False):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
         raise ValueError("runtime_pm requires 1 to 4096 transactions")
     last = 0
+    word = 4 if arch == "x86" else 8
+    interface = None
     if "layout" in spec or not infer:
         layout = spec.get("layout")
         fields = ("usage_count", "disable_depth", "runtime_status", "last_status", "runtime_error",
                   "autosuspend_delay")
-        if not isinstance(layout, dict) or layout.keys() - set(fields):
+        if not isinstance(layout, dict) or layout.keys() - set(fields + USB_PM_FIELDS):
             raise ValueError("expected runtime_pm.layout")
         for name in fields:
             if name in ("last_status", "autosuspend_delay") and name not in layout:
@@ -1111,7 +1213,9 @@ def check_runtime_pm(arch, spec, *, infer=False):
             if pos is None or pos % 4 or not last < pos <= 65532:
                 raise ValueError(f"invalid runtime_pm.layout.{name}")
             last = pos
-    address = (1 << (32 if arch == "x86" else 64)) - 4096 - last - 3
+        if any(name in layout for name in USB_PM_FIELDS):
+            interface, last = usb_pm_offsets(layout, word, last)
+    address = (1 << (word * 8)) - 4096 - last - 3
     legacy = None
     names = set()
 
@@ -1128,6 +1232,15 @@ def check_runtime_pm(arch, spec, *, infer=False):
         usage = guest_unsigned(row.get("usage", 0))
         require(dev is not None and 0 < dev <= address and not dev % 4 and
                 usage is not None and usage <= 0x7fffffff)
+        if op in USB_PM_GET + USB_PM_PUT + USB_PM_COUNT:
+            require(not dev % word and ((infer and "layout" not in spec) or
+                                        (interface is not None and dev > interface)))
+            if op not in USB_PM_GET:
+                allowed.add("parent")
+                parent = guest_unsigned(row.get("parent"))
+                require(parent is not None and 0 < parent <= address and not parent % word)
+                if interface is not None:
+                    require(parent + last + 4 <= dev - interface or parent >= dev + last + 4)
         if op in RUNTIME_PM_POLICY:
             require((infer and "layout" not in spec) or "autosuspend_delay" in spec["layout"])
             if op in ("pm_runtime_set_autosuspend_delay", "__pm_runtime_use_autosuspend"):
@@ -1157,10 +1270,17 @@ def check_runtime_pm(arch, spec, *, infer=False):
             two_args = type(value) is bool
             require((two_args or value == "implicit") and (legacy is None or legacy == two_args))
             legacy = two_args
-        elif op in ("__pm_runtime_resume", "__pm_runtime_suspend", "__pm_runtime_idle"):
-            allowed.update(("flags", "errno"))
-            resume, idle = op == "__pm_runtime_resume", op == "__pm_runtime_idle"
-            flags = guest_unsigned(row.get("flags"))
+        elif op in USB_PM_COUNT:
+            pass
+        elif op in ("__pm_runtime_resume", "__pm_runtime_suspend", "__pm_runtime_idle") + USB_PM_GET + USB_PM_PUT:
+            allowed.add("errno")
+            resume = op == "__pm_runtime_resume" or op in USB_PM_GET
+            idle = op == "__pm_runtime_idle" or op in USB_PM_PUT
+            if op in USB_PM_GET + USB_PM_PUT:
+                flags = 5 if op.endswith("_async") else 4
+            else:
+                allowed.add("flags")
+                flags = guest_unsigned(row.get("flags"))
             err = guest_unsigned(row.get("errno", 0))
             require(flags is not None and flags <= 15 and not (resume and flags & 8))
             if not resume and not flags & 1 and (idle or flags & 8):
@@ -2537,8 +2657,14 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
     fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
              "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
     requested = list(MUTEX_TYPES) if "mutex" in names else []
+    if "device" in names:
+        requested.append("device")
+    if "ratelimit_state" in names:
+        requested.extend(RATELIMIT_TYPES)
     if "dev_pm_info" in names:
         requested.extend(RUNTIME_PM_TYPES)
+        if "usb_interface" in names:
+            requested.append("usb_interface")
     if "regulator_bulk_data" in names:
         requested.append("regulator_bulk_data")
     if "urb" in names:
@@ -2565,7 +2691,7 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
         if "rwlock_layout" in environment:
             requested.extend(RWLOCK_TYPES)
     if set(names).difference(fixed, requested) or (module_btf and not requested):
-        raise ValueError("i386 driver BTF supports locks, runtime PM, TTYs, USB requests, regulator groups, timers and deferred work")
+        raise ValueError("i386 driver BTF supports locks, runtime PM, device names, TTYs, USB requests, regulator groups, timers and deferred work")
     return list(dict.fromkeys(requested))
 
 
@@ -2706,12 +2832,12 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     objects = [key for key in DRIVER_OBJECTS if any(key in r for r in records)]
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
                 character, objects, fixed_objects, cache_args, platform_calls, transport_calls, irq_calls,
-                generic_netlink, pv_query, serial_driver, urb, regulators, power,
-                "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
+                generic_netlink, pv_query, serial_driver, urb, regulators, power, "ratelimit_layout" in env,
+                "device_name_layout" in env, "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
             raise ValueError("--driver-layouts requires deferred_work, module_timers, xarray_mark_shift, x86_cpu, "
-                             "pv_cpuid, genl_family, uart_driver, usb_urb_size, regulator_bulk, runtime_pm, "
-                             "rwsem_layout, mutex_layout, rwlock_layout, "
+                             "pv_cpuid, genl_family, uart_driver, usb_urb_size, regulator_bulk, runtime_pm, ratelimit_layout, "
+                             "device_name_layout, rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
                              "io_region, irq_action, rhashtable, net_device, "
                              "pernet_device, pernet_subsys, "
@@ -2743,10 +2869,20 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         direct(("uart_register_driver",), "expected one direct uart_register_driver import")
         if arch != "x86":
             names.append("uart_driver")
+    if "device_name_layout" in env:
+        direct(("dev_driver_string",), "expected a direct dev_driver_string import")
+        names.append("device")
+    if "ratelimit_layout" in env:
+        direct(("___ratelimit",), "expected a direct ___ratelimit import")
+        names.extend(RATELIMIT_TYPES)
     if power:
-        for op in check_runtime_pm(arch, env["runtime_pm"], infer=True):
+        ops = check_runtime_pm(arch, env["runtime_pm"], infer=True)
+        for op in ops:
             direct((op,), f"expected a direct {op} import")
         names.extend(RUNTIME_PM_TYPES)
+        if (any(op.startswith("usb_autopm_") for op in ops) or
+                "usb_interface_dev" in env["runtime_pm"].get("layout", {})):
+            names.append("usb_interface")
     if regulators:
         for op in check_regulator_bulk(arch, env["regulator_bulk"], infer=True):
             direct((op,), f"expected a direct {op} import")
@@ -3028,7 +3164,7 @@ def tty_termios(arch, imports, exports, read_bytes):
 
 
 def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member=None, work_members=(),
-                   pm_policy=False):
+                   pm_policy=False, device_names=False):
     """Check driver layouts, CPU hotplug enumerators and the owner offsets."""
     records = btf_records(types, names)
     layouts = {}
@@ -3074,6 +3210,25 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
             spelling = f"struct {tag} *"
         require_field(field, name, start, width, spelling)
         return start
+
+    if device_names:
+        word = 4 if i386 else 8
+        dev = struct("device", word)
+        fields = {}
+        for name, owner in DEVICE_NAME_FIELDS.items():
+            if owner not in records:
+                raise ValueError(f"missing {owner} from kernel BTF")
+            require_field(struct(owner, word)["members"], "name", 0, word, "const char *")
+            spelling = [m["type"] for m in dev["members"] if m["name"] == name]
+            base = f"struct {owner} *"
+            if spelling != [base] and (name == "driver" or spelling != ["const " + base]):
+                raise ValueError(f"unsupported device.{name} pointer in kernel BTF")
+            fields[name] = offset(dev, name, word, spelling[0], word)
+        check_device_name_layout(fields, word)
+        layouts["device_name_layout"] = fields
+
+    if "ratelimit_state" in names:
+        layouts["ratelimit_layout"] = ratelimit_layout(records, 4 if i386 else 8)
 
     if "dev_pm_info" in names:
         word_size = 4 if i386 else 8
@@ -3122,6 +3277,33 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
             fields["autosuspend_delay"] = base + offset(power, "autosuspend_delay", 4, "int32_t", 4)
         if list(fields.values()) != sorted(set(fields.values())) or max(fields.values()) > 65532:
             raise ValueError("unsupported runtime_pm field order")
+        if "usb_interface" in names:
+            dev = struct("device", word_size)
+            interface = struct("usb_interface", word_size)
+            previous = max(fields.values())
+            tag = usb_pm_tag(interface, "dev", "device")
+            btf_records(types, [tag])
+            actual = struct(tag, word_size)
+            fields["usb_interface_dev"] = offset(interface, "dev", actual["size"], f"struct {tag}", word_size)
+            fields["device_parent"] = offset(dev, "parent", word_size, "struct device *", word_size)
+            fields["last_busy"] = base + offset(power, "last_busy", 8, "u64", word_size)
+            if tag != "device":
+                # The interface and its parent share the regular runtime_pm
+                # offsets. Check each accessed member of the alternate tag.
+                pm_tag = usb_pm_tag(actual, "power", "dev_pm_info")
+                btf_records(types, [pm_tag])
+                alt = struct(pm_tag, word_size)
+                parent = offset(actual, "parent", word_size, f"struct {tag} *", word_size)
+                start = offset(actual, "power", alt["size"], f"struct {pm_tag}", word_size)
+                used = {"usage_count", "disable_depth", "runtime_status", "last_status", "runtime_error", "last_busy"}
+                if pm_policy:
+                    used.update(("runtime_auto", "use_autosuspend", "autosuspend_delay"))
+                if (actual["size"] != dev["size"] or parent != fields["device_parent"] or
+                        alt["size"] != power["size"] or start != base or
+                        [m for m in alt["members"] if m["name"] in used] !=
+                        [m for m in power["members"] if m["name"] in used]):
+                    raise ValueError("conflicting USB runtime_pm layouts in kernel BTF")
+            usb_pm_offsets(fields, word_size, previous)
         layouts["runtime_pm"] = fields
 
     if "net_device" in names:
@@ -3969,7 +4151,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -3993,10 +4175,14 @@ def prepare_softirqs(arch, env, task_types):
         return
     irq = policy["softirqs"]
     if (policy.get("need_resched") is not False or not isinstance(irq, dict) or
-            irq.keys() - {"pending", "preempt_count_offset"} or
+            irq.keys() - {"pending", "preempt_count_offset", "per_cpu_offset", "lock_offset"} or
             type(irq.get("pending")) is not int or irq["pending"] != 0):
         raise ValueError("softirqs requires pending=0 and need_resched=false")
+    if "lock_offset" in irq and guest_unsigned(irq["lock_offset"]) not in (0x200, 0x201):
+        raise ValueError("softirqs.lock_offset requires SOFTIRQ_LOCK_OFFSET of 0x200 or 0x201")
     if arch == "aarch64":
+        if "per_cpu_offset" in irq:
+            raise ValueError("softirqs.per_cpu_offset is x86 only")
         if task_types is not None:
             _, expected = arm64_preempt_layout(task_types)
             if guest_unsigned(irq.get("preempt_count_offset", expected)) != expected:
@@ -4008,13 +4194,26 @@ def prepare_softirqs(arch, env, task_types):
                 (guest_unsigned(current.get("size")) or 0) < offset + 8):
             raise ValueError("arm64 softirqs requires current_task and preempt_count_offset")
     else:
-        data, block = env.get("import_data"), env.get("per_cpu")
+        data, block = env.get("import_data", {}), env.get("per_cpu")
+        if "per_cpu_offset" in irq:
+            at = guest_unsigned(irq["per_cpu_offset"])
+            if (arch not in ("x86", "x86_64") or "preempt_count_offset" in irq or not isinstance(data, dict)
+                    or "__preempt_count" in data or at is None or at % 4 or not isinstance(block, dict)
+                    or (guest_unsigned(block.get("size")) or 0) < at + 4):
+                raise ValueError("invalid explicit softirqs.per_cpu_offset")
+            for name, item in data.items():
+                if not isinstance(item, dict) or "per_cpu_offset" not in item:
+                    continue
+                pos, size = guest_unsigned(item["per_cpu_offset"]), guest_unsigned(item.get("size"))
+                if pos is None or not size or (pos < at + 4 and at < pos + size):
+                    raise ValueError(f"invalid or overlapping softirq counter and {name}")
+            return
         slot = data.get("__preempt_count") if isinstance(data, dict) else None
         offset = guest_unsigned(slot.get("per_cpu_offset")) if isinstance(slot, dict) else None
-        if (arch != "x86_64" or "preempt_count_offset" in irq or offset is None or offset % 4 or
+        if (arch not in ("x86", "x86_64") or "preempt_count_offset" in irq or offset is None or offset % 4 or
                 guest_unsigned(slot.get("size")) != 4 or not isinstance(block, dict) or
                 (guest_unsigned(block.get("size")) or 0) < offset + 4):
-            raise ValueError("x86-64 softirqs requires a four-byte per-CPU __preempt_count")
+            raise ValueError("x86 softirqs requires a four-byte per-CPU __preempt_count")
 
 
 def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_from_image=False,
@@ -4044,6 +4243,10 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     env = result.setdefault("environment", {})
     if not isinstance(env, dict):
         raise ValueError("expected a linux-kernel environment")
+    if "entry_abi" in env:
+        if (arch != "x86" or env["entry_abi"] not in ("linux_kernel_i386", "linux_kernel_i386_cdecl") or
+                not (env.get("symbol") or env.get("entry")) or env.get("symbol") == "init_module"):
+            raise ValueError("entry_abi requires an explicit non-init i386 target and a supported ABI")
     if "heap" in env:
         check_heap(env["heap"], arch)
         if "linked_imports" in env["heap"] and kernel_id is None:
@@ -4083,7 +4286,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     if module is None:
         if arch == "x86":
             allowed = {"kind", "cpu", "module_id", "memory_limit", "symbol", "entry", "arguments",
-                       "return_u64", "tick_hz", "heap"}
+                       "return_u64", "entry_abi", "tick_hz", "heap"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 kernel field " + min(extra))
@@ -4092,7 +4295,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
+                     "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "skb_allocator", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -4184,12 +4387,12 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
             driver_fields = ("xarray_mark_shift", "deferred_work", "x86_cpu", "module_timers",
-                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "runtime_pm", "mutex_layout", "rwlock_layout")
+                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "runtime_pm", "ratelimit_layout", "device_name_layout", "mutex_layout", "rwlock_layout")
             if (gki_from_image or
                     (driver_reader and (not driver_objects or
                                         not registrations and not any(k in env for k in driver_fields)))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, usb_urb_size, regulator_bulk, runtime_pm, x86_cpu, rwsem_layout, "
+                                 "deferred work, module timers, usb_urb_size, regulator_bulk, runtime_pm, ratelimit_layout, device_name_layout, x86_cpu, rwsem_layout, "
                                  "mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
@@ -4222,7 +4425,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                         continue
                     if key in boolean_queries or key in ("idle_timers", "sysfs_links", "wmi_guids", "acpi_backlight",
                                                          "idle_workqueues", "cxl_bus_wq", "missing_symbols", "lockdown",
-                                                         "taint"):
+                                                         "taint", "softirqs"):
                         continue
                     if (key not in required or type(value) is not type(required[key]) or
                             value != required[key]):
@@ -4231,7 +4434,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 raise ValueError("i386 requires qspinlock for spinlock_layout")
             allowed = {"kind", "cpu", "module_id", "kernel_id", "dependency_ids",
                        "resolve_dependencies", "dependency_lifecycle",
-                       "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz", "per_cpu",
+                       "memory_limit", "symbol", "entry_abi", "arguments", "return_u64", "cleanup", "tick_hz", "per_cpu",
                        "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays", "msleep_extra_tick",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
@@ -4241,7 +4444,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout", "skb_allocator",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -4431,6 +4634,20 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             check_x86_cpu(env["x86_cpu"], arch, selected)
         if "x86_cpuid" in env:
             check_x86_cpuid(env, arch, selected)
+        if "device_name_layout" in env:
+            if selected is not None and env["device_name_layout"] == "btf":
+                env["device_name_layout"] = selected.get("device_name_layout")
+            check_device_name_layout(env["device_name_layout"], 4 if arch == "x86" else 8)
+            if selected is not None and env["device_name_layout"] != selected.get("device_name_layout"):
+                raise ValueError("kernel BTF conflicts with device_name_layout")
+        if "ratelimit_layout" in env:
+            if guest_unsigned(env.get("jiffies")) is None:
+                raise ValueError("ratelimit_layout requires jiffies")
+            if selected is not None and env["ratelimit_layout"] == "btf":
+                env["ratelimit_layout"] = selected.get("ratelimit_layout")
+            check_ratelimit_layout(env["ratelimit_layout"])
+            if selected is not None and env["ratelimit_layout"] != selected.get("ratelimit_layout"):
+                raise ValueError("kernel BTF conflicts with ratelimit_layout")
         if "runtime_pm" in env:
             pm = env["runtime_pm"]
             if selected is not None:
@@ -4438,7 +4655,9 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 if not isinstance(pm, dict) or not expected or pm.get("layout", expected) != expected:
                     raise ValueError("kernel BTF conflicts with runtime_pm")
                 pm["layout"] = expected
-            check_runtime_pm(arch, pm)
+            ops = check_runtime_pm(arch, pm)
+            if any(op in USB_PM_PUT + USB_PM_COUNT for op in ops) and guest_unsigned(env.get("monotonic_ns")) is None:
+                raise ValueError("USB runtime PM requires monotonic_ns")
         if "regulator_bulk" in env:
             bulk = env["regulator_bulk"]
             if selected is not None:
@@ -4704,6 +4923,10 @@ def prepare(args, cli):
                 names.append("task_struct")
             if args.driver_layouts:
                 names.extend(driver_type_names())
+                # These owner types provide name pointers only. Requesting
+                # them must not select class or driver registration layouts.
+                if "device_name_layout" in base.get("environment", {}):
+                    names.extend(DEVICE_NAME_FIELDS.values())
             standalone = args.module_btf and module.get("linux_module", {}).get("btf_kind") == "standalone"
             source = args.module if standalone else kernel_path
             paired = args.module if args.module_btf and not standalone else None
@@ -4731,6 +4954,8 @@ def prepare(args, cli):
                         extra.append(tag)
             if extra:
                 records.extend(read_kernel_types(cli, source, args.timeout, list(dict.fromkeys(extra)), paired))
+            if "usb_interface" in names:
+                read_usb_pm_types(records, lambda tags: read_kernel_types(cli, source, args.timeout, tags, paired))
             return records
 
         def layout():
@@ -4767,7 +4992,8 @@ def prepare(args, cli):
             layouts = driver_layouts(types(), names, i386=kernel["arch"] == "x86", pernet_member=member,
                                      mutex_layout=base.get("environment", {}).get("mutex_layout"),
                                      work_members=delayed_members(base.get("environment", {})),
-                                     pm_policy=runtime_pm_policy(base.get("environment", {}))) if names else {}
+                                     pm_policy=runtime_pm_policy(base.get("environment", {})),
+                                     device_names="device_name_layout" in base.get("environment", {})) if names else {}
             if "class_create" in layouts:
                 legacy = layouts["class_create"]["class_size"] in (120, 152)
                 records = base["environment"]["driver_registrations"]

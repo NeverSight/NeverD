@@ -77,6 +77,24 @@ TEST(IntegerCallLayout, KernelI386RejectsWraparoundAndUsesRegparm3) {
   llvm::consumeError(Invalid.takeError());
 }
 
+TEST(IntegerCallLayout, KernelI386CDeclHasNoRegisterSlotsOrPairPadding) {
+  auto ABI = llvm::cantFail(
+      IntegerABI::get(IntegerCallingConvention::LinuxKernelI386CDecl));
+  EXPECT_TRUE(ABI.info().Arguments.empty());
+  for (size_t I = 0; I != 6; ++I) {
+    auto Slot = llvm::cantFail(ABI.argumentLocation(Stack, I));
+    EXPECT_EQ(Slot.Register, CPURegister::Invalid);
+    EXPECT_EQ(Slot.Address, Stack + 4 * (I + 1));
+    auto Words = ABI.u64Words(I, 0xFEDCBA9876543210ULL);
+    ASSERT_EQ(Words.size(), 2u);
+    EXPECT_EQ(Words[0], 0x76543210u);
+    EXPECT_EQ(Words[1], 0xFEDCBA98u);
+  }
+  auto Past = ABI.argumentLocation(UINT32_MAX - 3, 0);
+  EXPECT_FALSE(bool(Past));
+  llvm::consumeError(Past.takeError());
+}
+
 TEST(IntegerCallLayout, KernelI386KeepsBothHalvesTogether) {
   auto ABI = llvm::cantFail(
       IntegerABI::get(IntegerCallingConvention::LinuxKernelI386));

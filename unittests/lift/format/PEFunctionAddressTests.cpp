@@ -8,6 +8,7 @@
 /// Instruction boundaries and callable ownership for x64 PE/ELF code addresses.
 //===----------------------------------------------------------------------===//
 
+#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -64,6 +65,52 @@ bool hasEntry(const std::vector<std::pair<va_t, std::string>> &Functions,
               va_t Address) {
   return std::any_of(Functions.begin(), Functions.end(),
                      [&](const auto &F) { return F.first == Address; });
+}
+
+TEST(X64FunctionAddresses, RelocatedNeighbourDoesNotExtendAnUnsizedLeaf) {
+  auto Img = peImage();
+  const va_t Next = Img.Entry + 0x10;
+  // A compact .pdata index only bounds the search. Neither leaf has a row.
+  Img.COFFPDataRecords.push_back({0x140, 0x150, 0x2000, 0x3000});
+  auto *Code = Img.Segments.front().Data.data() + (Img.Entry - Img.Base);
+  const uint8_t Integer[] = {0x48, 0x8b, 0x41, 0x18,
+                             0xc3}; // mov rax,[rcx+24]; ret
+  const uint8_t Floating[] = {0xf3, 0x0f, 0x10, 0x41, 0x20, 0xc3};
+  std::copy(std::begin(Integer), std::end(Integer), Code);
+  std::copy(std::begin(Floating), std::end(Floating), Code + 0x10);
+
+  Segment Data;
+  Data.VA = Img.Base + 0x1000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Size = sizeof(uint64_t);
+  Data.Data.resize(Data.Size);
+  writeLE<uint64_t>(Data.Data.data(), Next);
+  Img.CodePtrRelocSlots.insert(Data.VA);
+  Img.Segments.push_back(std::move(Data));
+
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  auto HasNext = [&](va_t Start) {
+    const LowFunc Func = CFGBuilder().build(Img, Dec, Start);
+    return std::any_of(Func.Blocks.begin(), Func.Blocks.end(),
+                       [&](const LowBlock &B) { return B.StartAddr == Next; });
+  };
+  EXPECT_FALSE(HasNext(Img.Entry));
+  EXPECT_TRUE(HasNext(Next));
+
+  // A precise owner changes the data pointer into a valid interior root.
+  Img.KnownCodeRanges.emplace_back(Img.Entry, Next + sizeof(Floating));
+  EXPECT_TRUE(HasNext(Img.Entry));
+  Img.KnownCodeRanges.clear();
+
+  // A real branch and a local address reference remain independent evidence.
+  Code = Img.Segments.front().Data.data() + (Img.Entry - Img.Base);
+  Code[0] = 0x74; // je Next
+  Code[1] = 0x0e;
+  Code[2] = 0xc3;
+  EXPECT_TRUE(HasNext(Img.Entry));
+  addressInsn(Img, Img.Entry, Next);
+  EXPECT_TRUE(HasNext(Img.Entry));
 }
 
 TEST(X64FunctionAddresses, TakingADeclaredDispatchAddressPreservesItsEntry) {

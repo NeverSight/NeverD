@@ -80,6 +80,13 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   switch (Kind) {
   case ServiceKind::Getcwd:
     return getWorkingDirectory(A0, A1, Result);
+  case ServiceKind::Umask: {
+    if (!Options->DirectoryCreation)
+      return unsupported(Result, "umask requires directory_creation");
+    const auto Previous = creationMask();
+    CreationMask = uint32_t(A0) & FileRWXModeBits;
+    return Previous;
+  }
   case ServiceKind::Mkdir:
     return makeDirectory(AtCurrentDirectory, A0, A1, Result);
   case ServiceKind::MkdirAt:

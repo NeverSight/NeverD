@@ -209,6 +209,8 @@ inline constexpr int kJumpDialogWidth = 980;
 inline constexpr int kJumpDialogHeight = 480;
 /// The match list's first width; the preview takes the rest.
 inline constexpr int kJumpDialogListWidth = 320;
+/// Keep a row of overlap and still page farther than a single arrow step.
+inline constexpr int kJumpDialogPageRows = 3;
 
 // tools/neverd-gui/app/ListingView.cpp
 inline constexpr int kListingViewPrefetchMargin = 80;

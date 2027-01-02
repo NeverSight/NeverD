@@ -3622,15 +3622,6 @@ TEST(WindowsEHModesCorpus, LocalUnwindExitsKeepTheirLoopRegionsStructured) {
   }
 }
 
-/// The text of the block LLVM C prints under \p Label, to the next label.
-StringRef llvmcBlock(StringRef Function, StringRef Label) {
-  const size_t Start = Function.find(("\n" + Label + ":\n").str());
-  if (Start == StringRef::npos)
-    return {};
-  const size_t End = Function.find("\nL_", Start + 1);
-  return Function.slice(Start + 1, End);
-}
-
 // The same two functions through LLVM C, which prints each block inside the
 // scopes it runs in. 0x140003870's `__finally`, `__except` and outer
 // `__finally` rows guard one range twice over, and both functions leave by
@@ -3670,21 +3661,33 @@ TEST(WindowsEHModesCorpus, LLVMCPlacesLocalUnwindHandlersUnderRepeatedRanges) {
   }
 
   const std::string Loop = DefinitionOf("sub_140003870");
-  EXPECT_TRUE(
-      StringRef(Loop).contains("} __except (EXCEPTION_EXECUTE_HANDLER) {"))
+  // The inner unwind is now a fallthrough, not a labelled block.
+  // Check both paths through the finally. The normal call is after
+  // its own clause and still inside the enclosing except and finally.
+  const auto [Protected, Resume] =
+      StringRef(Loop).split("\nL_bb_3_seh_unwind_seh_cont_seh_unwind:\n");
+  ASSERT_FALSE(Resume.empty()) << Loop;
+  EXPECT_EQ(occurrencesIn(Protected, "sub_140005DA0();"), 2u) << Loop;
+  EXPECT_TRUE(Protected.contains(R"(neverd_seh_normal = 1;
+            } __finally {
+                if (!neverd_seh_normal) {
+                    sub_140005DA0();
+                }
+            }
+            neverd_seh_normal = 0;
+            sub_140005DA0();
+            neverd_seh_normal = 1;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {)"))
       << Loop;
-  const StringRef Inner = llvmcBlock(Loop, "L_bb_3_seh_unwind");
-  ASSERT_FALSE(Inner.empty()) << Loop;
-  EXPECT_EQ(occurrencesIn(Inner, "sub_140005DA0();"), 1u) << Inner.str();
-  EXPECT_LT(Inner.find("sub_140005DA0();"),
-            Inner.find("} __except (EXCEPTION_EXECUTE_HANDLER) {"))
-      << Inner.str();
-  EXPECT_LT(Inner.find("} __finally {"), Inner.find("sub_140005DBA();"))
-      << Inner.str();
-  const StringRef Outer =
-      llvmcBlock(Loop, "L_bb_3_seh_unwind_seh_cont_seh_unwind");
-  ASSERT_FALSE(Outer.empty()) << Loop;
-  EXPECT_TRUE(Outer.contains("\n    sub_140005DBA();\n")) << Outer.str();
+  EXPECT_EQ(occurrencesIn(Protected, "sub_140005DBA();"), 1u) << Loop;
+  EXPECT_LT(Protected.find("} __except ("), Protected.rfind("} __finally {"))
+      << Loop;
+  EXPECT_LT(Protected.rfind("} __finally {"),
+            Protected.find("sub_140005DBA();"))
+      << Loop;
+
+  const StringRef Outer = Resume.split("\nL_").first;
+  EXPECT_TRUE(Outer.starts_with("    sub_140005DBA();\n")) << Outer.str();
   EXPECT_FALSE(Outer.contains("__try")) << Outer.str();
 }
 

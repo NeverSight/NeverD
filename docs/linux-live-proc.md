@@ -41,6 +41,12 @@ refills; an already buffered record remains readable.
 
 Status emits only fields with modeled meaning: Name, State, Tgid, Pid, PPid,
 TracerPid, Uid, Gid, FDSize, VmSize and Threads. The model has no guest tracer.
+When `linux_files.directory_creation` supplies an initial mask, live tasks
+also show the shared [`Umask` field](https://github.com/torvalds/linux/blob/v6.12/fs/proc/array.c#L161-L172)
+as four octal digits. After `umask`, rewind or reopen `status` to read a
+fresh record. A short read keeps the remaining bytes from the old record.
+A finished task has [released its file system context](https://github.com/torvalds/linux/blob/v6.12/kernel/exit.c#L878-L882)
+and omits this field.
 Waiting means a cooperative join, once, mutex or sleep wait, and a finished
 group leader is retained as a zombie while children remain. RSS, capabilities,
 signal masks, cgroups and resource statistics are **not** inferred or printed

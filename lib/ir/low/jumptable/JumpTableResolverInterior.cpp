@@ -215,9 +215,28 @@ void CFGBuilder::exploreAddressTakenRoots(const BinaryImage &Img,
   // Function ownership remains local and is checked after each graph extension.
   std::set<va_t> RelocationCandidates;
   std::map<va_t, std::set<va_t>> RelocationSources;
+  // On Win64, many independent frameless leaves can precede the next
+  // .pdata entry. A data pointer to one of them does not make it a second
+  // entry of a straight-line leaf that has already returned. Narrow only the
+  // image-wide pointer query. Keep precise owners, local references, and
+  // functions with transfers (including computed jumps) on the normal path.
+  va_t RelocationEnd = CurrentFuncRange->second;
+  if (CurrentFuncIsFramelessLeaf && !AuthoritativeCurrentFuncRange &&
+      DiscoveredCodeRefs.empty() && !Insns.empty() &&
+      DecodeFailureAddresses.empty() &&
+      UnsupportedInstructionAddresses.empty() &&
+      TruncatedPathAddresses.empty()) {
+    const auto &Last = Insns.rbegin()->second;
+    const auto Transfers = [](const auto &Item) {
+      return Item.second.IsBranch || Item.second.IsCall;
+    };
+    if (Last.IsRet && !Last.IsOpaqueTerminator && Last.Addr < RelocationEnd &&
+        Last.Size < RelocationEnd - Last.Addr &&
+        llvm::none_of(Insns, Transfers))
+      RelocationEnd = Last.Addr + Last.Size;
+  }
   absoluteRelocationRootIndex(Img).collectOrdinarySources(
-      Img, CurrentFuncRange->first, CurrentFuncRange->second,
-      RelocationSources);
+      Img, CurrentFuncRange->first, RelocationEnd, RelocationSources);
   if (!RelocationSources.empty() && Img.isArm64e()) {
     // The old entry is just a branch to a separately owned body. A rebased
     // pointer into the bytes after it supplies an address, but no CFG edge

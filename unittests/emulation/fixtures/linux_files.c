@@ -11,6 +11,7 @@ static const U64 UserLimit = 0x0001000000000000UL;
 enum {
   FaccessAt = 48,
   MkdirAt = 34,
+  Umask = 166,
   UnlinkAt = 35,
   RenameAt = 38,
   OpenAt = 56,
@@ -39,6 +40,7 @@ static const U64 UserLimit = 0x0000800000000000UL;
 enum {
   FaccessAt = 269,
   MkdirAt = 258,
+  Umask = 95,
   UnlinkAt = 263,
   RenameAt = 264,
   OpenAt = 257,
@@ -863,6 +865,30 @@ U64 files_creation_raw(void) {
   return creation_verify(old, created, &Before);
 }
 
+static U64 mask_creation(U64 Previous) {
+  struct FileStatus Before, File, Dir;
+  CHECK(Previous, 0022);
+  CHECK(creation_prepare(&Before), 3);
+  U64 FD = raw(OpenAt, -1UL, (U64)Path, 0102, 0666);
+  CHECK(FD, 4);
+  CHECK(raw(Umask, 0027, 0, 0, 0), 0077);
+  const char *Child = "/fixture/child";
+  CHECK(raw(MkdirAt, -1UL, (U64)Child, 01777, 0), 0);
+  CHECK(raw(Umask, ~0UL, 0, 0, 0), 0027);
+  CHECK(raw(Umask, 0, 0, 0, 0), 0777);
+  CHECK(raw(Fstat, FD, (U64)&File, 0, 0), 0);
+  CHECK(File.Mode, 0100600);
+  CHECK(raw(FstatAt, -1UL, (U64)Child, (U64)&Dir, 0), 0);
+  CHECK(Dir.Mode, 0041750);
+  CHECK(raw(Close, FD, 0, 0, 0), 0);
+  CHECK(raw(Close, 3, 0, 0, 0), 0);
+  return 0;
+}
+
+U64 files_umask_raw(void) {
+  return mask_creation(raw(Umask, 0xffff0000fffffe00UL | 0077, 0, 0, 0));
+}
+
 static U64 counted_raw_open(U64 Mode) {
   (void)Mode;
   return raw(OpenAt, -1UL, (U64)Path, 0102, 0666);
@@ -1485,6 +1511,31 @@ extern int pthread_join(U64, void **);
 extern void *dlopen(const char *, int);
 extern void *dlsym(void *, const char *);
 extern int dlclose(void *);
+extern U32 umask(U32);
+
+U64 files_umask(U64 Route) {
+  if (Route == 0)
+    return files_umask_raw();
+  U32 (*Call)(U32) = umask;
+  void *Library = 0;
+  if (Route == 3) {
+    Library = dlopen("libfiles.so", 2);
+    if (!Library)
+      return 97;
+    Call = (U32 (*)(U32))dlsym(Library, "umask");
+    if (!Call)
+      return 98;
+  }
+  *__errno() = 73;
+  U32 Mask = 0xfffffe00U | 0077;
+  U64 Previous = Route == 2 ? (U64)syscall(Umask, (U64)Mask) : Call(Mask);
+  CHECK(*__errno(), 73);
+  CHECK(mask_creation(Previous), 0);
+  CHECK(umask(0022), 0);
+  if (Library)
+    CHECK(dlclose(Library), 0);
+  return 0;
+}
 
 U64 files_read_chk_sequence(U64 Mode) {
   I64 (*Checked)(int, void *, U64, U64) = __read_chk;
@@ -2216,6 +2267,7 @@ void process_main(U64 *Stack) {
   U64 Status = Mode == 'w'   ? files_writev_raw()
                : Mode == 'M' ? files_creation_counted_raw()
                : Mode == 'N' ? files_creation_raw()
+               : Mode == 'u' ? files_umask_raw()
                : Mode == 'Q' ? files_rename_raw()
                : Mode == 'T' ? files_rename_reuse(0)
                : Mode == '1' ? files_rename_fdinfo(0)

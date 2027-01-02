@@ -398,6 +398,10 @@ TEST_F(NativePointerRelocationBoundary,
                  {Optimization, "-fno-stack-protector", "-no-pie", "-nostdlib",
                   "-Wl,-e,neverd_test_start", Input.string(), Harness.string(),
                   "-o", Program.string()});
+        if (Compiled.exitCode != 0 && Input.extension() == ".ll" &&
+            (Compiled.err.find("captures(") != std::string::npos || Compiled.err.find("expected ')'") != std::string::npos))
+          GTEST_SKIP() << "host clang cannot parse newer LLVM IR attributes: "
+                       << Compiled.err;
         ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err;
         const auto Executed = exec(Program.string(), {});
         EXPECT_EQ(Executed.exitCode, 0) << Executed.err;

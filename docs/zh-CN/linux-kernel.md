@@ -436,7 +436,7 @@ PY
 
 启动后先读取 `created`，再逐条发送命令并等待对应回复。`run` 在独立线程中执行，提前关闭输入或发送 `quit` 会请求暂停。
 
-内核函数可以通过名称 `symbol` 或链接镜像中的绝对地址 `entry` 选择。地址建议写成十六进制字符串。省略两者只准备映射，不调用启动入口。也可以在 `run` 中加入 `"pause_stages":["loaded"]`，先用 `lookup` 取得地址，再按[运行时模块接口](runtime-modules.md)发送 `invoke`。i386、x86-64 和 arm64 依次使用 `linux_kernel_i386`、`sysv_amd64` 和 `aapcs64`，可传入缓冲区并读取返回后的内容。
+内核函数可以通过名称 `symbol` 或链接镜像中的绝对地址 `entry` 选择。地址建议写成十六进制字符串。省略两者只准备映射，不调用启动入口。也可以在 `run` 中加入 `"pause_stages":["loaded"]`，先用 `lookup` 取得地址，再按[运行时模块接口](runtime-modules.md)发送 `invoke`。i386、x86-64 和 arm64 分别使用 `linux_kernel_i386`、`sysv_amd64` 和 `aapcs64`，可传入缓冲区并读取返回后的内容。i386 需要全部参数走栈时使用 `linux_kernel_i386_cdecl`。
 
 对 arm64 原始 Image，静态分析保留输入坐标。执行时优先采用镜像内能确认的链接基址。缺少这项证据且基址为零时，来宾映射从 `0x40000000` 开始，避开 CPU 的异常向量和入口页。发生平移时，报告同时给出 `analysis_base` 和 `base`。将静态地址换算为来宾地址的公式是 `base + (静态地址 - analysis_base)`。初始 `entry` 若未指向来宾可执行代码，也可使用静态地址。嵌套调用请使用 `lookup` 返回的来宾地址。
 
@@ -467,11 +467,29 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   build/unittests/emulation/kernel-fixtures/I386-linked-O2.elf
 ```
 
-嵌套调用指定 `linux_kernel_i386`。普通参数和默认返回值各占一个无符号 32 位字。负数使用相应的位模式。[Linux i386 的编译选项](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)使用 [regparm(3)](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)。前三个字依次放在 EAX、EDX、ECX。栈上参数紧跟在返回地址之后，按 4 字节对齐。
+嵌套调用普通 i386 函数时指定 `linux_kernel_i386`。普通参数和默认返回值各占一个无符号 32 位字。负数使用相应的位模式。[Linux i386 的编译选项](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)使用 [regparm(3)](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)。前三个字依次放在 EAX、EDX、ECX。栈上参数紧跟在返回地址之后，按 4 字节对齐。
 
-在环境或 `invoke` 的参数列表中用 `{"u64":"0x8000000000000005"}` 声明 64 位整数。即使数值较小，也要按函数签名声明宽度。低字在前，高字在后。如果只剩 ECX 可用，[整个双字都会放在栈上](https://github.com/llvm/llvm-project/blob/release/21.x/clang/lib/CodeGen/Targets/X86.cpp#L581-L610)，后续参数也都在栈上。空出的 ECX 槽计入 64 个字的上限。默认只读取 EAX，设置 `"return_u64":true` 可合并 EDX 和 EAX。`init_module` 固定返回有符号 32 位状态。x86-64 和 arm64 上的 `u64` 只占一个字，返回值本身就是 64 位。该接口不处理变参、全栈传参、聚合类型或浮点签名。
+在环境或 `invoke` 的参数列表中用 `{"u64":"0x8000000000000005"}` 声明 64 位整数。即使数值较小，也要按函数签名声明宽度。低字在前，高字在后。如果只剩 ECX 可用，[整个双字都会放在栈上](https://github.com/llvm/llvm-project/blob/release/21.x/clang/lib/CodeGen/Targets/X86.cpp#L581-L610)，后续参数也都在栈上。空出的 ECX 槽计入 64 个字的上限。默认只读取 EAX，设置 `"return_u64":true` 可合并 EDX 和 EAX。`init_module` 固定返回有符号 32 位状态。x86-64 和 arm64 上的 `u64` 只占一个字，返回值本身就是 64 位。
 
-以下示例把 `I386-linked-O2.elf` 绑定为 `core`。前两个单字参数占用 EAX 和 EDX，第三个双字参数及最后一个单字参数放在栈上，预期 `return_value` 为 `"0x9234567900000002"`。
+调用 i386 的 [asmlinkage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/linkage.h#L18) 函数或[可变参数函数](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)时，选择 `linux_kernel_i386_cdecl`。第一个字位于 ESP + 4。每个 `u64` 连续占两个栈槽，低字在前。可变参数需按整数提升后的宽度传入，不支持聚合类型和浮点参数。此设置只作用于指定的入口，函数内调用的内核助手仍按各自的约定传参。
+
+将 `I386-services-O2.ko` 绑定为 `core`。下例中的 `stack_sum` 调用 `strlen` 后返回 `0x123456798765432C`。`entry_abi` 仅用于明确指定符号或镜像地址的 i386 调用，不用于模块初始化。嵌套调用需在 `invoke` 自己的参数中填写 `"abi":"linux_kernel_i386_cdecl"`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "stack_sum",
+    "entry_abi": "linux_kernel_i386_cdecl",
+    "arguments": [1, 2, {"u64": "0x1234567887654321"}, 4],
+    "return_u64": true
+  }
+}
+```
+
+以下示例使用默认的 regparm(3) 约定，把 `I386-linked-O2.elf` 绑定为 `core`。前两个单字参数占用 EAX 和 EDX，第三个双字参数及最后一个单字参数放在栈上，预期 `return_value` 为 `"0x9234567900000002"`。
 
 ```json
 {
@@ -775,6 +793,29 @@ i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参�
 - 使用无修饰的 `%p` 须将 `driver_policy.pointer_ids` 设为 `"pending"`，模拟[启动早期的占位符](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L763-L786)。i386 输出 `(ptrval)`，LP64 输出 `(____ptrval____)`，空指针与错误指针以完整宽度的十六进制输出。此过程不使用宿主指针，未支持的指针扩展仍会停止执行。
 
 [动态调试接口](https://github.com/torvalds/linux/blob/v6.1/lib/dynamic_debug.c) `__dynamic_pr_debug` 和 `__dynamic_dev_dbg` 会把正文记为 7 级，并保留调用方的非零 `debug_descriptor` 地址。设备接口还会记录 `device`，包括空设备。仅在来宾代码实际进入日志分支时记录，不修改静态键、不读取描述符标志，也不合成源文件、驱动或任务前缀。
+
+### 核对限流日志
+
+在 i386、x86-64 或 arm64 上把 `time-O2.ko` 绑定为 `demo`。测试函数跨越时钟回绕点调用两次 `___ratelimit`，成功时返回 42，`printk` 中出现一条级别 4 的 `rate_sample: 1 callbacks suppressed`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_rate_printed",
+    "cpu": {"backend": "unicorn"},
+    "arguments": ["0x60000000"],
+    "heap": {"size": 4096, "fill": 0},
+    "jiffies": 3,
+    "ratelimit_layout": {"lock_size": 4, "flags_first": false, "counter": "printed"}
+  }
+}
+```
+
+模块直接调用该函数时，可填 `"ratelimit_layout": "btf"`，用 `prepare_linux_kernel.py --driver-layouts` 从匹配的 BTF 提取布局。报告会回显实际采用的布局。手填时，`lock_size` 是原始自旋锁的字节数。分别核对 `flags` 是否排在 `begin` 前，以及内核使用[已打印次数](https://github.com/torvalds/linux/blob/v6.12/lib/ratelimit.c)还是[剩余额度](https://github.com/torvalds/linux/blob/v6.18/lib/ratelimit.c)。后者用 `"counter": "remaining"`，要求 `"flags_first": true` 和原子计数器。
+
+每个来宾状态独立计数。恰好到期时仍沿用原窗口，超过期限才重置。启用释放时汇报的标志后，抑制次数留给调用者处理。锁忙时无法刷新窗口，只有原子计数布局能继续消耗可用额度或增加抑制次数。需配置 `jiffies`，计数器限非负有符号整数，锁需内嵌 qspinlock。模型只处理单个调用者，保留锁的调试字段，日志留在本次执行的报告中，不执行锁依赖检查或后台控制台写入。
 
 ### 检查网络设备日志
 
@@ -2151,9 +2192,9 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 
 真实模块可通过 `--current-task` 推导 [arm64 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/include/asm/thread_info.h#L21-L38)偏移（8 或 16）并设置空闲的重新调度标志。这里和下一个示例都要求非 RT 的进程上下文，没有待处理软中断和重新调度请求。[恢复助手](https://github.com/torvalds/linux/blob/v6.1/kernel/softirq.c#L347-L379)和 `__local_bh_disable_ip` 只接受步长 `0x200`。下溢、上溢、其他抢占状态或切换任务会停止调用。`enables` 和 `disables` 只统计实际进入助手的次数，内联指令不计入。
 
-### 跟踪 x86-64 的软中断禁用计数
+### 跟踪 i386 和 x86-64 的软中断禁用计数
 
-将 `X64-softirq-O2.ko` 绑定为 `demo`。来宾进行相同的嵌套计数检查，成功时返回 42。
+将 `I386-softirq-O2.ko` 或 `X64-softirq-O2.ko` 绑定为 `demo`。来宾进行相同的嵌套计数检查，成功时返回 42。
 
 ```json
 {
@@ -2170,7 +2211,56 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 }
 ```
 
-[x86-64 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)位于 `per_cpu` 中 GS 相对寻址的 4 字节 `__preempt_count`。测试模块使用偏移 8，并将第 31 位置 1。报告包含实际来宾地址和两种助手的调用次数。
+[x86 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)是 `per_cpu` 中的 4 字节 `__preempt_count`。i386 相对 FS 寻址，x86-64 相对 GS 寻址。测试模块使用偏移 8，并将第 31 位置 1。报告包含实际来宾地址和两种助手的调用次数。
+
+### 下半部屏蔽与自旋锁、读写锁
+
+将 `I386-softirq-O2.ko` 或 `X64-softirq-O2.ko` 绑定为 `demo`。来宾会嵌套加锁、尝试取得已占用的锁，再逐一解锁。核对锁字和计数后返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_bh_locks",
+    "arguments": [513, 8],
+    "per_cpu": {"size": 4096, "bytes_hex": "000000000000000000000080"},
+    "import_data": {"__preempt_count": {"size": 4, "per_cpu_offset": 8}},
+    "driver_policy": {
+      "need_resched": false,
+      "softirqs": {"pending": 0, "lock_offset": 513}
+    },
+    "spinlock_layout": "qspinlock",
+    "rwlock_layout": "qrwlock"
+  }
+}
+```
+
+根据模块编译时的 [SOFTIRQ_LOCK_OFFSET](https://github.com/torvalds/linux/blob/v6.12/include/linux/preempt.h#L155-L163) 设置 `lock_offset`。开启 `CONFIG_PREEMPT_COUNT=y` 时填 513，关闭时填 512。示例中来宾的第一个参数也要使用相同值。arm64 请沿用上文的 `current_task` 和 `preempt_count_offset` 设置，省略 `per_cpu` 和 `import_data`。如果 x86 模块没有导入 `__preempt_count`，可用 `softirqs.per_cpu_offset` 指定 `per_cpu` 中单独预留的四字节槽。
+
+上述配置支持所选布局的[自旋锁](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h#L114-L165)和[读写锁](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)导入 `_raw_*_lock_bh`、`_raw_*_unlock_bh`。锁和计数一同更新。`_raw_spin_trylock_bh` 遇到忙锁时返回零，锁与计数都保持原值，报告记录一次屏蔽和一次恢复。报告只统计模型处理的调用，内联操作请查看来宾计数。不支持待处理的软中断、重新调度和 RT 布局。
+
+### 读取驱动、总线或设备类名称
+
+把 `X64-device_names-O2.ko` 绑定为 `demo`。这个独立模块检查名称的选择顺序，成功时返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_driver_name",
+    "arguments": [0],
+    "device_name_layout": {"driver": 16, "bus": 8, "class": 24}
+  }
+}
+```
+
+三个数字分别是 `struct device` 中互不重叠、按指针宽度对齐的字段字节偏移。示例值来自这个测试模块。对 `I386-device_names-O2.ko` 请依次使用 8、4、12。真实模块可以在选项文件中将 `device_name_layout` 设为 `"btf"`，并向 `prepare_linux_kernel.py` 传入 `--driver-layouts`。脚本会检查直接导入、三个指针的类型，以及每个所指结构开头的 `const char *name` 字段。缺少 BTF 时，可从相同的构建中取得三个偏移并省略 `--driver-layouts`。
+
+[Linux 的 `dev_driver_string`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L2249-L2267) 按驱动、总线、设备类的顺序选择第一个存在的对象。服务只读取这条路径，直接返回该对象的来宾名称指针，即使它是空指针。若三个对象均不存在，则返回指向只读空字符串的稳定指针。使用结果期间，设备、相关对象和名称都应保留在来宾内存中。这个操作不会注册或绑定驱动。
 
 ### 分配并复用小整数 ID
 
@@ -2647,6 +2737,46 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 - `pm_runtime_get_if_active` 的 `ignore_usage_count` 在[双参数接口](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/linux/pm_runtime.h)中填写布尔值，在[单参数接口](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/pm_runtime.h)中填写 `"implicit"`。`pm_runtime_get_if_in_use` 只对已有引用的活动设备增加计数。它作为独立导入时只能与单参数接口配合使用。旧版内核将它内联为 `pm_runtime_get_if_active(dev, false)`。
 
 模型适用于状态稳定、配置普通回调、无活动父设备或供应方依赖的设备，不实际运行回调、工作队列或计时器，不维护时间统计，也不控制硬件。未配对的释放、尚在切换的状态和未生效的回调观测会停止执行。报告给出 `transactions` 与 `consumed`。
+
+### 回放 USB 接口电源管理
+
+使用同一模块的 `guest_usb_pm` 入口。它先验证恢复失败后引用计数是否回滚，重试成功后交替使用同步和异步接口。来宾代码检查两个设备的内存，成功时返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_usb_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "monotonic_ns": "0x123456789abcdef0",
+    "runtime_pm": {
+      "layout": {
+        "usage_count":16, "disable_depth":20, "runtime_status":24,
+        "last_status":28, "runtime_error":32, "usb_interface_dev":16,
+        "device_parent":8, "last_busy":40
+      },
+      "transactions": [
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}
+      ]
+    }
+  }
+}
+```
+
+- 对[这些 USB 接口](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/driver.c)，`device` 填 `&intf->dev`。来宾传入 `intf`，两者相差 `usb_interface_dev` 字节，其余偏移均相对 `struct device`。`--driver-layouts` 可从 BTF 推断三个新增偏移。若接口内嵌的是另一份设备类型，脚本会逐一核对用到的字段。
+- `usb_autopm_get_interface` 和 `usb_autopm_get_interface_async` 成功返回零，失败时归还本次获取的引用。`usb_autopm_put_interface` 可用 `defer` 表示推迟，也可提供同步空闲回调的 `errno`。异步获取和归还成功时只改引用计数，保留当前电源状态，不调度工作线程。
+- `usb_autopm_get_interface_no_resume` 增加引用但不恢复设备。`usb_autopm_put_interface_no_suspend` 仅在计数为正时减一，不触发空闲处理。以上两项和所有 USB 归还操作都要指定 `parent` 并配置 `monotonic_ns`。模型按 `device_parent` 偏移核对 `intf->dev.parent`，再按 `last_busy` 偏移写父设备的 64 位 `power.last_busy`。指针不符时两个设备都保持原值，事务也不会被消耗。
 
 ### 回放自动挂起策略
 
@@ -4368,7 +4498,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 `_raw_spin_lock_irqsave` 和 `_raw_spin_unlock_irqrestore` 配对保存和恢复[来宾中断掩码](#保存与恢复中断掩码)。`_raw_spin_lock_irq` 和 `_raw_spin_unlock_irq` 分别无条件屏蔽和开启中断。i386 的 [`regparm(3)`](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L105-L116) 用 EAX 传入锁地址。保存时用 EAX 返回标志位，恢复时用 EDX 传入标志位。受检 CPU 执行掩码指令并计入指令预算。调用必须从入口首字节开始。
 
-该模型限单个同步调用者，不修改抢占计数，不调度等待者，不模拟下半部或 lockdep，也不支持 RT 或调试版布局。配置 `kernel_id` 时应省略此字段，使用所链接的内核实现。
+该模型限单个同步调用者。只有配置 `softirqs.lock_offset` 的 `_bh` 调用调整抢占计数。不支持等待者调度、lockdep、RT 或调试版布局。配置 `kernel_id` 时应省略此字段，使用所链接的内核实现。
 
 ### 执行排队读写锁操作
 
@@ -4390,7 +4520,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 - `_raw_read_lock`、`_raw_read_trylock`、`_raw_read_unlock` 按[内核计数规则](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114)每次增减 512。写锁占用低字节，值为 `0xff`。读写冲突时，尝试加锁返回零，两个字都保持原值。
 - i386、x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。
-- 此模型只有一个同步调用者。需要阻塞、解锁类型不符、读计数溢出、有写者等待或等待锁非空时均停止。不会修改抢占计数、调度等待者或处理下半部，不支持 RT 和调试锁布局。
+- 此模型只有一个同步调用者。需要阻塞、解锁类型不符、读计数溢出、有写者等待或等待锁非空时均停止。只有配置 `softirqs.lock_offset` 的 `_bh` 调用调整抢占计数。不支持等待者调度、RT 和调试锁布局。
 
 ### 执行模块中的互斥锁操作
 
@@ -5363,6 +5493,13 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 同时指定 `--backend` 和 `--edge-cases`，脚本会额外调用来宾的 `int_sqrt` 19 次，逐项与 Python 的 `math.isqrt` 核对。用例覆盖零、完全平方数及其相邻值、符号位两侧和无符号最大值。i386 按 32 位字长验证，x86-64 和 arm64 按 64 位验证。`sqrt_cases` 只统计这些额外调用。
 
 同时指定 `--backend` 和 `--memory-ops`，脚本会调用镜像中的 `memset`、`memcpy`、`memmove` 和 `memcmp`。四个符号都必须能解析。检查覆盖零长度、未对齐地址、大块清零、两个方向的重叠移动和无符号字节比较。脚本核对整个缓冲区及两端未写入区域，检查返回指针和比较结果的符号。`memory_ops` 按函数给出调用次数。
+
+为 i386、x86-64 或 arm64 镜像同时指定 `--backend` 和 `--snprintf`，需要能解析[两个格式化函数](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L2772-L2823)。`formatted_output` 分别统计 28 次 `snprintf` 和 28 次 `scnprintf` 调用。前者返回完整输出所需的字节数，后者返回实际写入的字节数，均不含结束符。检查覆盖零容量、截断、动态宽度和精度、整数提升与 64 位参数，并逐次核对整个目标缓冲区及两个输入缓冲区。i386 使用 `linux_kernel_i386_cdecl`。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --snprintf /images/kernel
+```
 
 同时指定 `--backend` 和 `--byte-search`，脚本会调用镜像中的 `memchr`、`memchr_inv` 和 `memscan`，能解析 `bcmp` 时还会验证二进制相等性。检查覆盖首个匹配或不同字节、零长度、未命中时的指针、未对齐缓冲区和内嵌零字节之后的差异。每次调用都核对整个输入区保持不变。
 

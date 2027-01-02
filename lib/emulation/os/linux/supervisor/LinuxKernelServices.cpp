@@ -97,15 +97,16 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   // Fixed signatures use the i386 regparm bank. Variadic calls and
   // queue allocation use stack slots for the whole argument list.
   const bool TimeHelper =
-      Name == "round_jiffies" || Name == "round_jiffies_up" ||
-      Name == "round_jiffies_relative" || Name == "round_jiffies_up_relative" ||
-      Name == "get_jiffies_64" || Name.starts_with("ktime_get") ||
-      Name == "__ktime_get_real_seconds" || Name == "ns_to_timespec64" ||
-      Name.starts_with("jiffies_to_") || Name.ends_with("_to_jiffies") ||
-      Name == "nsecs_to_jiffies64" || Name == "mktime64" ||
-      Name == "time64_to_tm" || Name == "rtc_time64_to_tm" ||
-      Name == "rtc_tm_to_time64" || Name == "rtc_valid_tm" ||
-      Name == "rtc_month_days" || Name == "rtc_year_days";
+      Name == "___ratelimit" || Name == "round_jiffies" ||
+      Name == "round_jiffies_up" || Name == "round_jiffies_relative" ||
+      Name == "round_jiffies_up_relative" || Name == "get_jiffies_64" ||
+      Name.starts_with("ktime_get") || Name == "__ktime_get_real_seconds" ||
+      Name == "ns_to_timespec64" || Name.starts_with("jiffies_to_") ||
+      Name.ends_with("_to_jiffies") || Name == "nsecs_to_jiffies64" ||
+      Name == "mktime64" || Name == "time64_to_tm" ||
+      Name == "rtc_time64_to_tm" || Name == "rtc_tm_to_time64" ||
+      Name == "rtc_valid_tm" || Name == "rtc_month_days" ||
+      Name == "rtc_year_days";
   const bool Delay = !Delays.empty() &&
                      (Name == "msleep" || Name == "msleep_interruptible" ||
                       Name.starts_with("usleep_range") ||
@@ -132,7 +133,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       (Name.starts_with("regulator_") || Name.starts_with("devm_regulator_"));
   const bool RuntimePMAccess =
       !RuntimePM.Transactions.empty() &&
-      (Name.starts_with("__pm_runtime_") || Name.starts_with("pm_runtime_"));
+      (Name.starts_with("__pm_runtime_") || Name.starts_with("pm_runtime_") ||
+       Name.starts_with("usb_autopm_"));
   const bool ResetAccess =
       !Resets.Transactions.empty() &&
       (Name == "__reset_control_get" || Name == "__devm_reset_control_get" ||
@@ -248,6 +250,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
            .Cases({"get_random_u8", "get_random_u16", "get_random_u32",
                    "get_random_u64", "get_random_bytes"},
                   true)
+           .Cases({"__local_bh_enable_ip", "__local_bh_disable_ip"}, true)
            .Cases({"einj_cxl_is_initialized", "debugfs_create_bool"}, true)
            .Cases({"acpi_get_table", "acpi_get_table_header",
                    "acpi_get_table_by_index", "acpi_put_table",
@@ -305,9 +308,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                   true)
            .Default(false) &&
       !TimeHelper && !Delay && !DeviceLog && !Probe &&
-      !KernelDMI::handles(Name) && !KernelFirmware::isRequest(Name) &&
-      !KernelIOMappings::handles(Name) && !KernelTimers::handles(Name) &&
-      !KernelDeferredWork::handles(Name) &&
+      Name != "dev_driver_string" && !KernelDMI::handles(Name) &&
+      !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
+      !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
     return failure("unsupported i386 kernel helper: " + Name);
   auto Return = [&](llvm::Expected<uint64_t> Value) -> llvm::Error {
@@ -372,6 +375,29 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     if (!V)
       return V.takeError();
     Args[I] = (*V)[0];
+  }
+  if (Name == "dev_driver_string") {
+    if (!DeviceNames)
+      return failure("dev_driver_string requires device_name_layout");
+    const auto Device = Args[0];
+    if (!Device || Device % Info.WordSize)
+      return failure("invalid dev_driver_string device");
+    // Only observe fields Linux actually uses. In particular, a present
+    // driver wins even if its name pointer is null.
+    for (auto Offset :
+         {DeviceNames->Driver, DeviceNames->Bus, DeviceNames->Class}) {
+      if (Device > Info.wordMax() - Offset)
+        return failure("dev_driver_string field overflows the guest address");
+      auto Owner = readKernelPointer(CPU, Device + Offset, Transferred, Name);
+      if (!Owner)
+        return Owner.takeError();
+      if (!*Owner)
+        continue;
+      if (*Owner % Info.WordSize)
+        return failure("unaligned dev_driver_string owner");
+      return Return(readKernelPointer(CPU, *Owner, Transferred, Name));
+    }
+    return Return(DeviceNameLayout::Empty);
   }
   if (DriverPolicy && DriverPolicy->BottomHalves &&
       (Name == "__local_bh_enable_ip" || Name == "__local_bh_disable_ip"))

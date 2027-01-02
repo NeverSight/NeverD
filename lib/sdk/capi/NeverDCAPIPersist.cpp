@@ -1024,8 +1024,8 @@ int neverd_func_edit(neverd_session_t Sess, neverd_va_t Entry,
   else
     S->FunctionAttributeEdits[Entry] = Attributes;
   // Whether a function returns decides how every call to it ends; the notes
-  // change nothing analysis reads, and a declaration only what the
-  // decompiler prints.
+  // change nothing analysis reads. A declaration can change the arguments
+  // read by callers, even when it hides no named prototype.
   if (Attributes.NoReturn != OldNoReturn)
     restartWithUserNoReturn(Sess, S);
   else if (Attributes.Type != OldType)

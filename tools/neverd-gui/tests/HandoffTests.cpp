@@ -956,6 +956,22 @@ private slots:
     panel.setSource({});
     QVERIFY(workspace->prepareClose());
     workspace.reset();
+
+    // The journaled rename now prompts on close, just like a staged note.
+    // Decline an extra save: reopening must find the original receipt.
+    QVERIFY(session.dirty());
+    QVERIFY(!session.hasUncommittedChanges());
+    const auto discardOnClose = [] {
+      auto *box =
+          qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+      QVERIFY(box);
+      auto *discard = box->button(QMessageBox::Discard);
+      if (!discard)
+        box->reject();
+      QVERIFY(discard);
+      discard->click();
+    };
+    QTimer::singleShot(0, &window, discardOnClose);
     session.closeFile();
     QTRY_VERIFY_WITH_TIMEOUT(!session.loaded(), 30000);
     session.open(input);
@@ -984,22 +1000,14 @@ private slots:
     QVERIFY(workspace->reviewInGui(proposal));
     QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
     session.setComment(*address, "private note");
-    QTRY_VERIFY(session.dirty());
+    QTRY_VERIFY(session.hasUncommittedChanges());
+    QVERIFY(session.dirty());
     approval()->button(QMessageBox::Yes)->click();
     QTRY_VERIFY_WITH_TIMEOUT(!workspace->reviewBusy(), 10000);
     QCOMPARE(change()["status"].toString(), "applied");
     QVERIFY(session.dirty());
     const auto epoch = session.epoch();
-    QTimer::singleShot(0, &window, [] {
-      auto *box =
-          qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-      QVERIFY(box);
-      auto *discard = box->button(QMessageBox::Discard);
-      if (!discard)
-        box->reject();
-      QVERIFY(discard);
-      discard->click();
-    });
+    QTimer::singleShot(0, &window, discardOnClose);
     session.closeFile();
     QTRY_VERIFY_WITH_TIMEOUT(!session.loaded() && session.epoch() != epoch,
                              30000);
@@ -1013,6 +1021,8 @@ private slots:
                              20000);
     approval()->button(QMessageBox::Yes)->click();
     QTRY_COMPARE_WITH_TIMEOUT(change()["status"].toString(), "undone", 30000);
+    QVERIFY(session.dirty());
+    QVERIFY(!session.hasUncommittedChanges());
     QCOMPARE(change()["undoReceipt"].toMap()["name"].toString(),
              "ValidatePacket");
     QCOMPARE(bytes(input), original);

@@ -43,6 +43,43 @@ TWICE(ambiguous);
             self.assertIsNone(regs.get("test_busy"))
             self.assertEqual({name for name, sig in regs.items() if sig}, set(found))
 
+    def test_paired_declarations_require_two_literal_suffixes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "printers.h"
+            body = r"""
+#define FUNC(k) show_##k
+#define FORMAT(k) fmt_##k
+#define DECL(t) \
+int FUNC(t)(struct output *out, void *data); \
+extern const char FORMAT(t)[]
+DECL(text);
+DECL(tag);
+"""
+            h.write_text(body + "long show_tag(void);\n", encoding="ascii")
+            self.assertEqual(header_prototypes([h]), {"show_tag": "lv"})
+            regs = {}
+            self.assertEqual(header_prototypes([h], registers=regs),
+                             {"show_text": "iP6outputPv"})
+            self.assertIsNone(regs["show_tag"])
+            for before, after in (
+                ("show_##k", "k##_show"),
+                ("show_##k", "k##k"),
+                ("#define FUNC", "#define show_text other\n#define FUNC"),
+                ("#define FUNC", "#define FUNC(k) other_##k\n#define FUNC"),
+                ("fmt_##k", "show_##k"),
+                ("FORMAT(t)", "OTHER(t)"),
+                ("#define DECL", "#undef FUNC\n#define DECL"),
+                ("#define DECL", "#ifdef OTHER\n#define DECL"),
+                ("void *data", "t *data"),
+                ("FORMAT(t)[]", "FORMAT(t)[]; int extra"),
+                ("DECL(text);", "#define text other\nDECL(text);"),
+                ("DECL(text);", "DECL(tag + 1);"),
+                ("FUNC(t)", "FUNC(other)"),
+            ):
+                with self.subTest(replacement=after):
+                    h.write_text(body.replace(before, after), encoding="ascii")
+                    self.assertEqual(header_prototypes([h], registers={}), {})
+
     def test_c_linkage_guard_preserves_top_level_prototypes(self):
         with tempfile.TemporaryDirectory() as folder:
             h = Path(folder) / "api.h"

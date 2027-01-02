@@ -3,7 +3,7 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
-// Non-variadic word arguments and explicitly declared 64-bit integers.
+// Word arguments and explicitly declared 64-bit integers.
 // No implicit signature classification.
 #ifdef NEVERD_INTEGER_ABI
 // Name, ISA, argument bank, SP, result, link, high result, word, alignment,
@@ -20,6 +20,9 @@ NEVERD_INTEGER_ABI(LinuxKernelAMD64, X64, SysVAMD64, X64SP, X64AX, Invalid,
 // Linux i386 uses -mregparm=3 and aligns the stack to a machine word.
 NEVERD_INTEGER_ABI(LinuxKernelI386, X86, LinuxKernelI386, X86ESP, X86EAX,
                    Invalid, X86EDX, 4, 4, 0, 0)
+// i386 asmlinkage and variadic functions take every argument on the stack.
+NEVERD_INTEGER_ABI(LinuxKernelI386CDecl, X86, Stack, X86ESP, X86EAX, Invalid,
+                   X86EDX, 4, 4, 0, 0)
 #endif
 #ifdef NEVERD_INTEGER_ARGUMENTS
 NEVERD_INTEGER_ARGUMENTS(LinuxKernelI386, X86EAX, X86EDX, X86ECX)

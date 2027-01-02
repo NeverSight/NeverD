@@ -606,9 +606,26 @@ KernelDriverPolicy::decode(const j::Value &Input) {
     const auto *Q = V->getAsObject();
     if (!Q || !P.NoReschedule || Q->getInteger("pending") != 0)
       return failure("softirqs requires pending=0 and need_resched=false");
-    if (auto E = keys(*Q, {"pending", "preempt_count_offset"}))
+    if (auto E = keys(*Q, {"pending", "preempt_count_offset", "per_cpu_offset",
+                           "lock_offset"}))
       return std::move(E);
     auto &B = P.BottomHalves.emplace(SoftIRQ{});
+    if (const auto *V = Q->get("lock_offset")) {
+      auto N = number(V, "lock_offset");
+      if (!N)
+        return N.takeError();
+      if (*N != 0x200 && *N != 0x201)
+        return failure("expected SOFTIRQ_LOCK_OFFSET of 0x200 or 0x201");
+      B.LockOffset = unsigned(*N);
+    }
+    if (const auto *V = Q->get("per_cpu_offset")) {
+      auto N = number(V, "per_cpu_offset");
+      if (!N)
+        return N.takeError();
+      if (*N % 4 || Q->get("preempt_count_offset"))
+        return failure("expected an aligned x86 softirqs.per_cpu_offset");
+      B.PerCPUOffset = *N;
+    }
     if (Q->get("preempt_count_offset")) {
       auto Offset =
           number(Q->get("preempt_count_offset"), "preempt_count_offset");
@@ -687,6 +704,10 @@ j::Object KernelDriverPolicy::report() const {
                 {"disables", "0x" + llvm::utohexstr(B.Disables)}};
     if (B.Offset)
       V["preempt_count_offset"] = B.Offset;
+    if (B.PerCPUOffset)
+      V["per_cpu_offset"] = "0x" + llvm::utohexstr(*B.PerCPUOffset);
+    if (B.LockOffset)
+      V["lock_offset"] = B.LockOffset;
     O["softirqs"] = std::move(V);
   }
 

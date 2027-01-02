@@ -108,18 +108,17 @@ public:
       if (hovered && !contrast)
         face = selected ? mix(selection, Color("ListSelectionText"), 0.04f)
                         : mix(Color("Menu"), selection, 0.56f);
-      p->setPen(contrast
-                    ? QPen(Color(selected ? "Focus" : "MenuSelectionBorder"))
-                    : QPen(Qt::NoPen));
+      // Match the workbench lists: the whole face follows Enter. In high
+      // contrast the fills can coincide, so only hover uses a dashed edge.
+      QPen edge(Qt::NoPen);
+      if (contrast) {
+        edge = QPen(Color(selected ? "Focus" : "MenuSelectionBorder"));
+        if (!selected)
+          edge.setStyle(Qt::DashLine);
+      }
+      p->setPen(edge);
       p->setBrush(face);
       p->drawRoundedRect(QRectF(area).adjusted(0.5, 1, -0.5, -1), 7, 7);
-      // The editor owns focus. Keep Enter's target distinct from a
-      // different row under the pointer, even with identical HC outlines.
-      if (selected) {
-        p->setPen(Qt::NoPen);
-        p->setBrush(Color(contrast ? "Focus" : "IconNavigation"));
-        p->drawRoundedRect(region(3, (area.height() - 14) / 2, 2, 14), 1, 1);
-      }
     }
     const bool identifier = index.data(Identifier).toBool();
     qvariant_cast<QIcon>(index.data(Qt::DecorationRole))

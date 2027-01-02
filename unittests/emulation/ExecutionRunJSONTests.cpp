@@ -277,6 +277,22 @@ TEST(ExecutionJSON, ExplicitU64UsesTheSelectedABISlots) {
   EXPECT_EQ(Native->Arguments.front().Value, UINT64_MAX);
 }
 
+TEST(ExecutionJSON, I386CDeclKeepsContiguousStackArguments) {
+  auto R =
+      guestInvocationFromJSON(R"({"entry":1,"abi":"linux_kernel_i386_cdecl",
+    "arguments":[{"buffer":0},{"value":7},{"u64":"0xFEDCBA9876543210"},
+                 {"value":2}],"buffers":[{"size":8}],"return_u64":true})");
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  EXPECT_EQ(R->ABI, IntegerCallingConvention::LinuxKernelI386CDecl);
+  EXPECT_TRUE(R->ReturnU64);
+  const uint64_t Words[] = {0, 7, 0x76543210, 0xFEDCBA98, 2};
+  ASSERT_EQ(R->Arguments.size(), std::size(Words));
+  for (unsigned I = 0; I < std::size(Words); ++I) {
+    EXPECT_EQ(R->Arguments[I].Value, Words[I]);
+    EXPECT_EQ(bool(R->Arguments[I].Buffer), I == 0);
+  }
+}
+
 TEST(ExecutionJSON, ExpandedI386ArgumentsIncludePaddingInTheWordLimit) {
   std::string Prefix = R"({"entry":1,"abi":"linux_kernel_i386","arguments":[)";
   for (unsigned I = 0; I < (execution_limit::Arguments - 2) / 2; ++I)

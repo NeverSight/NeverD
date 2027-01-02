@@ -7107,6 +7107,78 @@ TEST_F(SessionCAPITest, ARecordedPrototypeSurvivesAnUnavailableBody) {
   EXPECT_FALSE(takeString(neverd_last_error(Session)).empty());
 }
 
+TEST_F(SessionCAPITest,
+       DeclarationPreviewLeavesSolvedAndUnsolvedAnalysisAlone) {
+  const auto Path = write("preview.exe", makePE64("\x48\x89\xc8\xc3"));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  auto &State = *neverd::sdk::toSession(Session);
+  State.Img.Symbols.push_back(neverd::Symbol::makeFunc(Entry, 4));
+  neverd::sdk::SessionTestAccess::resetFunctions(State);
+  ASSERT_EQ(
+      neverd_func_edit(Session, Entry,
+                       R"J({"type":"long long f(long long original_arg)"})J"),
+      0);
+  const auto Edits = takeString(neverd_functions_json(Session));
+  constexpr char Proposal[] = "  long long f(long long proposed_arg)  ";
+  struct Read {
+    neverd_session_t Session;
+    neverd_va_t Entry;
+    const std::string &Edits;
+    std::string Page, Reads;
+  };
+  const auto Render = [](void *Context) {
+    auto &R = *static_cast<Read *>(Context);
+    EXPECT_EQ(neverd_call_summaries_held(R.Session), 0);
+    EXPECT_EQ(takeString(neverd_functions_json(R.Session)), R.Edits);
+    R.Page =
+        takeString(neverd_ir_view_json(R.Session, R.Entry, "source", 0, 200));
+    R.Reads = takeString(neverd_user_reads(R.Session));
+    EXPECT_EQ(neverd_user_reads_hold(R.Session, R.Reads.c_str()), 1);
+  };
+  Read Preview{Session, Entry, Edits, {}, {}};
+  for (const bool Solved : {false, true}) {
+    SCOPED_TRACE(Solved);
+    if (Solved)
+      ASSERT_FALSE(
+          takeString(neverd_prepare_call_summaries_json(Session)).empty());
+    ASSERT_EQ(neverd_call_summaries_held(Session), Solved);
+    const auto Before =
+        takeString(neverd_ir_view_json(Session, Entry, "source", 0, 200));
+    ASSERT_NE(Before.find("original_arg"), std::string::npos);
+    Preview.Page.clear();
+    ASSERT_EQ(neverd_func_preview(Session, Entry, Proposal, Render, &Preview),
+              0);
+    EXPECT_NE(Preview.Page.find("proposed_arg"), std::string::npos);
+    EXPECT_EQ(neverd_user_reads_hold(Session, Preview.Reads.c_str()), 0);
+    EXPECT_EQ(neverd_call_summaries_held(Session), Solved);
+    EXPECT_EQ(takeString(neverd_functions_json(Session)), Edits);
+    EXPECT_EQ(takeString(neverd_ir_view_json(Session, Entry, "source", 0, 200)),
+              Before);
+  }
+  // Invalid input never invokes the reader. A genuine edit, even a parameter
+  // rename, still invalidates the solve and makes the preview's reads current.
+  const auto ProposedPage = std::move(Preview.Page);
+  Preview.Page.clear();
+  EXPECT_EQ(
+      neverd_func_preview(Session, Entry, "not a function", Render, &Preview),
+      -1);
+  EXPECT_EQ(neverd_func_preview(Session, Entry,
+                                "  long long f(long long original_arg)  ",
+                                Render, &Preview),
+            -1);
+  EXPECT_TRUE(Preview.Page.empty());
+  EXPECT_EQ(neverd_call_summaries_held(Session), 1);
+  ASSERT_EQ(
+      neverd_func_edit(Session, Entry,
+                       R"J({"type":"long long f(long long proposed_arg)"})J"),
+      0);
+  EXPECT_EQ(neverd_call_summaries_held(Session), 0);
+  EXPECT_EQ(neverd_user_reads_hold(Session, Preview.Reads.c_str()), 1);
+  EXPECT_EQ(takeString(neverd_ir_view_json(Session, Entry, "source", 0, 200)),
+            ProposedPage);
+}
+
 TEST_F(SessionCAPITest, ADeclarationThatHidesAPrototypeKeepsTheContext) {
   // A caller and the image's own CloseHandle, which the Windows headers
   // declare.
@@ -17190,10 +17262,18 @@ TEST_F(SessionCAPITest, FunctionsThatShareANameAreNumberedAsIDANumbersThem) {
   ASSERT_GE(Second, 0);
   EXPECT_LT(neverd_func_entry(Session, First),
             neverd_func_entry(Session, Second));
-  // Each caller's pseudocode calls its own file's helper, by the name the
-  // listing gives it.
-  for (const auto &[Caller, Callee] :
-       {std::pair{"use_a", "helper("}, std::pair{"use_b", "helper_0("}}) {
+  const neverd_va_t FirstEntry = neverd_func_entry(Session, First);
+  const neverd_va_t SecondEntry = neverd_func_entry(Session, Second);
+  const std::string FirstQualified =
+      "helper_" + llvm::utohexstr(FirstEntry) + "(";
+  const std::string SecondQualified =
+      "helper_" + llvm::utohexstr(SecondEntry) + "(";
+  // Single-function decompilation omits the file-local ELF callees, so both
+  // C backends qualify their link names by entry address rather than sharing
+  // the ambiguous static spelling or using a listing ordinal.
+  for (const auto &[Caller, Expected, Forbidden] :
+       {std::tuple{"use_a", FirstQualified, SecondQualified},
+        std::tuple{"use_b", SecondQualified, FirstQualified}}) {
     SCOPED_TRACE(Caller);
     const int Index = neverd_func_find_by_name(Session, Caller);
     ASSERT_GE(Index, 0);
@@ -17202,11 +17282,25 @@ TEST_F(SessionCAPITest, FunctionsThatShareANameAreNumberedAsIDANumbersThem) {
          {takeString(neverd_decompile(Session, Entry)),
           takeString(neverd_decompile_llvm(Session, Entry))}) {
       ASSERT_FALSE(Source.empty()) << takeString(neverd_last_error(Session));
-      EXPECT_NE(Source.find(Callee), std::string::npos) << Source;
-      if (llvm::StringRef(Callee) == "helper_0(")
-        EXPECT_EQ(Source.find("helper("), std::string::npos) << Source;
+      EXPECT_NE(Source.find(Expected), std::string::npos) << Source;
+      EXPECT_EQ(Source.find(Forbidden), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("helper("), std::string::npos) << Source;
     }
   }
+  // When both definitions are emitted in the same unit, each caller calls its
+  // own file's helper by the numbered name the listing gives it.
+  const int UseA = neverd_func_find_by_name(Session, "use_a");
+  const int UseB = neverd_func_find_by_name(Session, "use_b");
+  ASSERT_GE(UseA, 0);
+  ASSERT_GE(UseB, 0);
+  const neverd_va_t Selected[] = {
+      FirstEntry, SecondEntry, neverd_func_entry(Session, UseA),
+      neverd_func_entry(Session, UseB)};
+  const std::string Unit = takeString(neverd_decompile_functions(
+      Session, Binary.c_str(), NEVERD_OUTPUT_C, Selected, 4));
+  ASSERT_FALSE(Unit.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_NE(Unit.find("helper("), std::string::npos) << Unit;
+  EXPECT_NE(Unit.find("helper_0("), std::string::npos) << Unit;
 #endif
 }
 

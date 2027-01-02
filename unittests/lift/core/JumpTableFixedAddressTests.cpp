@@ -578,16 +578,17 @@ TEST(JumpTableFixedAddress, ALargeFunctionKeepsTheTableAddressInARegister) {
   for (bool InFrameRegister : {false, true}) {
     SCOPED_TRACE(InFrameRegister);
     // beqz a1,.+4; addi a2,a2,1: two blocks that leave the register alone.
-    EXPECT_EQ(Targets(InFrameRegister, {}, {0x91, 0xc1, 0x05, 0x06}, 400),
-              M.targets());
+    auto Actual = Targets(InFrameRegister, {}, {0x91, 0xc1, 0x05, 0x06}, 400);
+    EXPECT_EQ(Actual, M.targets());
     // addi a2,a2,1
-    EXPECT_EQ(Targets(InFrameRegister, {}, {0x05, 0x06}, 1900), M.targets());
+    Actual = Targets(InFrameRegister, {}, {0x05, 0x06}, 1900);
+    EXPECT_EQ(Actual, M.targets());
   }
   // The same with a frame, to which much of the code writes:
   // addi sp,sp,-32; sd ra,24(sp) in front, then beqz a1,.+4; sd a2,8(sp).
-  EXPECT_EQ(
-      Targets(true, {0x01, 0x11, 0x06, 0xec}, {0x91, 0xc1, 0x32, 0xe4}, 600),
-      M.targets());
+  const auto Framed =
+      Targets(true, {0x01, 0x11, 0x06, 0xec}, {0x91, 0xc1, 0x32, 0xe4}, 600);
+  EXPECT_EQ(Framed, M.targets());
 }
 
 TEST(JumpTableFixedAddress, ABranchTableBehindTheJumpHasNoAddressInARegister) {

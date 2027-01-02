@@ -158,8 +158,13 @@ descriptor. Only offset `-1` updates the cursor shared through `dup`.
 Reads accept the same flags without changing the read position they select.
 For nonempty transfers `RWF_NOAPPEND` needs a selected GKI profile.
 Branches through 6.6 return `EOPNOTSUPP`. Versions 6.12 and 6.18 support
-it and reject both flags together with `EINVAL`. Other flag bits stop as
-`unsupported_service`.
+it and reject both append flags together with `EINVAL`.
+
+Regular files also accept the [per-call sync flags](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fs.h#L292-L305)
+`RWF_DSYNC` (`0x02`) and `RWF_SYNC` (`0x04`), alone, together or combined
+with an allowed append flag. Writes reach the guest file immediately.
+These flags leave `F_GETFL` unchanged and do not flush host storage.
+Other flag bits stop as `unsupported_service`.
 
 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
 provides `pread`, `pwrite`, `preadv` and `pwritev` with or without the
@@ -1308,6 +1313,12 @@ keeps `O_NOFOLLOW` and `O_NONBLOCK` in `F_GETFL` and drops `O_NOCTTY`.
 can toggle `O_NONBLOCK` for all duplicates. `FD_CLOEXEC` remains local to
 each descriptor. Nonblocking device opens still require a Binder device.
 
+Memory files and directories also accept `O_DSYNC` and `O_SYNC`. A raw
+`__O_SYNC` bit [also sets `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216).
+The status returned by `F_GETFL` and live `fdinfo` retains the sync mode
+across `dup` and `F_SETFL`. Device and live proc opens with these flags
+remain outside the model.
+
 **Path-only descriptors**
 
 On x86-64 and arm64, use `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)`
@@ -1541,6 +1552,17 @@ it reserves every future object's name and maximum bytes against the common
 file budget. A failed operation consumes no grant. A successful creation does
 not regain its reservation after unlink or rename, and the original file's
 write grant never becomes a grant for a replacement.
+
+Set `linux_files.directory_creation.umask` to the initial creation mask.
+With this provider the [Linux `umask` call](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807)
+(95 on x86-64, 166 on arm64) returns the previous mask and keeps the low
+nine bits of its argument. Android also accepts the
+[Bionic API 28 import](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT#L274)
+and `syscall`. All guest threads in one process share the new value.
+For example, `umask(0027)` turns a later `0666` file creation into `0640`
+and a `0777` directory creation into `0750`. Existing objects keep their
+modes. Starting a new process restores the supplied initial mask.
+Calling `umask` without the provider stops with `unsupported_service`.
 
 Names bind to stable objects. Rename retains open descriptions, bytes, cursors,
 write limits and inode identity. Recreating a retired name assigns a fresh

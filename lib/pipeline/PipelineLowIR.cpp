@@ -77,6 +77,7 @@
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
+#include "neverd/object/SectionNames.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -6954,6 +6955,30 @@ bool computeCallRegisterEffects(
   CallRegisterSummaries Summaries = solveCallRegisterEffects(
       Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
       FixedEntryStackArgs, VariadicStackArgs, Stated);
+  // A .plt.got entry may tail through a local function slot without
+  // being an import. Use the same non-conflicting code relocation as
+  // indirect argument recovery, not the current bytes of a data word.
+  // Only the open suffix transfers, not the implementation or effects.
+  if (Img.Arch == Arch::X64 && Img.isELF() && !Img.IsRelocatable &&
+      !Summaries.VariadicFrom.empty() && !Img.CodePtrRelocSlots.empty()) {
+    const auto &Sources = Result.callArgumentSources();
+    if (const Section *Sec = Img.getSectionByName(section_names::elf::PltGot);
+        Sec && Sec->isExecutable() &&
+        Sec->Size <= std::numeric_limits<size_t>::max())
+      forEachX86ImportThunk(
+          Img, Img.readVA(Sec->VA, Sec->Size), Sec->Size, Sec->VA,
+          [&](va_t Thunk, size_t Size, va_t Slot) {
+            const auto It = Sources.find(Slot);
+            if (It == Sources.end() || It->second == Slot ||
+                !Summaries.VariadicFrom.count(It->second) ||
+                !Img.isCodeRange(Thunk, Size) || Img.findImportAt(Thunk) ||
+                Img.hasBytePatchIn(Thunk, Size) ||
+                Img.hasBytePatchIn(Slot, Img.getPointerSize()) ||
+                Img.functionHasBytePatch(It->second))
+              return;
+            VariadicTails.emplace_back(Thunk, It->second);
+          });
+  }
   // A forwarding tail takes the same open suffix. Only publish it after
   // resolving the target's actual contract. In particular, keep a fixed
   // declaration on either end of the jump. The nearest jump comes first,

@@ -130,6 +130,8 @@ struct Configuration {
   unsigned URBSize = 0;
   bool QSpinlocks = false;
   bool QRWLocks = false;
+  std::optional<RateLimitABI> RateLimit;
+  std::optional<DeviceNameLayout> DeviceNames;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
@@ -140,6 +142,7 @@ struct Configuration {
   std::optional<KernelThread> Thread;
   std::shared_ptr<uint64_t> EL0;
   std::vector<uint64_t> Arguments;
+  std::optional<IntegerABI> CDeclEntry;
   bool ReturnU64 = false;
   uint64_t Memory = limits::emulation::kLinuxKernelDefaultRAM;
   uint64_t HeapSize = 0;
@@ -161,7 +164,7 @@ struct Configuration {
            CurrentTask.size() + PerCPU.size() + UserPages.size() +
            (Caches.empty() ? 0 : PageSize) + (Time.Jiffies ? PageSize : 0) +
            Timers.reservedBytes() + DeferredWork.reservedBytes() +
-           (ShadowCallStack ? 2 * PageSize : 0) +
+           (DeviceNames ? PageSize : 0) + (ShadowCallStack ? 2 * PageSize : 0) +
            (Thread ? Thread->reserved(ShadowCallStack) : 0);
   }
   KernelProviders initialProviders() const {
@@ -251,6 +254,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "memory_limit",
                          "symbol",
                          "entry",
+                         "entry_abi",
                          "arguments",
                          "return_u64",
                          "cleanup",
@@ -291,6 +295,8 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "dmi",
                          "mutex_owner",
                          "mutex_layout",
+                         "ratelimit_layout",
+                         "device_name_layout",
                          "spinlock_layout",
                          "rwlock_layout",
                          "xarray_mark_shift",
@@ -535,9 +541,21 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   const auto ISA = I386  ? GuestArchitecture::X86
                    : X64 ? GuestArchitecture::X64
                          : GuestArchitecture::AArch64;
-  auto ABI = kernelABI(ISA);
+  const auto EntryABI = O->getString("entry_abi");
+  if (O->get("entry_abi") &&
+      (!I386 || (!C.Entry && C.Symbol.empty()) || C.Symbol == "init_module" ||
+       (EntryABI != "linux_kernel_i386" &&
+        EntryABI != "linux_kernel_i386_cdecl")))
+    return failure("entry_abi requires an explicit non-init i386 target and "
+                   "linux_kernel_i386 or linux_kernel_i386_cdecl");
+  auto ABI =
+      EntryABI == "linux_kernel_i386_cdecl"
+          ? IntegerABI::get(IntegerCallingConvention::LinuxKernelI386CDecl)
+          : kernelABI(ISA);
   if (!ABI)
     return ABI.takeError();
+  if (EntryABI == "linux_kernel_i386_cdecl")
+    C.CDeclEntry = *ABI;
   if (const auto *Records = O->get("delays")) {
     if (C.GKI && O->get("msleep_extra_tick"))
       return failure("choose gki or msleep_extra_tick");
@@ -572,6 +590,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "memory_limit",
                            "symbol",
                            "entry",
+                           "entry_abi",
                            "arguments",
                            "return_u64",
                            "cleanup",
@@ -620,6 +639,8 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "x86_cpuid",
                            "sk_buff_layout",
                            "skb_allocator",
+                           "ratelimit_layout",
+                           "device_name_layout",
                            "spinlock_layout",
                            "rwlock_layout",
                            "waitqueue_abi",
@@ -676,6 +697,10 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     auto Plan = decodeRuntimePM(*Records, I386);
     if (!Plan)
       return Plan.takeError();
+    if (!C.Time.MonotonicNS &&
+        llvm::any_of(Plan->Transactions,
+                     [](const auto &T) { return T.Parent != 0; }))
+      return failure("USB runtime PM requires monotonic_ns");
     C.RuntimePM = std::move(*Plan);
   }
   if (const auto *Records = O->get("reset_controls")) {
@@ -886,6 +911,52 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       (C.Dependencies.empty() || C.Imports.Declarations.empty()))
     return failure(
         "share_imports requires module dependencies and import declarations");
+  if (const auto *V = O->get("device_name_layout")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("device_name_layout requires a standalone module");
+    const auto *Fields = V->getAsObject();
+    if (!Fields || Fields->size() != 3)
+      return failure("device_name_layout requires driver, bus and class");
+    auto Offset = [&](llvm::StringRef Key) -> llvm::Expected<uint32_t> {
+      auto N = number(Fields->get(Key), Key);
+      if (!N)
+        return N.takeError();
+      if (*N > UINT32_MAX || *N % (I386 ? 4 : 8))
+        return failure("invalid device_name_layout offset");
+      return uint32_t(*N);
+    };
+    auto Driver = Offset("driver");
+    if (!Driver)
+      return Driver.takeError();
+    auto Bus = Offset("bus");
+    if (!Bus)
+      return Bus.takeError();
+    auto Class = Offset("class");
+    if (!Class)
+      return Class.takeError();
+    if (*Driver == *Class || *Driver == *Bus || *Bus == *Class)
+      return failure("overlapping device_name_layout pointers");
+    C.DeviceNames = DeviceNameLayout{*Driver, *Bus, *Class};
+  }
+  if (const auto *Layout = O->get("ratelimit_layout")) {
+    if (!C.Time.Jiffies)
+      return failure("ratelimit_layout requires jiffies");
+    auto *Fields = Layout->getAsObject();
+    if (!Fields || Fields->size() != 3)
+      return failure(
+          "ratelimit_layout requires lock_size, counter and flags_first");
+    uint64_t Size = 0;
+    if (auto E =
+            positive(*Fields, "lock_size", Size, RateLimitABI::MaxLockSize))
+      return E;
+    const auto Counter = Fields->getString("counter");
+    const auto First = Fields->getBoolean("flags_first");
+    if (Size % 4 || !First ||
+        (Counter != "printed" && Counter != "remaining") ||
+        (Counter == "remaining" && !*First))
+      return failure("unsupported ratelimit_layout");
+    C.RateLimit = RateLimitABI{unsigned(Size), *First, Counter == "remaining"};
+  }
   if (const auto *Layout = O->get("spinlock_layout")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("spinlock_layout requires a module without kernel_id");
@@ -1180,6 +1251,7 @@ struct Observation {
   uint64_t CacheAddress = CacheTableBase;
   bool ShadowCallStack = false;
   std::optional<uint64_t> Entry, Result, Cleanup;
+  bool CDeclEntry = false;
   bool Cleaned = false, ResolvedDependencies = false;
   std::shared_ptr<const KernelLayout> Layout, Provider;
   struct Dependency {
@@ -1350,6 +1422,8 @@ struct Observation {
     }
     if (Entry)
       O["entry"] = hex(*Entry);
+    if (CDeclEntry)
+      O["entry_abi"] = "linux_kernel_i386_cdecl";
     if (!Name.empty())
       O["symbol"] = Name;
     if (Result) {
@@ -1497,6 +1571,14 @@ struct Observation {
                     {"consumed", hex(Services.NextUSBControl)}};
     if (Services.MutexOwner)
       O["mutex_owner"] = hex(*Services.MutexOwner);
+    if (const auto &L = Services.DeviceNames)
+      O["device_name_layout"] = j::Object{
+          {"driver", L->Driver}, {"bus", L->Bus}, {"class", L->Class}};
+    if (const auto &L = Services.RateLimit)
+      O["ratelimit_layout"] =
+          j::Object{{"lock_size", L->LockSize},
+                    {"flags_first", L->FlagsFirst},
+                    {"counter", L->Remaining ? "remaining" : "printed"}};
     if (Services.QSpinlocks)
       O["spinlock_layout"] = "qspinlock";
     if (Services.QRWLocks)
@@ -1783,6 +1865,8 @@ public:
     State->Services.MutexLayout = Config.MutexLayout;
     State->Services.RWSemLayout = Config.RWSemLayout;
     State->Services.ClearRWSemReader = Config.ClearRWSemReader;
+    State->Services.RateLimit = Config.RateLimit;
+    State->Services.DeviceNames = Config.DeviceNames;
     State->Services.QSpinlocks = Config.QSpinlocks;
     State->Services.QRWLocks = Config.QRWLocks;
     State->Services.XArrayMarkShift = Config.XArrayMarkShift;
@@ -1834,7 +1918,7 @@ public:
     if (auto &P = State->Services.DriverPolicy; P && P->BottomHalves) {
       auto &B = *P->BottomHalves;
       if (Config.CPU.Architecture == GuestArchitecture::AArch64) {
-        if (!B.Offset || !Config.EL0 ||
+        if (B.PerCPUOffset || !B.Offset || !Config.EL0 ||
             Config.CurrentTask.size() < B.Offset + 8)
           return failure(
               "arm64 softirqs requires current_task and preempt_count_offset");
@@ -1843,14 +1927,27 @@ public:
       } else {
         const auto &Imports = State->Layout->DeclaredImports;
         auto Count = Imports.find("__preempt_count");
-        if (Config.CPU.Architecture != GuestArchitecture::X64 || B.Offset ||
-            Count == Imports.end() ||
-            Count->second.Kind != ImportKind::PerCPU ||
-            Count->second.Size != 4 || Count->second.Address % 4)
-          return failure(
-              "x86-64 softirqs requires a four-byte per-CPU __preempt_count");
-        // Per-CPU imports store a GS-relative offset for relocation.
-        B.Counter = ContextBase + Count->second.Address;
+        if (B.PerCPUOffset) {
+          // Some modules call out-of-line lock helpers without ever
+          // referencing __preempt_count themselves.
+          const auto At = *B.PerCPUOffset;
+          if (At >= Config.PerCPU.size() || Config.PerCPU.size() - At < 4 ||
+              Count != Imports.end())
+            return failure("invalid explicit softirqs.per_cpu_offset");
+          for (const auto &[Name, Slot] : Imports)
+            if (Slot.Kind == ImportKind::PerCPU && Slot.Address < At + 4 &&
+                At < Slot.Address + Slot.Size)
+              return failure("softirq counter overlaps " + Name);
+          B.Counter = ContextBase + At;
+        } else {
+          if (B.Offset || Count == Imports.end() ||
+              Count->second.Kind != ImportKind::PerCPU ||
+              Count->second.Size != 4 || Count->second.Address % 4)
+            return failure(
+                "x86 softirqs requires a four-byte per-CPU __preempt_count");
+          // Relocations use an FS offset on i386 and a GS offset on x86-64.
+          B.Counter = ContextBase + Count->second.Address;
+        }
       }
     }
 
@@ -1938,6 +2035,7 @@ public:
       return **V;
     };
     State->Entry = Config.Entry;
+    State->CDeclEntry = Config.CDeclEntry.has_value();
     if (auto Original = State->Layout->AnalysisBase;
         Config.Entry && Original && !canEnter(*Config.Entry) &&
         *Config.Entry >= *Original && *Config.Entry - *Original < State->Size)
@@ -2008,6 +2106,11 @@ public:
       Private.push_back({KernelDeviceTree::Base, Read, Tree.Data});
     if (const auto &DMI = State->Services.DMI; DMI && !DMI->bytes().empty())
       Private.push_back({KernelDMI::Base, Read, DMI->bytes()});
+    std::vector<uint8_t> EmptyName;
+    if (Config.DeviceNames) {
+      EmptyName.resize(PageSize);
+      Private.push_back({DeviceNameLayout::Empty, Read, EmptyName});
+    }
     std::vector<uint8_t> Ticks;
     if (Config.Time.Jiffies) {
       Ticks.resize(PageSize);
@@ -2163,10 +2266,13 @@ public:
     }
     if (Phase == Start || Phase == Cleanup || Phase == LoadDependencies ||
         Phase == UnloadDependencies) {
+      // A stack-only entry may still call ordinary regparm(3) helpers.
+      const auto &CallABI =
+          Phase == Start && Config.CDeclEntry ? *Config.CDeclEntry : ABI;
       auto Frame =
-          ABI.prepareCall(S.cpu(), StackBase, StackBytes, ReturnPC,
-                          Phase == Start ? llvm::ArrayRef(Config.Arguments)
-                                         : llvm::ArrayRef<uint64_t>());
+          CallABI.prepareCall(S.cpu(), StackBase, StackBytes, ReturnPC,
+                              Phase == Start ? llvm::ArrayRef(Config.Arguments)
+                                             : llvm::ArrayRef<uint64_t>());
       if (!Frame)
         return Frame.takeError();
       ReturnSP = Frame->ReturnStackPointer;
@@ -2332,9 +2438,12 @@ public:
                           : Config.CPU.Architecture == GuestArchitecture::X64
                               ? IntegerCallingConvention::SysVAMD64
                               : IntegerCallingConvention::AAPCS64;
+    const bool CDecl =
+        Config.CPU.Architecture == GuestArchitecture::X86 &&
+        Request.ABI == IntegerCallingConvention::LinuxKernelI386CDecl;
     if ((Stage != "loaded" && Stage != "dependencies_ready" &&
          Stage != "returned") ||
-        Invoking || Request.ABI != Expected || !canEnter(Entry))
+        Invoking || (!CDecl && Request.ABI != Expected) || !canEnter(Entry))
       return failure(
           "invocation requires a loaded kernel function and matching ABI");
     return GuestInvocationPlan{CallStackBase, StackBytes, CallReturnPC};

@@ -89,9 +89,12 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDynamicStack.h"
+#include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/loader/AArch64MemoryImage.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
+#include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 
 #define DEBUG_TYPE "neverd-highc-emitter"
@@ -1232,6 +1235,17 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   return FramePointers;
 }
 
+bool HighCWriter::canInlineGuardWord() const {
+  return !StackCheckHelper.empty() && Opts.TheArch == Arch::X64 &&
+         Opts.Format == BinaryFormat::ELF && Opts.Image &&
+         Opts.UseUnalignedPointers &&
+         Opts.ScalarPointers ==
+             CEmitterOptions::ScalarPointerSpelling::StandardTypes &&
+         linuxLibC(*Opts.Image) == LinuxLibC::GNU &&
+         elfInterpreterLibC(Opts.Image->ELFMetadata->Interpreter) ==
+             LinuxLibC::GNU;
+}
+
 void HighCWriter::writeMemoryHelpers() {
   for (const auto &[Word, Name] : AArch64MemoryHelpers)
     writeAArch64AddressMemoryCHelper(OS, *aarch64AddressMemoryInstruction(Word),
@@ -1486,6 +1500,14 @@ std::string HighCWriter::memoryLoadExpr(
       AddressSpace != NdMemoryAddressSpace::Default)
     throw std::invalid_argument("HighC cannot project a segmented image alias");
   std::string Type = memoryTypeName(Ty);
+  // This word is naturally aligned in the GNU thread control block.
+  // Both the entry read and the comparison must really reload it.
+  if (InlineGuardWord && Ty && Ty->Kind == NdTypeKind::Int && !Ty->IsEnum &&
+      AddressSpace == NdMemoryAddressSpace::X86FS &&
+      Ordering == NdMemoryOrdering::None && ConstantOffset &&
+      isThreadStackGuardWord(Opts.TheArch, AddressSpace, *ConstantOffset,
+                             Ty->Size))
+    return "(*(const volatile __seg_fs " + Type + " *)" + uintptrOf(Addr) + ")";
   // MSVC's FS/GS read intrinsics are a useful source-level spelling for
   // Windows targets. Other formats keep the target address-space-qualified
   // helper, so the segment remains explicit in the C memory type.
@@ -7878,6 +7900,12 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
        (Slot != Target && Slot - Target != PointerBytes) ||
        !isX86LinuxCircularListHead(*Opts.Image, Target)))
     return std::nullopt;
+  // The relocation identifies the member of a zero-based per-CPU template,
+  // not a flat address. A copy of the table must still work when the user
+  // of that field adds the CPU base (e.g. a GS-relative load).
+  if (const auto *Seg = Opts.Image->getSegmentFor(Target);
+      Seg && !Seg->VA && isLinkedPerCpuOffset(*Opts.Image, Target))
+    return "0x" + llvm::utohexstr(Target) + (PointerBytes == 8 ? "ull" : "u");
   if (auto Storage = imageStorageAddress(Target))
     return "(uintptr_t)" + *Storage;
   if (auto Name = imageObjectName(Target)) {
@@ -8325,9 +8353,20 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
        << "    if (!intact)\n"
        << "        __stack_chk_fail();\n"
        << "}\n\n";
+  Published.reset();
+  if (Funcs.size() == 1)
+    preparePublishedRecord(Funcs.front());
   writeImageObjects();
   writeGoStaticClosures();
   WindowsConstants.writeBegin(OS);
+  // Clang supplies __seg_fs on x86. When checking the same C on a
+  // different host use the address space already used by the helpers.
+  const bool GuardSpelling = canInlineGuardWord();
+  if (GuardSpelling)
+    OS << "#if defined(__clang__) && !defined(__SEG_FS)\n"
+          "#pragma push_macro(\"__seg_fs\")\n"
+          "#define __seg_fs __attribute__((address_space(257)))\n"
+          "#endif\n";
 
   // Every identifier a call can take is declared: the definitions, and each
   // copy of this writer that prints some of them, reuse callIdentifier's
@@ -8369,6 +8408,10 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
         OS << "\n";
     }
   recordSourceNames(Funcs);
+  if (GuardSpelling)
+    OS << "#if defined(__clang__) && !defined(__SEG_FS)\n"
+          "#pragma pop_macro(\"__seg_fs\")\n"
+          "#endif\n";
   WindowsConstants.writeEnd(OS);
   if (WritesMISA)
     OS << riscv::MISACEnd;

@@ -134,3 +134,9 @@ add_neverd_component_library(NeverDBackendC
 
 # Pure integer display folding uses LLVM's width and poison semantics.
 target_link_libraries(NeverDBackendC PRIVATE LLVMAnalysis)
+
+# MSVC can exceed the standard COFF section limit (C1128) for the HighC
+# emitter even in Release. Keep the extended object format local to it.
+if(MSVC)
+  set_property(SOURCE HighC/HighCEmitter.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()

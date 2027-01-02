@@ -222,6 +222,69 @@ struct Spill {
   int64_t Displacement = 0;
 };
 
+// A list used only for integer arguments need not initialize fp_offset
+// or test AL. Look for the three ordered va_start stores in the same
+// entry block as the register saves. Spills on their own prove nothing.
+struct IntegerListStart {
+  static constexpr int64_t Word = sizeof(uint64_t);
+  // gp_offset and the unused fp_offset occupy the first word.
+  static constexpr int64_t ListBytes = 3 * Word;
+  size_t Named = 0;
+  int64_t List = 0;
+  bool Overflow = false;
+  bool Interrupted = false;
+  bool Complete = false;
+
+  void store(const LowOp &Op, std::optional<int64_t> To,
+             std::optional<int64_t> Pointer,
+             llvm::ArrayRef<std::optional<Spill>> Saved, int64_t StackBase) {
+    const auto &V = Op.Inputs[1];
+    if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default || !To ||
+        !V.Size) {
+      Interrupted = true;
+      return;
+    }
+    // No partial overwrite of an incoming word can reach va_start.
+    for (const auto &S : Saved)
+      if (S && (*To <= S->Displacement
+                    ? uint64_t(S->Displacement) - uint64_t(*To) < V.Size
+                    : uint64_t(*To) - uint64_t(S->Displacement) < Word)) {
+        Interrupted = true;
+        return;
+      }
+    if (Named && V.Size == Word && Pointer) {
+      if (!Overflow && *To == List + Word && *Pointer == StackBase) {
+        Overflow = true;
+        return;
+      }
+      const auto Span = int64_t(Saved.size()) * Word;
+      if (Overflow && *To == List + 2 * Word && *Pointer <= -Span &&
+          *Pointer % Word == 0 &&
+          (List + ListBytes <= *Pointer || *Pointer + Span <= List)) {
+        for (size_t K = Named; K < Saved.size(); ++K)
+          if (!Saved[K] ||
+              Saved[K]->Displacement != *Pointer + int64_t(K) * Word) {
+            Interrupted = true;
+            return;
+          }
+        Complete = true;
+        return;
+      }
+    }
+    // Other writes break the sequence, but can themselves start a list.
+    Overflow = false;
+    Named = 0;
+    if (V.isConst() && V.Size == sizeof(uint32_t) &&
+        !isAddressProvenance(V.Provenance) && V.Offset % Word == 0 &&
+        V.Offset && V.Offset / Word < Saved.size() && *To <= -ListBytes &&
+        *To % Word == 0) {
+      Named = V.Offset / Word;
+      List = *To;
+    }
+  }
+};
+
 /// A page-probe loop can split the variadic prologue before its test of AL.
 /// Only cross the simple entry -> loop -> exit chain. The ordinary body
 /// scan still sees all the loop's operations.
@@ -310,8 +373,8 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
       F.Blocks.empty() || isGoCode(Img, F.Blocks.front().StartAddr))
     return Spills;
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  const llvm::ArrayRef<uint64_t> Registers =
-      TRI.integerArgumentLayout(Img.abiFormat()).Registers;
+  const auto Layout = TRI.integerArgumentLayout(Img.abiFormat());
+  const auto Registers = Layout.Registers;
   auto WritesGPR = [&](const LowBlock &Block) {
     return llvm::any_of(Block.Ops, [&](const LowOp &Op) {
       return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
@@ -384,6 +447,9 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
   // `test al, al` reads AL alone, where an alignment `push rax` reads RAX.
   bool TestsAL = false;
   std::vector<std::optional<Spill>> Stored(Registers.size());
+  IntegerListStart IntegerList;
+  const bool SingleEntry =
+      Img.Format == BinaryFormat::ELF && Img.is64Bit() && Prologue.size() == 1;
   // The stack slots holding a register's incoming value, by family: GCC's
   // `push rax; pop rax` puts RAX back unchanged before `test al, al`.
   std::map<int64_t, unsigned> EntryValueSlots;
@@ -441,6 +507,10 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
           TestsAL |= BI == Test && Op.Inputs[In].Offset == x86reg::RAX &&
                      Op.Inputs[In].Size == 1;
         }
+      if (SingleEntry && !IntegerList.Interrupted && !IntegerList.Complete &&
+          Op.Opcode == NdOp::STORE && Op.NumInputs >= 2)
+        IntegerList.store(Op, SlotOf(Op.Inputs[0]), SlotOf(Op.Inputs[1]),
+                          Stored, Layout.EntryStackBase);
       if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
           Op.Inputs[1].isReg() && Op.Inputs[1].Size == TRI.PointerSize)
         if (const auto Family = gprFamilyOf(Img.Arch, Op.Inputs[1].Offset);
@@ -481,7 +551,7 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
         }
     }
   }
-  if (!ReadsVectorCount)
+  if (!ReadsVectorCount && !IntegerList.Complete)
     return Spills;
   // The save area holds the variadic registers through the last one; a named
   // parameter's own home slot lies elsewhere (GCC -O0).
@@ -496,12 +566,16 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
     }
     --First;
   }
+  if (!ReadsVectorCount && First != IntegerList.Named)
+    return Spills;
   for (size_t K = First; K < Registers.size(); ++K)
     Spills.insert({Stored[K]->Block, Stored[K]->Op});
   // A later read of the whole RAX hides the initial AL test in a width
   // summary. Keep the independently established integer suffix so a caller
   // cannot treat the remaining reads as a fixed signature.
-  if (Effect.SavesVectorArguments && First > 0 && First < Registers.size())
+  if ((Effect.SavesVectorArguments ||
+       (IntegerList.Complete && IntegerList.Named == First)) &&
+      First > 0 && First < Registers.size())
     Effect.VariadicFrom = static_cast<int>(First);
   return Spills;
 }
@@ -3537,6 +3611,40 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
                            static_cast<uint8_t>(*CopiedVector)};
       else if (const auto Lanes = LaneCopies.find(I); Lanes != LaneCopies.end())
         Step.VectorCopy = Lanes->second;
+        // unpcklps into an FP return register right before RETURN packs two
+        // 32-bit floats into the low 8 bytes; when nothing in the block reads
+        // the register after it, only the low 4 bytes of each operand feed the
+        // 8-byte return value (the upper lanes are padding from cvtsi2ss).
+        const bool ReturnUnpcklps = [&]() {
+          if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 3 ||
+              !Op.Inputs[0].isConst() ||
+              static_cast<Intrinsic>(Op.Inputs[0].Offset) !=
+                  Intrinsic::Unpcklps ||
+              Op.Output.Size != 16 || Op.Inputs[1].Size != 16 ||
+              Op.Inputs[2].Size != 16 || !WritesFPReturn(Op.Output) ||
+              !Block.Succs.empty() || !Block.ExceptionalSuccs.empty())
+            return false;
+          const auto OutFam = wholeVectorFamily(Img.Arch, Op.Output);
+          if (!OutFam)
+            return false;
+          bool SawReturn = false;
+          for (size_t K = I + 1; K < Block.Ops.size(); ++K) {
+            const LowOp &Later = Block.Ops[K];
+            if (Later.Opcode == NdOp::RETURN) {
+              SawReturn = true;
+              break;
+            }
+            if (Later.Opcode == NdOp::CALL || Later.Opcode == NdOp::INDIR_CALL)
+              return false;
+            for (uint8_t J = 0; J < Later.NumInputs; ++J)
+              if (Later.Inputs[J].isReg() &&
+                  sharesBytes(Later.Inputs[J], Op.Output))
+                return false;
+            if (Later.Output.isReg() && sharesBytes(Later.Output, Op.Output))
+              return false;
+          }
+          return SawReturn;
+        }();
       // A RETURN hands its caller the return register, which is no
       // argument: a function that leaves RAX alone does not read it.
       for (uint8_t In = 0; In < Op.NumInputs && Op.Opcode != NdOp::RETURN;
@@ -3569,8 +3677,11 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
                   Op.Inputs[0].Offset + Op.Inputs[1].Offset, Op.Output.Size);
           continue;
         }
+
         // An AND reads no byte the other operand masks with zero.
         uint16_t Bytes = Op.Inputs[In].Size;
+        if (ReturnUnpcklps && (In == 1 || In == 2))
+          Bytes = 4;
         if (const auto Masked = MaskedInputs.find({I, In});
             Masked != MaskedInputs.end())
           Bytes = Masked->second;
@@ -3600,7 +3711,10 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         } else if (Vector) {
           // A vector register is defined whole only by a write of all its
           // bytes; a narrower one at its start keeps the rest.
-          if (Family->second == 0 && Op.Output.Size >= 16) {
+          if (ReturnUnpcklps && Family->second == 0) {
+            Step.LowWrites[Family->first] =
+                std::max<uint8_t>(Step.LowWrites[Family->first], 8);
+          } else if (Family->second == 0 && Op.Output.Size >= 16) {
             Step.Kills |= Bit;
             // Beside lanes of another register, the low bytes are a scalar's.
             if (Step.VectorCopy)

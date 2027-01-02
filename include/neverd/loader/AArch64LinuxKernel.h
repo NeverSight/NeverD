@@ -821,6 +821,8 @@ struct AArch64LinuxKernelMetadata {
   /// Check an exact termination contract, including global linkage where
   /// required for an embedded text name.
   bool isNoReturnTextLabel(va_t Address, llvm::StringRef Name) const;
+  /// The only embedded label at this address is a strong global T.
+  bool hasSingleGlobalTextLabel(va_t Address) const;
   std::optional<va_t> LinkedTextBase;
   /// Kernel linker reservations and section boundaries establish addresses
   /// without establishing the presence of file-backed bytes.

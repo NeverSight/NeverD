@@ -11,17 +11,34 @@
 #define NEVERD_TOOLS_NEVERD_GUI_APP_LOADHEADING_H
 
 #include "../Config.h"
+#include "DesktopFonts.h"
 #include "IconLabel.h"
 #include "Icons.h"
+#include "ScreenRoom.h"
 
-#include <QFont>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QScreen>
 #include <QString>
 #include <QStyle>
 #include <QVBoxLayout>
+#include <QWidget>
 
 namespace neverd::gui {
+
+// Large, translated action captions can outgrow a fixed prompt after polish.
+// Let their layout widen it before measuring wrapped lines. Keep that width
+// when the actions give way to a single Cancel button during a transfer.
+inline void fitLoadActions(QWidget &dialog) {
+  dialog.layout()->activate();
+  const auto minimum = dialog.layout()->totalMinimumSize();
+  if (minimum.width() <= dialog.width())
+    return;
+  const int width =
+      fitToScreen(minimum, dialog.screen()->availableSize()).width();
+  if (width > dialog.width())
+    dialog.setFixedWidth(width);
+}
 
 inline QVBoxLayout *addLoadHeading(QVBoxLayout &layout, QLabel &title,
                                    const QString &glyph) {
@@ -34,9 +51,7 @@ inline QVBoxLayout *addLoadHeading(QVBoxLayout &layout, QLabel &title,
   auto *lines = new QVBoxLayout;
   lines->setSpacing(
       ::neverd::limits::gui_config::kLoadQuestionDialogLineSpacing);
-  auto font = title.font();
-  font.setWeight(QFont::DemiBold);
-  title.setFont(font);
+  title.setFont(fonts::emphasized(title.font()));
   // A Latin file name still starts next to its glyph in an RTL window.
   title.setAlignment(QStyle::visualAlignment(
       title.layoutDirection(), Qt::AlignLeading | Qt::AlignVCenter));

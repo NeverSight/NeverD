@@ -1171,6 +1171,97 @@ wordLocals(const Lines &Code, const Scope &Body, size_t Indent,
   return Frame;
 }
 
+// A proved GNU/Linux x86-64 status object. Do not project bytes outside
+// the record, unrecognised member uses or address arithmetic.
+static std::optional<StackLayout>
+statusLocal(const Lines &Code, const Scope &Body, const Declaration &Header,
+            std::span<const Field> Fields, std::span<const RecordUse> Uses,
+            const StackProof &Proof, StackLayout Frame) {
+  // The sole borrower uses the native record. Its alignment covers
+  // every remaining read; no address or stride reaches the padding.
+  constexpr unsigned Bytes = 144;
+  if (Proof.Objects.front().Offset || Proof.Bytes < Bytes ||
+      Proof.Bytes >= Bytes + 16 || Header.Align.Bytes < 8 || Fields.empty() ||
+      !slot(Fields.front().Name) || !Fields.front().Array ||
+      !Proof.Zeros.empty() ||
+      Code.Source.substr(0, Body.Header).find("\n#include <sys/stat.h>\n") ==
+          Text::npos)
+    return std::nullopt;
+  const auto &Base = Fields.front();
+  const auto Name = std::string(Base.Name);
+  const auto Suffix = Name + "_tail";
+  const auto Padding = Proof.Bytes - Bytes;
+  if (Padding && Code.Source.find(Suffix) != Text::npos)
+    return std::nullopt;
+  unsigned Bound = 0, Reads = 0;
+  for (const auto &Use : Uses) {
+    if (!Use.Member)
+      return std::nullopt;
+    const auto &F = Fields[Use.Field];
+    auto &Edit = Frame.Edits[Use.Edit];
+    const auto Before =
+        Code[Use.Row].substr(0, Use.Begin - Code.Starts[Use.Row]);
+    const auto After = Code.Source.substr(Use.End);
+    if (!Use.Field) {
+      constexpr Text Cast = "(struct stat *)&";
+      if (!Before.ends_with(Cast))
+        return std::nullopt;
+      const auto Call = Before.substr(0, Before.size() - Cast.size());
+      if ((!argument(Call, "stat(", 1) && !argument(Call, "lstat(", 1) &&
+           !argument(Call, "fstat(", 1)) ||
+          !After.starts_with(')') || ++Bound != 1)
+        return std::nullopt;
+      Edit.Begin = Use.Begin - Cast.size();
+      Edit.Text = "&";
+      continue;
+    }
+    if (!Bound || !(Before.ends_with("(") || Before.ends_with("return ")) ||
+        !After.starts_with(" == ") || F.Array || F.Bytes != 4 ||
+        (F.Type != "int32_t" && F.Type != "uint32_t"))
+      return std::nullopt;
+    Text FieldName;
+    switch (F.Offset) {
+    case 24:
+      FieldName = "st_mode";
+      break;
+    case 28:
+      FieldName = "st_uid";
+      break;
+    case 32:
+      FieldName = "st_gid";
+      break;
+    default:
+      return std::nullopt;
+    }
+    Edit.End = Use.End;
+    Edit.Text =
+        "(" + std::string(F.Type) + ")" + Name + "." + std::string(FieldName);
+    ++Reads;
+  }
+  if (!Reads || Bound != 1)
+    return std::nullopt;
+  const auto Remove = [&](size_t Row) {
+    Frame.Edits.push_back({Code.Starts[Row], Code.Starts[Row + 1], {}, true});
+  };
+  const auto Start = Code.Starts[Base.Row];
+  const auto At = size_t(Base.Name.data() - Code.Source.data());
+  Frame.Edits.push_back({Start + Header.Indent, At, "struct stat "});
+  Frame.Edits.push_back({At + Name.size(), Code.Starts[Base.Row + 1], ";\n"});
+  for (const auto &F : Fields.subspan(1)) {
+    if (Padding && &F == &Fields.back()) {
+      if (!F.Array || F.Offset > Bytes || !Frame.Uses.at(F.Name).empty())
+        return std::nullopt;
+      Frame.Edits.push_back(
+          {Code.Starts[F.Row] + Header.Indent, Code.Starts[F.Row + 1],
+           "uint8_t " + Suffix + "[" + std::to_string(Padding) + "];\n"});
+    } else
+      Remove(F.Row);
+  }
+  Remove(Code.row(Body.Header));
+  Remove(Code.row(Body.Close));
+  return Frame;
+}
+
 // Every projected type and start must have a counterpart in the complete
 // record. A named tail is storage: join it only when the proof covers every
 // byte and nothing independently observes that member.
@@ -1490,6 +1581,12 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
       Views.Elements.clear();
   }
   const bool Address = Fills != Exposures;
+  if (Exact && Offset && !Jumps && Known == Fields.size() &&
+      Proof.Objects.size() == 1 &&
+      Proof.Objects.front().Kind == "linux_x64_stat")
+    if (auto Status =
+            statusLocal(Code, Body, *Header, Fields, References, Proof, Frame))
+      return Status;
   if (Exact && !Nested && !Jumps && !Proof.Objects.empty())
     if (auto Locals = objectLocals(Code, Body, *Header, Fields, References,
                                    Known, Proof, Frame))
@@ -1822,6 +1919,7 @@ nameStackOffsets(Text Source, const std::vector<StackSlotName> &Slots) {
     std::string Name;
     size_t Body = Text::npos;
     bool Rejected = false;
+    int64_t GuardBytes = 0;
   };
   std::map<Text, Candidate> Names;
   for (const auto &Slot : Slots) {
@@ -1838,7 +1936,11 @@ nameStackOffsets(Text Source, const std::vector<StackSlotName> &Slots) {
     if (Parsed.ec != std::errc{} || Bytes != (Below ? 0 - At : At))
       continue;
     auto [It, Unique] = Names.try_emplace(
-        Slot.Name, Candidate{(Below ? "local_" : "entry_") + std::string(Hex)});
+        Slot.Name, Candidate{(Slot.GuardBytes && Below ? "stack_guard_m"
+                              : Below                  ? "local_"
+                                                       : "entry_") +
+                                 std::string(Hex),
+                             Text::npos, false, Slot.GuardBytes});
     if (!Unique)
       It->second.Rejected = true;
   }
@@ -1866,7 +1968,8 @@ nameStackOffsets(Text Source, const std::vector<StackSlotName> &Slots) {
       --Depth;
       if (Depth == 0)
         Body = Text::npos;
-    } else if (Name.starts_with("local_") || Name.starts_with("entry_")) {
+    } else if (Name.starts_with("local_") || Name.starts_with("entry_") ||
+               Name.starts_with("stack_guard_m")) {
       Taken.insert(Name);
     } else if (Name.starts_with("var_")) {
       auto It = Names.find(Name);
@@ -1874,11 +1977,19 @@ nameStackOffsets(Text Source, const std::vector<StackSlotName> &Slots) {
         auto &C = It->second;
         if (Body == Text::npos || Previous == "." || Previous == "->") {
           C.Rejected = true;
+        } else if (Previous == "stat" && Depth == 1 &&
+                   leftTrim(Code[Code.row(T.Begin)]) ==
+                       "struct stat " + std::string(Name) + ";") {
+          if (C.GuardBytes || C.Body != Text::npos)
+            C.Rejected = true;
+          C.Body = Body;
         } else if (scalarBytes(Previous)) {
           const auto Row = Code.row(T.Begin);
           const auto F = readField(Code[Row], Row, 0);
           if (Depth != 1 || C.Body != Text::npos || !F || !F->Bytes ||
-              F->Name.data() != Name.data())
+              F->Name.data() != Name.data() ||
+              (C.GuardBytes &&
+               (F->Array || F->Bytes != static_cast<uint64_t>(C.GuardBytes))))
             C.Rejected = true;
           C.Body = Body;
         } else if (C.Body != Body) {

@@ -332,7 +332,9 @@ LinuxFiles::positionedIO(ServiceKind Kind, const ProcessServiceEvent &Event,
                      Kind == ServiceKind::PWriteV2;
   const bool Vector =
       V2 || Kind == ServiceKind::PReadV || Kind == ServiceKind::PWriteV;
-  if (Flags & ~(RWAppend | RWNoAppend))
+  // Regular memory files publish completed writes immediately. Per-call
+  // RWF_DSYNC and RWF_SYNC have no pending writeback or persistent flag.
+  if (Flags & ~(RWDataSync | RWSync | RWAppend | RWNoAppend))
     return unsupported(Result, "unmodeled Linux vector I/O flags");
   // Reject a negative offset before looking up the descriptor, and a
   // nonseekable provider before touching any guest iovec.

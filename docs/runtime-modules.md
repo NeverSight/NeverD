@@ -191,6 +191,15 @@ Equal-name observations at different addresses
 or with incompatible kinds fail as ambiguous. Symbol names and debug presence
 do not authorize native execution or make runtime global values known.
 
+When you reuse a prepared Linux kernel, the first eight valid name queries
+scan the image tables. The next query builds a name index if those tables
+are nonempty and fit the symbol limit. The index uses two 32-bit entries per
+image symbol, export or recovered code export, in addition to retained source
+bytes. It stores positions in the tables. Every lookup still checks complete
+names, rejects address or kind conflicts and keeps the smallest nonzero
+matching size. The full tables count against the query limit even on a miss.
+Attaching debug information creates a snapshot with its own query count.
+
 ## Inspection and bounds
 
 `inspect()` and `moduleSetJSON()` never materialize lazy inputs. Reports include
@@ -661,9 +670,11 @@ containing buffer. Fields may be unaligned but cannot overlap. An invocation
 can contain at most 4,096 such fields across all buffers. See the
 [Linux list head example](linux-kernel.md#initialize-pointers-in-guest-structures).
 
-The explicit ABIs are `win64`, `sysv_amd64`, `aapcs64` and
-[`linux_kernel_i386`](linux-kernel.md#run-an-i386-kernel-function).
-In that last ABI, each guest address and slot occupies 32 bits. Use
+The explicit ABIs are `win64`, `sysv_amd64`, `aapcs64` and the two
+[i386 kernel conventions](linux-kernel.md#run-an-i386-kernel-function).
+Use `linux_kernel_i386` for regparm(3) or `linux_kernel_i386_cdecl` for
+stack-only arguments, including integer variadic calls. In both i386
+conventions each guest address and slot occupies 32 bits. Use
 `{"u64":"0x1234567800000001"}` for a 64-bit integer argument and
 `"return_u64":true` on the invocation to collect both result words.
 The 64-slot limit includes any register skipped to keep a pair on the
@@ -775,9 +786,10 @@ The request specifies an explicit `IntegerCallingConvention`, an absolute guest
 instruction/event/time limits. Instance entries use that instance's address
 space/base/extent. A declared lazy target can be supplied on its initial fetch
 if the environment/CPU resource policies admit it. No file address or ABI is
-guessed. `IntegerABI` supplies the existing non-variadic 64-bit scalar conventions;
-floating-point/aggregate arguments, implicit extension and variadic calls are
-unsupported. The environment also checks which conventions/targets it admits.
+guessed. `IntegerABI` takes explicit scalar slots. For integer variadic
+calls on i386 Linux, select `LinuxKernelI386CDecl` and supply the promoted
+words. Floating-point and aggregate arguments and implicit type promotion
+are unsupported. The environment checks the convention and target.
 
 Each `GuestInvocationBuffer` has `Size`, initial `Input` bytes, a `Capture`
 flag and optional `Pointers`. Each `GuestInvocationPointer` stores `At`,

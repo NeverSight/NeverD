@@ -244,6 +244,10 @@ struct Summary {
   bool ResultUnset = false;
   bool BIOSClobbersResult = false;
   bool ResultAsFound = false;
+  /// A path to a return preserved the incoming integer result register.
+  /// A different assignment or indirect tail exit defeats the check.
+  bool PreservesInputOnExit = false;
+  bool OtherDispatchExit = false;
   bool ResultUsed = false;
   bool ResultUnknown = false;
   /// An unknown result may come from a call through a base restored from
@@ -4075,6 +4079,7 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultFrom.clear();
   Out.SlotResultFrom.clear();
   Out.ResultUnset = Out.ResultAsFound = Out.ResultUsed = false;
+  Out.PreservesInputOnExit = Out.OtherDispatchExit = false;
   Out.BIOSClobbersResult = false;
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
@@ -4283,6 +4288,7 @@ void Worker::resultEvidence(Summary &Out) {
     if (S.A != NoValue ||
         (S.Kind == StatementKind::ComputedJump && !S.ThroughSlot)) {
       Out.ResultUnknown = Out.Shape.Open = true;
+      Out.OtherDispatchExit |= S.Kind != StatementKind::Call;
       return;
     }
     Out.Shape.Open |= S.ThroughSlot;
@@ -4357,6 +4363,7 @@ void Worker::resultEvidence(Summary &Out) {
     if (const auto Left = llvm::find_if(
             Body.outs(B), [&](const CellValue &C) { return C.Cell == Result; });
         !Past && Left != Body.outs(B).end()) {
+      Out.OtherDispatchExit = true;
       // The check of a stack protector is computed in a register the
       // function has nothing to hand back in: a compiler keeps a result
       // out of the way of the check. What the check left there is nothing
@@ -4453,6 +4460,8 @@ void Worker::resultEvidence(Summary &Out) {
     const Block &Node = Graph.Blocks[At];
     if (At == Graph.Entry || Node.ExceptionEntry || Graph.preds(Node).empty()) {
       Out.ResultUnset = true;
+      Out.PreservesInputOnExit |= At == Graph.Entry;
+      Out.OtherDispatchExit |= At != Graph.Entry;
       Out.ResultAsFound |=
           At == Graph.Entry && Registers.DedicatedIntegerResult;
       continue;
@@ -8853,6 +8862,19 @@ llvm::Error run(const BinaryImage &Image,
           Facts.StackResults.contains(Entry))
         continue;
       if (S.ResultUnknown) {
+        // An indirect call may leave x0 holding an arbitrary value. On
+        // a separate exit the incoming x0 may itself be the result. Only
+        // discard both when all known callers ignore them and no address
+        // escapes. A local function may have had a real result optimized
+        // away, so require an unaliased global definition.
+        if (CheckKernelCalls && Closed(I) && !HandedOn[I] && !Declared[I] &&
+            !Facts.stated(Entry) && S.ResultUnset && !S.ResultSet &&
+            !S.ResultUsed && S.PreservesInputOnExit && !S.OtherDispatchExit &&
+            S.ResultFrom.empty() && S.SlotResultFrom.empty() &&
+            Image.AArch64LinuxKernel->hasSingleGlobalTextLabel(Entry)) {
+          Void[I] = 1;
+          continue;
+        }
         if (LocalVoidExit(I, S, Entry)) {
           Void[I] = 1;
           S.ResultUnset = true;

@@ -1356,11 +1356,14 @@ the next page or `prepare_fast_view`. It is listed in `capabilities` when the en
 pseudocode, once for each state the replica holds and only while it answers no read, so
 that no first page of a large program waits seconds for the whole read.
 
-`prepare_function {address, declaration}` on a replica renders the function as stating
-`declaration` would make it read, and gives the function's own declaration back: views
-read as before until the replica takes an owner's state that states it, and the view of
-the function then reads that render, while what the render read holds, the store's
-inputs read as they did and the call summaries are those it read.  It replies
+`prepare_function {address, declaration}` on a replica previews the proposed
+declaration without changing the replica's edits or dropping its solved call
+summaries. The preview uses a separate, unsolved analysis cache, the state a
+real declaration change will start from. Views still show the original
+declaration until the replica takes the matching owner update. The preview
+can then answer while the recorded reads and store inputs hold and no call
+summaries have been solved since the preview. An engine without isolated
+preview support declines the request. The replica replies
 `{address, prepared, rendered, reason?}`; an owner renders nothing, nor does a replica for
 a declaration that does not read, hides a prototype (`function_type`'s
 `hides_prototype`) or is the one stated already.  The GUI's Set Type dialog sends it for

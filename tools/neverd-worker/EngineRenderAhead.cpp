@@ -757,9 +757,7 @@ std::vector<std::string> Engine::renderedAheadPages(
   if (kept == renderedAhead_.end() && declaredRender_ &&
       declaredRender_->address == address &&
       declaredRender_->representation == representation &&
-      declaredRender_->optionText == optionText &&
-      declaredRender_->summaries == summariesEpoch_ &&
-      declaredRender_->summariesHeld == callSummariesHeld() &&
+      declaredRender_->optionText == optionText && !callSummariesHeld() &&
       renderReadsHold(declaredRender_->pages.front())) {
     // The render a declaration the user was typing made, now that what it read
     // holds: the user stated that declaration.  Until then the function reads

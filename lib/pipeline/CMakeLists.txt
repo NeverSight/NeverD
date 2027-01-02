@@ -28,6 +28,7 @@ add_neverd_component_library(NeverDPipeline
   X86/X64SpecialRegions.cpp
   X86/X64StateObjectPointers.cpp
   X86/X64FillReturn.cpp
+  X86/X64LoadReturn.cpp
   X86/X64CallRCX.cpp
   NativeSourceHints.cpp
   NativeSourcePreservation.cpp

@@ -293,7 +293,19 @@ private:
 
   /// A node whose evaluation is observable whether or not its value is: a
   /// call, a memory access, an intrinsic, or an operation that can trap.
+  static bool isPureUnpcklps(const HighExpr &E) {
+    return E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::Unpcklps &&
+           E.Operands.size() == 2 && E.Operands[0] && E.Operands[1] &&
+           E.IntrinsicOutputs.empty() && !E.IndirectTarget &&
+           E.MemoryOrdering == NdMemoryOrdering::None &&
+           E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           exprBytes(E) == 16 && exprBytes(*E.Operands[0]) == 16 &&
+           exprBytes(*E.Operands[1]) == 16;
+  }
+
   static bool observableEvaluation(const HighExpr &E) {
+    if (isPureUnpcklps(E))
+      return false;
     if (E.MemoryOrdering != NdMemoryOrdering::None ||
         E.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         E.IntrinsicId != Intrinsic::None || !E.IntrinsicOutputs.empty() ||
@@ -494,6 +506,65 @@ private:
     case ExprKind::Cast:
     case ExprKind::BitCast:
       propagateCast(E, D);
+      return;
+    case ExprKind::Call:
+      if (isPureUnpcklps(E)) {
+        auto OnlyUnknown = [&](auto &&Self, const HighExpr &X, unsigned Depth) -> bool {
+          if (Depth > 12)
+            return false;
+          if (unknownLeaf(X))
+            return true;
+          if ((X.Kind == ExprKind::Cast || X.Kind == ExprKind::BitCast ||
+               (X.Kind == ExprKind::UnaryOp && X.Op == NdOp::INT_ZEXT)) &&
+              X.Operands.size() == 1 && X.Operands[0])
+            return Self(Self, *X.Operands[0], Depth + 1);
+          if (X.Kind == ExprKind::BinOp &&
+              (X.Op == NdOp::SUBBYTES || X.Op == NdOp::INT_RIGHT) &&
+              X.Operands.size() == 2 && X.Operands[0] && X.Operands[1] &&
+              X.Operands[1]->Kind == ExprKind::Const)
+            return Self(Self, *X.Operands[0], Depth + 1);
+          return false;
+        };
+        auto Upper4Unknown = [&](const HighExpr &Op) -> bool {
+          const HighExpr *Cur = &Op;
+          for (unsigned D = 0; D < 6; ++D) {
+            if ((Cur->Kind == ExprKind::Cast || Cur->Kind == ExprKind::BitCast) &&
+                Cur->Operands.size() == 1 && Cur->Operands[0]) {
+              Cur = Cur->Operands[0].get();
+              continue;
+            }
+            break;
+          }
+          if (Cur->Kind == ExprKind::BinOp && Cur->Op == NdOp::CONCAT &&
+              Cur->Operands.size() == 2 && Cur->Operands[0] && Cur->Operands[1] &&
+              exprBytes(*Cur->Operands[1]) == 4)
+            return OnlyUnknown(OnlyUnknown, *Cur->Operands[0], 0);
+          if (Cur->Kind == ExprKind::BinOp && Cur->Op == NdOp::INT_OR &&
+              Cur->Operands.size() == 2 && Cur->Operands[0] && Cur->Operands[1]) {
+            for (unsigned Side = 0; Side < 2; ++Side) {
+              const HighExpr *Hi = Cur->Operands[Side].get();
+              if (Hi->Kind == ExprKind::BinOp && Hi->Op == NdOp::INT_LEFT &&
+                  Hi->Operands.size() == 2 && Hi->Operands[0] && Hi->Operands[1] &&
+                  Hi->Operands[1]->Kind == ExprKind::Const &&
+                  Hi->Operands[1]->ConstVal == 32 &&
+                  OnlyUnknown(OnlyUnknown, *Hi->Operands[0], 0))
+                return true;
+            }
+          }
+          return false;
+        };
+        BitMask DstMask(MaskWidth, 0), SrcMask(MaskWidth, 0);
+        DstMask |= D.extractBits(32, 0).zext(MaskWidth);
+        if (!Upper4Unknown(*E.Operands[0]))
+          DstMask |= D.extractBits(32, 64).zext(MaskWidth).shl(32);
+        SrcMask |= D.extractBits(32, 32).zext(MaskWidth);
+        if (!Upper4Unknown(*E.Operands[1]))
+          SrcMask |= D.extractBits(32, 96).zext(MaskWidth).shl(32);
+        demand(E.Operands[0].get(), std::move(DstMask));
+        demand(E.Operands[1].get(), std::move(SrcMask));
+        return;
+      }
+      E.forEachChildExpr([&](const ExprPtr &C) { demandAll(C); });
       return;
     default:
       E.forEachChildExpr([&](const ExprPtr &C) { demandAll(C); });

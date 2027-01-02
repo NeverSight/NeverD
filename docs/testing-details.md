@@ -7945,6 +7945,15 @@ metadata, stack/nonvolatile writes, conditional control flow, no-return calls,
 missing home space, local/interior/continuation targets, non-executable ranges,
 truncation, relocatable input and targets with no callable exit. These run in
 `NeverDImageAnalysisBoundaryTests` and the aggregate lift suite.
+`X64FunctionAddresses.RelocatedNeighbourDoesNotExtendAnUnsizedLeaf` in
+`NeverDImageAnalysisBoundaryTests` separates neighbouring integer and
+floating-point leaves in a compact Win64 unwind index. It also checks
+an explicit extent, a branch and a local address reference.
+`ReturnContract.AnOmittedWin64LoadProvesItsResultAndReceiver` in
+`NeverDReturnContractTests` compiles and runs the selected caller's HighC
+with high-bit-set byte and word inputs. A pointer load, another base, an
+index or a further operation must not acquire the same declaration.
+
 `X64FunctionAddresses.TakingADeclaredDispatchAddressPreservesItsEntry`
 checks that taking a PE64 function's address leaves its existing entry
 evidence intact. The same indirect jump with only a padding guess and
@@ -8195,6 +8204,9 @@ chat. Try both press- and release-time context events.
 In `harnessComposerFitsTheWorkbench`, sample the corners of the hint,
 the checked prompt scope and the disabled Save button. They should
 show the parent surface, not a second, squarer button underneath.
+Move down in the slash list and hover a different command. Neither row
+should have a stripe in its leading padding. In high contrast check for a
+solid selection and a dashed hover outline.
 Run `menuColumnsStayTogether` with non-default logical DPI too. Its
 16-pixel icon matches the toolbar; only the device pixels should scale.
 
@@ -8350,7 +8362,10 @@ run of `install.sh`.
 
 `NeverDHarness.Handoff` uses a local test conversation to check that
 preview and explicit open are separate, session-scoped operations, including
-records from another run and stale locations. `NeverDGuiNativeUi` clicks a
+records from another run and stale locations. The rename round trip declines
+an extra save after a lost reply, reopens to check the journal receipt, and
+confirms that undo returns its receipt without clearing the Save prompt.
+A staged note still prevents the reviewed undo. `NeverDGuiNativeUi` clicks a
 rendered citation in the compact chat, checks the inline preview and follows
 a verified address back to the workbench, then returns to the draft.
 
@@ -8433,8 +8448,11 @@ the layout, rename and delete menus. Include literal markup and ampersands.
 `namedWorkspacesSurviveRestartWithoutReplacingTheDesktop` checks the
 confirmation buttons across themes and cancels with Return or Esc.
 
-Check `quickStartKeepsReturnDistinctFromHover` with no history and with
-a missing entry. In Output, `copyLogSelectionKeepsTheDraft` copies a
+Run `quickStartKeepsReturnDistinctFromHover` and `quickStartHistoryFocus`
+with empty, populated and missing-file histories. The filled shortcut key
+stays with the Return target when the pointer moves to another row. Both
+leading margins stay clear in either direction, including in high contrast.
+In Output, `copyLogSelectionKeepsTheDraft` copies a
 multiline selection, not the command being typed. Run it offscreen or with
 an isolated clipboard. `columnFeedbackFollowsOnlyClickableHeadings` tests
 normal, hovered, pressed and inert headings in each theme.
@@ -8456,6 +8474,27 @@ repeat with `-reverse` and fractional scale. Check the *painted* cross
 against its hit area in both a dock and a plain tab bar. In the same suite,
 `pdbPromptAlignsBothLocations` and `pdbPromptFitsThePolishedPathLines`
 check a local match with long paths and a larger reading font.
+`loadQuestionsNameTheirActions` checks the DWARF, symbol table and
+remote PDB decisions. `loadQuestionLeavesRoomForThePolishedAnswers`
+checks that both actions fit after styling. Repeat with a large Japanese
+UI font: the question may wrap; neither button should clip a character.
+Let the unused worker finish reporting its startup error before capturing
+localized dialogs. In the workbench the PDB question follows a reply.
+In `neverd-gui-symbol-tests`, `downloadCountsDoNotMoveCancel` checks the
+action captions after the fixture worker replies. There should be no
+network request before clicking Download. A delayed in-memory reply lets
+the test compare the Cancel target before the first bytes, with an
+unknown total and after the total becomes available.
+
+Resize General with `generalOptionsKeepCommandsOnShortScreens` in
+`neverd-gui-tests`. Keep the opening width. Scroll the last field into
+view without moving the footer or adding horizontal scrolling. Restore
+the height and check both ends of the form after the bar disappears.
+In `neverd-gui-appearance-tests`,
+`declarationActionsStayPutAtMinimumSize` opens a diagnostic at the resize
+limit. In `neverd-gui-plugin-tests`, compare two long names with the same
+prefix in `managerDistinguishesPluginTargetsWhenNarrow` and a partial
+icon path in `menuSettingsKeepInvalidIconsInReach`.
 
 In `neverd-gui-tests`, `localTypeFilterKeepsFocusWhileBrowsing` covers
 the transition between a match, a miss and the full list, including
@@ -9091,9 +9130,10 @@ and dispatch into the original docked or floating pane.
 of the title-bar highlight. Its key still opens the palette over the
 focused pane. `titleBarDistinguishesHoverFromAnOpenCommand` samples an
 open menu and checks contrast on the command field. In
-`commandPaletteUsesListSelection`, check the leading cue before and after
-moving the keyboard selection and mirroring the list. Filter to one match
-and then none. The field stays put and the empty state uses the footer space.
+`commandPaletteUsesListSelection`, check the full selection color at both
+margins before and after moving the selection and mirroring the list.
+Filter to one match and then none. The field stays put and the empty
+state uses the footer space.
 `findRangeFollowsLanguageWithoutStepping` reaches the search boundary, then
 switches languages without changing the selection or dropping the message.
 `findOptionsFitANarrowWindow` narrows the Spanish dialog and widens it
@@ -9532,6 +9572,11 @@ renumber temporaries without changing the value being edited.
 `NeverDWorkerKeptReads` compares renamed pages to a fresh replica, including
 renames that take or release a number reserved by HighC. `NeverDWorkerDeclaredRender`
 reads hit counts in request order rather than from a queued heartbeat.
+`NeverDWorkerDeclaredRenderUnsolved` and `NeverDWorkerDeclaredRenderSolved`
+control the order of the preview and the call summary solve explicitly. Both
+compare the accepted view with a fresh replica and reject a preview separated
+from the edit by a solve. The session C API test checks the held summaries,
+declaration rows and user reads before and after preview and a real edit.
 
 `PipelineOutcome.ArbitrationRebuildsUnderUnchangedInputsKeepTheirBodies`
 exhausts the module jump-table evidence budget, so the fallback rebuilds every
@@ -9933,8 +9978,8 @@ layout directions, returning to the field with ↑, and preserving the
 search total on selection. Both recent jumps and typed matches use the
 Functions list's icon size.
 `jumpHistoryKeepsTheExpressionEditable` checks that the row under the
-pointer never acquires the Return mark and that typing again clears the
-old gutter while the new expression is pending.
+pointer stays distinct from the selected row without a leading stripe,
+and that typing again clears the old gutter while the new expression is pending.
 `jumpHistoryKeepsTheWholeHintVisible` narrows the history preview until
 its prompt wraps and widens it again. `jumpHistoryReservesThePendingAddress`
 checks the footer while the new address is still pending.
@@ -10189,6 +10234,11 @@ Test full and short transfers to the same reader on i386 and amd64.
 Place another string at the end of the source. Check the short arm for
 zero, intermediate and complete lengths after moving the data. Alter
 either relocation, length or terminator to reject an unproved pairing.
+Select the reader as well as omitting it. A subtraction from a different
+register or a two-argument reader must not acquire the literal. For i386
+verify that each recovered call still indexes its own CALL after inserting
+the count difference. For segmented counters, count the alternating loads
+and stores in the generated function, not definitions in compiler guards.
 For a sparse flag-name table, test both the populated entries and an
 interior null slot. Pass its base through a register and read the
 strings in the callee; the bytes of the pointer array itself can look
@@ -10217,6 +10267,14 @@ relocatable sum. Check both unsigned predicates, equality at the limit
 and wraparound. A missing or local end label, an interior bound, a
 different section or symbol table, an addend, changed bytes or a signed
 comparison must not establish that pair.
+
+Run `X86LinuxKernelSource.TextIndexAndStoredCallbackUseSeparateAddresses`
+for a text lookup with a retry edge. Trace the store and the retry
+subtraction independently through the same conditional choice. Moving
+both callbacks must change their stored addresses but not the numeric
+positions used for indexing. Repeat with incomplete relocation evidence,
+a different section or symbol table, a displaced start, a signed guard,
+a different position in the retry sum and patched input.
 
 For a linked callback, move code and data and check the actual bytes
 stored, including the field in a mixed mutable record. Exercise the
@@ -10374,6 +10432,13 @@ integer, then move the storage. Only the pointer follows the move.
 Compare the widths and order of volatile image accesses, not just their
 final bytes. A sequence of byte stores is not one word store.
 
+For a linked x86 kernel table, place a pointer into ordinary storage
+beside an offset into a zero-based `.data..percpu` template. Copy the
+table and use the offset with the CPU base. Check the changed counter,
+the neighboring bytes and the ordinary pointer after relinking. Matching
+the symbol name alone can miss a second base added by the initializer.
+Repeat with an ordinary section and with a nonzero template base.
+
 For i386 Linux replay, load the ELF per-CPU template into a distinct CPU
 area. Set the FS descriptor base to the CPU area minus `__per_cpu_start`
 modulo the address width, as in `arch/x86/kernel/setup_percpu.c`. Keep
@@ -10382,6 +10447,13 @@ FS base, `this_cpu_off` and a nonzero stack guard with a segmented load.
 Do not map the old image at its original address in the relinked run to
 make a bad flat reference succeed. A failed canary check or a transfer
 to an unmodeled handler is not a normal return.
+
+For i386 current-CPU stores compare ordered address, width and value
+triples, not just the final buffer. Recompile all three C projections
+with and without optimization. Include adjacent word stores, a byte
+field and a field that straddles the end of the object. Change the
+segment, offset symbol, ownership and base register independently;
+none of those lookalikes should publish the store.
 
 When the backing image moves, account for absolute pointers **inside**
 its data too. Check the loadable bytes against the matching decompressed
@@ -33119,6 +33191,12 @@ Run `NeverDSourceEntryBindingTests` with the Windows/SysV call-contract and
 source-pointer suites. Windows qualifier execution checks retain independent
 record/union providers; target compilation and host C execution do not certify
 native Windows kernel or ARM64 execution.
+
+`LLVMCSourcePointers.ParameterCannotHideARecordTypeUsedOnlyInTheBody`
+passes a machine word to a typed callee. The caller's two parameter names
+compete with the callee's record typedef and the first replacement name.
+Compile and run both C projections at O0 and O2; the result checks the
+record read and the distinct second argument.
 
 `LLVMCSourcePointers.InferredPointeesSurviveSerializationAndShareCalls` serializes
 and reloads LLVM IR, checks the absence of transported record layouts, and

@@ -2749,6 +2749,17 @@ AArch64LinuxKernelMetadata::legacyBoot() const {
   return EmbeddedTextNames ? EmbeddedTextNames->LegacyBoot : std::nullopt;
 }
 
+bool AArch64LinuxKernelMetadata::hasSingleGlobalTextLabel(va_t Address) const {
+  if (!EmbeddedTextNames)
+    return false;
+  const auto It = llvm::lower_bound(EmbeddedTextStarts, Address);
+  return It != EmbeddedTextStarts.end() && *It == Address &&
+         EmbeddedTextNames->anyName(It - EmbeddedTextStarts.begin(),
+                                    [](llvm::StringRef Name, bool Global) {
+                                      return Global && !Name.empty();
+                                    });
+}
+
 bool AArch64LinuxKernelMetadata::hasEmbeddedTextStart(va_t Address) const {
   return std::binary_search(EmbeddedTextStarts.begin(),
                             EmbeddedTextStarts.end(), Address);
