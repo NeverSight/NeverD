@@ -342,14 +342,14 @@ std::optional<uint64_t> LinuxFiles::changeMode(const std::string &Key,
 
 std::optional<uint64_t> LinuxFiles::chmodDescriptor(uint32_t FD, uint32_t Mode,
                                                     ProcessResult &Result,
-                                                    bool ProcLink) {
+                                                    ChmodTarget Target) {
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
   if (const auto *Path = std::get_if<OpenPath>(I->second.get())) {
-    if (!ProcLink)
+    if (Target == ChmodTarget::Descriptor)
       return uint64_t(0) - BadDescriptor;
-    if (!liveProcFDs())
+    if (Target == ChmodTarget::ProcLink && !liveProcFDs())
       return unsupported(Result,
                          "Bionic O_PATH fchmod requires live proc FD links");
     if (Path->Kind == PathKind::SymbolicLink)
@@ -367,14 +367,23 @@ std::optional<uint64_t> LinuxFiles::chmodDescriptor(uint32_t FD, uint32_t Mode,
 
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
-                    ProcessResult &Result) {
-  auto Imported = readPath(Address);
+                    ProcessResult &Result, uint32_t Flags) {
+  if (Flags & ~uint32_t(AtSymlinkNoFollow | AtEmptyPath))
+    return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
+  auto Imported = readPath(Address, Flags & AtEmptyPath);
   if (!Imported)
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  auto [Path, Error] =
-      walkPath(std::get<std::string>(*Imported), Directory, Result);
+  const auto &Name = std::get<std::string>(*Imported);
+  if (Name.empty()) {
+    if (Directory != AtCurrentDirectory)
+      return chmodDescriptor(Directory, Mode, Result, ChmodTarget::EmptyPath);
+    if (!Options->WorkingDirectory)
+      return unsupported(Result, FileCurrentDirectory);
+    return changeMode(*Options->WorkingDirectory, true, Mode, Result);
+  }
+  auto [Path, Error] = walkPath(Name, Directory, Result);
   if (!Path)
     return Error;
   Path->Name = procPath(Path->Name);
@@ -384,6 +393,9 @@ LinuxFiles::chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
   case PathKind::NotDirectory:
     return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
   case PathKind::SymbolicLink:
+    if (Flags & AtSymlinkNoFollow)
+      return std::optional<uint64_t>(uint64_t(0) - OperationNotSupported);
+    [[fallthrough]];
   case PathKind::LinkTraversal:
     return unsupported(Result, FileLinkTraversal);
   case PathKind::ProcFile:

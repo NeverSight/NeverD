@@ -244,6 +244,7 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Chmod:
   case ServiceKind::Fchmod:
   case ServiceKind::FchmodAt:
+  case ServiceKind::FchmodAt2:
   case ServiceKind::Read:
   case ServiceKind::ReadV:
   case ServiceKind::PRead:

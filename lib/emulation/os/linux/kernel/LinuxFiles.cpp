@@ -86,6 +86,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return chmodDescriptor(A0, A1, Result);
   case ServiceKind::FchmodAt:
     return chmodAt(A0, A1, A2, Result);
+  case ServiceKind::FchmodAt2:
+    return chmodAt(A0, A1, A2, Result, A3);
   case ServiceKind::Umask: {
     if (!Options->DirectoryCreation)
       return unsupported(Result, "umask requires directory_creation");

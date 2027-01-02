@@ -572,6 +572,31 @@ TEST_P(LinuxProcess,
   }
 }
 
+TEST_P(LinuxProcess, FchmodAt2UsesTheSelectedKernelAndOpenObject) {
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxFiles->SymbolicLinks["/mode-link"] = {'a'};
+  for (const char *Opt : {"O0", "O2"}) {
+    auto File =
+        Path.parent_path() / (Path.stem().string() + "-files-" + Opt + ".elf");
+    for (unsigned Route = 0; Route != 4; ++Route) {
+      SCOPED_TRACE(Route);
+      auto &Kernel = Options.LinuxKernel.emplace();
+      if (Route == 0)
+        Kernel.GKI = AndroidGKIKernel::Android12_5_10;
+      if (Route == 1)
+        Kernel.UnavailableSyscalls.insert(LinuxUnavailableSyscall::FchmodAt2);
+      if (Route == 2)
+        Kernel.GKI = AndroidGKIKernel::Android17_6_18;
+      Options.Arguments = {"files", Route < 2 ? "i" : "r"};
+      auto R = llvm::cantFail(
+          emulateProcess(File, ProcessProfile::LinuxELF64, Options));
+      ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+      EXPECT_EQ(R.ExitStatus, 0u);
+    }
+  }
+}
+
 TEST_P(LinuxProcess, FileModeChangesFollowTheObjectAcrossNameChanges) {
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
   Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android16_6_12;

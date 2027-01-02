@@ -930,6 +930,33 @@ U64 files_modes_raw(void) {
   return 0;
 }
 
+static U64 change_mode_at2(U64 Present) {
+  const U64 Call = 452, EmptyPath = 0x1000, NoFollow = 0x100;
+  CHECK(raw(Call, 99, 1, 0, 2), Present ? -22 : -38);
+  if (!Present) {
+    CHECK(raw(Call, 99, (U64)Path, 0600, 0), -38);
+    return 0;
+  }
+  CHECK(raw(Call, 99, 0, 0600, EmptyPath), -14);
+  CHECK(raw(Call, 99, (U64) "", 0600, 0), -2);
+  CHECK(raw(Call, 99, (U64) "", 0600, EmptyPath), -9);
+  CHECK(raw(Call, -100UL, (U64) "/mode-link", 0, NoFollow), -95);
+  CHECK(raw(OpenAt, -1UL, (U64)Path, 010000000, 0), 3);
+  CHECK(raw(Call, 3, (U64) "", 0400, EmptyPath), 0);
+  CHECK(mode_status(3, 0100400), 0);
+  CHECK(raw(Fchmod, 3, 0600, 0, 0), -9);
+  CHECK(raw(OpenAt, -1UL, (U64) "/fixture", DirectoryOnly, 0), 4);
+  CHECK(raw(Call, 4, (U64) "data", 0644, NoFollow), 0);
+  CHECK(mode_status(3, 0100644), 0);
+  CHECK(raw(UnlinkAt, 4, (U64) "data", 0, 0), 0);
+  CHECK(raw(Call, 3, (U64) "", 0600, EmptyPath | NoFollow), 0);
+  CHECK(mode_status(3, 0100600), 0);
+  CHECK(raw(Call, -1UL, (U64)Path, 0666, EmptyPath), -2);
+  CHECK(raw(Close, 4, 0, 0, 0), 0);
+  CHECK(raw(Close, 3, 0, 0, 0), 0);
+  return 0;
+}
+
 static U64 mode_sealed(void) {
 #if defined(__aarch64__)
   const U64 Create = 279;
@@ -1594,6 +1621,19 @@ extern int dlclose(void *);
 extern int chmod(const char *, U32);
 extern int fchmod(int, U32);
 extern int fchmodat(int, const char *, U32, int);
+
+U64 files_mode_at2(U64 Present) {
+  *__errno() = 73;
+  CHECK(syscall(452, 99UL, 1UL, 0UL, 2UL), -1);
+  CHECK(*__errno(), Present ? 22 : 38);
+  if (Present) {
+    CHECK(syscall(452, -1UL, Path, 0600UL, 0x100UL), 0);
+    CHECK(*__errno(), 22);
+    CHECK(fchmodat(-1, "/mode-link", 0600, 0x100), -1);
+    CHECK(*__errno(), 95);
+  }
+  return change_mode_at2(Present);
+}
 
 U64 files_modes(U64 Route) {
   if (Route == 0)
@@ -2406,6 +2446,8 @@ void process_main(U64 *Stack) {
                : Mode == 'M' ? files_creation_counted_raw()
                : Mode == 'N' ? files_creation_raw()
                : Mode == 'u' ? files_umask_raw()
+               : Mode == 'i' ? change_mode_at2(0)
+               : Mode == 'r' ? change_mode_at2(1)
                : Mode == 'h' ? files_modes_raw()
                : Mode == 'b' ? mode_sealed()
                : Mode == 'z' ? raw(FchmodAt, -1UL, (U64)Path, 0600, 0) + 1

@@ -203,6 +203,22 @@ TEST_P(AndroidPoll, PositionedFileIOUsesRawLibcAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, FchmodAt2AvailabilityPrecedesBionicArgumentChecks) {
+  selectFixture("files");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxFiles->SymbolicLinks["/mode-link"] = {'a'};
+  Options.InstructionQuantum = 50000;
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  for (auto Branch :
+       {AndroidGKIKernel::Android14_6_1, AndroidGKIKernel::Android15_6_6}) {
+    Options.LinuxKernel.emplace().GKI = Branch;
+    auto R = run("files_mode_at2",
+                 {Branch == AndroidGKIKernel::Android15_6_6 ? 1u : 0u});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+  }
+}
+
 TEST_P(AndroidPoll, FileModeChangesRespectBionicPathDescriptors) {
   selectFixture("files");
   Options.LinuxFiles = fileCreationTestInput();

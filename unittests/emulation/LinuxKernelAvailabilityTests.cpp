@@ -89,7 +89,7 @@ TEST(LinuxKernelAvailability, AbsenceAppliesOnlyToDeclaredInterfaces) {
 }
 TEST(LinuxKernelAvailability, DescriptorCallAbsenceMatchesReleaseTables) {
   auto Explicit = processOptionsFromJSON(
-      R"({"linux_kernel":{"unavailable_syscalls":["close_range","epoll_pwait2","statx","faccessat2"]}})");
+      R"({"linux_kernel":{"unavailable_syscalls":["close_range","epoll_pwait2","statx","faccessat2","fchmodat2"]}})");
   ASSERT_TRUE(bool(Explicit)) << llvm::toString(Explicit.takeError());
   EXPECT_TRUE(
       unavailableKernelService(ServiceKind::CloseRange, Explicit->LinuxKernel));
@@ -99,6 +99,8 @@ TEST(LinuxKernelAvailability, DescriptorCallAbsenceMatchesReleaseTables) {
       unavailableKernelService(ServiceKind::Statx, Explicit->LinuxKernel));
   EXPECT_TRUE(
       unavailableKernelService(ServiceKind::FaccessAt2, Explicit->LinuxKernel));
+  EXPECT_TRUE(
+      unavailableKernelService(ServiceKind::FchmodAt2, Explicit->LinuxKernel));
   for (const char *Release : {
 #define NEVERD_GKI_RELEASE_CASE(Name, Label, ...) Label,
 #include "GKIReleaseCases.def"
@@ -120,6 +122,17 @@ TEST(LinuxKernelAvailability, DescriptorCallAbsenceMatchesReleaseTables) {
     EXPECT_EQ(bool(Wait), Old);
     if (!Wait)
       llvm::consumeError(Wait.takeError());
+    const bool LacksChmod = Old ||
+                            llvm::StringRef(Release).ends_with("-5.15") ||
+                            llvm::StringRef(Release).ends_with("-6.1");
+    EXPECT_EQ(
+        unavailableKernelService(ServiceKind::FchmodAt2, Parsed->LinuxKernel),
+        LacksChmod);
+    auto Chmod = processOptionsFromJSON(
+        Start + R"(,"unavailable_syscalls":["fchmodat2"]}})");
+    EXPECT_EQ(bool(Chmod), LacksChmod);
+    if (!Chmod)
+      llvm::consumeError(Chmod.takeError());
     for (const char *Name : {"close_range", "statx", "faccessat2"}) {
       auto Conflict = processOptionsFromJSON(
           Start + R"(,"unavailable_syscalls":[")" + Name + R"("]}})");

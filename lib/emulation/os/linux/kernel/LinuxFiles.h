@@ -43,9 +43,10 @@ public:
   }
   void setCurrentTask(uint32_t ID) { CurrentTask = ID; }
   LocalTaskState localTask(uint32_t PID) const;
-  std::optional<uint64_t> chmodDescriptor(uint32_t FD, uint32_t Mode,
-                                          ProcessResult &Result,
-                                          bool ProcLink = false);
+  enum class ChmodTarget { Descriptor, EmptyPath, ProcLink };
+  std::optional<uint64_t>
+  chmodDescriptor(uint32_t FD, uint32_t Mode, ProcessResult &Result,
+                  ChmodTarget Target = ChmodTarget::Descriptor);
   llvm::Expected<std::optional<uint64_t>>
   handle(ServiceKind Kind, const ProcessServiceEvent &Event,
          ProcessResult &Result, ThreadContext *Thread = nullptr,
@@ -388,10 +389,9 @@ private:
   bool enforceFileMode(const std::string &Identity) const;
   std::optional<uint64_t> changeMode(const std::string &Key, bool Directory,
                                      uint32_t Mode, ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>> chmodAt(uint32_t Directory,
-                                                  uint64_t Address,
-                                                  uint32_t Mode,
-                                                  ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>>
+  chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
+          ProcessResult &Result, uint32_t Flags = 0);
   uint32_t metadataPermissions(const LinuxFileMetadata &Metadata) const;
   std::map<std::string, uint64_t> Inodes;
   std::set<uint64_t> UsedInodes;

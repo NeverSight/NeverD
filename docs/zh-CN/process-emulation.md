@@ -175,7 +175,7 @@ Linux LP64 和 Android 原生进程默认使用 4096 字节的来宾页。AArch6
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-选中的原始调用在参数检查前返回 -ENOSYS，与内核入口缺失一致，不创建描述符，也不修改客户内存。Bionic 的 `syscall` 包装器保持通常的 -1/errno 转换。省略某个接口时，保留其原有行为。支持 `pidfd_open`、`rseq`、`close_range`、`epoll_pwait2`、`statx` 和 `faccessat2`，会拒绝未知名称、重复项、类型错误或与所选 GKI 分支矛盾的声明。C 库在启动时注册 rseq，收到 ENOSYS 后不使用它继续运行，与未启用 `CONFIG_RSEQ` 的内核上一样。输入不推断内核版本、宿主可用性或可工作的 pidfd 实现。参见[内核缺失调用实现](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
+选中的原始调用在参数检查前返回 -ENOSYS，与内核入口缺失一致，不创建描述符，也不修改客户内存。Bionic 的 `syscall` 包装器保持通常的 -1/errno 转换。省略某个接口时，保留其原有行为。支持 `pidfd_open`、`rseq`、`close_range`、`epoll_pwait2`、`statx`、`faccessat2` 和 `fchmodat2`，会拒绝未知名称、重复项、类型错误或与所选 GKI 分支矛盾的声明。C 库在启动时注册 rseq，收到 ENOSYS 后不使用它继续运行，与未启用 `CONFIG_RSEQ` 的内核上一样。输入不推断内核版本、宿主可用性或可工作的 pidfd 实现。参见[内核缺失调用实现](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
 
 `close_range` 处理含首尾的描述符区间，允许上界为 `UINT_MAX`，跳过未使用的号码。`CLOSE_RANGE_CLOEXEC` 只标记现有号码。单线程进程也支持 `CLOSE_RANGE_UNSHARE`。若设备仍有待处理事务，关闭范围内所有别名前先检查能否释放最后一个引用。`epoll_pwait2` 使用纳秒精度的相对超时，不回写剩余时间。GKI 5.10 在参数校验前返回 `ENOSYS`。两个调用都可以通过 Bionic 的 `syscall` 使用。
 
@@ -302,6 +302,8 @@ x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述�
 成功后更新对象权限并用来宾实时时钟写入 ctime。数据、文件类型、其他时间戳及已有打开描述的访问模式保持不变。例如 `fchmod(fd, 0400)` 之后，所有者仍可通过此前可写的描述符写入，再次申请写打开则得到 `EACCES`。按路径截断也检查修改后的权限。打开目录时检查读权限，进入目录查找下级路径时检查搜索权限。所有修改仅影响来宾。静态元数据记录和需要遍历符号链接的请求仍不支持。
 
 原始 `fchmod` 遇到 `O_PATH` 返回 `EBADF`。Android API 28 的 [`fchmod`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/fchmod.cpp#L37-L66) 可以通过动态 proc 文件描述符链接重试，需启用 `dynamic_proc_fds` 或 `dynamic_proc`。[Bionic `fchmodat` 包装器](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/fchmodat.cpp#L36-L62) 对 `AT_SYMLINK_NOFOLLOW` 使用临时路径描述符，末级为符号链接时返回 `ENOTSUP`。其他非零标志返回 `EINVAL`。原始三参数系统调用忽略第四个寄存器。
+
+在提供 [`fchmodat2`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L645-L674) 的内核上，x86-64 和 arm64 的原始调用号均为 452，接受 `AT_EMPTY_PATH` 和 `AT_SYMLINK_NOFOLLOW`。例如 `fchmodat2(fd, "", 0600, AT_EMPTY_PATH)` 可以修改 `O_PATH` 描述符持有的已跟踪对象，即使已删除文件名，也无需 proc 文件描述符链接。空路径指针返回 `EFAULT`，禁止跟随时末级符号链接返回 `EOPNOTSUPP`。其他标志位在读取路径前返回 `EINVAL`。Bionic 的 `syscall` 使用相同的内核操作。可用版本见 [GKI 文件权限](android-gki-kernels.md#文件权限修改)。
 
 内存文件和目录也接受 `O_DSYNC` 和 `O_SYNC`。原始调用只传 `__O_SYNC` 位时，[内核会补上 `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216)。`dup` 和 `F_SETFL` 不改变 `F_GETFL` 与动态 `fdinfo` 反映的同步模式。设备和动态 proc 文件仍不支持带同步标志打开。
 

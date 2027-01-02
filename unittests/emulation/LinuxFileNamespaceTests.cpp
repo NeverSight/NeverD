@@ -144,6 +144,32 @@ void enableFileRename(ProcessOptions &Options) {
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
 }
 
+TEST_P(LinuxFileNamespace, FchmodAt2EmptyPathUsesObjectsWithoutProcLinks) {
+  enableFileRename(Options);
+  auto &F = *Options.LinuxFiles;
+  F.DynamicProcFDs = false;
+  F.WorkingDirectory = "/files";
+  F.SymbolicLinks["/mode-link"] = {'a'};
+  const auto NoFollow = GetParam() == GuestArchitecture::X64
+                            ? linux_model::OpenNoFollowX64
+                            : linux_model::OpenNoFollowARM64;
+  const auto Link =
+      openResult("/mode-link", linux_model::OpenPathOnly | NoFollow);
+  ASSERT_EQ(Link, 3u);
+  path("");
+  EXPECT_EQ(call(ServiceKind::FchmodAt2, *Link, Base, 0600, 0x1000),
+            uint64_t(-95));
+  EXPECT_EQ(call(ServiceKind::FchmodAt2, -100, Base, 0000, 0x1000), 0u);
+  EXPECT_EQ(openResult("/files/data"), uint64_t(-13));
+  path("");
+  EXPECT_EQ(call(ServiceKind::FchmodAt2, -100, Base, 0700, 0x1000), 0u);
+  auto FD = openResult("/files/data", linux_model::OpenPathOnly);
+  ASSERT_EQ(FD, 4u);
+  path("");
+  EXPECT_EQ(call(ServiceKind::FchmodAt2, *FD, Base, 0400, 0x1100), 0u);
+  EXPECT_EQ(openResult("/files/data", 1), uint64_t(-13));
+}
+
 TEST_P(LinuxFileNamespace, FileModeChangesNeedTrackedMetadataAndRealtime) {
   auto FD = open("/files/data");
   const auto Before = stat(FD);

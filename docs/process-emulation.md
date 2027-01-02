@@ -436,8 +436,8 @@ interfaces. For example, a fixture with no `pidfd_open` implementation uses:
 The selected raw call returns -ENOSYS before argument validation, as a missing
 kernel entry does, and creates no descriptor or guest-memory effect. Bionic's
 `syscall` wrapper retains its normal -1/errno translation. The list accepts
-`pidfd_open`, `rseq`, `close_range`, `epoll_pwait2`, `statx` and
-`faccessat2`. Unknown names,
+`pidfd_open`, `rseq`, `close_range`, `epoll_pwait2`, `statx`, `faccessat2`
+and `fchmodat2`. Unknown names,
 duplicates, wrong types and conflicts with a selected GKI branch are
 rejected. Omitting a name leaves its normal handling in place. A C library
 registers rseq during startup and continues without it after ENOSYS, as on a
@@ -1591,6 +1591,15 @@ for that path. The [Bionic `fchmodat` wrapper](https://github.com/aosp-mirror/pl
 with `AT_SYMLINK_NOFOLLOW` uses a temporary path descriptor and returns
 `ENOTSUP` for a final symbolic link. Other nonzero wrapper flags fail
 with `EINVAL`. The raw three-argument syscall ignores a fourth register.
+
+On kernels with [`fchmodat2`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L645-L674),
+raw call 452 on x86-64 and arm64 accepts `AT_EMPTY_PATH` and
+`AT_SYMLINK_NOFOLLOW`. For example, `fchmodat2(fd, "", 0600, AT_EMPTY_PATH)`
+changes the tracked object held by an `O_PATH` descriptor, even after
+unlink. This needs no proc FD link. A null pathname pointer gives `EFAULT`.
+With no-follow, a final symbolic link gives `EOPNOTSUPP`. Other flag bits
+give `EINVAL` before the pathname is read. Bionic `syscall` uses the same
+kernel operation. See [GKI availability](android-gki-kernels.md#file-mode-changes).
 
 Names bind to stable objects. Rename retains open descriptions, bytes, cursors,
 write limits and inode identity. Recreating a retired name assigns a fresh
