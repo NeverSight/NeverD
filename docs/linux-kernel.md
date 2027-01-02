@@ -948,7 +948,12 @@ has no entry there. An interior address alone does not establish a new
 graph entry. Explicit queries leave automatic discovery unchanged.
 For a single selected function with only a synthetic name, normal and
 fast decompilation use a unique verified text export. If several names
-share the address, the output retains the address-based name.
+share the address, the output retains the address-based name. A name
+already present in the function list takes precedence over this fallback.
+For example, the loader can identify two adjacent leaf functions from
+their text labels and complete instruction ranges even when only the
+first function is exported. `Session.function_at` and `Session.function_by_name`
+then expose both entries. A verified lookup alone adds no entry to this list.
 
 Some GKI builds keep code but trim its module export. For a name missing
 from the ordinary symbol, export and debug results, `modules lookup` and

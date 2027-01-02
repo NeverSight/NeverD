@@ -87,14 +87,17 @@ def arm64_pointer_image(layout):
     return image, entry, link
 
 
-def arm64_text_export_image(*, aliases=False, bitmap=False):
-    """A PREL32 code export without a prologue, next to an unexported leaf."""
+def arm64_text_export_image(*, aliases=False, bitmap=False, gap=False):
+    """Two leaves with a PREL32 export and optional inter-function padding."""
     from test_arm64_linux_alternatives import NOP, RET, branch, make_image
 
     entry, table = 0x360C, 0x3800
     code = "_find_next_bit" if bitmap else "step_result"
     data = "__data_slot" if bitmap else "last_result"
-    labels = [(entry, "T" + code), (entry + 12, "Tsecond_body"),
+    # A NOP in the gap leaves no exact, adjacent return boundary. This
+    # exercises explicit export/BTF lookup without a published function.
+    second = entry + (16 if gap else 12)
+    labels = [(entry, "T" + code), (second, "Tsecond_body"),
               (table, "R__start_rodata"), (table, "R__start___ksymtab"),
               (table + 24, "R__stop___ksymtab"),
               (entry, "T" + data) if aliases else (table + 96, "D" + data),
@@ -105,7 +108,10 @@ def arm64_text_export_image(*, aliases=False, bitmap=False):
     struct.pack_into("<II", image, 0, branch(0, 0x1000), 0)
     struct.pack_into("<Q", image, 16, len(image))
     struct.pack_into("<3I", image, entry - 12, 0x91001400, NOP, RET)
-    struct.pack_into("<5I", image, entry, NOP, 0x91001C00, RET, 0x91002C00, RET)
+    struct.pack_into("<3I", image, entry, NOP, 0x91001C00, RET)
+    if gap:
+        struct.pack_into("<I", image, entry + 12, NOP)
+    struct.pack_into("<2I", image, second, 0x91002C00, RET)
     # Only the second record normally names text. The alias variant
     # makes both records refer to the same executable word.
     names = f"{data}\0{code}\0".encode("ascii")
@@ -1686,7 +1692,7 @@ class ExecutionCLI(unittest.TestCase):
             base = "current_task_base" if isa == "AArch64" else "per_cpu_base"
             self.assertEqual(int(policy["counter"], 0), int(report[base], 0) + 8)
 
-        for heading in ("Track bottom halves on arm64", "Track bottom halves on x86-64"):
+        for heading in ("Track bottom halves on arm64", "Track bottom halves on i386 and x86-64"):
             self.check_driver_example(heading, "softirq", "0x2A", verify=verify)
 
     def test_documented_netlink_notifier_matches_public_sdk(self):
@@ -2577,7 +2583,7 @@ class ExecutionCLI(unittest.TestCase):
         if fixture in ("x86_cpu", "cpuid"):
             targets = ("X64",) if heading == "Query a paravirtual CPU on x86-64" else ("I386", "X64")
         if fixture == "softirq":
-            targets = ("AArch64",) if heading.endswith("arm64") else ("X64",)
+            targets = ("AArch64",) if heading.endswith("arm64") else ("I386", "X64")
         if fixture == "warnings-once":
             targets = ("X64",)
         for isa in targets:
@@ -4166,8 +4172,35 @@ class ExecutionCLI(unittest.TestCase):
                 cli.request("quit", "quit")
                 cli.finish()
 
+    def test_arm64_kernel_adjacent_leaf_names_precede_export_fallback(self):
+        # With adjacent complete bodies, the image already publishes both
+        # functions. Even when two exports alias the first body, the name
+        # selected from its text labels is available to every decompiler.
+        for aliases in (False, True):
+            with self.subTest(aliases=aliases):
+                image, entry, _ = arm64_text_export_image(aliases=aliases)
+                payload = self.root / f"adjacent-{int(aliases)}"
+                payload.write_bytes(image)
+                session = self.image_session()
+                session.load(payload)
+                self.assertEqual(len(session.exports), 2 if aliases else 1)
+                for name, start, size in (("step_result", entry, 12),
+                                          ("second_body", entry + 12, 8)):
+                    function = session.function_at(start)
+                    self.assertIsNotNone(function)
+                    self.assertEqual(session.function_by_name(name), function)
+                    self.assertEqual((function.name, function.address, function.size),
+                                     (name, start, size))
+                    for mode in (("decompile",), ("decompile", "--llvm"), ("fast-decompile",)):
+                        def inspect(query):
+                            return subprocess.check_output(
+                                [self.cli, *mode, "--func", query, payload], timeout=60)
+                        code = inspect(hex(start))
+                        self.assertIn(f"{name}(".encode(), code)
+                        self.assertEqual(inspect(name), code)
+
     def test_arm64_kernel_inspection_accepts_only_verified_text_exports(self):
-        image, entry, table = arm64_text_export_image()
+        image, entry, table = arm64_text_export_image(gap=True)
         payload = self.root / "payload"
         payload.write_bytes(image)
         session = self.image_session()
@@ -4212,9 +4245,9 @@ class ExecutionCLI(unittest.TestCase):
                 by_name = inspect(*mode, "--func", "step_result")
                 self.assertIn(b"step_result(", by_name)
                 self.assertEqual(by_name, inspect(*mode, "--func", hex(entry)))
-                self.assertNotIn(b"step_result(", inspect(*mode, "--func", hex(entry + 12)))
+                self.assertNotIn(b"step_result(", inspect(*mode, "--func", hex(entry + 16)))
         for query in ("last_result", hex(table + 96), hex(entry + 4), "second_body",
-                      hex(entry + 12), "STEP_RESULT"):
+                      hex(entry + 16), "STEP_RESULT"):
             with self.subTest(query=query):
                 result = subprocess.run([self.cli, "cfg", "--func", query, "--json", payload],
                                         capture_output=True, timeout=60)
@@ -4223,8 +4256,8 @@ class ExecutionCLI(unittest.TestCase):
                 self.assertIn(b"function not found", result.stderr)
 
     def test_arm64_kernel_definition_outside_the_export_table(self):
-        image, exported, _ = arm64_text_export_image()
-        entry = exported + 12
+        image, exported, _ = arm64_text_export_image(gap=True)
+        entry = exported + 16
         types = btf([0, 13 << 24, 0, 1, 12 << 24, 1], b"\0second_body\0")
         image[0x3a00:0x3a00 + len(types)] = types
         payload = self.root / "trimmed"
@@ -4266,7 +4299,7 @@ class ExecutionCLI(unittest.TestCase):
         self.assertEqual(payload.read_bytes(), image)
 
     def test_arm64_kernel_ambiguous_export_keeps_the_address_name(self):
-        image, entry, _ = arm64_text_export_image(aliases=True)
+        image, entry, _ = arm64_text_export_image(aliases=True, gap=True)
         payload = self.root / "aliases"
         payload.write_bytes(image)
         session = self.image_session()
