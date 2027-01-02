@@ -13691,10 +13691,14 @@ TEST_F(SessionCAPITest, AssemblyViewPagesPhysicalInstructionsOnly) {
   EXPECT_NE(Text.find("add eax, 7\n        ret\n    }"), std::string::npos);
   EXPECT_EQ(Text.find("return "), std::string::npos);
   EXPECT_EQ(Text.find("nop"), std::string::npos);
-  EXPECT_NE(Before.find(Text.substr(0, Text.find('\n'))), std::string::npos);
+  llvm::StringRef Header = llvm::StringRef(Text).split('\n').first;
+  ASSERT_TRUE(Header.consume_front("__declspec(naked) ")) << Text;
+  EXPECT_NE(Before.find(Header.str()), std::string::npos);
+  EXPECT_EQ(Before.find("naked"), std::string::npos);
   auto ATT = takeView(neverd_ir_view_json(Session, Entry, "asm-att", 0, 100));
   ASSERT_TRUE(ATT.getString("text"));
   EXPECT_TRUE(ATT.getString("text")->contains("movl %edi, %eax"));
+  EXPECT_TRUE(ATT.getString("text")->starts_with("__attribute__((naked)) "));
   EXPECT_TRUE(ATT.getString("text")->contains("jmp .Lloc_40007E"));
   EXPECT_TRUE(ATT.getString("text")->contains("\".Lloc_40007E:\\n\\t\""));
   EXPECT_TRUE(ATT.getString("text")->contains("__asm__ volatile("));
@@ -13766,6 +13770,93 @@ TEST_F(SessionCAPITest, AssemblyLabelsUseVerifiedLocalInstructionStarts) {
   EXPECT_TRUE(ARM.getString("text")->contains("\".Lloc_400080:\\n\\t\""));
 }
 
+TEST_F(SessionCAPITest, AssemblyCommentsUseOnlyResolvedReferences) {
+  // mov eax,[counter]; call helper; call [import]; ret. The helper is
+  // deliberately beyond the listing, and the import is a data slot.
+  std::string Code("\x8b\x05\x4a\x0f\0\0\xe8\x0d\0\0\0"
+                   "\xff\x15\x47\x0f\0\0\xc3",
+                   18);
+  Code.resize(24, '\x90');
+  Code += "\x31\xc0\xc3";
+  const auto Path =
+      write("asm-refs.elf", makeDataELF(std::string(16, '\0'), Code, true));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  auto &State = *neverd::sdk::toSession(Session);
+  State.Img.Symbols = {{"caller", DataELFEntry, 18, true},
+                       {"helper", DataELFEntry + 24, 3, true},
+                       {"counter", DataELFData, 4}};
+  State.Img.Imports.push_back({"test", "report", 0, DataELFData + 8});
+  neverd::sdk::SessionTestAccess::resetFunctions(State);
+  for (const char *Stage : {"asm", "asm-att"}) {
+    auto Page =
+        takeView(neverd_ir_view_json(Session, DataELFEntry, Stage, 0, 100));
+    ASSERT_TRUE(Page.getString("text"))
+        << takeString(neverd_last_error(Session));
+    const auto Text = *Page.getString("text");
+    EXPECT_TRUE(Text.contains("  // data: counter\n")) << Text.str();
+    EXPECT_TRUE(Text.contains("0x4000c8")) << Text.str();
+    EXPECT_TRUE(Text.contains("  // call: helper\n")) << Text.str();
+    EXPECT_TRUE(Text.contains("  // import: report\n")) << Text.str();
+    EXPECT_FALSE(Text.contains("loc_"));
+  }
+  ASSERT_EQ(neverd_rename_addr(Session, DataELFData, "total"), 0);
+  ASSERT_EQ(neverd_rename_addr(Session, DataELFEntry + 24, "assist"), 0);
+  auto Page =
+      takeView(neverd_ir_view_json(Session, DataELFEntry, "asm-att", 0, 100));
+  ASSERT_TRUE(Page.getString("text"));
+  const auto Text = *Page.getString("text");
+  EXPECT_TRUE(Text.contains("// data: total\n")) << Text.str();
+  EXPECT_TRUE(Text.contains("// call: assist\n")) << Text.str();
+}
+
+TEST_F(SessionCAPITest, AssemblyCommentsCannotAddRowsOrGuessACallee) {
+  // The displacement is a real data reference, but not a usable comment.
+  // CALL RAX does not prove the callee, even after loading an address.
+  const std::string Code("\x48\x8b\x05\x49\x0f\0\0\xff\xd0\xc3", 10);
+  const auto Path =
+      write("asm-unsafe-name.elf", makeDataELF(std::string(8, '\0'), Code));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  auto &State = *neverd::sdk::toSession(Session);
+  State.Img.Symbols = {{"runtime.gopanic", DataELFEntry, Code.size(), true},
+                       {"bad*/\nextra", DataELFData, 8}};
+  neverd::sdk::SessionTestAccess::resetFunctions(State);
+  auto Page =
+      takeView(neverd_ir_view_json(Session, DataELFEntry, "asm", 0, 100));
+  ASSERT_TRUE(Page.getString("text"));
+  const auto Text = *Page.getString("text");
+  EXPECT_TRUE(Text.contains("call rax\n")) << Text.str();
+  EXPECT_FALSE(Text.contains("extra"));
+  EXPECT_FALSE(Text.contains("// call:"));
+}
+
+TEST_F(SessionCAPITest, AssemblyGoSyntaxIsChosenForTheWholeFunction) {
+  // A supported MOV followed by an unsupported memory operand. The first
+  // instruction's spelling must not depend on which page the caller reads.
+  const auto Path =
+      write("go-mixed.elf",
+            makeNamedNativeELF("runtime.gopanic", 0x400000, false,
+                               "\x48\x89\xf8\x48\x8b\x0f\x48\x01\xc8\xc3"));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  for (const char *Stage : {"asm", "asm-att"}) {
+    const bool ATT = llvm::StringRef(Stage).ends_with("-att");
+    auto First = takeView(neverd_ir_view_json(Session, Entry, Stage, 0, 3));
+    auto All = takeView(neverd_ir_view_json(Session, Entry, Stage, 0, 100));
+    ASSERT_TRUE(First.getString("text"));
+    ASSERT_TRUE(All.getString("text"));
+    const auto Text = *All.getString("text");
+    EXPECT_TRUE(Text.starts_with(*First.getString("text")));
+    EXPECT_TRUE(First.getString("text")->contains(ATT ? "movq %rdi, %rax"
+                                                      : "mov rax, rdi"));
+    EXPECT_TRUE(
+        Text.contains(ATT ? "movq (%rdi), %rcx" : "mov rcx, qword ptr [rdi]"))
+        << Text.str();
+    EXPECT_FALSE(Text.contains("MOVQ"));
+    EXPECT_FALSE(Text.contains("ADDQ"));
+    EXPECT_FALSE(Text.contains("RET"));
+  }
+}
+
 TEST_F(SessionCAPITest, AssemblyLabelsFollowTheFunctionsLanguage) {
   for (const auto &[Name, Language] : std::vector<std::array<std::string, 2>>{
            {"_ZN4Demo4workEi", "cpp"},
@@ -13789,9 +13880,11 @@ TEST_F(SessionCAPITest, AssemblyLabelsFollowTheFunctionsLanguage) {
         EXPECT_TRUE(Text.contains("\"2:\",  // loc_40007D"));
         EXPECT_FALSE(Text.contains("\"loc_"));
       } else if (!ForceC && Language == "go") {
-        EXPECT_TRUE(Text.contains("/* Go asm"));
+        EXPECT_TRUE(Text.contains(llvm::StringRef(Stage).ends_with("-att")
+                                      ? "/* Go asm (naked; native AT&T)"
+                                      : "/* Go asm (naked; native Intel)"));
         EXPECT_TRUE(Text.contains("je loc_40007D"));
-        EXPECT_TRUE(Text.contains("loc_40007D:\n        RET"));
+        EXPECT_TRUE(Text.contains("loc_40007D:\n        ret"));
       } else {
         const char *Label = llvm::StringRef(Stage).ends_with("-att")
                                 ? ".Lloc_40007D"
@@ -13829,8 +13922,8 @@ TEST_F(SessionCAPITest, AssemblyViewUsesTheFunctionsLanguage) {
        std::vector<std::array<std::string, 4>>{
            {"_ZN4Demo4workEi", "cpp", "Demo::work(", "__asm {"},
            {"_RNvCs8vGhbR5OvgK_13rust_eh_probe4main", "rust",
-            "fn rust_eh_probe::main(", "core::arch::asm!("},
-           {"runtime.gopanic", "go", "func ", "/* Go asm"}}) {
+            "fn rust_eh_probe::main(", "core::arch::naked_asm!("},
+           {"runtime.gopanic", "go", "func ", "/* Go asm (naked)"}}) {
     SCOPED_TRACE(Name);
     const auto Path = write(Language + ".elf", makeNamedNativeELF(Name));
     ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
@@ -13848,6 +13941,8 @@ TEST_F(SessionCAPITest, AssemblyViewUsesTheFunctionsLanguage) {
       EXPECT_TRUE(Text.contains("RET\n    */")) << Text.str();
     }
     if (Language == "rust") {
+      EXPECT_TRUE(Text.starts_with("#[unsafe(naked)]\n"));
+      EXPECT_FALSE(Text.contains("unsafe {"));
       EXPECT_TRUE(Text.contains("\"ret\",")) << Text.str();
       auto ATT =
           takeView(neverd_ir_view_json(Session, Entry, "asm-att", 0, 100));
@@ -13856,6 +13951,7 @@ TEST_F(SessionCAPITest, AssemblyViewUsesTheFunctionsLanguage) {
     }
     auto C = takeView(neverd_ir_view_json(Session, Entry, "asm-c", 0, 100));
     EXPECT_EQ(C.getString("dialect"), "c");
+    EXPECT_TRUE(C.getString("text")->starts_with("__declspec(naked) "));
     EXPECT_TRUE(C.getString("text").value_or("").contains("__asm {"));
   }
   const auto Path = write("asm-arm.elf", makeNativeELF(true));

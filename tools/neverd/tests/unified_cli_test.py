@@ -85,11 +85,14 @@ class UnifiedCLI(unittest.TestCase):
         before = self.cli(*args, "--func=0x1000").stdout
         self.assertIn("return ", before)
         text = self.cli(*view).stdout
+        self.assertTrue(text.startswith("__declspec(naked) "), text)
+        self.assertNotIn("naked", before)
         self.assertIn("__asm {\n        mov eax, edi\n        add eax, 7\n        ret", text)
         self.assertNotIn("return ", text)
         self.assertEqual(self.cli(*view, "--language=source", "-o", "-").stdout, text)
         self.assertEqual(self.cli(*args, "--inline-asm", "--max-func=1").stdout, text)
         self.cli(*view, "--asm-syntax=att", "-o", self.output)
+        self.assertTrue(self.output.read_text().startswith("__attribute__((naked)) "))
         self.assertIn("movl %edi, %eax", self.output.read_text())
         page, = json.loads(self.cli(*view, "--json").stdout)["pages"]
         self.assertEqual((page["representation"], page["text"]), ("asm", text))

@@ -833,10 +833,19 @@ the disassembly, even for instructions folded out of ordinary pseudocode.
 Switch it off to return to the previous reading mode. This switch is local
 to the window; it does not edit the function or change exported source.
 
-C and C++ use an inline assembly block, Rust uses `core::arch::asm!`, and Go
-uses a comment block inside the function. Go uses Go assembler spellings for
-recognized x86 register and immediate forms and keeps native disassembly
-otherwise. This is a read-only listing, not a compilable reconstruction.
+The view includes the original prologue and epilogue. C and C++ show
+`__declspec(naked)` for Intel blocks or `__attribute__((naked))` for GNU
+blocks. Rust uses `#[unsafe(naked)]` and `core::arch::naked_asm!`. Go marks
+the assembly comment block, not the function. It uses Go assembler syntax
+only when every instruction has a supported spelling. Otherwise the entire
+block uses the indicated native syntax, so operand order never switches
+halfway through a function.
+
+Direct branches to verified local targets use labels. Resolved call,
+import and data names appear as comments beside the original operands.
+Instructions and labels keep their colors even inside strings or the Go
+comment. Copying preserves the text, not the colors. This read-only listing
+does not establish the original attributes or promise compilable source.
 An incomplete listing identifies unknown effects or undecoded bytes.
 
 **Options > General > x86/x64 inline assembly** controls the spelling of

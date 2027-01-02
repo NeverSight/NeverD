@@ -7830,6 +7830,15 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(
         code->complete() && code->representation() == "asm", OpenTimeoutMs);
     const auto assembly = code->allText();
+    QVERIFY(assembly.startsWith("__declspec(naked) "));
+    const auto hasRole = [code](QStringView word, ListingRole role) {
+      const auto row = code->sourceListingLine(code->cursorLine());
+      return std::any_of(
+          row.spans.cbegin(), row.spans.cend(), [&](const StyledSpan &span) {
+            return span.role == int(role) &&
+                   QStringView(row.text).mid(span.start, span.length) == word;
+          });
+    };
     QVERIFY2(assembly.contains(
                  "je loc_100B\n        inc eax\n    loc_100B:\n        ret"),
              qPrintable(assembly));
@@ -7840,8 +7849,12 @@ private slots:
     QTRY_VERIFY(code->hasFocus());
     code->selectAddress(0x1000);
     QVERIFY(code->cursorLineText().contains("mov eax, 0x100b"));
+    QVERIFY(hasRole(u"mov", ListingRole::Mnemonic));
+    QVERIFY(hasRole(u"eax", ListingRole::Register));
+    QVERIFY(hasRole(u"0x100b", ListingRole::Number));
     QVERIFY(!code->addressLabel(QStringLiteral("loc_100B")));
     QVERIFY(code->findText(QStringLiteral("loc_100B"), true));
+    QVERIFY(hasRole(u"loc_100B", ListingRole::CodeName));
     QCOMPARE(code->currentToken(), QStringLiteral("loc_100B"));
     QCOMPARE(code->currentAddress(), std::optional<Address>(0x1007));
     const int branch = code->cursorLine();
@@ -7869,6 +7882,9 @@ private slots:
         code->complete() && code->representation() == "asm-att", OpenTimeoutMs);
     code->setCursorLine(0);
     QVERIFY(code->findText(QStringLiteral(".Lloc_100B"), true));
+    QVERIFY(code->allText().startsWith("__attribute__((naked)) "));
+    QVERIFY(hasRole(u"je", ListingRole::Mnemonic));
+    QVERIFY(hasRole(u".Lloc_100B", ListingRole::CodeName));
     QCOMPARE(code->currentToken(), QStringLiteral(".Lloc_100B"));
     QTest::mouseDClick(code->viewport(), Qt::LeftButton, Qt::NoModifier,
                        code->cursorViewportRect().center());

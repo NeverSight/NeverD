@@ -1751,12 +1751,14 @@ void HarnessLoop::describeDecompilationRepresentations() {
     const bool att =
         supported.contains("asm-att") || supported.contains("asm-c-att");
     if (supported.contains("asm"))
-      hints << "asm: read-only original instructions in a C/C++ assembly "
-               "block, Rust asm! or Go comment block.";
+      hints << "asm: read-only original instructions in a naked C/C++ "
+               "wrapper, Rust naked_asm! or Go comment block. Resolved "
+               "names are comments; naked describes the view, not the ABI.";
     if (supported.contains("asm-c"))
       hints << "asm-c: force a C wrapper for the read-only assembly.";
     if (att)
-      hints << "-att: x86 AT&T syntax except Go.";
+      hints << "-att: native x86 AT&T, including whole-function fallback "
+               "when Go syntax cannot express every instruction.";
     if (supported.contains("fast") || supported.contains("asm") ||
         supported.contains("asm-c") || att)
       hints << "Omit source_options for read-only views.";

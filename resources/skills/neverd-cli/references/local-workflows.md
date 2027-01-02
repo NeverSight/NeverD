@@ -87,9 +87,11 @@ a guarantee of recompilable C.
 
 `decompile --inline-asm` is a read-only instruction listing inside the
 function signature, not a source transformation. It follows the function's
-language (C/C++, Rust `asm!`, Go comment block); `--language=c` forces C.
+language (C/C++, Rust `naked_asm!`, Go comment block); `--language=c` forces C.
+The naked marker describes the listing, not the original ABI. Resolved names
+are comments. Go uses native syntax throughout if any instruction needs it.
 For x86, `--asm-syntax=auto` uses AT&T for ELF and Mach-O, Intel otherwise.
-Use `--asm-syntax=intel` or `--asm-syntax=att` to override it outside Go.
+Use `--asm-syntax=intel` or `--asm-syntax=att` to override native spelling.
 Omitting `--func` lists all discovered functions; limit with `--max-func`.
 With `--json`, group pages by address and check `partial` and instruction rows.
 Local direct branches and their definitions share a `label_address`. Match

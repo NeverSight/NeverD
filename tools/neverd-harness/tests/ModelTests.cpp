@@ -1639,6 +1639,8 @@ private slots:
         result = row["output"].toString();
     }
     // Check the actual model input, not just the list of supported modes.
+    QVERIFY2(result.contains("__declspec(naked) "),
+             qPrintable(result.left(1200)));
     QVERIFY2(result.contains("jle loc_401200"), qPrintable(result.left(1200)));
     QCOMPARE(result.count("loc_401200:"), 1);
     const auto output = QJsonDocument::fromJson(result.toUtf8()).object();
@@ -3480,6 +3482,7 @@ private slots:
     const auto help = initial["description"].toString();
     QVERIFY(help.contains("source:") && help.contains("fast:") &&
             help.contains("asm:"));
+    QVERIFY(help.contains("naked_asm!") && help.contains("Go comment block"));
     QVERIFY(help.contains("read-only") && help.contains("source_options"));
     server.respond(0, response({toolCall("find_string_references", "probe",
                                          {{"filter", "anchors"}})}));

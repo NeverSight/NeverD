@@ -264,9 +264,11 @@ facts from other functions.
 
 For original instructions in a function wrapper, call `read_decompilation`
 with `{"address":"0x11e90","representation":"asm"}`. The engine chooses a
-C/C++ assembly block, Rust `asm!` or a Go comment block. `asm-c` forces the C
-wrapper. On x86, `asm-att` and `asm-c-att` request AT&T syntax except in Go
-comments. These pages preserve the engine's spelling and return the requested
+naked C/C++ wrapper, Rust `naked_asm!` or a Go comment block. `asm-c` forces C.
+The naked marker describes the listing, not the original ABI. Resolved names
+appear in comments. The Go block uses Go syntax throughout or falls back to
+native throughout. On x86, `asm-att` and `asm-c-att` request AT&T for native
+instructions. These pages preserve the engine's spelling and return the requested
 `representation` separately from the wrapper's `dialect`. A `partial: true`
 listing does not establish full coverage even on the last page. Both fast and
 assembly are read-only views; omit `source_options`. To continue, send the
