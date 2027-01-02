@@ -5787,6 +5787,56 @@ class ModuleImageTests(unittest.TestCase):
                     result = module_options(self.kernel, self.module, {})
                     self.assertEqual(result["environment"]["tick_hz"], value)
 
+    def test_rcu_reader_binds_two_distinct_fields_to_one_task(self):
+        def field(name, spelling, offset):
+            return dict(name=name, type=spelling, offset=offset, bitOffset=offset * 8, size=4, kind="field")
+
+        depth = field("rcu_read_lock_nesting", "int32_t", 16)
+        special = field("rcu_read_unlock_special", "union rcu_special", 20)
+        state = field("__state", "uint32_t", 24)
+        record = dict(name="task_struct", origin="btf", size=4096, kind="struct", defined=True,
+                      members=[depth, special, state])
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            current = {"current_task": {"size": 4096}} if arch == "aarch64" else {}
+            task = dict(task="current_task" if current else "0x60000000")
+            layout = dict(task, nesting_offset=16, special_offset=20)
+
+            def options(binding, member=record, **extra):
+                env = dict(current, rcu_read=binding)
+                env.update(extra)
+                return module_options(kernel, module, dict(environment=env),
+                                      wait_reader=(lambda: [member]) if member else None)
+
+            with self.subTest(arch=arch):
+                self.assertEqual(options(task)["environment"]["rcu_read"], layout)
+                self.assertEqual(options(layout, None)["environment"]["rcu_read"], layout)
+                self.assertNotIn("nesting_offset", task)
+                for fields in ([depth], [special], [depth, depth, special],
+                               [depth, dict(special, type="int32_t")],
+                               [depth, dict(special, bitOffset=161)]):
+                    with self.assertRaises(ValueError):
+                        options(task, dict(record, members=fields))
+                with self.assertRaisesRegex(ValueError, "disagrees"):
+                    options(dict(layout, nesting_offset=12))
+                for bad in (task, dict(layout, task=3), dict(layout, extra=0),
+                            dict(layout, nesting_offset=20), dict(layout, nesting_offset=18),
+                            dict(layout, special_offset=65536)):
+                    with self.assertRaises(ValueError):
+                        options(bad, None)
+                for extra in (dict(mutex_owner=256), dict(kernel_thread={})):
+                    with self.assertRaisesRegex(ValueError, "rcu_read"):
+                        options(task, **extra)
+                row = dict(op="schedule_timeout", timeout=4, state=1, elapsed_ns=24, ticks=2)
+                cfg = dict(jiffies=3, delays=[row], schedule_task=task)
+                shared = options(task, **cfg)["environment"]
+                self.assertEqual(shared["schedule_task"]["state_offset"], 24)
+                self.assertEqual(shared["rcu_read"], layout)
+                cfg["schedule_task"] = dict(task, state_offset=20)
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    options(layout, None, **cfg)
+
     def test_schedule_timeout_uses_the_callers_btf_state(self):
         for arch, offset in (("x86", 16), ("x86_64", 24), ("aarch64", 24)):
             kernel, _ = images(arch)

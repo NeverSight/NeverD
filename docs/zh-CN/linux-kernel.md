@@ -4150,6 +4150,33 @@ i386、x86-64 和 arm64 独立模块可以调用 [`__alloc_skb`](https://github.
 
 [`skb_queue_purge`](https://github.com/torvalds/linux/blob/v5.10/net/core/skbuff.c) 和 [`skb_queue_purge_reason`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L3691-L3707) 清空空队列时只需 `spinlock_layout: "qspinlock"`。非空队列还需要 `skb_allocator`，每个节点必须是由它分配、仍然存活的独占线性包。两个函数先核对完整链表、计数、归属和全部写入目标，再清空链接、恢复空队列头并立即释放全部包。设备待回收队列中的包不能用此方法释放。原因参数不产生丢包跟踪记录。
 
+### 跟踪可抢占 RCU 读锁
+
+独立模块可用 `rcu_read` 将 [`__rcu_read_lock` 与 `__rcu_read_unlock`](https://github.com/torvalds/linux/blob/v6.18/kernel/rcu/tree_plugin.h#L364-L423) 绑定到来宾内存中的同一个任务。将 `I386-rcu-O2.ko`、`X64-rcu-O2.ko` 或 `AArch64-rcu-O2.ko` 绑定为 `core`。此例检查嵌套读锁，深度恢复到零时返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_rcu",
+    "cpu": {"backend": "unicorn"},
+    "heap": {"size": 4096, "fill": 0},
+    "arguments": ["0x60000000", 0],
+    "rcu_read": {
+      "task": "0x60000000",
+      "nesting_offset": 16,
+      "special_offset": 20
+    }
+  },
+  "run": {"limits": {"instructions": 10000}}
+}
+```
+
+上例的偏移仅适用于测试模块。实际模块需指定任务地址，可用 `prepare_linux_kernel.py --task-state` 和配套 BTF 核对 `task_struct.rcu_read_lock_nesting`（32 位有符号整数）及 `rcu_read_unlock_special`（四字节联合体）。没有 BTF 时需填写两个对齐的字节偏移。arm64 可以在配置 `current_task` 内存块后指定 `"task":"current_task"`，由执行器核对 `SP_EL0`。已配置的 `mutex_owner`、`wait_event` 和 `schedule_task` 必须与此处的任务一致，两个 RCU 字段也不能与睡眠状态重叠。报告记录任务地址和偏移，嵌套计数在多次来宾调用之间保留。
+
+模型限定一个 PREEMPT_RCU 调用者，无严格宽限期工作、上下文切换和回调。负计数、无匹配的解锁或加锁后超过 `INT_MAX / 2` 都会停止执行。只有最外层解锁检查特殊状态字，非零时保留原计数并停止。模型不会启动宽限期线程。
+
 ### 核对单个任务的条件等待
 
 在 i386、x86-64 或 arm64 上使用 `wait_event-O2.ko`。测试模块用一页零填充的来宾内存表示任务，状态字段位于偏移 16。它检查链表、重复准备、独占等待和信号中断，成功时返回 42。

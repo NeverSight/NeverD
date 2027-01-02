@@ -134,6 +134,7 @@ struct Configuration {
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
   std::optional<KernelTaskState> ScheduleTask;
+  std::optional<KernelRCURead> RCURead;
   KernelImports Imports;
   LinkedHeapImports LinkedHeap;
   std::optional<KernelThread> Thread;
@@ -296,6 +297,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "waitqueue_abi",
                          "wait_event",
                          "schedule_task",
+                         "rcu_read",
                          "sk_buff_layout",
                          "skb_allocator",
                          "usb_urb_size",
@@ -623,6 +625,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "waitqueue_abi",
                            "wait_event",
                            "schedule_task",
+                           "rcu_read",
                            "xarray_mark_shift",
                            "driver_registrations",
                            "kernel_thread",
@@ -793,7 +796,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
          {"import_kinds", "import_data", "share_imports", "deferred_work",
           "driver_policy", "dmi", "module_requests", "module_parameters",
           "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout",
-          "rwlock_layout", "kernel_thread", "usb_urb_size"})
+          "rwlock_layout", "kernel_thread", "usb_urb_size", "rcu_read"})
       if (O->get(Key))
         return failure(llvm::Twine(Key) +
                        " requires a module without kernel_id");
@@ -1038,6 +1041,17 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return failure("schedule_task task conflicts with mutex_owner");
   } else if (HasTimeout && !C.WaitEvent)
     return failure("schedule_timeout requires schedule_task or wait_event");
+  if (const auto *V = O->get("rcu_read")) {
+    if (O->get("kernel_thread"))
+      return failure("rcu_read requires a single caller");
+    auto &Reader = C.RCURead.emplace();
+    if (auto E = Reader.decode(*V, ISA, ContextBase, C.CurrentTask.size()))
+      return std::move(E);
+    if ((C.MutexOwner && Reader.Task != *C.MutexOwner) ||
+        (C.ScheduleTask && !Reader.agreesWith(*C.ScheduleTask)) ||
+        (C.WaitEvent && !Reader.agreesWith(*C.WaitEvent)))
+      return failure("rcu_read conflicts with the caller task or state field");
+  }
   if (C.WaitEvent && !HasTimeout &&
       llvm::any_of(C.WaitEvent->Plan, [](const auto &Step) {
         return Step.OnSchedule == KernelWaitEvent::Resume::Timeout;
@@ -1496,6 +1510,10 @@ struct Observation {
                     {"separate_exclusive", ABI->SeparateExclusive}};
     if (Services.WaitEvent)
       O["wait_event"] = Services.WaitEvent->report();
+    if (const auto &R = Services.RCURead)
+      O["rcu_read"] = j::Object{{"task", hex(R->Task)},
+                                {"nesting_offset", R->Nesting},
+                                {"special_offset", R->Special}};
     if (Services.SocketBuffer)
       O["sk_buff_layout"] = Services.SocketBuffer->report();
     if (Services.SKBAllocator)
@@ -1769,6 +1787,10 @@ public:
     State->Services.QRWLocks = Config.QRWLocks;
     State->Services.XArrayMarkShift = Config.XArrayMarkShift;
     State->Services.WaitQueue = Config.WaitQueue;
+    if (Config.RCURead) {
+      State->Services.RCURead = Config.RCURead;
+      State->Services.RCURead->Current = Config.EL0;
+    }
     if (Config.ScheduleTask) {
       State->Services.ScheduleTask = Config.ScheduleTask;
       State->Services.ScheduleTask->Current = Config.EL0;

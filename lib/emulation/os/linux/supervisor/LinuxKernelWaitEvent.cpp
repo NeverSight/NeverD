@@ -79,6 +79,24 @@ llvm::Error KernelTaskState::checkState(ExecutionBackend &CPU,
   return llvm::Error::success();
 }
 
+llvm::Error KernelTaskContext::decodeAddress(const j::Object &Fields,
+                                             GuestArchitecture ISA,
+                                             uint64_t TaskBase,
+                                             uint64_t TaskBytes,
+                                             llvm::StringRef Label) {
+  const unsigned Width = ISA == GuestArchitecture::X86 ? 4 : 8;
+  const uint64_t Max = Width == 4 ? UINT32_MAX : UINT64_MAX;
+  if (Fields.getString("task") == "current_task") {
+    if (!TaskBytes)
+      return failure(Label + " requires a current_task block");
+    Task = TaskBase;
+  } else if (auto E = positive(Fields, "task", Task, Max - 4095))
+    return E;
+  if (Task % Width || (TaskBytes && Task != TaskBase))
+    return failure("invalid " + Label + " task address");
+  return llvm::Error::success();
+}
+
 llvm::Error KernelTaskState::decodeTask(const j::Object &Fields,
                                         GuestArchitecture ISA,
                                         uint64_t TaskBase, uint64_t TaskBytes,
@@ -86,11 +104,7 @@ llvm::Error KernelTaskState::decodeTask(const j::Object &Fields,
   const auto I386 = ISA == GuestArchitecture::X86;
   const unsigned Width = I386 ? 4 : 8;
   const uint64_t Max = I386 ? UINT32_MAX : UINT64_MAX;
-  if (Fields.getString("task") == "current_task") {
-    if (!TaskBytes)
-      return failure(Label + " requires a current_task block");
-    Task = TaskBase;
-  } else if (auto E = positive(Fields, "task", Task, Max - 4095))
+  if (auto E = decodeAddress(Fields, ISA, TaskBase, TaskBytes, Label))
     return E;
   auto FieldOffset =
       number(Fields.get("state_offset"), (Label + ".state_offset").str());
@@ -105,10 +119,10 @@ llvm::Error KernelTaskState::decodeTask(const j::Object &Fields,
       return failure("invalid " + Label + " state_size");
     StateSize = unsigned(*Size);
   }
-  if (Task % Width || Offset % StateSize ||
+  if (Offset % StateSize ||
       Offset > limits::emulation::kLinuxKernelMaxTaskBytes - StateSize ||
       Max - Task < Offset + StateSize - 1 ||
-      (TaskBytes && (Task != TaskBase || TaskBytes < Offset + StateSize)))
+      (TaskBytes && TaskBytes < Offset + StateSize))
     return failure("invalid " + Label + " task or state_offset");
   return llvm::Error::success();
 }

@@ -712,18 +712,35 @@ private:
   uint64_t Allocated = 0, Freed = 0, Failed = 0;
 };
 
+/// One module caller, backed by guest memory or arm64's current_task.
+struct KernelTaskContext {
+  uint64_t Task = 0;
+  std::shared_ptr<uint64_t> Current;
+  llvm::Error decodeAddress(const llvm::json::Object &, GuestArchitecture,
+                            uint64_t TaskBase, uint64_t TaskBytes,
+                            llvm::StringRef Label);
+};
+
 /// The state member of one caller's task_struct. Older kernels use a
 /// signed long state, newer kernels an unsigned int __state.
-struct KernelTaskState {
-  uint64_t Task = 0, Offset = 0;
+struct KernelTaskState : KernelTaskContext {
+  uint64_t Offset = 0;
   unsigned StateSize = 4;
-  std::shared_ptr<uint64_t> Current;
   static bool isSleepState(uint64_t State);
   llvm::Error decodeTask(const llvm::json::Object &, GuestArchitecture,
                          uint64_t TaskBase, uint64_t TaskBytes,
                          llvm::StringRef Label);
   llvm::Error checkState(ExecutionBackend &, KernelServices &,
                          uint32_t Expected, llvm::StringRef Label) const;
+};
+
+/// PREEMPT_RCU in a single task with no pending grace-period work.
+struct KernelRCURead : KernelTaskContext {
+  uint64_t Nesting = 0, Special = 0;
+  llvm::Error decode(const llvm::json::Value &, GuestArchitecture,
+                     uint64_t TaskBase, uint64_t TaskBytes);
+  bool agreesWith(const KernelTaskState &) const;
+  llvm::Error update(KernelServices &, ExecutionBackend &, bool Enter) const;
 };
 
 /// Observations for one caller's prepare_to_wait_event loop. No callback or
@@ -811,6 +828,7 @@ struct KernelServices {
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
   std::optional<KernelTaskState> ScheduleTask;
+  std::optional<KernelRCURead> RCURead;
   bool WaitForCompletionState = true;
   std::optional<linux_model::BoolPrefixes> Kstrtobool;
   std::optional<bool> StackMatchNumber;

@@ -75,6 +75,11 @@ llvm::Expected<uint64_t> validateList(ExecutionBackend &CPU,
 llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                                   llvm::StringRef Name) {
   ++Calls[Name.str()];
+  if (Name == "__rcu_read_lock" || Name == "__rcu_read_unlock") {
+    if (!RCURead)
+      return failure(Name + " requires rcu_read");
+    return RCURead->update(*this, CPU, Name == "__rcu_read_lock");
+  }
   if (Name == "pv_ops.cpu.cpuid")
     return CPUID.call(*this, CPU, ABI);
   const auto &Info = ABI.info();

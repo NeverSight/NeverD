@@ -57,6 +57,7 @@ add_neverd_component_library(NeverDEmulationLinuxSupervisor
   LinuxKernelTime.cpp
   LinuxKernelTimers.cpp
   LinuxKernelTrace.cpp
+  LinuxKernelRCU.cpp
   LinuxKernelWaitEvent.cpp
   LinuxKernelWaitQueue.cpp
   LinuxKernelWarnings.cpp

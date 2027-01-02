@@ -1958,6 +1958,7 @@ functions never service a call.
 | `nla_put`, `nla_put_64bit`, `nla_put_nohdr`, `nla_reserve`, `nla_reserve_64bit`, `nla_reserve_nohdr` | [Netlink attributes](#append-netlink-attributes) with `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink`, `skb_queue_purge`, `skb_queue_purge_reason` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
+| `__rcu_read_lock`, `__rcu_read_unlock` | [Preemptible RCU nesting](#track-preemptible-rcu-read-locks) in one guest task |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
 | `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest lists |
@@ -7406,6 +7407,49 @@ allocator. Both helpers check the full chain, count, ownership and write
 destinations before unlinking any packet. Success restores the empty
 sentinel and frees all packets immediately. A pending device completion
 cannot be purged this way. The reason argument does not emit a drop trace.
+
+### Track preemptible RCU read locks
+
+For a standalone module, `rcu_read` binds [`__rcu_read_lock` and
+`__rcu_read_unlock`](https://github.com/torvalds/linux/blob/v6.18/kernel/rcu/tree_plugin.h#L364-L423)
+to one task in guest memory. Bind `I386-rcu-O2.ko`, `X64-rcu-O2.ko` or
+`AArch64-rcu-O2.ko` as `core`. The fixture below checks nested reads and
+returns `0x2A` when the depth returns to zero.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_rcu",
+    "cpu": {"backend": "unicorn"},
+    "heap": {"size": 4096, "fill": 0},
+    "arguments": ["0x60000000", 0],
+    "rcu_read": {
+      "task": "0x60000000",
+      "nesting_offset": 16,
+      "special_offset": 20
+    }
+  },
+  "run": {"limits": {"instructions": 10000}}
+}
+```
+
+The offsets above belong to this fixture. For a real module supply the
+task address and use `prepare_linux_kernel.py --task-state` with matching
+BTF. It checks `task_struct.rcu_read_lock_nesting` (signed 32-bit integer)
+and `rcu_read_unlock_special` (four-byte union). Without BTF provide both
+aligned byte offsets explicitly. Use `"task":"current_task"` with an
+arm64 `current_task` block to check `SP_EL0`. A configured `mutex_owner`,
+`wait_event` or `schedule_task` must identify the same task. The RCU fields
+cannot overlap the sleep state. The report records the task and offsets.
+The guest counter persists between invocations.
+
+This models one PREEMPT_RCU caller, with no strict grace-period work,
+context switches or callbacks. A negative nesting count, an unmatched
+unlock or a lock beyond `INT_MAX / 2` stops execution. Only the outermost
+unlock checks the special word. A nonzero word stops before changing the
+depth. The model does not run a grace-period thread.
 
 ### Check one task waiting for a condition
 

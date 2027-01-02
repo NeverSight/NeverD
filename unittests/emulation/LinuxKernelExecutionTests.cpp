@@ -245,6 +245,7 @@ protected:
   void checkPacketCursorRefusals();
   void checkPacketQueues();
   void checkPacketQueueRefusals();
+  void checkRCURead();
   void checkWaitEvent();
   void checkWaitResume();
   void checkTimedWait();
@@ -10684,6 +10685,72 @@ void LinuxKernelExecution::checkPacketQueueRefusals() {
   Reject(3, Detached, 128, A, "backlinks");
   Reject(4, Detached, Length, 3, "not in the queue");
   Reject(4, B, 64, A, "chain");
+}
+
+TEST_P(LinuxKernelExecution, RCUReadNestingTracksTheCurrentTask) {
+  checkRCURead();
+}
+
+TEST_P(LinuxI386Execution, RCUReadNestingTracksTheCurrentTask) {
+  checkRCURead();
+}
+
+void LinuxKernelExecution::checkRCURead() {
+  const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
+  const std::string Task =
+      Arm ? R"(,"current_task":{"size":4096},"rcu_read":{"task":"current_task")"
+          : R"(,"heap":{"size":4096,"fill":0},"rcu_read":{"task":"0x60000000")";
+  const auto Start = R"(,"symbol":"guest_rcu")" + Task;
+  const auto Options =
+      Start + R"(,"nesting_offset":16,"special_offset":20},"arguments":[)" +
+      (Arm ? "0," : R"("0x60000000",)");
+  for (auto Fixture : {"rcu-O0.ko", "rcu-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (unsigned Mode = 0; Mode <= 4; ++Mode) {
+      SCOPED_TRACE(Mode);
+      auto Scene = create(Fixture, Options + std::to_string(Mode) + "]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      if (Mode) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+        EXPECT_NE(Stop.Diagnostic.find(Mode == 4 ? "rcu_read_unlock_special"
+                                                 : "rcu_read_lock_nesting"),
+                  std::string::npos)
+            << Stop.Diagnostic;
+      } else {
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      }
+      auto Snapshot = report(*Scene);
+      const auto &O = *Snapshot.getAsObject();
+      const auto *Reader = O.getObject("rcu_read");
+      ASSERT_TRUE(Reader);
+      uint64_t Base = 0;
+      ASSERT_FALSE(
+          Reader->getString("task").value_or("").getAsInteger(0, Base));
+      if (Arm)
+        EXPECT_EQ(O.getString("current_task_base"), Reader->getString("task"));
+      else
+        EXPECT_EQ(Base, HeapBase);
+      EXPECT_EQ(Reader->getInteger("nesting_offset"), 16);
+      EXPECT_EQ(Reader->getInteger("special_offset"), 20);
+      auto Bytes = llvm::cantFail(Scene->Run->readMemory(Base + 16, 8));
+      constexpr uint32_t Depth[] = {0, 0, 0x3fffffff, UINT32_MAX, 1};
+      EXPECT_EQ(read32le(Bytes.data()), Depth[Mode]);
+      EXPECT_EQ(read32le(Bytes.data() + 4), Mode == 4 ? 1u : 0u);
+      if (!Mode)
+        EXPECT_EQ(O.getString("return_value"), "0x2A");
+    }
+  }
+  for (auto Bad :
+       {R"(,"nesting_offset":16})",
+        R"(,"nesting_offset":14,"special_offset":20})",
+        R"(,"nesting_offset":16,"special_offset":16})",
+        R"(,"nesting_offset":16,"special_offset":65536})",
+        R"(,"nesting_offset":16,"special_offset":20},"mutex_owner":8192)"}) {
+    auto Scene = create("rcu-O2.ko", Start + Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
 }
 
 TEST_P(LinuxKernelExecution, WaitEventChecksTaskStateAndQueueOwnership) {
