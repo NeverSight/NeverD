@@ -544,6 +544,25 @@ struct KernelClocks {
 llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
                                           bool I386);
 
+/// Reservations of the six standard BARs on declared guest PCI devices.
+class KernelPCIRegions {
+public:
+  static bool handles(llvm::StringRef Name);
+  static llvm::Expected<KernelPCIRegions> decode(const llvm::json::Value &Input,
+                                                 bool I386);
+  bool empty() const { return Devices.empty(); }
+  llvm::Error enter(ExecutionBackend &CPU, const IntegerABI &ABI,
+                    llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::json::Object report() const;
+
+private:
+  struct Device {
+    uint8_t Memory = 0, IO = 0, Busy = 0, Owned = 0, Exclusive = 0;
+  };
+  std::map<uint64_t, Device> Devices;
+  uint64_t Requests = 0, Releases = 0, Conflicts = 0;
+};
+
 /// Driver-visible pci_dev state, independent of host PCI resources.
 struct KernelPCIDevice {
   struct Transaction {
@@ -892,6 +911,7 @@ struct KernelServices {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelPCIRegions PCIRegions;
   KernelPCIDevice PCIDevice;
   std::vector<PCIConfigTransaction> PCIConfig;
   size_t NextPCIConfig = 0, PCIReads = 0, PCIErrors = 0, PCILookups = 0;

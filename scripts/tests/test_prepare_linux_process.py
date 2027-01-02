@@ -5110,6 +5110,22 @@ class ModuleImageTests(unittest.TestCase):
                     module_options(kernel, module, {"environment": {
                         "clocks": dict(clocks, initial=invalid)}})
 
+    def test_pci_regions_validate_ownership_masks(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            endpoint = dict(device=7, memory=37, io=2, busy=32)
+            rows = [endpoint, dict(device=8, memory="0x5"), dict(device=9, io=0)]
+            ready = module_options(kernel, module, {"environment": {"pci_regions": rows}})
+            self.assertEqual(ready["environment"]["pci_regions"], rows)
+            for bad in ([], [dict(device=7)], rows + [dict(device="0x7", io=1)],
+                        [dict(endpoint, memory=1)], [dict(endpoint, io=4)],
+                        [dict(endpoint, memory=64)], [dict(endpoint, busy=-1)],
+                        [dict(endpoint, device=(1 << (32 if arch == "x86" else 64)) - 4095)],
+                        [dict(endpoint, owned=1)], [dict(device=i, memory=1) for i in range(1, 66)]):
+                with self.assertRaisesRegex(ValueError, "pci_regions"):
+                    module_options(kernel, module, {"environment": {"pci_regions": bad}})
+
     def test_pci_enable_count_and_bus_master_bit_share_guest_state(self):
         flag = dict(kind="bitfield", name="is_busmaster", type="uint32_t", size=4,
                     offset=8, storageOffset=8, bitOffset=77, bitWidth=1)

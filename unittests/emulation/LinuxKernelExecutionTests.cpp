@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkPCIRegions();
   void checkPCIEnable();
   void checkPCICapabilities();
   void checkPCIWholeBAR();
@@ -6841,6 +6842,68 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, PCIRegionClaimsAreAtomicAcrossBARs) {
+  checkPCIRegions();
+}
+TEST_P(LinuxI386Execution, PCIRegionClaimsAreAtomicAcrossBARs) {
+  checkPCIRegions();
+}
+
+void LinuxKernelExecution::checkPCIRegions() {
+  auto Fields = [](unsigned Mode) {
+    return R"(,"symbol":"guest_pci_regions","arguments":[7,8,)" +
+           std::to_string(Mode) + R"(],"pci_regions":)";
+  };
+  const std::string Rows =
+      R"([{"device":7,"memory":37,"io":2,"busy":32},{"device":8,"memory":5}])";
+  for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+    auto Scene = create(File, Fields(0) + Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *State = Root.getObject("pci_regions");
+    ASSERT_TRUE(State);
+    EXPECT_EQ(State->getString("requests"), "0x9");
+    EXPECT_EQ(State->getString("releases"), "0x5");
+    EXPECT_EQ(State->getString("conflicts"), "0x3");
+    auto *Devices = State->getArray("devices");
+    ASSERT_TRUE(Devices);
+    ASSERT_EQ(Devices->size(), 2u);
+    EXPECT_EQ((*Devices)[0].getAsObject()->getString("owned"), "0x7");
+    EXPECT_EQ((*Devices)[0].getAsObject()->getString("exclusive"), "0x5");
+    EXPECT_EQ((*Devices)[1].getAsObject()->getString("owned"), "0x0");
+    EXPECT_EQ((*Devices)[1].getAsObject()->getString("exclusive"), "0x0");
+  }
+  const char *Errors[] = {"live reservation", "standard PCI BAR",
+                          "resource flags", "undeclared PCI"};
+  for (unsigned Mode = 1; Mode <= 4; ++Mode) {
+    auto Wrong = create("pci_config-O2.ko", Fields(Mode) + Rows);
+    ASSERT_TRUE(bool(Wrong)) << llvm::toString(Wrong.takeError());
+    auto Stop = llvm::cantFail(Wrong->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode - 1]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Wrong);
+    auto *State = Snapshot.getAsObject()->getObject("pci_regions");
+    ASSERT_TRUE(State);
+    EXPECT_EQ(State->getString("releases"), "0x0");
+    EXPECT_EQ(
+        (*State->getArray("devices"))[0].getAsObject()->getString("owned"),
+        Mode == 1 ? "0x1" : "0x0");
+  }
+  for (auto Bad :
+       {R"([])", R"([{"device":7}])", R"([{"device":7,"memory":1,"io":1}])",
+        R"([{"device":7,"memory":1,"busy":2}])", R"([{"device":7,"io":64}])",
+        R"([{"device":7,"io":1},{"device":7,"io":0}])"}) {
+    auto Scene = create("pci_config-O2.ko", Fields(0) + Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
   }
 }
 

@@ -1570,6 +1570,27 @@ def check_clocks(arch, spec):
             live[clock] = owner, prepared, enabled, auto_p, auto_e
 
 
+def check_pci_regions(arch, rows):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 64:
+        raise ValueError("pci_regions requires 1 to 64 devices")
+    maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+    devices = set()
+    for row in rows:
+        if (not isinstance(row, dict) or row.keys() - {"device", "memory", "io", "busy"} or
+                not row.keys() & {"memory", "io"}):
+            raise ValueError("pci_regions requires a device and explicit BAR masks")
+        device = guest_unsigned(row.get("device"))
+        if device is None or not 0 < device <= maximum or device in devices:
+            raise ValueError("invalid or duplicate pci_regions device")
+        devices.add(device)
+        masks = [guest_unsigned(row.get(key, 0)) for key in ("memory", "io", "busy")]
+        if any(m is None or m > 63 for m in masks):
+            raise ValueError("pci_regions requires six-bit BAR masks")
+        memory, io, busy = masks
+        if memory & io or busy & ~(memory | io):
+            raise ValueError("inconsistent pci_regions masks")
+
+
 def pci_device_span(layout):
     if not isinstance(layout, dict) or layout.keys() != {"enable_cnt", "is_busmaster_bit"}:
         raise ValueError("pci_device requires a pci_dev layout")
@@ -4331,7 +4352,7 @@ def check_linked_options(env, target, kernel_id):
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
                 "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
-                "pci_device", "pci_config", "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
+                "pci_regions", "pci_device", "pci_config", "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
             raise ValueError(f"{key} requires a module without kernel_id")
@@ -4479,7 +4500,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "pci_device", "pci_config", "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
+                     "pci_regions", "pci_device", "pci_config", "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "skb_allocator", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -4634,7 +4655,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout", "skb_allocator",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "pci_device", "pci_config", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
+                       "usb_urb_size", "pci_regions", "pci_device", "pci_config", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -4654,6 +4675,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             check_reset_controls(arch, env["reset_controls"])
         if "clocks" in env:
             check_clocks(arch, env["clocks"])
+        if "pci_regions" in env:
+            check_pci_regions(arch, env["pci_regions"])
         if "pci_config" in env:
             check_pci_config(arch, env["pci_config"])
         if "gpio" in env:

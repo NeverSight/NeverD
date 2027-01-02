@@ -185,3 +185,50 @@ Word guest_pci_whole(void *device, Word mode) {
     return 4;
   return 42;
 }
+
+extern int pci_select_bars(void *, Word);
+extern int pci_request_region(void *, int, const char *);
+extern int pci_request_regions(void *, const char *);
+extern int pci_request_regions_exclusive(void *, const char *);
+extern int pci_request_selected_regions(void *, int, const char *);
+extern int pci_request_selected_regions_exclusive(void *, int, const char *);
+extern void pci_release_region(void *, int);
+extern void pci_release_regions(void *);
+extern void pci_release_selected_regions(void *, int);
+
+Word guest_pci_regions(void *a, void *b, Word mode) {
+  const char *name = "guest";
+  if (mode == 1) {
+    if (pci_request_region(a, 0, name))
+      return 1;
+    pci_release_selected_regions(a, 3);
+    return 2;
+  }
+  if (mode == 2)
+    return pci_request_region(a, 6, name);
+  if (mode == 3)
+    return pci_select_bars(a, 1);
+  if (mode == 4)
+    return pci_request_regions((void *)9, name);
+  if (pci_select_bars(a, 0x200) != 37 || pci_select_bars(a, 0x100) != 2 ||
+      pci_select_bars(a, 0x300) != 39 || pci_select_bars(b, 0x200) != 5)
+    return 3;
+  if (pci_request_regions(a, name) != -16 || pci_request_region(a, 0, name))
+    return 4;
+  if (pci_request_selected_regions(a, 7, name) != -16 ||
+      pci_request_region(a, 4, name))
+    return 5;
+  pci_release_region(a, 4);
+  pci_release_region(a, 0);
+  if (pci_request_selected_regions_exclusive(a, 7, name))
+    return 6;
+  pci_release_selected_regions(a, 5);
+  if (pci_request_regions_exclusive(b, name) ||
+      pci_request_region(b, 2, name) != -16)
+    return 7;
+  pci_release_regions(b);
+  if (pci_request_selected_regions(b, ~0, name))
+    return 8;
+  pci_release_regions(b);
+  return pci_request_selected_regions_exclusive(a, 5, name) ? 9 : 42;
+}

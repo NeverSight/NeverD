@@ -8849,6 +8849,53 @@ The `pci_config` report includes `transactions`, `consumed`, `reads`,
 execution before consuming the row. Each read uses its own observation.
 Writes do not change future rows. The model performs no host PCI access.
 
+### Reserve PCI BARs
+
+Use `pci_regions` with a standalone module on i386, x86-64 or arm64.
+Declare one to 64 distinct nonzero guest device pointers. Each entry
+gives a complete inventory of the endpoint's six standard BARs.
+`memory` and `io` are disjoint bitmasks. Supply at least one. An
+explicit zero denotes no resources of that kind. Optional `busy`
+marks a subset held by other users for the entire run.
+
+Bind `pci_config-O2.ko` as `core`. This example returns `0x2A`.
+An initial request for all BARs on device 7 encounters busy BAR 5.
+The next request for BAR 0 succeeds because the first call rolled back.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_pci_regions",
+    "arguments": [7, 8, 0],
+    "pci_regions": [
+      {"device": 7, "memory": 37, "io": 2, "busy": 32},
+      {"device": 8, "memory": 5}
+    ]
+  }
+}
+```
+
+- [`pci_select_bars`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L5935-L5949)
+  accepts [`IORESOURCE_MEM` and `IORESOURCE_IO`](https://github.com/torvalds/linux/blob/v6.12/include/linux/ioport.h#L35-L36)
+  individually or together. This inventory excludes ROMs and bridge windows.
+- [`pci_request_region`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L3720-L3770)
+  selects one index from 0 to 5. `pci_request_regions` selects all six.
+  `pci_request_selected_regions` uses the low six bits of the caller's mask.
+  Both plural forms support `_exclusive` for memory BARs. A conflict returns
+  `-EBUSY` without acquiring any of the requested BARs.
+- [Release](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L3772-L3858)
+  with `pci_release_region`, `pci_release_regions` or
+  `pci_release_selected_regions`. Empty BARs are skipped. Attempting
+  to release an unowned resource stops the call before any change.
+
+Inspect `pci_regions.devices` for `owned` and `exclusive` masks and
+`pci_regions` for `requests`, `releases` and `conflicts`. The state
+is per device. No host resources are acquired. Resource names are
+opaque. These reservations do not map memory or grant port access.
+
 ### Track PCI device enables and bus mastering
 
 Use `pci_device` with a standalone module on i386, x86-64 or arm64.

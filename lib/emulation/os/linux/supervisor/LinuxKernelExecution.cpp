@@ -119,6 +119,7 @@ struct Configuration {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelPCIRegions PCIRegions;
   KernelPCIDevice PCIDevice;
   std::vector<PCIConfigTransaction> PCIConfig;
   std::vector<GPIOTransaction> GPIO;
@@ -275,6 +276,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "runtime_pm",
                          "reset_controls",
                          "clocks",
+                         "pci_regions",
                          "pci_device",
                          "pci_config",
                          "gpio",
@@ -660,6 +662,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "runtime_pm",
                            "reset_controls",
                            "clocks",
+                           "pci_regions",
                            "pci_device",
                            "pci_config",
                            "gpio",
@@ -750,6 +753,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     if (!Clocks)
       return Clocks.takeError();
     C.Clocks = std::move(*Clocks);
+  }
+  if (const auto *Records = O->get("pci_regions")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("pci_regions requires a module without kernel_id");
+    auto Regions = KernelPCIRegions::decode(*Records, I386);
+    if (!Regions)
+      return Regions.takeError();
+    C.PCIRegions = std::move(*Regions);
   }
   if (const auto *Records = O->get("pci_device")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -1600,6 +1611,8 @@ struct Observation {
                               {"prepared", hex(C.Current.Prepared)},
                               {"enabled", hex(C.Current.Enabled)}};
     }
+    if (!Services.PCIRegions.empty())
+      O["pci_regions"] = Services.PCIRegions.report();
     if (!Services.PCIDevice.Transactions.empty())
       O["pci_device"] = j::Object{
           {"transactions", hex(Services.PCIDevice.Transactions.size())},
@@ -1923,6 +1936,7 @@ public:
     State->Services.RuntimePM = std::move(Config.RuntimePM);
     State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
+    State->Services.PCIRegions = std::move(Config.PCIRegions);
     State->Services.PCIDevice = std::move(Config.PCIDevice);
     State->Services.PCIConfig = std::move(Config.PCIConfig);
     State->Services.GPIO = std::move(Config.GPIO);

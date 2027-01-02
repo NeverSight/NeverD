@@ -5053,6 +5053,34 @@ python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
 
 报告 `pci_config` 包含 `transactions`、`consumed`、`reads`、`writes` 和 `errors`。调用不匹配或目标不可写时，在消费该行前停止。每次读取以对应的记录为准，写入不会修改后续记录。整个过程不访问宿主 PCI 设备。
 
+### 预留 PCI BAR
+
+独立的 i386、x86-64、arm64 模块可用 `pci_regions` 声明 1 至 64 个互不相同的非零来宾设备指针。每项描述该设备的六个标准 BAR。`memory` 和 `io` 是互不重叠的位掩码，至少提供一个，显式填零表示没有这类资源。`busy` 可标出其中在本次执行期间一直由其他使用者占用的资源。
+
+将 `pci_config-O2.ko` 绑定为 `core`，以下示例返回 `0x2A`。设备 7 首次申请全部 BAR 时遇到被占用的 BAR 5。由于这次申请完整回滚，紧接着单独申请 BAR 0 可以成功。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_pci_regions",
+    "arguments": [7, 8, 0],
+    "pci_regions": [
+      {"device": 7, "memory": 37, "io": 2, "busy": 32},
+      {"device": 8, "memory": 5}
+    ]
+  }
+}
+```
+
+- [`pci_select_bars`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L5935-L5949) 可以按 [`IORESOURCE_MEM` 和 `IORESOURCE_IO`](https://github.com/torvalds/linux/blob/v6.12/include/linux/ioport.h#L35-L36) 分别或同时选择。清单不包括 ROM 和桥接窗口。
+- [`pci_request_region`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L3720-L3770) 选择编号 0 至 5 的单个 BAR。`pci_request_regions` 选择全部六个。`pci_request_selected_regions` 取调用者掩码的低六位。两个批量接口都支持 `_exclusive` 版本，仅内存 BAR 会标为独占。遇到冲突返回 `-EBUSY`，本次不获得任何资源。
+- [释放](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L3772-L3858)时调用 `pci_release_region`、`pci_release_regions` 或 `pci_release_selected_regions`。空 BAR 会被跳过。释放未持有的资源时，调用在修改状态前停止。
+
+`pci_regions.devices` 中的 `owned` 和 `exclusive` 表示已持有和独占的掩码。`pci_regions` 还报告 `requests`、`releases` 和 `conflicts`。每台设备分别计数持有状态，资源名按不透明参数处理。预留不会占用宿主资源、映射内存或授予端口访问权限。
+
 ### 跟踪 PCI 设备启用计数与总线主控位
 
 在 i386、x86-64 或 arm64 的独立模块中配置 `pci_device`。每条记录匹配一次调用及一个按 4 字节对齐的来宾 `struct pci_dev *`。将 `pci_config-O2.ko` 绑定为 `core`，以下示例会初始化一个小型测试对象，最终返回 `0x2A`。
