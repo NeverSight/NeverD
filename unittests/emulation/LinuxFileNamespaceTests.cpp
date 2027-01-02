@@ -144,6 +144,36 @@ void enableFileRename(ProcessOptions &Options) {
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
 }
 
+TEST_P(LinuxFileNamespace, TrackedAccessUsesFirstMatchingPermissionClass) {
+  enableFileRename(Options);
+  auto &F = *Options.LinuxFiles;
+  F.WorkingDirectory = "/files";
+  F.DynamicProc = LinuxProcOptions{"fixture", 12};
+  F.DynamicProc->Groups = std::vector<uint32_t>{7, 70001};
+  auto &M = F.Metadata.at("/files/data");
+  M.Mode = 0100421;
+  auto Check = [&](unsigned Bits) {
+    path("data");
+    for (unsigned Mask = 0; Mask < 8; ++Mask) {
+      const auto Expected = (Bits & Mask) == Mask ? 0u : uint64_t(-13);
+      EXPECT_EQ(call(ServiceKind::FaccessAt, -100, Base, Mask), Expected);
+      EXPECT_EQ(call(ServiceKind::FaccessAt2, -100, Base, Mask, 0x300),
+                Expected);
+    }
+  };
+  Check(4);
+  M.UID = 1001;
+  Check(2);
+  M.GID = 70001;
+  Check(2);
+  F.DynamicProc->Groups->clear();
+  Check(1);
+  path("");
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, -100, Base, 7, 0x1000), 0u);
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, 99, Base, 1, 0x1000), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, 99, 1, 8, 0x1000), uint64_t(-22));
+}
+
 TEST_P(LinuxFileNamespace, FchmodAt2EmptyPathUsesObjectsWithoutProcLinks) {
   enableFileRename(Options);
   auto &F = *Options.LinuxFiles;

@@ -246,8 +246,7 @@ LinuxFiles::PathKind LinuxFiles::lookupPath(const std::string &Path,
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::access(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
                    ProcessResult &Result, uint32_t Flags) {
-  // Linux validates the int mode before importing the pathname. Credentials,
-  // ACLs and mount policy are not implied by a file's metadata observation.
+  // Linux validates the int mode before importing the pathname.
   constexpr uint32_t AtEffectiveAccess = 0x200;
   if ((Mode & ~uint32_t(FileAccessMask)) ||
       (Flags & ~(AtEffectiveAccess | AtSymlinkNoFollow | AtEmptyPath)))
@@ -258,15 +257,41 @@ LinuxFiles::access(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
   const auto &Name = std::get<std::string>(*Imported);
+  // Only tracked tmpfs objects have a permission model. A stat snapshot
+  // alone is insufficient. Real and effective IDs coincide in this profile.
+  auto Check = [&](const LinuxFileMetadata *M) -> std::optional<uint64_t> {
+    if (!Mode)
+      return 0;
+    if (!M)
+      return unsupported(Result, FileAccessMode);
+    return (metadataPermissions(*M) & Mode) == Mode
+               ? 0
+               : uint64_t(0) - AccessDenied;
+  };
+  auto File = [&](const std::string &Identity) {
+    return Check(tracksFileMetadata(Identity) ? fileMetadata(Identity)
+                                              : nullptr);
+  };
   if (Name.empty()) {
     if (DirectoryFD == AtCurrentDirectory) {
       if (!Options->WorkingDirectory)
         return unsupported(Result, FileCurrentDirectory);
-    } else if (!Descriptors.contains(DirectoryFD))
+      return Check(directoryMetadata(*Options->WorkingDirectory));
+    }
+    auto I = Descriptors.find(DirectoryFD);
+    if (I == Descriptors.end())
       return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-    if (Mode)
-      return unsupported(Result, FileAccessMode);
-    return std::optional<uint64_t>(0);
+    if (const auto *F = std::get_if<OpenFile>(I->second.get()))
+      return File(F->Path);
+    if (const auto *D = std::get_if<OpenDirectory>(I->second.get()))
+      return Check(directoryMetadata(D->Path));
+    if (const auto *P = std::get_if<OpenPath>(I->second.get())) {
+      if (P->Kind == PathKind::File)
+        return File(P->Path);
+      if (P->Kind == PathKind::Directory)
+        return Check(directoryMetadata(P->Path));
+    }
+    return Check(nullptr);
   }
   auto [Path, Error] = walkPath(Name, DirectoryFD, Result);
   if (!Path)
@@ -281,13 +306,13 @@ LinuxFiles::access(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
     return std::optional<uint64_t>(uint64_t(0) - NoEntry);
   case PathKind::NotDirectory:
     return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
-  case PathKind::ProcFile:
   case PathKind::File:
-  case PathKind::Device:
+    return File(*fileIdentity(Path->Name));
   case PathKind::Directory:
-    if (Mode)
-      return unsupported(Result, FileAccessMode);
-    return std::optional<uint64_t>(0);
+    return Check(directoryMetadata(Path->Name));
+  case PathKind::ProcFile:
+  case PathKind::Device:
+    return Check(nullptr);
   }
   llvm_unreachable("unknown Linux catalogue entry kind");
 }
