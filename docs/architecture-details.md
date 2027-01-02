@@ -33548,6 +33548,10 @@ establish a pointer register even when its full type is unknown. Keep such
 declarations out of CFI group inference. They can supply a signature only
 at the matching export CRC or the verified, non-exported definition.
 An unambiguous scalar or pointer typedef can supply such a register too.
+For a compat build, follow the arm64 header's direct include of
+`asm-generic/compat.h` only for the initial fixed-width scalar typedefs.
+Stop at the first other declaration or directive and skip repeated names.
+Compat prototypes still use the arm64 kernel's register convention.
 Resolve simple typedef chains after visiting all headers. A cycle, conflict
 or unresolved name leaves the whole dependent chain unknown. Array
 parameters with a literal or named bound still pass a pointer.

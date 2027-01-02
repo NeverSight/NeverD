@@ -816,6 +816,34 @@ def configured_versions(build, config):
     return {}
 
 
+def compat_registers(root, arch, aliases):
+    """Only the unconditional scalar typedef prefix shared by compat ABIs."""
+    arm = arch / "asm/compat.h"
+    generic = root / "asm-generic/compat.h"
+    if any(p.is_symlink() or not p.is_file() for p in (arm, generic)):
+        return
+    text = c_declarations(arm.read_text(encoding="utf-8", errors="replace"))
+    if not re.match(r"\s*#ifndef\s+__ASM_COMPAT_H\s+#define\s+__ASM_COMPAT_H\s+"
+                    r"#include[ \t]+<asm-generic/compat\.h>[ \t]*\n", text):
+        return
+    text = c_declarations(generic.read_text(encoding="utf-8", errors="replace"))
+    guard = re.fullmatch(r"\s*#ifndef\s+__ASM_GENERIC_COMPAT_H\s+"
+                         r"#define\s+__ASM_GENERIC_COMPAT_H[ \t]*\n(.*)"
+                         r"\n[ \t]*#endif\s*", text, re.DOTALL)
+    if not guard:
+        return
+    counts = Counter(re.findall(IDENTIFIER, text))
+    for line in guard[1].splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"typedef\s+([su](?:8|16|32|64))\s+"
+                             r"(compat_[a-z0-9_]+_t)\s*;", line.strip())
+        if not match:
+            break
+        if counts[match[2]] == 1:
+            agree(aliases, match[2], TYPES[match[1]])
+
+
 def public_declarations(build, config, full=False, aliases=None, versions=None):
     root = build / "source/include"
     excluded = {"uapi", "trace", "generated", "config", "asm-generic"}
@@ -826,6 +854,10 @@ def public_declarations(build, config, full=False, aliases=None, versions=None):
         uapi = {p.relative_to(root).as_posix(): p for p in (root / "uapi/linux").rglob("*.h")
                 if p.is_file() and not p.is_symlink()}
         arch = build / "source/arch/arm64/include"
+        if "CONFIG_COMPAT=y" in config:
+            if aliases is None:
+                aliases = {}
+            compat_registers(root, arch, aliases)
         headers = [*headers, *(h for h in arch.rglob("*.h")
                               if not h.is_symlink() and h.relative_to(arch).parts[0] not in excluded)]
         headers.extend(component_headers(build))

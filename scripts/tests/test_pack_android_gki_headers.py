@@ -397,6 +397,45 @@ int alias(char *const **names);
                 "buffers": "iPPPcPPPv", "pages": "PPP4pagePPPKj",
             })
 
+    def test_compat_registers_need_the_arm64_header_and_unconditional_typedefs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder)
+            root = build / "source/include"
+            arch = build / "source/arch/arm64/include/asm"
+            arch.mkdir(parents=True)
+            generic = root / "asm-generic"
+            generic.mkdir(parents=True)
+            (generic / "compat.h").write_text("""
+#ifndef __ASM_GENERIC_COMPAT_H
+#define __ASM_GENERIC_COMPAT_H
+typedef s32 compat_long_t;
+typedef u32 compat_size_t;
+typedef u16 compat_other_t;
+#ifdef FLAG
+typedef u16 compat_branch_t;
+#endif
+typedef u8 compat_other_t;
+int from_generic(int a);
+#endif
+""")
+            (root / "local.h").write_text("""
+int run(compat_long_t arg, compat_size_t len);
+void conditional(compat_branch_t other);
+void repeated(compat_other_t other);
+""")
+            config = {"CONFIG_COMPAT=y"}
+            header = arch / "compat.h"
+            use = "#include <asm-generic/compat.h>\n"
+            prefix = "#ifndef __ASM_COMPAT_H\n#define __ASM_COMPAT_H\n"
+            header.write_text(prefix + "// " + use + "#endif\n")
+            self.assertEqual(list(public_declarations(build, config, True)), [])
+            header.write_text(prefix + use + "#endif\n")
+            self.assertEqual(list(public_declarations(build, (), True)), [])
+            self.assertEqual(list(public_declarations(build, config, True)),
+                             [("run", 0, "iij", True, "")])
+            (root / "conflict.h").write_text("typedef u64 compat_long_t;\n")
+            self.assertEqual(list(public_declarations(build, config, True)), [])
+
     def test_scalar_aliases_require_their_configured_width(self):
         with tempfile.TemporaryDirectory() as folder:
             header = Path(folder) / "public.h"
