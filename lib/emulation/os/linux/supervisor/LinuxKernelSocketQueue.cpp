@@ -47,7 +47,9 @@ llvm::Expected<uint64_t> KernelServices::socketQueueCall(ExecutionBackend &CPU,
   if (!Ends)
     return Ends.takeError();
   const auto [First, Last] = *Ends;
-  const bool Insert = Name.starts_with("skb_queue_");
+  const bool Purge =
+      Name == "skb_queue_purge" || Name == "skb_queue_purge_reason";
+  const bool Insert = !Purge && Name.starts_with("skb_queue_");
   const bool Tail = Name.ends_with("_tail");
   const bool Unlink = Name == "skb_unlink";
   if (!*Length) {
@@ -70,6 +72,13 @@ llvm::Expected<uint64_t> KernelServices::socketQueueCall(ExecutionBackend &CPU,
       return After.takeError();
     if (*Before != Head || *After != Head)
       return failure("inconsistent skb queue sentinel");
+  }
+  if (Purge) {
+    if (!SKBAllocator)
+      return failure("nonempty skb queue purge requires skb_allocator");
+    if (auto E = SKBAllocator->purge(*this, CPU, Head, First, Last, *Length))
+      return std::move(E);
+    return 0;
   }
   if (!Insert && !Unlink)
     Packet = Tail ? Last : First;

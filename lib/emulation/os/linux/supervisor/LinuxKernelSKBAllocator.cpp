@@ -6,6 +6,7 @@
 
 #include "../../../runtime/ExecutionJSONParsing.h"
 #include "LinuxKernelImage.h"
+#include "LinuxKernelQueue.h"
 #include "LinuxKernelReader.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -263,23 +264,30 @@ KernelSKBAllocator::allocate(KernelServices &S, ExecutionBackend &CPU,
   return Address;
 }
 
-llvm::Error
-KernelSKBAllocator::release(KernelServices &S, ExecutionBackend &CPU,
-                            uint64_t Address,
-                            std::optional<uint32_t> DeferredReason) {
+namespace {
+struct ExclusivePacket {
+  KernelHeap::Allocation *Allocation;
+  uint64_t Next, Prev;
+  std::vector<uint8_t> Header;
+};
+
+llvm::Expected<ExclusivePacket> readExclusive(const KernelSKBAllocator &A,
+                                              KernelServices &S,
+                                              ExecutionBackend &CPU,
+                                              uint64_t Address, bool Detached) {
   const auto It = S.Heap.Live.find(Address);
-  if (It == S.Heap.Live.end() ||
+  if (It == S.Heap.Live.end() || It->second.Device ||
       (It->second.Source != LinearOwner && It->second.Source != PageHeadOwner))
     return failure(
         "socket buffer release requires a live __alloc_skb allocation");
   const auto &L = *S.SocketBuffer;
   const auto Owner = It->second.Source;
   const auto Bytes = It->second.Requested;
-  const uint64_t HeadOffset = llvm::alignTo(L.Size, Alignment);
+  const uint64_t HeadOffset = llvm::alignTo(L.Size, A.Alignment);
   const uint64_t Capacity =
-      Bytes - HeadOffset - llvm::alignTo(SharedSize, Alignment);
+      Bytes - HeadOffset - llvm::alignTo(A.SharedSize, A.Alignment);
   const uint64_t Head = Address + HeadOffset;
-  std::vector<uint8_t> Header(L.Size), Shared(SharedSize);
+  std::vector<uint8_t> Header(L.Size), Shared(A.SharedSize);
   if (auto E = readKernelBytes(CPU, Address, Header, S.Transferred, "sk_buff"))
     return E;
   const bool Small = CPU.architecture() == GuestArchitecture::X86;
@@ -287,17 +295,19 @@ KernelSKBAllocator::release(KernelServices &S, ExecutionBackend &CPU,
   auto Pointer = [&](uint32_t At) {
     return Small ? uint64_t(Word(At)) : read64le(Header.data() + At);
   };
-  if (Pointer(0) || Pointer(Small ? 4 : 8))
+  const uint64_t Next = Pointer(0), Prev = Pointer(Small ? 4 : 8);
+  if (Detached && (Next || Prev))
     return failure("cannot release a linked sk_buff");
-  if (Word(Users) != 1 ||
-      Header[Cloned] != (Owner == PageHeadOwner ? HeadFrag : 0) ||
-      Pointer(Socket) || Pointer(Destructor) || Pointer(RefDst) ||
-      (Conntrack && Pointer(*Conntrack)) || (Extensions && Header[*Extensions]))
+  if (Word(A.Users) != 1 ||
+      Header[A.Cloned] != (Owner == PageHeadOwner ? HeadFrag : 0) ||
+      Pointer(A.Socket) || Pointer(A.Destructor) || Pointer(A.RefDst) ||
+      (A.Conntrack && Pointer(*A.Conntrack)) ||
+      (A.Extensions && Header[*A.Extensions]))
     return failure("socket buffer release requires an exclusive sk_buff "
                    "without external references");
   const uint64_t Base = Small ? 0 : Head;
   const uint64_t Tail = Base + Word(L.Tail), Data = Pointer(L.Data);
-  if (Word(TrueSize) != Bytes || Word(L.DataLength) ||
+  if (Word(A.TrueSize) != Bytes || Word(L.DataLength) ||
       Pointer(L.Head) != Head || Base + Word(L.End) != Head + Capacity ||
       Tail > Head + Capacity || Data < Head || Data > Tail ||
       Tail - Data != Word(L.Length))
@@ -306,12 +316,23 @@ KernelSKBAllocator::release(KernelServices &S, ExecutionBackend &CPU,
   if (auto E = readKernelBytes(CPU, Head + Capacity, Shared, S.Transferred,
                                "skb_shared_info"))
     return E;
-  const auto References = read32le(Shared.data() + DataRef);
-  write32le(Shared.data() + DataRef, 0);
+  const auto References = read32le(Shared.data() + A.DataRef);
+  write32le(Shared.data() + A.DataRef, 0);
   if (References != 1 || std::any_of(Shared.begin(), Shared.end(),
                                      [](uint8_t V) { return V != 0; }))
     return failure(
         "socket buffer release requires pristine private skb_shared_info");
+  return ExclusivePacket{&It->second, Next, Prev, std::move(Header)};
+}
+} // namespace
+
+llvm::Error
+KernelSKBAllocator::release(KernelServices &S, ExecutionBackend &CPU,
+                            uint64_t Address,
+                            std::optional<uint32_t> DeferredReason) {
+  auto Packet = readExclusive(*this, S, CPU, Address, true);
+  if (!Packet)
+    return Packet.takeError();
   if (DeferredReason) {
     if (!Control)
       return failure(
@@ -319,6 +340,8 @@ KernelSKBAllocator::release(KernelServices &S, ExecutionBackend &CPU,
     // dev_kfree_skb_irq_reason() transfers the final reference to the
     // per-CPU completion queue. Keep ownership in the heap so the guest
     // cannot reuse a pending packet, even if it rewrites its header.
+    const bool Small = CPU.architecture() == GuestArchitecture::X86;
+    auto &Header = Packet->Header;
     write32le(Header.data() + Users, 0);
     write32le(Header.data() + *Control, *DeferredReason);
     if (Small)
@@ -327,11 +350,52 @@ KernelSKBAllocator::release(KernelServices &S, ExecutionBackend &CPU,
       write64le(Header.data(), PendingHead);
     if (auto E = S.store(CPU, Address, Header))
       return E;
-    It->second.Source = KernelHeap::Allocator::PendingSocketBuffer;
+    Packet->Allocation->Source = KernelHeap::Allocator::PendingSocketBuffer;
     PendingHead = Address;
     ++PendingCount;
     return llvm::Error::success();
   }
-  return S.Heap.release(CPU, Address, 0, S.Transferred, {}, Owner);
+  return S.Heap.release(CPU, Address, 0, S.Transferred, {},
+                        Packet->Allocation->Source);
+}
+
+llvm::Error KernelSKBAllocator::purge(KernelServices &S, ExecutionBackend &CPU,
+                                      uint64_t Head, uint64_t First,
+                                      uint64_t Last, uint32_t Length) const {
+  if (Length > S.Heap.Live.size())
+    return failure("skb queue length exceeds live allocations");
+  const unsigned Width = CPU.architecture() == GuestArchitecture::X86 ? 4 : 8;
+  const uint64_t HeadEnd = Head + 2 * Width + 8;
+  std::vector<QueueMemory::Field> Writes{{Head, Head, Width},
+                                         {Head + Width, Head, Width},
+                                         {Head + 2 * Width, 0, 4}};
+  std::vector<std::pair<uint64_t, KernelHeap::Allocator>> Packets;
+  // Check the complete chain and ownership before detaching the first node.
+  // Following backlinks from the sentinel also rules out repeated nodes.
+  uint64_t At = First, Prior = Head;
+  for (uint32_t I = 0; I != Length; ++I) {
+    if (At == Head || (At == Last) != (I + 1 == Length))
+      return failure("inconsistent skb purge chain length");
+    auto Packet = readExclusive(*this, S, CPU, At, false);
+    if (!Packet)
+      return Packet.takeError();
+    if (Packet->Prev != Prior)
+      return failure("inconsistent skb purge backlink");
+    if (At < HeadEnd && Head < At + Packet->Allocation->Block)
+      return failure("skb queue head overlaps a packet allocation");
+    Packets.emplace_back(At, Packet->Allocation->Source);
+    Writes.push_back({At, 0, Width});
+    Writes.push_back({At + Width, 0, Width});
+    Prior = At;
+    At = Packet->Next;
+  }
+  if (At != Head)
+    return failure("inconsistent skb purge sentinel");
+  if (auto E = QueueMemory{CPU, S}.update(Writes))
+    return E;
+  for (auto [Address, Owner] : Packets)
+    if (auto E = S.Heap.release(CPU, Address, 0, S.Transferred, {}, Owner))
+      return E;
+  return llvm::Error::success();
 }
 } // namespace neverd::emulation::linux_supervisor

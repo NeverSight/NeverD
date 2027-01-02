@@ -236,6 +236,7 @@ protected:
   void checkNestedMutex();
   void checkMutexRefusals();
   void checkPacketAllocations();
+  void checkPacketPurge();
   void checkPacketRelease();
   void checkReceivePackets();
   void checkPacketCursors();
@@ -10148,6 +10149,84 @@ void LinuxKernelExecution::checkPacketAllocations() {
   }
 }
 
+std::string receivePacketLayout(bool Small) {
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":64,"len":24,"data_len":28,"tail":40,"end":44,"head":48,"data":52})"
+          : R"(,"sk_buff_layout":{"size":96,"len":48,"data_len":52,"tail":64,"end":68,"head":72,"data":80})";
+  const std::string Fields =
+      Small
+          ? R"({"dev":8,"sk":12,"_skb_refdst":16,"destructor":20,"cloned":32,"active_extensions":33,"transport_header":34,"mac_header":36,"truesize":56,"users":60,"shared_size":24,"dataref":4})"
+          : R"({"dev":16,"sk":24,"_skb_refdst":32,"destructor":40,"cloned":56,"active_extensions":57,"transport_header":58,"mac_header":60,"truesize":88,"users":92,"shared_size":32,"dataref":8})";
+  return Layout + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields;
+}
+
+TEST_P(LinuxKernelExecution, PacketPurgeValidatesAllOwnersBeforeRelease) {
+  checkPacketPurge();
+}
+
+TEST_P(LinuxI386Execution, PacketPurgeValidatesAllOwnersBeforeRelease) {
+  checkPacketPurge();
+}
+
+void LinuxKernelExecution::checkPacketPurge() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Start =
+      R"(,"symbol":"guest_packet_purge","spinlock_layout":"qspinlock")";
+  const auto Options =
+      Start + R"(,"heap":{"size":4096,"fill":165})" +
+      receivePacketLayout(Small) +
+      R"(,"capacities":[{"size":42,"capacity":128}],"netdev":{"padding":64,"capacities":[{"size":43,"capacity":256,"head_frag":true}]}},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Empty : {false, true}) {
+      auto Scene = create(Fixture, Empty ? Start + R"(,"arguments":[7])"
+                                         : Options + "0]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), "0x2A");
+      if (!Empty) {
+        const auto *Heap = O.getObject("heap");
+        ASSERT_TRUE(Heap);
+        EXPECT_EQ(Heap->getString("live"), "0x0");
+        EXPECT_EQ(Heap->getString("frees"), "0xC");
+        EXPECT_EQ(Heap->getString("allocations"), "0xC");
+      }
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{1u, "exclusive sk_buff"},
+                           {2u, "purge backlink"},
+                           {3u, "purge chain length"},
+                           {4u, "original linear storage"},
+                           {5u, "head overlaps"},
+                           {6u, "live __alloc_skb"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene =
+        create("skb_alloc-O2.ko", Options + std::to_string(Mode) + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &R = *Scene->Run;
+    auto Stop = llvm::cantFail(R.run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto *Heap = Snapshot.getAsObject()->getObject("heap");
+    ASSERT_TRUE(Heap);
+    EXPECT_EQ(Heap->getString("live"), "0x3");
+    EXPECT_EQ(Heap->getString("frees"), "0x0");
+    const unsigned W = Small ? 4 : 8;
+    auto First = llvm::cantFail(R.readMemory(HeapBase, 2 * W));
+    auto Head = Small ? read32le(First.data() + W) : read64le(First.data() + W);
+    ASSERT_NE(Head, 0u);
+    auto Links = llvm::cantFail(R.readMemory(Head, 2 * W + 4));
+    EXPECT_EQ(Small ? read32le(Links.data()) : read64le(Links.data()),
+              HeapBase);
+    EXPECT_EQ(read32le(Links.data() + 2 * W), Mode == 3 ? 2u : 3u);
+  }
+}
+
 TEST_P(LinuxKernelExecution, PacketReleaseHonorsGuestInterruptMask) {
   checkPacketRelease();
 }
@@ -10230,17 +10309,9 @@ TEST_P(LinuxI386Execution, ReceivePacketAllocationReservesHeadroom) {
 
 void LinuxKernelExecution::checkReceivePackets() {
   const bool Small = GetParam().ISA == GuestArchitecture::X86;
-  const std::string Layout =
-      Small
-          ? R"(,"sk_buff_layout":{"size":64,"len":24,"data_len":28,"tail":40,"end":44,"head":48,"data":52})"
-          : R"(,"sk_buff_layout":{"size":96,"len":48,"data_len":52,"tail":64,"end":68,"head":72,"data":80})";
-  const std::string Fields =
-      Small
-          ? R"({"dev":8,"sk":12,"_skb_refdst":16,"destructor":20,"cloned":32,"active_extensions":33,"transport_header":34,"mac_header":36,"truesize":56,"users":60,"shared_size":24,"dataref":4})"
-          : R"({"dev":16,"sk":24,"_skb_refdst":32,"destructor":40,"cloned":56,"active_extensions":57,"transport_header":58,"mac_header":60,"truesize":88,"users":92,"shared_size":32,"dataref":8})";
   auto Options =
       R"(,"symbol":"guest_netdev_cycle","heap":{"size":4096,"fill":165})" +
-      Layout + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields +
+      receivePacketLayout(Small) +
       R"(,"netdev":{"padding":64,"capacities":[{"size":42,"capacity":256,"head_frag":false},{"size":43,"capacity":256,"head_frag":true},{"size":4096,"capacity":4352,"head_frag":true}]}},"arguments":[)";
   for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
     SCOPED_TRACE(Fixture);

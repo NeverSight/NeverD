@@ -1956,7 +1956,7 @@ functions never service a call.
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `nla_memcpy`, `nla_strscpy`, `nla_strlcpy` | [Copy a Netlink attribute](#read-a-netlink-attribute) from a guest `nlattr` |
 | `nla_put`, `nla_put_64bit`, `nla_put_nohdr`, `nla_reserve`, `nla_reserve_64bit`, `nla_reserve_nohdr` | [Netlink attributes](#append-netlink-attributes) with `sk_buff_layout` |
-| `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
+| `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink`, `skb_queue_purge`, `skb_queue_purge_reason` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
@@ -7384,8 +7384,8 @@ unlocked. The table gives sizes and offsets in bytes.
 | i386 | 16 | 0 | 4 | 8 | 12 |
 | x86-64, arm64 | 24 | 0 | 8 | 16 | 20 |
 
-Each detached packet starts with two null links. Queue operations need
-no payload offsets or `sk_buff_layout`.
+Each detached packet starts with two null links. Insertion and removal
+need no payload offsets or `sk_buff_layout`.
 
 `skb_queue_head` and `skb_queue_tail` insert a packet. `skb_dequeue` and
 `skb_dequeue_tail` return the removed packet or null for an empty queue.
@@ -7396,6 +7396,16 @@ Guest reads and writes count towards `helper_bytes`. Each update checks
 all destinations before writing. The single stopped caller retains its
 interrupt mask and unlocked lock word. A busy lock stops execution.
 Debug locks, RT locks and concurrent writers require a different model.
+
+[`skb_queue_purge`](https://github.com/torvalds/linux/blob/v5.10/net/core/skbuff.c)
+and [`skb_queue_purge_reason`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L3691-L3707)
+accept an empty queue with just `spinlock_layout: "qspinlock"`.
+A nonempty queue needs [`skb_allocator`](#allocate-a-linear-packet-buffer).
+Every packet must be a live, exclusively owned linear buffer from that
+allocator. Both helpers check the full chain, count, ownership and write
+destinations before unlinking any packet. Success restores the empty
+sentinel and frees all packets immediately. A pending device completion
+cannot be purged this way. The reason argument does not emit a drop trace.
 
 ### Check one task waiting for a condition
 

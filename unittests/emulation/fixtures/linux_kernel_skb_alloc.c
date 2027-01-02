@@ -234,3 +234,55 @@ Word guest_packet_release(unsigned mode) {
   }
   return 42;
 }
+
+struct PacketList {
+  Word next, prev;
+  unsigned length, lock;
+};
+struct PacketList packet_list;
+
+extern void skb_queue_tail(struct PacketList *, struct Packet *);
+extern void skb_queue_purge(struct PacketList *);
+extern void skb_queue_purge_reason(struct PacketList *, unsigned);
+
+Word guest_packet_purge(unsigned mode) {
+  struct PacketList *q = &packet_list;
+  q->next = q->prev = (Word)q;
+  q->length = q->lock = 0;
+  skb_queue_purge(q);
+  if (mode == 7)
+    return 42;
+  struct Packet other;
+  other.next = other.prev = 0;
+  for (unsigned i = 0; i < 4; ++i) {
+    struct Packet *a = __alloc_skb(42, 0, 0, -1);
+    struct Packet *b = __netdev_alloc_skb((void *)0, 43, 0);
+    struct Packet *c = __alloc_skb(42, 0, 0, -1);
+    if (!a || !b || !c)
+      return 99;
+    if (mode == 5) {
+      q = (struct PacketList *)a->data;
+      q->next = q->prev = (Word)q;
+      q->length = q->lock = 0;
+    }
+    skb_queue_tail(q, a);
+    skb_queue_tail(q, mode == 6 ? &other : b);
+    skb_queue_tail(q, c);
+    if (mode == 1)
+      b->users = 2;
+    if (mode == 2)
+      b->prev = (Word)c;
+    if (mode == 3)
+      q->length = 2;
+    if (mode == 4)
+      c->data_len = 8;
+    if (i & 1)
+      skb_queue_purge(q);
+    else
+      skb_queue_purge_reason(q, 2);
+    if (q->length || q->lock || q->next != (Word)q || q->prev != (Word)q)
+      return 12;
+  }
+  skb_queue_purge_reason(q, 2);
+  return 42;
+}

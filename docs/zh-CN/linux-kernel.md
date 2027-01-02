@@ -4140,13 +4140,15 @@ i386、x86-64 和 arm64 独立模块可以调用 [`__alloc_skb`](https://github.
 | i386 | 16 | 0 | 4 | 8 | 12 |
 | x86-64、arm64 | 24 | 0 | 8 | 16 | 20 |
 
-新节点开头的两个指针都应为空。队列操作不访问负载，无需提供 `sk_buff_layout`。
+新节点开头的两个指针都应为空。入队和移除节点不访问负载，无需提供 `sk_buff_layout`。
 
 - `skb_queue_head` 和 `skb_queue_tail` 分别从队首、队尾入队。
 - `skb_dequeue` 和 `skb_dequeue_tail` 分别从队首、队尾移除并返回节点。空队列返回空指针。
 - `skb_unlink(节点, 队列)` 按地址移除节点。三种移除操作都会清空该节点的两个链接。
 
 两端操作检查队列头和相邻链接，移除中间节点时还会沿链表核对归属。读写均计入 `helper_bytes`。更新前先检查全部写入目标。单个调用者在处理期间暂停，返回时中断掩码和未上锁的锁字保持不变。锁忙时停止执行。该布局不适用于调试锁、RT 锁或多方并发写入。
+
+[`skb_queue_purge`](https://github.com/torvalds/linux/blob/v5.10/net/core/skbuff.c) 和 [`skb_queue_purge_reason`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L3691-L3707) 清空空队列时只需 `spinlock_layout: "qspinlock"`。非空队列还需要 `skb_allocator`，每个节点必须是由它分配、仍然存活的独占线性包。两个函数先核对完整链表、计数、归属和全部写入目标，再清空链接、恢复空队列头并立即释放全部包。设备待回收队列中的包不能用此方法释放。原因参数不产生丢包跟踪记录。
 
 ### 核对单个任务的条件等待
 

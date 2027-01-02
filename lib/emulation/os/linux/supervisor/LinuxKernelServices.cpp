@@ -188,6 +188,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                   "nla_reserve_64bit", "nla_reserve_nohdr"},
                  true)
           .Default(false);
+  const bool Purge =
+      Name == "skb_queue_purge" || Name == "skb_queue_purge_reason";
   const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
   const bool Dequeue = Name == "skb_dequeue" || Name == "skb_dequeue_tail";
   const bool Queue =
@@ -200,8 +202,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "prepare_to_wait_event" || Name == "finish_wait" ||
       (Name == "schedule" && WaitEvent);
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
-      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
-      !KernelURBs::handles(Name) && Name != "seq_write" &&
+      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !Purge &&
+      !SeqText && !KernelURBs::handles(Name) && Name != "seq_write" &&
       Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
       !SupplyAccess && !RuntimePMAccess && !ResetAccess && !ClockAccess &&
       !GPIOAccess && !RegisterAccess && !I2CAccess && !SMBusAccess &&
@@ -716,7 +718,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       return Result.takeError();
     return Return(std::move(Result));
   }
-  if (Enqueue)
+  if (Enqueue || Purge)
     return socketQueueCall(CPU, Name, Args[0], Args[1]).takeError();
   if (Name == "skb_unlink")
     return socketQueueCall(CPU, Name, Args[1], Args[0]).takeError();

@@ -644,6 +644,8 @@ struct KernelSKBAllocator {
            uint32_t Flags, std::optional<uint64_t> NetDevice = {}) const;
   llvm::Error release(KernelServices &S, ExecutionBackend &CPU,
                       uint64_t Address, std::optional<uint32_t> DeferredReason);
+  llvm::Error purge(KernelServices &S, ExecutionBackend &CPU, uint64_t Head,
+                    uint64_t First, uint64_t Last, uint32_t Length) const;
 };
 class KernelCPUID {
 public:
