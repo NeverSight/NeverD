@@ -3209,6 +3209,9 @@ directions and an unsupported Android pairing in raw and ELF fixtures
 in `check_vector_state_variants`. In `check_kernel_termination`, local
 and weak homonyms must keep the return after the call; a global stop
 must not decode the following type word.
+In `check_sve_state_abi`, keep the FPSIMD load bank unchanged and vary
+the label. A local, weak or aliased definition must retain the register
+transfers without claiming the public `user_fpsimd_state` parameter.
 `FixedAndScalableBankTransfersKeepTheirPhysicalRegisters` compares native
 LLVM and both recompiled C bodies to the complete Q/Z save and restore
 instructions. Its counterexamples change one transfer direction, enter the

@@ -903,7 +903,8 @@ def check_sve_state_abi(neverd, folder):
         0xD53B4400, 0xEB08001F, 0x54000040, 0xD51B4408,  # MRS X0, FPCR; CMP; B.EQ; MSR
         *clear_p, 0x25289000, RET,
     ]
-    functions = [("sve_load_from_fpsimd_state", restore, ("user_fpsimd_state*", "uint64_t")),
+    restore_name = "sve_load_from_fpsimd_state"
+    functions = [(restore_name, restore, ("user_fpsimd_state*", "uint64_t")),
                  ("sve_get_vl", [0x04BF5020, RET], ()),
                  ("sme_get_vl", [0x04BF5820, RET], ())]
     for name, types, text in vector_state_sources(neverd, folder, "sve-state", "5.10.0", functions):
@@ -912,6 +913,22 @@ def check_sve_state_abi(neverd, folder):
             assert "naked" in text and "mrs x0, FPCR" in text and "wrffr p0.b" in text, text
         else:
             assert re.search(rf"uint32_t {name}\((?:void)?\) \{{", text), text
+
+    # The register transfers alone do not prove the public record type.
+    # Keep the same body and change only the binding or add a second name.
+    at, base = 0x400, 0x510000
+    path = folder / "private-fpsimd.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    for binding, alias in (("t", False), ("W", False), ("T", True)):
+        labels = [(at, binding + restore_name), (at + len(restore) * 4, "Tnext_state")]
+        if alias:
+            labels.append((at, "tsecond_name"))
+        data = make_image(0x2000, version="5.10.0", extra_symbols=labels)
+        struct.pack_into(f"<{len(restore) + 1}I", data, at, *restore, RET)
+        path.write_bytes(data)
+        for text in kernel_sources(neverd, opts, base + at, folder / "private-fpsimd.c"):
+            assert "user_fpsimd_state*" not in text and "__builtin_trap" not in text, text
+            assert "naked" in text and "mrs x0, FPCR" in text and "wrffr p0.b" in text, text
 
 
 def check_vector_extent(neverd, folder, words):

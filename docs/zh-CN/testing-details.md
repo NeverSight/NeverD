@@ -1766,6 +1766,8 @@ X0 中的结果，前一次调用也必须执行。
 `check_kernel_sve_context` 与 `check_vector_state_variants` 分别核对寄存器回放、
 参数个数、传输方向和版本。加载 P0 后若实际执行 `WRFFR P1`，不得赋予来宾恢复
 接口；HighC 和 LLVMC（含 O0）须保留原分支和 P1 操作数，Fast 也不能改用 P0。
+`check_sve_state_abi` 保持 FPSIMD 加载指令不变，只改标签。局部、弱绑定或另有
+别名的定义必须保留寄存器传输，但不能据此声明公开的 `user_fpsimd_state` 形参。
 
 `AArch64FunctionDiscovery.KernelCalledOutputClearGuardsTheFrameSave`
 分别改变写入输出参数的指令、被测寄存器和分支目标。用配套 ELF 的函数范围
