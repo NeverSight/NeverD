@@ -1684,17 +1684,21 @@ def check_replacement_entries(neverd, folder):
     caller, marker = start + 0x120, start + 0x320
     site, field = caller + 12, start + TABLE_OFFSET + 7 * 12 + 4
     other = start + REPLACEMENT_OFFSET + 16
-    for case in ("call", "unary", "original", "jump", "end", "data", "rejected",
-                 "forward", "nop"):
+    for case in ("call", "unary", "original", "swap", "reverse", "jump", "end",
+                 "data", "rejected", "forward", "nop"):
         data = make_image(start)
         struct.pack_into("<i", data, field, stored - field)
         struct.pack_into("<2I", data, leaf, add_w0(11) if case == "unary" else ADD, RET)
         struct.pack_into("<5I", data, marker - 4, RET, PACIASP, ADD, AUTIASP, RET)
-        if case == "original":
+        if case in ("original", "reverse"):
             struct.pack_into("<I", data, site, branch(site, leaf) | 1 << 31)
-        elif case != "rejected":
+        elif case == "rejected":
+            # This default transfer needs another edge. Its unmodelled
+            # replacement must not promote a BL-shaped data word.
+            struct.pack_into("<I", data, site, cbz_w1(site, site + 8))
+        elif case != "swap":
             struct.pack_into("<I", data, site, NOP)
-        target = {"end": stored + 4, "data": other}.get(case, leaf)
+        target = {"end": stored + 4, "data": other, "reverse": start + 0x180}.get(case, leaf)
         word = {"jump": branch(stored, leaf), "forward": cbz_w1(stored, marker),
                 "nop": NOP, "original": NOP}.get(case, branch(stored, target) | 1 << 31)
         struct.pack_into("<I", data, stored, word)
@@ -1713,10 +1717,20 @@ def check_replacement_entries(neverd, folder):
                 opts.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
             rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
             entries = {int(r["addr"], 16) - base for r in rows}
-            calls = case in ("call", "unary", "original")
+            swap = case in ("swap", "reverse")
+            calls = swap or case in ("call", "unary", "original")
             assert (leaf in entries) == calls, (case, elf, entries)
             assert (marker in entries) == (case != "forward"), (case, elf, entries)
             assert not {site + 4, stored, stored + 4, other, unused} & entries, (case, elf, entries)
+            if swap:
+                # The original BL and its replacement have distinct callees
+                # but return to the same installed continuation.
+                graph = json.loads(subprocess.check_output(
+                    [neverd, "cfg", *opts, f"--func={base + caller:#x}", "--json"]))
+                starts = {n["id"]: int(n["start"], 16) - base for n in graph["nodes"]}
+                edges = {(starts[e["from"]], starts[e["to"]], e["type"]) for e in graph["edges"]}
+                assert edges == {(caller, stored, "true"), (caller, site + 4, "false"),
+                                 (stored, site + 4, "unconditional")}, graph
             if calls:
                 # Selecting only the caller must not drop the leaf's incoming
                 # x1, or forward it to an otherwise identical one-input leaf.
@@ -1725,9 +1739,18 @@ def check_replacement_entries(neverd, folder):
                 for src in kernel_sources(neverd, opts, base + caller, folder / "replace.c"):
                     assert "__alternative_applied" in src and "__builtin_trap" not in src, src
                     assert src.count(name + "(") == 2, src
-                    assert re.search(rf"{name}\((?:\(u?int64_t\))?(?:17|0x11){extra}\)", src), src
                     assert ("arg1" in src) == bool(extra), src
-                    assert re.search(r"\breturn (?:17|0x11);", src), src
+                    arg = r"(?:\(u?int64_t\))?(?:17|0x11)"
+                    if swap:
+                        # HighC can materialize the shared argument once.
+                        saved = re.search(r"\b(\w+) = (?:17|0x11);", src)
+                        if saved:
+                            arg = saved[1]
+                        assert re.search(rf"return_added\({arg}\)", src), src
+                        assert not re.search(r"\b(?:while|continue|return 0)\b", src), src
+                    else:
+                        assert re.search(r"\breturn (?:17|0x11);", src), src
+                    assert re.search(rf"{name}\({arg}{extra}\)", src), src
 
 
 def check_nvhe_branch_entries(neverd, folder):

@@ -609,6 +609,13 @@ std::vector<int> highBlockLayout(const MedFunc &Med,
   for (int I = 0; I < Count; ++I) {
     Successors[I] = Med.Blocks[I].Succs;
     std::sort(Successors[I].begin(), Successors[I].end(), [&](int A, int B) {
+      // Only the guard owns the instruction address. Visit its private
+      // effect last so reverse postorder places it immediately after the
+      // guard, even when the skip edge goes to a lower address.
+      const bool EffectA = Med.Blocks[A].Role == MedBlockRole::PredicatedEffect;
+      const bool EffectB = Med.Blocks[B].Role == MedBlockRole::PredicatedEffect;
+      if (EffectA != EffectB)
+        return EffectB;
       const va_t X = medBlockCodeAddress(Med.Blocks[A]),
                  Y = medBlockCodeAddress(Med.Blocks[B]);
       return X != Y ? X > Y : A > B;

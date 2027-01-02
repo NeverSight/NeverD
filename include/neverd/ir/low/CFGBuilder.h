@@ -1331,6 +1331,15 @@ private:
     int FpuTopOut = 0;
     bool FpuReset = false;
 
+    /// A predicated call normally skips to its own fallthrough. A Linux
+    /// alternative can instead skip the call to execute a replacement.
+    /// That guard is a CFG edge; the call's immediate is still a callee.
+    bool hasBranchSuccessor() const {
+      return IsBranch && (!IsCall || (IsInstructionGuard && IsCond &&
+                                      BranchTarget != InvalidVA &&
+                                      BranchTarget != Addr + Size));
+    }
+
     bool operator==(const InsnRecord &Other) const = default;
   };
 

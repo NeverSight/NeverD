@@ -35102,7 +35102,12 @@ instructions' identities as out-of-line blocks. Their ordinary exits rejoin
 the original code after the patch range. The stored bytes do not extend the
 function's contiguous size. MedIR materializes the default instruction's
 guarded effects before SSA so a removed call or write does not clobber the
-patched path. The call tree also includes replacement transfers across
+patched path. When one BL replaces another, the guard has a separate
+edge to the replacement block, not to either callee. Both calls return
+to the installed continuation. Emit the default effect immediately
+after its guard even when the replacement is at a lower address: a
+jump to the shared instruction address would repeat the test.
+The call tree also includes replacement transfers across
 function boundaries and separately named adjacent BTI entries. Both C routes
 emit the capability selector as a Linux alternative. Native in-place rewriting
 requires the linked table to be relocated along with the function.

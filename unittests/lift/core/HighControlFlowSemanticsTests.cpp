@@ -17019,6 +17019,24 @@ TEST(HighControlFlowSemantics, SplitInstructionBlockFollowsItsGuard) {
   }
 }
 
+TEST(HighControlFlowSemantics, GuardEffectPrecedesAnEarlierSkipTarget) {
+  // The skipped-to block can live below the guard (e.g. a replacement
+  // sequence). Jumping back to the effect address would retest the guard.
+  MedFunc M = splitPredicatedBranch();
+  M.Blocks.back().Role = MedBlockRole::PredicatedEffect;
+  M.Blocks[0].Ops.back().Inputs[0] = MedVar::makeConst(0xf00, 4);
+  M.Blocks[1].StartAddr = M.Blocks[1].Ops.front().Addr = 0xf00;
+  M.Blocks[1].EndAddr = 0xf08;
+  EXPECT_EQ(highBlockLayout(M, {}), (std::vector<int>{0, 3, 1, 2}));
+  const auto F = MedToHighConverter().convert(M, Arch::ARM);
+  EXPECT_EQ(countKind(F, StmtKind::DoWhile), 0u);
+  EXPECT_EQ(countKind(F, StmtKind::While), 0u);
+  for (uint64_t X : {0u, 10u, 11u}) {
+    SCOPED_TRACE(X);
+    EXPECT_NO_THROW(EXPECT_EQ(execute(F, X, true), X == 10 ? 7u : 5u));
+  }
+}
+
 TEST(HighControlFlowSemantics, SplitBranchInAHandlerRunsItsEffectOnce) {
   // Put the split branch behind an exception edge. The normal walk cannot
   // reach either half, and only the guard owns the instruction's address.
