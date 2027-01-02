@@ -65,8 +65,8 @@ Item Items[] = {{"first", 1, Red, {1, 2}, 1.5},
                 {"third", 3, Blue, {5, 6}, -0.125}};
 Node Tail = {nullptr, 7, -3, 200};
 Node Head = {&Tail, 5, 6, 7};
-static Mixed State = {{5, 17, -4, 40000}, {42},  {{1, 2}, {3, 4}, {5, 6}},
-                      0.5f,               "tag", run};
+alignas(16) static Mixed State = {{5, 17, -4, 40000}, {42},  {{1, 2}, {3, 4}, {5, 6}},
+                                  0.5f,               "tag", run};
 static int Grid[3][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
 static u16 Shorts[8] = {1, 2, 3, 4, 5, 6, 7, 65535};
 static double Weights[4] = {0.5, -0.0, 2.5, 3.5};

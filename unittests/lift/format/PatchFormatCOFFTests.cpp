@@ -1672,6 +1672,15 @@ TEST_F(PatchCOFF_X64, GuardedCallsGoThroughTheLoadConfigurationSlot) {
       fs::path(TEST_OBJ_DIR) / "test_patch_coff_guard_enforced.exe";
   if (!fs::exists(Dormant) || !fs::exists(Enforced))
     GTEST_SKIP() << "CF-instrumented COFF executables not built";
+  {
+    auto LoadedDormant = loadBinary(Dormant);
+    if (LoadedDormant &&
+        (LoadedDormant->DynInfo.GuardFlags &
+         uint32_t(llvm::COFF::GuardFlags::CF_INSTRUMENTED)) == 0u)
+      GTEST_SKIP()
+          << "linker did not mark -cfguard object linked without /guard:cf as "
+             "CF_INSTRUMENTED (requires lld-link >= 20)";
+  }
 
   const fs::path NoSlot = tmpFile("guard-no-dispatch-slot.exe");
   {

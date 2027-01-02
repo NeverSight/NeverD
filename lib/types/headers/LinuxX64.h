@@ -1008,7 +1008,7 @@ struct __pthread_mutex_s
     unsigned int __nusers;
     int __kind;
     short __spins;
-    short __unused;
+    short __elision;
     __pthread_list_t __list;
 };
 
