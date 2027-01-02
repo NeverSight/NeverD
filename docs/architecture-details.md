@@ -34129,7 +34129,9 @@ The early boot functions can have very long kallsyms ranges. Shorten
 `__primary_switched` address, page calculation for the image base and
 indirect jump. Check that the literal lies in the excluded suffix.
 The continuation can end by clearing FP and LR and jumping to the
-strong, non-returning `start_kernel` entry. Verify both prefixes with
+strong, non-returning `start_kernel` entry. In the short form the two
+clears immediately follow BTI C. In the guarded form keep the early
+return to the remapping path. Verify both prefixes with
 the same reachability walk. Every word must be reachable, no path may
 skip part of a handoff and no call may target the excluded suffix.
 Apply these lengths after binding declarations and checking callers.
