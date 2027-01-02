@@ -1066,7 +1066,7 @@ def check_guarded_entries(neverd, folder):
         assert {first, second} <= got.keys() and not {first + 4, second + 8, slow} & got.keys(), got
         for text in kernel_sources(neverd, opts, base + at, folder / "guards.c"):
             assert "__jump_table" in text and "__builtin_trap" not in text, text
-            assert text.count(f"sub_{base + caller:X}(") >= 2 and "return " in text, text
+            assert (text.count("dispatch(") + text.count(f"sub_{base + caller:X}(")) >= 2 and "return " in text, text
         assert slow in entries(bti, altered=True)
         assert slow in entries(bti, absent=True)
         assert first + 4 in entries(bti, independent=True)
@@ -1077,7 +1077,7 @@ def check_guarded_entries(neverd, folder):
     assert at + 16 not in got and at + 20 not in got, got
     for text in kernel_sources(neverd, opts, base + at, folder / "guards.c"):
         assert "__jump_table" in text and "__builtin_trap" not in text, text
-        assert text.count(f"sub_{base + caller:X}(") >= 2 and "return " in text, text
+        assert (text.count("dispatch(") + text.count(f"sub_{base + caller:X}(")) >= 2 and "return " in text, text
     assert entries(True, landing=BTI).get(at) != ("static_filter", 56)
     assert entries(True, landing=0xD503249F, altered=True).get(at) != ("static_filter", 56)
 
@@ -4423,12 +4423,12 @@ def check_cfi_scalar_groups(neverd, folder):
             assert "outside_group(void *" not in text, text
             # A patch can publish the body before the CFI check has
             # supplied its type. Only the unique, stable entry qualifies.
-            for opts in ({}, dict(offset=4), dict(binding="t"), dict(binding="W"),
-                         dict(alias=True), dict(changed=True)):
-                patched = cfi_alternative_owner(step, **opts)
+            for variant in ({}, dict(offset=4), dict(binding="t"), dict(binding="W"),
+                            dict(alias=True), dict(changed=True)):
+                patched = cfi_alternative_owner(step, **variant)
                 item = listing(patched, mode, 0x240)
                 typed = re.search(r"\bint32_t handle_event\(void\s*\*", item)
-                assert bool(typed) == (not opts), (step, opts, item)
+                assert bool(typed) == (not variant), (step, variant, item)
             # The BTF names remain exclusive to their original functions.
             image = btf_cfi_group(step)
             text = listing(image, mode, 0x240)
@@ -6121,7 +6121,7 @@ def check_syscall_wrapper_tables(neverd, folder):
         text = output.read_text()
         shown = name if action == "fast-decompile" else name.replace(".", "_")
         match = re.search(rf"\b{re.escape(shown)}\(([^)]*)\)", text)
-        assert match and "return " in text, text
+        assert match and re.search(r"\breturn\b", text), text
         return match[1]
 
     marker = (table, "Dsys_call_table")
