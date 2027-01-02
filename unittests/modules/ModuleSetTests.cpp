@@ -12,10 +12,12 @@
 
 #include "neverd/debug/DebugContext.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/modules/ModuleSet.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/FilePath.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFTypes.h"
@@ -58,7 +60,70 @@ protected:
                  llvm::ArrayRef(reinterpret_cast<const uint8_t *>(Value.data()),
                                 Value.size()));
   }
-  std::filesystem::path elf(llvm::StringRef Name = "probe.elf") {
+  // Add the kernel section markers and a linked static symbol table to
+  // the probe. The global definition is also visible as an image export.
+  void addKernelSymbols(std::vector<uint8_t> &Bytes,
+                        llvm::object::ELF64LE::Ehdr &Header) {
+    using ELF = llvm::object::ELF64LE;
+    using namespace llvm::ELF;
+    std::string Strings(1, 0);
+    auto Name = [&](llvm::StringRef S) {
+      auto Offset = Strings.size();
+      Strings += S.str();
+      Strings += '\0';
+      return Offset;
+    };
+    ELF::Sym Symbols[9]{};
+    auto Define = [&](unsigned I, llvm::StringRef N, unsigned Offset,
+                      unsigned Size, unsigned Type) {
+      auto &S = Symbols[I];
+      S.st_name = Name(N);
+      S.st_shndx = 1;
+      S.st_value = 0x401000 + Offset;
+      S.st_size = Size;
+      S.setBindingAndType(I == 8 ? STB_GLOBAL : STB_LOCAL, Type);
+    };
+    // Distinct ELF types survive collection as two data observations.
+    Define(1, "duplicate", 0, 6, STT_OBJECT);
+    Define(2, "duplicate", 0, 2, STT_NOTYPE);
+    Define(3, "other_address", 0, 1, STT_FUNC);
+    Define(4, "other_address", 1, 1, STT_FUNC);
+    Define(5, "other_kind", 2, 1, STT_FUNC);
+    Define(6, "other_kind", 2, 1, STT_OBJECT);
+    Define(7, "local_data", 3, 1, STT_OBJECT);
+    Define(8, "public_entry", 0, 6, STT_FUNC);
+    ELF::Shdr Sections[7]{};
+    Sections[1].sh_name = Name(".text");
+    Sections[1].sh_type = SHT_PROGBITS;
+    Sections[1].sh_flags = SHF_ALLOC | SHF_EXECINSTR;
+    Sections[1].sh_addr = 0x401000;
+    Sections[1].sh_offset = 0x1000;
+    Sections[1].sh_size = 6;
+    Sections[2].sh_name = Name(".init.text");
+    Sections[3].sh_name = Name("__ex_table");
+    Sections[4].sh_name = Name(".altinstructions");
+    for (unsigned I : {2u, 3u, 4u})
+      Sections[I].sh_type = SHT_PROGBITS;
+    Sections[5].sh_name = Name(".symtab");
+    Sections[5].sh_type = SHT_SYMTAB;
+    Sections[5].sh_link = 6;
+    Sections[5].sh_info = 8;
+    Sections[5].sh_entsize = sizeof(ELF::Sym);
+    Sections[5].sh_offset = 0x400;
+    Sections[5].sh_size = sizeof(Symbols);
+    Sections[6].sh_name = Name(".strtab");
+    Sections[6].sh_type = SHT_STRTAB;
+    Sections[6].sh_offset = 0x600;
+    Sections[6].sh_size = Strings.size();
+    Header.e_shoff = 0x100;
+    Header.e_shnum = 7;
+    Header.e_shstrndx = 6;
+    std::memcpy(Bytes.data() + 0x100, Sections, sizeof(Sections));
+    std::memcpy(Bytes.data() + 0x400, Symbols, sizeof(Symbols));
+    std::memcpy(Bytes.data() + 0x600, Strings.data(), Strings.size());
+  }
+  std::filesystem::path elf(llvm::StringRef Name = "probe.elf",
+                            bool Kernel = false) {
     using ELF = llvm::object::ELF64LE;
     ELF::Ehdr Header{};
     std::memcpy(Header.e_ident, "\177ELF", 4);
@@ -83,6 +148,8 @@ protected:
     Program.p_memsz = 6;
     Program.p_align = 0x1000;
     std::vector<uint8_t> Bytes(0x1006);
+    if (Kernel)
+      addKernelSymbols(Bytes, Header);
     std::memcpy(Bytes.data(), &Header, sizeof(Header));
     std::memcpy(Bytes.data() + sizeof(Header), &Program, sizeof(Program));
     const uint8_t Code[] = {0xB8, 42, 0, 0, 0, 0xC3};
@@ -462,6 +529,62 @@ TEST_F(ModuleFiles, AmbiguousDebugNameDoesNotChooseTheFirstAddress) {
   ASSERT_TRUE(M);
   EXPECT_NE(error(M->lookupSymbol("a", "mapped_probe")).find("ambiguous"),
             std::string::npos);
+}
+
+TEST_F(ModuleFiles, RepeatedKernelLookupsRetainAmbiguityAndBudget) {
+  const auto Path = elf("kernel.elf", true);
+  auto M = catalogue({input("kernel", Path)});
+  auto Image = llvm::cantFail(M->prepare("kernel"));
+  ASSERT_TRUE(isLinuxKernelTypeImage(Image->image()));
+  const auto Count =
+      Image->image().Symbols.size() + Image->image().Exports.size();
+  ASSERT_GT(Count, 1u);
+  ASSERT_EQ(llvm::count_if(Image->image().Symbols,
+                           [](const auto &S) { return S.Name == "duplicate"; }),
+            2);
+
+  auto Check = [&](const char *Name, uint64_t Address, uint64_t Size,
+                   SymbolKind Kind) {
+    auto S = llvm::cantFail(Image->lookupSymbol(Name));
+    ASSERT_TRUE(S);
+    EXPECT_EQ(S->Name, Name);
+    EXPECT_EQ(S->Address, Address);
+    EXPECT_EQ(S->Size, Size);
+    EXPECT_EQ(S->Kind, Kind);
+  };
+  // Once before indexing and again in the presence of hash collisions.
+  for (unsigned I = 0; I < 16; ++I) {
+    Check("public_entry", 0x401000, 6, SymbolKind::Function);
+    Check("duplicate", 0x401000, 2, SymbolKind::Data);
+    Check("local_data", 0x401003, 1, SymbolKind::Data);
+    for (auto Name : {"other_address", "other_kind"})
+      EXPECT_NE(error(Image->lookupSymbol(Name)).find("ambiguous"),
+                std::string::npos);
+    EXPECT_FALSE(llvm::cantFail(Image->lookupSymbol("absent")));
+  }
+
+  ModuleLimits Short;
+  Short.Symbols = Count - 1;
+  auto Incomplete = catalogue({input("core", Path)}, Short);
+  for (unsigned I = 0; I < 16; ++I) {
+    EXPECT_NE(
+        error(Incomplete->lookupSymbol("core", "public_entry")).find("limit"),
+        std::string::npos);
+    EXPECT_NE(error(Incomplete->lookupSymbol("core", "other_address"))
+                  .find("ambiguous"),
+              std::string::npos);
+  }
+
+  // Exhausting the image budget must still prevent any debug result.
+  auto WithMap = input("linked", Path);
+  WithMap.Debug = DebugInput{DebugKind::Map, text("names.map", Map)};
+  ModuleLimits Limits;
+  Limits.Symbols = Count;
+  auto Limited = catalogue({WithMap}, Limits);
+  for (unsigned I = 0; I < 16; ++I)
+    EXPECT_NE(
+        error(Limited->lookupSymbol("linked", "mapped_probe")).find("limit"),
+        std::string::npos);
 }
 
 TEST_F(ModuleFiles, SymbolBudgetDoesNotReturnAnIncompleteSearchResult) {

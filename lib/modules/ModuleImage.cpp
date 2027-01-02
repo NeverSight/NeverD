@@ -13,10 +13,12 @@
 #include "neverd/debug/DebugInfoDiscovery.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelExports.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/modules/Limits.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/FilePath.h"
 
+#include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/FileSystem.h"
@@ -24,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <fstream>
 #include <mutex>
 #include <vector>
@@ -132,6 +135,36 @@ loadDebug(const SourceSnapshot &Image, const BinaryImage &Parsed,
         (Result.Error.empty() ? "no debug information" : Result.Error));
   return std::shared_ptr<const DebugContext>(std::move(Result.Context));
 }
+
+// Repeated lookups in a prepared kernel would otherwise scan hundreds of
+// thousands of names per call. Store image ordinals, never owned names or
+// lookup results. The lookup still checks the complete name and reconciles
+// every matching address and kind.
+struct KernelNameIndex {
+  std::vector<uint32_t> Heads, Next;
+
+  size_t bucket(llvm::StringRef Name) const {
+    return size_t(llvm::hash_value(Name)) % Heads.size();
+  }
+
+  void build(const BinaryImage &Image, llvm::ArrayRef<LinuxKernelExport> Text) {
+    const size_t Count =
+        Image.Symbols.size() + Image.Exports.size() + Text.size();
+    Heads.resize(Count);
+    Next.reserve(Count);
+    auto Add = [&](llvm::StringRef Name) {
+      auto &Head = Heads[bucket(Name)];
+      Next.push_back(Head);
+      Head = uint32_t(Next.size());
+    };
+    for (const auto &S : Image.Symbols)
+      Add(S.Name);
+    for (const auto &S : Image.Exports)
+      Add(S.Name);
+    for (const auto &S : Text)
+      Add(S.Name);
+  }
+};
 } // namespace
 
 struct ModuleImage::Storage {
@@ -147,6 +180,22 @@ struct ModuleImage::Storage {
   std::shared_ptr<const DebugContext> Debug;
   std::optional<DebugKind> Kind;
   uint64_t SymbolLimit = 0;
+  bool IndexKernelNames = false;
+  std::atomic<unsigned> LinearQueries{0};
+  std::once_flag BuildNameIndex;
+  KernelNameIndex Names;
+
+  const KernelNameIndex *kernelNames() {
+    if (!IndexKernelNames)
+      return nullptr;
+    // Keep one-shot execution and short queries allocation-free.
+    constexpr auto Delay = limits::modules::kKernelSymbolLinearLookups;
+    if (LinearQueries.load(std::memory_order_relaxed) < Delay &&
+        LinearQueries.fetch_add(1, std::memory_order_relaxed) < Delay)
+      return nullptr;
+    std::call_once(BuildNameIndex, [&] { Names.build(*Image, KernelText); });
+    return &Names;
+  }
 };
 
 ModuleImage::ModuleImage(std::unique_ptr<Storage> Data)
@@ -210,6 +259,13 @@ ModuleImage::load(const ModuleInput &Input, const ModuleLimits &Limits,
   Data->Image = std::make_shared<BinaryImage>(std::move(*Image));
   Data->KernelText = linuxArm64TextExports(*Data->Image);
   Data->SymbolLimit = Limits.Symbols;
+  // An over-budget input must preserve the exact order of errors, including
+  // an ambiguity found before the limit. Only index complete tables.
+  const uint64_t Count = uint64_t(Data->Image->Symbols.size()) +
+                         Data->Image->Exports.size() + Data->KernelText.size();
+  Data->IndexKernelNames = Count && Count <= Limits.Symbols &&
+                           Count <= UINT32_MAX &&
+                           isLinuxKernelTypeImage(*Data->Image);
   auto Result =
       std::shared_ptr<const ModuleImage>(new ModuleImage(std::move(Data)));
   if (Input.Debug)
@@ -239,6 +295,7 @@ ModuleImage::withDebug(const ModuleImage &Original, const DebugInput &Input,
   Data->Debug = std::move(*Debug);
   Data->Kind = Input.Kind;
   Data->SymbolLimit = Original.Data->SymbolLimit;
+  Data->IndexKernelNames = Original.Data->IndexKernelNames;
   return std::shared_ptr<const ModuleImage>(new ModuleImage(std::move(Data)));
 }
 
@@ -265,21 +322,50 @@ ModuleImage::lookupSymbol(llvm::StringRef Name) const {
       Result->Size = Size;
     return llvm::Error::success();
   };
-  for (const auto &S : image().Symbols)
-    if (auto E = Observe(S.Name, S.Addr, S.Size,
-                         S.IsFunc ? SymbolKind::Function : SymbolKind::Data))
-      return std::move(E);
-  for (const auto &S : image().Exports) {
-    const bool Code = llvm::any_of(image().Segments, [&](const auto &Segment) {
-      return Segment.isExecutable() && Segment.contains(S.Addr);
-    });
-    if (auto E = Observe(S.Name, S.Addr, 0,
-                         Code ? SymbolKind::Function : SymbolKind::Data))
-      return std::move(E);
+  const auto &Symbols = image().Symbols;
+  const auto &Exports = image().Exports;
+  auto ObserveSymbol = [&](const auto &S) {
+    return Observe(S.Name, S.Addr, S.Size,
+                   S.IsFunc ? SymbolKind::Function : SymbolKind::Data);
+  };
+  auto ObserveExport = [&](const auto &S) {
+    const bool Code =
+        S.Name == Name &&
+        llvm::any_of(image().Segments, [&](const auto &Segment) {
+          return Segment.isExecutable() && Segment.contains(S.Addr);
+        });
+    return Observe(S.Name, S.Addr, 0,
+                   Code ? SymbolKind::Function : SymbolKind::Data);
+  };
+  auto ObserveText = [&](const auto &S) {
+    return Observe(S.Name, S.Address, 0, SymbolKind::Function);
+  };
+  if (const auto *Table = Data->kernelNames()) {
+    auto Candidate = [&](size_t I) {
+      if (I < Symbols.size())
+        return ObserveSymbol(Symbols[I]);
+      I -= Symbols.size();
+      if (I < Exports.size())
+        return ObserveExport(Exports[I]);
+      return ObserveText(Data->KernelText[I - Exports.size()]);
+    };
+    for (uint32_t I = Table->Heads[Table->bucket(Name)]; I;
+         I = Table->Next[I - 1])
+      if (auto E = Candidate(I - 1))
+        return std::move(E);
+    // Debug providers and the BTF fallback see the same remaining budget.
+    Visited = Table->Next.size();
+  } else {
+    for (const auto &S : Symbols)
+      if (auto E = ObserveSymbol(S))
+        return std::move(E);
+    for (const auto &S : Exports)
+      if (auto E = ObserveExport(S))
+        return std::move(E);
+    for (const auto &S : Data->KernelText)
+      if (auto E = ObserveText(S))
+        return std::move(E);
   }
-  for (const auto &S : Data->KernelText)
-    if (auto E = Observe(S.Name, S.Address, 0, SymbolKind::Function))
-      return std::move(E);
   if (Data->Debug) {
     for (const auto &S : Data->Debug->allFunctions())
       if (auto E = Observe(S.Name, S.Addr, S.Size, SymbolKind::Function))

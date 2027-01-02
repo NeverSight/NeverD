@@ -191,6 +191,15 @@ Equal-name observations at different addresses
 or with incompatible kinds fail as ambiguous. Symbol names and debug presence
 do not authorize native execution or make runtime global values known.
 
+When you reuse a prepared Linux kernel, the first eight valid name queries
+scan the image tables. The next query builds a name index if those tables
+are nonempty and fit the symbol limit. The index uses two 32-bit entries per
+image symbol, export or recovered code export, in addition to retained source
+bytes. It stores positions in the tables. Every lookup still checks complete
+names, rejects address or kind conflicts and keeps the smallest nonzero
+matching size. The full tables count against the query limit even on a miss.
+Attaching debug information creates a snapshot with its own query count.
+
 ## Inspection and bounds
 
 `inspect()` and `moduleSetJSON()` never materialize lazy inputs. Reports include

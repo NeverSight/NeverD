@@ -33,6 +33,7 @@ inline constexpr unsigned long long kMaxModuleDebugBytes = 8ULL << 30;
 inline constexpr int kMaxModuleSymbols = 10000000;
 
 // lib/modules/ModuleImage.cpp
+inline constexpr unsigned kKernelSymbolLinearLookups = 8;
 inline constexpr int kModuleImageLookupSymbolNameSizeLimit =
     static_cast<int>(::neverd::modules::input_limit::SymbolBytes);
 
