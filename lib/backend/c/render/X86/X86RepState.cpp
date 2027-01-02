@@ -82,7 +82,7 @@ std::string fallback(const X86RepAsm &P,
   for (unsigned I = 0; I < P.OutputConstraints.size(); ++I)
     Locals.push_back(Prefix + std::to_string(I));
   std::string Text = declarations(P, Locals) + "__asm__ volatile(\"" +
-                     gccText(P.Text) + "\" : ";
+                     gccText(x86RepAsmText(P, /*BothDialects=*/true)) + "\" : ";
   for (unsigned I = 0; I < Locals.size(); ++I) {
     if (I)
       Text += ", ";
