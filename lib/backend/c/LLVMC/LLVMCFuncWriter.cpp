@@ -3638,10 +3638,13 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     if (!Opts.PreserveLLVMFunctionTypes && !Fn.arg_empty()) {
       // Use the pointer types the definition actually names. A debug
       // pointer left as the machine's void* introduces no typedef.
-      const auto &Types = definitionSourceTypes(Fn);
-      reserveParameterTypeNames(ParameterIdentifiers, Types.Result.Type);
-      for (const auto &Param : Types.Parameters)
-        reserveParameterTypeNames(ParameterIdentifiers, Param.Type);
+      const auto ReserveTypes = [&](const llvm::Function &Function) {
+        const auto &Types = definitionSourceTypes(Function);
+        reserveParameterTypeNames(ParameterIdentifiers, Types.Result.Type);
+        for (const auto &Param : Types.Parameters)
+          reserveParameterTypeNames(ParameterIdentifiers, Param.Type);
+      };
+      ReserveTypes(Fn);
       if (DebugFn)
         for (const auto &Param : DebugFn->Params) {
           const auto &Type = Param.second;
@@ -3649,6 +3652,23 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
                                         Type->Kind == NdTypeKind::Int)))
             reserveParameterTypeNames(ParameterIdentifiers, Type);
         }
+      // An argument passed as a machine word can be cast to a typedef
+      // named only in the callee's declaration. A parameter of this
+      // function is in scope for that cast, too.
+      for (const auto &Inst : llvm::instructions(Fn)) {
+        const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
+        if (!Call || Call->isInlineAsm())
+          continue;
+        if (const auto *Import = sourceImportCallee(*Call)) {
+          reserveParameterTypeNames(ParameterIdentifiers, *Import);
+          continue;
+        }
+        if (const auto *Callee = Call->getCalledFunction();
+            Callee && !Callee->isIntrinsic())
+          ReserveTypes(*Callee);
+        if (auto Signature = debugCallee(*Call))
+          reserveParameterTypeNames(ParameterIdentifiers, *Signature);
+      }
     }
     unsigned ParamIdx = 0;
     for (llvm::Argument &Arg : Fn.args()) {

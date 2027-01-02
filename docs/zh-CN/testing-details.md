@@ -438,6 +438,8 @@ build-release/bin/NeverDLowUndefinedDigestTests
 
 ## 结构化 C 控制流与调用检查
 
+`LLVMCSourcePointers.ParameterCannotHideARecordTypeUsedOnlyInTheBody` 检查只在调用转换中使用的记录类型。两个形参名分别与类型名和第一个备选名冲突。将 HighC 和 LLVMC 输出分别按 O0、O2 编译执行，核对记录读取和第二个实参的值。
+
 `HighControlFlowSemantics.*` 检查移动循环出口或尾部时是否保留其他跳转仍引用的标签。测试覆盖直接进入循环头部、尾部出口及替换后的 break，并以独立返回值预期执行 O0/O2 编译的生成 C。
 
 `HighCPointerAddresses.Required*` / `UnknownConditionsFailOnlyWhenRead` 检查推断出的必需寄存器参数是否保留末尾未知槽位。读取未知的必需参数或条件必须明确触发陷阱；省略、空指针和嵌套操作数不能被悄悄替换为零。已知值和已证明不被读取的多余操作数仍可执行。陷阱是诊断边界，不是恢复行为等价的证明。
