@@ -621,6 +621,119 @@ HighStmt store(ExprPtr Address, ExprPtr Value) {
   return S;
 }
 
+TEST(HighValueForward, TextResultStoredInAPrivateWord) {
+  class TextCalls : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x2100)
+        return std::nullopt;
+      FunctionSym F;
+      F.Addr = Address;
+      F.Name = "read_label";
+      TypeRef Byte = NdType::makeInt(1);
+      Byte->SourceName = "char";
+      F.ReturnType = NdType::makePtr(Byte);
+      F.Params = {{"index", NdType::makeInt(8, false)}};
+      return F;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  enum Case {
+    Whole,
+    NotNull,
+    Narrow,
+    Reassigned,
+    Escapes,
+    Offset,
+    Mixed,
+    Observed,
+    Captured,
+    Duplicate,
+    Override
+  };
+  const auto Emit = [&](Case Mode) {
+    auto Word = NdType::makeInt(8, false);
+    auto Label = HighExpr::makeCall("read_label", 0x2100, {input()});
+    Label->Type = Word;
+    auto Saved = [] { return frameSlot(32); };
+    auto Load = [&]() { return HighExpr::makeLoad(Saved(), Word); };
+    auto Save = store(Saved(), local(2));
+    if (Mode == Narrow)
+      Save.StoreVal = HighExpr::makeConst(0, 4);
+    if (Mode == Observed)
+      Save.ObservedStore = true;
+    auto F = function("label_address",
+                      {store(Saved(), constant(Mode == NotNull ? 5 : 0)),
+                       when(input(), {assign(local(2), Label), Save}),
+                       assign(local(3), Load()), result(local(3))});
+    F.FrameSize = 48;
+    if (Mode == Reassigned)
+      F.Body[1].Body.insert(F.Body[1].Body.begin() + 1,
+                            assign(local(2), input()));
+    if (Mode == Escapes)
+      F.Body.back() = result(Saved());
+    if (Mode == Offset)
+      F.Body.back() = result(op(NdOp::INT_ADD, Load(), constant(4)));
+    if (Mode == Mixed)
+      F.Body.back() = result(HighExpr::makeLoad(Saved(), NdType::makeInt(4)));
+    if (Mode == Captured || Mode == Duplicate) {
+      F.Locals = {{"held", Word, -32}, {"other", Word, -40}};
+      F.Body = {assign(local(2), Label), Save,
+                when(op(NdOp::INT_NOTEQUAL, local(2), constant(0), true),
+                     {result(local(2))}),
+                result(constant(0))};
+      if (Mode == Duplicate)
+        F.Body.insert(F.Body.begin() + 2, store(frameSlot(40), local(2)));
+    }
+    CSourceMap Map;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    Options.SourceMap = &Map;
+    SourceVariableTypes Types;
+    if (Mode == Override)
+      Types.Locals.emplace(std::make_pair(F.Entry, "stack:-32"), Word);
+    Options.VariableTypes = &Types;
+    EXPECT_TRUE(HighCEmitter().emit({F}, Out, Options, &Debug));
+    Out.flush();
+    if (Mode == Whole || Mode == Captured) {
+      auto It = Map.Variables.find({F.Entry, "stack:-32"});
+      EXPECT_NE(It, Map.Variables.end());
+      if (It != Map.Variables.end()) {
+        EXPECT_EQ(It->second.Name, "var_m20");
+        EXPECT_EQ(It->second.StackOffset, -32);
+        EXPECT_FALSE(It->second.Ambiguous);
+        EXPECT_TRUE(It->second.Type &&
+                    It->second.Type->Kind == NdTypeKind::Ptr);
+      }
+    }
+    return Source;
+  };
+  for (auto Mode : {NotNull, Narrow, Reassigned, Escapes, Offset, Mixed,
+                    Observed, Duplicate, Override}) {
+    auto Source = Emit(Mode);
+    EXPECT_EQ(Source.find("char* var_m20;"), std::string::npos)
+        << int(Mode) << Source;
+  }
+  for (auto Mode : {Whole, Captured}) {
+    auto Source = Emit(Mode);
+    EXPECT_NE(Source.find("char* var_m20;"), std::string::npos) << Source;
+    compileAndRun(Source + R"(
+static unsigned calls;
+static char label[] = "hi";
+char *read_label(uint64_t i) {++calls;return i == 3 ? label : 0;}
+int main(void) {
+  return label_address(0) != 0 || label_address(1) != 0 ||
+         label_address(3) != (uintptr_t)label ||
+         calls != )" +
+                  std::to_string(Mode == Whole ? 2 : 3) + R"(;
+}
+)");
+  }
+}
+
 TEST(HighValueForward, NameTheCounterReadAtTheLoopTest) {
   enum Case {
     Count,

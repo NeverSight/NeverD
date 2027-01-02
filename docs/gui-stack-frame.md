@@ -109,6 +109,13 @@ Record members and conflicting names stay unchanged. This display option
 works with compact C or `--stack-layout`, including `--llvm`. Omit it for
 `--json`, `--exact`, `--callees`, `--no-opt` and manual frame policies.
 
+A standalone word holding a declared `char *` result can retain that type
+through a null check. If the compiler saved it once and the reads have
+already been replaced by the result, HighC can show the call under the
+slot's name without emitting a second copy. An escaped address, a partial
+access or another value stored there prevents this projection. Explicit
+variable types and frame names take precedence.
+
 On GNU/Linux x86-64, compact C can show a local `struct stat` when the
 import, output argument, layout and field reads all agree. For example,
 a four-byte owner comparison can read `local_E8.st_uid`. The record uses

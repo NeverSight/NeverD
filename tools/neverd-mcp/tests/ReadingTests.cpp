@@ -40,6 +40,22 @@ bool contains(const std::string &Text, const std::string &Part) {
 }
 } // namespace
 
+MCP_TEST(OffsetNamesForStandaloneTextPointers) {
+  using namespace neverd::reading;
+  const std::string S =
+      "void label(void) {\n    char* var_m18;\n    var_m18 = 0;\n}\n";
+  auto Named = nameStackOffsets(S, {{"var_m18", -24}});
+  require(Named && contains(*Named, "char* local_18;") &&
+              contains(*Named, "local_18 = 0;"),
+          "keep a pointer's proved address");
+  require(!nameStackOffsets(S, {{"var_m18", -24, 8}}), "no pointer guard");
+  require(!nameStackOffsets(S + "int local_18;\n", {{"var_m18", -24}}),
+          "the result must not shadow a file-scope identifier");
+  require(!nameStackOffsets(S + "void f(void) {\n    char* var_m18;\n}\n",
+                            {{"var_m18", -24}}),
+          "do not rename across functions");
+}
+
 MCP_TEST(StatusRecordNeedsAProvedSecondArgument) {
   using namespace neverd::reading;
   const std::string Source = R"(#include <stdint.h>
