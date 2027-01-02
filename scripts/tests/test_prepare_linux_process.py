@@ -3056,6 +3056,26 @@ class ModuleImageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no Android branch"):
             module_options(kernel, module, {}, gki_from_image=True)
 
+    def test_i386_stack_entry_abi_requires_an_explicit_scalar_target(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        name = "linux_kernel_i386_cdecl"
+        env = dict(entry_abi=name, symbol="stack_sum", arguments=[1, 2, {"u64": "0x1234567887654321"}, 4],
+                   return_u64=True)
+        for target in (module, None):
+            for abi in (name, "linux_kernel_i386"):
+                result = module_options(kernel, target, {"environment": dict(env, entry_abi=abi)})
+                self.assertEqual(result["environment"]["entry_abi"], abi)
+                self.assertEqual(result["environment"]["arguments"], env["arguments"])
+            for bad in (dict(entry_abi=name), dict(env, symbol="init_module"),
+                        dict(env, entry_abi=True), dict(env, entry_abi="cdecl")):
+                with self.assertRaisesRegex(ValueError, "entry_abi"):
+                    module_options(kernel, target, {"environment": bad})
+        for arch in ("x86_64", "aarch64"):
+            other, _ = images(arch)
+            with self.assertRaisesRegex(ValueError, "entry_abi"):
+                module_options(other, None, {"environment": env})
+
     def test_i386_image_options_do_not_assume_a_64_bit_driver(self):
         kernel, _ = images("x86")
         options = {"environment": {"arguments": [42], "symbol": "int_sqrt"}}

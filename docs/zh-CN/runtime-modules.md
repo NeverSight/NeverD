@@ -173,7 +173,7 @@ C++ [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJSON.h) 编�
 }
 ```
 
-时间策略为 `active_work` 或 `absolute_deadline`，解码它既不创建也不重置预算。`executionSupplyFromJSON` 只接受 `token` 和 `bindings`，令牌由 `owner`、`version` 和 `sequence` 构成。`guestInvocationFromJSON` 需要显式的入口和标量 ABI，包括 `win64`、`sysv_amd64`、`aapcs64` 和 [`linux_kernel_i386`](linux-kernel.md#调用-i386-内核函数)。最后一种的来宾地址和参数槽均为 32 位。参数中用 `{"u64":"0x1234567800000001"}` 声明 64 位整数，调用对象中的 `"return_u64":true` 表示合并两个返回字。为避免拆分双字而跳过的寄存器槽也计入 64 个字的上限。空的 `instance_id` 选择绝对来宾地址，非空则使 `entry` 成为 RVA，缓冲区指针使用 `buffer` 和可选的 `offset`。所有输入至多 2 MiB，未知或重复字段、小数和 uint64 溢出会明确失败，无符号字段接受 JSON 整数或十进制/`0x` 字符串。编码器返回 `schema_version: 1`，并把每个 uint64 值写成十六进制字符串。
+时间策略为 `active_work` 或 `absolute_deadline`，解码它既不创建也不重置预算。`executionSupplyFromJSON` 只接受 `token` 和 `bindings`，令牌由 `owner`、`version` 和 `sequence` 构成。`guestInvocationFromJSON` 需要显式的入口和标量 ABI，包括 `win64`、`sysv_amd64`、`aapcs64` 和[两种 i386 内核调用约定](linux-kernel.md#调用-i386-内核函数)。`linux_kernel_i386` 使用 regparm(3)，`linux_kernel_i386_cdecl` 将全部参数放在栈上，可用于整数变参。两种约定的来宾地址和参数槽均为 32 位。参数中用 `{"u64":"0x1234567800000001"}` 声明 64 位整数，调用对象中的 `"return_u64":true` 表示合并两个返回字。为避免拆分双字而跳过的寄存器槽也计入 64 个字的上限。空的 `instance_id` 选择绝对来宾地址，非空则使 `entry` 成为 RVA，缓冲区指针使用 `buffer` 和可选的 `offset`。所有输入至多 2 MiB，未知或重复字段、小数和 uint64 溢出会明确失败，无符号字段接受 JSON 整数或十进制/`0x` 字符串。编码器返回 `schema_version: 1`，并把每个 uint64 值写成十六进制字符串。
 
 ## 持久工作负载与环境
 

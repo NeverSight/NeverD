@@ -2103,7 +2103,9 @@ private slots:
     auto *input = dialog.findChild<QLineEdit *>("jumpInput");
     auto *status = dialog.findChild<QLabel *>("jumpStatus");
     QVERIFY(list && input && status);
-    dialog.resize(760, 340);
+    // At 150% the preview can stack below the list. Keep the normal dialog
+    // height so a page still spans more than one arrow-key step.
+    dialog.resize(760, dialog.height());
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
     QCOMPARE(list->count(), history.size());
@@ -2937,6 +2939,25 @@ private slots:
     QCOMPARE(load->text(), MapPromptDialog::tr("Load MAP"));
     QTest::keyClick(load, Qt::Key_Return);
     QCOMPARE(verified.result(), int(QDialog::Accepted));
+  }
+
+  void loadQuestionStandsOutAtTheWindowsReadingWeight() {
+    auto reading = QApplication::font();
+    const auto restore =
+        qScopeGuard([reading] { QApplication::setFont(reading); });
+    reading.setStyleName({});
+    reading.setWeight(QFont::DemiBold);
+    QApplication::setFont(reading);
+
+    MapPromptDialog dialog(
+        QJsonObject{{"path", "Gallery.map"}, {"functions", 12}});
+    auto *title = dialog.findChild<QLabel *>("question");
+    auto *summary = dialog.findChild<QLabel *>("description");
+    QVERIFY(title && summary);
+    QCOMPARE(summary->font().weight(), QFont::DemiBold);
+    QCOMPARE(title->font().weight(), QFont::Bold);
+    QCOMPARE(QFontInfo(title->font()).pixelSize(),
+             QFontInfo(summary->font()).pixelSize());
   }
 
   void loadQuestionRefitsAnOpenWarning_data() { addThemeChoices(); }
@@ -6670,7 +6691,10 @@ private slots:
     const auto tooltipOf = [&](int row) {
       // A tooltip that is hidden stays for a moment, with its text.
       QToolTip::hideText();
-      QTest::qWaitFor([] { return !QToolTip::isVisible(); }, 2000);
+      if (!QTest::qWaitFor([] { return !QToolTip::isVisible(); }, 2000)) {
+        QTest::qFail("Previous tooltip is still visible", __FILE__, __LINE__);
+        return QString();
+      }
       const QRect cell = list.table()->visualRect(list.model().index(row, 0));
       const QPoint at = cell.center();
       QHelpEvent event(QEvent::ToolTip, at,

@@ -26,8 +26,11 @@
 
 #ifdef NEVERD_RAW_FINGERPRINT
 NEVERD_RAW_FINGERPRINT(LinuxArm64Image, "Linux arm64 Image header", "aarch64")
-NEVERD_RAW_FINGERPRINT(GameBoyAdvance, "Game Boy Advance cartridge header and ARM branch", "arm")
-NEVERD_RAW_FINGERPRINT(MegaDriveROM, "Mega Drive ROM header and reset vector", "m68k")
+NEVERD_RAW_FINGERPRINT(GameBoyAdvance,
+                       "Game Boy Advance cartridge header and ARM branch",
+                       "arm")
+NEVERD_RAW_FINGERPRINT(MegaDriveROM, "Mega Drive ROM header and reset vector",
+                       "m68k")
 NEVERD_RAW_FINGERPRINT(CortexMVectorTable, "Cortex-M vector table", "thumb")
 #undef NEVERD_RAW_FINGERPRINT
 #endif

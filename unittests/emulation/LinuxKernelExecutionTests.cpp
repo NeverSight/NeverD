@@ -461,6 +461,8 @@ TEST_P(LinuxKernelExecution,
     Call.Arguments = {{9, {}}, {7, {}}};
     Call.ABI = IntegerCallingConvention::Win64;
     EXPECT_NE(llvm::toString(R.invoke(Call)), "");
+    Call.ABI = IntegerCallingConvention::LinuxKernelI386CDecl;
+    EXPECT_NE(llvm::toString(R.invoke(Call)), "");
     Call.ABI = ABI;
     ASSERT_EQ(llvm::toString(R.invoke(Call)), "");
     auto Result = llvm::cantFail(R.run());
@@ -14495,6 +14497,10 @@ TEST_P(LinuxI386Execution, RejectsWideValuesAndWrongCPU) {
         R"(,"symbol":"spill_pair","arguments":[{"u64":-1}])",
         R"(,"symbol":"spill_pair","arguments":[{"u64":1,"value":2}])",
         R"(,"symbol":"spill_pair","arguments":[{}])",
+        R"(,"symbol":"spill_pair","entry_abi":false)",
+        R"(,"symbol":"spill_pair","entry_abi":"aapcs64")",
+        R"(,"entry_abi":"linux_kernel_i386_cdecl")",
+        R"(,"symbol":"init_module","entry_abi":"linux_kernel_i386_cdecl")",
         R"(,"symbol":"spill_pair","return_u64":"yes")",
         R"(,"symbol":"init_module","return_u64":true)", R"(,"return_u64":true)",
         R"(,"current_task":{"size":4096})", R"(,"per_cpu":{"size":4096})",
@@ -14609,6 +14615,42 @@ TEST_P(LinuxI386Execution,
          R"({"empty_zero_page":{"size":4096,"i386_page_offset":"0xc0000000"},
                             "other":{"size":4096,"i386_page_offset":"0x80000000"}})",
          "inconsistent i386_page_offset");
+}
+
+TEST_P(LinuxI386Execution, StackEntriesKeepRegisterBasedHelpers) {
+  for (auto File : {"services-O0.ko", "services-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = create(
+        File, R"(,"symbol":"stack_sum","entry_abi":"linux_kernel_i386_cdecl",
+        "arguments":[1,2,{"u64":"0x1234567887654321"},4],"return_u64":true)",
+        R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &Run = *Scene->Run;
+    ASSERT_EQ(llvm::cantFail(Run.run()).Stage, "loaded");
+    GuestInvocationRequest Call;
+    Call.Entry = symbol(Run, "stack_variadic");
+    Call.ABI = IntegerCallingConvention::LinuxKernelI386CDecl;
+    Call.Buffers = {{4, {'a', 'b', 'c', 0}, false}, {4, {}, true}};
+    Call.Arguments = {{0, 0},           {27, {}}, {0xFFFFFFF0, {}},
+                      {0x12345678, {}}, {0, 1},   {12, {}}};
+    Call.ReturnU64 = true;
+    ASSERT_EQ(llvm::toString(Run.invoke(Call)), "");
+    auto Event = llvm::cantFail(Run.run());
+    ASSERT_TRUE(Event.Invocation) << Event.Diagnostic;
+    EXPECT_EQ(Event.Invocation->Value, 0x123456790000001AULL);
+    ASSERT_EQ(Event.Invocation->Buffers.size(), 2u);
+    EXPECT_EQ(Event.Invocation->Buffers[1].Bytes,
+              (std::vector<uint8_t>{42, 0, 0, 0}));
+    ASSERT_EQ(llvm::toString(Run.resume()), "");
+    auto Done = llvm::cantFail(Run.run());
+    ASSERT_EQ(Done.Reason, Reason::Completed) << Done.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("entry_abi"), "linux_kernel_i386_cdecl");
+    EXPECT_EQ(O.getString("return_value"), "0x123456798765432C");
+    ASSERT_TRUE(O.getObject("kernel_calls"));
+    EXPECT_EQ(O.getObject("kernel_calls")->getString("strlen"), "0x2");
+  }
 }
 
 TEST_P(LinuxI386Execution, ModuleGatesAndLifecycleUseGuestWords) {

@@ -16,6 +16,23 @@ static char letters[12] = "ABCDEF";
 static char *volatile start = letters + 1;
 volatile Word phase;
 
+typedef unsigned long long Wide;
+__attribute__((regparm(0))) Wide stack_sum(Word a, Word b, Wide c, Word d) {
+  return ((Wide)a << 32) + b + c + d + strlen(start);
+}
+
+Wide stack_variadic(const char *label, ...) {
+  __builtin_va_list args;
+  __builtin_va_start(args, label);
+  Word a = __builtin_va_arg(args, Word);
+  Wide b = __builtin_va_arg(args, Wide);
+  Word *out = __builtin_va_arg(args, Word *);
+  Word c = __builtin_va_arg(args, Word);
+  __builtin_va_end(args);
+  *out = a + c + strlen(label);
+  return b + *out;
+}
+
 static Word answer(void) { return 42; }
 static Word (*volatile next)(void) = answer;
 

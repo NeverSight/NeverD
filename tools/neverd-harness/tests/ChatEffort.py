@@ -2965,6 +2965,21 @@ def check_indexed_draft(play, linked, draft, policy, original, model):
     live.check(not rejected["correct"] and rejected["recheckVerdict"] != "match")
 
 
+def valid_dispatch_sample(marks, waits):
+    # POST return is synchronous. A fast loopback reply can lack an observed
+    # requestSent or stream progress signal. Keep those absent, not zero.
+    returned, sent, progress = marks
+    first, total, _ = waits
+    if type(returned) is not int or type(first) is not int or type(total) is not int:
+        return False
+    if not 0 <= returned <= first <= total:
+        return False
+    if sent is not None and (type(sent) is not int or not returned <= sent <= first):
+        return False
+    # Without stream progress, queueMs is the whole request, not a timestamp.
+    return first == total if progress is None else type(progress) is int and progress == first
+
+
 def check_lean_reads(cli, model, server, route, *, phases=False, records=False, drafts=False, waits=False):
     """Keep the evidence chain and proof unchanged across all treatments."""
     # A missing usage receipt isn't priced or given strict credit. It
@@ -3055,10 +3070,11 @@ def check_lean_reads(cli, model, server, route, *, phases=False, records=False, 
                     live.check(measured["correct"] and measured["localForm"] == "cited_claim")
                     live.check(wire == control and measured["steps"] == prior["steps"])
                     timing = measured.get("readDispatch", [])
-                    live.check(len(timing) == len(wire))
-                    for (returned, sent, progress), (first, total, _) in zip(timing, measured["readWaits"]):
-                        live.check(type(returned) is type(sent) is int and 0 <= returned <= sent <= total)
-                        live.check(progress is None or sent <= progress == first <= total)
+                    waits_ms = measured["readWaits"]
+                    live.check(len(timing) == len(waits_ms) == len(wire))
+                    for marks, elapsed in zip(timing, waits_ms):
+                        if not valid_dispatch_sample(marks, elapsed):
+                            raise ValueError(f"Inconsistent dispatch clocks: {marks!r}, waits: {elapsed!r}")
             if drafts:
                 check_indexed_draft(play, linked, draft, policy, new, model)
                 check_read_isolation(cli, model, server, policy, linked, "draft")
@@ -4620,6 +4636,12 @@ def check_wait_plan():
     assert passes()
     final = rows[-1]
     assert dispatch_metrics([dict(final, hasPrior=True)])["followup"]["requests"] == 1
+    # An honest partial trace is valid on the wire, but cannot qualify a study.
+    assert valid_dispatch_sample([1, None, 3], [3, 5, False])
+    assert valid_dispatch_sample([1, 2, None], [5, 5, False])
+    assert not valid_dispatch_sample([1, None, 0], [0, 5, False])
+    assert not valid_dispatch_sample([1, 4, 3], [3, 5, False])
+    assert not valid_dispatch_sample([1, 2, None], [3, 5, False])
     for first in ([1, None, 3], [1, 2, None], [1, 2, 4], [1, 0, 3], [False, 2, 3]):
         assert not passes(readDispatch=[first, *final["readDispatch"][1:]])
     for change in (dict(readDispatch=[]), dict(setupMs=None), dict(setupMs=8),

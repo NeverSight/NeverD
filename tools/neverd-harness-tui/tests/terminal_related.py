@@ -42,8 +42,11 @@ def exercise(tui, cli, root, server):
     finally:
         ws.close()
 
-    with terminal(tui, root, columns=94, rows=24) as view:
+    # Leave room for Ctrl-N when the terminal confirms bracketed paste.
+    with terminal(tui, root, columns=108, rows=24) as view:
         view.expect("Current notes", "Keep this question", "Ctrl-T Conversation map")
+        view.resize(94, rows=24)
+        view.expect("Current notes", "Keep this question", "F4 Evidence")
         view.write(b"\x14")
         view.expect("Conversation map", "Where was this used?", "Enter", absent=("Different question", "F4 Evidence"))
         view.write(ESC)

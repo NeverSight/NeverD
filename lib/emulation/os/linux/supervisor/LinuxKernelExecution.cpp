@@ -141,6 +141,7 @@ struct Configuration {
   std::optional<KernelThread> Thread;
   std::shared_ptr<uint64_t> EL0;
   std::vector<uint64_t> Arguments;
+  std::optional<IntegerABI> CDeclEntry;
   bool ReturnU64 = false;
   uint64_t Memory = limits::emulation::kLinuxKernelDefaultRAM;
   uint64_t HeapSize = 0;
@@ -252,6 +253,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "memory_limit",
                          "symbol",
                          "entry",
+                         "entry_abi",
                          "arguments",
                          "return_u64",
                          "cleanup",
@@ -537,9 +539,21 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   const auto ISA = I386  ? GuestArchitecture::X86
                    : X64 ? GuestArchitecture::X64
                          : GuestArchitecture::AArch64;
-  auto ABI = kernelABI(ISA);
+  const auto EntryABI = O->getString("entry_abi");
+  if (O->get("entry_abi") &&
+      (!I386 || (!C.Entry && C.Symbol.empty()) || C.Symbol == "init_module" ||
+       (EntryABI != "linux_kernel_i386" &&
+        EntryABI != "linux_kernel_i386_cdecl")))
+    return failure("entry_abi requires an explicit non-init i386 target and "
+                   "linux_kernel_i386 or linux_kernel_i386_cdecl");
+  auto ABI =
+      EntryABI == "linux_kernel_i386_cdecl"
+          ? IntegerABI::get(IntegerCallingConvention::LinuxKernelI386CDecl)
+          : kernelABI(ISA);
   if (!ABI)
     return ABI.takeError();
+  if (EntryABI == "linux_kernel_i386_cdecl")
+    C.CDeclEntry = *ABI;
   if (const auto *Records = O->get("delays")) {
     if (C.GKI && O->get("msleep_extra_tick"))
       return failure("choose gki or msleep_extra_tick");
@@ -574,6 +588,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "memory_limit",
                            "symbol",
                            "entry",
+                           "entry_abi",
                            "arguments",
                            "return_u64",
                            "cleanup",
@@ -1206,6 +1221,7 @@ struct Observation {
   uint64_t CacheAddress = CacheTableBase;
   bool ShadowCallStack = false;
   std::optional<uint64_t> Entry, Result, Cleanup;
+  bool CDeclEntry = false;
   bool Cleaned = false, ResolvedDependencies = false;
   std::shared_ptr<const KernelLayout> Layout, Provider;
   struct Dependency {
@@ -1376,6 +1392,8 @@ struct Observation {
     }
     if (Entry)
       O["entry"] = hex(*Entry);
+    if (CDeclEntry)
+      O["entry_abi"] = "linux_kernel_i386_cdecl";
     if (!Name.empty())
       O["symbol"] = Name;
     if (Result) {
@@ -1970,6 +1988,7 @@ public:
       return **V;
     };
     State->Entry = Config.Entry;
+    State->CDeclEntry = Config.CDeclEntry.has_value();
     if (auto Original = State->Layout->AnalysisBase;
         Config.Entry && Original && !canEnter(*Config.Entry) &&
         *Config.Entry >= *Original && *Config.Entry - *Original < State->Size)
@@ -2195,10 +2214,13 @@ public:
     }
     if (Phase == Start || Phase == Cleanup || Phase == LoadDependencies ||
         Phase == UnloadDependencies) {
+      // A stack-only entry may still call ordinary regparm(3) helpers.
+      const auto &CallABI =
+          Phase == Start && Config.CDeclEntry ? *Config.CDeclEntry : ABI;
       auto Frame =
-          ABI.prepareCall(S.cpu(), StackBase, StackBytes, ReturnPC,
-                          Phase == Start ? llvm::ArrayRef(Config.Arguments)
-                                         : llvm::ArrayRef<uint64_t>());
+          CallABI.prepareCall(S.cpu(), StackBase, StackBytes, ReturnPC,
+                              Phase == Start ? llvm::ArrayRef(Config.Arguments)
+                                             : llvm::ArrayRef<uint64_t>());
       if (!Frame)
         return Frame.takeError();
       ReturnSP = Frame->ReturnStackPointer;
@@ -2364,9 +2386,12 @@ public:
                           : Config.CPU.Architecture == GuestArchitecture::X64
                               ? IntegerCallingConvention::SysVAMD64
                               : IntegerCallingConvention::AAPCS64;
+    const bool CDecl =
+        Config.CPU.Architecture == GuestArchitecture::X86 &&
+        Request.ABI == IntegerCallingConvention::LinuxKernelI386CDecl;
     if ((Stage != "loaded" && Stage != "dependencies_ready" &&
          Stage != "returned") ||
-        Invoking || Request.ABI != Expected || !canEnter(Entry))
+        Invoking || (!CDecl && Request.ABI != Expected) || !canEnter(Entry))
       return failure(
           "invocation requires a loaded kernel function and matching ABI");
     return GuestInvocationPlan{CallStackBase, StackBytes, CallReturnPC};
