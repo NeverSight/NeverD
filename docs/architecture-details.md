@@ -6956,6 +6956,13 @@ since a back-filled float has no position in the bank, and the result in s0 or
 d0: a Windows on ARM thunk of `exp` returned the double's bits from r0, no read
 of d0 after its jump showing the result. Records are not placed.
 
+On ARM ELF a shared continuation can push the restored link back into
+the same private word just below entry SP. `MedPrologueSaves` checks the
+two stores together: the first dominates the loads, the second takes a
+full-width reload or its copy into LR, and no third store overlaps. The
+ordinary frame observers and returned-value checks still apply. A read
+of the link as data, even of just part of it, keeps the record visible.
+
 An ARM function's register parameters are the argument registers it reads at
 entry, and a save alone reads none (`dropOnlySavedArgumentRegisters`,
 `MedSavedArgumentRegisters.cpp`): MSVC ARM pushes r3 beside the registers it

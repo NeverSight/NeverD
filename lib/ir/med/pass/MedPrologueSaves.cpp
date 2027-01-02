@@ -1179,8 +1179,27 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
       }
       continue;
     }
+    // A Thumb continuation may push the link it just popped back to
+    // the same private word. Prove the two saves together: one entry
+    // store, one later store and no other writer, even a marked save.
+    const FrameAccess *ResavedLink = nullptr;
+    if (Reused && Architecture == Arch::ARM && Format == BinaryFormat::ELF &&
+        SaveAt && !Root && TRI.isLinkRegister(Saved.RegOff) &&
+        Saved.Size == TRI.PointerSize && End == 0) {
+      for (const auto &Other : Stores) {
+        if (Other.Op == Save.Op || !Other.overlaps(Save.Offset, End))
+          continue;
+        if (ResavedLink || Other.Op->PrologueSave ||
+            Other.Offset != Save.Offset || Other.Size != Save.Size ||
+            EntryPosition(Other.Op)) {
+          ResavedLink = nullptr;
+          break;
+        }
+        ResavedLink = &Other;
+      }
+    }
     bool LocalReturn = false;
-    if (Reused) {
+    if (Reused && !ResavedLink) {
       if (Architecture != Arch::X86 || Format != BinaryFormat::COFF ||
           Entry != StackEntryKind::Call || Root || Func.AnalysisOnly ||
           Func.RegistrationStates || Func.ExceptionMetadata ||
@@ -1256,6 +1275,7 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     // register, or into a value only a copy into it takes, or a load no one
     // reads.  Those loads read nothing a source statement uses either.  Any
     // other read the save precedes takes the saved value.
+    bool SuppliesLink = false;
     const bool OnlyRestored = llvm::all_of(Loads, [&](const FrameAccess &Read) {
       if (!Read.overlaps(Save.Offset, End) ||
           (LocalReturn && !EntryPosition(Read.Op)))
@@ -1263,6 +1283,23 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
       if (Read.Offset != Save.Offset || Read.Size != Saved.Size)
         return false;
       const MedVar &Out = Read.Op->Output;
+      if (ResavedLink) {
+        if (const auto At = EntryPosition(Read.Op); At && *At <= *SaveAt)
+          return false;
+        // Only a full-width reload, possibly copied into LR by the
+        // restoring instruction, can supply the second store. Its other
+        // consumers still have to pass the frame-record check below.
+        const auto &Value = ResavedLink->Op->Inputs[1];
+        if (Out == Value)
+          SuppliesLink = true;
+        else if (const auto *Move = Reads.singleReader(Out);
+                 Move && Move->Addr == Read.Op->Addr &&
+                 Move->Opcode == NdOp::COPY && Move->NumInputs == 1 &&
+                 Move->Output == Value && SameRegister(Value))
+          SuppliesLink = true;
+        return Reads.onlyDeadCopiesAndExtensions(Out, ReadBudget,
+                                                 ResavedLink->Op, &*Returned);
+      }
       if (Reads.onlyDeadCopiesAndExtensions(Out, ReadBudget, nullptr,
                                             InRecord ? &*Returned : nullptr))
         return true;
@@ -1284,9 +1321,11 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
       Uses.push_back(Read.Op);
       return true;
     });
-    if (!OnlyRestored)
+    if (!OnlyRestored || (ResavedLink && !SuppliesLink))
       continue;
     Saves.push_back({&Save, Saved, Uses});
+    if (ResavedLink)
+      Saves.push_back({ResavedLink, Saved, {}});
   }
   if (Saves.empty())
     return;
