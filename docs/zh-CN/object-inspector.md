@@ -119,9 +119,9 @@ ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
 
 打开 PE、ELF 或 Mach-O 二进制文件（以及 `Build.version` 清单）时，Object Inspector 会在 `summary.engine_build_identity`、CLI 文本摘要和 GUI 概览中输出独立的 Unreal Engine 构建身份，与 MSVC Rich Header 工具链识别、资产序列化版本和模块 `BuildId` 严格分离。
 
-- **四档状态**：`exact`（二进制静态证据命中已核验的 UE4/UE5 官方发行表，或二进制证据与同目录 `Build.version` 清单一致）、`declared_only`（仅清单声明或仅二进制字符串/模式但未命中官方表且无清单交叉印证）、`conflict`（多源证据在版本、补丁号、Changelist 或分支上冲突）、`unknown`（无有效证据；单独的模块 `BuildId` 绝不会当作发行版本）。
-- **静态证据级联**：UTF-16LE/ASCII 完整版本串、`EngineVersionStrings` 三连访问器（x86-64 `lea rax,[rip]; ret` 与 AArch64 `adrp+add+ret`）、x86-64 `FEngineVersionBase` 立即数存储（含 4.0 误报防护）、分支字符串以及相邻 `Build.version` 交叉校验。
-- **当前边界**：第一阶段覆盖 UE4.x 与 UE5.x 官方构建；UE3/UDK 历史版本、加壳/混淆二进制暂不在范围内。
+- **四档状态**：`exact`（二进制静态证据命中已核验的 UE4/UE5 或 UDK 官方发行表，或二进制证据与同目录 `Build.version` 清单一致）、`declared_only`（仅清单声明或仅二进制字符串/模式但未命中官方表且无清单交叉印证）、`conflict`（多源证据之间或与官方发行表冲突）、`unknown`（无有效证据；单独的模块 `BuildId` 绝不会当作发行版本）。
+- **静态证据级联**：架构无关的 UTF-16LE/ASCII 完整版本串（兼容早期 UE4 `+UE4` 与工作室自定义分支）、分支字符串（UE4、UE5 及未来 UE6+）、UE3/UDK 构建串、PE `VS_VERSION_INFO`（带 Unreal 来源校验的 `VS_FIXEDFILEINFO` + `StringFileInfo`，含 UE3 `1.0.<GEngineVersion>.0`）、`EngineVersionStrings` 三连访问器（x86-64 `lea rax,[rip]; ret` 含 Clang 多字节 NOP、x86-32 `mov eax, imm32; ret`、AArch64 `adrp+add+ret`）、`FEngineVersionBase` 立即数存储（x86-64、x86-32 与 AArch64 `movz/movk + str/strh/str`）以及相邻 `Build.version` 交叉校验。
+- **覆盖范围与表维护**：支持 PE（x86-64、x86-32）、ELF（x86-64、AArch64、ARMv7）和 Mach-O（含 Universal/Fat 通用二进制切片），覆盖 UE3/UDK、早期 UE4（4.0+）、UE 4.18–5.9 以及未来的 UE 5.10+/UE6+（尚未入表的新版本会如实报 `declared_only`，不会拒绝或报 `unknown`）。加壳或深度混淆二进制暂不在范围内。官方发行表遵循与 `lib/loader/COFF/RichCompIds.inc` 相同的内置 `.inc` 维护模式，存放于 `lib/object/UnrealReleaseTable.inc`；新增版本只需附带公开来源 URL 注释并追加一行结构体记录即可。
 
 ## 测量响应时间
 

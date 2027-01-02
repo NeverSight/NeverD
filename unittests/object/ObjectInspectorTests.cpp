@@ -3848,6 +3848,137 @@ TEST_F(ObjectInspector, UnrealBuildIdentityCoversAllArchsUE3AndFutureVersions) {
   }
 }
 
+TEST_F(ObjectInspector, UnrealBuildIdentityRealWorldPatternsAndGuards) {
+  // Helper to build a synthetic VS_FIXEDFILEINFO + UTF-16LE StringFileInfo block.
+  auto makeVersionBlock = [](uint16_t Maj, uint16_t Min, uint16_t Pat,
+                             StringRef ExtraU16) {
+    std::string Buf(52, '\0');
+    web::test::nativePut(Buf, 0, 0xFEEF04BDu, 4);
+    web::test::nativePut(Buf, 8, (uint32_t(Maj) << 16) | Min, 4);
+    web::test::nativePut(Buf, 12, uint32_t(Pat) << 16, 4);
+    Buf += ExtraU16.str();
+    return Buf;
+  };
+
+  // 1. PE VS_VERSION_INFO for UE5 licensee build (e.g. Conan 5.8.2)
+  {
+    std::string Rsrc = makeVersionBlock(
+        5, 8, 2,
+        utf16leString("ProductVersion") +
+            utf16leString("++exilesenhanced+legacy_fls-CL-2203659"));
+    write("pe_rsrc_ue582.exe", makeUnrealIdentityPE({}, Rsrc));
+    const auto Report =
+        query("pe_rsrc_ue582.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "declared_only");
+    EXPECT_EQ(Id->getString("version"), "5.8.2");
+    EXPECT_EQ(Id->getInteger("changelist"), 2203659);
+    EXPECT_EQ(Id->getString("branch"), "++exilesenhanced+legacy_fls");
+  }
+
+  // 2. PE VS_VERSION_INFO for UE3/UDK (1.0.10897.0 + UnrealEngine3 marker)
+  {
+    std::string Rsrc = makeVersionBlock(
+        1, 0, 10897,
+        utf16leString("UnrealEngine3_%d") + utf16leString("KFServer.exe"));
+    write("pe_rsrc_ue3.exe", makeUnrealIdentityPE({}, Rsrc));
+    const auto Report =
+        query("pe_rsrc_ue3.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "declared_only");
+    EXPECT_EQ(Id->getInteger("major"), 3);
+    EXPECT_EQ(Id->getInteger("engine_version"), 10897);
+  }
+
+  // 3. Non-Unreal PE VS_VERSION_INFO (5.1.1.0 without Unreal markers) -> Unknown
+  {
+    std::string Rsrc = makeVersionBlock(
+        5, 1, 1,
+        utf16leString("CompanyName") + utf16leString("Contoso Corp"));
+    write("pe_rsrc_non_ue.exe", makeUnrealIdentityPE({}, Rsrc));
+    const auto Report =
+        query("pe_rsrc_non_ue.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "unknown");
+  }
+
+  // 4. Early UE4 single-plus full version string (e.g. ARK 4.5.1-0+UE4)
+  {
+    write("ue451_early.exe",
+          makeUnrealIdentityPE({}, utf16leString("4.5.1-0+UE4")));
+    const auto Report =
+        query("ue451_early.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "declared_only");
+    EXPECT_EQ(Id->getString("version"), "4.5.1");
+    EXPECT_EQ(Id->getString("branch"), "UE4");
+  }
+
+  // 5. Clang multi-byte NOP (66 2E 0F 1F 84 00 00 00 00 00) between accessors
+  {
+    std::string Rdata(0x200, '\0');
+    const std::string Branch = "++UE5+Release-5.8";
+    const std::string Date = "Sep 28 2026";
+    const std::string Ver = "5.8.2-56702186+++UE5+Release-5.8";
+    Rdata.replace(0x00, Branch.size(), Branch);
+    Rdata.replace(0x40, Date.size(), Date);
+    Rdata.replace(0x80, Ver.size(), Ver);
+    const uint8_t ClangNop10[] = {0x66, 0x2E, 0x0F, 0x1F, 0x84,
+                                  0x00, 0x00, 0x00, 0x00, 0x00};
+    auto LeaRetWithClangNop = [&](uint64_t InsnVA, uint64_t TargetVA) {
+      std::string S = encodeX64LeaRet(InsnVA, TargetVA).substr(0, 8);
+      S.append(reinterpret_cast<const char *>(ClangNop10), sizeof(ClangNop10));
+      return S; // 18 bytes
+    };
+    std::string Text;
+    Text += LeaRetWithClangNop(0x401000, 0x402000);
+    Text += LeaRetWithClangNop(0x401012, 0x402040);
+    Text += LeaRetWithClangNop(0x401024, 0x402080);
+    write("ue582_clang_nop.elf", makeUnrealIdentityELF(62, Text, Rdata));
+    const auto Report =
+        query("ue582_clang_nop.elf", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "exact");
+    EXPECT_EQ(Id->getString("version"), "5.8.2");
+    EXPECT_EQ(Id->getString("official_release"), "5.8.2-release");
+  }
+
+  // 6. Store false-positive guards: Minor==0 without CL and bogus >120M CL -> Unknown
+  {
+    const uint8_t BogusStores[] = {
+        // 5.0.0 with register CL (no immediate CL) -> must be ignored
+        0xC7, 0x01, 0x05, 0x00, 0x00, 0x00,
+        0x66, 0xC7, 0x41, 0x04, 0x00, 0x00,
+        0x89, 0x41, 0x08,
+        // 5.1.0 with bogus CL 0x0D5C0010 (224M > 120M) -> must be ignored
+        0xC7, 0x02, 0x05, 0x00, 0x01, 0x00,
+        0x66, 0xC7, 0x42, 0x04, 0x00, 0x00,
+        0xC7, 0x42, 0x08, 0x10, 0x00, 0x5C, 0x0D,
+    };
+    write("bogus_stores.exe",
+          makeUnrealIdentityPE(
+              StringRef(reinterpret_cast<const char *>(BogusStores),
+                        sizeof(BogusStores)),
+              {}));
+    const auto Report =
+        query("bogus_stores.exe", json::Object{{"table", "headers"}});
+    const auto *Id =
+        Report.getObject("summary")->getObject("engine_build_identity");
+    ASSERT_NE(Id, nullptr);
+    EXPECT_EQ(Id->getString("state"), "unknown");
+  }
+}
+
 } // namespace
 } // namespace neverd::object
 

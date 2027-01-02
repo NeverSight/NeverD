@@ -68,7 +68,17 @@ bool matchReleaseBranchPrefix(StringRef Text, uint16_t &ExpectedMajor,
 }
 
 bool isPlausibleChangelist(uint32_t CL) {
-  return CL >= 100000u && CL < 0x40000000u;
+  return CL >= 100000u && CL <= 120000000u;
+}
+
+bool isPlausibleStoreVersion(uint16_t Major, uint16_t Minor) {
+  if (Major == 4)
+    return Minor <= 27;
+  if (Major == 5)
+    return Minor <= 20;
+  if (Major == 6)
+    return Minor <= 10;
+  return false;
 }
 
 bool isASCIIPrintable(uint8_t C) { return C >= 0x20 && C <= 0x7E; }
@@ -242,8 +252,11 @@ bool parseFullVersionString(StringRef Text, UnrealEngineVersion &Out,
                                 BranchVer.Branch;
           }
         }
-      } else if (BranchPart.starts_with("++")) {
-        // Custom/licensee branch like "++MyGame+Main".
+      } else if (BranchPart.starts_with("++") || BranchPart == "UE4" ||
+                 BranchPart == "UE5" || BranchPart == "UE6" ||
+                 BranchPart.starts_with("UE4-") ||
+                 BranchPart.starts_with("UE5-")) {
+        // Custom/licensee branch like "++MyGame+Main" or early UE4 "+UE4".
         size_t End = 0;
         while (End < BranchPart.size() && !std::isspace(static_cast<unsigned char>(BranchPart[End])))
           ++End;
@@ -599,20 +612,30 @@ size_t skipX64Padding(ArrayRef<uint8_t> B, size_t Pos) {
       ++Cur;
     } else if (Cur + 1 < Limit && B[Cur] == 0x66 && B[Cur + 1] == 0x90) {
       Cur += 2;
-    } else if (Cur + 2 < Limit && B[Cur] == 0x0F && B[Cur + 1] == 0x1F) {
-      // Multi-byte NOP: 0F 1F ModRM ...
-      uint8_t Mod = (B[Cur + 2] >> 6) & 3;
-      uint8_t RM = B[Cur + 2] & 7;
-      size_t Len = 3;
-      if (Mod != 3 && RM == 4)
-        ++Len;
-      if (Mod == 1)
-        Len += 1;
-      else if (Mod == 2)
-        Len += 4;
-      if (Cur + Len > Limit)
-        break;
-      Cur += Len;
+    } else {
+      // Multi-byte NOP with optional 0x66 / 0x2E prefixes before 0F 1F ModRM.
+      size_t P = Cur;
+      while (P < Limit && (B[P] == 0x66 || B[P] == 0x2E))
+        ++P;
+      if (P + 2 < Limit && B[P] == 0x0F && B[P + 1] == 0x1F) {
+        uint8_t Mod = (B[P + 2] >> 6) & 3;
+        uint8_t RM = B[P + 2] & 7;
+        size_t Len = (P - Cur) + 3;
+        if (Mod != 3 && RM == 4)
+          ++Len;
+        if (Mod == 1)
+          Len += 1;
+        else if (Mod == 2)
+          Len += 4;
+        if (Cur + Len > Limit)
+          break;
+        Cur += Len;
+        continue;
+      }
+      break;
+    }
+    continue;
+    if (false) {
     } else {
       break;
     }
@@ -918,7 +941,7 @@ void scanFEngineVersionStoresX64(const UnrealSectionView &Sec,
 
     const uint16_t Major = static_cast<uint16_t>(*MajMinImm & 0xFFFFu);
     const uint16_t Minor = static_cast<uint16_t>(*MajMinImm >> 16);
-    if (!isPlausibleUnrealVersion(Major, Minor))
+    if (!isPlausibleStoreVersion(Major, Minor))
       continue;
 
     // Immediately following instruction must store Patch at +4.
@@ -958,20 +981,21 @@ void scanFEngineVersionStoresX64(const UnrealSectionView &Sec,
               : (MajMinMem.Disp + 8);
       if (CLMem.Disp != ExpectedCLDisp)
         continue;
-      FoundCLStore = true;
       if (CandImm) {
         const uint32_t CleanCL = *CandImm & 0x7FFFFFFFu;
-        if (isPlausibleChangelist(CleanCL))
+        if (CleanCL != 0 && !isPlausibleChangelist(CleanCL))
+          break;
+        if (CleanCL != 0)
           CLImm = CleanCL;
       }
+      FoundCLStore = true;
       break;
     }
-    if (!FoundCLStore)
+    if (!FoundCLStore || !PatchImm)
       continue;
-
-    // Guard against 4.0 false positives: require both explicit immediate Patch
-    // and explicit immediate Changelist for 4.0.
-    if (Major == 4 && Minor == 0 && (!PatchImm || !CLImm))
+    if (Minor == 0 && !CLImm)
+      continue;
+    if (Major >= 6 && !CLImm)
       continue;
 
     UnrealEvidence Ev;
@@ -1054,7 +1078,7 @@ void scanFEngineVersionStoresX86(const UnrealSectionView &Sec,
 
     const uint16_t Major = static_cast<uint16_t>(*MajMinImm & 0xFFFFu);
     const uint16_t Minor = static_cast<uint16_t>(*MajMinImm >> 16);
-    if (!isPlausibleUnrealVersion(Major, Minor))
+    if (!isPlausibleStoreVersion(Major, Minor))
       continue;
 
     const size_t P1 = I + Len0;
@@ -1083,17 +1107,21 @@ void scanFEngineVersionStoresX86(const UnrealSectionView &Sec,
         continue;
       if (!CLMem.sameBase(MajMinMem) || CLMem.Disp != MajMinMem.Disp + 8)
         continue;
-      FoundCLStore = true;
       if (CandImm) {
         const uint32_t CleanCL = *CandImm & 0x7FFFFFFFu;
-        if (isPlausibleChangelist(CleanCL))
+        if (CleanCL != 0 && !isPlausibleChangelist(CleanCL))
+          break;
+        if (CleanCL != 0)
           CLImm = CleanCL;
       }
+      FoundCLStore = true;
       break;
     }
-    if (!FoundCLStore)
+    if (!FoundCLStore || !PatchImm)
       continue;
-    if (Major == 4 && Minor == 0 && (!PatchImm || !CLImm))
+    if (Minor == 0 && !CLImm)
+      continue;
+    if (Major >= 6 && !CLImm)
       continue;
 
     UnrealEvidence Ev;
@@ -1170,7 +1198,7 @@ void scanFEngineVersionStoresARM64(const UnrealSectionView &Sec,
       continue;
     const uint16_t Major = static_cast<uint16_t>(*MajMin & 0xFFFFu);
     const uint16_t Minor = static_cast<uint16_t>(*MajMin >> 16);
-    if (!isPlausibleUnrealVersion(Major, Minor))
+    if (!isPlausibleStoreVersion(Major, Minor))
       continue;
 
     bool FoundPatch = false;
@@ -1214,18 +1242,22 @@ void scanFEngineVersionStoresARM64(const UnrealSectionView &Sec,
       const uint32_t Off = ((Insn >> 10) & 0xFFFu) * 4u;
       if (Off != BaseOff + 8u)
         continue;
-      FoundCL = true;
       const uint8_t Rc = Insn & 0x1Fu;
       if (auto CVal = EvalRegConst(K, Rc, 10)) {
         const uint32_t CleanCL = *CVal & 0x7FFFFFFFu;
-        if (isPlausibleChangelist(CleanCL))
+        if (CleanCL != 0 && !isPlausibleChangelist(CleanCL))
+          break;
+        if (CleanCL != 0)
           CLImm = CleanCL;
       }
+      FoundCL = true;
       break;
     }
-    if (!FoundCL)
+    if (!FoundCL || !PatchImm)
       continue;
-    if (Major == 4 && Minor == 0 && (!PatchImm || !CLImm))
+    if (Minor == 0 && !CLImm)
+      continue;
+    if (Major >= 6 && !CLImm)
       continue;
 
     UnrealEvidence Ev;
@@ -1375,6 +1407,127 @@ void scanUE3BuildStrings(const UnrealSectionView &Sec,
     Ev.RawText = std::move(*Text);
     OutEvidence.push_back(std::move(Ev));
     I += ByteLen;
+  }
+}
+
+
+bool hasUE3BinaryMarker(ArrayRef<UnrealSectionView> Sections) {
+  static constexpr uint8_t kU16UE3[] = {'U', 0, 'n', 0, 'r', 0, 'e', 0, 'a', 0,
+                                        'l', 0, 'E', 0, 'n', 0, 'g', 0, 'i', 0,
+                                        'n', 0, 'e', 0, '3', 0};
+  static constexpr uint8_t kU16GEV[] = {'G', 0, 'E', 0, 'n', 0, 'g', 0, 'i', 0,
+                                        'n', 0, 'e', 0, 'V', 0, 'e', 0, 'r', 0,
+                                        's', 0, 'i', 0, 'o', 0, 'n', 0};
+  for (const auto &Sec : Sections) {
+    if (Sec.Bytes.size() < sizeof(kU16UE3))
+      continue;
+    StringRef Raw(reinterpret_cast<const char *>(Sec.Bytes.data()),
+                  Sec.Bytes.size());
+    if (Raw.contains(StringRef(reinterpret_cast<const char *>(kU16UE3),
+                               sizeof(kU16UE3))) ||
+        Raw.contains(StringRef(reinterpret_cast<const char *>(kU16GEV),
+                               sizeof(kU16GEV))) ||
+        Raw.contains("UnrealEngine3") || Raw.contains("GEngineVersion"))
+      return true;
+  }
+  return false;
+}
+
+/// Scan PE .rsrc (or non-executable sections) for VS_FIXEDFILEINFO + StringFileInfo.
+void scanPEVersionResource(ArrayRef<UnrealSectionView> AllSections,
+                           const UnrealSectionView &Sec,
+                           std::vector<UnrealEvidence> &OutEvidence) {
+  if (Sec.Executable || Sec.Bytes.size() < 52)
+    return;
+  const ArrayRef<uint8_t> B = Sec.Bytes;
+  const size_t N = B.size();
+  for (size_t I = 0; I + 52 <= N; I += 4) {
+    if (B[I] != 0xBD || B[I + 1] != 0x04 || B[I + 2] != 0xEF ||
+        B[I + 3] != 0xFE)
+      continue;
+    const uint32_t FVMS = support::endian::read32le(B.data() + I + 8);
+    const uint32_t FVLS = support::endian::read32le(B.data() + I + 12);
+    const uint16_t Major = static_cast<uint16_t>(FVMS >> 16);
+    const uint16_t Minor = static_cast<uint16_t>(FVMS & 0xFFFFu);
+    const uint16_t Patch = static_cast<uint16_t>(FVLS >> 16);
+
+    // Collect UTF-16LE strings in the 1.5 KB StringFileInfo window after VS_FIXEDFILEINFO.
+    const size_t WinEnd = std::min(N, I + 1536);
+    std::vector<std::string> RsrcStrings;
+    for (size_t P = I + 52; P + 8 <= WinEnd; P += 2) {
+      if (B[P] >= 0x20 && B[P] <= 0x7E && B[P + 1] == 0) {
+        size_t BLen = 0;
+        if (auto S = readUTF16LEString(B.slice(0, WinEnd), P, &BLen)) {
+          if (S->size() >= 3)
+            RsrcStrings.push_back(std::move(*S));
+          P += BLen;
+        }
+      }
+    }
+
+    bool HasUnrealMarker = false;
+    std::string Branch;
+    std::optional<uint32_t> CL;
+    for (size_t K = 0; K < RsrcStrings.size(); ++K) {
+      const StringRef S = RsrcStrings[K];
+      if (S.contains("Epic Games") || S == "UnrealEngine" ||
+          S.contains("Unreal Engine"))
+        HasUnrealMarker = true;
+      if (S.starts_with("++") || S.contains("+UE4") || S.contains("+UE5") ||
+          S.contains("+UE6")) {
+        HasUnrealMarker = true;
+        if (S.starts_with("++") && Branch.empty()) {
+          size_t CLPos = S.find("-CL-");
+          if (CLPos != StringRef::npos) {
+            Branch = S.take_front(CLPos).str();
+            StringRef Tail = S.drop_front(CLPos + 4);
+            size_t End = 0;
+            while (End < Tail.size() && isDigit(Tail[End]))
+              ++End;
+            uint32_t Val = 0;
+            if (End > 0 && parseU32(Tail.take_front(End), Val) &&
+                isPlausibleChangelist(Val))
+              CL = Val;
+          } else {
+            Branch = S.str();
+          }
+        }
+      }
+    }
+
+    if (isPlausibleUnrealVersion(Major, Minor) && Patch <= kMaxPatchVersion &&
+        HasUnrealMarker) {
+      UnrealEvidence Ev;
+      Ev.Kind = UnrealEvidenceKind::PEVersionResource;
+      Ev.Version.Major = Major;
+      Ev.Version.Minor = Minor;
+      Ev.Version.Patch = Patch;
+      Ev.Version.Changelist = CL;
+      Ev.Version.Branch = Branch.empty() ? std::string() : canonicalizeBranch(Branch);
+      Ev.Offset = Sec.FileOffset + I;
+      Ev.Address = Sec.VirtualAddress + I;
+      Ev.HasAddress = Sec.VirtualAddress != 0;
+      Ev.RawText = Ev.Version.formatVersion() +
+                   (Branch.empty() ? "" : (" (" + Branch + ")"));
+      OutEvidence.push_back(std::move(Ev));
+      break;
+    }
+
+    // UE3 / UDK pattern: FixedFileVer = 1.0.<GEngineVersion>.0 with UE3 markers.
+    if (Major == 1 && Minor == 0 && Patch >= 1000 && Patch <= 30000 &&
+        hasUE3BinaryMarker(AllSections)) {
+      UnrealEvidence Ev;
+      Ev.Kind = UnrealEvidenceKind::PEVersionResource;
+      Ev.Version.Major = 3;
+      Ev.Version.Minor = 0;
+      Ev.Version.EngineVersion = Patch;
+      Ev.Offset = Sec.FileOffset + I;
+      Ev.Address = Sec.VirtualAddress + I;
+      Ev.HasAddress = Sec.VirtualAddress != 0;
+      Ev.RawText = "1.0." + std::to_string(Patch) + ".0 (UE3 GEngineVersion)";
+      OutEvidence.push_back(std::move(Ev));
+      break;
+    }
   }
 }
 
@@ -1598,6 +1751,7 @@ UnrealBuildIdentity detectUnrealBuildIdentity(
     }
     scanBranchStrings(Sec, CapturedFullSpans, Collected);
     scanUE3BuildStrings(Sec, Collected);
+    scanPEVersionResource(ScanSections, Sec, Collected);
   }
 
   // Cross-check adjacent Build.version next to the binary when present.
