@@ -418,6 +418,9 @@ void publishDebugExchanges(BinaryImage &Image,
     return;
   if (Run)
     Metadata.RoutineABIs.emplace(Run, ABI::KVMVCPURun);
+  for (const auto &Body : VHE)
+    Metadata.ProvedFunctionExtents.try_emplace(Body.Entry,
+                                               Body.End - Body.Entry);
   for (const auto &Body : NVHE) {
     Image.Symbols.push_back(
         Symbol::makeFunc(Body.Entry, Body.End - Body.Entry));

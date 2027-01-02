@@ -707,6 +707,9 @@ struct AArch64LinuxKernelMetadata {
   }
   /// Kernel-declared source ABIs, keyed by entry.
   std::map<va_t, AArch64LinuxRoutineABI> RoutineABIs;
+  /// Complete instruction extents proved byte-for-byte by a cross-body
+  /// kernel template, including the effects of every patch in the body.
+  llvm::DenseMap<va_t, uint64_t> ProvedFunctionExtents;
   /// The idmap returns to its supplied continuation, not LR. Only this
   /// proved invocation has an independently checked non-returning target.
   struct PGDTransfer {

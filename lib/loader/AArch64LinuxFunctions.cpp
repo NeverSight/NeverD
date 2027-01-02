@@ -2732,6 +2732,11 @@ void refineExtent(const ExtentEvidence &E,
                   ExtentWalk &Walk, TableExtent *Table = nullptr,
                   const ColdExtent *Cold = nullptr,
                   bool AllowZeroFiller = false) {
+  // A complete template proof already accounts for every mutable byte.
+  if (PreviouslyPublished)
+    if (const auto It = E.Kernel.ProvedFunctionExtents.find(S.Addr);
+        It != E.Kernel.ProvedFunctionExtents.end() && It->second == S.Size)
+      return;
   if (Cold)
     walkExtent<ExtentLayout::Split>(E, Region, S, Limit, Boundary,
                                     PreviouslyPublished, Walk, Table, Cold,
