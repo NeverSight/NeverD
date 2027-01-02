@@ -139,6 +139,8 @@ Clang 优化 Android 文件内容比较时可用 `PMOVZXBW` 扩展字节掩码�
 
 在 Android x86-64 上，Clang 比较 `/proc/self/fd` 返回的已删除文件名时可能使用 [`PBLENDW`](https://cdrdv2-public.intel.com/835781/325462-sdm-vol-1-2abcd-3abcd-4.pdf#page=1468)。立即数的第 `i` 位为 1 时，取源操作数的第 `i` 个 16 位字，为 0 时保留目标的原值。传统 XMM 编码要求内存源按 16 字节对齐。即使掩码全为零，仍检查全部 16 字节。虚拟 CPUID 没有声明完整的 SSE4.1 支持。
 
+优化后的 Android x86-64 文件 I/O 还使用两种传统 XMM 形式。[`PSHUFB`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=414) 从 XMM 或对齐的 m128 取 16 个控制字节。高位为 1 时产生零，否则低四位从原始目标选取一个字节。[`PINSRB`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=295) 把 r32 的低字节或恰好一个内存字节插入索引 `imm8 & 15`。两种形式都保留 FLAGS 与 MXCSR。MMX、VEX 和 EVEX 变体仍在此集合之外。CPUID 不声明一般的 SSSE3 或 SSE4.1 支持。
+
 `MOVLPS`、`MOVHPS`、`MOVLPD` 和 `MOVHPD` 精确传输八字节 RAM，无对齐要求。`X64VectorInstructions.def` 声明存储使用的半部；`X64VectorOperands.def` 限定 XMM/m64 操作数对。加载保留另一个 64 位半部，高半部存储观察者接收高半部数据。KVM、WHP 和 checked Unicorn 共享全范围权限检查与 RAM 回滚。仅寄存器形式的 `MOVHLPS`/`MOVLHPS` 保留各自语义。
 
 `CVTSI2SS` 与 `CVTSI2SD` 按 MXCSR 舍入规则转换有符号 32/64 位整数，并保留精度状态。共享的 `IntegerSource` 规则仅允许 XMM 目的及 r32/r64 或 m32/m64 源。传统指令保留目的的高 96/64 位；内存检查采用整数宽度。KVM、WHP 和 checked Unicorn 执行原始指令。MMX 和 VEX/EVEX 仍不支持。

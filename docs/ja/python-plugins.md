@@ -25,6 +25,10 @@ cmake --build build
 
 CPython へのリンク依存がないネイティブ専用 `libneverd` を作るには、`-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF` を指定します。Python を有効にしたビルドでは、対応するパッケージとサンプルが `build/bin/sdk/python/` に配置されます。このディレクトリは `python3 -m pip install build/bin/sdk/python` でも直接インストールできます。
 
+埋め込みホストは、読み込んだエンジンからの相対位置でこの SDK を見つけます。パッケージ化した macOS アプリは SDK を `Contents/Resources/sdk/python` に置きます。埋め込みインタープリターは `Contents/Frameworks/Python.framework` の私有標準ライブラリを使い、`PYTHONHOME`、`PYTHONPATH`、site の起動フックを無視します。
+
+macOS 15 以降を対象とする配置では、CMake 3.24 以降と互換リンカを使うビルドが、共有 CPython ライブラリのネイティブ初期化を最初の Python 呼び出しまで遅らせられます。これには `@rpath` のインストール名が必要です。遅延した絶対パスは、再配置後もビルドマシンの Python を開きます。このライブラリは、Python を有効にしたビルドの必須依存のままです。
+
 ## プラグインを書く
 
 1 つのモジュールでは、デコレーター付きクラスをちょうど 1 つ宣言します。

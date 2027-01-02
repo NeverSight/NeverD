@@ -891,7 +891,7 @@ remain explicit boundaries; a live view does not imply complete Android procfs.
 
 `opendir`, `fdopendir`, `readdir`/`readdir64`, `closedir`, `dirfd`, `telldir`,
 `seekdir` and `rewinddir` use the shared Linux directory descriptions described
-in [the file contract](process-emulation.md#directories-and-live-fd-links).
+in [the file contract](process-emulation.md#explicit-memory-files).
 DIR tokens are opaque, and their guest record buffer holds 15 LP64 `dirent`
 slots, matching the pinned [API 28 entrypoints](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r61/libc/bionic/dirent.cpp).
 The kernel cursor advances on buffer refill; `telldir` returns the last

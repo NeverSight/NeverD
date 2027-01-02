@@ -8,6 +8,24 @@
 
 El inspector de objetos lee la estructura almacenada de un artefacto local antes del análisis del programa. La CLI, la API C versión 1 y el entorno Qt comparten las consultas, los identificadores de campo, las coordenadas, los diagnósticos y las reglas de validación. (`neverd_object_inspector_json_v1`)
 
+## Evidencia de versión de Unreal Engine
+
+Abra un recurso o `Build.version` en **Inspector de objetos → Encabezados**. Para un módulo de Windows, elija **Información de versión**. Las mismas filas están disponibles en la CLI y mediante la API C del inspector de objetos.
+
+```sh
+neverd objdump example.uasset --headers --json
+neverd objdump Build.version --headers
+neverd objdump Example.dll --table=version --json
+```
+
+- `summary.unreal_file` identifica una coincidencia exacta de archivo SHA-256 en la [base de huellas](../../signatures/engines/unreal/fingerprints.json). Los controles UE1 y UE2 se marcan como `out_of_scope`. La coincidencia de un archivo nunca identifica otros archivos de su directorio.
+- `summary.unreal_serialization` enumera series candidatas para un prefijo de versión de paquete little-endian. Un valor compartido por varias versiones o disputado por las tablas de origen sigue siendo ambiguo. Una etiqueta sola no puede establecer la identidad UDK. Este lector no valida el resto del recurso.
+- `summary.unreal_build` registra una declaración de manifiesto, incluido JSON compacto que empieza por una clave de objeto. Una lista de cambios cero aparece como null. `summary.unreal_module` en la página de versión PE compara la versión de archivo fija con la rama de publicación en un único recurso de versión. Un desacuerdo es un conflicto. Las cadenas numéricas de producto por sí solas no pueden identificar Unreal.
+
+- Las filas de importación PE pueden llevar `evidence.unreal_symbol`, y las de exportación `evidence.unreal_symbols`, cuando un nombre decorado empieza por un prefijo de clase o nombre MSVC catalogado en la tabla de símbolos Unreal. Una coincidencia `import_prefix` solo demuestra que este módulo referencia el símbolo a través de su tabla de importación. Una coincidencia `export_prefix` solo demuestra que el módulo publica ese nombre. Ningún resultado localiza una implementación en un binario despojado, elige una ABI ni crea un patrón de código máquina.
+
+Inicialice el submódulo `signatures` fijado antes de configurar CMake para incrustar sus tablas en el inspector. Vuelva a configurar después de inicializar un submódulo ausente. Sin ellas, los informes de paquete y manifiesto muestran `unreal_database: false` y conservan los campos almacenados sin inferir una serie. Estos resultados de solo lectura nunca eligen una ABI ni aplican nombres de función.
+
 ## Inspeccionar un artefacto
 
 ```sh

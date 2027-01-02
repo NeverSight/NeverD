@@ -12,8 +12,10 @@ code, including code copied or adapted with AI/LLM tools. Follow the
 for reused material, and check its license before submitting. Keep third-party
 notices under their original licenses.
 
-Before editing, read the [architecture guide](docs/architecture.md). Use the
-[testing guide](docs/testing.md) for suite selection and the
+Before editing, read the [architecture guide](docs/architecture.md) and the
+[architecture details](docs/architecture-details.md). Read the [implementation principles](docs/development-principles.md) before changing code. Use the
+[testing guide](docs/testing.md) for suite selection, the
+[testing details](docs/testing-details.md) for suite evidence, and the
 [roadmap](docs/roadmap.md) for planned product work.
 
 <!-- i18n-section: prerequisites -->
