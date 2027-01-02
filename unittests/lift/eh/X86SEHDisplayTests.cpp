@@ -385,7 +385,7 @@ LowFunc displayFrameForRanges() {
 }
 
 TEST(X86SEHDisplay, CheckFrameAccessWorkBeforeChangingTheBody) {
-  for (uint16_t Width : {0, 4, UINT16_MAX}) {
+  for (uint16_t Width : std::array<uint16_t, 3>{0, 4, UINT16_MAX}) {
     SCOPED_TRACE(Width);
     LowFunc F = displayFrameForRanges();
     const auto End = F.ExceptionMetadata->CodeRange.End;

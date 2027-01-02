@@ -18,7 +18,7 @@ neverd objdump Build.version --headers
 neverd objdump Example.dll --table=version --json
 ```
 
-- `summary.unreal_file` 標識[指紋資料庫](../../signatures/engines/unreal/fingerprints.json)中的精確 SHA-256 檔案匹配。UE1 和 UE2 對照標為 `out_of_scope`。匹配一個檔案從不標識其目錄中的其他檔案。
+- `summary.unreal_file` 標識[指紋資料庫](https://github.com/NeverSight/signatures/blob/439771a8a48f512bda1cd4870a57cb8a018dae40/engines/unreal/fingerprints.json)中的精確 SHA-256 檔案匹配。UE1 和 UE2 對照標為 `out_of_scope`。匹配一個檔案從不標識其目錄中的其他檔案。
 - `summary.unreal_serialization` 列出小端套件版本前綴的候選系列。多個版本共用或來源表有爭議的值仍保持歧義。僅憑標籤不能確立 UDK 身分。該讀取器不驗證資源的其餘部分。
 - `summary.unreal_build` 記錄清單宣告，包括以物件鍵開頭的緊湊 JSON。零變更清單顯示為 null。PE 版本頁上的 `summary.unreal_module` 把固定檔案版本與單個版本資源中的發行分支比較。不一致即為衝突。僅有數字產品字串不能標識 Unreal。
 

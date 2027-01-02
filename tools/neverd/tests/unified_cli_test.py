@@ -252,6 +252,7 @@ class UnifiedCLI(unittest.TestCase):
                 self.assertIn("--channel", text)
                 self.assertIn("--version", text)
                 self.assertIn("--help", text)
+                self.assertNotIn("--print-options", text)
                 self.assertNotIn("--unroll-threshold", text)
                 self.assertNotIn("--ir2vec-arg-weight", text)
                 self.assertNotIn("--abort-on-max-devirt-iterations-reached", text)
@@ -259,7 +260,9 @@ class UnifiedCLI(unittest.TestCase):
             with self.subTest(flag=flag):
                 text = self.cli(flag).stdout
                 self.assertIn("--check-update", text)
-                self.assertIn("--abort-on-max-devirt-iterations-reached", text)
+                # LLVM's command-line library always registers this hidden
+                # switch, even when the CLI doesn't link optimization passes.
+                self.assertIn("--print-options", text)
         subcommand = self.cli("decompile", "--help").stdout
         self.assertIn("--inline-asm", subcommand)
         update = self.cli("update", "--help").stdout

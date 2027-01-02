@@ -126,7 +126,8 @@ class LinuxModulePackageTests(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
-        self.root = Path(root.name)
+        # The package reports canonical paths; macOS TMPDIR can use /var.
+        self.root = Path(root.name).resolve()
         self.stage = self.root / "staged"
         self.source = self.root / "package"
         self.read = []

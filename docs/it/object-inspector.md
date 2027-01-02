@@ -18,7 +18,7 @@ neverd objdump Build.version --headers
 neverd objdump Example.dll --table=version --json
 ```
 
-- `summary.unreal_file` identifica una corrispondenza esatta di file SHA-256 nel [database delle impronte](../../signatures/engines/unreal/fingerprints.json). I controlli UE1 e UE2 sono contrassegnati come `out_of_scope`. La corrispondenza di un file non identifica mai gli altri file nella sua directory.
+- `summary.unreal_file` identifica una corrispondenza esatta di file SHA-256 nel [database delle impronte](https://github.com/NeverSight/signatures/blob/439771a8a48f512bda1cd4870a57cb8a018dae40/engines/unreal/fingerprints.json). I controlli UE1 e UE2 sono contrassegnati come `out_of_scope`. La corrispondenza di un file non identifica mai gli altri file nella sua directory.
 - `summary.unreal_serialization` elenca le serie candidate per un prefisso di versione del pacchetto little-endian. Un valore condiviso da più rilasci o contestato dalle tabelle sorgente resta ambiguo. Un tag da solo non può stabilire l’identità UDK. Questo lettore non convalida il resto dell’asset.
 - `summary.unreal_build` registra una dichiarazione di manifesto, incluso JSON compatto che inizia con una chiave di oggetto. Un elenco modifiche pari a zero appare come null. `summary.unreal_module` nella pagina versione PE confronta la versione file fissa con il ramo di rilascio in una sola risorsa di versione. Un disaccordo è un conflitto. Le sole stringhe numeriche di prodotto non possono identificare Unreal.
 

@@ -18,7 +18,7 @@ neverd objdump Build.version --headers
 neverd objdump Example.dll --table=version --json
 ```
 
-- `summary.unreal_file` は[指紋データベース](../../signatures/engines/unreal/fingerprints.json)内の正確な SHA-256 ファイル一致を示します。UE1 と UE2 の対照は `out_of_scope` と印されます。ファイルの一致はそのディレクトリの他ファイルを識別しません。
+- `summary.unreal_file` は[指紋データベース](https://github.com/NeverSight/signatures/blob/439771a8a48f512bda1cd4870a57cb8a018dae40/engines/unreal/fingerprints.json)内の正確な SHA-256 ファイル一致を示します。UE1 と UE2 の対照は `out_of_scope` と印されます。ファイルの一致はそのディレクトリの他ファイルを識別しません。
 - `summary.unreal_serialization` はリトルエンディアンのパッケージ版接頭辞について候補系列を列挙します。複数リリースで共有される値、またはソース表が争う値は曖昧なままです。タグだけでは UDK の同一性を確立できません。この読み取り器はアセットの残りを検証しません。
 - `summary.unreal_build` は、オブジェクトキーで始まるコンパクトな JSON を含むマニフェスト宣言を記録します。変更リストがゼロなら null になります。PE バージョンページの `summary.unreal_module` は、単一のバージョンリソースにある固定ファイル版とリリース枝を比較します。不一致は衝突です。数値の製品文字列だけでは Unreal を識別できません。
 
