@@ -18,11 +18,11 @@
 #include "KeepTranslated.h"
 #include "ListingView.h"
 #include "ShortcutHint.h"
+#include "SingleLineHintLabel.h"
 #include "WorkbenchStyle.h"
 
 #include <QAbstractButton>
 #include <QCheckBox>
-#include <QFontMetrics>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -36,24 +36,12 @@
 #include <algorithm>
 
 namespace neverd::gui {
-namespace {
-// A wrapping QLabel can prefer two short lines even when the whole scope
-// fits beside its icon. Give it one line until the window really narrows.
-class ScopeLabel final : public QLabel {
-public:
-  using QLabel::QLabel;
-
-  QSize sizeHint() const override {
-    return fontMetrics().size(Qt::TextSingleLine, text());
-  }
-};
-} // namespace
 
 FindInViewDialog::FindInViewDialog(QWidget *parent)
     : WrappingDialog(parent), Input(new QLineEdit(this)),
       MatchCase(new QCheckBox(this)), WholeWords(new QCheckBox(this)),
       Wrap(new QCheckBox(this)), ScopeIcon(new IconLabel({}, this)),
-      Scope(new ScopeLabel(this)), Status(new QLabel(this)),
+      Scope(new SingleLineHintLabel(this)), Status(new QLabel(this)),
       Boundary(new QLabel(this)),
       Relax(makeRowTool(this, rowIcon(QStringLiteral("undo")))),
       Previous(new QPushButton(this)), Next(new QPushButton(this)) {
@@ -77,8 +65,6 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Boundary->hide();
   ScopeIcon->setObjectName(QStringLiteral("findInViewScopeIcon"));
   Scope->setObjectName(QStringLiteral("findInViewScope"));
-  Scope->setTextFormat(Qt::PlainText);
-  Scope->setWordWrap(true);
   Scope->setProperty("statusLine", true);
   Previous->setObjectName(QStringLiteral("findInViewPrevious"));
   Next->setObjectName(QStringLiteral("findInViewNext"));

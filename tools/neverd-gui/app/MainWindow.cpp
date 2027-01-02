@@ -6103,9 +6103,12 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
     auto *box = new QCheckBox(
         spelling.isEmpty() ? QStringLiteral("ASCII") : spelling, &dialog);
     box->setChecked(chosen.contains(name));
-    if (boxes.isEmpty())
+    if (boxes.isEmpty()) {
       form->addRow(tr("Encodings:"), box);
-    else
+      // A localized caption may use a taller script than the encoding
+      // names. Center the first check mark on the caption in that case.
+      box->setMinimumHeight(form->labelForField(box)->sizeHint().height());
+    } else
       form->setWidget(form->rowCount(), QFormLayout::FieldRole, box);
     boxes.append({name, box});
   }
@@ -6189,7 +6192,8 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
           common.contains(preferred->currentData().toString())))
       labels.append(preferred->currentText());
     const bool valid = !labels.isEmpty();
-    buttons->button(QDialogButtonBox::Ok)->setEnabled(valid);
+    auto *ok = buttons->button(QDialogButtonBox::Ok);
+    ok->setEnabled(valid);
     glyph->setIcon(icon(valid ? QStringLiteral("strings")
                               : QStringLiteral("message_warning")));
     status->setToolTip(labels.join(QStringLiteral(", ")));
@@ -6203,6 +6207,8 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
                           .arg(labels.size() - count));
     else
       status->setText(tr("Encodings: %1").arg(count));
+    setStatusTone(*status, valid ? QString() : QStringLiteral("miss"));
+    ok->setAccessibleDescription(valid ? QString() : status->text());
   };
   for (auto &box : boxes)
     connect(box.second, &QCheckBox::toggled, &dialog, update);

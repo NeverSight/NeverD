@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.171"
+  version: "1.172"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Show differences as labeled values. Compare real defaults before stress cases and check what moves while a result is pending."
+  changelog: "Read the last word of wrapped diagnostics, keep related metadata together, and check feedback as a selection disappears and returns."
 ---
 # Qt UI Design
 
@@ -39,6 +39,9 @@ its origin should still be legible. Check the shortcut against the
 field behind it, not the window. Filter a full list to one row, then
 none and back. Watch the column edges as the scrollbar disappears.
 Check that a hit in the middle of a name doesn't move its suffix.
+Read the last word of a wrapped diagnostic in the actual window. A fully
+visible row can still end in an ellipsis. Narrow the window until a group
+of values moves to another line, then widen it again.
 In narrow panes,
 compare two long titles that differ only at the end. After browsing a
 preview and backing out, check the original cursor and selection, not

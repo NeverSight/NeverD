@@ -8,6 +8,7 @@
 
 #include "../Config.h"
 #include "Icons.h"
+#include "ReviewAppearance.h"
 #include "SettingsKeys.h"
 #include "SoftwareUpdateDialog.h"
 #include "Theme.h"
@@ -478,6 +479,8 @@ void SoftwareUpdateTests::releaseNotesFitWrappedText() {
   using neverd::gui::Theme;
   QFETCH(int, choice);
   QFETCH(bool, longNotes);
+  neverd::gui::test::ReviewLanguage language;
+  QVERIFY(language.install());
   auto &theme = Theme::instance();
   const auto restore = qScopeGuard(
       [&theme, previous = theme.choice()] { theme.setChoice(previous); });
@@ -538,11 +541,18 @@ void SoftwareUpdateTests::releaseNotesFitWrappedText() {
   // Align the visible edge: text in normal themes, outline in high contrast.
   auto *skip = dialog.findChild<QPushButton *>("updateSkip");
   QVERIFY(skip && skip->isVisible());
+  auto *versions = dialog.findChild<QLabel *>("updateVersions");
+  auto *detail = dialog.findChild<QLabel *>("updateDetail");
+  QVERIFY(versions && detail);
+  const auto original = dialog.layoutDirection();
+  dialog.resize(qMax(dialog.width(), dialog.sizeHint().width()),
+                dialog.height());
   for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
     dialog.setLayoutDirection(direction);
     dialog.layout()->activate();
-    auto *versions = dialog.findChild<QLabel *>("updateVersions");
-    QVERIFY(versions);
+    QCOMPARE(versions->geometry().center().y(),
+             detail->geometry().center().y());
+    QVERIFY(!versions->geometry().intersects(detail->geometry()));
     QCOMPARE(versions->alignment().testFlag(Qt::AlignRight),
              direction == Qt::RightToLeft);
     QStyleOptionButton option;
@@ -558,6 +568,21 @@ void SoftwareUpdateTests::releaseNotesFitWrappedText() {
       QCOMPARE(edge.left(), notes->x());
     QVERIFY(dialog.rect().contains(skip->geometry()));
   }
+  // A narrow window gives the metadata its own row before squeezing the
+  // version pair. Keep the notes and the actions below the wrapped lines.
+  dialog.setLayoutDirection(original);
+  dialog.resize(340, dialog.height());
+  QCoreApplication::processEvents();
+  QVERIFY(!versions->geometry().intersects(detail->geometry()));
+  const int natural =
+      detail->fontMetrics().size(Qt::TextSingleLine, detail->text()).width();
+  if (versions->width() + natural > notes->width())
+    QVERIFY(versions->geometry().bottom() < detail->y());
+  QVERIFY(detail->height() >= detail->heightForWidth(detail->width()));
+  QVERIFY(detail->geometry().bottom() < notes->y());
+  QVERIFY(notes->geometry().bottom() < primary->y());
+  if (!captures.isEmpty() && !longNotes)
+    QVERIFY(dialog.grab().save(prefix + "-narrow.png"));
 }
 
 QTEST_MAIN(SoftwareUpdateTests)

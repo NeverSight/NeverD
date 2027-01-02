@@ -1,6 +1,7 @@
 #include "ExtensionsView.h"
 
 #include "../Config.h"
+#include "../ResourceLimits.h"
 #include "EmptyState.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -109,14 +110,17 @@ QString queryIcon(const QString &id) {
 ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
     : QWidget(parent), session_(session) {
   auto *layout = new QHBoxLayout(this);
-  layout->setContentsMargins(0, 0, 0, 0);
+  // Inset the pair once so the result and the list share a bottom edge.
+  layout->setContentsMargins(4, 4, 4, 4);
   auto *splitter = new QuerySplitter(this);
+  splitter->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   auto *left = new QWidget(splitter);
   auto *leftLayout = new QVBoxLayout(left);
-  leftLayout->setContentsMargins(4, 4, 4, 4);
+  leftLayout->setContentsMargins(0, 0, 0, 0);
   // Start keyboard navigation in the queries, not on Import. Create the
   // list first in the focus chain, but keep the commands above it visually.
   list_ = new QListWidget(left);
+  list_->setProperty("readPanel", true);
   setFocusProxy(list_);
   auto *buttonRow = new QueryCommands(left);
   buttonRow->layout()->setContentsMargins(0, 0, 0, 0);
@@ -145,6 +149,7 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
   activateOnReturn(*list_);
   leftLayout->addWidget(list_, 1);
   result_ = new QPlainTextEdit(splitter);
+  result_->setProperty("readPanel", true);
   result_->setMinimumWidth(
       ::neverd::limits::gui_config::kExtensionsViewMinimumPaneWidth);
   result_->setReadOnly(true);
@@ -169,7 +174,7 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
     result_->setAccessibleDescription(empty ? hint->text() : QString());
   };
   connect(result_, &QPlainTextEdit::textChanged, hint, showHint);
-  keepTranslated(*this, [this, splitter, buttonRow, leftLayout, showHint] {
+  keepTranslated(*this, [this, splitter, buttonRow, showHint] {
     import_->setText(tr("Import queries…"));
     import_->setIconText(import_->text());
     run_->setText(tr("Run"));
@@ -178,10 +183,9 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
     list_->setToolTip(tr("Run built-in analysis queries or import query "
                          "definitions from a JSON file."));
     showHint();
-    const auto margins = leftLayout->contentsMargins();
     const int contents =
         std::max(list_->sizeHint().width(), buttonRow->measureLabels());
-    splitter->setListWidth(contents + margins.left() + margins.right());
+    splitter->setListWidth(contents);
   });
   connect(import_, &QAction::triggered, this, &ExtensionsView::importManifest);
   connect(run_, &QAction::triggered, this, &ExtensionsView::run);

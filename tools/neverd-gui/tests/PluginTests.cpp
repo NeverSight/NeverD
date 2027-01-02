@@ -204,6 +204,8 @@ private slots:
   }
 
   void taskActionsStayWithTheirPluginAndSelectedResult() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     QTemporaryDir directory;
     QFile helper(QStringLiteral(TEST_GUI_SDK "/neverd_gui_plugin.py"));
     QVERIFY(helper.copy(directory.filePath("neverd_gui_plugin.py")));
@@ -261,6 +263,8 @@ raise SystemExit(run(handler))
     auto *tree = pane.findChild<QTreeWidget *>(QStringLiteral("pluginTasks"));
     auto *title = pane.findChild<QLabel *>(QStringLiteral("pluginTaskTitle"));
     auto *owner = pane.findChild<QLabel *>(QStringLiteral("pluginTaskOwner"));
+    auto *status = pane.findChild<QLabel *>("pluginTaskStatus");
+    auto *views = pane.findChild<QTabWidget *>("pluginResultViews");
     auto *image =
         pane.findChild<QPushButton *>(QStringLiteral("pluginImportImage"));
     auto *showLog =
@@ -269,6 +273,9 @@ raise SystemExit(run(handler))
         pane.findChild<QPlainTextEdit *>(QStringLiteral("pluginTaskLog"));
     QVERIFY(management && actions && tree && title && owner && image &&
             showLog && log);
+    QVERIFY(status && views);
+    QVERIFY(tree->property("readPanel").toBool());
+    QVERIFY(log->property("readPanel").toBool());
     QVERIFY(!management->isAncestorOf(image));
     QVERIFY(actions->isAncestorOf(image));
     QVERIFY(actions->isHidden());
@@ -305,11 +312,15 @@ raise SystemExit(run(handler))
         qEnvironmentVariable("NEVERD_PLUGIN_GROUP_SCREENSHOT_DIR");
     if (!screenshotDirectory.isEmpty())
       QVERIFY(QDir().mkpath(screenshotDirectory));
-    for (const auto mode : {Theme::Mode::Dark, Theme::Mode::Light}) {
-      Theme::instance().setMode(mode);
-      Theme::instance().apply();
-      const auto suffix = mode == Theme::Mode::Dark ? QStringLiteral("dark")
-                                                    : QStringLiteral("light");
+    auto &theme = Theme::instance();
+    const auto saved = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(saved); });
+    for (auto choice :
+         {Theme::Choice::Dark, Theme::Choice::Light, Theme::Choice::System,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight}) {
+      theme.setChoice(choice);
+      theme.apply();
+      const auto suffix = Theme::choiceName(choice);
       pane.resize(1000, 720);
       tree->setCurrentItem(imageItem);
       QCOMPARE(title->text(), QStringLiteral("Build recovered image"));
@@ -321,6 +332,15 @@ raise SystemExit(run(handler))
       QVERIFY(!log->toPlainText().contains("report log"));
       showLog->setChecked(false);
       QCoreApplication::processEvents();
+      QVERIFY(views->currentWidget() &&
+              views->currentWidget()->property("readPanel").toBool());
+      QVERIFY(!title->geometry().intersects(status->geometry()));
+      QVERIFY(qAbs(title->geometry().center().y() -
+                   status->geometry().center().y()) <= 1);
+      const auto leading = [](QWidget *w) {
+        return w->isRightToLeft() ? w->geometry().right() : w->x();
+      };
+      QCOMPARE(leading(title), leading(owner));
       if (!screenshotDirectory.isEmpty())
         QVERIFY(pane.grab().save(screenshotDirectory + "/image-" + suffix +
                                  ".png"));
@@ -345,6 +365,7 @@ raise SystemExit(run(handler))
       imageItem->parent()->setExpanded(true);
       pane.resize(340, 900);
       QCoreApplication::processEvents();
+      QVERIFY(!title->geometry().intersects(status->geometry()));
       QVERIFY(tree->columnWidth(0) >=
               ::neverd::limits::gui::plugin::kTaskTreeNameInitialWidth);
       for (auto *button : actions->findChildren<QPushButton *>())
