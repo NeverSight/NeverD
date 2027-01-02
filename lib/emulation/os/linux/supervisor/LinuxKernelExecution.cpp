@@ -72,6 +72,7 @@ constexpr struct {
 } HeapArguments[] = {
     {"slab_buckets", &KernelHeap::NodeABI::SlabBuckets},
     {"kvmalloc_align_arg", &KernelHeap::NodeABI::KVMallocAlign},
+    {"krealloc_zero_tail", &KernelHeap::NodeABI::KreallocZeroTail},
     {"kvmalloc_requires_gfp_kernel",
      &KernelHeap::NodeABI::KVMallocRequiresGFPKernel}};
 
@@ -453,7 +454,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     if (auto E =
             keys(*H, {"size", "fill", "vmalloc_size", "kmalloc_caches",
                       "linked_imports", "slab_buckets", "kvmalloc_align_arg",
-                      "kvmalloc_requires_gfp_kernel"}))
+                      "kvmalloc_requires_gfp_kernel", "krealloc_zero_tail"}))
       return std::move(E);
     if (auto E = positive(*H, "size", C.HeapSize,
                           limits::emulation::kLinuxKernelMaxHeap))
@@ -485,6 +486,8 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
         C.HeapNode.*Field = *B;
       }
     }
+    if (C.HeapNode.KreallocZeroTail && C.GKI)
+      return failure("choose gki or heap.krealloc_zero_tail");
     if (C.HeapNode.KVMallocRequiresGFPKernel && (!C.VmallocSize || C.GKI))
       return failure("heap.kvmalloc_requires_gfp_kernel requires "
                      "heap.vmalloc_size without gki");

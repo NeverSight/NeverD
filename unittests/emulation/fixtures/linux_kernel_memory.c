@@ -134,6 +134,65 @@ extern void *kmalloc_large_node(Word, unsigned, int);
 extern void *__kmalloc_large_node_noprof(Word, unsigned, int);
 extern void kfree(void *);
 
+extern Word ksize(const void *);
+extern void *krealloc(const void *, Word, unsigned);
+extern void *krealloc_noprof(const void *, Word, unsigned);
+extern void *krealloc_node_align_noprof(const void *, Word, Word, unsigned,
+                                        int);
+extern void *devm_kmalloc(void *, Word, unsigned);
+
+Word guest_resize(Word mode) {
+  if (mode == 2)
+    return ksize(vmalloc(65));
+  if (mode == 3)
+    return (Word)krealloc(devm_kmalloc((void *)0x1000, 27, 0), 100, 0);
+  if (mode == 4)
+    return (Word)krealloc_node_align_noprof(0, 32, 3, 0, -1);
+  if (mode == 5)
+    return (Word)krealloc_node_align_noprof(0, 32, 8, 0, 0);
+
+  void *empty = krealloc(0, 0, 0);
+  if ((Word)empty != 16 || ksize(0) || ksize(empty))
+    return 1;
+  unsigned char *a = krealloc(empty, 19, 0x100);
+  if (!a || ksize(a) != 32 || a[18])
+    return 2;
+  if (mode == 6)
+    return ksize(a + 1);
+  if (mode == 7) {
+    kfree(a);
+    return (Word)krealloc(a, 19, 0);
+  }
+  if (mode == 8)
+    return (Word)krealloc(a, 67, 0x8000);
+  a[0] = 71;
+  a[18] = 55;
+  a[31] = 13;
+  if (krealloc_noprof(a, 17, 0x100) != a || a[0] != 71 ||
+      a[18] != (mode == 1 ? 55 : 0) || a[31] != (mode == 1 ? 13 : 0))
+    return 3;
+  if (mode == 9) {
+    kvfree_sensitive(a, 18);
+    return 4;
+  }
+  if (krealloc(a, 21, 0) != a || ksize(a) != 32)
+    return 5;
+  a[31] = 37;
+  if (krealloc_noprof(a, ~(Word)0, 0) || ksize(a) != 32 || a[31] != 37)
+    return 6;
+  unsigned char *b = krealloc_node_align_noprof(a, 65, 64, 0x100, -1);
+  if (!b || b == a || ((Word)b & 63) || ksize(b) != 128 || b[0] != 71 ||
+      b[31] != 37 || b[32] || b[64])
+    return 7;
+  if ((Word)krealloc(b, 0, 0) != 16)
+    return 8;
+  a = krealloc(0, 19, 0);
+  if (!a || a[0] != 165)
+    return 9;
+  kvfree_sensitive(a, 19);
+  return 42;
+}
+
 extern Word *bitmap_alloc(unsigned, unsigned);
 extern Word *bitmap_zalloc(unsigned, unsigned);
 extern Word *bitmap_alloc_node(unsigned, unsigned, int);

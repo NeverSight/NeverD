@@ -2021,6 +2021,7 @@ functions never service a call.
 | `down_read`, `down_write`, `up_read`, `up_write`, `downgrade_write` | [Exercise a reader-writer semaphore](#exercise-a-reader-writer-semaphore) |
 | `__kmalloc`, `__kmalloc_noprof`, `kfree`, `kfree_sensitive`, `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kstrdup`, `kstrndup` | Optional private allocation arena |
 | `vmalloc`, `vzalloc`, `vcalloc`, `is_vmalloc_addr`, `vfree` and variants | [Virtual kernel pages](#allocate-virtual-kernel-pages) |
+| `ksize`, `krealloc`, `krealloc_noprof`, `krealloc_node_align_noprof` | [Resize ordinary allocations](#resize-ordinary-kernel-allocations) |
 | `bitmap_alloc`, `bitmap_zalloc`, `bitmap_alloc_node`, `bitmap_zalloc_node`, `bitmap_free` | [Whole guest words in the private heap](#allocate-kernel-bitmaps) |
 | `__kmalloc_node`, `kvmalloc_node`, `kvmalloc_node_noprof`, `__kmalloc_node_noprof`, `__kvmalloc_node_noprof`, `kvfree`, `kvfree_sensitive` | [Private heap with an explicit node ABI](#select-a-node-allocation-abi) |
 | `bitmap_parse` | [Hexadecimal groups, partial writes and bit limits](#parse-a-hexadecimal-bitmap) |
@@ -9207,6 +9208,35 @@ counts both arenas in live blocks, failures, bytes and peak usage.
   variant clears at most the requested length. No physical page lookup,
   reclaim, asynchronous freeing or user mapping is modeled.
 
+### Resize ordinary kernel allocations
+
+On i386, x86-64 and arm64, `ksize` reports the private allocator's
+capacity. A 96-byte `kmalloc_caches` slot exposes 96 bytes even if its
+backing block spans 128 bytes. Outside the declared caches this model
+uses the buddy block size, with a minimum of 16 bytes. Null and
+`ZERO_SIZE_PTR` have zero capacity.
+
+[`krealloc` and `krealloc_noprof`](https://github.com/torvalds/linux/blob/v6.12/mm/slab_common.c#L1129-L1206)
+keep the pointer if the new request fits, update the tracked length for
+`kvfree_sensitive` and copy the old capacity on a move. A zero request
+frees the object and returns `ZERO_SIZE_PTR`. If the heap is full the
+call returns null and the old object stays live. Only ordinary, live
+base pointers are accepted. Managed, virtual and driver-owned allocations
+require their own lifetime rules.
+[`krealloc_node_align_noprof`](https://github.com/torvalds/linux/blob/v6.18/mm/slub.c#L6506-L6636)
+also takes a power-of-two alignment up to `max(16, new_size)` and
+`NUMA_NO_NODE`. Zone, no-fail and strict-node requests are unsupported.
+
+With `__GFP_ZERO`, an in-place resize clears the tail between the new
+length and capacity. Use zeroing flags consistently from the first
+allocation. For a non-GKI kernel following the
+[older keep-tail behavior](https://github.com/torvalds/linux/blob/v6.1/mm/slab_common.c#L1251-L1306),
+set `heap.krealloc_zero_tail` to `false`. Omit the override with `gki`.
+This model excludes debug slab tracking and system-wide zero-on-alloc.
+To check a failed growth, a move and the final release, call
+`guest_resize(0)` in `memory-O2.ko` with `{"size":4096,"fill":165}` as
+`heap`. Expect `0x2A` and no live allocation.
+
 ### Allocate kernel bitmaps
 
 The [bitmap allocators](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L681-L709)
@@ -9325,7 +9355,9 @@ for `heap_function` and `heap_caches`.
 
 - Supported direct imports are `__kmalloc`, `__kmalloc_noprof`,
   `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kfree`, `kfree_sensitive` and
-  the [virtual heap helpers](#allocate-virtual-kernel-pages). The
+  the [virtual heap helpers](#allocate-virtual-kernel-pages).
+  [Resizing](#resize-ordinary-kernel-allocations) and
+  [bitmap allocation](#allocate-kernel-bitmaps) are also available. The
   [node allocation helpers](#select-a-node-allocation-abi) can also be
   selected with their exact argument layout.
 - Selecting `kmem_cache_alloc_trace`, `kmalloc_trace` or

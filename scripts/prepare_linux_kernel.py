@@ -780,7 +780,8 @@ def check_io_mappings(arch, env):
 
 
 def check_heap(heap, arch, page=None):
-    flags = {"slab_buckets", "kvmalloc_align_arg", "kvmalloc_requires_gfp_kernel"}
+    flags = {"slab_buckets", "kvmalloc_align_arg", "kvmalloc_requires_gfp_kernel",
+             "krealloc_zero_tail"}
     fields = flags | {"size", "fill", "vmalloc_size", "kmalloc_caches", "linked_imports"}
     if not isinstance(heap, dict) or heap.keys() - fields:
         raise ValueError("expected a heap configuration")
@@ -4258,6 +4259,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("entry_abi requires an explicit non-init i386 target and a supported ABI")
     if "heap" in env:
         check_heap(env["heap"], arch, env.get("kernel_page_size", page))
+        if "krealloc_zero_tail" in env["heap"] and (gki_from_image or "gki" in env):
+            raise ValueError("choose gki or heap.krealloc_zero_tail")
         if ("kvmalloc_requires_gfp_kernel" in env["heap"] and
                 (gki_from_image or "gki" in env)):
             raise ValueError("choose gki or heap.kvmalloc_requires_gfp_kernel")

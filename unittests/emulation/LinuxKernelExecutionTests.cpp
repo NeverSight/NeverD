@@ -341,6 +341,7 @@ protected:
   void checkMemoryPages();
   void checkNodeHeap();
   void checkBitmapStorage();
+  void checkHeapResize();
   void checkKvmallocFallback();
   void checkVirtualHeap();
   void checkLargeHeap();
@@ -9427,6 +9428,87 @@ void LinuxKernelExecution::checkBitmapStorage() {
           << Stop.Diagnostic;
     }
   }
+}
+
+TEST_P(LinuxKernelExecution, KreallocPreservesObjectsAndRejectsForeignStorage) {
+  checkHeapResize();
+}
+TEST_P(LinuxI386Execution, KreallocPreservesObjectsAndRejectsForeignStorage) {
+  checkHeapResize();
+}
+
+void LinuxKernelExecution::checkHeapResize() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  const char *Errors[] = {"",
+                          "",
+                          "live ordinary",
+                          "live ordinary",
+                          "alignment",
+                          "NUMA_NO_NODE",
+                          "live ordinary",
+                          "live ordinary",
+                          "no-fail",
+                          "length exceeds"};
+  for (auto File : {"memory-O0.ko", "memory-O2.ko"}) {
+    SCOPED_TRACE(File);
+    for (unsigned Mode = 0; Mode < std::size(Errors); ++Mode) {
+      SCOPED_TRACE(Mode);
+      auto F =
+          R"(,"symbol":"guest_resize","arguments":[)" + std::to_string(Mode) +
+          R"(],"kernel_page_size":4096,"heap":{"size":4096,"fill":165,"vmalloc_size":4096)";
+      if (Mode == 1)
+        F += R"(,"krealloc_zero_tail":false)";
+      F += "}";
+      if (!Mode && !I386)
+        F += R"(,"gki":"android13-5.10")";
+      auto Scene = create(File, F);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      auto &H = *Root.getObject("heap");
+      if (Mode >= 2) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+        EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+            << Stop.Diagnostic;
+        EXPECT_EQ(H.getString("live"),
+                  Mode == 4 || Mode == 5 || Mode == 7 ? "0x0" : "0x1");
+        continue;
+      }
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      EXPECT_EQ(H.getString("failed"), "0x1");
+      EXPECT_EQ(H.getString("allocations"), "0x3");
+      EXPECT_EQ(H.getString("frees"), "0x3");
+      EXPECT_EQ(H.getString("peak_bytes"), "0xA0");
+      EXPECT_EQ(H.getString("live"), "0x0");
+    }
+  }
+
+  for (auto File : {"cache-O0.ko", "cache-O2.ko"}) {
+    std::string Options =
+        R"(,"symbol":"guest_resize_cache","heap":{"size":4096,"fill":165,"kmalloc_caches":[{"offset":)";
+    Options += I386 ? "4" : "8";
+    Options += R"(,"size":96}]})";
+    auto Scene = create(File, Options);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto &H = *Root.getObject("heap");
+    EXPECT_EQ(H.getString("allocations"), "0x2");
+    EXPECT_EQ(H.getString("live"), "0x0");
+  }
+  if (I386)
+    return;
+  auto Bad = create(
+      "memory-O2.ko",
+      R"(,"gki":"android14-6.1","symbol":"guest_resize","heap":{"size":4096,"fill":0,"krealloc_zero_tail":false})");
+  ASSERT_FALSE(bool(Bad));
+  EXPECT_NE(llvm::toString(Bad.takeError()).find("krealloc_zero_tail"),
+            std::string::npos);
 }
 
 TEST_P(LinuxKernelExecution, KvmallocFallbackHonorsTheSelectedKernel) {

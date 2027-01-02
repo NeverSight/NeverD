@@ -3116,6 +3116,19 @@ class ModuleImageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires debugfs off"):
             module_options(self.kernel, self.module, opts)
 
+    def test_krealloc_tail_policy_is_explicit_only_without_gki(self):
+        heap = dict(size=4096, fill=165)
+        opts = {"environment": dict(heap=heap)}
+        for zero in (True, False):
+            heap["krealloc_zero_tail"] = zero
+            result = module_options(self.kernel, self.module, opts)
+            self.assertEqual(result["environment"]["heap"], heap)
+            with self.assertRaisesRegex(ValueError, "choose gki"):
+                module_options(self.kernel, self.module, opts, gki_from_image=True)
+        heap["krealloc_zero_tail"] = 0
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            module_options(self.kernel, self.module, opts)
+
     def test_kvmalloc_flags_follow_one_policy(self):
         heap = dict(size=4096, fill=165, vmalloc_size=12288)
         opts = {"environment": dict(heap=heap, kernel_page_size=4096)}

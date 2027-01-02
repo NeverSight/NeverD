@@ -193,6 +193,7 @@ struct KernelHeap {
   // also takes an alignment. Neither change renames the import.
   struct NodeABI {
     std::optional<bool> SlabBuckets, KVMallocAlign, KVMallocRequiresGFPKernel;
+    std::optional<bool> KreallocZeroTail;
   } Node;
   uint64_t Size = 0;
   uint64_t VmallocSize = 0;
@@ -216,7 +217,9 @@ struct KernelHeap {
     PendingSocketBuffer
   };
   struct Allocation {
-    uint64_t Block, Requested;
+    // Buddy extent, valid request, and kmalloc object size. A declared
+    // cache can expose e.g. 96 bytes in a 128-byte allocator block.
+    uint64_t Block, Requested, Capacity;
     Allocator Source;
     std::optional<uint64_t> Device;
   };
@@ -240,6 +243,11 @@ struct KernelHeap {
   bool isVmallocAddress(uint64_t Address) const {
     return Address - vmallocBase() < VmallocSize;
   }
+  static bool resizeHelper(llvm::StringRef Name);
+  llvm::Expected<uint64_t> resize(ExecutionBackend &CPU, const IntegerABI &ABI,
+                                  llvm::StringRef Name,
+                                  const uint64_t (&Args)[3],
+                                  uint64_t &Transferred);
   static bool bitmapHelper(llvm::StringRef Name);
   llvm::Expected<uint64_t> allocateBitmap(ExecutionBackend &CPU,
                                           llvm::StringRef Name,

@@ -890,6 +890,14 @@ i386、x86-64 和 arm64 可用 `device-O2.ko` 的 `guest_probe`。下面的配�
 - [`vmalloc_array`、`vcalloc` 以及双下划线形式](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L733-L771) 接收元素数和单个元素大小。双下划线形式还接收标志。`vzalloc`、`vcalloc` 或 `__GFP_ZERO` 会清零，否则使用 `heap.fill`。零字节、乘法溢出和连续空间不足返回空指针。要求特定内存区、指定节点或保证成功时停止调用。
 - [`is_vmalloc_addr`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L74-L79) 按虚拟区地址范围判断，包含空闲页。`vfree` 接受尚未释放的虚拟块首地址或空指针。`kfree` 拒绝虚拟块。[`kvfree` 和 `kvfree_sensitive`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L654-L678) 可以释放来自两区的普通来宾分配，清零长度上限是原始请求字节数。当前不模拟物理页查找、回收、异步释放或用户映射。
 
+### 调整普通内核分配的大小
+
+i386、x86-64 和 arm64 上的 `ksize` 返回来宾分配器提供的容量。`kmalloc_caches` 的 96 字节槽即使占用 128 字节的底层块，也只报告 96 字节。其他普通分配按伙伴系统的块大小计算，最小 16 字节。空指针和 `ZERO_SIZE_PTR` 返回 0。
+
+[`krealloc` 和 `krealloc_noprof`](https://github.com/torvalds/linux/blob/v6.12/mm/slab_common.c#L1129-L1206) 在容量足够时保留指针，更新 `kvfree_sensitive` 可用的长度。需要搬迁时复制旧容量内的内容。长度为零会释放对象并返回 `ZERO_SIZE_PTR`。空间不足时返回空指针，旧对象仍然有效。已有对象必须是普通分配的起始地址，拒绝托管对象、虚拟分配和由其他驱动接口持有的对象。[`krealloc_node_align_noprof`](https://github.com/torvalds/linux/blob/v6.18/mm/slub.c#L6506-L6636) 另需传入不超过 `max(16, new_size)` 的二次幂对齐值和 `NUMA_NO_NODE`。不支持指定内存区、不允许失败或严格指定节点。
+
+使用 `__GFP_ZERO` 原地调整时，会清零新长度到容量末尾的字节。请从首次分配起持续使用清零标志。若非 GKI 内核采用[旧版保留尾部的行为](https://github.com/torvalds/linux/blob/v6.1/mm/slab_common.c#L1251-L1306)，可设 `heap.krealloc_zero_tail` 为 `false`。指定 `gki` 后省略此项。不模拟调试版 slab 的原始长度记录或系统级分配清零策略。用 `{"size":4096,"fill":165}` 作为 `heap`，调用 `memory-O2.ko` 的 `guest_resize(0)`，可验证扩容失败、搬迁和最终释放。预期返回 `0x2A`，没有遗留分配。
+
 ### 分配内核位图
 
 [位图分配](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L681-L709)使用普通客户堆。`bitmap_alloc`、`bitmap_zalloc` 取 32 位无符号位数和标志。`bitmap_alloc_node`、`bitmap_zalloc_node` 还要求 `NUMA_NO_NODE` 且未设置 `__GFP_THISNODE`。位数按客户机 `unsigned long` 向上取整，i386 对最大的 31 个位数加 31 时发生 32 位回绕。零字请求返回 `ZERO_SIZE_PTR`，清零版本追加 `__GFP_ZERO`。`bitmap_free` 使用 `kfree` 的所有权规则，接受空指针和 `ZERO_SIZE_PTR`。这五个符号也可用于 `heap.linked_imports`。
@@ -971,7 +979,7 @@ python3 scripts/prepare_linux_kernel.py --kernel "$fixtures/X64-linked-heap.elf"
 
 依赖读取填充值 165 和清零字节，主模块仍从内核读取 5 和 3。`init_status` 应为 42248（`0xA508`）。来宾堆分配和释放各两次，没有在用块。可在主模块或 `dependencies` 对应条目的 `declared_imports` 中查看 `heap_function` 和 `heap_caches`。
 
-- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kfree`、`kfree_sensitive` 和[内核虚拟页辅助函数](#分配内核虚拟页)。还可以按实际的参数布局指定[带 NUMA 节点参数的分配接口](#选择带-numa-节点参数的分配接口)。
+- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kfree`、`kfree_sensitive` 和[内核虚拟页辅助函数](#分配内核虚拟页)。也支持[调整普通内核分配的大小](#调整普通内核分配的大小)和[位图分配](#分配内核位图)。还可以按实际的参数布局指定[带 NUMA 节点参数的分配接口](#选择带-numa-节点参数的分配接口)。
 - 选择 `kmem_cache_alloc_trace`、`kmalloc_trace` 或 `__kmalloc_cache_noprof` 时同时选中该模块的 `kmalloc_caches` 引用。按上节填写准确的槽位。选用缓存的模块共享这张表，内核的代码和数据保持原样。
 
 ### 绑定内核并重放总线驱动注册

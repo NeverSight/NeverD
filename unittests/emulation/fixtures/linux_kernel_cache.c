@@ -17,6 +17,21 @@ extern void *kmalloc_trace(struct Cache *, unsigned, Word);
 extern void *__kmalloc_cache_noprof(struct Cache *, unsigned, Word);
 extern void kfree(void *);
 
+extern Word ksize(const void *);
+extern void *krealloc(const void *, Word, unsigned);
+
+int guest_resize_cache(void) {
+  unsigned char *a = kmalloc_trace(kmalloc_caches[1], 0, 70);
+  if (!a || ksize(a) != 96 || krealloc(a, 95, 0) != a)
+    return 1;
+  a[95] = 37;
+  unsigned char *b = krealloc(a, 97, 0x100);
+  if (!b || a == b || ksize(b) != 128 || b[95] != 37 || b[96])
+    return 2;
+  kfree(b);
+  return 42;
+}
+
 int guest_allocations(void) {
   struct Cache *Small = kmalloc_caches[1], *Large = kmalloc_caches[11];
   if (!Small || !Large || Small == Large || kmalloc_caches[0])

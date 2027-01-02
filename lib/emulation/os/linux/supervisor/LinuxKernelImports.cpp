@@ -65,6 +65,7 @@ llvm::Error LinkedHeapImports::decode(const llvm::json::Value &V,
                  *Name != "kmemdup_nul" && *Name != "kvfree" &&
                  *Name != "kvfree_sensitive" &&
                  !KernelHeap::bitmapHelper(*Name) &&
+                 !KernelHeap::resizeHelper(*Name) &&
                  !KernelHeap::nodeHelper(*Name) &&
                  KernelHeap::vmallocHelper(*Name).empty())
         return failure("unsupported linked heap function: " + *Name);

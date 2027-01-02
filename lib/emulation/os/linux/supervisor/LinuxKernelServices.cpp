@@ -318,10 +318,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                   true)
            .Default(false) &&
       !TimeHelper && !Delay && !DeviceLog && !Probe && Virtual.empty() &&
-      !KernelHeap::nodeHelper(Name) && Name != "dev_driver_string" &&
-      !KernelDMI::handles(Name) && !KernelFirmware::isRequest(Name) &&
-      !KernelIOMappings::handles(Name) && !KernelTimers::handles(Name) &&
-      !KernelDeferredWork::handles(Name) &&
+      !KernelHeap::nodeHelper(Name) && !KernelHeap::resizeHelper(Name) &&
+      Name != "dev_driver_string" && !KernelDMI::handles(Name) &&
+      !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
+      !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
     return failure("unsupported i386 kernel helper: " + Name);
   auto Return = [&](llvm::Expected<uint64_t> Value) -> llvm::Error {
@@ -885,6 +885,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       return Heap.release(CPU, Args[0], 0, Transferred);
     return Return(Heap.allocateBitmap(CPU, Name, Args, Transferred));
   }
+  if (KernelHeap::resizeHelper(Name))
+    return Return(Heap.resize(CPU, ABI, Name, Args, Transferred));
   if (KernelHeap::nodeHelper(Name))
     return Return(Heap.allocateNode(CPU, ABI, Name, Args, Transferred));
   if (Name == "__kmalloc" || Name == "__kmalloc_noprof")

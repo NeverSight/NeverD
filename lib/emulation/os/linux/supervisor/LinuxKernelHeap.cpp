@@ -212,7 +212,8 @@ KernelHeap::allocateVirtualBlock(ExecutionBackend &CPU, uint64_t Count,
   }
   if (auto E = initialize(CPU, Address, Block, Zero ? 0 : Fill, Transferred))
     return std::move(E);
-  Live.emplace(Address, Allocation{Block, Count, Allocator::Virtual, {}});
+  Live.emplace(Address,
+               Allocation{Block, Count, Block, Allocator::Virtual, {}});
   InUse += Block;
   Peak = std::max(Peak, InUse);
   ++Allocations;
@@ -291,8 +292,11 @@ KernelHeap::allocateFromCache(ExecutionBackend &CPU, uint64_t Handle,
     return failure("allocation needs a declared kmalloc_caches slot");
   if (Count && (!*Count || *Count > Cache->second))
     return failure("allocation size does not fit the declared kmalloc cache");
-  return allocate(CPU, Count.value_or(Cache->second), Flags, Transferred, {},
-                  Allocator::Guest, Cache->second);
+  auto P = allocate(CPU, Count.value_or(Cache->second), Flags, Transferred, {},
+                    Allocator::Guest, Cache->second);
+  if (P && *P)
+    Live.at(*P).Capacity = Cache->second;
+  return P;
 }
 
 llvm::Expected<uint64_t>
@@ -332,7 +336,7 @@ KernelHeap::allocate(ExecutionBackend &CPU, uint64_t Count, uint32_t Flags,
     Block /= 2;
     Free[Block].insert(Address + Block);
   }
-  Live.emplace(Address, Allocation{Block, Count, Source, Device});
+  Live.emplace(Address, Allocation{Block, Count, Block, Source, Device});
   if (Device) {
     ++Managed;
     ++ManagedLive;
@@ -341,6 +345,100 @@ KernelHeap::allocate(ExecutionBackend &CPU, uint64_t Count, uint32_t Flags,
   Peak = std::max(Peak, InUse);
   ++Allocations;
   return Address;
+}
+
+bool KernelHeap::resizeHelper(llvm::StringRef Name) {
+  return Name == "ksize" || Name == "krealloc" || Name == "krealloc_noprof" ||
+         Name == "krealloc_node_align_noprof";
+}
+
+llvm::Expected<uint64_t> KernelHeap::resize(ExecutionBackend &CPU,
+                                            const IntegerABI &ABI,
+                                            llvm::StringRef Name,
+                                            const uint64_t (&Args)[3],
+                                            uint64_t &Transferred) {
+  const auto Address = Args[0], Count = Args[1];
+  Allocation *Old = nullptr;
+  if (Address > ZeroSizePtr) {
+    auto I = Live.find(Address);
+    if (I == Live.end() || I->second.Source != Allocator::Guest ||
+        I->second.Device)
+      return failure(Name + " requires a live ordinary kernel allocation");
+    Old = &I->second;
+  }
+  if (Name == "ksize")
+    return Old ? Old->Capacity : 0;
+
+  if (!Count) {
+    if (auto E = release(CPU, Address, 0, Transferred))
+      return std::move(E);
+    return ZeroSizePtr;
+  }
+  uint32_t Flags = Args[2];
+  if (Name == "krealloc_node_align_noprof") {
+    // With regparm(3) the flags and node both arrive on the stack.
+    auto SP = CPU.readRegister(ABI.info().StackPointer);
+    if (!SP)
+      return SP.takeError();
+    auto GFP = ABI.readArgument(CPU, (*SP)[0], 3);
+    if (!GFP)
+      return GFP.takeError();
+    auto NodeID = ABI.readArgument(CPU, (*SP)[0], 4);
+    if (!NodeID)
+      return NodeID.takeError();
+    Flags = *GFP;
+    if (uint32_t(*NodeID) != UINT32_MAX)
+      return failure("krealloc requires NUMA_NO_NODE");
+    // Matching allocateNode, only accept alignments the arena always honors.
+    if (!std::has_single_bit(Args[2]) ||
+        Args[2] > std::max<uint64_t>(16, Count))
+      return failure("unsupported krealloc alignment");
+  }
+  if (Flags & (GFPZones | GFPNoFail | GFPThisNode))
+    return failure("unsupported krealloc zone, no-fail or node policy");
+  if (!Old)
+    return allocate(CPU, Count, Flags, Transferred);
+
+  const uint64_t Capacity = Old->Capacity;
+  if (Count <= Capacity) {
+    // Use the ordinary non-debug slab contract. A zeroed resize clears
+    // the unused tail, not previously written bytes inside the new extent.
+    if ((Flags & GFPZero) && Count < Capacity &&
+        Node.KreallocZeroTail.value_or(true))
+      if (auto E = initialize(CPU, Address + Count, Capacity - Count, 0,
+                              Transferred))
+        return std::move(E);
+    Old->Requested = Count;
+    return Address;
+  }
+
+  // A failed request must leave the original live and byte-for-byte intact.
+  // Establish space before rounding an untrusted size or charging the copy.
+  if (Free.lower_bound(Count) == Free.end()) {
+    ++Failed;
+    return 0;
+  }
+  const auto Block = std::bit_ceil(std::max<uint64_t>(Count, 16));
+  if (Block + 2 * Capacity > kLinuxKernelMaxServiceBytes - Transferred)
+    return failure("krealloc transfer budget exhausted");
+  auto Allowed = CPU.canAccess(Address, Capacity, Read);
+  if (!Allowed)
+    return Allowed.takeError();
+  if (!*Allowed)
+    return failure("krealloc source is not readable");
+  std::vector<uint8_t> Bytes(Capacity);
+  if (auto E = CPU.read(Address, Bytes))
+    return std::move(E);
+  Transferred += Capacity;
+  auto Dest = allocate(CPU, Count, Flags, Transferred);
+  if (!Dest || !*Dest)
+    return Dest;
+  if (auto E = CPU.write(*Dest, Bytes))
+    return llvm::joinErrors(std::move(E), release(CPU, *Dest, 0, Transferred));
+  Transferred += Capacity;
+  if (auto E = release(CPU, Address, 0, Transferred))
+    return std::move(E);
+  return *Dest;
 }
 
 llvm::Error KernelHeap::release(ExecutionBackend &CPU, uint64_t Address,
