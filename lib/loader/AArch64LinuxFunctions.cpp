@@ -2491,9 +2491,29 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
                                    Entry == aarch64::kBTI_JC);
     }
   }
-  if (PreviouslyPublished && (!PossibleTypeTail || !Region.Storage.empty()) &&
-      (!Region.Storage.empty() || !Region.Patches.empty()))
-    S.Size = 0;
+  // A selector only makes the bytes unstable: when neither installed path
+  // proves a tighter boundary, the stated span still bounds the body. The
+  // span carries that loose information only where the bytes alone could
+  // not close exactly at it; publishing an identical number would assert a
+  // tightness the mutation defeats. Storage inside the span positively
+  // contradicts it instead, so the raw span cannot survive a failed proof.
+  if (PreviouslyPublished &&
+      (!Region.Storage.empty() || !Region.Patches.empty())) {
+    bool LooseSpan = Region.Storage.empty();
+    if (Layout != ExtentLayout::Plain && !Region.Patches.empty() &&
+        Region.Storage.empty() && S.Size == OwnedSpan) {
+      Symbol Probe;
+      Probe.Addr = S.Addr;
+      Probe.IsFunc = S.IsFunc;
+      ExtentWalk Scratch;
+      walkExtent<ExtentLayout::Plain>(E, {}, Probe, Limit, Boundary, false,
+                                      Scratch, nullptr, nullptr,
+                                      AllowZeroFiller);
+      LooseSpan = Probe.Size != OwnedSpan;
+    }
+    if (!LooseSpan)
+      S.Size = 0;
+  }
   // Zero filler after a closed body is linker padding, not an instruction
   // that must be reachable. Only an alternative owner needs this proof:
   // publishAlternativeEntries can create its symbol before any length is
