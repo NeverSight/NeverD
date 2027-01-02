@@ -1965,6 +1965,80 @@ def check_cfi_external_storage(neverd, folder):
                     assert re.search(r"\bvoid dest\((?:void)?\)", text), text
 
 
+def check_alternative_tail_storage(neverd, folder):
+    # The default B leaves the owner for a separate function. Installing
+    # the NOP instead reaches the complete body after the selector.
+    base, entry = 0x612000, 0x640
+    storage = entry + 20
+    path = folder / "tail-storage.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    good = ("forward", "backward", "run", "padded", "checksum")
+    for case in (*good, "interior", "unknown", "storage", "gap", "unclosed",
+                 "no-pad", "skip", "other-exit", "unbounded", "not-nop",
+                 "bad-padding", "fallback-storage", "call-storage",
+                 "fallback-call", "indirect-call"):
+        fallback = 0x540 if case == "backward" else 0x780
+        target = {"interior": fallback + 4, "unknown": fallback + 0x20,
+                  "storage": storage}.get(case, fallback)
+        after = storage + (8 if case in ("gap", "run") else 4)
+        software = [BTI, add_w0(2), NOP if case == "unbounded" else RET]
+        if case in ("padded", "bad-padding"):
+            padding = NOP if case == "padded" else add_w0(3)
+            software = [BTI, cbz_w1(fallback + 4, fallback + 16), RET, padding, RET]
+        elif case == "fallback-storage":
+            software[1] = branch(fallback + 4, storage)
+        elif case == "fallback-call":
+            software[1] = branch(fallback + 4, storage) | 0x80000000
+        elif case == "checksum":
+            software = [BTI, 0xD360FC42, 0x0B020000, RET]  # add the upper half of len
+        following = fallback + 4 * len(software)
+        names = ("Tcrc32_be", "Tcrc32_be_base") if case == "checksum" else ("Tdispatch", "tsoftware")
+        labels = [(entry, names[0]), (after, "Tnext"),
+                  (fallback, names[1]), (following, "Tfollowing")]
+        records = [(entry + 4, storage + (4 if case in ("run", "gap") else 0), 9, 4)]
+        if case == "run":
+            labels.append((0x500, "Tearlier"))
+            records.append((0x504, storage, 10, 4))
+        data = make_image(0x1800, extra_symbols=labels, extra_records=records)
+        struct.pack_into("<3I", data, 0x500, BTI, NOP, RET)
+        body = [BTI, branch(entry + 4, target), cbz_w1(entry + 8, entry + 16), add_w0(1), RET]
+        if case == "no-pad":
+            body[0] = NOP
+        elif case == "skip":
+            body[2] = branch(entry + 8, entry + 16)
+        elif case == "other-exit":
+            body[2] = cbz_w1(entry + 8, fallback)
+        elif case == "call-storage":
+            body[3] = branch(entry + 12, storage) | 0x80000000
+        elif case == "indirect-call":
+            body[3] = 0xD63F0100  # blr x8
+        elif case == "checksum":
+            body[2:4] = [0x0B020000, add_w0(1)]  # add the low half of len, then one
+        elif case == "unclosed":
+            body[-1] = NOP
+        struct.pack_into("<5I", data, entry, *body)
+        struct.pack_into("<2I", data, storage, add_w0(3) if case in ("not-nop", "gap") else NOP, NOP)
+        struct.pack_into("<2I", data, after, BTI, RET)
+        struct.pack_into(f"<{len(software)}I", data, fallback, *software)
+        struct.pack_into("<2I", data, following, BTI, RET)
+        path.write_bytes(data)
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
+        sizes = {int(r["addr"], 16) - base: r["size"] for r in rows}
+        assert sizes.get(entry, 0) == (storage - entry if case in good else 0), (case, sizes)
+        if case != "gap":
+            assert storage not in sizes, (case, sizes)
+        if case in good:
+            assert sizes[fallback] == following - fallback, (case, sizes)
+            assert after - 4 not in sizes, (case, sizes)
+        if case == "checksum":
+            output = folder / "checksum.c"
+            for text in kernel_sources(neverd, opts, base + entry, output):
+                assert "__alternative_applied" in text and "__builtin_trap" not in text, text
+                for name in ("crc32_be", "crc32_be_base"):
+                    assert re.search(rf"\buint32_t\s+{name}\(uint32_t(?:\s+\w+)?,\s*"
+                                     r"uint8_t\s*\*(?:\s*\w+)?,\s*uint64_t(?:\s+\w+)?\)", text), text
+
+
 def check_named_inline_storage(neverd, folder):
     # A non-control record doesn't publish its owner by itself. Require
     # the same entry and exit evidence for a fresh name and a typed name.
@@ -15049,6 +15123,7 @@ def main():
             check_cfi_destinations(args.neverd, Path(directory))
             check_cfi_inline_storage(args.neverd, Path(directory))
             check_cfi_external_storage(args.neverd, Path(directory))
+            check_alternative_tail_storage(args.neverd, Path(directory))
             check_named_inline_storage(args.neverd, Path(directory))
             check_cfi_landing(args.neverd, Path(directory))
             check_saved_boot_link(args.neverd, Path(directory))
