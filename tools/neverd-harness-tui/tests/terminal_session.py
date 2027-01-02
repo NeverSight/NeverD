@@ -428,6 +428,27 @@ def exercise(tui, cli, root, server):
         print("Provider setup kept the draft notice intact at 28 columns and restored it at 125.",
               flush=True)
         print("Attaching and pressing F5 together kept the same notice and draft.", flush=True)
+        # This profile has history and a draft, but no matching usage snapshot.
+        reopened.write(b"\x10/preview\r")
+        reopened.expect("Next message context", "Measured after the first request",
+                        "Draft attachments", "Context timeline")
+        reopened.write(b"\r")
+        report = reopened.expect("Context · Not measured yet", "Verified outputs")
+        assert "Next input estimate" not in report and "Compactions:" not in report, report
+        reopened.write(b"\x1b")
+        reopened.expect("Draft attachments", "Context timeline")
+        reopened.write(b"\x1b[B\r")
+        reopened.expect("Draft attachments", evidence_id)
+        reopened.write(b"\x1b")
+        reopened.expect("Context timeline", "Draft attachments", absent=(evidence_id,))
+        # Escape returned to the same row. Enter should reopen its evidence.
+        reopened.write(b"\r")
+        reopened.expect("Draft attachments", evidence_id)
+        reopened.write(b"\x1b")
+        reopened.expect("Context timeline", "Draft attachments")
+        reopened.write(b"\x1b")
+        reopened.expect("1 attached", "line two.", "F9", "API URL")
+        print("Context preview reopened the same evidence without inventing token counts.", flush=True)
         reopened.quit()
     workspace = Workspace(cli, server, other)
     try:

@@ -646,14 +646,14 @@ private:
 
   // Attachments, compaction, context transfer and costs.
   void reviewProtection(QVariantMap snapshot, QVariantMap source);
-  void nextContext();
+  void nextContext(bool selectAttachments = false);
   void compact();
   void compactionSources(QVariantMap snapshot, QVariantMap changes);
   void publicDraft(QVariantMap preview, QStringList ids = {}, int selected = 0);
   void costReport(QVariantMap tariff = {});
   void usageAlert();
   void contextMenu();
-  void attachmentPicker(const QVariantMap &selected = {});
+  void draftAttachments(Action back, const QVariantMap &selected = {});
   void reference(QVariantMap row, bool draft, Action back);
   void addImages(const QString &initial, Action back, bool preview = false);
   void viewImage(const QVariantMap &row, bool draft, Action back,

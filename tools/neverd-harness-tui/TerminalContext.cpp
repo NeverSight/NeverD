@@ -131,13 +131,30 @@ void WorkspaceScreen::contextMenu() {
   }
 }
 
-void WorkspaceScreen::attachmentPicker(const QVariantMap &selected) {
+void WorkspaceScreen::draftAttachments(Action back,
+                                       const QVariantMap &selected) {
   const auto items = attachments();
   if (items.isEmpty()) {
-    chat();
+    back();
     return;
   }
-  picker(TerminalText::tr("Draft attachments"));
+  const auto title = TerminalText::tr("Draft attachments");
+  if (!imageCount(items)) {
+    QStringList entries;
+    for (const auto &item : items) {
+      const auto row = item.toMap();
+      QStringList lines{field(row, "kind") + "  " + field(row, "title"),
+                        field(row, "path"), field(row, "evidenceId"),
+                        field(row, "text")};
+      lines.removeAll({});
+      entries << lines.join("\n");
+    }
+    reader(title, entries.join("\n\n"));
+    Back = std::move(back);
+    return;
+  }
+  picker(title);
+  Back = back;
   for (const auto &item : items) {
     const auto row = item.toMap();
     const auto kind = field(row, "kind");
@@ -151,8 +168,8 @@ void WorkspaceScreen::attachmentPicker(const QVariantMap &selected) {
              field(row, "width") + "×" + field(row, "height");
     if (row == selected)
       Selected = static_cast<int>(Choices.size());
-    choose(name, [this, row] {
-      reference(row, true, [this, row] { attachmentPicker(row); });
+    choose(name, [this, row, back] {
+      reference(row, true, [this, row, back] { draftAttachments(back, row); });
     });
   }
 }
@@ -303,16 +320,28 @@ void WorkspaceScreen::attachObject() {
     Feedback = guiText("ProjectSidebar", "No analysis objects yet");
 }
 
-void WorkspaceScreen::nextContext() {
+void WorkspaceScreen::nextContext(bool selectAttachments) {
   const auto snapshot = Client.previewNextContext(isSide());
   const auto context = usage();
-  const auto summary =
-      guiText("ContextMeter", "%1 / %2 tokens")
-          .arg(field(context, "tokens"), field(context, "window"));
+  auto summary = guiText("ContextMeter", "Measured after the first request");
+  if (context.contains("tokens") && context.value("trigger").toLongLong() > 0) {
+    const auto format =
+        context.value("estimated").toBool()
+            ? guiText("ContextMeter", "%1 / %2 tokens · Estimated")
+            : guiText("ContextMeter", "%1 / %2 tokens");
+    summary = format.arg(field(context, "tokens"), field(context, "trigger"));
+  }
   picker(guiText("ContextMeter", "Next message context") + "  ·  " + summary);
   choose(guiText("ContextMeter",
                  "Context timeline · Sending does not prove recall."),
          [this, snapshot] { previewReport(snapshot); });
+  if (const auto count = attachments().size()) {
+    if (selectAttachments)
+      Selected = static_cast<int>(Choices.size());
+    choose(TerminalText::tr("Draft attachments") + "  ·  " +
+               QString::number(count),
+           [this] { draftAttachments([this] { nextContext(true); }); });
+  }
   choose(guiText("ChatComposer", "Compact conversation"),
          [this] { compact(); });
   if (context.value("textOnlyHistory").toBool())
@@ -328,28 +357,35 @@ void WorkspaceScreen::nextContext() {
 void WorkspaceScreen::previewReport(QVariantMap snapshot) {
   const auto data = usage();
   QStringList rows;
-  rows << guiText("ContextMeter",
-                  "Context: %1 tokens, %2 left before compaction")
-              .arg(field(data, "tokens"), field(data, "remainingToCompaction"));
-  rows << guiText("ContextMeter", "Next input estimate: %1 tokens")
-              .arg(field(snapshot.value("projection").toMap(), "tokens"));
+  if (data.contains("tokens"))
+    rows << guiText("ContextMeter",
+                    "Context: %1 tokens, %2 left before compaction")
+                .arg(field(data, "tokens"),
+                     field(data, "remainingToCompaction"));
+  else
+    rows << guiText("ContextMeter", "Context · Not measured yet");
+  const auto projection = snapshot.value("projection").toMap();
+  if (projection.contains("tokens"))
+    rows << guiText("ContextMeter", "Next input estimate: %1 tokens")
+                .arg(field(projection, "tokens"));
   if (data.value("imageTokenEstimate").toLongLong() > 0)
     rows << guiText("ContextMeter", "Images · About %1 tokens")
                 .arg(field(data, "imageTokenEstimate"));
-  rows << guiText("ContextMeter", "Compactions: %1")
-              .arg(field(data, "compactions"));
-  if (!snapshot.value("summary").toBool())
-    rows << guiText("ContextMeter", "No summary");
-  else
-    rows << guiText("ContextMeter", "Summary through message %1")
-                .arg(field(snapshot, "through"));
-  const auto resume = snapshot.value("resume").toMap();
-  rows
-      << guiText(
-             "ContextMeter",
-             "Verified outputs: %1 · Review originals: %2 · Removable pins: %3")
-             .arg(field(resume, "verified"), field(resume, "needsOriginal"),
-                  field(resume, "protectedCount"));
+  if (data.contains("compactions"))
+    rows << guiText("ContextMeter", "Compactions: %1")
+                .arg(field(data, "compactions"));
+  if (!snapshot.isEmpty()) {
+    if (!snapshot.value("summary").toBool())
+      rows << guiText("ContextMeter", "No summary");
+    else
+      rows << guiText("ContextMeter", "Summary through message %1")
+                  .arg(field(snapshot, "through"));
+    const auto resume = snapshot.value("resume").toMap();
+    rows << guiText("ContextMeter", "Verified outputs: %1 · Review originals: "
+                                    "%2 · Removable pins: %3")
+                .arg(field(resume, "verified"), field(resume, "needsOriginal"),
+                     field(resume, "protectedCount"));
+  }
   rows << usageSummary(data.value("sessionTotals").toMap()) << "";
   for (const auto &item : snapshot.value("entries").toList()) {
     const auto row = item.toMap();

@@ -93,10 +93,20 @@ Subscriptions manage their own routing.
    page. Enter or Down moves to the next match and Up moves to the previous
    one. Esc closes search. Use **A** to attach the displayed evidence to the
    current draft, or Esc to keep reading the chat.
-4. Check the draft using `/preview`. Ask the follow-up and press F5.
-   To explore independently, use **Ctrl-B** to open a side chat. While
+4. Press **Ctrl-P**, type `/preview` and press Enter. Choose **Draft
+   attachments** to check the evidence ID. Esc returns to the preview,
+   then to the draft. You can also open `/attachments` directly from
+   Ctrl-P. Both commands leave the draft intact. Ask the follow-up and
+   press **F5**.
+5. To explore independently, use **Ctrl-B** to open a side chat. While
    composing there, Esc returns to the main chat. Each has its own draft,
    queue, attachments and model overrides.
+
+The context preview compares usage with the threshold for compaction,
+as in the Harness GUI. A new model profile can have a saved conversation
+without a matching measurement. The preview says when usage is unavailable
+and only shows a next-input estimate when the runtime supplies one.
+You can still inspect the saved messages and draft attachments.
 
 The status line shows output tokens per second (TPS) when space and timing
 data allow. A tilde marks an estimate. The last reading stays visible during

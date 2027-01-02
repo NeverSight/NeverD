@@ -1456,22 +1456,8 @@ void WorkspaceScreen::actions() {
   if (paused() && !pending().isEmpty())
     chooseResume(TerminalText::tr("Resume paused queue"));
   if (!attachments().isEmpty()) {
-    command("attachments", TerminalText::tr("View draft attachments"), [this] {
-      if (imageCount(attachments())) {
-        attachmentPicker();
-        return;
-      }
-      QStringList entries;
-      for (const auto &item : attachments()) {
-        const auto row = item.toMap();
-        QStringList lines{field(row, "kind") + "  " + field(row, "title"),
-                          field(row, "path"), field(row, "evidenceId"),
-                          field(row, "text")};
-        lines.removeAll({});
-        entries << lines.join("\n");
-      }
-      reader(TerminalText::tr("Draft attachments"), entries.join("\n\n"));
-    });
+    command("attachments", TerminalText::tr("View draft attachments"),
+            [this] { draftAttachments([this] { chat(); }); });
     command("detach", TerminalText::tr("Remove a draft attachment…"), [this] {
       picker(TerminalText::tr("Choose the attachment to remove"));
       for (const auto &item : attachments()) {

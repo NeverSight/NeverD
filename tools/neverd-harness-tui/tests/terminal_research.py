@@ -1,6 +1,7 @@
 """Exercise research controls and verify that review and cancellation never send a request."""
 
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -53,9 +54,11 @@ def exercise(tui, cli, root, server):
         view.write(F5)
         view.expect("Use an idle chat with full access")
         command(view, "batch", "Batch scripts", "Review scripts", "batch.json")
-        command(view, "preview", "Next message context", "Context timeline")
+        preview = command(view, "preview", "Next message context", "Context timeline",
+                          re.compile(r"\d+ / [1-9]\d* tokens"))
+        assert "Draft attachments" not in preview, preview
         view.write(b"\r")
-        view.expect("Next input estimate", "Compactions")
+        view.expect(re.compile(r"Next input estimate: \d+ tokens"), re.compile(r"Compactions: \d+"))
         command(view, "compact", "Keep message", "Summary focus")
         view.write(b"\r")
         view.expect("Y Confirm", "The original conversation stays intact")
