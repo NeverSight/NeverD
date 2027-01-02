@@ -901,10 +901,17 @@ loader keeps the original address and does not infer a body length or
 publish a new export.
 
 Kernel exports come from ordered `__ksymtab` and `__ksymtab_gpl` records.
-For arm64 flat
-images recovered boundary symbols locate those tables and their CRC arrays
-inside read-only storage. Some Linux 6.1 and later kernels include only
-text kallsyms. When the kernel version and read-only interval are known,
+On flat arm64 images the recovered linker boundaries locate these tables
+and their CRC arrays in read-only storage. Older images such as Android
+3.18 can use [two absolute pointers](https://github.com/torvalds/linux/blob/v3.18/include/linux/export.h)
+per entry. NeverD translates both pointers from the verified `_text`
+address to the loaded image. The value can identify zero-filled storage
+inside the boot allocation. The name must point into the file-backed
+string pool. These records have no namespace. When present, each CRC
+occupies the low 32 bits of a zero-extended 64-bit slot. If the pointer
+and relative formats both match, the loader rejects the table.
+
+Some Linux 6.1 and later kernels include only text kallsyms. When the kernel version and read-only interval are known,
 the loader can recover a unique pair of sorted PREL32 tables followed by
 one CRC per record and a contiguous string pool. Both runs must agree
 with independent text labels. Missing evidence, conflicting candidates or

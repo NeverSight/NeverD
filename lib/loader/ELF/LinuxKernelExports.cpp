@@ -58,19 +58,30 @@ bool validName(llvm::StringRef Name) {
 // each field's own address. i386 can instead store absolute 32-bit pointers.
 constexpr size_t Record = 3 * sizeof(uint32_t);
 
+// Linux v3.18 include/linux/export.h uses two native pointers. An arm64
+// Image may be loaded away from _text, including at a base of zero.
+struct ExportLayout {
+  enum Encoding { Relative32, Absolute32, Arm64Pointers } Kind;
+  va_t LinkedText = 0;
+  uint64_t ImageSize = 0;
+};
+
 bool readTable(const BinaryImage &Image, const Section &Table,
-               const Section &Strings, const Section *Text, bool Relative,
+               const Section &Strings, const Section *Text, ExportLayout Layout,
                const Section *Versions, std::vector<LinuxKernelExport> &Entries,
                LinuxExportReader Read) {
+  const bool Pointers = Layout.Kind == ExportLayout::Arm64Pointers;
+  const unsigned Word = Pointers ? 8 : 4;
+  const size_t Stride = Pointers ? 2 * Word : Record;
   if (Table.Type != llvm::ELF::SHT_PROGBITS || Table.isExecutable() ||
-      Table.Size != Table.FileSz || Table.Size % Record ||
-      Table.Size / Record > Strings.Size ||
-      Table.Size / Record >
+      Table.Size != Table.FileSz || Table.Size % Stride ||
+      Table.Size / Stride > Strings.Size ||
+      Table.Size / Stride >
           limits::loader::kMaxLinuxKernelSymbols - Entries.size())
     return false;
   const auto Symbols = Read(Table);
   const auto Names = Read(Strings);
-  if (Symbols.Bytes.size() != Table.Size || Symbols.VA % 4 ||
+  if (Symbols.Bytes.size() != Table.Size || Symbols.VA % Word ||
       Symbols.VA > InvalidVA - Table.Size ||
       Names.Bytes.size() != Strings.Size || Names.VA > InvalidVA - Strings.Size)
     return false;
@@ -78,16 +89,23 @@ bool readTable(const BinaryImage &Image, const Section &Table,
   if (Versions && Versions->Size) {
     if (Versions->Type != llvm::ELF::SHT_PROGBITS || Versions->isExecutable() ||
         Versions->Size != Versions->FileSz ||
-        Versions->Size != Table.Size / Record * 4)
+        Versions->Size != Table.Size / Stride * Word)
       return false;
     auto Values = Read(*Versions);
-    if (Values.VA % 4 || Values.Bytes.size() != Versions->Size)
+    if (Values.VA % Word || Values.Bytes.size() != Versions->Size)
       return false;
     CRCs = Values.Bytes.data();
   }
   const auto Reference = [&](uint64_t At) -> va_t {
+    if (Pointers) {
+      const auto Linked = readLE<uint64_t>(Symbols.Bytes.data() + At);
+      if (Linked < Layout.LinkedText ||
+          Linked - Layout.LinkedText >= Layout.ImageSize)
+        return InvalidVA;
+      return Image.Base + (Linked - Layout.LinkedText);
+    }
     const auto Value = readLE<uint32_t>(Symbols.Bytes.data() + At);
-    if (!Relative)
+    if (Layout.Kind == ExportLayout::Absolute32)
       return Value;
     const int64_t Delta = static_cast<int32_t>(Value);
     const va_t Base = Symbols.VA + At;
@@ -96,9 +114,11 @@ bool readTable(const BinaryImage &Image, const Section &Table,
       return InvalidVA;
     return Base + Delta;
   };
-  const auto PerCPU = Relative && !Text ? linuxX86PerCPU(Image) : std::nullopt;
+  const auto PerCPU = Layout.Kind == ExportLayout::Relative32 && !Text
+                          ? linuxX86PerCPU(Image)
+                          : std::nullopt;
   llvm::StringRef Previous;
-  for (uint64_t At = 0; At < Table.Size; At += Record) {
+  for (uint64_t At = 0; At < Table.Size; At += Stride) {
     auto Address = Reference(At);
     if (Address == InvalidVA && PerCPU) {
       // A PREL32 value from the top of the address space can cross
@@ -109,11 +129,13 @@ bool readTable(const BinaryImage &Image, const Section &Table,
       if (Offset < PerCPU->Storage->Size)
         Address = Offset;
     }
-    const auto Name = exportString(Names, Reference(At + 4));
+    if (Pointers && Address == InvalidVA)
+      return false;
+    const auto Name = exportString(Names, Reference(At + Word));
     // asm-generic/export.h in 6.1 emits a literal zero for assembly
     // exports, including on PREL32 targets.
     llvm::StringRef Namespace;
-    if (readLE<uint32_t>(Symbols.Bytes.data() + At + 8)) {
+    if (!Pointers && readLE<uint32_t>(Symbols.Bytes.data() + At + 8)) {
       const auto Space = exportString(Names, Reference(At + 8));
       if (!Space)
         return false;
@@ -133,8 +155,13 @@ bool readTable(const BinaryImage &Image, const Section &Table,
         return false;
     }
     std::optional<uint32_t> Version;
-    if (CRCs)
-      Version = readLE<uint32_t>(CRCs + At / Record * 4);
+    if (CRCs) {
+      const auto *Slot = CRCs + At / Stride * Word;
+      // Early Kbuild stored each u32 CRC in an unsigned long.
+      if (Pointers && readLE<uint32_t>(Slot + 4))
+        return false;
+      Version = readLE<uint32_t>(Slot);
+    }
     Entries.push_back({*Name, Address, Version, Namespace});
   }
   return true;
@@ -209,6 +236,7 @@ std::optional<FlatTables> checkFlatRun(const BinaryImage &Image,
 struct Tables {
   const Section *Names = nullptr, *Public = nullptr, *GPL = nullptr;
   const Section *PublicCRC = nullptr, *GPLCRC = nullptr, *Text = nullptr;
+  std::optional<va_t> FlatLinkBase;
 
   bool fromELF(const BinaryImage &Image) {
     for (const auto &S : Image.Sections) {
@@ -261,6 +289,7 @@ struct Tables {
     S.VA = Last;
     S.Size = S.FileSz = End - Last;
     Names = &S;
+    FlatLinkBase = Meta.LinkedTextBase;
     return true;
   }
 
@@ -274,7 +303,7 @@ struct Tables {
         return {S.VA, {Data, size_t(S.Size)}};
       return {};
     };
-    auto Read = [&](bool Relative, std::vector<LinuxKernelExport> &Out) {
+    auto Read = [&](ExportLayout Layout, std::vector<LinuxKernelExport> &Out) {
       for (const auto &[Table, CRC] :
            {std::pair{Public, PublicCRC}, std::pair{GPL, GPLCRC}}) {
         if (!Table || !Table->Size) {
@@ -282,17 +311,28 @@ struct Tables {
             return false;
           continue;
         }
-        if (!readTable(Image, *Table, *Names, TextOnly ? Text : nullptr,
-                       Relative, TextOnly ? nullptr : CRC, Out, Region))
+        if (!readTable(Image, *Table, *Names, TextOnly ? Text : nullptr, Layout,
+                       TextOnly ? nullptr : CRC, Out, Region))
           return false;
       }
       return !Out.empty();
     };
     std::vector<LinuxKernelExport> Entries;
-    const bool Relative = Read(true, Entries);
-    if (Image.Arch == Arch::X86) {
+    const bool Relative = Read({ExportLayout::Relative32}, Entries);
+    std::optional<ExportLayout> Other;
+    if (Image.Arch == Arch::X86)
+      Other = ExportLayout{ExportLayout::Absolute32};
+    else if (Image.Arch == Arch::AArch64 && FlatLinkBase && *FlatLinkBase) {
+      // The boot allocation also contains zero-filled data. Use it for
+      // pointer bounds, while requiring file bytes for names and records.
+      const auto Size = aarch64LinuxImageSize(Image.Raw);
+      if (Size && Size >= Image.Raw.size() &&
+          Size <= InvalidVA - *FlatLinkBase && Size <= InvalidVA - Image.Base)
+        Other = ExportLayout{ExportLayout::Arm64Pointers, *FlatLinkBase, Size};
+    }
+    if (Other) {
       std::vector<LinuxKernelExport> Absolute;
-      if (Read(false, Absolute) == Relative)
+      if (Read(*Other, Absolute) == Relative)
         return {};
       if (!Relative)
         Entries = std::move(Absolute);

@@ -519,6 +519,90 @@ TEST(LinuxKernelExports, Arm64GlobalDefinitionNeedsBothTablesAndCode) {
   EXPECT_TRUE(linuxArm64TextDefinitions(Image, Entry).empty());
 }
 
+TEST(LinuxKernelExports, Arm64AbsolutePairsUseTheLinkedTextAndBootSize) {
+  // Old Android kernels store unsigned long CRC slots and omit namespaces.
+  // Include a zero-filled object outside the file and a suffix in the pool.
+  for (const auto Base : {uint64_t(0), uint64_t(0x400000), ARMBase}) {
+    SCOPED_TRACE(Base);
+    std::string B(0x400, 0);
+    nativePut(B, 0, 0x14000010, 4);
+    nativePut(B, 16, 0x2000, 8);
+    nativePut(B, 56, 0x644d5241, 4);
+    auto Pair = [&](unsigned At, unsigned Value, unsigned Name) {
+      nativePut(B, At, ARMBase + Value, 8);
+      nativePut(B, At + 8, ARMBase + Name, 8);
+    };
+    Pair(0x200, 0x100, 0x248);
+    Pair(0x210, 0x1ff8, 0x24e);
+    Pair(0x220, 0x180, 0x24f);
+    nativePut(B, 0x230, 0x87654321, 8);
+    nativePut(B, 0x238, 11, 8);
+    nativePut(B, 0x240, 13, 8);
+    B.replace(0x248, 11, "alpha\0zeta\0", 11);
+
+    BinaryImage Image;
+    Image.Base = Base;
+    Image.Arch = Arch::AArch64;
+    Image.Format = BinaryFormat::Raw;
+    Image.Raw.assign(B.begin(), B.end());
+    auto &S = Image.addSegment("Image", Base, 0x2000);
+    S.Data.assign(B.begin(), B.end());
+    S.FileSz = S.Data.size();
+    auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+    Meta->ReadOnlyData = {Base + 0x200, Base + 0x300};
+    Meta->LinkedTextBase = ARMBase;
+    Meta->ExportBoundaries = {{"__start___ksymtab", Base + 0x200},
+                              {"__stop___ksymtab", Base + 0x220},
+                              {"__start___ksymtab_gpl", Base + 0x220},
+                              {"__stop___ksymtab_gpl", Base + 0x230},
+                              {"__start___kcrctab", Base + 0x230},
+                              {"__stop___kcrctab", Base + 0x240},
+                              {"__start___kcrctab_gpl", Base + 0x240},
+                              {"__stop___kcrctab_gpl", Base + 0x248}};
+    Image.AArch64LinuxKernel = Meta;
+    auto Entries = linuxKernelExports(Image);
+    ASSERT_EQ(Entries.size(), 3u);
+    EXPECT_EQ(Entries[0].Name, "alpha");
+    EXPECT_EQ(Entries[0].Version, 0x87654321u);
+    EXPECT_EQ(Entries[0].Address, Base + 0x100);
+    EXPECT_EQ(Entries[1].Name, "zeta");
+    EXPECT_EQ(Entries[1].Version, 11u);
+    EXPECT_EQ(Entries[1].Address, Base + 0x1ff8);
+    EXPECT_EQ(Entries[2].Name, "eta");
+    EXPECT_EQ(Entries[2].Version, 13u);
+    EXPECT_TRUE(Entries[2].Namespace.empty());
+    EXPECT_EQ(Entries[2].Address, Base + 0x180);
+    auto Reject = [&](unsigned At, uint64_t Value) {
+      SCOPED_TRACE(At);
+      auto Corrupt = B;
+      nativePut(Corrupt, At, Value, 8);
+      S.Data.assign(Corrupt.begin(), Corrupt.end());
+      EXPECT_TRUE(linuxKernelExports(Image).empty());
+      S.Data.assign(B.begin(), B.end());
+    };
+    Reject(0x200, ARMBase - 1);
+    Reject(0x220, ARMBase + 0x2000);
+    Reject(0x208, ARMBase + 0x230);
+    Reject(0x218, ARMBase + 0x248);
+    Reject(0x228, ARMBase + 0x248);
+    Reject(0x240, uint64_t(1) << 32);
+    Meta->LinkedTextBase.reset();
+    EXPECT_TRUE(linuxKernelExports(Image).empty());
+    Meta->LinkedTextBase = ARMBase;
+    Image.Raw[56] = 0;
+    EXPECT_TRUE(linuxKernelExports(Image).empty());
+    Image.Raw[56] = 'A';
+    Meta->ExportBoundaries["__stop___kcrctab_gpl"] -= 4;
+    EXPECT_TRUE(linuxKernelExports(Image).empty());
+    for (auto &Entry : Meta->ExportBoundaries)
+      if (Entry.first.find("kcrctab") != std::string::npos)
+        Entry.second = Base + 0x230;
+    Entries = linuxKernelExports(Image);
+    ASSERT_EQ(Entries.size(), 3u);
+    EXPECT_FALSE(Entries[0].Version);
+  }
+}
+
 TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {
   auto B = strippedKernel(Arch::AArch64);
   nativePut(B, 0x224, 7, 4);
