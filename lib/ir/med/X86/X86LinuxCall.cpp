@@ -8938,7 +8938,8 @@ struct GuardRead {
 // Follow the branch predicate back to its own load, not merely to the
 // nearest read in the block. Flag copies and shifts may be different on
 // the two paths. Do not look through another memory operation or call.
-std::optional<GuardRead> guardRead(MedBlock &B) {
+std::optional<GuardRead> guardRead(MedBlock &B,
+                                   bool ResolveComparedField = false) {
   if (B.Succs.size() != 2 || B.Ops.empty())
     return std::nullopt;
   const auto &Term = B.Ops.back();
@@ -9005,7 +9006,9 @@ std::optional<GuardRead> guardRead(MedBlock &B) {
         Pointer = &B.Ops[--I].Inputs[0];
       if (Other && Other->Size != Op.Output.Size)
         return std::nullopt;
-      if (Pointer->isConst() || Other)
+      // A self-link check compares the loaded value to its full address.
+      // Only a retry comparing two samples needs both field addresses split.
+      if (Pointer->isConst() || (Other && !ResolveComparedField))
         return GuardRead{&Op, Pointer, 0, Other};
       // A field address can be computed afresh for each load. Compare
       // the same-width SSA base and displacement, not the address temps.
@@ -9022,7 +9025,7 @@ std::optional<GuardRead> guardRead(MedBlock &B) {
       if (Pointer->Kind != MedVar::Reg && Pointer->Kind != MedVar::Temp &&
           Pointer->Kind != MedVar::Param)
         return std::nullopt;
-      return GuardRead{&Op, Pointer, Displacement};
+      return GuardRead{&Op, Pointer, Displacement, Other};
     }
     default:
       return std::nullopt;
@@ -10287,25 +10290,27 @@ void preserveX86LinuxObservations(MedFunc &Func, const BinaryImage &Image) {
       continue;
     const auto Kind = Site->Inputs[0].ConstVal;
     // A lockless reader need not call a lock helper at all. Require a
-    // PAUSE backedge and a distinct retry edge comparing the same global
-    // word with the exact SSA value tested by the polling loop.
+    // PAUSE backedge and a distinct retry edge comparing the same word
+    // (global or field) with the exact SSA value tested by the polling loop.
     if (Kind == unsigned(Intrinsic::Pause) && Exit.Preds.size() == 1 &&
         Exit.Succs.size() == 1 && Exit.Preds.front() == Exit.Succs.front()) {
       auto *Header = block(Exit.Preds.front());
       if (!Header || !Header->ExceptionalPreds.empty())
         continue;
       auto Start = guardRead(*Header);
-      if (!Start || Start->Compared || !Start->Pointer->isConst() ||
+      if (!Start || Start->Compared ||
           Start->Load->Output.Size != sizeof(uint32_t))
         continue;
       for (int Id : Header->Preds) {
         auto *P = block(Id);
         if (!P || P == &Exit || P == Header)
           continue;
-        auto Retry = guardRead(*P);
+        auto Retry = guardRead(*P, /*ResolveComparedField=*/true);
         if (Retry && Retry->Compared &&
             Retry->Compared->Size == Start->Load->Output.Size &&
             *Retry->Compared == Start->Load->Output &&
+            Retry->Pointer->Size == Start->Pointer->Size &&
+            Retry->Displacement == Start->Displacement &&
             *Retry->Pointer == *Start->Pointer) {
           Start->Load->SourceObserved = true;
           Retry->Load->SourceObserved = true;
