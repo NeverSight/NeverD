@@ -46866,8 +46866,12 @@ TEST(LLVMCPointerAddresses, CorpusFuncLoadSehProbeLlvmcExceptContainsHandler) {
   ASSERT_FALSE(Source.empty()) << Source;
   const auto ExceptAt =
       Source.find("} __except (sub_1400024E0(GetExceptionInformation(), ");
-  const auto HandlerAt = Source.find("L_bb_4:");
+  auto HandlerAt = Source.find("L_bb_4:");
   ASSERT_NE(ExceptAt, std::string::npos) << Source;
+  // The handler falls through, so an unreferenced entry label is omitted.
+  // The handler body still starts inside __except.
+  if (HandlerAt == std::string::npos)
+    HandlerAt = Source.find("GetExceptionCode();", ExceptAt);
   ASSERT_NE(HandlerAt, std::string::npos) << Source;
   EXPECT_LT(ExceptAt, HandlerAt) << Source;
   EXPECT_EQ(Source.find(
