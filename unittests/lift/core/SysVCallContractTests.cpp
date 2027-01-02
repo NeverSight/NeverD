@@ -752,6 +752,117 @@ TEST(SysVCallContract, TheMessageAndItsSubstitutionHaveSeparateEvidence) {
   }
 }
 
+TEST(SysVCallContract, ADiscardedBoundIsNotTheResultOfACountedLoop) {
+  enum Case {
+    Direct,
+    Forwarded,
+    Read,
+    Exposed,
+    ForwardRead,
+    ParentRead,
+    Partial,
+    NoParent,
+    Ambiguous,
+    Reload,
+    Narrow,
+    NoBackEdge,
+    LowerBound,
+    OtherSlot,
+    NoUpdate,
+    Indirect,
+    DifferentLimit,
+    Assigned
+  };
+  constexpr va_t Outer = Text, Wrapper = Text + 0x30, Counter = Text + 0x60,
+                 Limit = Text + 0xC0;
+  for (auto Kind :
+       {Direct, Forwarded, Read, Exposed, ForwardRead, ParentRead, Partial,
+        NoParent, Ambiguous, Reload, Narrow, NoBackEdge, LowerBound, OtherSlot,
+        NoUpdate, Indirect, DifferentLimit, Assigned}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    std::vector<uint8_t> Code(0xD0, 0xCC);
+    // int i=1; while (i <= limit) ++i; leave the comparison load in eax.
+    std::vector<uint8_t> Body = {0x55, 0x48, 0x89, 0xE5, 0xC7, 0x45, 0xFC,
+                                 1,    0,    0,    0,    0xEB, 4,    0x83,
+                                 0x45, 0xFC, 1,    0x8B, 0x05};
+    if (Kind == OtherSlot)
+      Body[15] = 0xF8;
+    if (Kind == NoUpdate)
+      Body[16] = 0;
+    if (Kind == Indirect) {
+      Body.pop_back();
+      Body.push_back(0x07); // mov eax,[rdi]
+    } else
+      llvm::append_range(Body, rel32(Counter + Body.size() + 4, Limit));
+    if (Kind == DifferentLimit)
+      llvm::append_range(
+          Body, std::initializer_list<uint8_t>{0x89, 0xC1, 0x8B, 0x45, 0xF4});
+    if (Kind == Narrow)
+      Body.push_back(0x66);
+    llvm::append_range(Body,
+                       std::initializer_list<uint8_t>{0x39, 0x45, 0xFC, 0x7E});
+    if (Kind == DifferentLimit)
+      Body[Body.size() - 3] = 0x4D; // Compare ECX, return EAX.
+    if (Kind == LowerBound)
+      Body.back() = 0x7D; // While counter >= limit, not counter <= limit.
+    Body.push_back(
+        rel8(Counter + Body.size() + 1,
+             Kind == NoBackEdge ? Counter + Body.size() + 2 : Counter + 13));
+    if (Kind == NoBackEdge)
+      Body.push_back(0x90);
+    if (Kind == Reload) {
+      Body.push_back(0x8B);
+      Body.push_back(5);
+      llvm::append_range(Body, rel32(Counter + Body.size() + 4, Limit));
+    }
+    if (Kind == Assigned)
+      llvm::append_range(Body,
+                         std::initializer_list<uint8_t>{0xB8, 1, 0, 0, 0});
+    llvm::append_range(Body, std::initializer_list<uint8_t>{0x5D, 0xC3});
+    put(Code, Counter, Body);
+    put(Code, Limit, {5, 0, 0, 0});
+    std::vector<std::pair<va_t, va_t>> Ranges;
+    for (auto At : {Outer, Wrapper}) {
+      if (At == Outer && Kind == NoParent)
+        continue;
+      Body = {0x55, 0x48, 0x89, 0xE5, 0xE8};
+      llvm::append_range(Body, rel32(At + 9, At == Outer ? Wrapper : Counter));
+      if ((At == Wrapper && (Kind == Read || Kind == ForwardRead)) ||
+          (At == Outer && Kind == ParentRead))
+        llvm::append_range(Body, std::initializer_list<uint8_t>{0x84, 0xC0});
+      if (At == Outer && Kind == Partial)
+        llvm::append_range(Body, std::initializer_list<uint8_t>{0xB0, 1});
+      if (At == Outer || Kind == Direct || Kind == Read)
+        llvm::append_range(Body,
+                           std::initializer_list<uint8_t>{0xB8, 2, 0, 0, 0});
+      llvm::append_range(Body,
+                         std::initializer_list<uint8_t>{0x90, 0xC9, 0xC3});
+      put(Code, At, Body);
+      if (At != Outer || Kind != Ambiguous)
+        Ranges.emplace_back(At, At + Body.size());
+    }
+    auto Img = makeImportImage(std::move(Code), {{Counter, "count"}}, {});
+    if (Kind == Exposed)
+      Img.Exports.emplace_back().Addr = Wrapper;
+    for (auto [Begin, End] : Ranges) {
+      auto &EH = Img.ExceptionMetadata.Functions.emplace_back();
+      EH.Encoding = ExceptionEncoding::DwarfFDE;
+      EH.CodeRange = {Begin, End};
+    }
+    Img.ExceptionMetadata.rebuildIndex();
+    EmptyDebug Debug;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Counter};
+    const auto R = Pipeline().run(Img, Context, Options, &Debug);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    EXPECT_EQ(R.MedFuncs.front().ReturnsNoValue,
+              Kind == Direct || Kind == Forwarded);
+  }
+}
+
 TEST(SysVCallContract, AGuardedDrainNeedsItsCallersToDiscardTheResult) {
   enum Case {
     Ignored,

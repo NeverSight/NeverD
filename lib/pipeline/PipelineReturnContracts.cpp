@@ -1893,8 +1893,8 @@ private:
     bool PreservesInput = false;
     /// The one unselected import every return directly forwards.
     va_t TailImport = InvalidVA;
-    /// Both arms pass on discarded predicate values equal to zero.
-    bool TestedZero = false;
+    /// The register holds only a discarded test or loop limit.
+    bool DiscardedPredicate = false;
     /// Whether what it returns may be what the integer return register
     /// holds (returnsInIntegerRegister).
     bool IntegerResult = true;
@@ -2123,12 +2123,146 @@ private:
     return Arm && Check && Arm->Preds.front() == Check->Id ? Call : nullptr;
   }
 
+  // Source-only: a counted loop can leave its last limit in the return
+  // register. Require the same load and the same bits at the exit test,
+  // not a reload after the branch or a value used to compute that limit.
+  bool leavesLoopBound(const FunctionFacts &F) const {
+    if (F.Returns.size() != 1 || F.SelectsReturnValue)
+      return false;
+    const auto &R = F.Returns.front();
+    if (R.Origin != ReturnRegister::Origin::Definition || !R.Value ||
+        R.Value->Kind != MedVar::Reg || R.Value->RegOff != TRI.IntReturnReg ||
+        R.Value->Size != 8 || R.Block->Preds.size() != 1 ||
+        !R.Block->ExceptionalPreds.empty() ||
+        R.Block->isFunctionEntry(F.Func->Entry))
+      return false;
+    const auto &Blocks = F.Func->Blocks;
+    const auto &B = Blocks[R.Block->Preds.front()];
+    if (B.Succs.size() != 2 || B.Preds.size() != 2 ||
+        !B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
+        B.Ops.size() < 2 || llvm::count(B.Succs, R.Block->Id) != 1)
+      return false;
+    const auto &Cmp = B.Ops[B.Ops.size() - 2], &Branch = B.Ops.back();
+    if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+        !Branch.Inputs[0].isConst() || Branch.Inputs[1] != Cmp.Output ||
+        Cmp.NumInputs != 2 ||
+        (Cmp.Opcode != NdOp::INT_LESS && Cmp.Opcode != NdOp::INT_SLESS &&
+         Cmp.Opcode != NdOp::INT_LESSEQUAL &&
+         Cmp.Opcode != NdOp::INT_SLESSEQUAL) ||
+        Cmp.Inputs[0].isConst() || Cmp.Inputs[1].isConst() ||
+        Cmp.Inputs[0].Size != 4 || Cmp.Inputs[1].Size != 4)
+      return false;
+    const auto *Ext = F.Defs.lookup(keyOf(*R.Value));
+    if (!Ext || Ext->Opcode != NdOp::INT_ZEXT || Ext->NumInputs != 1 ||
+        Ext->Inputs[0].Size != 4 || Ext->Output.Size != 8 ||
+        Ext->Inputs[0].isConst())
+      return false;
+    const auto *Load = F.Defs.lookup(keyOf(Ext->Inputs[0]));
+    if (!Load || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+        Load->Output.Size != 4 ||
+        Load->MemoryOrdering != NdMemoryOrdering::None ||
+        Load->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !llvm::any_of(B.Ops, [&](const MedOp &Op) { return &Op == Load; }))
+      return false;
+    // Require a fixed image object, not a value returned by dereferencing
+    // an argument, a frame slot or the cursor just advanced in the loop.
+    const auto *Address = &Load->Inputs[0];
+    if (!Address->isConst()) {
+      const auto *Copy = F.Defs.lookup(keyOf(*Address));
+      if (!Copy || Copy->Opcode != NdOp::COPY || Copy->NumInputs != 1)
+        return false;
+      Address = &Copy->Inputs[0];
+    }
+    if (!Address->isConst() || Address->Size != 8 ||
+        !Img.readVA(Address->ConstVal, 4))
+      return false;
+    const auto IsBound = [&](const MedVar &Value) {
+      if (Value == Load->Output)
+        return true;
+      const auto *Def = F.Defs.lookup(keyOf(Value));
+      return Def && Def->Opcode == NdOp::SUBBYTES && Def->NumInputs == 2 &&
+             Def->Inputs[0] == *R.Value && Def->Inputs[0].Size == 8 &&
+             isScalarLiteral(Def->Inputs[1]) && !Def->Inputs[1].ConstVal;
+    };
+    // Compare the limit with a separate frame counter. A load that
+    // leaves through a relational branch need not be a loop limit.
+    const bool Left = IsBound(Cmp.Inputs[0]);
+    if (Left == IsBound(Cmp.Inputs[1]))
+      return false;
+    const int Next = B.Succs[0] == R.Block->Id ? B.Succs[1] : B.Succs[0];
+    const va_t Target = Branch.Inputs[0].ConstVal;
+    // The counter increases. A comparison with the limit on the left
+    // must therefore branch out, not back to the increment.
+    if ((Target == R.Block->StartAddr) != Left ||
+        (Target == Blocks[Next].StartAddr) == Left)
+      return false;
+    EntryStackOffsetProof Stack(*F.Func, Img.Arch, F.Format, F.Func->EntryKind);
+    auto ReadSlot = [&](const MedVar &V) -> std::optional<int64_t> {
+      if (V.isConst() || V.Size != 4)
+        return std::nullopt;
+      const auto *Read = F.Defs.lookup(keyOf(V));
+      if (!Read || Read->Opcode != NdOp::LOAD || Read->NumInputs != 1 ||
+          Read->Output.Size != 4 ||
+          Read->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Read->MemoryOrdering != NdMemoryOrdering::None)
+        return std::nullopt;
+      return Stack.offset(Read->Inputs[0]);
+    };
+    const auto Slot = ReadSlot(Cmp.Inputs[Left ? 1 : 0]);
+    if (!Slot || *Slot >= 0)
+      return false;
+    int Latch = -1;
+    bool Initial = false;
+    for (int I : B.Preds) {
+      const auto &Pred = Blocks[I];
+      if (Pred.Succs.size() != 1 || Pred.Succs.front() != B.Id ||
+          !Pred.ExceptionalSuccs.empty())
+        return false;
+      bool Seen = false;
+      for (const auto &Op : Pred.Ops) {
+        if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+            Stack.offset(Op.Inputs[0]) != Slot)
+          continue;
+        if (Seen || Op.Inputs[1].Size != 4 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
+          return false;
+        Seen = true;
+        if (isScalarLiteral(Op.Inputs[1])) {
+          Initial = true;
+          continue;
+        }
+        const auto *Step = F.Defs.lookup(keyOf(Op.Inputs[1]));
+        if (!Step || Step->Opcode != NdOp::INT_ADD || Step->NumInputs != 2 ||
+            Step->Output.Size != 4 || !isScalarLiteral(Step->Inputs[1]) ||
+            Step->Inputs[1].ConstVal != 1 || ReadSlot(Step->Inputs[0]) != Slot)
+          return false;
+        Latch = I;
+      }
+    }
+    if (!Initial || Latch < 0)
+      return false;
+    // The arm that stays in the loop must reach the updating predecessor
+    // without going through this test again.
+    llvm::SmallVector<int, 8> Work = {Next};
+    llvm::SmallDenseSet<int, 8> Seen;
+    Seen.insert(B.Id);
+    while (!Work.empty()) {
+      int I = Work.pop_back_val();
+      if (I == Latch)
+        return true;
+      if (Seen.insert(I).second)
+        llvm::append_range(Work, Blocks[I].Succs);
+    }
+    return false;
+  }
+
   // A guarded action can return the zero which skipped the action
   // or the zero which terminated its callee. Neither arm materializes a
   // status. This is a source hint, and only if the directly observed
   // callers actually replace that word without reading it.
   void checkDiscardedPredicates() {
-    std::set<va_t> Guards, Targets;
+    std::set<va_t> Guards, Targets, Bounds;
     std::map<va_t, va_t> Drains;
     for (const auto &S : States) {
       auto Entry = S.Func->Entry;
@@ -2137,6 +2271,12 @@ private:
           !S.Func->UnsafeIndirectBranchAddresses.empty() ||
           Entry == Img.Entry || Img.functionHasBytePatch(Entry))
         continue;
+      if (!Img.findExportAt(Entry) && !Result.CallUserPrototypes.count(Entry) &&
+          leavesLoopBound(S.Facts)) {
+        Guards.insert(Entry);
+        Bounds.insert(Entry);
+        continue;
+      }
       const auto *Call = guardedCall(S.Facts);
       if (!Call || Img.findExportAt(Entry))
         continue;
@@ -2156,11 +2296,17 @@ private:
             if (Op.Inputs[I].isConst())
               Guards.erase(Op.Inputs[I].ConstVal);
     const auto Dropped =
-        pipeline_detail::overwrittenDirectResults(Img, Result.LowFuncs, Guards);
+        pipeline_detail::overwrittenDirectResults(Img, Result, Guards, Bounds);
     if (Dropped.empty())
       return;
-    for (va_t Entry : Dropped)
-      Targets.insert(Drains.at(Entry));
+    for (va_t Entry : Dropped) {
+      if (Bounds.contains(Entry))
+        States[IndexOf.at(Entry)].DiscardedPredicate = true;
+      else
+        Targets.insert(Drains.at(Entry));
+    }
+    if (Targets.empty())
+      return;
     std::set<va_t> Proven;
     for (const auto &S : States)
       if (Targets.erase(S.Func->Entry) && exitsWithTestedZero(*S.Func))
@@ -2171,8 +2317,8 @@ private:
                                  Proven.insert(Body.Entry);
                              });
     for (va_t Entry : Dropped)
-      if (Proven.contains(Drains.at(Entry)))
-        States[IndexOf.at(Entry)].TestedZero = true;
+      if (!Bounds.contains(Entry) && Proven.contains(Drains.at(Entry)))
+        States[IndexOf.at(Entry)].DiscardedPredicate = true;
   }
 
   // A signature summary can already account for all the arguments. It
@@ -3523,7 +3669,7 @@ private:
       return {true, Shown};
     if (Read || S.Facts.SelectsReturnValue)
       return {};
-    if (S.TestedZero)
+    if (S.DiscardedPredicate)
       return {true, false};
     // What a compiler computes for a return alone outweighs a path that hands
     // back what a call left: a way its tests rule out (`x >= 0x5a`, then
