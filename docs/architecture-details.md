@@ -24329,8 +24329,11 @@ other members, keep its alignment relative to the relocated byte array.
 A check after a traversal must see a possible change; neither duplicate
 the read nor split it into bytes.
 For a reader without a lock call, require both a PAUSE loop and a
-second edge that compares a fresh read of the same global word with
-the polled SSA value. A WARN checking a pointer against its own
+second edge that compares a fresh read of the same 32-bit word with
+the polled SSA value. Match a global address or the same SSA base,
+address width and field displacement. Preserve both reads so the C
+compiler cannot reuse the retry sample on the next iteration.
+A WARN checking a pointer against its own
 pointer-sized contents also observes the reload: a preceding store
 must not let the C compiler remove the warning and its continuation.
 
