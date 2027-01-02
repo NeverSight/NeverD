@@ -25576,8 +25576,11 @@ touches the environment itself. A source view built with
 recompiled C that must reproduce the flags and NaN bits of each
 instruction. HighIR folds a boolean combination of
 comparisons of one floating pair into the fewest comparisons that hold for
-the same orderings (`foldFloatRelation`). FAST reads the instructions by the
-same rules.
+the same orderings (`foldFloatRelation`). This includes equality of two
+zero-or-one flags. After an ARM floating comparison, `N == V` means greater
+or equal, but `Z || N != V` also accepts unordered operands. The fold keeps
+both sides' NaN cases and does not merge independent memory observations.
+FAST reads the instructions by the same rules.
 
 Legacy/VEX ADD/SUB/MUL/DIV/SQRT/MIN/MAX scalar and packed forms, plus packed
 HADD/HSUB and ADDSUB, extend this
@@ -31951,6 +31954,13 @@ multiplication, HighC wraps in an unsigned carrier. It truncates promoted
 operands' results to the machine width before converting to that width's
 signed type on two's complement targets. This keeps signed overflow out
 of the C arithmetic and needs no bit-cast macro in a copied function.
+
+For an ARM32 or x86-64 ELF function view, HighC can transfer a float or
+double between integer and floating registers with a C union of matching
+width. The initializer evaluates the source once. Reading the other member
+preserves the representation without the unit's bit-cast fallback. This
+does not replace a floating-to-integer conversion: the conversion helper
+still computes its result before the signed view of its bits.
 
 For ordinary FS/GS scalars HighC keeps Clang's target address spaces and
 uses GCC C's named segments when available. The packed, aliasing access

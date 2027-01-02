@@ -283,6 +283,57 @@ TEST(HighCIntegerWidths, ADeadFetchStillAddsExactlyOnce) {
   EXPECT_NE(emitFunctions({Large}).find("lock xaddq"), std::string::npos);
 }
 
+TEST(HighCIntegerWidths, LocalELFBitViewsDoNotDependOnTheUnitPrelude) {
+  std::vector<HighFunc> Funcs;
+  auto View = [&](const char *Name, const TypeRef &From, const TypeRef &To) {
+    auto &F = Funcs.emplace_back();
+    F.Entry = 0x1100 + Funcs.size() * 0x20;
+    F.Name = Name;
+    F.Params = {{"x", From}};
+    F.ReturnType = To;
+    returnValue(F, HighExpr::makeBitCast(parameter(0, From), To));
+  };
+  for (uint16_t Bytes : {4, 8}) {
+    const auto Bits = NdType::makeInt(Bytes, false);
+    const auto Real = NdType::makeFloat(Bytes);
+    View(Bytes == 4 ? "real32" : "real64", Bits, Real);
+    View(Bytes == 4 ? "word32" : "word64", Real, Bits);
+  }
+  CEmitterOptions Options;
+  for (Arch Target : {Arch::ARM, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    Options.TheArch = Target;
+    Options.Format = BinaryFormat::ELF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit(Funcs, OS, Options));
+    OS.flush();
+    const auto First = Source.find("/* neverd.entry:");
+    ASSERT_NE(First, std::string::npos) << Source;
+    const auto Definitions = Source.substr(First);
+    ASSERT_EQ(Definitions.find("__builtin_bit_cast"), std::string::npos)
+        << Source;
+    const auto Program = "#include <stdint.h>\n" + Definitions + R"c(
+int main(void) {
+  uint32_t b32[] = {0, 1, 0x80000000U, 0x7f800000U, 0x7fc08123U, 0xbf800000U};
+  uint64_t b64[] = {0, 1, 0x8000000000000000ULL, 0x7ff0000000000000ULL,
+                    0x7ff8dead76543210ULL, 0xbff0000000000000ULL};
+  for (unsigned i=0;i<sizeof b32/sizeof *b32;++i)
+    if (word32(real32(b32[i]))!=b32[i])return 1;
+  for (unsigned i=0;i<sizeof b64/sizeof *b64;++i)
+    if (word64(real64(b64[i]))!=b64[i])return 2;
+  return 0;
+}
+)c";
+    auto GCC = llvm::sys::findProgramByName("gcc");
+    for (llvm::StringRef Level : {"-O0", "-O2"}) {
+      compileAndExecute(Program, false, false, Level);
+      if (GCC)
+        compileAndExecute(Program, false, false, Level, {}, *GCC);
+    }
+  }
+}
+
 TEST(HighCIntegerWidths, BitsOfADoubleKeepTheirSourceLocations) {
   const auto Word = NdType::makeInt(8, false);
   const auto Real = NdType::makeFloat(8);

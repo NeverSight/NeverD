@@ -1609,6 +1609,15 @@ std::string HighCWriter::typedText(const HighExpr &E, std::string Text,
   return Text;
 }
 
+// In a single ELF function the integer registers may also carry
+// floating values. Keep scalar views usable without the unit's
+// fallback definition of __builtin_bit_cast in GNU C.
+static bool localScalarViews(const HighCWriter &W) {
+  return W.CurrentFunc && !W.Opts.WholeProgram &&
+         W.Opts.Format == BinaryFormat::ELF &&
+         (W.Opts.TheArch == Arch::ARM || W.Opts.TheArch == Arch::X64);
+}
+
 std::string HighCWriter::signedCarrierResult(const HighExpr &E,
                                              std::string Value, int ValuePrec,
                                              uint16_t Size) {
@@ -2125,6 +2134,9 @@ std::string HighCWriter::renderUnaryOp(const HighExpr &E, int ParentPrec) {
     if (It == FloatToIntegerHelpers.end())
       throw std::runtime_error("HighC float conversion was not collected");
     std::string Call = It->second + "(" + exprStr(*E.Operands[0]) + ")";
+    // The helper already returned the exact unsigned carrier.
+    if (E.Type->IsSigned && isPlainInteger(E.Type) && localScalarViews(*this))
+      return "(" + typeToC(E.Type) + ")" + Call;
     return E.Type->IsSigned
                ? "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Call + ")"
                : Call;
@@ -7327,6 +7339,25 @@ HighCWriter::storedNumber(const HighExpr &Value, const TypeRef &Object) const {
   return floatConstantBitsText(Value, Object);
 }
 
+// Read the alternative member through the union itself. The
+// initializer evaluates Value once and fixes its storage width.
+static std::string scalarBitView(const HighCWriter &W, const TypeRef &To,
+                                 const TypeRef &From,
+                                 const std::string &Value) {
+  if (localScalarViews(W) && To && From && To->Size == From->Size) {
+    const bool ToReal = isPlainFloat(To) && isPlainInteger(From);
+    const bool ToBits = isPlainInteger(To) && isPlainFloat(From);
+    if (ToReal || ToBits) {
+      const std::string Members =
+          typeToC(From) + (ToReal ? " bits; " : " value; ") + typeToC(To) +
+          (ToReal ? " value; " : " bits; ");
+      return "((union { " + Members + "}){" + Value + "})." +
+             (ToReal ? "value" : "bits");
+    }
+  }
+  return "__builtin_bit_cast(" + typeToC(To) + ", " + Value + ")";
+}
+
 std::optional<std::string>
 HighCWriter::floatArgumentText(const HighExpr &Arg, const TypeRef &Expected) {
   if (!Expected || Expected->Kind != NdTypeKind::Float ||
@@ -7344,8 +7375,8 @@ HighCWriter::floatArgumentText(const HighExpr &Arg, const TypeRef &Expected) {
     return *Literal;
   // A register's integer bits are the argument's bits: C would convert
   // their value instead.
-  return "__builtin_bit_cast(" + typeToC(Expected) + ", " +
-         integerView(Arg, NdType::makeInt(Expected->Size, false), 0) + ")";
+  const auto Carrier = NdType::makeInt(Expected->Size, false);
+  return scalarBitView(*this, Expected, Carrier, integerView(Arg, Carrier, 0));
 }
 
 unsigned HighCWriter::stringLiteralUnit(llvm::StringRef Text) const {
@@ -11592,8 +11623,8 @@ HighCWriter::reinterpretedBits(const TypeRef &To, const TypeRef &From,
     }
     if (!From || From->Size != To->Size)
       return std::nullopt;
-    return "__builtin_bit_cast(" + typeToC(To) + ", (" + Unsigned + ")(" +
-           Text + "))";
+    return scalarBitView(*this, To, NdType::makeInt(To->Size, false),
+                         "(" + Unsigned + ")(" + Text + ")");
   }
   // A floating value's bits as an integer at least as wide: the vector
   // register a double fills reads as its integer, zero past the double, as
@@ -11607,9 +11638,9 @@ HighCWriter::reinterpretedBits(const TypeRef &To, const TypeRef &From,
   const std::string Value =
       Name ? Text : "(" + typeToC(From) + ")(" + Text + ")";
   if (To->Size == From->Size)
-    return "__builtin_bit_cast(" + typeToC(To) + ", " + Value + ")";
-  return "(" + typeToC(To) + ")__builtin_bit_cast(" +
-         typeToC(NdType::makeInt(From->Size, false)) + ", " + Value + ")";
+    return scalarBitView(*this, To, From, Value);
+  return "(" + typeToC(To) + ")" +
+         scalarBitView(*this, NdType::makeInt(From->Size, false), From, Value);
 }
 
 std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
@@ -12383,8 +12414,8 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     }
     // The explicit source cast prevents integer promotions (or an unsuffixed
     // constant) from changing the operand's byte width inside the builtin.
-    return "__builtin_bit_cast(" + typeToC(E.Type) + ", (" + typeToC(Src.Type) +
-           ")(" + exprStr(Src) + "))";
+    return scalarBitView(*this, E.Type, Src.Type,
+                         "(" + typeToC(Src.Type) + ")(" + exprStr(Src) + ")");
   }
   case ExprKind::Addr: {
     if (E.Operands.empty())
