@@ -651,35 +651,12 @@ static bool invertSkipGotosIn(std::vector<HighStmt> &Body) {
     const va_t Target = Stmt.Body.back().GotoTarget;
     const size_t TargetIndex = findSkipTargetInList(Body, NextI, Target);
     if (TargetIndex == SIZE_MAX || TargetIndex <= NextI ||
-        TargetIndex - NextI > 32 ||
-        AddrMap::entryAddress(Body[TargetIndex]) != Target)
+        TargetIndex - NextI > 32)
       continue;
     bool SkipIsElseGoto = false;
-    auto HasEntered = [&](auto &&Self, const HighStmt &N) -> bool {
-      if (IfElseFunctionTargets &&
-          ((N.Addr && IfElseFunctionTargets->count(N.Addr)) ||
-           (N.Kind == StmtKind::While && N.LoopHeaderAddr &&
-            IfElseFunctionTargets->count(N.LoopHeaderAddr))))
-        return true;
-      for (const HighStmt &C : N.Body)
-        if (Self(Self, C)) return true;
-      for (const HighStmt &C : N.ElseBody)
-        if (Self(Self, C)) return true;
-      for (const auto &Case : N.Cases)
-        for (const HighStmt &C : Case.Body)
-          if (Self(Self, C)) return true;
-      for (const HighStmt &C : N.DefaultBody)
-        if (Self(Self, C)) return true;
-      for (const auto &Clause : N.EHClauseBodies)
-        for (const HighStmt &C : Clause)
-          if (Self(Self, C)) return true;
-      return false;
-    };
     for (size_t K = NextI; K < TargetIndex; ++K) {
       if (Body[K].Kind == StmtKind::Goto && Body[K].GotoTarget &&
           Body[K].GotoTarget != InvalidVA && Body[K].GotoTarget != Target)
-        SkipIsElseGoto = true;
-      if (HasEntered(HasEntered, Body[K]))
         SkipIsElseGoto = true;
     }
     if (SkipIsElseGoto)
@@ -1040,7 +1017,8 @@ static bool ownsRunHighIR(const std::vector<HighStmt> &Body, AddrMap &AM,
         return;
       if (ExternalTargets.count(S.Addr))
         Blocked = true;
-      if (OwnerTargets.count(S.Addr) &&
+      if (IfElseDispatcherEntries && !IfElseDispatcherEntries->empty() &&
+          OwnerTargets.count(S.Addr) &&
           (Run.Start == Owner + 1 || &S != &Body[Run.Start]))
         Blocked = true;
     });
@@ -6827,9 +6805,7 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
       // statements at the target (including a nested loop or call). Keep that
       // edge intact; liveness cleanup can remove truly unused copies later.
       if (TakenCopies.empty() && BackEdgeGoto == SIZE_MAX &&
-          TargetIndex > NextI && TargetIndex < Body.size() &&
-          AddrMap::entryAddress(Body[TargetIndex]) == IfTarget &&
-          !SkipIsElseGoto && !SkipHasLoop &&
+          TargetIndex > NextI && !SkipIsElseGoto && !SkipHasLoop &&
           RangeHasWork(NextI, TargetIndex) &&
           ownsRun(Body, AM, {NextI, TargetIndex}, I, Med)) {
         Stmt.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Stmt.Cond);
@@ -6913,9 +6889,6 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
       auto IfResult = collectStmtsForTarget(Body, AM, IfTarget, MergeTarget);
       const size_t InlineEnd = Else.Target != 0 ? Else.GotoIdx + 1 : NextI;
       auto FoldSharedTail = [&]() {
-        if (TargetIndex >= Body.size() ||
-            AddrMap::entryAddress(Body[TargetIndex]) != IfTarget)
-          return false;
         if (TargetIndex > NextI &&
             !ownsRun(Body, AM, {NextI, TargetIndex}, I, Med))
           return false;
