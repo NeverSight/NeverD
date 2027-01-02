@@ -9,6 +9,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "CodeView.h"
+#include "DesktopFonts.h"
 #include "DevicePixels.h"
 #include "DisassemblyView.h"
 #include "IconLabel.h"
@@ -31,6 +32,7 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
+#include <QGroupBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -44,6 +46,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSpacerItem>
 #include <QSpinBox>
 #include <QStyleHints>
 #include <QVBoxLayout>
@@ -361,16 +364,14 @@ QVBoxLayout *optionSection(QWidget &parent, const QString &glyph,
   section->setSpacing(config::kWorkbenchStyleDialogSpacing);
   auto *heading = new QHBoxLayout;
   auto *label = new QLabel(title, &parent);
-  auto font = label->font();
-  font.setWeight(QFont::DemiBold);
-  label->setFont(font);
+  label->setFont(fonts::emphasized(label->font()));
   heading->addWidget(new IconLabel(icon(glyph), &parent));
   heading->addWidget(label, 1);
   section->addLayout(heading);
   return section;
 }
 
-void addButtons(QDialog &dialog, QVBoxLayout &layout) {
+QDialogButtonBox *addButtons(QDialog &dialog, QVBoxLayout &layout) {
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   layout.addWidget(buttons);
@@ -378,6 +379,7 @@ void addButtons(QDialog &dialog, QVBoxLayout &layout) {
                    &QDialog::accept);
   QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog,
                    &QDialog::reject);
+  return buttons;
 }
 } // namespace
 
@@ -388,6 +390,12 @@ void MainWindow::chooseFont() {
   for (auto *list :
        dialog.findChildren<QAbstractItemView *>(Qt::FindDirectChildrenOnly))
     list->setProperty("readPanel", true);
+  for (auto *group :
+       dialog.findChildren<QGroupBox *>(Qt::FindDirectChildrenOnly)) {
+    group->setProperty("optionSection", true);
+    if (auto *layout = group->layout())
+      layout->setContentsMargins(0, 0, 0, 0);
+  }
   // The initial font populates the list. Filter it before that happens.
   dialog.setCurrentFont(Theme::instance().codeFont());
   dialog.setWindowTitle(tr("Code font"));
@@ -434,8 +442,8 @@ void MainWindow::chooseTheme() {
   layout->setSpacing(config::kWorkbenchStyleDialogMargin);
   // Keep the sample above the popup in both theme pickers.
   auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
-    if (session_.loaded())
-      sample->setArchitecture(session_.architecture());
+  if (session_.loaded())
+    sample->setArchitecture(session_.architecture());
   auto *preview =
       optionSection(dialog, QStringLiteral("colors"), sample->accessibleName());
   preview->addWidget(sample);
@@ -452,7 +460,9 @@ void MainWindow::showOptions() {
   QDialog dialog(commandWindow());
   dialog.setWindowTitle(tr("General options"));
   auto *layout = new QVBoxLayout(&dialog);
-  layout->setSpacing(config::kWorkbenchStyleDialogMargin);
+  constexpr int margin = config::kWorkbenchStyleDialogMargin;
+  layout->setContentsMargins(0, margin, 0, margin);
+  layout->setSpacing(margin);
   layout->setSizeConstraint(QLayout::SetMinimumSize);
   // Keep the commands in reach even when the screen is shorter than the
   // four sections. Only the form scrolls, with no extra frame or tab stop.
@@ -463,9 +473,26 @@ void MainWindow::showOptions() {
   scroll->setWidgetResizable(true);
   layout->addWidget(scroll);
   auto *page = new QWidget(scroll);
+  // The scroll bar borrows the trailing margin, never the width of a
+  // field. Let the box layout mirror both insets with the dialog.
+  auto *row = new QHBoxLayout(page);
+  row->setContentsMargins(0, 0, 0, 0);
+  row->setSpacing(0);
+  row->addSpacing(margin);
+  auto *form = new QFormLayout;
+  row->addLayout(form, 1);
+  auto *edge = new QSpacerItem(margin, 0, QSizePolicy::Fixed);
+  row->addSpacerItem(edge);
+  auto *bar = scroll->verticalScrollBar();
+  connect(bar, &QScrollBar::rangeChanged, page,
+          [row, edge, bar](int low, int high) {
+            const int width = low < high ? bar->sizeHint().width() : 0;
+            edge->changeSize(std::max(0, margin - width), 0,
+                             QSizePolicy::Fixed);
+            row->invalidate();
+          });
   // Share the label column across sections, including after a font or
   // layout-direction change. Section headings span the whole form.
-  auto *form = new QFormLayout(page);
   form->setContentsMargins(0, 0, 0, 0);
   form->setSpacing(config::kWorkbenchStyleDialogSpacing);
   const auto section = [&](const QString &glyph, const QString &title) {
@@ -563,19 +590,17 @@ void MainWindow::showOptions() {
   form->addRow(tr("Update channel:"), channel);
 
   scroll->setWidget(page);
-  addButtons(dialog, *layout);
+  addButtons(dialog, *layout)->setContentsMargins(margin, 0, margin, 0);
 
-  // QScrollArea caps its preferred height even on a large desktop. Open
-  // at the whole form's natural size and leave room for the vertical bar
-  // so shortening the window does not also force horizontal scrolling.
+  // QScrollArea caps its preferred height even on a large desktop.
+  // Measure the complete form, including both insets, before scrolling.
   dialog.ensurePolished();
   const QSize chrome = dialog.sizeHint() - scroll->sizeHint();
-  const int gutter = scroll->verticalScrollBar()->sizeHint().width();
-  const QSize preferred = chrome + page->sizeHint() + QSize(gutter, 0);
+  const QSize preferred = chrome + form->sizeHint() + QSize(2 * margin, 0);
   // A scroll area otherwise reports a minimum width of just a few icons.
   // Keep a complete row in view unless the desktop itself is narrower.
   const QSize available = dialog.screen()->availableSize();
-  const QSize minimum(page->minimumSizeHint().width() + gutter,
+  const QSize minimum(form->minimumSize().width() + 2 * margin,
                       sample->sizeHint().height() + theme->sizeHint().height() +
                           form->verticalSpacing());
   scroll->setMinimumSize(minimum.boundedTo(available - chrome));

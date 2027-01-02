@@ -2409,6 +2409,9 @@ private slots:
     auto *note = dialog.findChild<QLabel *>("note");
     auto *ok = dialog.findChild<QPushButton *>("ok");
     QVERIFY(list && modes && analysis && note && ok);
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    auto *debug = dialog.findChild<QCheckBox *>("debugInfo");
+    QVERIFY(buttons && debug);
     const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     const auto capture = [&](const QString &state) {
       if (!folder.isEmpty()) {
@@ -2420,6 +2423,8 @@ private slots:
     dialog.resize(1, dialog.height());
     QCoreApplication::processEvents();
     capture("header");
+    const auto firstOption = analysis->mapTo(&dialog, QPoint());
+    const auto acceptAt = ok->mapTo(&dialog, QPoint());
     auto *processor = dialog.findChild<QLabel *>("loadProcessor");
     QVERIFY(processor && processor->isVisible());
     auto *form = dialog.findChild<QFormLayout *>();
@@ -2443,6 +2448,10 @@ private slots:
     QTRY_VERIFY(note->isVisible() && !ok->isEnabled());
     QCoreApplication::processEvents();
     capture("invalid");
+    const auto optionOnError = analysis->mapTo(&dialog, QPoint());
+    const auto acceptOnError = ok->mapTo(&dialog, QPoint());
+    const bool singleLine = note->heightForWidth(note->width()) <=
+                            note->heightForWidth(QWIDGETSIZE_MAX);
     const bool besideField =
         modes->geometry().bottom() < note->y() &&
         note->geometry().bottom() < analysis->parentWidget()->y();
@@ -2477,6 +2486,13 @@ private slots:
     QTRY_VERIFY(!note->isVisible() && ok->isEnabled());
     QCoreApplication::processEvents();
     capture("large");
+    QCOMPARE(analysis->mapTo(&dialog, QPoint()).y(),
+             debug->mapTo(&dialog, QPoint()).y());
+    QVERIFY(!buttons->centerButtons());
+    if (singleLine) {
+      QCOMPARE(optionOnError, firstOption);
+      QCOMPARE(acceptOnError, acceptAt);
+    }
   }
 
   void loadListKeepsFiveCompleteRows() {

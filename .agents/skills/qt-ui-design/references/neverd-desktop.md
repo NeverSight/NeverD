@@ -1626,6 +1626,9 @@ Commands and forms:
   the wider width. When the sections share a parent, as in General
   options, use one form with headings spanning both columns. Compare
   leading edges, not left edges, in mirrored windows.
+- Give the vertical scrollbar its space in the outer trailing margin of
+  General, not in the form. At a fixed width compare both edges of the
+  sample before and after overflow, including in a mirrored window.
 - Edit function keeps the same columns for editable names and read-only
   facts. A frameless read-only `QLineEdit` shows a known address or size
   on the form surface, selectable and copyable; focus and high contrast
@@ -1905,6 +1908,11 @@ action for both replacement and deletion.
   On Escape or an outside click, show the field's value again, which can
   differ from the application theme. Verify this without relying on a
   change signal: closing the list may not change the index at all.
+- Keep native group titles and keyboard associations for short paired
+  sections (Analysis and Options, Effects and Sample). Use `optionSection`
+  with zero inner layout margins instead of nested frames. Leave checkable
+  and untitled groups alone. Inset the selected rows in the three font
+  lists so even the high-contrast highlight clears the panel corners.
 - Caption the listing in Colors and Code font with its accessible name.
   Preserve the Qt font picker's separate writing-system sample and buttons.
   Leave a gap between the font fields and lists. Measure the change in the
@@ -2350,6 +2358,10 @@ action for both replacement and deletion.
   canvas. Check the fifth row again after changing the reading size.
   Align a header's processor value with the fields that follow it. Let a
   long translated label take its own row before clipping the input example.
+- Only reserve a feedback line for formats with live validation. Measure
+  an actual translated field caption: a fallback font can be taller than
+  the empty label's font. Let longer messages wrap, with the status icon
+  beside the first line. Verify the buttons stay put for a single line.
 - In **Load as**, distinguish a focused row from an explicit choice.
   A format inferred only from the name must not enable OK on open.
   Mark the first invalid field's label and show a short reason with a

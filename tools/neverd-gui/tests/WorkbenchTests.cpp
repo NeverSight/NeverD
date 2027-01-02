@@ -105,6 +105,7 @@
 #include <QFontDialog>
 #include <QFontInfo>
 #include <QFontMetricsF>
+#include <QGroupBox>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QImage>
@@ -19288,6 +19289,13 @@ private slots:
       // A short screen should not leave the last section and OK below
       // the desktop. Keep the opening width for the translated form.
       QVERIFY(dialog->height() <= dialog->screen()->availableSize().height());
+      if (capture)
+        checkOpenTypeView(*dialog, "general-open", [](const Theme &) {});
+      QCoreApplication::processEvents();
+      const auto previewEdges = [&] {
+        return std::pair{sample->mapTo(dialog, QPoint()).x(), sample->width()};
+      };
+      const auto opening = previewEdges();
       dialog->resize(dialog->width(), 420);
       if (capture)
         checkOpenTypeView(*dialog, "general-short", [](const Theme &) {});
@@ -19306,6 +19314,7 @@ private slots:
       QVERIFY(area->geometry().bottom() < actions.top());
       QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
       QTRY_VERIFY(inView(sample) && inView(prefix));
+      const auto shortened = previewEdges();
       const auto before = sample->grab().toImage();
       QTest::keyClick(prefix, Qt::Key_Space);
       QVERIFY(sample->grab().toImage() != before);
@@ -19320,6 +19329,9 @@ private slots:
       QTRY_COMPARE(bar->maximum(), 0);
       QTRY_VERIFY(inView(sample) && inView(channel));
       QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
+      // The thumb occupies the outside gutter, not part of the fields.
+      QTRY_COMPARE(previewEdges(), shortened);
+      QCOMPARE(opening, shortened);
       inspected = true;
     });
     bench.action(ActionId::OptionsGeneral)->trigger();
@@ -19327,6 +19339,9 @@ private slots:
   }
 
   void appearancePreviewKeepsTheInstructionAtLargeType() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    Theme::instance().apply();
     Workbench bench;
     auto *listing = bench.window->disassembly()->listing();
     listing->setShowPrefixes(true);
@@ -19339,6 +19354,10 @@ private slots:
       auto *picker = qobject_cast<QFontDialog *>(dialog);
       auto *sample = dialog->findChild<QWidget *>("appearancePreview");
       QVERIFY(picker && sample);
+      const bool capture =
+          !qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES");
+      if (capture)
+        checkOpenTypeView(*dialog, "font-open", [](const Theme &) {});
       auto font = Theme::instance().codeFont();
       font.setPointSize(
           ::neverd::limits::gui_config::kThemeMaximumCodePointSize);
@@ -19356,6 +19375,20 @@ private slots:
       };
       QVERIFY(shows(ColorRole::ListingMnemonic));
       QVERIFY(shows(ColorRole::ListingRegister));
+      if (capture)
+        checkOpenTypeView(*dialog, "font-large", [](const Theme &) {});
+      // The first control in each section starts below its title and
+      // lines up with the column above, including when mirrored.
+      for (auto *group :
+           picker->findChildren<QGroupBox *>(Qt::FindDirectChildrenOnly)) {
+        QVERIFY(group->layout() && group->layout()->count());
+        auto *first = group->layout()->itemAt(0);
+        QVERIFY(first->geometry().top() >= group->fontMetrics().height());
+        const int inset = group->isRightToLeft() ? group->rect().right() -
+                                                       first->geometry().right()
+                                                 : first->geometry().left();
+        QCOMPARE(inset, 0);
+      }
       inspected = true;
     });
     bench.action(ActionId::OptionsFont)->trigger();
