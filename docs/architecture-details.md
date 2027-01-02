@@ -35134,6 +35134,9 @@ A single load whose patch changes only ordering does not need two blocks.
 For an unsigned zero-offset LDR to LDAR or LDAR to LDAPR pair, the loader
 checks the width, address register, destination and unique ownership of
 both words. MedIR keeps one read with the capability and both orderings.
+A validated load supplies pointer evidence for the common address input
+and its full-width base through a single immediate field offset. The width,
+capability and ordering selector supply no pointer evidence.
 Both C writers emit the patch on that read. Only its explicit result can
 replace a register argument. An unrecognised pair is not proof that the
 word is immutable. In a typed leaf, a proven straight-line alternative

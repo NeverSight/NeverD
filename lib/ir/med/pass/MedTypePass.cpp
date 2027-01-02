@@ -2440,9 +2440,47 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
 //===----------------------------------------------------------------------===//
 
 bool visitOriginalMemoryPointerInputs(
-    const MedOp &Op, llvm::function_ref<void(const MedVar &)> Record) {
-  if (!hasValidMedIntrinsicId(Op) ||
-      !isAArch64AddressMemoryIntrinsic(
+    const MedOp &Op, const std::map<std::pair<int, int>, const MedOp *> &Defs,
+    llvm::function_ref<void(const MedVar &)> Record) {
+  if (!hasValidMedIntrinsicId(Op))
+    return false;
+  // The original and replacement loads use the same address. The width,
+  // capability and ordering selector do not represent pointer operands.
+  constexpr auto Load = Intrinsic::A64_LinuxAlternativeLoad;
+  if (Op.Inputs[0].ConstVal == static_cast<uint64_t>(Load)) {
+    constexpr auto Roles = *intrinsicMemoryAccessRoles(Load);
+    if (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !aarch64MemoryMedShapeIsValid(Op, Load, Roles))
+      return true;
+    const auto &Address = Op.Inputs[Roles.Address];
+    Record(Address);
+    // AArch64 ADD can define the address in a physical register. Follow
+    // that exact full-width definition through one immediate displacement.
+    // A register offset, a W write or a later definition is insufficient.
+    // A register with no live-in may have version zero on its first
+    // definition. The definition, not the version alone, proves the add.
+    if (Address.Kind != MedVar::Reg || Address.Id < 0 || Address.SSAVer < 0)
+      return true;
+    const auto It = Defs.find({Address.Id, Address.SSAVer});
+    if (It == Defs.end())
+      return true;
+    const MedOp &Add = *It->second;
+    if (Add.Opcode == NdOp::INT_ADD && Add.NumInputs == 2 &&
+        Add.Output.Kind == Address.Kind && Add.Output == Address &&
+        Add.Output.RegOff == Address.RegOff && Add.Inputs[0].Id >= 0 &&
+        !(Add.Inputs[0] == Address) && Add.Output.Size == Address.Size &&
+        Add.Inputs[0].Size == Address.Size &&
+        (Add.Inputs[0].Kind == MedVar::Reg ||
+         Add.Inputs[0].Kind == MedVar::Param) &&
+        Add.Inputs[0].SSAVer == 0 && Add.Inputs[1].isConst() &&
+        (Add.Inputs[1].Size == 4 || Add.Inputs[1].Size == 8) &&
+        llvm::isUInt<12>(Add.Inputs[1].ConstVal) &&
+        !isAddressProvenance(Add.Inputs[1].Provenance))
+      Record(Add.Inputs[0]);
+    return true;
+  }
+  if (!isAArch64AddressMemoryIntrinsic(
           static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
     return false;
   if (aarch64AddressMemoryMedShapeIsValid(Op)) {
@@ -3131,9 +3169,10 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
   };
   for (const auto &Blk : Func.Blocks) {
     for (const auto &Op : Blk.Ops) {
-      if (visitOriginalMemoryPointerInputs(Op, [&](const MedVar &Address) {
-            recordAddressLiveIns(Op, Address, PtrParameters);
-          }))
+      if (visitOriginalMemoryPointerInputs(
+              Op, DefMap, [&](const MedVar &Address) {
+                recordAddressLiveIns(Op, Address, PtrParameters);
+              }))
         continue;
       if (Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INDIR_CALL) {
         if (Op.NumInputs >= 1)

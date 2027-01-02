@@ -270,9 +270,10 @@ std::set<uint64_t> detectPtrParamRegs(const MedFunc &Med) {
   };
   for (auto &Blk : Med.Blocks) {
     for (auto &Op : Blk.Ops) {
-      if (visitOriginalMemoryPointerInputs(Op, [&](const MedVar &Address) {
-            recordAddressRegs(Op, Address, PtrRegs);
-          }))
+      if (visitOriginalMemoryPointerInputs(
+              Op, DefMap, [&](const MedVar &Address) {
+                recordAddressRegs(Op, Address, PtrRegs);
+              }))
         continue;
       if (Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INDIR_CALL) {
         // The same physical register can hold an integer at entry and a
@@ -343,9 +344,9 @@ std::set<int> detectPtrParamIds(const MedFunc &Med) {
   };
   for (const MedBlock &Blk : Med.Blocks) {
     for (const MedOp &Op : Blk.Ops) {
-      if (visitOriginalMemoryPointerInputs(Op, [&](const MedVar &Address) {
-            recordAddressParams(Op, Address);
-          }))
+      if (visitOriginalMemoryPointerInputs(
+              Op, DefMap,
+              [&](const MedVar &Address) { recordAddressParams(Op, Address); }))
         continue;
       const MedVar *MemoryAddress = nullptr;
       if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE ||

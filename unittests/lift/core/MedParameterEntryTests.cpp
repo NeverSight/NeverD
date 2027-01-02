@@ -13,6 +13,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
@@ -143,6 +144,104 @@ TEST(MedParameterEntry, AddressUsesNeedTheIncomingValue) {
 
 TEST(MedParameterEntry, ForwardedUsesNeedTheIncomingValue) {
   checkEntryIdentity(true);
+}
+
+TEST(MedParameterEntry, AlternativeLoadUsesOnlyTheSharedAddress) {
+  MedOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.Output.Kind = MedVar::Temp;
+  Op.Output.Size = 8;
+  MedVar Address;
+  Address.Kind = MedVar::Reg;
+  Address.Size = 8;
+  Op.addInput(
+      MedVar::makeConst(unsigned(Intrinsic::A64_LinuxAlternativeLoad), 2));
+  Op.addInput(Address);
+  Op.addInput(MedVar::makeConst(8, 2));
+  Op.addInput(MedVar::makeConst(59, 4));
+  Op.addInput(MedVar::makeConst(1, 4));
+
+  std::map<std::pair<int, int>, const MedOp *> Defs;
+  const auto Check = [&](unsigned Expected) {
+    unsigned Seen = 0;
+    EXPECT_TRUE(
+        visitOriginalMemoryPointerInputs(Op, Defs, [&](const MedVar &Input) {
+          EXPECT_EQ(&Input, &Op.Inputs[1]);
+          ++Seen;
+        }));
+    EXPECT_EQ(Seen, Expected);
+  };
+  Check(1);
+  Op.Inputs[4] = MedVar::makeConst(0, 4);
+  Check(1);
+  Op.Inputs[4] = MedVar::makeConst(2, 4);
+  Check(0);
+  Op.Inputs[4] = MedVar::makeConst(1, 4);
+  Op.Inputs[1].Size = 4;
+  Check(0);
+  Op.Inputs[1] = Address;
+  Op.Output.Size = 4;
+  Check(0);
+  Op.Inputs[2] = MedVar::makeConst(4, 2);
+  Check(1);
+  Op.MemoryOrdering = NdMemoryOrdering::Acquire;
+  Check(0);
+  Op.MemoryOrdering = NdMemoryOrdering::None;
+  Op.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  Check(0);
+  Op.MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  Op.DoesNotReturn = true;
+  Check(0);
+  Op.DoesNotReturn = false;
+  Op.IntrinsicOutputs.push_back(Op.Output);
+  Check(0);
+  Op.IntrinsicOutputs.clear();
+  Op.Inputs[3] = Address;
+  Check(0);
+  Op.Inputs[3] = MedVar::makeConst(59, 4);
+  Check(1);
+  Op.NumInputs = 4;
+  Check(0);
+
+  Op.NumInputs = 5;
+  Op.Inputs[1].SSAVer = 2;
+  MedOp Add;
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = Op.Inputs[1];
+  Add.addInput(Address);
+  Add.addInput(MedVar::makeConst(0xD38, 4));
+  Defs[{Address.Id, 2}] = &Add;
+  const auto Count = [&] {
+    unsigned Seen = 0;
+    EXPECT_TRUE(
+        visitOriginalMemoryPointerInputs(Op, Defs, [&](const MedVar &Input) {
+          EXPECT_EQ(&Input, Seen ? &Add.Inputs[0] : &Op.Inputs[1]);
+          ++Seen;
+        }));
+    return Seen;
+  };
+  EXPECT_EQ(Count(), 2u);
+  Add.Output.SSAVer = 1;
+  Check(1);
+  Add.Output = Op.Inputs[1];
+  Add.Inputs[0].Size = 4;
+  Check(1);
+  Add.Inputs[0] = Address;
+  Add.Inputs[1] = Address;
+  Check(1);
+
+  // X9 is defined here for the first time. Its zero SSA version has
+  // a producer, unlike an incoming parameter with the same version.
+  ++Op.Inputs[1].Id;
+  Op.Inputs[1].RegOff += 8;
+  Op.Inputs[1].SSAVer = 0;
+  Add.Output = Op.Inputs[1];
+  Add.Inputs[1] = MedVar::makeConst(0xD38, 4);
+  Check(1);
+  Defs[{Add.Output.Id, 0}] = &Add;
+  EXPECT_EQ(Count(), 2u);
+  Add.Inputs[0] = Add.Output;
+  Check(1);
 }
 
 TEST(MedParameterEntry, AByteCursorStartsAtOneIntactParameter) {

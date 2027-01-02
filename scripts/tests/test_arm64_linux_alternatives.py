@@ -12738,7 +12738,13 @@ def check_load_alternatives(neverd, folder):
     opts = [str(path), "--loader=binary", "--processor=aarch64"]
     for text in kernel_sources(neverd, opts, pc, folder / "pass.c"):
         assert "__builtin_trap" not in text and ".pushsection .altinstructions" in text, text
-        assert re.search(rf"(?:fold_fields|sub_{callee:X})\(arg0, arg1, arg2, arg3\);", text), text
+        # The memory operand makes arg0 a pointer. LLVM may materialize
+        # its full-width integer conversion before the call.
+        cast = re.search(r"\b(\w+) = \(uint64_t\)arg0;", text)
+        first = re.escape(cast[1]) if cast else r"(?:\(uintptr_t\))?arg0"
+        if cast:
+            assert len(re.findall(rf"\b{first} = ", text)) == 1, text
+        assert re.search(rf"(?:fold_fields|sub_{callee:X})\({first}, arg1, arg2, arg3\);", text), text
 
 
 def check_priority_mask_patches(neverd, folder):
@@ -13603,6 +13609,38 @@ def check_lock_class_slots(neverd, folder):
             call = next((line for line in text.split(") {", 1)[1].splitlines()
                          if "__init_rwsem(" in line), "")
             assert call.count(",") == 2 and "return " not in call and "=" not in call, text
+
+
+def check_alternative_pointer_input(neverd, folder):
+    # Both choices address memory through the same full-width operand.
+    # The arithmetic in the control has no dereference.
+    start, entry, repl = 0x1000, 0x640, 0x780
+    for case in ("plain", "selected", "displaced", "integer", "narrow"):
+        data = make_image(start, extra_symbols=[(entry, "Tread_member")])
+        offset = 0xD38 if case in ("displaced", "integer") else 0
+        # add x9, x0, #offset; ldar x8, [x9]; mov x0, x8; ret
+        insn = 0xAA0903E8 if case == "integer" else 0xC8DFFD28
+        add = 0x11000009 if case == "narrow" else 0x91000009
+        struct.pack_into("<5I", data, entry, BTI, add | offset << 10,
+                         insn, 0xAA0803E0, RET)
+        if case in ("selected", "displaced", "narrow"):
+            record = start + TABLE_OFFSET
+            struct.pack_into("<I", data, repl, 0xF8BFC128)
+            struct.pack_into("<iiHBB", data, record, entry + 8 - record,
+                             repl - record - 4, 59, 4, 4)
+        path = folder / f"pointer-{case}.Image"
+        path.write_bytes(data)
+        output = folder / "pointer.c"
+        for mode in ("decompile", "fast-decompile"):
+            subprocess.run([neverd, mode, str(path), "--loader=binary", "--processor=aarch64",
+                            "--no-debug", f"--func={entry:#x}", "-o", str(output)], check=True)
+            src = output.read_text()
+            arg = re.search(r"\bread_member\(([^)]*)\)", src)
+            pointer = case not in ("integer", "narrow")
+            assert arg and ("*" in arg[1]) == pointer, (case, mode, src)
+            if mode == "decompile":
+                both = "ldar " in src and "ldapr " in src
+                assert both == (case in ("selected", "displaced", "narrow")), src
 
 
 def check_relocated_selected_load(neverd, folder):
@@ -14648,6 +14686,7 @@ def main():
             check_relocated_type_comparison(args.neverd, Path(directory))
             check_relocated_acquire_load(args.neverd, Path(directory))
             check_relocated_selected_load(args.neverd, Path(directory))
+            check_alternative_pointer_input(args.neverd, Path(directory))
             check_lock_class_slots(args.neverd, Path(directory))
             check_mgmt_stack_slots(args.neverd, Path(directory))
             check_kernel_absolute_zero(args.neverd, Path(directory))
