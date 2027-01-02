@@ -3208,11 +3208,8 @@ Json Engine::renderReadsRenamed(const std::string &compact) {
 }
 
 void Engine::restartSummaries() {
-  // The engine may have dropped them with the analysis a change drops; a
-  // run of the job finds kept ones at once.  What renders read moves only
-  // where it held them: a job still under way had given them nothing.
-  if (summaryState_ == SummaryState::Ready)
-    ++summariesEpoch_;
+  // Dropping the previous summaries on a real edit leaves the function
+  // in the unsolved state in which a declaration preview rendered it.
   summaryState_ = summaryJob_ ? SummaryState::Pending : SummaryState::Off;
   summaryCursor_ = 0;
   slowWarmPage_.reset();
@@ -3370,7 +3367,9 @@ Json Engine::prepareCallSummaries() {
   auto result = backendJson(prepare(session_), true);
   if (result.value("ready", false)) {
     summaryState_ = SummaryState::Ready;
-    ++summariesEpoch_;
+    // Even if a later edit drops these again, a preview predating this
+    // solve must not become eligible a second time.
+    declaredRender_.reset();
     forgetDecompiledViews();
     // The replica's own job reads ahead the callees its decompiles read; an
     // explicit request only solves.
@@ -4679,10 +4678,7 @@ Json Engine::updateAnalysisNames(const Json &snapshot) {
     const bool sameStore = !renderStoreMode_.empty() && renderStore_ &&
                            renderStore_->keeps(storeNames().renders);
     renderAheadVerifying_ = sameStore && (dataRenamed || declared);
-    using HeldFunction = int (*)(neverd_session_t);
-    static const auto held =
-        engineSymbol<HeldFunction>("neverd_call_summaries_held");
-    const bool summariesHeld = held && held(session_) != 0;
+    const bool summariesHeld = callSummariesHeld();
     if (!sameStore) {
       openRenderStore(renderStoreMode_);
       summariesDeferred_ = summariesDeferred_ && deferred;
@@ -4757,88 +4753,79 @@ Json Engine::prepareUnderDeclaration(std::uint64_t entry,
     result["reason"] = why;
     return result;
   };
-  // An owner states what the user gives; a replica renders what it would read
-  // like, and reads as the owner does again at its next update.
+  // An owner states what the user gives; only a replica previews it.
   if (!readOnly_ || restoredSnapshot_.is_null())
     return declined(
         "only an analysis replica renders a declaration not stated");
   using Declaration =
       const char *(*)(neverd_session_t, neverd_va_t, const char *);
   static const auto check = engineSymbol<Declaration>("neverd_func_type_json");
-  const auto &attributes = functionAttributes();
-  if (!check || !attributes || !functionEdits() || !rendersSayTheirReads())
+  using Preview = int (*)(neverd_session_t, neverd_va_t, const char *,
+                          void (*)(void *), void *);
+  static const auto preview = engineSymbol<Preview>("neverd_func_preview");
+  if (!check || !preview || !functionEdits() || !rendersSayTheirReads())
     return declined("this engine renders no declaration ahead of its edit");
-  // It reads, and hides no prototype analysis reads: stating one lets go of
-  // the call summaries, which giving the declaration back cannot restore.
+  // A declaration hiding a prototype changes the store's analysis inputs.
   const Json reply = parsedBackendText(ownedString(check(
       session_, entry, Json{{"declaration", declaration}}.dump().c_str())));
   if (!reply.is_object() || reply.contains("problems"))
     return declined("the declaration does not read");
   if (reply.value("hides_prototype", true))
     return declined("the declaration hides a prototype analysis reads");
-  // The declaration the user gave the function, if any, to give back.
-  Json before = nullptr;
-  for (const auto &row : functionEditRows())
-    if (parseAddress(row.at("addr").get<std::string>()) == entry)
-      before = row.value("type", Json());
-  if (before.is_string() &&
-      before.get_ref<const std::string &>() == declaration)
-    return declined("the function has that declaration already");
   Json stale = Json::array();
   const auto engineOptions = namedViewEngineOptions(
       entry, "source", Json::object(), nullptr, nullptr, nullptr, stale);
   const auto optionText = engineOptions.dump();
   const auto analysisBefore = userFactsAnalysisReads();
   const bool heldBefore = callSummariesHeld();
-  if (attributes.edit(session_, entry,
-                      Json{{"type", declaration}}.dump().c_str()) != 0)
-    return declined("the engine does not take the declaration: " + error());
   std::vector<std::string> pages;
-  try {
-    prepareFunction(entry, "source");
-    std::size_t textBytes = 0;
-    for (std::size_t next = 0;;) {
-      auto text = engineViewPage(entry, "source", next, true, engineOptions,
-                                 optionText);
-      const auto page = parsedBackendText(text);
-      if (!page.is_object() || !page.contains("text") ||
-          !page["text"].is_string() || !page.contains("rows") ||
-          !page["rows"].is_array() ||
-          page.value("offset", std::size_t{0}) != next) {
-        pages.clear();
-        break;
+  std::string inputs;
+  auto read = [&] {
+    try {
+      // The source page prepares its own analysis. Do not mark that temporary
+      // selection as prepared on the replica or start its deferred jobs.
+      std::size_t textBytes = 0;
+      for (std::size_t next = 0;;) {
+        auto text = engineViewPage(entry, "source", next, true, engineOptions,
+                                   optionText);
+        const auto page = parsedBackendText(text);
+        if (!page.is_object() || !page.contains("text") ||
+            !page["text"].is_string() || !page.contains("rows") ||
+            !page["rows"].is_array() ||
+            page.value("offset", std::size_t{0}) != next) {
+          pages.clear();
+          break;
+        }
+        textBytes += page["text"].get_ref<const std::string &>().size();
+        pages.push_back(compressPage(text));
+        if (page.value("complete", false))
+          break;
+        const Json following = page.value("next_offset", Json());
+        if (!following.is_number_unsigned() ||
+            following.get<std::size_t>() <= next ||
+            textBytes > limits::kRenderAheadMaxSourceBytes) {
+          pages.clear();
+          break;
+        }
+        next = following.get<std::size_t>();
       }
-      textBytes += page["text"].get_ref<const std::string &>().size();
-      pages.push_back(compressPage(text));
-      if (page.value("complete", false))
-        break;
-      const Json following = page.value("next_offset", Json());
-      if (!following.is_number_unsigned() ||
-          following.get<std::size_t>() <= next ||
-          textBytes > limits::kRenderAheadMaxSourceBytes) {
-        pages.clear();
-        break;
+      // Both the per-view reads and the store identity belong to the proposal.
+      if (!pages.empty()) {
+        pages.insert(pages.begin(), renderReads());
+        inputs = renderInputsDigest();
       }
-      next = following.get<std::size_t>();
+    } catch (...) {
+      // The view after the edit renders it.
+      pages.clear();
     }
-    // What the render read, before giving the declaration back forgets it.
-    if (!pages.empty())
-      pages.insert(pages.begin(), renderReads());
-  } catch (const std::exception &) {
-    // The view after the edit renders it.
-    pages.clear();
-  }
-  // The function's declaration back as it was: the replica reads as its owner
-  // until the user states this one.
-  if (attributes.edit(session_, entry, Json{{"type", before}}.dump().c_str()) !=
-      0) {
-    // A replica that cannot read as its owner does is restored afresh.
-    restoredSnapshot_ = nullptr;
-    declaredRender_.reset();
-    throw Error("stale_snapshot", "Cannot give the function's declaration "
-                                  "back; restore a fresh replica");
-  }
-  declarationsChanged(true);
+  };
+  auto invoke = [](void *context) {
+    (*static_cast<decltype(read) *>(context))();
+  };
+  if (preview(session_, entry, declaration.c_str(), invoke, &read) != 0)
+    return declined(error());
+  analyzed_ = false;
+  preparedFunction_.reset();
   if (userFactsAnalysisReads() != analysisBefore ||
       callSummariesHeld() != heldBefore) {
     // What analysis read moved after all: it starts over, as after an update.
@@ -4849,9 +4836,8 @@ Json Engine::prepareUnderDeclaration(std::uint64_t entry,
   result["prepared"] = true;
   if (pages.empty())
     return result;
-  declaredRender_ = DeclaredRender{
-      entry,           "source",   optionText,      renderInputsDigest(),
-      summariesEpoch_, heldBefore, std::move(pages)};
+  declaredRender_ = DeclaredRender{entry, "source", optionText,
+                                   std::move(inputs), std::move(pages)};
   result["rendered"] = true;
   return result;
 }

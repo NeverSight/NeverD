@@ -9525,6 +9525,11 @@ renumber temporaries without changing the value being edited.
 `NeverDWorkerKeptReads` compares renamed pages to a fresh replica, including
 renames that take or release a number reserved by HighC. `NeverDWorkerDeclaredRender`
 reads hit counts in request order rather than from a queued heartbeat.
+`NeverDWorkerDeclaredRenderUnsolved` and `NeverDWorkerDeclaredRenderSolved`
+control the order of the preview and the call summary solve explicitly. Both
+compare the accepted view with a fresh replica and reject a preview separated
+from the edit by a solve. The session C API test checks the held summaries,
+declaration rows and user reads before and after preview and a real edit.
 
 `PipelineOutcome.ArbitrationRebuildsUnderUnchangedInputsKeepTheirBodies`
 exhausts the module jump-table evidence budget, so the fallback rebuilds every

@@ -66,6 +66,7 @@
           "neverd_func_find_by_addr",
           "neverd_func_find_by_name",
           "neverd_func_name",
+          "neverd_func_preview",
           "neverd_func_size",
           "neverd_func_type_json",
           "neverd_function_chunks_json",

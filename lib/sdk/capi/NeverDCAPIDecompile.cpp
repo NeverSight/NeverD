@@ -524,7 +524,7 @@ static int prepareFunction(neverd_session_t Sess, neverd_va_t &FuncEntry,
       {
         const llvm::scope_exit Retire([&] {
           if (coff_loader::exceptionHandlerState(S->Img) != Before) {
-            S->AnalysisCache.reset();
+            S->resetAnalysisCache();
             S->ReferenceImage.reset();
             S->FunctionReferences.reset();
           }
@@ -684,7 +684,7 @@ static const char *warmFunctionsJson(neverd_session_t Sess,
           Entries.push_back(F->Entry);
         PipelineOptions Opts;
         S->applyAnalysisOptions(Opts);
-        Opts.AnalysisCache = &S->AnalysisCache;
+        Opts.AnalysisCache = &S->analysisCache();
         const UserFactReads::Held Held(S->UserReads);
         Warmup = Pipeline().warmAnalysisCache(S->Img, Opts, S->decompileDebug(),
                                               Entries);
@@ -749,7 +749,7 @@ const char *neverd_prepare_call_summaries_json(neverd_session_t Sess) {
       }
       PipelineOptions Opts;
       S->applyAnalysisOptions(Opts);
-      Opts.AnalysisCache = &S->AnalysisCache;
+      Opts.AnalysisCache = &S->analysisCache();
       bool Solved = false;
       {
         const UserFactReads::Held Held(S->UserReads);
@@ -940,7 +940,7 @@ int neverd_call_summaries_held(neverd_session_t Sess) {
     return 0;
   PipelineOptions Opts;
   S->applyAnalysisOptions(Opts);
-  Opts.AnalysisCache = &S->AnalysisCache;
+  Opts.AnalysisCache = &S->analysisCache();
   return Pipeline().holdsCallSummaries(S->Img, Opts, S->decompileDebug());
 }
 
@@ -963,7 +963,7 @@ const char *neverd_prefill_callees_json(neverd_session_t Sess, int First,
         S->PipelineFeatureGeneration == S->SigDB.featureGeneration()) {
       PipelineOptions Opts;
       S->applyAnalysisOptions(Opts);
-      Opts.AnalysisCache = &S->AnalysisCache;
+      Opts.AnalysisCache = &S->analysisCache();
       const UserFactReads::Held Held(S->UserReads);
       Prefilled = Pipeline().prefillCalleeSignatures(
           S->Img, Opts, S->decompileDebug(),
@@ -1277,7 +1277,7 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
         Prepared && Prepared->PreparedHigh) {
       PipelineOptions AnalysisOptions;
       S->applyAnalysisOptions(AnalysisOptions);
-      AnalysisOptions.AnalysisCache = &S->AnalysisCache;
+      AnalysisOptions.AnalysisCache = &S->analysisCache();
       SourceInlineHighView Original{Single, *Sources, {}};
       auto Specialized = projectSpecializedHighSourceCalls(
           S->Img, *Prepared->PreparedHigh, AnalysisOptions, S->decompileDebug(),
@@ -2798,7 +2798,7 @@ struct ScopedSourceView {
         auto Variant = std::make_unique<Session::HighIRVariant>();
         PipelineOptions Policy;
         S.applyAnalysisOptions(Policy);
-        Policy.AnalysisCache = &S.AnalysisCache;
+        Policy.AnalysisCache = &S.analysisCache();
         Policy.SymbolicHighC = true;
         // Project the same machine IR and call contracts as the ordinary
         // view. Retain its complete output even if the new projection fails.

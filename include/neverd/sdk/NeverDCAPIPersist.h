@@ -225,7 +225,8 @@ NEVERD_API int neverd_func_delete(neverd_session_t Sess, neverd_va_t Entry);
 /// debug information, and the function's callers see it.  A key with null
 /// hands the attribute back to analysis; absent keys keep theirs.  A change
 /// of "noreturn" restarts analysis and finds the functions again; one of
-/// "type" only drops the decompiled text.  The statements go when the
+/// "type" drops decompiled results and the image's call summaries, since
+/// callers can read different arguments. The statements go when the
 /// function is deleted.  Returns 0, or -1 with neverd_last_error;
 /// neverd_functions_save keeps the edit.
 NEVERD_API int neverd_func_edit(neverd_session_t Sess, neverd_va_t Entry,
@@ -270,6 +271,19 @@ NEVERD_API const char *neverd_func_attributes_json(neverd_session_t Sess,
 NEVERD_API const char *neverd_func_type_json(neverd_session_t Sess,
                                              neverd_va_t Entry,
                                              const char *OptionsJson);
+/// Read a proposed declaration synchronously on this session. The reader
+/// may prepare and page the function's source and collect its user reads.
+/// It must not edit or reload the session, nest previews, or throw.
+typedef void (*neverd_func_preview_fn)(void *Context);
+/// Run \p Read once with \p Declaration in place of the declaration at
+/// \p Entry for source analysis only. No edit is published. The preview
+/// uses its own unsolved analysis cache; the session keeps its call
+/// summaries. As with a new function selection, prepared results expire.
+/// Returns 0 after the reader runs, or -1 with neverd_last_error for an
+/// unchanged declaration (after trimming) or another error.
+NEVERD_API int neverd_func_preview(neverd_session_t Sess, neverd_va_t Entry,
+                                   const char *Declaration,
+                                   neverd_func_preview_fn Read, void *Context);
 /// Format exact enum/flag bits using the current local type library.
 /// Value is an unsigned decimal string, or hexadecimal with a 0x/0X prefix.
 /// Leading zeros remain decimal. Bits is the logical operand width.

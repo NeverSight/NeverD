@@ -6297,8 +6297,15 @@ information's and the prototypes the library knows by name, and wraps a
 `NullDebugContext` for an image without debug information. The C backends
 then bind each declared parameter to the register or stack slot its
 convention passes it in (`placeSourceParameters`), as they bind a PDB's, and
-a function's callers see it. Analysis never reads a declaration, so a change
-drops only what the decompiler made (`Session::declarationsChanged`).
+a function's callers see it. Changing a declaration can change callers'
+argument reads even if it hides no named prototype. A committed edit drops
+the decompiled results, import counts and solved call summaries
+(`Session::declarationsChanged`), not the image's indexes and call graph.
+`neverd_func_preview` instead overlays one declaration for a synchronous
+source read. It uses a separate debug context and analysis cache on the same
+image, leaving the session's function edits and call summaries alone. The
+worker records the preview's reads before the overlay ends. Only a matching
+edit can use those pages, and solving the summaries retires them.
 `neverd_func_type_json` reports the declaration the user edits: theirs, else
 the signature the decompiler prints, which reads as C. It also gives the one
 Convert to struct * makes, with one parameter's type replaced, and the

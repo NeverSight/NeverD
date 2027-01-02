@@ -7107,6 +7107,78 @@ TEST_F(SessionCAPITest, ARecordedPrototypeSurvivesAnUnavailableBody) {
   EXPECT_FALSE(takeString(neverd_last_error(Session)).empty());
 }
 
+TEST_F(SessionCAPITest,
+       DeclarationPreviewLeavesSolvedAndUnsolvedAnalysisAlone) {
+  const auto Path = write("preview.exe", makePE64("\x48\x89\xc8\xc3"));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  auto &State = *neverd::sdk::toSession(Session);
+  State.Img.Symbols.push_back(neverd::Symbol::makeFunc(Entry, 4));
+  neverd::sdk::SessionTestAccess::resetFunctions(State);
+  ASSERT_EQ(
+      neverd_func_edit(Session, Entry,
+                       R"J({"type":"long long f(long long original_arg)"})J"),
+      0);
+  const auto Edits = takeString(neverd_functions_json(Session));
+  constexpr char Proposal[] = "  long long f(long long proposed_arg)  ";
+  struct Read {
+    neverd_session_t Session;
+    neverd_va_t Entry;
+    const std::string &Edits;
+    std::string Page, Reads;
+  };
+  const auto Render = [](void *Context) {
+    auto &R = *static_cast<Read *>(Context);
+    EXPECT_EQ(neverd_call_summaries_held(R.Session), 0);
+    EXPECT_EQ(takeString(neverd_functions_json(R.Session)), R.Edits);
+    R.Page =
+        takeString(neverd_ir_view_json(R.Session, R.Entry, "source", 0, 200));
+    R.Reads = takeString(neverd_user_reads(R.Session));
+    EXPECT_EQ(neverd_user_reads_hold(R.Session, R.Reads.c_str()), 1);
+  };
+  Read Preview{Session, Entry, Edits, {}, {}};
+  for (const bool Solved : {false, true}) {
+    SCOPED_TRACE(Solved);
+    if (Solved)
+      ASSERT_FALSE(
+          takeString(neverd_prepare_call_summaries_json(Session)).empty());
+    ASSERT_EQ(neverd_call_summaries_held(Session), Solved);
+    const auto Before =
+        takeString(neverd_ir_view_json(Session, Entry, "source", 0, 200));
+    ASSERT_NE(Before.find("original_arg"), std::string::npos);
+    Preview.Page.clear();
+    ASSERT_EQ(neverd_func_preview(Session, Entry, Proposal, Render, &Preview),
+              0);
+    EXPECT_NE(Preview.Page.find("proposed_arg"), std::string::npos);
+    EXPECT_EQ(neverd_user_reads_hold(Session, Preview.Reads.c_str()), 0);
+    EXPECT_EQ(neverd_call_summaries_held(Session), Solved);
+    EXPECT_EQ(takeString(neverd_functions_json(Session)), Edits);
+    EXPECT_EQ(takeString(neverd_ir_view_json(Session, Entry, "source", 0, 200)),
+              Before);
+  }
+  // Invalid input never invokes the reader. A genuine edit, even a parameter
+  // rename, still invalidates the solve and makes the preview's reads current.
+  const auto ProposedPage = std::move(Preview.Page);
+  Preview.Page.clear();
+  EXPECT_EQ(
+      neverd_func_preview(Session, Entry, "not a function", Render, &Preview),
+      -1);
+  EXPECT_EQ(neverd_func_preview(Session, Entry,
+                                "  long long f(long long original_arg)  ",
+                                Render, &Preview),
+            -1);
+  EXPECT_TRUE(Preview.Page.empty());
+  EXPECT_EQ(neverd_call_summaries_held(Session), 1);
+  ASSERT_EQ(
+      neverd_func_edit(Session, Entry,
+                       R"J({"type":"long long f(long long proposed_arg)"})J"),
+      0);
+  EXPECT_EQ(neverd_call_summaries_held(Session), 0);
+  EXPECT_EQ(neverd_user_reads_hold(Session, Preview.Reads.c_str()), 1);
+  EXPECT_EQ(takeString(neverd_ir_view_json(Session, Entry, "source", 0, 200)),
+            ProposedPage);
+}
+
 TEST_F(SessionCAPITest, ADeclarationThatHidesAPrototypeKeepsTheContext) {
   // A caller and the image's own CloseHandle, which the Windows headers
   // declare.

@@ -3,15 +3,15 @@
 view after the user states that declaration, and no view before.
 
 The dialog has its replica render the function as the declaration would make it
-read (prepare_function with "declaration"); the replica gives the function's
-declaration back.  Until the owner states it, the function reads as it did.  Once
+read (prepare_function with "declaration"), without editing the replica.
+Until the owner states it, the function reads as it did.  Once
 the replica takes the owner's state, its view reads that render, as a fresh
 replica reads the function.  Another declaration, summaries solved since, or
 other inputs of the store leave the render unread.
 """
 from contextlib import ExitStack
 from pathlib import Path
-import sys
+import argparse
 import tempfile
 
 from kept_reads_test import fresh_page, page, sessions
@@ -42,6 +42,52 @@ def state(owner, replica, name):
                                 "attributes": {"type": declared(name)}})
     assert ok(replica, "analysis_update_names",
               ok(owner, "analysis_snapshot"))["updated"]
+
+
+def check_summary_state(executable, solved):
+    # Control the order explicitly. Neither a cold render nor a solved one
+    # should depend on how long another worker takes to open the image.
+    with tempfile.TemporaryDirectory(prefix="neverd-declared-summaries-") as directory, \
+            Client(executable) as owner, Client(executable) as replica:
+        typed = Path(directory) / "typed.dll"
+        typed.write_bytes(functions_fixture())
+        ok(owner, "open", {"path": str(typed), "analysis": False, "warm": False})
+        snapshot = ok(owner, "analysis_snapshot")
+        snapshot.update(call_summaries=False, render_ahead=False)
+        ok(replica, "analysis_restore", snapshot)
+        # The first declaration creates the debug context; the next replaces
+        # an existing declaration. The preview must describe the new state.
+        expected = hits(replica)
+        for name in ("first_argument", "preview_argument"):
+            if solved:
+                assert ok(replica, "prepare_call_summaries")["ready"]
+            original = page(replica, CALLER)
+            assert name not in original["text"]
+            reply = prepare(replica, name)
+            assert reply["prepared"] and reply["rendered"], reply
+            assert page(replica, CALLER) == original
+            assert hits(replica) == expected
+
+            state(owner, replica, name)
+            shown = page(replica, CALLER)
+            assert name in shown["text"], shown["text"]
+            expected += 1
+            assert hits(replica) == expected
+            assert shown == fresh_page(executable, owner, CALLER)
+
+        # Solving *between* preview and adoption still invalidates that render.
+        assert prepare(replica, "later_argument")["rendered"]
+        assert ok(replica, "prepare_call_summaries")["ready"]
+        state(owner, replica, "later_argument")
+        assert "later_argument" in page(replica, CALLER)["text"]
+        assert hits(replica) == expected
+
+        # The edit trims its text. Surrounding whitespace cannot make the
+        # current declaration into a new preview.
+        reply = ok(replica, "prepare_function",
+                   {"address": hex(CALLER),
+                    "declaration": "  " + declared("later_argument") + "  "})
+        assert not reply["prepared"] and not reply["rendered"], reply
 
 
 def run(executable):
@@ -125,5 +171,12 @@ def run(executable):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable")
+    parser.add_argument("--summaries", choices=("unsolved", "solved"))
+    args = parser.parse_args()
+    if args.summaries:
+        check_summary_state(args.executable, args.summaries == "solved")
+    else:
+        run(args.executable)
     print("declared render test passed")
