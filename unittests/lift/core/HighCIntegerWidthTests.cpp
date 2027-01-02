@@ -433,10 +433,10 @@ TEST(HighCIntegerWidths, SignedWordArithmeticNeedsOnlyIntegerTypes) {
   // A function copied out of a translation unit should not need a
   // compiler-specific bit-cast prelude to wrap ordinary integer words.
   std::vector<HighFunc> Functions;
-  for (uint16_t Bytes : {4, 8}) {
+  for (uint16_t Bytes : {1, 2, 4, 8, 16}) {
     auto Word = NdType::makeInt(Bytes, true);
     HighFunc F;
-    F.Name = Bytes == 4 ? "negative_word" : "negative_long";
+    F.Name = "negative" + std::to_string(8 * Bytes);
     F.Params = {{"a", Word}, {"b", Word}};
     F.ReturnType = NdType::makeInt(4, true);
     auto Value = HighExpr::makeBinop(NdOp::INT_ADD, parameter(0, Word),
@@ -452,11 +452,13 @@ TEST(HighCIntegerWidths, SignedWordArithmeticNeedsOnlyIntegerTypes) {
   EXPECT_EQ(Source.find("__builtin_bit_cast"), std::string::npos) << Source;
   const auto Program = Source + R"c(
 int main(void) {
-  if (!negative_word(INT32_MAX, 1)) return 1;
-  if (negative_word(INT32_MIN, -1)) return 2;
-  if (!negative_long(INT64_MAX, 1)) return 3;
-  if (negative_long(INT64_MIN, -1)) return 4;
-  return negative_long(-1, 1) != 0;
+  if (!negative8(INT8_MAX, 1) || negative8(INT8_MIN, -1)) return 1;
+  if (!negative16(INT16_MAX, 1) || negative16(INT16_MIN, -1)) return 2;
+  if (!negative32(INT32_MAX, 1) || negative32(INT32_MIN, -1)) return 3;
+  if (!negative64(INT64_MAX, 1) || negative64(INT64_MIN, -1)) return 4;
+  __int128_t max = (__int128_t)(((__uint128_t)1 << 127) - 1);
+  if (!negative128(max, 1) || negative128(-max - 1, -1)) return 5;
+  return negative128(-1, 1) != 0;
 }
 )c";
   auto GCC = llvm::sys::findProgramByName("gcc");

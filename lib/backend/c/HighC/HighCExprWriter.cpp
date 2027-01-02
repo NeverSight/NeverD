@@ -1612,12 +1612,15 @@ std::string HighCWriter::typedText(const HighExpr &E, std::string Text,
 std::string HighCWriter::signedCarrierResult(const HighExpr &E,
                                              std::string Value, int ValuePrec,
                                              uint16_t Size) {
-  // Plain words already wrapped in the unsigned carrier. On the supported
-  // two's-complement C targets, conversion to the signed word of that width
-  // preserves every bit, just like assignment to a local of that type.
-  // Keep bit casts for other representations.
-  const bool Word = (Size == 4 || Size == 8) && isPlainInteger(E.Type) &&
-                    E.Type->Size == Size && E.Type->IsSigned;
+  // Arithmetic already wrapped in the unsigned carrier, including the
+  // truncation after promotion for narrow operands. Conversion to the
+  // exact signed width preserves those bits on two's complement targets.
+  // This also holds for 128 bits, outside the printed-value analysis
+  // below, which handles at most 64.
+  const bool Word =
+      E.Type && E.Type->Size == Size && E.Type->IsSigned &&
+      (isPlainInteger(E.Type) ||
+       (Size == 16 && E.Type->Kind == NdTypeKind::Int && !E.Type->IsEnum));
   std::string Text =
       Word ? "(" + typeToC(E.Type) + ")(" + Value + ")"
            : "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Value + ")";
@@ -13445,10 +13448,27 @@ HighCWriter::imageBackingAt(va_t Address) const {
   return Found == After ? nullptr : &*Found;
 }
 
+// The linker owns one relocated object. A separate ELF function view
+// can see just its tag and the extern, not the union's members. Address
+// its representation directly; the offset includes any alignment prefix.
+// In the unit defining the storage, keep the member names on initializers.
+static std::string backingByteAddress(const HighCWriter &W,
+                                      const HighCWriter::ImageBacking &Backing,
+                                      va_t Address) {
+  const auto Offset = Backing.Pad + (Address - Backing.Base);
+  if (!Backing.Words.empty() && W.CurrentFunc && !W.Opts.WholeProgram &&
+      W.Opts.Format == BinaryFormat::ELF) {
+    std::string Bytes = "((unsigned char *)&" + Backing.Words;
+    if (Offset)
+      Bytes += " + " + std::to_string(Offset);
+    return Bytes + ")";
+  }
+  return "&" + Backing.Name + "[" + std::to_string(Offset) + "]";
+}
+
 std::optional<std::string> HighCWriter::imageBackingAddress(va_t Addr) const {
   if (const ImageBacking *Backing = imageBackingAt(Addr))
-    return "&" + Backing->Name + "[" +
-           std::to_string(Backing->Pad + (Addr - Backing->Base)) + "]";
+    return backingByteAddress(*this, *Backing, Addr);
   // Any other address of the image, one past its end included, lies in the
   // original loaded image storage, by its offset there as the image's
   // addresses read: but a function's, which is the translated function.
@@ -13499,8 +13519,7 @@ HighCWriter::imageBackingAddressWith(va_t Address, va_t From) const {
   const ImageBacking *Backing = imageBackingAt(From);
   if (!Backing || Address > Backing->End)
     return std::nullopt;
-  return "&" + Backing->Name + "[" +
-         std::to_string(Backing->Pad + (Address - Backing->Base)) + "]";
+  return backingByteAddress(*this, *Backing, Address);
 }
 
 std::optional<va_t> HighCWriter::anchoredOwner(const HighExpr &Const) const {

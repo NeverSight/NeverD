@@ -31946,6 +31946,12 @@ Objective-C call facts include bounded, entry-SP-relative private stack slots. E
 
 HighC represents partial integer carriers up to 128 bits with exact-width `_BitInt` types. Plain memory helpers transfer the IR byte count independently of C object padding; unsigned arithmetic preserves wrapping and shift bounds. Partial-width atomic accesses remain unsupported instead of becoming wider accesses.
 
+For 8-, 16-, 32-, 64- and 128-bit integer addition, subtraction and
+multiplication, HighC wraps in an unsigned carrier. It truncates promoted
+operands' results to the machine width before converting to that width's
+signed type on two's complement targets. This keeps signed overflow out
+of the C arithmetic and needs no bit-cast macro in a copied function.
+
 For ordinary FS/GS scalars HighC keeps Clang's target address spaces and
 uses GCC C's named segments when available. The packed, aliasing access
 preserves the segment even for unaligned addresses; passing that pointer
@@ -38365,6 +38371,12 @@ the linker coalesces these definitions under a hidden weak symbol keyed by
 both ends of the stretch. This preserves pointer identity between callers.
 Named objects, partial views, writable bytes and whole-program definitions
 keep their ordinary linkage.
+
+A separate ELF function can see a relocated table's union tag and its
+extern declaration without seeing either member. HighC takes the address
+of the whole union and adds the byte offset, including any alignment prefix.
+The defining unit still initializes the relocated pointer words. The two
+views therefore agree on every byte without duplicating the layout.
 
 In a single x64 ELF initializer, a call result published to an anonymous
 writable word can identify a pointer. HighC requires the later stores to

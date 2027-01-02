@@ -1253,6 +1253,23 @@ TEST(CImageObjects, ARelocatedPointerTableNamesWhatItPointsTo) {
   ASSERT_TRUE(HighCEmitter().emit({Pick}, OS, Options));
   OS.flush();
   EXPECT_NE(Source.find("(uintptr_t)&b[0]"), NotFound) << Source;
+  // A function in a separate unit can have an extern declaration
+  // for the relocated rows without the definition of their union.
+  const auto Start = Source.find("/* neverd.entry:");
+  ASSERT_NE(Start, NotFound) << Source;
+  const auto View = Source.substr(Start);
+  EXPECT_EQ(View.find("rows.b["), NotFound) << Source;
+  EXPECT_NE(View.find("(unsigned char *)&rows"), NotFound) << Source;
+  source_call_execution_test::compileAndRun(std::string(R"(
+#include <stdint.h>
+extern union rows_words rows;
+)") + View + R"(
+union rows_words { uintptr_t w[3]; unsigned char b[24]; };
+static int32_t values[] = {7, 22, 30};
+union rows_words rows = { .w = {0, 0, (uintptr_t)values} };
+int main(void) { return pick(2,1)!=22; }
+)");
+
   source_call_execution_test::compileAndRun(Source + R"(
 int main(void) {
   for (uint64_t i = 0; i < 3; ++i)
