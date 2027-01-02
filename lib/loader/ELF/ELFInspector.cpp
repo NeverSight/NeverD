@@ -454,6 +454,24 @@ public:
     Out.Summary["entry_va"] = Header.e_entry ? json::Value(hex(Header.e_entry))
                                              : json::Value(nullptr);
     Out.Summary["byte_order"] = Order;
+    if (!Out.Selection && (Out.wants("headers") || Out.wants(""))) {
+      std::vector<UnrealSectionView> UnrealSections;
+      const auto RawFile = arrayRefFromStringRef(Out.data());
+      if (auto Table = Obj.sections()) {
+        for (const auto &SH : *Table) {
+          if (SH.sh_type == ELF::SHT_NOBITS || SH.sh_size == 0 ||
+              SH.sh_offset >= RawFile.size())
+            continue;
+          const size_t Avail = std::min<size_t>(
+              SH.sh_size, RawFile.size() - SH.sh_offset);
+          const bool Exec = (SH.sh_flags & ELF::SHF_EXECINSTR) != 0;
+          UnrealSections.push_back(
+              {SH.sh_offset, SH.sh_addr,
+               RawFile.slice(SH.sh_offset, Avail), Exec});
+        }
+      }
+      inspectUnrealBinaryIdentity(Out, UnrealSections);
+    }
     if (Out.wants("headers")) {
       headers();
       return Error::success();

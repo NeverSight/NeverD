@@ -984,6 +984,8 @@ static json::Object inspectNativePage(MemoryBufferRef Buffer,
   if (!Filter)
     return failure("invalid_request", toString(Filter.takeError()));
   Report Out(File, *Filter, Stop);
+  if (const auto ID = Buffer.getBufferIdentifier(); !ID.empty())
+    Out.InputPath = std::filesystem::path(std::u8string(ID.begin(), ID.end()));
   const auto InputKind = Request.getString("input_kind");
   if ((Request.get("input_kind") && !InputKind) ||
       (InputKind &&

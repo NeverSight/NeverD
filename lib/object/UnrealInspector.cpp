@@ -238,6 +238,29 @@ std::optional<json::Object> buildVersion(Report &Out) {
              BuildId && !BuildId->empty() ? BuildId->str() : "unspecified",
              "Module compatibility identity, not a verified executable version"});
   }
+  {
+    UnrealBuildIdentity ManifestId;
+    ManifestId.State = EngineBuildState::DeclaredOnly;
+    UnrealEngineVersion Ver;
+    Ver.Major = static_cast<uint16_t>(*Root->getInteger("MajorVersion"));
+    Ver.Minor = static_cast<uint16_t>(*Root->getInteger("MinorVersion"));
+    Ver.Patch = static_cast<uint16_t>(*Root->getInteger("PatchVersion"));
+    if (CL > 0)
+      Ver.Changelist = static_cast<uint32_t>(CL);
+    if (!Branch.empty())
+      Ver.Branch = Branch.str();
+    UnrealEvidence Ev;
+    Ev.Kind = UnrealEvidenceKind::AdjacentBuildManifest;
+    Ev.Version = Ver;
+    Ev.RawText = Ver.formatVersion();
+    if (!Out.InputPath.empty())
+      Ev.SourcePath = Out.InputPath.string();
+    ManifestId.Version = std::move(Ver);
+    if (BuildId && !BuildId->empty())
+      ManifestId.DeclaredBuildId = BuildId->str();
+    ManifestId.Evidence.push_back(std::move(Ev));
+    Out.Summary["engine_build_identity"] = unrealBuildIdentityToJSON(ManifestId);
+  }
   inspectUnrealFingerprint(Out);
   return Out.finish();
 }
@@ -342,6 +365,43 @@ void inspectUnrealModule(Report &Out, const coff_loader::VersionInfo &Info) {
   Out.add({"unreal.module", "Unreal Engine module",
            Agrees ? Series.str() : "conflict: " + Series.str() + " / " + Fixed,
            "Release branch and fixed file version of this module only"});
+}
+
+void inspectUnrealBinaryIdentity(Report &Out,
+                                 ArrayRef<UnrealSectionView> Sections,
+                                 ArrayRef<UnrealEvidence> ExtraEvidence) {
+  const auto FileBytes = arrayRefFromStringRef(Out.data());
+  const std::filesystem::path *PathPtr =
+      Out.InputPath.empty() ? nullptr : &Out.InputPath;
+  const UnrealBuildIdentity Identity =
+      detectUnrealBuildIdentity(Sections, FileBytes, ExtraEvidence, PathPtr);
+  Out.Summary["engine_build_identity"] = unrealBuildIdentityToJSON(Identity);
+  if (!Identity.ManifestError.empty())
+    Out.diagnostic("unreal.manifest_invalid", Identity.ManifestError);
+  if (!Out.wants("headers") && !Out.wants("version"))
+    return;
+  if (Identity.State == EngineBuildState::Unknown)
+    return;
+  std::string SummaryValue = formatUnrealBuildIdentitySummary(Identity);
+  Out.add({"unreal.engine_identity", "Engine build identity", SummaryValue,
+           "Static Unreal Engine build identity (separate from MSVC Rich header "
+           "and module Build ID)"});
+  if (Identity.MatchedRelease) {
+    Out.add({"unreal.engine_identity.release", "Official Unreal release",
+             Identity.MatchedRelease->Tag.str(),
+             "Verified official release table match (" +
+                 Identity.MatchedRelease->Source.str() + ")"});
+  }
+  if (Identity.DeclaredBuildId) {
+    Out.add({"unreal.engine_identity.build_id", "Declared module Build ID",
+             *Identity.DeclaredBuildId,
+             "Module compatibility token from Build.version, not a release version"});
+  }
+  for (size_t I = 0; I < Identity.Conflicts.size(); ++I) {
+    Out.add({"unreal.engine_identity.conflict." + std::to_string(I),
+             "Engine build conflict", Identity.Conflicts[I],
+             "Conflicting Unreal Engine build evidence"});
+  }
 }
 
 } // namespace neverd::object

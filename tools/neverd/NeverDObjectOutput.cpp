@@ -108,6 +108,20 @@ int emitObjectReport(Expected<json::Object> Result, bool AsJSON,
            << Summary->getString("profile").value_or("") << " "
            << Summary->getString("architecture").value_or("") << " ("
            << Summary->getString("file_size").value_or("") << " bytes)\n";
+    if (const auto *EngineId = Summary->getObject("engine_build_identity")) {
+      const auto State = EngineId->getString("state").value_or("unknown");
+      if (State != "unknown") {
+        outs() << "Engine build identity: Unreal Engine";
+        if (const auto Ver = EngineId->getString("version"); Ver && !Ver->empty())
+          outs() << " " << *Ver;
+        if (const auto CL = EngineId->getInteger("changelist"))
+          outs() << " CL " << *CL;
+        if (const auto Branch = EngineId->getString("branch");
+            Branch && !Branch->empty())
+          outs() << " [" << *Branch << "]";
+        outs() << " (" << State << ")\n";
+      }
+    }
     if (auto *Pages = Result->getArray("pages")) {
       for (const auto &Page : *Pages)
         printTable(*Page.getAsObject());

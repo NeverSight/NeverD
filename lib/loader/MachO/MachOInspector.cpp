@@ -345,6 +345,33 @@ Error inspectMachO(const MachOObjectFile &Obj, Report &Out) {
   const bool Fileset = macho_loader::isFileset(Obj);
   if (Fileset)
     Out.tables({{"images", "File Set Images"}});
+  if (!Out.Selection && (Out.wants("headers") || Out.wants(""))) {
+    std::vector<UnrealSectionView> UnrealSections;
+    const auto RawFile = arrayRefFromStringRef(Obj.getData());
+    for (const auto &Sec : Obj.sections()) {
+      const uint64_t Addr = Sec.getAddress();
+      const uint64_t Size = Sec.getSize();
+      uint64_t Off = 0;
+      uint32_t Flags = 0;
+      if (Obj.is64Bit()) {
+        const auto S = Obj.getSection64(Sec.getRawDataRefImpl());
+        Off = S.offset;
+        Flags = S.flags;
+      } else {
+        const auto S = Obj.getSection(Sec.getRawDataRefImpl());
+        Off = S.offset;
+        Flags = S.flags;
+      }
+      if (Size == 0 || Off >= RawFile.size())
+        continue;
+      const size_t Avail = std::min<size_t>(Size, RawFile.size() - Off);
+      const bool Exec =
+          (Flags & (MachO::S_ATTR_PURE_INSTRUCTIONS |
+                    MachO::S_ATTR_SOME_INSTRUCTIONS)) != 0;
+      UnrealSections.push_back({Off, Addr, RawFile.slice(Off, Avail), Exec});
+    }
+    inspectUnrealBinaryIdentity(Out, UnrealSections);
+  }
   if (Out.wants("headers")) {
     if (Obj.is64Bit())
       headers(Obj.getHeader64(), Out, Obj.getData().data(), Order);

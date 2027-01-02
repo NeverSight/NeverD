@@ -13,6 +13,7 @@
 #define NEVERD_LOADER_OBJECTINSPECTORINTERNAL_H
 
 #include "neverd/object/ObjectInspector.h"
+#include "neverd/object/UnrealBuildIdentity.h"
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Object/Binary.h"
@@ -131,6 +132,7 @@ public:
 
   llvm::json::Object Summary;
   std::optional<Span> Selection;
+  std::filesystem::path InputPath;
   bool SBFLayout = false;
   // A signed PE's certificate bytes and the directory that locates them
   // are not editable object records.
@@ -177,6 +179,9 @@ std::optional<llvm::json::Object> unrealSymbolEvidence(llvm::StringRef Symbol,
 std::optional<llvm::json::Object>
 unrealItaniumSymbolEvidence(llvm::StringRef Symbol, llvm::StringRef Lane);
 void inspectUnrealModule(Report &, const coff_loader::VersionInfo &);
+void inspectUnrealBinaryIdentity(
+    Report &Out, llvm::ArrayRef<UnrealSectionView> Sections,
+    llvm::ArrayRef<UnrealEvidence> ExtraEvidence = {});
 
 llvm::Error inspectCOFF(const llvm::object::COFFObjectFile &, Report &);
 llvm::Error inspectEVM(llvm::MemoryBufferRef, const llvm::json::Object &,

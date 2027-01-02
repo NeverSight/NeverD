@@ -476,6 +476,14 @@ GGUF reconstruction, and local JavaScript rewriting. The core SBF tests
 also verified all five admitted ELF version layouts and compared the resolved
 legacy VM image before and after the v0 note edit.
 
+## Unreal Engine Build Identity
+
+For opened PE, ELF, and Mach-O binaries (as well as `Build.version` manifests), Object Inspector reports a dedicated `summary.engine_build_identity` object kept separate from MSVC Rich header toolchain metadata, Unreal asset serialization versions, and module Build IDs.
+
+- **States**: `exact` (binary evidence matches a verified official UE4/UE5 release table entry, or consistent binary evidence agrees with an adjacent `Build.version`), `declared_only` (manifest-only or binary strings/patterns with no official release match or corroborating manifest), `conflict` (evidence sources disagree), and `unknown` (no usable evidence; a module `BuildId` alone never becomes a release version).
+- **Static evidence**: UTF-16LE and ASCII full version strings, `EngineVersionStrings` accessor triplets (x86-64 `lea rax,[rip]; ret` and AArch64 `adrp+add+ret`), x86-64 `FEngineVersionBase` immediate stores (with 4.0 false-positive guarding), branch strings, and adjacent `Build.version` cross-checks.
+- **Scope**: Phase 1 covers UE4.x and UE5.x official releases; UE3/UDK historical builds and packed/obfuscated binaries are out of scope.
+
 ## Responsiveness baseline
 
 The fixed local corpus contains three inert images with 24,000 named data

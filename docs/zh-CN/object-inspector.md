@@ -115,6 +115,14 @@ ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
   -L '^(NeverDObjectInspectorTests|ObjectInspector|NeverDBytePatchTests|NeverDNativeBufferTests|NeverDPEHeaderMappingTests|NeverDSBFLoaderTests|Model)$'
 ```
 
+## Unreal Engine 构建身份识别（Engine Build Identity）
+
+打开 PE、ELF 或 Mach-O 二进制文件（以及 `Build.version` 清单）时，Object Inspector 会在 `summary.engine_build_identity`、CLI 文本摘要和 GUI 概览中输出独立的 Unreal Engine 构建身份，与 MSVC Rich Header 工具链识别、资产序列化版本和模块 `BuildId` 严格分离。
+
+- **四档状态**：`exact`（二进制静态证据命中已核验的 UE4/UE5 官方发行表，或二进制证据与同目录 `Build.version` 清单一致）、`declared_only`（仅清单声明或仅二进制字符串/模式但未命中官方表且无清单交叉印证）、`conflict`（多源证据在版本、补丁号、Changelist 或分支上冲突）、`unknown`（无有效证据；单独的模块 `BuildId` 绝不会当作发行版本）。
+- **静态证据级联**：UTF-16LE/ASCII 完整版本串、`EngineVersionStrings` 三连访问器（x86-64 `lea rax,[rip]; ret` 与 AArch64 `adrp+add+ret`）、x86-64 `FEngineVersionBase` 立即数存储（含 4.0 误报防护）、分支字符串以及相邻 `Build.version` 交叉校验。
+- **当前边界**：第一阶段覆盖 UE4.x 与 UE5.x 官方构建；UE3/UDK 历史版本、加壳/混淆二进制暂不在范围内。
+
 ## 测量响应时间
 
 固定语料包含 PE、ELF 和 Mach-O 中各 24,000 个符号。离屏 Qt 通过真实工作进程测量首个可用表页、稳态筛选延迟及峰值 RSS。使用以下命令复现，固定输入的摘要和历史结果见英文基线。 [响应时间基线](../object-inspector.md#responsiveness-baseline).
