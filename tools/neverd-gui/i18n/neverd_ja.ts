@@ -1522,6 +1522,10 @@
         <translation>長さ</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>サイズ</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>名前</translation>
     </message>
@@ -6053,6 +6057,10 @@ Double-click to go to the declaration.</source>
         <translation>ファイルを開くときに付属のシグネチャを自動適用</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1 に付属のシグネチャフォルダーがありません</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>実行ファイルと同じ場所にある signature フォルダーからシグネチャを照合します。</translation>
     </message>
@@ -7217,6 +7225,20 @@ After:
         <translation>更新があります</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>NeverD の更新</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>ダウンロードしたインストーラーの SHA-256 が期待値と一致しません。更新をキャンセルしました。現在のインストールに変更はありません。</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>NeverD の更新を開始できませんでした: %1
+現在のインストールに変更はありません。</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>更新</translation>
     </message>
@@ -8031,6 +8053,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>%1 に付属のシグネチャフォルダーがありません</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>%1 を開けませんでした: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>付属のシグネチャを適用する前にファイルを開いてください</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>不明なエラー</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -9831,8 +9865,56 @@ Original target: %1</source>
         <translation>MAP ファイルが見つかりました</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>それでも MAP ファイルを読み込みますか？</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>MAP ファイルは別のビルドのものです</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>MAP をスキップ</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>そのまま読み込む</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>MAP を読み込む</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · 名前の数: %2</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>MAP のタイムスタンプ</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>入力ファイルのタイムスタンプ</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 バイト</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>セクション</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>MAP ファイル</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>入力ファイル</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>コード範囲外の関数</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%2 件中 %1 件</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>
@@ -17044,6 +17126,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
         <translation>ダウンロードしたファイルが SHA256SUMS と一致しません。</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>ダウンロードしたインストーラーの SHA-256 が期待値と一致しません。更新をキャンセルしました。現在のインストールに変更はありません。</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>パッケージ署名を検証できませんでした: %1</translation>
     </message>
@@ -17074,6 +17160,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
     <message>
         <source>Windows portable archive</source>
         <translation>Windows ポータブルアーカイブ</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Windows インストールパッケージ</translation>
     </message>
     <message>
         <source>Linux portable archive</source>
@@ -17150,6 +17240,10 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>シグネチャライブラリが見つかりません。以下の場所にダウンロードしますか？</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>シグネチャライブラリが見つかりません。以下の場所にダウンロードしますか？（%1）</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

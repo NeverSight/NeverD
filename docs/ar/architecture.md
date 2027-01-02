@@ -1,6 +1,6 @@
 **اللغات**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b3d2add07fb9650a7085a7d2cb75c6fb48b40734914d71ec4ed89ae64c0caf3f -->
 
 [← فهرس التوثيق](README.md)
 
@@ -74,6 +74,10 @@ flowchart LR
 - `neverd fast-decompile` هو مسار منفصل في `lib/fast`. يعيد استخدام المحمّل والمفكك والـ lifters، لكنه لا يبني MedIR ولا HighIR. مخرجه للقراءة فقط.
 - تخصّص مرحلة [استعادة مصدر المفسر](interpreter-recovery.md) التجريبية LowIR المرفوع بصرامة قبل MedIR. تبقى أدلتها منفصلة عن التعليمات الأصلية وشهادات التصحيح.
 
+قد يمرّر البحث عن ترجمة سلسلةً واردة لتكون سلسلة التنسيق في استدعاء ذي عدد متغيّر من الوسائط. وعند استعادة معاملات الشيفرة المصدرية، يُسند إلى السلسلة دور الرسالة المحدّد في الدالة المستوردة. ولا يُستنتج نوع مستقل لوسيطة الاستبدال إلا في موضع الاستدعاء المطابق، إذا اتفقت سلاسل التنسيق المخصّصة للقراءة فقط التي يقدّمها المستدعون المباشرون ولم يكن هناك استخدام متعارض. وعند حفظ قيمة مؤقتًا في خانة خاصة على المكدّس، تُنسب استخداماتها إلى المعامل الأصلي من دون نقل ملكية التخزين إليه. ولا تثبت هذه الملاحظات صحة واجهة ABI الأصلية ولا تغيّر تصريح الدالة ذات العدد المتغيّر من الوسائط.
+
+إذا كان من المحتمل أن المستدعي لم يوسّع البايت الأقل أهمية، يحتفظ HighIR عادةً بالعدد الصحيح بعد ترقيته عند مدخل الدالة. في دالة ELF غير مُصدّرة لمعمارية x86-64، يمكن تحديد نوع المعامل في المصدر بدقة أكبر إذا اقتصر اختبار التساوي على ذلك البايت ومرّرت الاستدعاءات المباشرة وسائط مختلفة وُسّعت بالطريقة نفسها. وقد يعكس متغير محلي بحجم بايت نتيجة تحميل وُسّعت بالإشارة أو بالأصفار. ولا يجوز للمقارنات أن تقرأ المتغير المحلي الأعرض بدلاً منه إلا بعد التحقق الكامل من حيوية القيم. تبقى قراءة الذاكرة الأصلية ولا تُضاف قراءة أخرى.
+
 يفصل `PipelineOptions::allowsAnalysisRecovery` استعادة العرض عن المخرج الثنائي. قد تحتفظ مسارات العرض بأجسام مؤقتة، وتعلّمها LowIR وMedIR وHighIR بـ `AnalysisOnly`. يبقى التصحيح ورفع LLVM وتخصيص المفسر صارمين، فنجاح العرض لا يؤهّل دالة للتصحيح أو لمعالجة الاستثناءات الأصلية.
 
 <a id="component-map"></a>
@@ -111,6 +115,8 @@ flowchart LR
 | `lib/types` | مكتبة الأنواع المحلية واستيراد أنواع PDB وعرض الأنواع |
 | `lib/sigs` | تحليل التواقيع وقواعد البيانات والمطابقة |
 | `lib/libc` | نماذج استدعاء إجراءات مكتبة C |
+
+راجع [حد الأنواع المحلية](../architecture-details.md#local-types-boundary) و[مكتبات أنواع Microsoft Windows](../microsoft-windows-types.md) و[تواريخ مكتبات الأنواع القابلة لإعادة الإنتاج](../type-generation-reproducibility.md).
 
 <a id="analysis-and-proofs"></a>
 <!-- i18n-section: analysis-and-proofs -->
@@ -178,7 +184,7 @@ flowchart LR
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 
-توجد الـ lifters في `lib/lift/<ISA>` لـ X86 وAArch64 وARM وMIPS وRISCV وPowerPC، مع التصريحات في `include/neverd/lift`. إصدار LLVM الخاص بالهدف في `lib/backend/llvm/<ISA>` وتوليد الشفرة في `lib/backend/codegen/<ISA>`.
+توجد الـ lifters في `lib/lift/<ISA>` لـ X86 وAArch64 وARM وMIPS وRISCV وPowerPC وSPARC وXtensa وAVR وM68K وSPU، مع التصريحات في `include/neverd/lift`. إصدار LLVM الخاص بالهدف في `lib/backend/llvm/<ISA>` وتوليد الشفرة في `lib/backend/codegen/<ISA>`.
 
 ضع قواعد جديدة خاصة بالهدف للتمريرات المشتركة في جداول لكل هدف بدل فحوص معمارية مضمّنة:
 
@@ -186,7 +192,7 @@ flowchart LR
 - قواعد اتفاقية الاستدعاء إدخالات `CallArgumentConvention` في `lib/ir/med/abi/<ISA>/MedCallConvention<Name>.cpp`، ومسجّلة في `MedCallConvention.cpp`.
 - الدوال التي لا تعود أبدًا مدرجة لكل بيئة تشغيل تحت `include/neverd/libc`.
 
-للأهداف الأخرى أدلتها: [تحليل MIPS](mips.md) و[تحليل ELF لـRISC-V وPowerPC](riscv-powerpc.md) و[تفكيك EVM](evm.md) و[تفكيك Solana SBF](sbf.md). عقود Motorola 68000 وAVR وNE ذات 16 بت، وبقية قواعد التعليمات، موجودة في [تفاصيل البنية](architecture-details.md).
+للأهداف الأخرى أدلتها: [تحليل MIPS](mips.md) و[تحليل ELF لـRISC-V وPowerPC](riscv-powerpc.md) و[SPARC](../sparc.md) و[Xtensa](../xtensa.md) و[AVR](../avr.md) و[Game Boy Advance](../game-boy-advance.md) و[NE ذات 16 بت](../ne.md) و[تفكيك EVM](evm.md) و[تفكيك Solana SBF](sbf.md). وللمدخلات المُدارة ومدخلات البايت كود أدلة خاصة أيضًا: [استعادة ملفات Java](jvm-recovery.md) و[استعادة ملفات Python](python-recovery.md) و[استعادة مصادر Lua](lua-recovery.md) و[WebAssembly](../wasm.md) و[تجميعات ‎.NET](../cil.md). عقود Motorola 68000 وبقية قواعد التعليمات موجودة في [تفاصيل البنية](architecture-details.md#motorola-68000). راجع أيضًا [Cell SPU](architecture-details.md#cell-spu). وشروح التعليمات وعمليات IR الموجهة للمستخدم موجودة في [مرجع التعليمات](../instruction-reference.md) و[مرجع IR](../ir-reference.md). راجع [عقود x87 الدلالية](../x87-semantics.md) لملكية الاستعلامات والحدود الحالية.
 
 <a id="support-and-test-depth"></a>
 <!-- i18n-section: support-and-test-depth -->
@@ -223,7 +229,7 @@ flowchart LR
 | تغيير تدفق التحكم المهيكل | `lib/ir/high` | `NeverDCFGLoopXformTests` واختبارات C المهيكلة |
 | إضافة تحويل LLVM | `lib/pass/ir` و`include/neverd/pass/ir` | مجموعة التحويل المركّزة، مع `NeverDPatchFullTests` إذا تغيّر مخرج التصحيح |
 | إضافة عملية C API | `include/neverd/sdk/NeverDCAPI.h` و`lib/sdk/capi/NeverDCAPI*.cpp`؛ و`SessionImpl.h` للحالة فقط | اختبارات SDK وCLI؛ أبقِ `neverd_last_error` وأعراف التخصيص |
-| إضافة أمر CLI | `tools/neverd/NeverDCLIOptions.cpp` و`NeverDCLI.h` و`tools/neverd/cmd/NeverDCmd*.cpp` والتوجيه في `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp` |
+| إضافة أمر CLI | `tools/neverd/NeverDCLIOptions.cpp` و`NeverDCLI.h` و`tools/neverd/cmd/NeverDCmd*.cpp` والتوجيه في `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` |
 | تغيير تحليل سلامة الذاكرة | `lib/safety` و`include/neverd/safety` و`include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests` و`NeverDSafetyIntegrationTests` |
 | إضافة انحدار دلالي | ملف مركّز في `unittests/semantic`، مسجّل في `unittests/semantic/CMakeLists.txt` | ابنِ ثنائي الاختبار ثم شغّل `ctest -R` |
 
@@ -264,4 +270,4 @@ flowchart LR
 
 للعقود المتحقَّقة، يختار `auto` backend العتاد للمضيف عندما تطابق ISA، وإلا Unicorn. العتاد غير المتاح خطأ، والتنفيذ لا يبدّل backends بعد وقوع تأثير. ما زالت Linux ARM64 KVM وWindows ARM64 WHP فيها فجوات تحقق.
 
-راجع [تنفيذ CPU](cpu-execution.md) و[تنفيذ CPU وأحمال الضيف](emulation.md) و[محاكاة عملية الضيف](process-emulation.md) و[بيئات عمليات macOS/iOS](darwin-emulation.md) و[macOS HVF](macos-hvf.md) و[محاكاة برامج تشغيل Windows](driver-emulation.md).
+راجع [تنفيذ CPU](cpu-execution.md) و[تنفيذ CPU وأحمال الضيف](emulation.md) و[محاكاة عملية الضيف](process-emulation.md) و[بيئات عمليات macOS/iOS](darwin-emulation.md) و[macOS HVF](macos-hvf.md) و[محاكاة برامج تشغيل Windows](driver-emulation.md). راجع أيضاً [التصحيح عن بُعد](../remote-debugging.md) و[محاكاة Android الأصلية](../android-native-emulation.md) و[أنوية Android GKI الصادرة](android-gki-kernels.md) و[صور نواة Linux وAndroid ووحداتها](../linux-kernel.md) و[وحدات وقت التشغيل](runtime-modules.md) و[فك الحزم](unpack.md) و[جدولة برامج التشغيل](driver-scheduling.md) و[فحص حفظ QEMU دون اتصال](../qemu-save-snapshot.md).

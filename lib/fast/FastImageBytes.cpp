@@ -69,6 +69,10 @@ llvm::StringRef neverd::fast::stringAt(const BinaryImage &Image, va_t At,
       Bytes.take_front(limits::kMaxStringRead).find_if([](char C) {
         return !llvm::isPrint(C) && C != '\n' && C != '\t' && C != '\r';
       });
+  if (Image.mayAccessDeviceMemory(At, Length == llvm::StringRef::npos
+                                          ? limits::kMaxStringRead
+                                          : Length + 1))
+    return {};
   if (Length == llvm::StringRef::npos)
     return Bytes.size() > limits::kMaxStringRead
                ? Bytes.take_front(limits::kMaxStringRead)
@@ -86,6 +90,7 @@ neverd::fast::unrelocatedBytes(const BinaryImage &Image,
     return std::nullopt;
   const Segment *Seg = Image.getSegmentFor(At);
   if (!Seg || (Seg->isWritable() && !Writable) ||
+      Image.mayAccessDeviceMemory(At, Bytes) ||
       (AmongCode && !Seg->isExecutable()) || At - Seg->VA > Seg->Data.size() ||
       Bytes > Seg->Data.size() - (At - Seg->VA))
     return std::nullopt;

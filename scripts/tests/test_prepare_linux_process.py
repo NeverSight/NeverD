@@ -4,6 +4,8 @@ import gzip
 import hashlib
 import io
 import json
+import lzma
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -24,6 +26,7 @@ from linux_driver_callbacks import pointer_symbol, prepare_driver_objects
 from linux_module_providers import provider_paths
 from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_btf_types, driver_layouts, driver_types,
                                   module_options, per_cpu_template, queue_layout, socket_buffer_layout,
+                                  socket_allocator_layout,
                                   driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
 from linux_device_tree import (add_overlay_arguments, device_tree_node, node_properties, parse_tree,
                               read_tree, tree_manifest)
@@ -139,6 +142,334 @@ class PackagedKernelTests(unittest.TestCase):
         self.assertEqual(success, {"image": str(self.archive), "arch": "aarch64",
                                    "kernel_image": "IMAGES/boot.img"})
         self.assertFalse(selected[0].exists())
+
+
+class KernelSleepTests(unittest.TestCase):
+    def guest(self, arch, *, extra=False, offset=False, hz=250, corrupt=False):
+        width = 4 if arch == "x86" else 8
+        task = 0x3200
+        symbols = {"msleep_interruptible": 0x1000, "init_task": task,
+                   "current_task": 0x3100}
+        report = {"base": "0x3000", "size": "0x1000"}
+        if offset:
+            report.update(per_cpu_base="0x5000", per_cpu_size="0x20")
+            symbols["pcpu_hot"] = 0x20 - width
+            symbols["current_task"] = 0x21 - width
+        if arch == "aarch64":
+            report.update(current_task_base=hex(task), current_task_size="0x4000")
+        ticks = {"tick_hz": hz, "entries": {"__msecs_to_jiffies": "0x1010"}}
+        flag = 1 if arch == "aarch64" else 4
+        self.flags = [b"\x80"]
+        self.inputs = []
+
+        def request(op, **kw):
+            if op == "lookup":
+                address = symbols.get(kw["symbol"])
+                return {"found": True, "address": hex(address)} if address else {"found": False}
+            if op == "inspect":
+                return {"environment_report": report}
+            if op == "read":
+                if kw["size"] == width:
+                    self.assertEqual(kw["address"], hex(0x5020 - width if offset else 0x3100))
+                    return {"bytes_hex": task.to_bytes(width, "little").hex()}
+                self.assertEqual(kw, {"address": hex(task), "size": 1})
+                return {"bytes_hex": self.flags[-1].hex()}
+            if op == "write":
+                self.assertEqual(kw["address"], hex(task))
+                self.flags.append(bytes.fromhex(kw["bytes_hex"]))
+                return {}
+            if op == "invoke":
+                self.invocation = kw["invocation"]
+                self.assertEqual(self.invocation["abi"], verify_cli.KERNEL_ABI[arch])
+                return {}
+            self.assertEqual(op, "run")
+            entry = self.invocation["entry"]
+            number = int(self.invocation["arguments"][0]["value"], 16)
+            if entry == "0x1010":
+                value = (number * hz + 999) // 1000
+            elif entry == "0x1020":
+                value = (number * 1000 + hz - 1) // hz
+            else:
+                self.assertEqual(entry, "0x1000")
+                self.assertEqual(self.flags[-1], bytes([0x80 | flag]))
+                self.inputs.append(number)
+                value = (((number * hz + 999) // 1000 + extra) * 1000 + hz - 1) // hz
+                if corrupt and number == 7:
+                    value += 1
+            return {"reason": "invocation_complete", "invocation": {"value": hex(value)}}
+
+        return request, ticks, symbols, report
+
+    def test_measure_extra_tick_and_restore_guest_flags(self):
+        for arch, source, hz in (("x86", "current_task", 250),
+                                 ("x86_64", "pcpu_hot", 1000),
+                                 ("aarch64", "sp_el0", 300)):
+            for extra in (True, False):
+                request, ticks, symbols, _ = self.guest(arch, extra=extra, hz=hz,
+                                                        offset=source == "pcpu_hot")
+                if hz == 300:
+                    symbols["jiffies_to_msecs"] = 0x1020
+                result = verify_cli.check_interruptible_sleep(request, arch, ticks)
+                self.assertEqual(result["cases"], len(self.inputs))
+                self.assertEqual((self.inputs[0], self.inputs[-1]), (0, 0x7fffffff))
+                self.assertEqual(result["task_source"], source)
+                self.assertIs(result["msleep_extra_tick"], extra)
+                self.assertEqual(self.flags[-1], self.flags[0])
+
+    def test_restore_flags_on_different_guest_result(self):
+        request, ticks, _, _ = self.guest("x86", corrupt=True)
+        with self.assertRaisesRegex(ValueError, r"msleep_interruptible\(7\)"):
+            verify_cli.check_interruptible_sleep(request, "x86", ticks)
+        self.assertEqual(self.flags, [b"\x80", b"\x84", b"\x80"])
+
+    def test_no_writes_without_confirmed_task_and_helpers(self):
+        for error in ("msleep_interruptible", "jiffies_to_msecs", "init_task",
+                      "current task", "current_task"):
+            arch = "aarch64" if error == "current_task" else "x86_64"
+            request, ticks, symbols, report = self.guest(
+                arch, hz=300 if error == "jiffies_to_msecs" else 250)
+            if error == "current task":
+                symbols["init_task"] += 8
+            elif error == "current_task":
+                report["current_task_size"] = "0x7"
+            else:
+                symbols.pop(error, None)
+            with self.assertRaisesRegex(ValueError, error):
+                verify_cli.check_interruptible_sleep(request, arch, ticks)
+            self.assertEqual(self.flags, [b"\x80"])
+
+
+class KernelByteSearchTests(unittest.TestCase):
+    def run_probe(self, arch, narrow=True, bcmp=True, fault=None):
+        names = ["memchr", "memchr_inv", "memscan", "bcmp"]
+        base = 0x12000 if arch == "x86" else 0xffff800000012000
+
+        def request(op, **kw):
+            if op == "lookup":
+                name = kw["symbol"]
+                return {"found": bcmp or name != "bcmp", "address": hex(16 + names.index(name))}
+            if op == "invoke":
+                self.call = kw["invocation"]
+                return {}
+            self.assertEqual(op, "run")
+            self.assertEqual(self.call["abi"], verify_cli.KERNEL_ABI[arch])
+            self.assertEqual(self.call["limits"], {"instructions": 100000, "timeout_microseconds": 10000000})
+            name = names[int(self.call["entry"], 16) - 16]
+            a, b, c = self.call["arguments"]
+            buf, = self.call["buffers"]
+            data = bytes.fromhex(buf["input_hex"])
+            start, size = a["offset"], c["value"]
+            block = data[start:start + size]
+            self.assertTrue(buf["capture"])
+            self.assertEqual(len(data), buf["size"])
+            if name == "bcmp":
+                other = data[b["offset"]:b["offset"] + size]
+                equal = block == other
+                if fault == "zero":
+                    equal = block.split(b"\0")[0] == other.split(b"\0")[0]
+                result = 0 if equal else 0x81234567
+                if arch != "x86":
+                    result |= 0xaabbccdd << 32
+            else:
+                target = b["value"]
+                if name != "memscan" or narrow:
+                    target &= 0xff
+                index = next((i for i, v in enumerate(block)
+                              if (v == target) != (name == "memchr_inv")), None)
+                if fault == "last" and name == "memchr" and index is not None:
+                    index = block.rindex(target)
+                if index is None and name == "memscan" and fault != "null":
+                    index = size
+                result = base + start + index if index is not None else 0
+            if fault == "write":
+                data = bytes([data[0] ^ 1]) + data[1:]
+            captured = {"address": hex(base), "bytes_hex": data.hex()}
+            return {"reason": "invocation_complete",
+                    "invocation": {"value": hex(result), "buffers": [captured]}}
+
+        return verify_cli.check_byte_search(request, arch)
+
+    def test_compares_binary_ranges_and_identifies_memscan_conversion(self):
+        for arch in verify_cli.KERNEL_ABI:
+            for narrow in (False, True):
+                with self.subTest(arch=arch, narrow=narrow):
+                    result = self.run_probe(arch, narrow)
+                    self.assertEqual(result["memscan_low_byte"], narrow)
+                    self.assertEqual(result["calls"],
+                                     {"memchr": 40, "memchr_inv": 40, "memscan": 81, "bcmp": 40})
+        self.assertNotIn("bcmp", self.run_probe("aarch64", bcmp=False)["calls"])
+
+    def test_rejects_corrupted_input_wrong_match_and_string_equality(self):
+        for fault, reason in (("zero", "bcmp"), ("last", "memchr"), ("null", "memscan"),
+                              ("write", "changed its input")):
+            with self.assertRaisesRegex(ValueError, reason):
+                self.run_probe("x86_64", fault=fault)
+        with self.assertRaisesRegex(ValueError, "missing memchr"):
+            verify_cli.check_byte_search(lambda *a, **k: {"found": False}, "x86")
+
+
+class KernelRCUReadTests(unittest.TestCase):
+    def guest(self, arch, *, depth=0, special=0, broken=None):
+        task, slot = 0x3200, 0x3100
+        width = 4 if arch == "x86" else 8
+        report = dict(base="0x3000", size="0x1000")
+        if arch == "aarch64":
+            report.update(current_task_base=hex(task), current_task_size="0x4000")
+        symbols = dict(init_task=task, current_task=slot, __rcu_read_lock=0x800, __rcu_read_unlock=0x880)
+        self.calls = []
+
+        def request(op, **kw):
+            nonlocal depth, special
+            if op == "inspect":
+                return {"environment_report": report}
+            if op == "lookup":
+                name = kw["symbol"]
+                return {"found": name != broken, "address": hex(symbols[name])}
+            if op == "read":
+                address = int(kw["address"], 16)
+                if address == slot:
+                    self.assertEqual(kw["size"], width)
+                    return {"bytes_hex": task.to_bytes(width, "little").hex()}
+                self.assertEqual(kw["size"], 4)
+                value = {task + 16: depth, task + 20: special}[address]
+                return {"bytes_hex": value.to_bytes(4, "little").hex()}
+            if op == "invoke":
+                call = kw["invocation"]
+                self.assertEqual(call["abi"], verify_cli.KERNEL_ABI[arch])
+                self.assertEqual(call["arguments"], [])
+                self.calls.append(call["entry"])
+                return {}
+            self.assertEqual(op, "run")
+            if not (broken == "stuck" and len(self.calls) == 3):
+                depth += {"0x800": 1, "0x880": -1}[self.calls[-1]]
+            if broken == "pending" and depth == 2:
+                special = 1
+            return {"reason": "invocation_complete", "invocation": {"value": "0xdeadbeef"}}
+
+        return request
+
+    def test_verifies_each_change_of_the_real_task_not_the_return_register(self):
+        members = [dict(name="rcu_read_lock_nesting", type="int32_t", offset=16, bitOffset=128,
+                        size=4, kind="field"),
+                   dict(name="rcu_read_unlock_special", type="union rcu_special", offset=20,
+                        bitOffset=160, size=4, kind="field")]
+        records = [dict(name="task_struct", origin="btf", size=512, kind="struct", defined=True,
+                        members=members)]
+        for arch in ("x86", "x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                explicit = arch == "x86"
+                result = verify_cli.check_rcu_read(self.guest(arch), arch, None if explicit else records,
+                                                   [16, 20] if explicit else None)
+                self.assertEqual(result["layout"], "explicit" if explicit else "btf")
+                self.assertEqual(result["calls"], 24)
+                self.assertEqual(result["task_source"], "sp_el0" if arch == "aarch64" else "current_task")
+                self.assertEqual(self.calls, sum((["0x800"] * n + ["0x880"] * n for n in (1, 2, 3, 6)), []))
+
+    def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
+        options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
+                                     shadow_call_stack=False, mount_options=False, byte_search=False)
+        with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
+            verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
+
+    def test_stops_before_unlock_with_pending_work_and_rejects_inconsistent_layouts(self):
+        for config, count in (({"depth": 1}, 0), ({"special": 1}, 0), ({"broken": "stuck"}, 3),
+                              ({"broken": "pending"}, 4), ({"broken": "__rcu_read_unlock"}, 0)):
+            with self.subTest(config=config):
+                with self.assertRaises(ValueError):
+                    verify_cli.check_rcu_read(self.guest("x86", **config), "x86", None, [16, 20])
+                self.assertEqual(len(self.calls), count)
+        for offsets in ([16, 16], [15, 20], [16, 0xe00]):
+            with self.assertRaises(ValueError):
+                verify_cli.check_rcu_read(self.guest("x86_64"), "x86_64", None, offsets)
+            self.assertEqual(self.calls, [])
+        with (mock.patch.object(sys, "argv", ["verify", "--rcu-offsets", "16", "20", "kernel"]),
+              mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
+              self.assertRaises(SystemExit)):
+            verify_cli.main()
+        self.assertIn("--rcu-offsets requires --rcu-read", errors.getvalue())
+
+
+class KernelDecimalTests(unittest.TestCase):
+    def test_requires_a_backend_and_the_kernel_formatter(self):
+        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read", "--byte-search"):
+            with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
+                  mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
+                  self.assertRaises(SystemExit) as exit_code):
+                verify_cli.main()
+            self.assertEqual(exit_code.exception.code, 2)
+            self.assertIn(flag + " requires --backend", errors.getvalue())
+        with self.assertRaisesRegex(ValueError, "missing num_to_str"):
+            verify_cli.check_decimal(lambda *a, **kw: {"found": False}, "x86")
+
+    def test_shadow_call_stack_respects_the_kernel_build(self):
+        select = verify_cli.use_shadow_call_stack
+        disabled = {"CONFIG_SHADOW_CALL_STACK": "n"}
+        enabled = {"CONFIG_SHADOW_CALL_STACK": "y"}
+        self.assertFalse(select("aarch64", {}, False))
+        self.assertFalse(select("aarch64", disabled, False))
+        self.assertTrue(select("aarch64", {}, True))
+        self.assertTrue(select("aarch64", enabled, False))
+        self.assertTrue(select("aarch64", enabled, True))
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            select("aarch64", disabled, True)
+        for arch in ("x86", "x86_64"):
+            self.assertFalse(select(arch, enabled, False))
+            with self.assertRaisesRegex(ValueError, "requires arm64"):
+                select(arch, {}, True)
+
+    def test_lengths_widths_guards_and_short_buffers(self):
+        def request(op, **kw):
+            if op == "lookup":
+                self.assertEqual(kw, {"instance_id": "core", "symbol": "num_to_str"})
+                return {"found": True, "address": "0x2000"}
+            if op == "invoke":
+                calls.append(kw["invocation"])
+                return
+            self.assertEqual(op, "run")
+            if fault == "stop":
+                return {"reason": "timeout"}
+            args = calls[-1]
+            self.assertEqual((args["abi"], args["entry"]), (abi, "0x2000"))
+            dest, capacity, number, width = args["arguments"]
+            self.assertEqual(dest["buffer"], 0)
+            buf, = args["buffers"]
+            self.assertTrue(buf["capture"])
+            data = bytearray.fromhex(buf["input_hex"])
+            self.assertEqual(len(data), buf["size"])
+            text = format(int(number["u64"], 16), f"{width['value']}d").encode()
+            start = dest["offset"]
+            self.assertGreater(start, 0)
+            self.assertLess(start + capacity["value"], len(data))
+            if len(text) > capacity["value"]:
+                text = b""
+                if fault == "short":
+                    data[start] = 0
+            data[start:start + len(text)] = text
+            if fault == "guard":
+                data[start - 1] ^= 1
+            if fault == "nul":
+                data[start + len(text)] = 0
+            if fault == "padding" and text.startswith(b" "):
+                data[start] = ord("0")
+            return {"reason": "invocation_complete",
+                    "invocation": {"value": hex(len(text) + (fault == "count")),
+                                   "buffers": [{"bytes_hex": data.hex()}]}}
+
+        for arch, abi in (("x86", "linux_kernel_i386"), ("x86_64", "sysv_amd64"),
+                          ("aarch64", "aapcs64")):
+            calls = []
+            fault = None
+            with self.subTest(arch=arch):
+                self.assertEqual(verify_cli.check_decimal(request, arch), {"num_to_str": 144})
+                self.assertEqual(len(calls), 144)
+                values = [int(c["arguments"][2]["u64"], 16) for c in calls]
+                self.assertEqual(len(set(values)), 24)
+                self.assertEqual(values.count((1 << 64) - 1), 6)
+                self.assertIn(1 << 32, values)
+                self.assertIn(0, values)
+            for fault in ("stop", "count", "guard", "nul", "short", "padding"):
+                with self.subTest(arch=arch, fault=fault), self.assertRaises(ValueError):
+                    verify_cli.check_decimal(request, arch)
 
 
 class TTYBaudTests(unittest.TestCase):
@@ -306,6 +637,93 @@ class DeviceTreeTests(unittest.TestCase):
                 device_tree_node(tree, "/", **kwargs)
         with self.assertRaisesRegex(ValueError, "unknown"):
             device_tree_node(tree, "/sensor", device=1)
+
+    def test_arm64_appended_trees_follow_the_complete_gzip_member(self):
+        image = bytearray(1 << 17)
+        struct.pack_into("<I", image, 0, 0x14000010)
+        image[56:60] = b"ARM\x64"
+        first, second = device_tree(), device_tree(b"other\0")
+        image[128:128 + len(first)] = first
+        kernel = gzip.compress(image, compresslevel=0, mtime=0)
+
+        def boot(payload, version):
+            if version is None:
+                return payload
+            header = bytearray(2048)
+            struct.pack_into("<8s5I", header, 0, b"ANDROID!", len(payload), 0, len(first), 0, 0)
+            struct.pack_into("<II", header, 36, 2048, version)
+            if version:
+                struct.pack_into("<I", header, 1644, 1648 if version == 1 else 1660)
+            return header + payload + bytes(-len(payload) % 2048) + first
+
+        for version in (None, 0, 1):
+            payload = kernel + first + second
+            with self.subTest(version=version):
+                stream = io.BytesIO(boot(payload, version))
+                rows = tree_manifest(stream)["entries"]
+                start = len(kernel) + (2048 if version is not None else 0)
+                self.assertEqual([(r["offset"], r["size"], r["model"]) for r in rows],
+                                 [(start, len(first), "demo"), (start + len(first), len(second), "other")])
+                self.assertEqual(read_tree(stream, 1)["/"]["model"], b"other\0")
+                with self.assertRaises(ValueError):
+                    read_tree(stream)
+            corrupt = bytearray(kernel)
+            corrupt[-8] ^= 1
+            for bad in (kernel, kernel + b"x" + first, kernel + first[:-1],
+                        kernel + first + b"\0", kernel + kernel + first,
+                        corrupt + first, gzip.compress(bytes(image[:56])) + first,
+                        gzip.compress(bytes(128)) + first):
+                with self.assertRaises(ValueError):
+                    tree_manifest(io.BytesIO(boot(bad, version)))
+        with self.assertRaises(ValueError):
+            tree_manifest(io.BytesIO(boot(kernel + first, 2)))
+
+    def test_arm64_appended_trees_after_lz4_frame_and_legacy_blocks(self):
+        try:
+            import lz4.block
+            import lz4.frame
+        except ImportError:
+            self.skipTest("requires the optional Python lz4 package")
+        tree = device_tree()
+        image = bytearray(1 << 17)
+        image[56:60] = b"ARM\x64"
+        image[64:64 + len(tree)] = tree
+        image[65536:] = image[:65536]
+        frame = lz4.frame.compress(image, block_linked=True, block_checksum=True,
+                                   content_checksum=True)
+        legacy = bytearray(b"\x02\x21\x4c\x18")
+        for chunk in (image[:64], image[64:]):
+            data = lz4.block.compress(chunk, store_size=False)
+            legacy += struct.pack("<I", len(data)) + data
+        for kernel in (frame, legacy, legacy + bytes(4), legacy + struct.pack("<I", len(image))):
+            payload = kernel + tree + tree
+            for version in (None, 0, 1):
+                with self.subTest(magic=kernel[:4], size=len(kernel), version=version):
+                    header = bytearray()
+                    if version is not None:
+                        header = bytearray(2048)
+                        struct.pack_into("<8sI", header, 0, b"ANDROID!", len(payload))
+                        struct.pack_into("<II", header, 36, 2048, version)
+                        if version:
+                            struct.pack_into("<I", header, 1644, 1648)
+                    padding = bytes(-len(payload) % 2048) if header else b""
+                    stream = io.BytesIO(header + payload + padding)
+                    rows = tree_manifest(stream)["entries"]
+                    start = len(header) + len(kernel)
+                    self.assertEqual([r["offset"] for r in rows], [start, start + len(tree)])
+                    self.assertEqual(read_tree(stream, 1), parse_tree(tree))
+            for bad in (kernel, kernel + b"x" + tree, kernel + tree[:-1], kernel + tree + b"x"):
+                with self.assertRaises(ValueError):
+                    tree_manifest(io.BytesIO(bad))
+        for at in (4, 5, 14, 20, -1):
+            corrupt = bytearray(frame)
+            corrupt[at] ^= 1
+            with self.assertRaises(ValueError):
+                tree_manifest(io.BytesIO(corrupt + tree))
+        for bad in (legacy + struct.pack("<I", len(image) - 1), legacy + bytes(8),
+                    legacy[:-1], frame[:-4], frame + frame, lz4.frame.compress(bytes(128))):
+            with self.assertRaises(ValueError):
+                tree_manifest(io.BytesIO(bad + tree))
 
     def test_android_v2_skips_second_stage_and_recovery_overlay(self):
         raw = device_tree()
@@ -483,6 +901,38 @@ class DriverAliasTests(unittest.TestCase):
         self.assertEqual(aliases.match("usb:v1234p00ABd040Bdc01"), [])
         self.assertEqual(aliases.match("usb:v1234p00abd020Bdc01"), [])
         self.assertEqual(aliases.match("pci:v00"), [])
+
+    def test_builtin_metadata_keeps_aliases_without_a_file_or_a_module_image(self):
+        index = DriverAliases(("of", "platform"), requests=True)
+        stream = io.BytesIO(b"\0usb-plat.alias=platform:demo-hcd\0usb_plat.author=Ana \xc3\xa9\0"
+                            b"usb_plat.file=drivers/usb/platform\0usb-plat.file=drivers/usb/platform\0"
+                            b"usb_plat.alias=of:N*T*Cvendor,usb*\0usb_plat.firmware=usb/a=b\0"
+                            b"core.alias=platform:demo-*\0\0debugfs.alias=fs-debugfs\0"
+                            b"other.description=no file field\0")
+        builtins = index.load_builtin(stream)
+        self.assertEqual(builtins["usb_plat"], {"builtin": True, "module_files": ["drivers/usb/platform"],
+                                                "firmware": ["usb/a=b"]})
+        self.assertEqual(index.match("platform:demo_hcd"),
+                         [{"name": "core", "aliases": ["platform:demo-*"]},
+                          {"name": "usb_plat", "aliases": ["platform:demo-hcd"]}])
+        self.assertEqual(index.match("of:NusbTcontrollerCvendor,usb2")[0]["name"], "usb_plat")
+        self.assertEqual(index.match_request("fs-debugfs", builtins),
+                         [{"name": "debugfs", "aliases": ["fs-debugfs"]}])
+        self.assertEqual(index.match_request("other", builtins),
+                         [{"name": "other", "aliases": [], "by_name": True}])
+        self.assertEqual(builtins["debugfs"]["module_files"], [])
+
+    def test_builtin_metadata_requires_bounded_prefixed_records(self):
+        for invalid in (b"", b"\0\0", b"x.alias=usb:a", b"alias=usb:a\0", b".alias=usb:a\0",
+                        b"name.field\0", b"driver..alias=usb:a\0", b"a/b.file=x\0",
+                        b"x.alias=\xff\0", b"x.firmware=a\nb\0", b"x.file=\0",
+                        b"x.description=" + b"a" * 65536 + b"\0"):
+            with self.subTest(invalid=invalid[:24]), self.assertRaisesRegex(ValueError, "modules.builtin.modinfo"):
+                DriverAliases().load_builtin(io.BytesIO(invalid))
+        with mock.patch("linux_module_catalogue.MAX_INDEX", 8), self.assertRaisesRegex(ValueError, "size limit"):
+            DriverAliases().load_builtin(io.BytesIO(b"x.file=abc\0"))
+        with mock.patch("linux_module_catalogue.MAX_PATTERNS", 1), self.assertRaisesRegex(ValueError, "record limit"):
+            DriverAliases().load_builtin(io.BytesIO(b"x.description=y\0" * 5))
 
     def test_device_alias_prefix_keeps_long_patterns_and_ambiguous_matches(self):
         prefix = "hid:" + "A" * 80
@@ -2468,6 +2918,117 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, key):
                     module_options(self.kernel, None, {"environment": {key: value}})
 
+    def test_socket_allocator_uses_anonymous_fields_and_atomic_refs(self):
+        def field(name, at, width, spelling, bit=0, bits=None):
+            member = dict(name=name, kind="field", offset=at, bitOffset=8 * at + bit,
+                          size=width, type=spelling)
+            if bits:
+                member.update(kind="bitfield", bitWidth=bits)
+            return member
+
+        def record(name, size, *members):
+            return dict(name=name, kind="struct", origin="btf", size=size,
+                        members=list(members), defined=True)
+
+        owner = dict(name="", kind="union", offset=88, bitOffset=704, members=[
+            field("_skb_refdst", 88, 8, "uint64_t"),
+            field("destructor", 96, 8, "void (*)(struct sk_buff *)")])
+        flags = [field("cloned", 126, 1, "uint8_t", 0, 1),
+                 field("fclone", 126, 1, "uint8_t", 2, 2),
+                 field("head_frag", 126, 1, "uint8_t", 5, 1)]
+        self.record["members"].extend([
+            field("next", 0, 8, "struct sk_buff *"), field("prev", 8, 8, "struct sk_buff *"),
+            field("sk", 24, 8, "struct sock *"), owner, *flags,
+            field("transport_header", 194, 2, "uint16_t"), field("mac_header", 198, 2, "uint16_t"),
+            field("truesize", 224, 4, "uint32_t"), field("users", 228, 4, "refcount_t")])
+        types = [
+            self.record,
+            record("skb_shared_info", 320, field("dataref", 32, 4, "struct atomic_t")),
+            dict(name="refcount_t", origin="btf", kind="typedef", size=4, target="struct refcount_struct"),
+            record("refcount_struct", 4, field("refs", 0, 4, "struct atomic_t")),
+            record("atomic_t", 4, field("counter", 0, 4, "int32_t"))]
+        expected = dict(sk=24, _skb_refdst=88, destructor=96, cloned=126,
+                        transport_header=194, mac_header=198, truesize=224, users=228,
+                        shared_size=320, dataref=32)
+        self.assertEqual(socket_allocator_layout(types), expected)
+        self.record["members"].extend([field("_nfct", 104, 8, "uint64_t"),
+                                       field("active_extensions", 127, 1, "uint8_t")])
+        expected.update(_nfct=104, active_extensions=127)
+        self.assertEqual(socket_allocator_layout(types), expected)
+        with self.assertRaisesRegex(ValueError, "dev"):
+            socket_allocator_layout(types, netdev=True)
+        self.record["members"].append(field("dev", 16, 8, "struct net_device *"))
+        self.assertEqual(socket_allocator_layout(types, netdev=True), dict(expected, dev=16))
+        self.assertEqual(socket_allocator_layout(types), expected)
+        self.record["members"].pop()
+        control = field("cb", 40, 48, "char [48]")
+        self.record["members"].append(control)
+        self.assertEqual(socket_allocator_layout(types), dict(expected, cb=40))
+        for member, key, value in [(control, "size", 4), (control, "type", "char *"),
+                                   (control, "bitOffset", 322), (control, "offset", 44),
+                                   (owner["members"][0], "offset", 0), (flags[0], "bitWidth", 2),
+                                   (flags[1], "bitOffset", 1012), (flags[2], "type", "uint16_t"),
+                                   (types[1]["members"][0], "offset", 320),
+                                   (types[2], "target", "int32_t"), (types[3], "size", 8),
+                                   (types[4]["members"][0], "type", "uint32_t")]:
+            previous = member[key]
+            member[key] = value
+            with self.subTest(field=member["name"]), self.assertRaises(ValueError):
+                socket_allocator_layout(types)
+            member[key] = previous
+        self.record["members"].append(flags[0])
+        with self.assertRaisesRegex(ValueError, "cloned"):
+            socket_allocator_layout(types)
+
+    def test_socket_allocator_requires_explicit_capacity_and_consistent_layout(self):
+        header = socket_buffer_layout([self.record])
+        allocator = dict(shared_size=320, dataref=32, users=228, truesize=224, sk=24,
+                         _skb_refdst=88, destructor=96, cloned=126, mac_header=198, transport_header=194)
+        entry = dict(size=42, capacity=128)
+        request = dict(alignment=64, capacities=[entry])
+        base = dict(heap=dict(size=16384, fill=0), skb_allocator=request)
+
+        def prepare(options):
+            return module_options(self.kernel, self.module, {"environment": options},
+                                  layout_reader=lambda: header, allocator_reader=lambda: allocator)
+
+        options = prepare(base)
+        self.assertNotIn("layout", request)
+        self.assertEqual(options["environment"]["skb_allocator"], dict(request, layout=allocator))
+        self.assertEqual(prepare(options["environment"]), options)
+        allocator["cb"] = 40
+        self.assertEqual(prepare(base)["environment"]["skb_allocator"]["layout"]["cb"], 40)
+        self.assertEqual(prepare(options["environment"]), options)
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            prepare(dict(base, skb_allocator=dict(request, layout=dict(allocator, cb=32))))
+        del allocator["cb"]
+        with self.assertRaisesRegex(ValueError, "skb_allocator"):
+            prepare(dict(skb_allocator=request))
+        with self.assertRaisesRegex(ValueError, "skb_allocator"):
+            module_options(self.kernel, self.module, {"environment": dict(base, sk_buff_layout=header)})
+        with self.assertRaisesRegex(ValueError, "skb_allocator"):
+            module_options(self.kernel, None, {"environment": dict(skb_allocator=request)})
+        for change in (dict(alignment=24), dict(alignment=8192), dict(capacities=[]),
+                       dict(capacities=[dict(entry, capacity=32)]),
+                       dict(capacities=[entry, dict(entry, size="0x2a")]),
+                       dict(layout=dict(allocator, users=224)), dict(extra=0)):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "skb_allocator"):
+                prepare(dict(base, skb_allocator=dict(request, **change)))
+
+        rx = dict(padding=64, capacities=[dict(size=42, capacity=128, head_frag=True)])
+        with self.assertRaisesRegex(ValueError, "dev"):
+            prepare(dict(base, skb_allocator=dict(request, netdev=rx)))
+        allocator["dev"] = 16
+        for regular in ({}, {"capacities": [entry]}):
+            request_rx = dict(alignment=64, netdev=rx, **regular)
+            prepared = prepare(dict(base, skb_allocator=request_rx))["environment"]
+            self.assertEqual(prepared["skb_allocator"], dict(request_rx, layout=allocator))
+        for invalid in (dict(rx, padding=48), dict(rx, capacities=[entry]),
+                        dict(rx, capacities=[dict(entry, head_frag=1)]),
+                        dict(rx, capacities=[dict(entry, capacity=64, head_frag=True)])):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "skb_allocator"):
+                prepare(dict(base, skb_allocator=dict(request, netdev=invalid)))
+
     def test_standalone_layout_preserves_existing_execution_settings(self):
         self.kernel["linux_arm64_image"] = {"page_size": 16384}
         layout = socket_buffer_layout([self.record])
@@ -3505,6 +4066,438 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "device_tree"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    @unittest.skipUnless(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"),
+                         "requires descriptor-relative file access")
+    def test_firmware_reads_only_selected_files_and_slices(self):
+        raw = dict(op="request_firmware", name="chip/radio.bin", device=0, from_file="raw")
+        full = dict(raw, op="request_firmware_into_buf", size=8, from_file="xz")
+        part = dict(raw, op="request_partial_firmware_into_buf", offset=3, size=20)
+        async_row = dict(raw, op="request_firmware_nowait", device=9, uevent=True,
+                         gfp=0xcc0, callback="receive", delivery="before_return")
+        fail = dict(op="request_firmware", device=0, name="absent", errno=2)
+        inline = dict(fail, name="inline")
+        inline.pop("errno")
+        inline["bytes_hex"] = "00ff"
+        base = dict(environment=dict(firmware=[raw, full, part, async_row, fail, inline]))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "chip").mkdir()
+            (root / raw["name"]).write_bytes(b"abcdef")
+            (root / (raw["name"] + ".xz")).write_bytes(lzma.compress(b"\x00\xff"))
+            for arch in ("x86", "x86_64", "aarch64"):
+                kernel, _ = images(arch)
+                module = dict(self.module, arch=arch)
+                ready = module_options(kernel, module, base, firmware_dir=root)
+                rows = ready["environment"]["firmware"]
+                self.assertEqual([r.get("bytes_hex") for r in rows],
+                                 ["616263646566", "00ff", "646566", "616263646566", None, "00ff"])
+                self.assertTrue(all("from_file" not in r for r in rows))
+                self.assertEqual(module_options(kernel, module, ready), ready)
+                self.assertEqual(raw["from_file"], "raw")
+                self.assertNotIn("bytes_hex", raw)
+                with self.assertRaisesRegex(ValueError, "--firmware-dir"):
+                    module_options(kernel, module, base)
+                with self.assertRaisesRegex(ValueError, "from_file"):
+                    module_options(kernel, module, ready, firmware_dir=root)
+                with self.assertRaisesRegex(ValueError, "firmware"):
+                    module_options(kernel, None, base, firmware_dir=root)
+                with self.assertRaisesRegex(ValueError, "firmware"):
+                    module_options(kernel, module, base, kernel_id="vmlinux", firmware_dir=root)
+
+    @unittest.skipUnless(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"),
+                         "requires descriptor-relative file access")
+    def test_firmware_file_rejects_ambiguous_paths_and_incomplete_streams(self):
+        raw = dict(op="request_firmware", name="valid", device=0, from_file="raw")
+        full = dict(raw, op="request_firmware_into_buf", size=1)
+        part = dict(full, op="request_partial_firmware_into_buf", offset=2)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "valid").write_bytes(b"ab")
+            (root / "empty").touch()
+            (root / "folder").mkdir()
+            (root / "folder/inside").write_bytes(b"ab")
+            (root / "link").symlink_to(root / "valid")
+            (root / "alias").symlink_to(root / "folder", target_is_directory=True)
+            os.mkfifo(root / "pipe")
+
+            def prepare(row):
+                return module_options(self.kernel, self.module, dict(environment=dict(firmware=[row])),
+                                      firmware_dir=root)
+
+            for name in ("../valid", "folder/../valid", "folder//inside", "./valid", "empty",
+                         "folder", str(root / "valid"), "folder\\inside", "link", "alias/inside",
+                         "pipe", "valid/", "absent"):
+                with self.subTest(name=name), self.assertRaises((OSError, ValueError)):
+                    prepare(dict(raw, name=name))
+            for row in (full, part, dict(part, offset=0, from_file="xz"),
+                        dict(raw, from_file=True), dict(raw, from_file="gzip"),
+                        dict(raw, bytes_hex="ff"), dict(raw, errno=2), dict(raw, bad=True)):
+                with self.subTest(row=row), self.assertRaisesRegex(ValueError, "firmware"):
+                    prepare(row)
+            self.assertEqual(prepare(dict(part, offset=1))["environment"]["firmware"][0]["bytes_hex"], "62")
+            xz = lzma.compress(b"ab")
+            for bad in (b"ab", xz[:-1], xz + xz, xz + b"\0", lzma.compress(b"")):
+                (root / "valid.xz").write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "firmware"):
+                    prepare(dict(raw, from_file="xz"))
+            (root / "valid.xz").write_bytes(xz)
+            with self.assertRaisesRegex(ValueError, "firmware"):
+                prepare(dict(full, from_file="xz"))
+            with self.assertRaisesRegex(ValueError, "firmware"):
+                kernel_cli.FirmwareFiles(root).read("valid", "raw", 2, 0, 1)
+            with (root / "valid.xz").open("wb") as f:
+                f.truncate((32 << 20) + 1)
+            with self.assertRaisesRegex(ValueError, "input limit"):
+                prepare(dict(raw, from_file="xz"))
+
+    @unittest.skipUnless(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"),
+                         "requires descriptor-relative file access")
+    def test_firmware_zstd_requires_a_single_explicit_frame(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            try:
+                from backports import zstd
+            except ImportError:
+                self.skipTest("Zstd unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            row = dict(op="request_firmware_direct", device=0, name="chip", from_file="zstd")
+            base = dict(environment=dict(firmware=[row]))
+            data = zstd.compress(bytes(range(256)) * 257)
+            (root / "chip.zst").write_bytes(data)
+            value = module_options(self.kernel, self.module, base, firmware_dir=root)
+            self.assertEqual(value["environment"]["firmware"][0]["bytes_hex"], bytes(range(256)).hex() * 257)
+            for bad in (data[:-1], data + data, data + b"\x00"):
+                (root / "chip.zst").write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "firmware"):
+                    module_options(self.kernel, self.module, base, firmware_dir=root)
+
+    def test_firmware_callback_delivery_needs_a_matching_abi(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            maximum = (1 << (32 if arch == "x86" else 64)) - 1
+            base = dict(op="request_firmware_nowait", name="wifi", device=9,
+                        callback="receive", uevent=False, gfp=0xffffffff)
+            inline = dict(base, delivery="before_return", bytes_hex="0080", context=hex(maximum))
+            later = dict(base, delivery="on_wait", completion=0x40000100, missing=True)
+            fail = dict(base, errno=12)
+
+            def prepare(records, **options):
+                env = dict(firmware=records, **options)
+                return module_options(kernel, module, dict(environment=env))
+
+            named = dict(base, delivery="on_wait", completion_symbol="done", missing=True)
+            rows = [inline, later, named, fail]
+            ready = prepare(rows, spinlock_layout="qspinlock")
+            self.assertEqual(ready["environment"]["firmware"], rows)
+            self.assertEqual(prepare([inline, fail])["environment"]["firmware"], [inline, fail])
+            with self.assertRaisesRegex(ValueError, "firmware"):
+                prepare([later])
+            for bad in (base, dict(inline, gfp=1 << 32), dict(inline, uevent=0),
+                        dict(inline, context=hex(maximum + 1)), dict(inline, completion=8),
+                        dict(inline, device=0), dict(inline, callback=""), dict(inline, missing=True),
+                        dict(later, completion_symbol="done"), dict(named, completion_symbol=""),
+                        dict(later, missing=False), dict(later, completion=0), dict(later, completion=13),
+                        dict(later, completion=maximum - 7), dict(later, delivery="unobserved"),
+                        dict(fail, missing=True), dict(fail, delivery="on_wait", completion=8),
+                        dict(fail, op="request_firmware")):
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "firmware"):
+                    prepare([bad], spinlock_layout="qspinlock")
+
+    def test_firmware_responses_fit_the_destination_and_guest_word(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            maximum = (1 << (32 if arch == "x86" else 64)) - 1
+            ordinary = dict(op="request_firmware", device=0, name="board.bin", bytes_hex="00ff81")
+            full = dict(ordinary, op="request_firmware_into_buf", size=3)
+            part = dict(full, op="request_partial_firmware_into_buf", size=7, offset=hex(maximum))
+            failure = dict(op="request_firmware_into_buf", device=5, name="unknown", size=9, errno=2)
+
+            def prepare(records):
+                return module_options(kernel, module, dict(environment=dict(firmware=records)))
+
+            rows = [ordinary, full, part, failure]
+            self.assertEqual(prepare(rows)["environment"]["firmware"], rows)
+            for invalid in ([], [ordinary] * 257, [dict(ordinary, size=3)], [dict(part, size=2)],
+                            [dict(part, offset=maximum + 1)], [dict(part, offset=False)],
+                            [dict(full, offset=0)], [dict(full, size=0)], [dict(full, size=(16 << 20) + 1)],
+                            [dict(part, bytes_hex="123")], [dict(ordinary, bytes_hex="")],
+                            [dict(ordinary, bytes_hex="0a\n0b ")], [dict(failure, errno=0)],
+                            [dict(failure, bytes_hex="aa")], [dict(failure, device=hex(maximum - 4094))]):
+                with self.subTest(arch=arch), self.assertRaisesRegex(ValueError, "firmware"):
+                    prepare(invalid)
+
+    def test_single_regulators_check_owners_and_requested_limits(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            limit = (1 << (32 if arch == "x86" else 64)) - 4096
+            get = dict(op="devm_regulator_get_optional", device=1, consumer=hex(limit), supply="vdd")
+            exclusive = dict(op="regulator_get_exclusive", device=0, consumer=23, supply="aux", enabled=1)
+            enable = dict(op="regulator_enable", consumer=limit)
+            disable = dict(op="regulator_disable", consumer=limit)
+            free = dict(op="devm_regulator_put", consumer=limit)
+            voltage = dict(op="regulator_set_voltage", consumer=limit, min_uV=1200000, max_uV=1800000)
+            current = dict(op="regulator_set_current_limit", consumer=limit, min_uA=10, max_uA=15)
+            load = dict(op="regulator_set_load", consumer=limit, load_uA=25)
+            read = dict(op="regulator_get_current_limit", consumer=limit, value=15)
+            managed = dict(op="devm_regulator_get_enable_read_voltage", device=1, supply="aux", value=3300000)
+            initial = [dict(consumer=8, enabled=1)]
+            rows = [get, voltage, current, load, enable, read, dict(disable, errno=16), disable,
+                    dict(enable, errno=5), free, exclusive, dict(disable, consumer=23),
+                    dict(op="regulator_put", consumer=23), managed, dict(disable, consumer=8)]
+
+            def prepare(calls, borrowed=None, **kwargs):
+                records = dict(initial=initial if borrowed is None else borrowed, transactions=calls)
+                return module_options(kernel, module, dict(environment=dict(regulators=records)), **kwargs)
+
+            self.assertEqual(prepare(rows)["environment"]["regulators"]["transactions"], rows)
+            with self.assertRaisesRegex(ValueError, "regulators"):
+                prepare(rows, kernel_id="vmlinux")
+            for bad in ([], [get, get], [get, disable], [get, enable, free], [get, free, read],
+                        [get, dict(free, op="regulator_put")], [dict(get, device=0)],
+                        [dict(get, device=limit + 1)], [dict(get, consumer=limit + 1)],
+                        [dict(get, enabled=0)], [dict(exclusive, enabled=2)],
+                        [dict(get, errno=517)], [dict(get, supply="")], [dict(get, consumer=8)],
+                        [get, dict(voltage, min_uV=1900000)], [get, dict(current, min_uA=-1)],
+                        [get, dict(read, value=True)], [get, dict(read, value=1 << 31)],
+                        [get, dict(load, load_uA=1 << 31)], [get, dict(read, errno=5)],
+                        [dict(managed, consumer=1)], [dict(managed, errno=5)],
+                        [get, enable, dict(disable, errno=5), free], [dict(disable, consumer=8),
+                         dict(free, consumer=8)]):
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "regulators"):
+                    prepare(bad)
+            for borrowed in (initial * 2, [dict(consumer=0)], [dict(consumer=5, enabled=4097)]):
+                with self.assertRaisesRegex(ValueError, "regulators"):
+                    prepare([get], borrowed)
+
+    def test_regulator_bulk_import_and_guest_layout_must_agree(self):
+        def member(name, pos, size, spelling):
+            return dict(kind="field", name=name, offset=pos, bitOffset=pos * 8, size=size, type=spelling)
+
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            word = 4 if arch == "x86" else 8
+            op = "devm_regulator_bulk_get"
+            rows = [dict(op=op, group="aux", device=7, supplies=[dict(name="vdd", consumer=19)])]
+            env = dict(regulator_bulk=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=op, kind="function", branches=1)])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(names, ["regulator_bulk_data"])
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            with self.assertRaisesRegex(ValueError, "layout"):
+                module_options(kernel, module, {"environment": env})
+            for layout, size, consumer, load, ret in (
+                    ("supply-consumer-ret", 3 * word, word, None, 2 * word),
+                    ("supply-load-consumer-ret", 4 * word, 2 * word, word, 3 * word),
+                    ("supply-consumer-load-ret", 2 * word + 8, word, 2 * word, 2 * word + 4)):
+                members = [member("supply", 0, word, "const char *"),
+                           member("consumer", consumer, word, "struct regulator *"),
+                           member("ret", ret, 4, "int32_t")]
+                if load:
+                    members.append(member("init_load_uA", load, 4, "int32_t"))
+                if ret + 4 < size:
+                    members.append(dict(kind="padding", name="", offset=ret + 4, size=4,
+                                        bitOffset=8 * (ret + 4)))
+                record = dict(origin="btf", name=names[0], defined=True, kind="struct",
+                              size=size, members=members)
+                selected = driver_layouts([record], names, i386=word == 4)
+                self.assertEqual(selected, dict(regulator_bulk=layout))
+                query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
+                ready = module_options(kernel, module, {"environment": env}, **query)
+                self.assertEqual(ready["environment"]["regulator_bulk"]["layout"], layout)
+                self.assertNotIn("layout", env["regulator_bulk"])
+                bad = dict(regulator_bulk=dict(transactions=rows, layout="different"))
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    module_options(kernel, module, {"environment": bad}, **query)
+                for item in members:
+                    if item["kind"] == "field":
+                        item["offset"] += 4
+                        with self.assertRaises(ValueError):
+                            driver_layouts([record], names, i386=word == 4)
+                        item["offset"] -= 4
+
+    def test_regulator_groups_validate_partial_lookup_and_unwind(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+            supply = dict(name="main", consumer=hex(maximum))
+            other = dict(name="aux", consumer=55, init_load_uA=120)
+            get = dict(op="regulator_bulk_get", group="bus", device=21, supplies=[supply, other])
+            failed = dict(get, errno=517, failed_index=1, supplies=[supply, dict(name="aux")])
+            managed = dict(get, op="devm_regulator_bulk_get_exclusive")
+            enable = dict(op="regulator_bulk_enable", group="bus")
+            disable = dict(op="regulator_bulk_disable", group="bus")
+            free = dict(op="regulator_bulk_free", group="bus")
+
+            def prepare(rows, layout="supply-consumer-load-ret", **kwargs):
+                bulk = dict(layout=layout, transactions=rows)
+                return module_options(kernel, module, dict(environment=dict(regulator_bulk=bulk)), **kwargs)
+
+            rows = [failed, get, dict(enable, errors=[0, 5]), enable, enable, disable,
+                    dict(disable, errno=5), disable, free, managed]
+            self.assertEqual(prepare(rows)["environment"]["regulator_bulk"]["transactions"], rows)
+            with self.assertRaisesRegex(ValueError, "regulator_bulk"):
+                prepare(rows, kernel_id="vmlinux")
+            with self.assertRaisesRegex(ValueError, "regulator_bulk"):
+                prepare(rows, layout="supply-consumer-ret")
+            for bad in ([], [failed, enable], [get, get], [get, disable], [get, free, free],
+                        [managed, free], [get, enable, free], [dict(get, device=maximum + 1)],
+                        [get, dict(managed, group="aux")], [dict(get, supplies=[supply, supply])],
+                        [dict(get, errno=5, failed_index=1)], [dict(failed, failed_index=2)],
+                        [dict(get, supplies=[dict(other, init_load_uA=-1)])],
+                        [get, dict(enable, errors=[5, 4096])], [get, dict(enable, errors=[True, 0])],
+                        [get, dict(enable, errors=[0])], [get, dict(enable, errors=[1, 0]), disable],
+                        [get, enable, dict(disable, errno=16), free]):
+                with self.subTest(arch=arch, rows=bad), self.assertRaisesRegex(ValueError, "regulator_bulk"):
+                    prepare(bad)
+
+    def test_runtime_pm_layout_and_call_contract(self):
+        def field(name, pos, size, spelling):
+            return dict(kind="field", name=name, offset=pos, bitOffset=8 * pos, size=size, type=spelling)
+
+        def struct(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        depth = dict(kind="bitfield", name="disable_depth", type="uint32_t", size=4,
+                     offset=8, storageOffset=8, bitOffset=64, bitWidth=3)
+        types = [
+            struct("device", 128, field("power", 32, 64, "struct dev_pm_info")),
+            struct("dev_pm_info", 64, field("usage_count", 0, 4, "struct atomic_t"), depth,
+                   field("runtime_status", 12, 4, "enum rpm_status"),
+                   field("last_status", 16, 4, "enum rpm_status"),
+                   field("runtime_error", 20, 4, "int32_t")),
+            struct("atomic_t", 4, field("counter", 0, 4, "int32_t")),
+            dict(name="rpm_status", kind="enum", size=4, origin="btf",
+                 values=[dict(name="RPM_ACTIVE", value=0), dict(name="RPM_SUSPENDED", value=2)])]
+        layout = dict(usage_count=32, disable_depth=40, runtime_status=44, last_status=48, runtime_error=52)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            device = "0x60000000"
+            resume = dict(op="__pm_runtime_resume", device=device, flags=4, errno=5, latch_error=True)
+            test = dict(op="pm_runtime_get_if_active", device=device, ignore_usage_count="implicit")
+            rows = [resume, test, dict(op="__pm_runtime_disable", device=device, check_resume=True)]
+            env = dict(runtime_pm=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=r["op"], kind="function", branches=1) for r in rows])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(names), {t["name"] for t in types})
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            with self.assertRaisesRegex(ValueError, "layout"):
+                module_options(kernel, module, {"environment": env})
+            selected = driver_layouts(types, names, i386=arch == "x86")
+            self.assertEqual(selected["runtime_pm"], layout)
+            query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
+            ready = module_options(kernel, module, {"environment": env}, **query)
+            self.assertEqual(ready["environment"]["runtime_pm"]["layout"], layout)
+            conflict = dict(runtime_pm=dict(layout=dict(layout, usage_count=36), transactions=rows))
+            with self.assertRaisesRegex(ValueError, "conflicts"):
+                module_options(kernel, module, {"environment": conflict}, **query)
+            for bad in (dict(depth, bitOffset=65), dict(depth, bitWidth=2), dict(depth, storageOffset=4)):
+                record = dict(types[1], members=[types[1]["members"][0], bad, *types[1]["members"][2:]])
+                with self.assertRaisesRegex(ValueError, "disable_depth"):
+                    driver_layouts([types[0], record, *types[2:]], names, i386=arch == "x86")
+            old = dict(types[1], members=[m for m in types[1]["members"] if m["name"] != "last_status"])
+            legacy = driver_layouts([types[0], old, *types[2:]], names, i386=arch == "x86")
+            self.assertNotIn("last_status", legacy["runtime_pm"])
+            extended = dict(layout, autosuspend_delay=56)
+            delay = dict(op="pm_runtime_set_autosuspend_delay", device=device, delay=-1)
+            enable = dict(op="__pm_runtime_use_autosuspend", device=device, use=True)
+            policy = [delay, enable, dict(op="pm_runtime_forbid", device=device, usage=1),
+                      dict(op="pm_runtime_allow", device=device, usage=2),
+                      dict(delay, delay=25, defer=True), dict(enable, use=False)]
+            with self.assertRaisesRegex(ValueError, "runtime_pm"):
+                module_options(kernel, module, {"environment": dict(runtime_pm=dict(layout=layout, transactions=policy))})
+            for size, spelling in ((4, "uint32_t"), (1, "bool")):
+                auto = dict(depth, size=size, type=spelling, bitWidth=1, name="runtime_auto", bitOffset=71)
+                pos = 8 if size == 4 else 9
+                use = dict(auto, name="use_autosuspend", bitOffset=75, offset=pos, storageOffset=pos)
+                fields = types[1]["members"] + [auto, use, field("autosuspend_delay", 24, 4, "int32_t")]
+
+                def extended_layout(members):
+                    record = dict(types[1], members=members)
+                    return driver_layouts([types[0], record, *types[2:]], names, i386=arch == "x86", pm_policy=True)
+
+                result = extended_layout(fields)
+                self.assertEqual(result["runtime_pm"], extended)
+                spec = dict(runtime_pm=dict(transactions=policy))
+                options = module_options(kernel, module, {"environment": spec}, driver_reader=lambda: result,
+                                         driver_objects=lambda _: None)
+                self.assertEqual(options["environment"]["runtime_pm"]["layout"], extended)
+                for bad in (dict(use, bitOffset=74), dict(use, bitWidth=2), dict(use, storageOffset=12),
+                            dict(use, kind="field"), dict(use, type="uint16_t")):
+                    with self.assertRaisesRegex(ValueError, "use_autosuspend"):
+                        extended_layout([*fields[:-2], bad, fields[-1]])
+            for bad in (dict(delay, delay=True), dict(delay, delay=1 << 31), dict(delay, delay=-(1 << 31) - 1),
+                        dict(delay, defer=1), dict(enable, use=0), dict(enable, errno=5), dict(policy[2], defer=True)):
+                spec = dict(runtime_pm=dict(layout=extended, transactions=[bad]))
+                with self.subTest(row=bad), self.assertRaisesRegex(ValueError, "runtime_pm"):
+                    module_options(kernel, module, {"environment": spec})
+            in_use = dict(op="pm_runtime_get_if_in_use", device=device)
+            older = dict(test, ignore_usage_count=False)
+            for invalid in ([], [dict(resume, flags=5)], [dict(resume, latch_error=0)],
+                            [dict(resume, device=3)], [dict(resume, usage=1 << 31)],
+                            [dict(resume, errno=13)], [dict(resume, defer=True)],
+                            [test, dict(test, ignore_usage_count=True)],
+                            [in_use, older], [older, in_use],
+                            [dict(test, ignore_usage_count=0)], [dict(resume, flags=16)],
+                            [dict(op="__pm_runtime_set_status", device=device, status=1)]):
+                spec = dict(runtime_pm=dict(layout=layout, transactions=invalid))
+                with self.subTest(arch=arch, rows=invalid), self.assertRaisesRegex(ValueError, "runtime_pm"):
+                    module_options(kernel, module, {"environment": spec})
+
+    def test_reset_control_getter_abis_and_shared_counts(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            limit = (1 << (32 if arch == "x86" else 64)) - 4096
+
+            def prepare(rows, abi="booleans", initial=None, **kwargs):
+                spec = dict(get_abi=abi, transactions=rows, initial=initial or [])
+                env = {"reset_controls": spec}
+                ready = module_options(kernel, module, {"environment": env}, **kwargs)
+                self.assertEqual(ready["environment"]["reset_controls"], spec)
+
+            get = dict(op="__devm_reset_control_get", device=hex(limit), flags=3,
+                       connection="bus", reset=limit)
+            pulse = dict(op="reset_control_reset", reset=hex(limit))
+            rearm = dict(op="reset_control_rearm", reset=limit)
+            deassert = dict(op="reset_control_deassert", reset=limit)
+            undo = dict(op="reset_control_assert", reset=limit)
+            put = dict(op="reset_control_put", reset=limit)
+            exclusive = dict(op="__reset_control_get", device=7, flags=0, reset=limit)
+            acquire = dict(op="reset_control_acquire", reset=limit)
+            prepare([get, deassert, deassert, undo, undo, dict(pulse, errno=5),
+                     pulse, pulse, rearm, rearm])
+            prepare([dict(get, flags=9), undo], "flags")
+            prepare([exclusive, dict(acquire, errno=16), acquire, deassert, undo, put], "flags")
+            prepare([undo], initial=[dict(reset=limit, flags=1, deassert_count=2)])
+            prepare([dict(get, reset=0), dict(pulse, reset=0)])
+            with self.assertRaisesRegex(ValueError, "reset_controls"):
+                prepare([get], kernel_id="vmlinux")
+            for rows in ([], [get, get], [dict(get, device=limit + 1)], [dict(get, flags=9)],
+                         [dict(get, connection="a\0b")], [dict(get, index=-1)],
+                         [dict(get, flags=4, reset=0)], [dict(get, flags=5)], [dict(get, errno=5)],
+                         [pulse], [exclusive, pulse], [get, put], [get, undo], [get, rearm],
+                         [get, pulse, dict(pulse, errno=5)], [get, deassert, pulse],
+                         [get, deassert, dict(deassert, errno=5)], [get, acquire],
+                         [get, dict(pulse, status=1)], [dict(pulse, reset=0, errno=1)],
+                         [exclusive, put, acquire], [dict(get, op="reset_control_bulk_get")]):
+                with self.subTest(arch=arch, rows=rows), self.assertRaisesRegex(ValueError, "reset_controls"):
+                    prepare(rows)
+            for abi in (None, "unknown", []):
+                with self.assertRaisesRegex(ValueError, "reset_controls"):
+                    prepare([get], abi)
+            with self.assertRaisesRegex(ValueError, "reset_controls"):
+                prepare([undo], initial=[dict(reset=limit, flags=4, deassert_count=1)])
+
     def test_clock_observations_match_lifetime_and_guest_word_size(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)
@@ -3558,12 +4551,13 @@ class ModuleImageTests(unittest.TestCase):
             put = dict(op="devm_gpiod_put", device="0x7", descriptor=limit - 1)
             value = dict(op="gpiod_get_value", descriptor=limit - 1, value=1)
             optional = dict(op="gpiod_get_optional", device=7, flags=0, errno=2)
-            rows = [optional, get, value, put, get, put]
+            rows = [optional, dict(op="gpiod_put", descriptor=0), get, value, put, get, put]
             env = {"gpio": rows}
             ready = module_options(kernel, module, {"environment": env})
             self.assertEqual(ready["environment"]["gpio"], rows)
             for invalid in (None, [], [optional] * 4097, [False], [get, get], [put],
                             [get, put, value], [get, dict(put, device=8)],
+                            [dict(put, descriptor=0)], [dict(op="gpiod_put", descriptor=0, errno=0)],
                             [get, dict(op="gpiod_put", descriptor=limit - 1)],
                             [get, dict(value, value=2)], [get, dict(value, errno=5)],
                             [get, dict(value, op="gpiod_direction_output")],
@@ -3624,6 +4618,23 @@ class ModuleImageTests(unittest.TestCase):
         result = module_options(kernel, module, {"environment": values})
         for key, value in values.items():
             self.assertEqual(result["environment"][key], value)
+
+    def test_interruptible_sleep_extra_tick_is_a_single_kernel_setting(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            row = dict(op="msleep_interruptible", msecs=10, elapsed_ns=0, ticks=0, remaining_ticks=4)
+            env = dict(msleep_extra_tick=True, jiffies=0, delays=[row])
+            result = module_options(kernel, module, {"environment": env})["environment"]
+            self.assertIs(result["msleep_extra_tick"], True)
+            self.assertEqual(result["delays"], [row])
+            for invalid in (dict(env, msleep_extra_tick=1), dict(msleep_extra_tick=True)):
+                with self.assertRaisesRegex(ValueError, "msleep_extra_tick"):
+                    module_options(kernel, module, {"environment": invalid})
+            if arch != "x86":
+                with self.assertRaisesRegex(ValueError, "msleep_extra_tick"):
+                    module_options(dict(kernel, linux_identity=dict(android_branch="android14-6.1")),
+                                   module, {"environment": env}, gki_from_image=True)
 
     def test_i386_module_services_have_explicit_policy_and_layouts(self):
         kernel, _ = images("x86")
@@ -4926,6 +5937,97 @@ class ModuleImageTests(unittest.TestCase):
                     result = module_options(self.kernel, self.module, {})
                     self.assertEqual(result["environment"]["tick_hz"], value)
 
+    def test_rcu_reader_binds_two_distinct_fields_to_one_task(self):
+        def field(name, spelling, offset):
+            return dict(name=name, type=spelling, offset=offset, bitOffset=offset * 8, size=4, kind="field")
+
+        depth = field("rcu_read_lock_nesting", "int32_t", 16)
+        special = field("rcu_read_unlock_special", "union rcu_special", 20)
+        state = field("__state", "uint32_t", 24)
+        record = dict(name="task_struct", origin="btf", size=4096, kind="struct", defined=True,
+                      members=[depth, special, state])
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            current = {"current_task": {"size": 4096}} if arch == "aarch64" else {}
+            task = dict(task="current_task" if current else "0x60000000")
+            layout = dict(task, nesting_offset=16, special_offset=20)
+
+            def options(binding, member=record, **extra):
+                env = dict(current, rcu_read=binding)
+                env.update(extra)
+                return module_options(kernel, module, dict(environment=env),
+                                      wait_reader=(lambda: [member]) if member else None)
+
+            with self.subTest(arch=arch):
+                self.assertEqual(options(task)["environment"]["rcu_read"], layout)
+                self.assertEqual(options(layout, None)["environment"]["rcu_read"], layout)
+                self.assertNotIn("nesting_offset", task)
+                for fields in ([depth], [special], [depth, depth, special],
+                               [depth, dict(special, type="int32_t")],
+                               [depth, dict(special, bitOffset=161)]):
+                    with self.assertRaises(ValueError):
+                        options(task, dict(record, members=fields))
+                with self.assertRaisesRegex(ValueError, "disagrees"):
+                    options(dict(layout, nesting_offset=12))
+                for bad in (task, dict(layout, task=3), dict(layout, extra=0),
+                            dict(layout, nesting_offset=20), dict(layout, nesting_offset=18),
+                            dict(layout, special_offset=65536)):
+                    with self.assertRaises(ValueError):
+                        options(bad, None)
+                for extra in (dict(mutex_owner=256), dict(kernel_thread={})):
+                    with self.assertRaisesRegex(ValueError, "rcu_read"):
+                        options(task, **extra)
+                row = dict(op="schedule_timeout", timeout=4, state=1, elapsed_ns=24, ticks=2)
+                cfg = dict(jiffies=3, delays=[row], schedule_task=task)
+                shared = options(task, **cfg)["environment"]
+                self.assertEqual(shared["schedule_task"]["state_offset"], 24)
+                self.assertEqual(shared["rcu_read"], layout)
+                cfg["schedule_task"] = dict(task, state_offset=20)
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    options(layout, None, **cfg)
+
+    def test_schedule_timeout_uses_the_callers_btf_state(self):
+        for arch, offset in (("x86", 16), ("x86_64", 24), ("aarch64", 24)):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            current = {"current_task": {"size": 4096}} if arch == "aarch64" else {}
+            task = dict(task="current_task" if current else "0x60000000")
+            row = dict(op="schedule_timeout", timeout=4, state=1, elapsed_ns=24, ticks=2)
+            field = dict(name="__state", type="uint32_t", offset=offset, bitOffset=8 * offset,
+                         size=4, kind="field")
+            record = dict(name="task_struct", origin="btf", size=4096, kind="struct", defined=True,
+                          members=[field])
+
+            def options(binding, member=record, **extra):
+                env = dict(current, jiffies=3, delays=[row])
+                if binding is not None:
+                    env["schedule_task"] = binding
+                env.update(extra)
+                return module_options(kernel, module, dict(environment=env),
+                                      wait_reader=(lambda: [member]) if member else None)
+
+            with self.subTest(arch=arch):
+                result = options(task)["environment"]["schedule_task"]
+                self.assertEqual(result, dict(task, state_offset=offset, state_size=4))
+                self.assertNotIn("state_offset", task)
+                self.assertEqual(options(result, None)["environment"]["schedule_task"], result)
+                width = 4 if arch == "x86" else 8
+                old = dict(field, name="state", size=width, type=f"int{width * 8}_t")
+                legacy = options(task, dict(record, members=[old]))
+                self.assertEqual(legacy["environment"]["schedule_task"]["state_size"], width)
+                for invalid in (None, 0, {}, dict(task, state_offset=offset + 4),
+                                dict(task, state_size=8), dict(task, prepare=[]), dict(task, task=1)):
+                    with self.assertRaises(ValueError):
+                        options(invalid)
+                for fields in ([], [field, old], [dict(field, type="void *")]):
+                    with self.assertRaises(ValueError):
+                        options(task, dict(record, members=fields))
+                for extra in (dict(delays=[]), dict(wait_event={}), dict(mutex_owner=256),
+                              dict(delays=[dict(row, state=4)]), dict(delays=[dict(row, state=None)])):
+                    with self.assertRaises(ValueError):
+                        options(task, **extra)
+
     def test_wait_event_validates_guest_identity_and_btf_task_state(self):
         for arch, offset in (("x86", 16), ("x86_64", 24), ("aarch64", 24)):
             kernel, _ = images(arch)
@@ -4951,6 +6053,17 @@ class ModuleImageTests(unittest.TestCase):
                 wake = [dict(state=2, resume="event"), dict(state=0x2102, resume="signal"),
                         dict(state=0x2102, interrupted=True)]
                 self.assertEqual(options(dict(event, prepare=wake))["environment"]["wait_event"]["prepare"], wake)
+                timed = dict(event, prepare=[dict(state=2, resume="timeout"), dict(state=2)])
+                delay = dict(op="schedule_timeout", timeout=7, state=2, elapsed_ns=35, ticks=7)
+                ready = options(timed, jiffies=0, delays=[delay])["environment"]
+                self.assertEqual(ready["wait_event"]["prepare"], timed["prepare"])
+                self.assertEqual(ready["delays"], [delay])
+                for delays in ([], [dict(delay, op="schedule_timeout_idle")], [dict(delay, state=0)]):
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(timed, jiffies=0, delays=delays)
+                with self.assertRaisesRegex(ValueError, "wait_event"):
+                    options(dict(event, prepare=[dict(state=1, interrupted=True, resume="timeout")]),
+                            jiffies=0, delays=[delay])
                 for bad in ([dict(state=1, resume=None)], [dict(state=1, resume="missing")],
                             [dict(state=1, resume="event", interrupted=True)],
                             [dict(state=2, resume="signal")], wake[:-1],

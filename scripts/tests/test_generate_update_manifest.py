@@ -25,6 +25,28 @@ class GenerateUpdateManifestTests(unittest.TestCase):
         self.assertEqual(gen.release_id_from_tag("3389.0.1-nightly.20261224"),
                          "3389.0.1-nightly.20261224")
 
+    def test_tag_whitespace_preserves_consistent_release_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "manifest.json"
+            for tag, expected in ((" v1.2.3 ", "v1.2.3"),
+                                  (" 1.2.3 ", "v1.2.3"),
+                                  (" V1.2.3\n", "V1.2.3")):
+                with self.subTest(tag=tag):
+                    status = gen.main(["--channel", "stable", "--tag", tag,
+                                       "--output", str(output)])
+                    self.assertEqual(status, 0)
+                    manifest = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertEqual(manifest["release_id"], "1.2.3")
+                    self.assertEqual(manifest["tag"], expected)
+                    self.assertTrue(manifest["html_url"].endswith("/tag/" + expected))
+
+    def test_explicit_release_url_is_preserved(self):
+        manifest = gen.build_manifest(channel="stable", tag=" v1.2.3 ",
+                                      commit="", notes="", assets=[],
+                                      html_url="https://example.test/release")
+        self.assertEqual(manifest["tag"], "v1.2.3")
+        self.assertEqual(manifest["html_url"], "https://example.test/release")
+
     def test_stable_manifest_records_pkg_digest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -194,6 +216,26 @@ class GenerateUpdateManifestTests(unittest.TestCase):
         self.assertEqual(
             gen.infer_modes("neverd-3389.0.1-windows-x64.zip"),
             ["WindowsPortableZip"])
+
+
+    def test_windows_installers_are_selected_only_for_installed_copies(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for arch in ("x64", "arm64"):
+                for version in ("1.2.3", "1.2.3-nightly.20270101"):
+                    installer = root / f"neverd-{version}-windows-{arch}-setup.exe"
+                    installer.write_bytes(b"MZ installer")
+                    asset = gen.parse_asset(str(installer), "https://example.test")
+                    self.assertEqual(asset["install_modes"], ["WindowsInstaller"])
+                    self.assertEqual(asset["name"], installer.name)
+                    self.assertEqual(asset["size"], len(b"MZ installer"))
+                    self.assertEqual(asset["sha256"], hashlib.sha256(b"MZ installer").hexdigest())
+                self.assertEqual(gen.infer_modes(f"neverd-1.2.3-windows-{arch}.zip"),
+                                 ["WindowsPortableZip"])
+            for name in ("other-setup.exe", "neverd-1.2.3-linux-x64-setup.exe",
+                         "neverd-cli-1.2.3-windows-x64-setup.exe"):
+                self.assertEqual(gen.infer_modes(name), [])
 
 
 if __name__ == "__main__":

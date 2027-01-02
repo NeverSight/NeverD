@@ -2325,6 +2325,10 @@ Revisión del análisis %3 · %4</translation>
         <source>Show failed calls only</source>
         <translation>Mostrar solo llamadas fallidas</translation>
     </message>
+    <message>
+        <source>Waiting for expert %1…</source>
+        <translation>Esperando al experto %1…</translation>
+    </message>
 </context>
 <context>
     <name>FilePreview</name>
@@ -5157,6 +5161,30 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Signed out of %1.</source>
         <translation>Se ha cerrado la sesión en %1.</translation>
+    </message>
+    <message>
+        <source>Ask or follow up by name without a file or check.</source>
+        <translation>Pregunta o repregunta por nombre sin archivo ni comprobación.</translation>
+    </message>
+    <message>
+        <source>Time limit for --ask-expert, including queue time (0: no limit).</source>
+        <translation>Tiempo límite de --ask-expert, incluida la espera en cola (0: sin límite).</translation>
+    </message>
+    <message>
+        <source>List active and recent expert receipts in this chat.</source>
+        <translation>Lista los comprobantes de tareas de expertos activas y recientes de este chat.</translation>
+    </message>
+    <message>
+        <source>Read the latest receipt and full answer by name.</source>
+        <translation>Lee el último comprobante y la respuesta completa por nombre.</translation>
+    </message>
+    <message>
+        <source>Full expert answer unavailable.</source>
+        <translation>La respuesta completa del experto no está disponible.</translation>
+    </message>
+    <message>
+        <source>No such expert in this chat.</source>
+        <translation>No existe ese experto en este chat.</translation>
     </message>
 </context>
 <context>
@@ -8296,6 +8324,66 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Some requests have no usage data.</source>
         <translation>Algunas solicitudes no tienen datos de uso.</translation>
     </message>
+    <message>
+        <source>Assigned by you</source>
+        <translation>Asignada por ti</translation>
+    </message>
+    <message>
+        <source>Assigned by the agent</source>
+        <translation>Asignada por el agente</translation>
+    </message>
+    <message>
+        <source>Updates applied: %1</source>
+        <translation>Actualizaciones aplicadas: %1</translation>
+    </message>
+    <message>
+        <source>Updates pending: %1</source>
+        <translation>Actualizaciones pendientes: %1</translation>
+    </message>
+    <message>
+        <source>Time limit (s)</source>
+        <translation>Tiempo límite (s)</translation>
+    </message>
+    <message>
+        <source>Ask an expert</source>
+        <translation>Consultar a un experto</translation>
+    </message>
+    <message>
+        <source>Deliver a file</source>
+        <translation>Entregar un archivo</translation>
+    </message>
+    <message>
+        <source>Send update</source>
+        <translation>Enviar actualización</translation>
+    </message>
+    <message>
+        <source>Read full answer</source>
+        <translation>Leer la respuesta completa</translation>
+    </message>
+    <message>
+        <source>What should this expert change?</source>
+        <translation>¿Qué debe cambiar este experto?</translation>
+    </message>
+    <message>
+        <source>What should this expert investigate?</source>
+        <translation>¿Qué debe investigar este experto?</translation>
+    </message>
+    <message>
+        <source>This job no longer accepts updates. Reopen the team to follow up.</source>
+        <translation>Esta tarea ya no admite actualizaciones. Vuelve a abrir el equipo para hacer otra pregunta.</translation>
+    </message>
+    <message>
+        <source>Only this job receives the update. Its limits stay the same.</source>
+        <translation>Solo esta tarea recibirá la actualización. Sus límites no cambian.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, question and limits.</source>
+        <translation>Comprueba el nombre del experto, la pregunta y los límites.</translation>
+    </message>
+    <message>
+        <source>Receive an answer without a file or check. Time includes the queue. Model charges may apply.</source>
+        <translation>Recibe una respuesta sin archivo ni comprobación. El tiempo incluye la espera en cola. El uso del modelo puede tener un coste.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessUpdate</name>
@@ -8306,6 +8394,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Checking for updates…</source>
         <translation>Buscando actualizaciones…</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>No se pudo iniciar la actualización de NeverD. No se modificó la instalación actual.</translation>
     </message>
     <message>
         <source>Downloaded package: %1

@@ -97,14 +97,14 @@ llvm::Error validateDeviceOptions(const LinuxDeviceOptions &Options,
 }
 
 bool LinuxFiles::isDevice(uint32_t FD) const {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   return I != Descriptors.end() &&
          std::holds_alternative<OpenDevice>(*I->second);
 }
 
 std::variant<std::shared_ptr<LinuxDeviceState>, uint64_t>
 LinuxFiles::mappingDevice(uint32_t FD) const {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
   if (const auto *Device = std::get_if<OpenDevice>(I->second.get()))
@@ -115,7 +115,7 @@ LinuxFiles::mappingDevice(uint32_t FD) const {
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::deviceIoctl(uint32_t FD, uint32_t Request, uint64_t Argument,
                         ProcessResult &Result) {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
   if (const auto *Pipe = std::get_if<OpenPipe>(I->second.get()))

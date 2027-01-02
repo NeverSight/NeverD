@@ -300,6 +300,27 @@
       },
       "operation": "Qd ← InvSubBytes(InvShiftRows(Qd XOR Qm))",
       "forms": ["aesd.8 Qd, Qm"],
+      "examples": [
+        {
+          "asm": "aesd.8 q0, q1",
+          "before": [["q0", "0x0"], ["q1", "0x0"]],
+          "report": ["q0"],
+          "after": [["q0", "0x52525252525252525252525252525252"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["aesimc", "aese", "veor"]
     },
     "aese": {
@@ -319,6 +340,27 @@
       },
       "operation": "Qd ← SubBytes(ShiftRows(Qd XOR Qm))",
       "forms": ["aese.8 Qd, Qm"],
+      "examples": [
+        {
+          "asm": "aese.8 q0, q1",
+          "before": [["q0", "0x0"], ["q1", "0x0"]],
+          "report": ["q0"],
+          "after": [["q0", "0x63636363636363636363636363636363"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["aesmc", "aesd", "veor"]
     },
     "aesimc": {
@@ -338,6 +380,27 @@
       },
       "operation": "Qd ← InvMixColumns(Qm)",
       "forms": ["aesimc.8 Qd, Qm"],
+      "examples": [
+        {
+          "asm": "aesimc.8 q0, q1",
+          "before": [["q1", "0x455a0c9d2802d701874761d64c5a63db"]],
+          "report": ["q0"],
+          "after": [["q0", "0x43c70d07f607eae7724c7a336ced042b"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["aesd", "aesmc"]
     },
     "aesmc": {
@@ -357,6 +420,27 @@
       },
       "operation": "Qd ← MixColumns(Qm)",
       "forms": ["aesmc.8 Qd, Qm"],
+      "examples": [
+        {
+          "asm": "aesmc.8 q0, q1",
+          "before": [["q1", "0x455a0c9d2802d701874761d64c5a63db"]],
+          "report": ["q0"],
+          "after": [["q0", "0x60ea2e2a86aa9a4a52ab5ad4d7d8bf1e"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["aese", "aesimc"]
     },
     "and": {
@@ -1454,6 +1538,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "cinc r0, r1, eq",
+          "mode": "thumb",
+          "before": [["r1", "5"], ["Z", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 5 + 1 = 6.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 5 + 1 = 6。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 5 + 1 = 6。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 5 + 1 = 6。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 5 + 1 = 6.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 5 + 1 = 6.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 5 + 1 = 6.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 5 + 1 = 6.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 5 + 1 = 6.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 5 + 1 = 6.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 5 + 1 = 6."
+          }
+        }
+      ],
       "see": ["csinc", "cset"]
     },
     "cinv": {
@@ -1476,6 +1580,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "cinv r0, r1, eq",
+          "mode": "thumb",
+          "before": [["r1", "5"], ["Z", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = ~5 = 0xfffffffa.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = ~5 = 0xfffffffa。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = ~5 = 0xfffffffa。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = ~5 = 0xfffffffa。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = ~5 = 0xfffffffa.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = ~5 = 0xfffffffa.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = ~5 = 0xfffffffa.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = ~5 = 0xfffffffa.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = ~5 = 0xfffffffa.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = ~5 = 0xfffffffa.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = ~5 = 0xfffffffa."
+          }
+        }
+      ],
       "see": ["csinv", "csetm"]
     },
     "clrbhb": {
@@ -1803,6 +1927,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "cneg r0, r1, eq",
+          "mode": "thumb",
+          "before": [["r1", "5"], ["Z", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = −5 = -5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = −5 = -5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = −5 = -5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = −5 = -5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = −5 = -5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = −5 = -5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = −5 = -5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = −5 = -5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = −5 = -5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = −5 = -5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = −5 = -5."
+          }
+        }
+      ],
       "see": ["csneg", "cinc"]
     },
     "cps": {
@@ -2369,6 +2513,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "csel r0, r1, r2, eq",
+          "mode": "thumb",
+          "before": [["r1", "3"], ["r2", "5"], ["Z", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 5."
+          }
+        }
+      ],
       "see": ["csinc", "csinv", "csneg"]
     },
     "cset": {
@@ -2391,6 +2555,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "cset r0, eq",
+          "mode": "thumb",
+          "before": [["Z", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 1."
+          }
+        }
+      ],
       "see": ["csinc", "csetm"]
     },
     "csetm": {
@@ -2413,6 +2597,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "csetm r0, eq",
+          "mode": "thumb",
+          "before": [["Z", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 0xffffffff.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 0xffffffff。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 0xffffffff。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 0xffffffff。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 0xffffffff.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 0xffffffff.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 0xffffffff.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 0xffffffff.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 0xffffffff.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 0xffffffff.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 0xffffffff."
+          }
+        }
+      ],
       "see": ["csinv", "cset"]
     },
     "csinc": {
@@ -2435,6 +2639,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "csinc r0, r1, r2, eq",
+          "mode": "thumb",
+          "before": [["r1", "3"], ["r2", "5"], ["Z", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 5 + 1 = 6.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 5 + 1 = 6。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 5 + 1 = 6。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 5 + 1 = 6。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 5 + 1 = 6.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 5 + 1 = 6.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 5 + 1 = 6.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 5 + 1 = 6.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 5 + 1 = 6.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 5 + 1 = 6.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 5 + 1 = 6."
+          }
+        }
+      ],
       "see": ["cinc", "cset", "csel"]
     },
     "csinv": {
@@ -2457,6 +2681,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "csinv r0, r1, r2, eq",
+          "mode": "thumb",
+          "before": [["r1", "3"], ["r2", "5"], ["Z", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = ~5 = 0xfffffffa.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = ~5 = 0xfffffffa。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = ~5 = 0xfffffffa。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = ~5 = 0xfffffffa。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = ~5 = 0xfffffffa.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = ~5 = 0xfffffffa.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = ~5 = 0xfffffffa.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = ~5 = 0xfffffffa.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = ~5 = 0xfffffffa.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = ~5 = 0xfffffffa.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = ~5 = 0xfffffffa."
+          }
+        }
+      ],
       "see": ["cinv", "csetm", "csel"]
     },
     "csneg": {
@@ -2479,6 +2723,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "csneg r0, r1, r2, eq",
+          "mode": "thumb",
+          "before": [["r1", "3"], ["r2", "5"], ["Z", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = −5 = -5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = −5 = -5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = −5 = -5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = −5 = -5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = −5 = -5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = −5 = -5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = −5 = -5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = −5 = -5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = −5 = -5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = −5 = -5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = −5 = -5."
+          }
+        }
+      ],
       "see": ["cneg", "csel"]
     },
     "dbg": {
@@ -8421,6 +8685,31 @@
       },
       "operation": "Qd ← SHA1_4_rounds(Qd, Qn, Qm)",
       "forms": ["sha1c.32 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "sha1c.32 q0, q1, q2",
+          "before": [
+            ["q0", "0x67452301000000000000000000000000"],
+            ["q1", "0x0"],
+            ["q2", "0x00000001000000020000000300000004"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x59d148c113fa60ecfd30760befcfc200"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha1p", "sha1m", "sha1h", "sha1su0"]
     },
     "sha1h": {
@@ -8440,6 +8729,27 @@
       },
       "operation": "Qd ← rol(Qm, 30)",
       "forms": ["sha1h.32 Qd, Qm"],
+      "examples": [
+        {
+          "asm": "sha1h.32 q0, q1",
+          "before": [["q1", "0x00000000000000000000000080000001"]],
+          "report": ["q0"],
+          "after": [["q0", "0x00000000000000000000000060000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha1c", "sha1su1"]
     },
     "sha1m": {
@@ -8459,6 +8769,31 @@
       },
       "operation": "Qd ← SHA1_4_rounds(Qd, Qn, Qm)",
       "forms": ["sha1m.32 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "sha1m.32 q0, q1, q2",
+          "before": [
+            ["q0", "0x67452301000000000000000000000000"],
+            ["q1", "0x0"],
+            ["q2", "0x00000001000000020000000300000004"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x0000000119d148e1e8a4708e148e11de"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha1c", "sha1p", "sha1h", "sha1su0"]
     },
     "sha1p": {
@@ -8478,6 +8813,31 @@
       },
       "operation": "Qd ← SHA1_4_rounds(Qd, Qn, Qm)",
       "forms": ["sha1p.32 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "sha1p.32 q0, q1, q2",
+          "before": [
+            ["q0", "0x67452301000000000000000000000000"],
+            ["q1", "0x0"],
+            ["q2", "0x00000001000000020000000300000004"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x59d148c113fa60ec64759910a4ebed7e"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha1c", "sha1m", "sha1h", "sha1su0"]
     },
     "sha1su0": {
@@ -8497,6 +8857,27 @@
       },
       "operation": "Qd ← schedule words",
       "forms": ["sha1su0.32 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "sha1su0.32 q0, q1, q2",
+          "before": [["q0", "0x1"], ["q1", "0x2"], ["q2", "0x3"]],
+          "report": ["q0"],
+          "after": [["q0", "0x00000000000000020000000000000002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha1su1", "sha1c"]
     },
     "sha1su1": {
@@ -8516,6 +8897,27 @@
       },
       "operation": "Qd ← schedule words",
       "forms": ["sha1su1.32 Qd, Qm"],
+      "examples": [
+        {
+          "asm": "sha1su1.32 q0, q1",
+          "before": [["q0", "0x1"], ["q1", "0x2"]],
+          "report": ["q0"],
+          "after": [["q0", "0x00000004000000000000000000000002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha1su0", "sha1c"]
     },
     "sha256h": {
@@ -8535,6 +8937,27 @@
       },
       "operation": "Qd ← SHA256_4_rounds(Qd, Qn, Qm)",
       "forms": ["sha256h.32 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "sha256h.32 q0, q1, q2",
+          "before": [["q0", "0x1"], ["q1", "0x2"], ["q2", "0x3"]],
+          "report": ["q0"],
+          "after": [["q0", "0x48480503e65cd7a458aae5cad53be9f6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha256h2", "sha256su0"]
     },
     "sha256h2": {
@@ -8554,6 +8977,27 @@
       },
       "operation": "Qd ← SHA256_4_rounds(Qd, Qn, Qm)",
       "forms": ["sha256h2.32 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "sha256h2.32 q0, q1, q2",
+          "before": [["q0", "0x1"], ["q1", "0x2"], ["q2", "0x3"]],
+          "report": ["q0"],
+          "after": [["q0", "0x042000830c7045819052901950ab4d60"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha256h", "sha256su1"]
     },
     "sha256su0": {
@@ -8573,6 +9017,27 @@
       },
       "operation": "Qd ← schedule words",
       "forms": ["sha256su0.32 Qd, Qm"],
+      "examples": [
+        {
+          "asm": "sha256su0.32 q0, q1",
+          "before": [["q0", "0x1"], ["q1", "0x2"]],
+          "report": ["q0"],
+          "after": [["q0", "0x04008000000000000000000000000001"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha256su1", "sha256h"]
     },
     "sha256su1": {
@@ -8592,6 +9057,27 @@
       },
       "operation": "Qd ← schedule words",
       "forms": ["sha256su1.32 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "sha256su1.32 q0, q1, q2",
+          "before": [["q0", "0x1"], ["q1", "0x2"], ["q2", "0x3"]],
+          "report": ["q0"],
+          "after": [["q0", "0x000000030000a0000000000000000001"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["sha256su0", "sha256h"]
     },
     "shadd16": {
@@ -17058,6 +17544,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vaba.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x000a000800060006"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vabal", "vabd", "vabdl"]
     },
     "vabal": {
@@ -17090,6 +17597,31 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vabal.s16 q0, d2, d3",
+          "before": [
+            ["q0", "0x00000064000000640000006400000064"],
+            ["d2", "0x0007fffd00090005"],
+            ["d3", "0x00070004000c0002"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x000000640000006b0000006700000067"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vaba", "vabdl", "vabd"]
@@ -17179,6 +17711,31 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vabdl.s16 q0, d2, d3",
+          "before": [
+            ["q0", "0x00000064000000640000006400000064"],
+            ["d2", "0x0007fffd00090005"],
+            ["d3", "0x00070004000c0002"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x00000000000000070000000300000003"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vabd", "vabal", "vaba"]
@@ -17283,6 +17840,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vacge.f32 d0, d1, d2",
+          "before": [["d1", "0x3f8000003f800000"], ["d2", "0x3f0000003f000000"]],
+          "report": ["d0"],
+          "after": [["d0", "0xffffffffffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vacgt", "vcge", "vabs"]
     },
     "vacgt": {
@@ -17315,6 +17893,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vacgt.f32 d0, d1, d2",
+          "before": [["d1", "0x3f8000003f800000"], ["d2", "0x3f0000003f000000"]],
+          "report": ["d0"],
+          "after": [["d0", "0xffffffffffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vacge", "vcgt", "vabs"]
@@ -17459,6 +18058,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vaddhn.i32 d0, q1, q2",
+          "before": [["q1", "0x0030a00000204000001080000005c000"], ["q2", "0x00040000000300000002000000010000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0034002300120006"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vraddhn", "vsubhn", "vaddl"]
     },
     "vaddl": {
@@ -17546,6 +18166,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vaddw.s16 q0, q1, d4",
+          "before": [["q1", "0x00000064000000640000006400000064"], ["d4", "0x0007fffd00090005"]],
+          "report": ["q0"],
+          "after": [["q0", "0x0000006b000000610000006d00000069"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vaddl", "vsubw", "vaddhn"]
@@ -18044,6 +18685,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vcle.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0xff00ff00ffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vclt", "vcge", "vbsl"]
     },
     "vcls": {
@@ -18078,6 +18740,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vcls.s8 d0, d1",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0704070507050706"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vclz", "vcnt"]
     },
     "vclt": {
@@ -18110,6 +18793,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vclt.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x00000000000000ff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vcle", "vcgt", "vbsl"]
@@ -18599,6 +19303,27 @@
       "flags": {
         "writes": ["IOC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vcvta.s32.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x00000002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vcvtn", "vcvtm", "vcvt"]
     },
     "vcvtb": {
@@ -18627,6 +19352,27 @@
       "flags": {
         "writes": ["IOC", "OFC", "UFC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vcvtb.f32.f16 s0, s1",
+          "before": [["s1", "0x42003e00"]],
+          "report": ["s0"],
+          "after": [["s0", "0x3fc00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vcvtt", "vcvt"]
     },
     "vcvtm": {
@@ -18649,6 +19395,27 @@
       "flags": {
         "writes": ["IOC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vcvtm.s32.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x00000001"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vcvta", "vcvtn", "vcvt"]
     },
     "vcvtn": {
@@ -18671,6 +19438,27 @@
       "flags": {
         "writes": ["IOC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vcvtn.s32.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x00000002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vcvta", "vcvtm", "vcvt"]
     },
     "vcvtp": {
@@ -18693,6 +19481,27 @@
       "flags": {
         "writes": ["IOC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vcvtp.s32.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x00000002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vcvta", "vcvtn", "vcvt"]
     },
     "vcvtr": {
@@ -18784,6 +19593,27 @@
       "flags": {
         "writes": ["IOC", "OFC", "UFC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vcvtt.f32.f16 s0, s1",
+          "before": [["s1", "0x42003e00"]],
+          "report": ["s0"],
+          "after": [["s0", "0x40400000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vcvtb", "vcvt"]
     },
     "vdiv": {
@@ -19422,6 +20252,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vhadd.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0003000200020001"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrhadd", "vhsub", "vadd"]
     },
     "vhsub": {
@@ -19454,6 +20305,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vhsub.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x00010000000000ff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vhadd", "vrhadd", "vsub"]
@@ -20060,6 +20932,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmaxnm.f32 s0, s1, s2",
+          "before": [["s1", "0x3f800000"], ["s2", "0x40000000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vminnm", "vmax"]
     },
     "vmin": {
@@ -20147,6 +21040,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vminnm.f32 s0, s1, s2",
+          "before": [["s1", "0x3f800000"], ["s2", "0x40000000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vmaxnm", "vmin"]
@@ -20278,6 +21192,31 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmlal.s16 q0, d2, d3",
+          "before": [
+            ["q0", "0x00000064000000640000006400000064"],
+            ["d2", "0x0007fffd00090005"],
+            ["d3", "0x00070004000c0002"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x0000009500000058000000d00000006e"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vmlsl", "vmull", "vmla"]
     },
     "vmls": {
@@ -20386,6 +21325,31 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vmlsl.s16 q0, d2, d3",
+          "before": [
+            ["q0", "0x00000064000000640000006400000064"],
+            ["d2", "0x0007fffd00090005"],
+            ["d3", "0x00070004000c0002"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x0000003300000070fffffff80000005a"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vmlal", "vmull", "vmls"]
@@ -21400,6 +22364,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vpadal.s8 d0, d1",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"]],
+          "report": ["d0"],
+          "after": [["d0", "0x000c000a00080006"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vpaddl", "vpadd"]
     },
     "vpadd": {
@@ -21489,6 +22474,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vpaddl.s8 d0, d1",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0004000300020001"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vpadal", "vpadd", "vcnt"]
     },
     "vpmax": {
@@ -21523,6 +22529,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vpmax.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0202020204030201"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vpmin", "vmax", "vpadd"]
     },
     "vpmin": {
@@ -21555,6 +22582,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vpmin.s16 d0, d1, d2",
+          "before": [["d1", "0x0007fffd00090005"], ["d2", "0x00070004000c0002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x00040002fffd0005"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vpmax", "vmin", "vpadd"]
@@ -21704,6 +22752,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqabs.s16 d0, d1",
+          "before": [["d1", "0x7fff0007fffb8000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x7fff000700057fff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqneg", "vabs", "vqadd"]
     },
     "vqadd": {
@@ -21799,6 +22868,31 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqdmlal.s16 q0, d2, d3",
+          "before": [
+            ["q0", "0x00000064000000640000006400000064"],
+            ["d2", "0x8000fffd00090005"],
+            ["d3", "0x80000004000c0002"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x7fffffff0000004c0000013c00000078"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqdmlsl", "vqdmull", "vmlal"]
     },
     "vqdmlsl": {
@@ -21834,6 +22928,31 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vqdmlsl.s16 q0, d2, d3",
+          "before": [
+            ["q0", "0x00000064000000640000006400000064"],
+            ["d2", "0x8000fffd00090005"],
+            ["d3", "0x80000004000c0002"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x800000650000007cffffff8c00000050"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vqdmlal", "vqdmull", "vmlsl"]
@@ -21873,6 +22992,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqdmulh.s16 d0, d1, d2",
+          "before": [["d1", "0x3001800020004000"], ["d2", "0x5000800040004000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x1e007fff10002000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqrdmulh", "vqdmull", "vmul"]
     },
     "vqdmull": {
@@ -21908,6 +23048,31 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vqdmull.s16 q0, d2, d3",
+          "before": [
+            ["q0", "0x00000064000000640000006400000064"],
+            ["d2", "0x8000fffd00090005"],
+            ["d3", "0x80000004000c0002"]
+          ],
+          "report": ["q0"],
+          "after": [["q0", "0x7fffffffffffffe8000000d800000014"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vqdmlal", "vqdmlsl", "vmull"]
@@ -21947,6 +23112,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqmovn.s32 d0, q1",
+          "before": [["q1", "0xfffffffbfffeee900001117000000064"]],
+          "report": ["d0"],
+          "after": [["d0", "0xfffb80007fff0064"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqmovun", "vmovn", "vqshrn"]
     },
     "vqmovun": {
@@ -21982,6 +23168,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vqmovun.s32 d0, q1",
+          "before": [["q1", "0xfffffffbfffeee900001117000000064"]],
+          "report": ["d0"],
+          "after": [["d0", "0x00000000ffff0064"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vqmovn", "vmovn", "vqshrun"]
@@ -22021,6 +23228,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqneg.s16 d0, d1",
+          "before": [["d1", "0x7fff0007fffb8000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x8001fff900057fff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqabs", "vneg", "vqsub"]
     },
     "vqrdmlah": {
@@ -22056,6 +23284,25 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vqrdmlah.s16 d0, d1, d2",
+          "before": [["d0", "0x0000900070001000"], ["d1", "0x4000400040004000"], ["d2", "0x4000400040004000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = sat16(d0 + 0x2000) = [0x3000, 0x7fff, -0x5000, 0x2000]."
+          }
         }
       ],
       "see": ["vqrdmlsh", "vqrdmulh", "vqdmlal"]
@@ -22095,6 +23342,25 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqrdmlsh.s16 d0, d1, d2",
+          "before": [["d0", "0x0000900070001000"], ["d1", "0x4000400040004000"], ["d2", "0x4000400040004000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = sat16(d0 − 0x2000) = [-0x1000, 0x5000, -0x8000, -0x2000]."
+          }
+        }
+      ],
       "see": ["vqrdmlah", "vqrdmulh", "vqdmlsl"]
     },
     "vqrdmulh": {
@@ -22130,6 +23396,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vqrdmulh.s16 d0, d1, d2",
+          "before": [["d1", "0x3001800020004000"], ["d2", "0x5000800040004000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x1e017fff10002000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vqdmulh", "vqrdmlah", "vmul"]
@@ -22169,6 +23456,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqrshl.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0010000c00080004"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqshl", "vrshl"]
     },
     "vqrshrn": {
@@ -22206,6 +23514,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqrshrn.s32 d0, q1, #2",
+          "before": [["q1", "0xfffffffafff800000008000000000007"]],
+          "report": ["d0"],
+          "after": [["d0", "0xffff80007fff0002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqshrn", "vqrshrun", "vrshrn"]
     },
     "vqrshrun": {
@@ -22241,6 +23570,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vqrshrun.s32 d0, q1, #2",
+          "before": [["q1", "0xfffffffafff800000008000000000007"]],
+          "report": ["d0"],
+          "after": [["d0", "0x00000000ffff0002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vqshrun", "vqrshrn"]
@@ -22285,6 +23635,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqshl.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0010000c00080004"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqrshl", "vshl", "vqshlu"]
     },
     "vqshlu": {
@@ -22320,6 +23691,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vqshlu.s16 d0, d1, #2",
+          "before": [["d1", "0x0064fffa50000005"]],
+          "report": ["d0"],
+          "after": [["d0", "0x01900000ffff0014"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vqshl", "vshl"]
@@ -22359,6 +23751,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vqshrn.s32 d0, q1, #2",
+          "before": [["q1", "0xfffffffafff800000008000000000007"]],
+          "report": ["d0"],
+          "after": [["d0", "0xfffe80007fff0001"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vqrshrn", "vqshrun", "vshrn"]
     },
     "vqshrun": {
@@ -22394,6 +23807,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vqshrun.s32 d0, q1, #2",
+          "before": [["q1", "0xfffffffafff800000008000000000007"]],
+          "report": ["d0"],
+          "after": [["d0", "0x00000000ffff0001"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vqrshrun", "vqshrn"]
@@ -22488,6 +23922,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vraddhn.i32 d0, q1, q2",
+          "before": [["q1", "0x0030a00000204000001080000005c000"], ["q2", "0x00040000000300000002000000010000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0035002300130007"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vaddhn", "vrsubhn"]
     },
     "vrecpe": {
@@ -22522,6 +23977,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vrecpe.f32 d0, d1",
+          "before": [["d1", "0x4080000040000000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x3e7f80003eff8000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrecps", "vrsqrte", "vmul"]
     },
     "vrecps": {
@@ -22554,6 +24030,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vrecps.f32 d0, d1, d2",
+          "before": [["d1", "0x3f0000003f000000"], ["d2", "0x3f0000003f000000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x3fe000003fe00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vrecpe", "vrsqrts", "vmul"]
@@ -22636,6 +24133,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vrhadd.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0003000300020002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vhadd", "vhsub", "vadd"]
     },
     "vrinta": {
@@ -22658,6 +24176,27 @@
       "flags": {
         "writes": ["IOC"]
       },
+      "examples": [
+        {
+          "asm": "vrinta.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrintn", "vrintz"]
     },
     "vrintm": {
@@ -22680,6 +24219,27 @@
       "flags": {
         "writes": ["IOC"]
       },
+      "examples": [
+        {
+          "asm": "vrintm.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrintp", "vrintz"]
     },
     "vrintn": {
@@ -22702,6 +24262,27 @@
       "flags": {
         "writes": ["IOC"]
       },
+      "examples": [
+        {
+          "asm": "vrintn.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrinta", "vrintz"]
     },
     "vrintp": {
@@ -22724,6 +24305,27 @@
       "flags": {
         "writes": ["IOC"]
       },
+      "examples": [
+        {
+          "asm": "vrintp.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrintm", "vrintz"]
     },
     "vrintr": {
@@ -22746,6 +24348,27 @@
       "flags": {
         "writes": ["IOC"]
       },
+      "examples": [
+        {
+          "asm": "vrintr.f32 s0, s1",
+          "before": [["s1", "0x40200000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrintx", "vrintz"]
     },
     "vrintx": {
@@ -22768,6 +24391,27 @@
       "flags": {
         "writes": ["IOC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vrintx.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrintr", "vrintz"]
     },
     "vrintz": {
@@ -22790,6 +24434,27 @@
       "flags": {
         "writes": ["IOC"]
       },
+      "examples": [
+        {
+          "asm": "vrintz.f32 s0, s1",
+          "before": [["s1", "0x3fc00000"]],
+          "report": ["s0"],
+          "after": [["s0", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrintn", "vrintx"]
     },
     "vrshl": {
@@ -22822,6 +24487,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vrshl.s8 d0, d1, d2",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0010000c00080004"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vshl", "vqrshl"]
@@ -22858,6 +24544,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vrshr.s16 d0, d1, #2",
+          "before": [["d0", "0x0064006400640064"], ["d1", "0xfff7fffa00050007"]],
+          "report": ["d0"],
+          "after": [["d0", "0xfffeffff00010002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vshr", "vrsra", "vrshrn"]
     },
     "vrshrn": {
@@ -22890,6 +24597,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vrshrn.i32 d0, q1, #2",
+          "before": [["q1", "0xfffffffafff800000008000000000007"]],
+          "report": ["d0"],
+          "after": [["d0", "0xffff000000000002"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vshrn", "vqrshrn", "vrshr"]
@@ -22926,6 +24654,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vrsqrte.f32 d0, d1",
+          "before": [["d1", "0x4180000040800000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x3e7f80003eff8000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrsqrts", "vrecpe", "vsqrt"]
     },
     "vrsqrts": {
@@ -22958,6 +24707,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vrsqrts.f32 d0, d1, d2",
+          "before": [["d1", "0x3f0000003f000000"], ["d2", "0x3f0000003f000000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x3fb000003fb00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vrsqrte", "vrecps", "vmul"]
@@ -22994,6 +24764,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vrsra.s16 d0, d1, #2",
+          "before": [["d0", "0x0064006400640064"], ["d1", "0xfff7fffa00050007"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0062006300650066"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrshr", "vsra"]
     },
     "vrsubhn": {
@@ -23026,6 +24817,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vrsubhn.i32 d0, q1, q2",
+          "before": [["q1", "0x0030a00000204000001080000005c000"], ["q2", "0x00040000000300000002000000010000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x002d001d000f0005"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vsubhn", "vraddhn"]
@@ -23066,6 +24878,25 @@
       },
       "operation": "Dd[i] ← Dd[i] + Σ (j = 0 to 3) Dn.s8[4i+j] × Dm.s8[4i+j]",
       "forms": ["vsdot.s8 Dd, Dn, Dm", "vsdot.s8 Qd, Qn, Qm", "vsdot.s8 Dd, Dn, Dm[x]", "vsdot.s8 Qd, Qn, Dm[x]"],
+      "examples": [
+        {
+          "asm": "vsdot.s8 d0, d1, d2",
+          "before": [["d0", "0x0000000a0000000a"], ["d1", "0xfefefefefefefefe"], ["d2", "0x0303030303030303"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = 10 + 4 × (-2) × (3) = [-14, -14].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = 10 + 4 × (-2) × (3) = [-14, -14]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = 10 + 4 × (-2) × (3) = [-14, -14]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = 10 + 4 × (-2) × (3) = [-14, -14]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = 10 + 4 × (-2) × (3) = [-14, -14].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = 10 + 4 × (-2) × (3) = [-14, -14].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = 10 + 4 × (-2) × (3) = [-14, -14].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = 10 + 4 × (-2) × (3) = [-14, -14].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = 10 + 4 × (-2) × (3) = [-14, -14].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = 10 + 4 × (-2) × (3) = [-14, -14].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = 10 + 4 × (-2) × (3) = [-14, -14]."
+          }
+        }
+      ],
       "see": ["vudot", "vusdot", "vmlal"]
     },
     "vsel": {
@@ -23088,6 +24919,27 @@
       "flags": {
         "reads": ["N", "Z", "V"]
       },
+      "examples": [
+        {
+          "asm": "vseleq.f32 s0, s1, s2",
+          "before": [["s1", "0x3fc00000"], ["s2", "0x40400000"], ["Z", "1"]],
+          "report": ["s0"],
+          "after": [["s0", "0x3fc00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vcmp", "vmov"]
     },
     "vseleq": {
@@ -23172,6 +25024,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vshll.i16 q0, d2, #16",
+          "before": [["d2", "0x0007fffd00090005"]],
+          "report": ["q0"],
+          "after": [["q0", "0x00070000fffd00000009000000050000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vshl", "vmovl", "vshrn"]
@@ -23288,6 +25161,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vsli.16 d0, d1, #4",
+          "before": [["d0", "0x12340000ffffffff"], ["d1", "0xffff5678abcd1234"]],
+          "report": ["d0"],
+          "after": [["d0", "0xfff46780bcdf234f"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vsri", "vshl"]
     },
     "vsmmla": {
@@ -23307,6 +25201,29 @@
       },
       "operation": "Qd.2x2 += Qn.2x8 × Qm.8x2 (signed bytes)",
       "forms": ["vsmmla.s8 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "vsmmla.s8 q0, q1, q2",
+          "before": [
+            ["q0", "0x00000000000000000000000000000000"],
+            ["q1", "0x0202020202020202ffffffffffffffff"],
+            ["q2", "0xfcfcfcfcfcfcfcfc0303030303030303"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: q0 = 8 × q1[row] × q2[col] = [-24, 32, 48, -64]."
+          }
+        }
+      ],
       "see": ["vummla", "vusmmla", "vsdot"]
     },
     "vsqrt": {
@@ -23412,6 +25329,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vsra.s16 d0, d1, #2",
+          "before": [["d0", "0x0064006400640064"], ["d1", "0xfff7fffa00050007"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0061006200650065"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrsra", "vshr"]
     },
     "vsri": {
@@ -23444,6 +25382,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vsri.16 d0, d1, #4",
+          "before": [["d0", "0x12340000ffffffff"], ["d1", "0xffff5678abcd1234"]],
+          "report": ["d0"],
+          "after": [["d0", "0x1fff0567fabcf123"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vsli", "vshr"]
@@ -23983,6 +25942,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vsubhn.i32 d0, q1, q2",
+          "before": [["q1", "0x0030a00000204000001080000005c000"], ["q2", "0x00040000000300000002000000010000"]],
+          "report": ["d0"],
+          "after": [["d0", "0x002c001d000e0004"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vrsubhn", "vaddhn", "vsubl"]
     },
     "vsubl": {
@@ -24015,6 +25995,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vsubl.s8 q0, d1, d2",
+          "before": [["q0", "0x0"], ["d1", "0x0004000300020001"], ["d2", "0x0002000200020002"]],
+          "report": ["q0"],
+          "after": [["q0", "0x0000000200000001000000000000ffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vaddl", "vsubw", "vsub"]
@@ -24051,6 +26052,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vsubw.s16 q0, q1, d4",
+          "before": [["q1", "0x00000064000000640000006400000064"], ["d4", "0x0007fffd00090005"]],
+          "report": ["q0"],
+          "after": [["q0", "0x0000005d000000670000005b0000005f"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vsubl", "vaddw", "vsub"]
     },
     "vsudot": {
@@ -24070,6 +26092,25 @@
       },
       "operation": "Dd[i] ← Dd[i] + Σ (j = 0 to 3) Dn.s8[4i+j] × Dm[x].u8[j]",
       "forms": ["vsudot.u8 Dd, Dn, Dm[x]", "vsudot.u8 Qd, Qn, Dm[x]"],
+      "examples": [
+        {
+          "asm": "vsudot.u8 d0, d1, d2[0]",
+          "before": [["d0", "0x0000000a0000000a"], ["d1", "0xfefefefefefefefe"], ["d2", "0xc8c8c8c8c8c8c8c8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = 10 + 4 × (-2) × (200) = [-1590, -1590].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = 10 + 4 × (-2) × (200) = [-1590, -1590]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = 10 + 4 × (-2) × (200) = [-1590, -1590]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = 10 + 4 × (-2) × (200) = [-1590, -1590]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = 10 + 4 × (-2) × (200) = [-1590, -1590].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = 10 + 4 × (-2) × (200) = [-1590, -1590].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = 10 + 4 × (-2) × (200) = [-1590, -1590].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = 10 + 4 × (-2) × (200) = [-1590, -1590].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = 10 + 4 × (-2) × (200) = [-1590, -1590].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = 10 + 4 × (-2) × (200) = [-1590, -1590].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = 10 + 4 × (-2) × (200) = [-1590, -1590]."
+          }
+        }
+      ],
       "see": ["vusdot", "vsdot"]
     },
     "vswp": {
@@ -24102,6 +26143,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vswp d0, d1",
+          "before": [["d0", "0x0008000700060005"], ["d1", "0x0004000300020001"]],
+          "report": ["d0", "d1"],
+          "after": [["d0", "0x0004000300020001"], ["d1", "0x0008000700060005"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vmov", "vext"]
@@ -24138,6 +26200,27 @@
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vtbl.8 d0, {d1}, d2",
+          "before": [["d0", "0xeeeeeeeeeeeeeeee"], ["d1", "0x1716151413121110"], ["d2", "0xff02010900080607"]],
+          "report": ["d0"],
+          "after": [["d0", "0x0012110010001617"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["vtbx", "vext", "vzip"]
     },
     "vtbx": {
@@ -24170,6 +26253,27 @@
           "it": "NEON ha sedici registri Q da 128 bit q0-q15 e trentadue registri D da 64 bit d0-d31, che sono lo stesso spazio: q0 è d0 e d1 insieme, q1 è d2 e d3, e così via. Ogni registro è diviso in corsie da 8, 16, 32 o 64 bit.",
           "ru": "В NEON шестнадцать 128-битных регистров Q q0-q15 и тридцать два 64-битных регистра D d0-d31, это одно и то же хранилище: q0 — это d0 и d1 вместе, q1 — это d2 и d3 и так далее. Каждый регистр делится на дорожки по 8, 16, 32 или 64 бита.",
           "ar": "لدى NEON ستة عشر سجل Q من 128 بتًا q0-q15 واثنان وثلاثون سجل D من 64 بتًا d0-d31، وهي المساحة التخزينية نفسها: q0 هو d0 وd1 معًا، وq1 هو d2 وd3، وهكذا. ويُقسَّم كل سجل إلى مسارات من 8 أو 16 أو 32 أو 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vtbx.8 d0, {d1}, d2",
+          "before": [["d0", "0xeeeeeeeeeeeeeeee"], ["d1", "0x1716151413121110"], ["d2", "0xff02010900080607"]],
+          "report": ["d0"],
+          "after": [["d0", "0xee1211ee10ee1617"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["vtbl", "vext", "vzip"]
@@ -24286,6 +26390,25 @@
       },
       "operation": "Dd[i] ← Dd[i] + Σ (j = 0 to 3) Dn.u8[4i+j] × Dm.u8[4i+j]",
       "forms": ["vudot.u8 Dd, Dn, Dm", "vudot.u8 Qd, Qn, Qm", "vudot.u8 Dd, Dn, Dm[x]", "vudot.u8 Qd, Qn, Dm[x]"],
+      "examples": [
+        {
+          "asm": "vudot.u8 d0, d1, d2",
+          "before": [["d0", "0x0000000a0000000a"], ["d1", "0xc8c8c8c8c8c8c8c8"], ["d2", "0x0303030303030303"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = 10 + 4 × (200) × (3) = [2410, 2410].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = 10 + 4 × (200) × (3) = [2410, 2410]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = 10 + 4 × (200) × (3) = [2410, 2410]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = 10 + 4 × (200) × (3) = [2410, 2410]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = 10 + 4 × (200) × (3) = [2410, 2410].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = 10 + 4 × (200) × (3) = [2410, 2410].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = 10 + 4 × (200) × (3) = [2410, 2410].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = 10 + 4 × (200) × (3) = [2410, 2410].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = 10 + 4 × (200) × (3) = [2410, 2410].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = 10 + 4 × (200) × (3) = [2410, 2410].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = 10 + 4 × (200) × (3) = [2410, 2410]."
+          }
+        }
+      ],
       "see": ["vsdot", "vusdot", "vmlal"]
     },
     "vummla": {
@@ -24305,6 +26428,29 @@
       },
       "operation": "Qd.2x2 += Qn.2x8 × Qm.8x2 (unsigned bytes)",
       "forms": ["vummla.u8 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "vummla.u8 q0, q1, q2",
+          "before": [
+            ["q0", "0x00000000000000000000000000000000"],
+            ["q1", "0x0202020202020202c8c8c8c8c8c8c8c8"],
+            ["q2", "0x04040404040404040303030303030303"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: q0 = 8 × q1[row] × q2[col] = [4800, 6400, 48, 64]."
+          }
+        }
+      ],
       "see": ["vsmmla", "vusmmla", "vsdot"]
     },
     "vusdot": {
@@ -24329,6 +26475,25 @@
         "vusdot.s8 Dd, Dn, Dm[x]",
         "vusdot.s8 Qd, Qn, Dm[x]"
       ],
+      "examples": [
+        {
+          "asm": "vusdot.s8 d0, d1, d2",
+          "before": [["d0", "0x0000000a0000000a"], ["d1", "0xc8c8c8c8c8c8c8c8"], ["d2", "0xfdfdfdfdfdfdfdfd"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = 10 + 4 × (200) × (-3) = [-2390, -2390].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = 10 + 4 × (200) × (-3) = [-2390, -2390]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = 10 + 4 × (200) × (-3) = [-2390, -2390]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = 10 + 4 × (200) × (-3) = [-2390, -2390]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = 10 + 4 × (200) × (-3) = [-2390, -2390].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = 10 + 4 × (200) × (-3) = [-2390, -2390].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = 10 + 4 × (200) × (-3) = [-2390, -2390].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = 10 + 4 × (200) × (-3) = [-2390, -2390].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = 10 + 4 × (200) × (-3) = [-2390, -2390].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = 10 + 4 × (200) × (-3) = [-2390, -2390].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = 10 + 4 × (200) × (-3) = [-2390, -2390]."
+          }
+        }
+      ],
       "see": ["vsudot", "vsdot", "vudot"]
     },
     "vusmmla": {
@@ -24348,6 +26513,29 @@
       },
       "operation": "Qd.2x2 += Qn.2x8 (unsigned) × Qm.8x2 (signed)",
       "forms": ["vusmmla.s8 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "vusmmla.s8 q0, q1, q2",
+          "before": [
+            ["q0", "0x00000000000000000000000000000000"],
+            ["q1", "0x0202020202020202c8c8c8c8c8c8c8c8"],
+            ["q2", "0xfcfcfcfcfcfcfcfc0303030303030303"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: q0 = 8 × q1[row] × q2[col] = [4800, -6400, 48, -64]."
+          }
+        }
+      ],
       "see": ["vsmmla", "vummla", "vsdot"]
     },
     "vuzp": {

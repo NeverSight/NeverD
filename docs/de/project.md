@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ Die übrigen Ziele haben jeweils eine eigene Anleitung:
 | **SPARC** ELF | Experimentell. SPARC32 (V8, V8+) und SPARC64 (V9), Big-Endian: eine Ganzzahl-Teilmenge mit Delay-Slots, Registerfenstern, PLT-Importen und positionsunabhängigem GCC-Code. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP-App-Image | Experimentell. Little-Endian-Code für ESP32 und ESP8266 unter dem Fenster- und dem CALL0-ABI sowie App-Images für ESP32, ESP32-S2 und ESP32-S3: Registerfenster, Literal-Pools, Zero-Overhead-Schleifen, Gleitkomma einfacher Genauigkeit, atomare Operationen und die eigenen Register des Prozessors. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Experimentell. Ausführbare Dateien für 8-Bit-AVR-Mikrocontroller der Kerne avr2 bis avr6, wie avr-gcc und Clang sie linken: 16-Bit-Operationen auf Registerpaaren, der Stack-Frame, Flags, Skip-Befehle und der Programmspeicher. | [AVR](../avr.md) |
+| Spielmodul für den **Game Boy Advance** | Experimentell. Erkennung des Headers, Einbindung des ROMs in den Adressraum und Analyse des erreichbaren ARM/Thumb-Codes. | [Spielmodulanalyse](../game-boy-advance.md) |
 | **Motorola 68000** ELF und flache Binärdateien | Experimentelle Überführung von Ganzzahlbefehlen in die IR und C-Ausgabe für Big-Endian-Objektdateien, statisch gelinkte Programme und linear abgebildete Mega-Drive-Module. Für flache Binärdateien lässt sich auch der 68010 oder 68020 auswählen. | [68000-Analyse](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | Experimentelle Unterstützung für statisch gelinkte Big-Endian-ELF32-Abbilder im lokalen Speicher. Die C-Ausgabe umfasst Ganzzahl- und Gleitkommaoperationen. Gerätezugriffe erfordern externe Hilfsfunktionen. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Alle 150 bis Fusaka vergebenen Opcodes → LLVM `i256`, C23 `_BitInt(256)` und Solidity. | [EVM](evm.md) |
@@ -160,6 +161,8 @@ Die ZIP-Archive der CLI und der Desktopversion für Windows enthalten `bin/` dir
 
 Der Standardkanal ist nightly. Legen Sie Kanal oder veröffentlichtes Tag mit `NEVERD_CHANNEL=stable` oder `NEVERD_VERSION=v3389.0.1` fest. Nach der Installation lädt `neverd update` das passende CLI-Archiv für diese Installation.
 
+Das CLI-Paket enthält außerdem den Terminal-Arbeitsbereich von Harness und die dafür benötigte Laufzeit. Starten Sie ihn mit `neverd-harness-tui` oder dem Kurznamen `ndh-tui`.
+
 Ab dem Nightly `v3389.0.1-nightly.20270101` ist die eigenständige CLI für macOS mit Developer ID signiert und von Apple notarisiert. Das Installationsskript mit `curl ... | sh` verwendet `neverd-<version>-cli-macos-arm64.tar.xz`; `neverd-<version>-cli-macos-arm64.zip` steht zum manuellen Herunterladen bereit. Installationen mit `curl ... | sh` funktionieren direkt. Wenn Sie die ZIP-Datei manuell im Browser herunterladen, müssen Sie `xattr` nicht mehr ausführen: macOS prüft die Notarisierung beim ersten Start online.
 
 CLI-Pakete enthalten auf keiner Plattform die Signaturdatenbank; sie wird bei Bedarf heruntergeladen.
@@ -223,6 +226,14 @@ Die optionale [Desktop-Arbeitsumgebung](gui.md) folgt Layout und Tastenkürzeln 
 
 Unter Linux und Windows enthalten die vollständigen Desktop-Pakete weiterhin die Signaturdatenbank.
 
+**Installation unter Windows.** Wählen Sie passend zu Ihrem Computer `<arch>` = `x64` oder `arm64`. Beide Desktop-Pakete enthalten die Signaturdatenbank.
+
+- **Installationsprogramm (empfohlen):** Führen Sie `neverd-<version>-windows-<arch>-setup.exe` aus. Standardmäßig werden Administratorrechte angefordert und NeverD wird für alle Benutzer in `%ProgramFiles%\NeverD` installiert. Alternativ können Sie es nur für den aktuellen Benutzer in `%LOCALAPPDATA%\Programs\NeverD` installieren. Es erstellt Startmenü-Verknüpfungen für NeverD und NeverD Harness sowie standardmäßig Desktop-Verknüpfungen und einen PATH-Eintrag für die Kommandozeilenwerkzeuge. Die integrierte Updatefunktion aktualisiert die installierte Version automatisch mit dem neueren Installationspaket. Sie können das neuere Installationsprogramm auch manuell ausführen, um die vorhandene Installation zu aktualisieren. Zum Deinstallieren verwenden Sie Windows-Einstellungen → Apps; Benutzerdaten in AppData bleiben erhalten.
+- **Portable ZIP-Datei:** Entpacken Sie die gesamte `neverd-<version>-windows-<arch>.zip` in einen leeren Ordner und führen Sie `bin\neverd-gui.exe` oder `bin\neverd-harness-gui.exe` aus. Die ZIP-Datei erstellt keine Verknüpfungen.
+- **PowerShell-CLI:** Installieren Sie nur die eigenständigen Kommandozeilenwerkzeuge einschließlich des Terminal-Arbeitsbereichs mit `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+Die Windows-Pakete sind derzeit nicht signiert. Wenn Sie ein im Browser heruntergeladenes Installationsprogramm zum ersten Mal ausführen, zeigt Windows SmartScreen möglicherweise eine Warnung über einen unbekannten Herausgeber an. Wählen Sie einmalig **Weitere Informationen → Trotzdem ausführen**. Die installierten Anwendungen zeigen diese Warnung nicht erneut an. Die Installation der CLI mit dem PowerShell-Befehl löst SmartScreen nicht aus.
+
 <!-- i18n-section: cli -->
 
 ## CLI
@@ -249,8 +260,10 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | Zähler | Erzeugt für jede geladene Funktion Standard-C; jeder Rumpf wird nach der Prüfung verworfen |
 | `decompile --llvm` | `.c` | Über LLVM IR und den Optimierer |
 | `decompile --stack-layout` | `.c` | Im C-Text das vollständige Stacklayout statt der kompakten lokalen Variablen anzeigen, auch mit `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Eigenständige lokale Variablen nach dem [Versatz zum Stackpointer (SP) beim Funktionseintritt](../gui-stack-frame.md) benennen, z. B. `local_C` für SP − 12 |
 | `decompile --devirtualize` | `.c` + optionales JSON | Experimentelle x64-Interpreter-Rekonstruktion; erfordert `--func`; siehe [Vertrag und Beispiele](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Schneller Pseudocode zum Lesen; nicht rekompilierbar |
+| `decompile --inline-asm` | text / JSON | Schreibgeschützte Liste in der Funktionssignatur; `--asm-syntax=auto|intel|att` auf x86; `--language=c` erzwingt die C-Hülle |
 | `wasm` | `.c` / JSON | [WebAssembly-Binärmodule](../wasm.md) |
 | `cil` | `.c` / JSON | [Verwaltete .NET-Assemblys](../cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [Externe Dekodierprofile und begrenzte Beobachtungen](../bytecode-profiles.md) |
@@ -260,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Quelltextrekonstruktion für Lua, LuaJIT und Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Experimentell: [Android](android.md), [iOS](ios.md) |
 | `patch` | Binärdatei | Maschinencode umschreiben |
+| `patch-bytes` | Binärdatei | Byte-Patches an Ort und Stelle vorschauen, anwenden, zurücknehmen oder exportieren |
+| `ne` | Listing / C | [16-Bit-NE-Module](../ne.md) |
+| `unpack` | Binärdatei | [Entpacken gepackter ausführbarer Dateien](unpack.md) |
 
 Zur Ansicht behalten `decompile --func` (standardmäßig C) und die Seiten für C und LLVM-zu-C in der Workbench eine Teilansicht bei, wenn ein Befehl das vollständige Lifting verhindert. Sie zeigt Pseudocode pro Befehl und markiert abgelehnte Stellen mit Inline-Assembler und Adresse. Eine unbekannte Befehlslänge stoppt nur diesen Pfad, nicht die anderen bekannten Blöcke. Die Ausgabe lässt sich nicht als C neu kompilieren. `--check-all`, die Ausgabe der gesamten Einheit und das native Lifting melden weiterhin die ursprüngliche Ablehnung.
 
@@ -274,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# Schreibgeschützte native Anweisungen in der Funktionssignatur
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # Interpreter-Rekonstruktion
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -306,28 +325,51 @@ Eine Angabe, die den verifizierten Metadaten der Binärdatei widerspricht, läss
 |--------|-------|
 | `info` / `dashboard` / `headers` | Metadaten und Überblick |
 | `funcs` | Gefundene Funktionen |
+| `identify` | Arten, wie NeverD eine Datei laden kann, wie im Ladedialog |
 | `disasm` | Disassembliert eine Funktion per Name oder Adresse mit `--func`; mit `--instruction` und einer Hexadezimaladresse lässt sich ihre rekonstruierte LowIR untersuchen |
+| `objdump` / `objedit` | [Objektinspektor](object-inspector.md) |
+| `isa` | [Maschineninstruktionen in den 11 Oberflächensprachen erklären](../instruction-reference.md) |
+| `ir` | [LowIR- und MedIR-Operationen in den 11 Oberflächensprachen erklären](../ir-reference.md) |
 | `sym-explore` | Begrenzte Pfadexploration der nativen LowIR (`--func`; JSON-Ausgabe) |
+| `concolic` | Durch Wiedergabe geprüfte LowIR-Seeds für bedingte Zweige |
+| `simplify` | [Einen Bitvektorausdruck vereinfachen](solver.md) |
+| `optimize-ir` | Textuelles LLVM IR transaktional optimieren |
 | `scan --gguf` | [Lokale Modelle prüfen, Tensoren vergleichen und einen separaten GGUF-Neuaufbau verifizieren](model-scan.md) |
 | `scan` | [Objektlebensdauer, Initialisierung, Grenzen und Formatstrings prüfen (JSON)](memory-safety-scan.md) |
 | `hex` | Hexdump an einer Adresse |
 | `cfg` / `callgraph` | CFG / Aufrufgraph (JSON; optional DOT oder SVG) |
+| `paths` | Aufrufpfade zwischen Funktionen über Wegpunkte |
+| `calltree` | Aufrufer und Aufgerufene einer Funktion bis zu einer gewählten Tiefe |
 | `xrefs` | Querverweise |
 | `switches` | Switch-Sprungtabellen aus der Ganzprogrammanalyse |
+| `types` | Lokale Typen, Layout und Quellwiedergabe |
+| `items` | Datenelemente definieren oder auflisten |
+| `operands` | Operanden in einer gewählten Basis anzeigen oder diese Formate auflisten |
+| `function-edits` | Funktionsänderungen erstellen, löschen oder auflisten |
+| `analysis-sections` | [Analyse-Imageabschnitte auflisten, hinzufügen oder entfernen](analysis-sections.md) |
 | `strings` / `search` | Strings / Byte- oder Textsuche |
 | `imports` / `exports` / `symbols` / `relocs` | Tabellen |
 | `segments` / `sections` / `entrypoints` | Layout |
 | `diff` | Zwei Binärdateien vergleichen (`-a` / `-b`) |
+| `lineage` | [Funktionen über behaltene Binärvergleiche verfolgen](../binary-diff-lineage.md) |
 | `bench` | Benchmark-Harness (JSON-Zeitmessungen) |
 | `sigmaker` / `sigmaker --verify` | Erzeugt `.pat`-Dateien aus statischen Bibliotheken |
 | `emulate` | [Emulation von Gastprozessen](process-emulation.md) |
+| `emulate-driver` | [Emulation von Windows-Treibern](driver-emulation.md) |
+| `execution` | [Eine dauerhafte Arbeitslast mit JSON-Zeilen steuern](runtime-modules.md) |
+| `cpu-capabilities` | [CPU-Konfiguration, Fähigkeiten und Backends abfragen](cpu-execution.md) |
+| `x87-capabilities` | [Begrenzte x87-Semantikfähigkeiten melden](../x87-semantics.md) |
+| `translate-object` | [Eine begrenzte x86-64-Teilmenge in ein geprüftes AArch64-Objekt übersetzen](architecture-details.md) |
+| `debug` | [Remote-Debugging](../remote-debugging.md) |
 | `sigs` | Signaturmuster (`--auto`) |
+| `modules` | Explizite Laufzeitmodulressourcen prüfen oder validieren |
 | `rename` / `annotate` / `bookmarks` | Sitzungsannotationen |
 | `export` | Ergebnisse exportieren |
 | `arch` | [Mit einem Prozessor-Plugin in Python Disassemblierung, Kontrollflussgraph oder Pseudocode anzeigen (Beispiele: Tiny8 und Zenella)](architecture-plugins.md) |
 | `plugins` | Plugins auflisten oder ausführen |
+| `setup-git` / `merge-project` | Git-Freigabe und Drei-Wege-Merge für NeverD-Projekte einrichten |
 
-Die meisten Analysebefehle akzeptieren `--json`. `sigs --auto` wählt den mitgelieferten Signatursatz, der zu Format, Architektur und Bitbreite passt (siehe [Signaturauswahl](signature-selection.md)). `sigs --fetch` installiert die Bibliothek in `signature/` neben dem Programm bzw. der `.app`. Nur mit einem Zertifikat signierte macOS-Pakete verwenden den Benutzerordner Application Support. Große geparste Bibliotheken werden im Cache-Verzeichnis des Benutzers zwischengespeichert; `NEVERD_SIGNATURE_CACHE` benennt ein anderes Verzeichnis, und `off` deaktiviert den Cache.
+Die meisten Analysebefehle akzeptieren `--json`. `sigs --auto` wählt den mitgelieferten Signatursatz, der zu Format, Architektur und Bitbreite passt (siehe [Signaturauswahl](signature-selection.md)). `sigs --fetch` installiert die Bibliothek in `signature/` neben dem Programm bzw. der `.app`. Nur mit einem Zertifikat signierte macOS-Pakete verwenden den Benutzerordner Application Support. Im Terminal zeigt `sigs --fetch` die Downloadgröße an und fragt nach einer Bestätigung. Mit `--yes` startet der Download ohne Rückfrage. Diese Option ist erforderlich, wenn die Standardeingabe kein Terminal ist. Große geparste Bibliotheken werden im Cache-Verzeichnis des Benutzers zwischengespeichert; `NEVERD_SIGNATURE_CACHE` benennt ein anderes Verzeichnis, und `off` deaktiviert den Cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 
@@ -360,7 +402,7 @@ Registrieren Sie lokale stdio-MCP-Server und Prozess-Plugins einmal im [Tool-Cen
 
 ## Mitwirken
 
-Die gesamte Entwicklung wird im Branch **`dev`** zusammengeführt. [CONTRIBUTING.md](CONTRIBUTING.md) behandelt Einrichtung, Release- und Debug-Builds, Code-Stil, gezielte Tests und die Anforderungen an Pull Requests. Die Leitfäden zu [Architektur](architecture.md) und [Tests](testing.md) ordnen gängige Änderungen dem Code und den Test-Suites zu, die dafür zuständig sind.
+Die gesamte Entwicklung wird im Branch **`dev`** zusammengeführt. [CONTRIBUTING.md](CONTRIBUTING.md) behandelt Einrichtung, Release- und Debug-Builds, Code-Stil, gezielte Tests und die Anforderungen an Pull Requests. Die Leitfäden zu [Architektur](architecture.md), [Architekturdetails](architecture-details.md), [Implementierungsprinzipien](../development-principles.md), [Tests](testing.md) und [Testdetails](testing-details.md) ordnen gängige Änderungen dem Code und den Test-Suites zu, die dafür zuständig sind.
 
 <!-- i18n-section: license -->
 

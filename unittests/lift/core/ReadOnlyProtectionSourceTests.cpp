@@ -175,7 +175,11 @@ TEST(ReadOnlyProtectionSource, KernelFormatReadsOnlyItsTerminatedLiteral) {
   ASSERT_TRUE(Escaped.Success) << Escaped.Error;
   const auto Both = Emit(Escaped.HighFuncs);
   EXPECT_NE(Both.find(R"("ready \"%d\"\n")"), std::string::npos) << Both;
-  EXPECT_NE(Both.find("return &g_1040_bytes[4]"), std::string::npos) << Both;
+  EXPECT_NE(Both.find("const unsigned char g_1040_bytes[21] = "),
+            std::string::npos)
+      << Both;
+  EXPECT_NE(Both.find("return (uintptr_t)&g_1040_bytes[4];"), std::string::npos)
+      << Both;
 }
 
 TEST(ReadOnlyProtectionSource, WritableValuesSurviveBothSourceRoutes) {

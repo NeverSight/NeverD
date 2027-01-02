@@ -541,6 +541,16 @@ constexpr bool aarch64LinuxSVEContext(AArch64LinuxRoutineABI ABI) {
          ABI == AArch64LinuxRoutineABI::SVEGuestWithFFR;
 }
 
+// Android has both generations of the vector-state macros in 5.15.
+// These byte-matched candidates need their optional arguments checked
+// against the bounded symbol and kernel release.
+constexpr bool hasVectorABIVariants(AArch64LinuxRoutineABI ABI) {
+  using Kind = AArch64LinuxRoutineABI;
+  return ABI == Kind::SVEFlushFFR || ABI == Kind::SVESaveFFR ||
+         ABI == Kind::SVELoadFFR || ABI == Kind::SVEStatePair ||
+         ABI == Kind::SMEStateZT;
+}
+
 constexpr bool aarch64LinuxMemoryRoutine(AArch64LinuxRoutineABI ABI) {
   return ABI == AArch64LinuxRoutineABI::ClearPage ||
          ABI == AArch64LinuxRoutineABI::CopyPage ||
@@ -610,6 +620,13 @@ struct AArch64LinuxHypAlias {
   std::pair<va_t, uint64_t> KimageVoffset{};
   std::pair<va_t, uint64_t> MemstartAddr{};
   std::pair<va_t, uint64_t> PerCPUBase{};
+};
+
+/// Analysis addresses in an older arm64 Image with a verified literal
+/// relocation loop. These labels may alias unrelated linker boundaries.
+struct AArch64LinuxLegacyBoot {
+  va_t ImageBaseSlot;
+  std::optional<va_t> InitialStack;
 };
 
 struct AArch64LinuxKernelMetadata {
@@ -821,6 +838,9 @@ struct AArch64LinuxKernelMetadata {
   std::pair<va_t, va_t> ReadOnlyAfterInit{};
   /// Constant data bounded by linker symbols or the kernel mapping.
   std::pair<va_t, va_t> ReadOnlyData{};
+  /// Optional type-table bytes whose labels survived but whose packed
+  /// container did not. They are not authenticated embedded data.
+  std::pair<va_t, va_t> UnauthenticatedBTF{};
   /// The kallsyms address base may be relocated at boot.
   std::optional<va_t> KallsymsRelativeBase;
   /// The nVHE s64 translation offset is initialized outside that interval.
@@ -844,6 +864,7 @@ struct AArch64LinuxKernelMetadata {
   /// position. Empty when the string or its storage is unproved.
   llvm::StringRef formatString(const BinaryImage &Image, va_t Target,
                                unsigned Argument, va_t Addr) const;
+  std::optional<AArch64LinuxLegacyBoot> legacyBoot() const;
   bool hasEmbeddedTextStart(va_t Address) const;
   bool hasEmbeddedFunctionStart(va_t Address) const;
   bool isFatalBugAt(va_t Address, const BinaryImage &Image) const;

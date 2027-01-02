@@ -78,7 +78,7 @@ std::optional<uint64_t> LinuxFiles::processDescriptorCall(
   } else if (!(Signal && SelfGroup && FD == SelfGroup)) {
     if (!Options)
       return unsupported(Result, FileInputsMissing);
-    auto I = Descriptors.find(uint32_t(FD));
+    auto I = findIO(uint32_t(FD));
     if (I == Descriptors.end())
       return uint64_t(0) - BadDescriptor;
     if (const auto *D = std::get_if<ProcessDescriptor>(I->second.get())) {

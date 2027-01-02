@@ -682,6 +682,10 @@ F10      退出
       <translation>Ctrl-U 清空</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>草稿已保留，尚未发送。</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>已保留草稿。保存设置后，可返回会话继续发送。</translation>
     </message>
@@ -760,6 +764,10 @@ F10      退出
     <message>
       <source>ID or F3</source>
       <translation>输入 ID 或按 F3</translation>
+    </message>
+    <message>
+      <source>F5 removes key</source>
+      <translation>F5 将移除密钥</translation>
     </message>
     <message>
       <source>Blank keeps key</source>

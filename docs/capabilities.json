@@ -755,6 +755,7 @@
           "neverd decompile --stack-frame",
           "neverd decompile --stack-frame-info",
           "neverd decompile --stack-layout",
+          "neverd decompile --stack-offset-names",
           "neverd decompile --symbol-path",
           "neverd decompile --symbolic-simplify",
           "neverd decompile --v",
@@ -1519,6 +1520,7 @@
           "neverd sigs --sig-file",
           "neverd sigs --symbol-path",
           "neverd sigs --v",
+          "neverd sigs --yes",
           "neverd simplify --allow-growth",
           "neverd simplify --exhaustive",
           "neverd simplify --f",
@@ -31550,8 +31552,8 @@
       ],
       "limitations": [
         "The reference answers from an architecture and a mnemonic; it reads no operand of the listing, so it explains what an instruction does, never whether a given instance is taken, aliased or faulting. It calls no model and executes no input code.",
-        "EVM, Solana SBF and the bytecode families have entries for every opcode in the engine's tables or, for WebAssembly and CIL, in the reference inventory. AVR, M68000, SPARC, Xtensa and Cell SPU have entries for every listing mnemonic in their inventories. The decoder vocabulary sweep found entries for every printed AArch64, MIPS, RISC-V and PowerPC name, and four gaps across x86-64 and ARM. Every decoded instruction in the separate real-code samples resolves. The coverage tables record one-time measurements for the decoder and samples described in the guide. Some extension mnemonics outside that decoder vocabulary still need entries.",
-        "Worked examples show the machine state a run reached in Unicorn (x86-64, AArch64, ARM, MIPS, RISC-V, PowerPC), in a native Rosetta 2 oracle on macOS (VEX, EVEX and instructions Unicorn rejects) or in the reference evaluators in scripts/isa_help.py, scripts/isa_help_bytecode.py, scripts/isa_help_cpu_run.py, scripts/isa_help_cpu_more.py and scripts/isa_help_spu_run.py (EVM, SBF, the bytecode families, AVR, M68000, SPARC, Xtensa and Cell SPU). An example no emulator here can run (most of the PowerPC vector and RISC-V extension examples) is worked out by hand, shows no recorded state and says so. Some entries have no example: system and virtualization instructions, the 32-bit-only x86 decimal-adjust instructions, SHA-NI and GFNI, AArch64 SM3, SM4 and most of SVE, the EVM opcodes that need a chain state, and bytecode instructions whose example would need a runtime, a heap or a floating-point model. AArch64 pointer-authentication examples are sign-and-authenticate round trips because the emulator has no keys. An architecturally undefined flag is listed as undefined rather than shown with a value, and no claim covers CPU-model-specific behavior. The Cell SPU evaluator uses IEEE binary32 and binary64 arithmetic rather than the SPU extended range, and it leaves halt, bisled and fi hand-worked.",
+        "EVM, Solana SBF and the bytecode families have entries for every opcode in the engine's tables or, for WebAssembly and CIL, in the reference inventory. AVR, M68000, SPARC, Xtensa and Cell SPU have entries for every listing mnemonic in their inventories. The decoder vocabulary sweep found entries for every printed AArch64, MIPS, RISC-V and PowerPC name, and four gaps across x86-64 and ARM. Every decoded instruction in the separate real-code samples resolves. The coverage tables record one-time measurements for the decoder and samples described in the guide. The 25 Arm names that sat outside the saved decoder sweep now have entries.",
+        "Worked examples show the machine state a run reached in Unicorn (x86-64, AArch64, ARM, MIPS, RISC-V, PowerPC), in a native Rosetta 2 oracle on macOS (VEX, EVEX and instructions Unicorn rejects) or in the reference evaluators in scripts/isa_help.py, scripts/isa_help_bytecode.py, scripts/isa_help_cpu_run.py, scripts/isa_help_cpu_more.py and scripts/isa_help_spu_run.py (EVM, SBF, the bytecode families, AVR, M68000, SPARC, Xtensa and Cell SPU). An example no emulator here can run (most of the PowerPC vector, RISC-V extension, AVX-512 and SVE examples) is worked out by hand, shows no recorded state and says so. Some entries have no example: system and virtualization instructions, SHA-NI and AMX on x86, AArch64 SM3 and much of SVE2 and SME, MIPS DSP, the EVM call and create opcodes, `blobhash`, `invalid` and `selfdestruct`, and bytecode instructions whose example would need a call or a garbage-collected object. AArch64 pointer-authentication examples are sign-and-authenticate round trips because the emulator has no keys. An architecturally undefined flag is listed as undefined rather than shown with a value, and no claim covers CPU-model-specific behavior. The Cell SPU evaluator uses IEEE binary32 and binary64 arithmetic rather than the SPU extended range, and it leaves halt, bisled and fi hand-worked.",
         "Translations are written into the data ahead of time; the validator checks structure, scripts, preserved literals and English prose left in a shared result expression, not translation quality, so wording may need review by native speakers. A text without a translation is returned in English and the reply sets fallback."
       ],
       "tests": [
@@ -31759,8 +31761,8 @@
       ],
       "limitations": [
         "The reference explains what an operation does, not what a program does: it reads no program and answers from an operation's name, so it says what INT_SDIV does, never whether a given INT_SDIV faults. The workbench also writes the formula for a row's own operands where its source spells them (MedIR window lines and the inspector's LowIR and MedIR rows); a LowIR window line spells its operands as (space:offset:size) numbers, so it explains the operation alone. An intrinsic is explained as a kind of operation, not one named intrinsic at a time. It calls no model and executes no input code.",
-        "Every opcode of include/neverd/ir/NdOps.h has an entry in all 11 interface languages, plus MedIR's PHI, checked against the header, and four topics explain the notation (81 operations, 151 worked examples). CALL, INDIR_CALL, RETURN, NOP, INTRINSIC, CAST and PHI have no example, and the examples of BRANCH, COND_BR and INDIR_BR show only the program counter. The sizes and flags a lifter produces are the lifter's choice; the entries describe the operation for any operands.",
-        "The reference evaluator in scripts/ir_help.py computes 151 examples. NeverDIRReferenceExampleTests confirms 112 through the engine's linear executor. A separate audit checked the 35 floating-point examples the executor declines using equivalent LLVM operations at -O0 and -O2, and the four branch examples using equivalent AArch64 instructions in Unicorn.",
+        "Every opcode of include/neverd/ir/NdOps.h has an entry in all 11 interface languages, plus MedIR's PHI, checked against the header, and four topics explain the notation (81 operations, 154 worked examples). CALL, INDIR_CALL, RETURN, NOP, INTRINSIC, CAST and PHI have no example, and the examples of BRANCH, COND_BR and INDIR_BR show only the program counter. Example contracts do not define the sizes and flags a lifter produces.",
+        "The reference evaluator in scripts/ir_help.py computes 154 examples. NeverDIRReferenceExampleTests reports 126 matches, 24 expected floating-point refusals, four skipped branches and zero failures with the strict x64 linear executor and default floating-point environment. A separate audit checked all 67 floating-point examples using equivalent LLVM operations at -O0 and -O2, and the four branch examples using equivalent AArch64 instructions in Unicorn.",
         "Translations are written into the data ahead of time; the validator checks structure, scripts and preserved literals, not translation quality, so wording may need review by native speakers. A text without a translation is returned in English and the reply sets fallback. The workbench panes were exercised only on an offscreen Qt platform: how they lay out in each language, and how the right-to-left Arabic reads on screen, have not been reviewed by a person."
       ],
       "tests": [
@@ -31835,6 +31837,28 @@
           "target": "NeverDIRReferenceExampleTests",
           "source": "unittests/lift/sdk/IRReferenceExampleTests.cpp",
           "filter": "IRReferenceExamples.TheEngineComputesWhatEveryExampleRecords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDIRReferenceExampleTests",
+          "source": "unittests/lift/sdk/IRReferenceExampleTests.cpp",
+          "filter": "IRReferenceExamples.StrictExecutorRoundsOnceAtBinary32Midpoints",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDIRReferenceData",
+          "source": "scripts/tests/test_ir_help.py",
+          "filter": "ScalarContracts.test_round_once_to_binary32_on_both_sides_of_a_midpoint",
           "platforms": [
             "darwin",
             "linux",

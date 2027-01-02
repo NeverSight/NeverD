@@ -920,7 +920,7 @@ class Arm64Runner(UnicornRunner):
     atomics, dot product, half-precision, pointer authentication, crypto).
     Not covered: SVE and SME, the Armv8.6 matrix and BFloat16 extensions, MTE."""
     family = "arm64"
-    ATTRIBUTES = ("+v8.5a,+crypto,+aes,+sha2,+sha3,+sm4,+lse,+rcpc,+dotprod,+fullfp16,+fp16fml,+crc,+pauth,"
+    ATTRIBUTES = ("+v8.5a,+crypto,+aes,+sha2,+sha3,+sm4,+i8mm,+lse,+rcpc,+dotprod,+fullfp16,+fp16fml,+crc,+pauth,"
                   "+flagm,+altnzcv,+sb,+ssbs,+predres,+rand,+fptoint,+jsconv,+complxnum,+rdm,+lor,+ccpp,+ccdp,+uaops")
     FLAGS = {"N": 31, "Z": 30, "C": 29, "V": 28}
     ALIASES = {"fp": "x29", "lr": "x30"}
@@ -1035,7 +1035,7 @@ class ArmRunner(UnicornRunner):
     GE_SHIFT = 16
     ALIASES = {"r13": "sp", "r14": "lr", "r15": "pc", "fp": "r11", "ip": "r12", "sb": "r9", "sl": "r10"}
     GENERAL = re.compile(r"^(r\d|r1[0-2]|sp|lr)$")
-    FLOAT = re.compile(r"^([sd])(\d|[12]\d|3[01])$")
+    FLOAT = re.compile(r"^([sd](\d|[12]\d|3[01])|q(\d|1[0-5]))$")
 
     def flag_names(self):
         return self.FLAGS
@@ -1098,7 +1098,7 @@ class ArmRunner(UnicornRunner):
         if name == "ge":  # the four GE flags, CPSR[19:16], set by the parallel add and subtract instructions
             self.cpsr_flags = (self.cpsr_flags & ~(0xF << self.GE_SHIFT)) | ((value & 0xF) << self.GE_SHIFT)
             return
-        width = 8 if name.startswith("d") else 4
+        width = 16 if name.startswith("q") else 8 if name.startswith("d") else 4
         uc.reg_write(self.register(name), value & ((1 << 8 * width) - 1))
 
     def finish_setup(self, uc, example):
@@ -1114,13 +1114,14 @@ class ArmRunner(UnicornRunner):
             return (uc.reg_read(c.UC_ARM_REG_CPSR) >> self.GE_SHIFT) & 0xF
         if name == "pc":
             return uc.reg_read(c.UC_ARM_REG_PC)
-        width = 8 if name.startswith("d") else 4
+        width = 16 if name.startswith("q") else 8 if name.startswith("d") else 4
         return uc.reg_read(self.register(name)) & ((1 << 8 * width) - 1)
 
     def format(self, name, value):
         float_register = self.FLOAT.match(name)
-        if float_register:  # an s or d register shows every byte it holds
-            return f"0x{value:0{16 if float_register.group(1) == 'd' else 8}x}"
+        if float_register:  # an s, d or q register shows every byte it holds
+            width = {"s": 8, "d": 16, "q": 32}[name[0]]
+            return f"0x{value:0{width}x}"
         return super().format(name, value)
 
     def start(self, uc, example, code, count):
@@ -1495,7 +1496,13 @@ def keccak256(data):
 class EvmRunner(Runner):
     """The EVM's stack, arithmetic, comparison, bit, memory, storage and hashing
     opcodes on 256-bit words. State names: `stack[i]` (0 is the top), `[addr]:w`
-    (memory, big-endian), `storage[key]`, `transient[key]`, `calldata`."""
+    (memory, big-endian), `storage[key]`, `transient[key]`, `calldata`, and the
+    mock environment names `address`, `origin`, `caller`, `callvalue`,
+    `gasprice`, `coinbase`, `timestamp`, `number`, `prevrandao`, `gaslimit`,
+    `chainid`, `basefee`, `blobbasefee`, `gas`, `codesize`, `slotnum`,
+    `balance`, `code` and `returndata`. An opcode that
+    would need a live chain (a nested call, create or account lookup) uses
+    those names, or the defaults below, instead of talking to a node."""
     family = "evm"
     WORD = 1 << 256
     MASK = WORD - 1
@@ -1549,6 +1556,13 @@ class EvmRunner(Runner):
 
     def run(self, example):
         stack_slots, memory, storage, transient, calldata = {}, bytearray(), {}, {}, b""
+        env = {
+            "address": 0x1111, "origin": 0x2222, "caller": 0x3333, "callvalue": 0,
+            "gasprice": 1, "coinbase": 0x4444, "timestamp": 1, "number": 1,
+            "prevrandao": 1, "gaslimit": 0x1000000, "chainid": 1, "basefee": 1,
+            "blobbasefee": 1, "gas": 0x100000, "codesize": 0, "slotnum": 1,
+        }
+        returndata, codebytes, balance = b"", b"", 0
 
         def read(address, size):
             data = bytes(memory[address:address + size])
@@ -1571,6 +1585,15 @@ class EvmRunner(Runner):
                 transient[parse_value(name[10:-1])] = value
             elif name == "calldata":
                 calldata = value.to_bytes((len(text) - 2) // 2, "big")
+            elif name == "returndata":
+                returndata = value.to_bytes((len(text) - 2) // 2, "big")
+            elif name == "code":
+                codebytes = value.to_bytes((len(text) - 2) // 2, "big")
+                env["codesize"] = len(codebytes)
+            elif name == "balance":
+                balance = value
+            elif name in env:
+                env[name] = value
             elif name.startswith("["):
                 write(split_memory(name), value.to_bytes((len(text) - 2) // 2, "big"))
             else:
@@ -1584,13 +1607,49 @@ class EvmRunner(Runner):
                 raise ValueError("stack underflow")
             return stack.pop(0)
 
+        def encoded_size(op, operand):
+            match = re.fullmatch(r"push(\d+)", op)
+            if match:
+                return 1 + int(match.group(1))
+            if op in ("dupn", "swapn", "exchange"):
+                return 2
+            return 1
+
+        program, jumpdests, pc = [], set(), 0
         for text in split_program(example["asm"]):
             op, _, operand = text.partition(" ")
             op = op.lower()
+            program.append((pc, op, operand))
+            if op == "jumpdest":
+                jumpdests.add(pc)
+            pc += encoded_size(op, operand)
+        program_size = pc
+        by_pc = {item[0]: index for index, item in enumerate(program)}
+
+        def jump_to(target):
+            if target not in jumpdests:
+                raise ValueError(f"jump target {target} is not a JUMPDEST")
+            return by_pc[target]
+
+        index, steps = 0, 0
+        while index < len(program):
+            steps += 1
+            if steps > 4096:
+                raise ValueError("EVM step limit exceeded")
+            pc, op, operand = program[index]
+            next_index = index + 1
+            match = re.fullmatch(r"(push|dup|swap)(\d+)", op)
             if op == "stop":
                 break
-            match = re.fullmatch(r"(push|dup|swap)(\d+)", op)
-            if op == "push0":
+            if op in ("return", "revert"):
+                pop()
+                pop()
+                break
+            if op == "invalid":
+                raise ValueError("invalid opcode")
+            if op == "jumpdest":
+                pass
+            elif op == "push0":
                 stack.insert(0, 0)
             elif match and match.group(1) == "push":
                 size, value = int(match.group(2)), parse_value(operand)
@@ -1607,6 +1666,21 @@ class EvmRunner(Runner):
                 if not 1 <= depth <= 16 or len(stack) <= depth:
                     raise ValueError(f"{op} needs {depth + 1} stack items")
                 stack[0], stack[depth] = stack[depth], stack[0]
+            elif op == "dupn":
+                depth = parse_value(operand)
+                if depth < 1 or len(stack) < depth:
+                    raise ValueError(f"dupn needs {depth} stack items")
+                stack.insert(0, stack[depth - 1])
+            elif op == "swapn":
+                depth = parse_value(operand)
+                if depth < 1 or len(stack) <= depth:
+                    raise ValueError(f"swapn needs {depth + 1} stack items")
+                stack[0], stack[depth] = stack[depth], stack[0]
+            elif op == "exchange":
+                first, second = [parse_value(part) for part in operand.replace(",", " ").split()]
+                if first < 1 or second <= first or len(stack) <= second:
+                    raise ValueError("exchange needs two depths below the top")
+                stack[first], stack[second] = stack[second], stack[first]
             elif op == "pop":
                 pop()
             elif op in ("iszero", "not", "clz"):
@@ -1633,6 +1707,9 @@ class EvmRunner(Runner):
             elif op == "mcopy":
                 destination, source, size = pop(), pop(), pop()
                 write(destination, read(source, size))
+            elif op == "msize":
+                size = len(memory)
+                stack.insert(0, (size + 31) // 32 * 32)
             elif op == "sload":
                 stack.insert(0, storage.get(pop(), 0))
             elif op == "sstore":
@@ -1645,8 +1722,65 @@ class EvmRunner(Runner):
                 transient[key] = value
             elif op == "calldataload":
                 stack.insert(0, int.from_bytes((calldata[pop():][:32]).ljust(32, b"\x00"), "big"))
+            elif op == "calldatasize":
+                stack.insert(0, len(calldata))
+            elif op == "calldatacopy":
+                dest, offset, size = pop(), pop(), pop()
+                data = calldata[offset:offset + size] + b"\x00" * max(0, size - max(0, len(calldata) - offset))
+                write(dest, data[:size])
+            elif op == "codesize":
+                stack.insert(0, env["codesize"] or program_size)
+            elif op == "codecopy":
+                dest, offset, size = pop(), pop(), pop()
+                blob = codebytes
+                data = blob[offset:offset + size] + b"\x00" * max(0, size - max(0, len(blob) - offset))
+                write(dest, data[:size])
+            elif op == "returndatasize":
+                stack.insert(0, len(returndata))
+            elif op == "returndatacopy":
+                dest, offset, size = pop(), pop(), pop()
+                if offset + size > len(returndata):
+                    raise ValueError("returndatacopy beyond the return data")
+                data = returndata[offset:offset + size] + b"\x00" * max(0, size - max(0, len(returndata) - offset))
+                write(dest, data[:size])
+            elif op in env:
+                stack.insert(0, env[op])
+            elif op == "extcodecopy":
+                pop()
+                dest, offset, size = pop(), pop(), pop()
+                blob = codebytes or b""
+                data = blob[offset:offset + size] + b"\x00" * max(0, size - max(0, len(blob) - offset))
+                write(dest, data[:size])
+            elif op in ("balance", "selfbalance", "extcodesize", "extcodehash"):
+                if op != "selfbalance":
+                    pop()
+                # One mock account: `balance` and `code` describe every address.
+                stack.insert(0, {"balance": balance, "selfbalance": balance,
+                                 "extcodesize": len(codebytes),
+                                 "extcodehash": int.from_bytes(keccak256(codebytes), "big") if codebytes else 0}[op])
+            elif op == "blockhash":
+                if pop() < env["number"]:
+                    raise ValueError("the evaluator has no earlier block hashes")
+                stack.insert(0, 0)
+            elif op == "pc":
+                stack.insert(0, pc)
+            elif op == "jump":
+                next_index = jump_to(pop())
+            elif op == "jumpi":
+                target, condition = pop(), pop()
+                if condition:
+                    next_index = jump_to(target)
+            elif re.fullmatch(r"log\d", op):
+                topics = int(op[3:])
+                if not 0 <= topics <= 4:
+                    raise ValueError(f"{op} is not a log opcode")
+                pop()
+                pop()
+                for _ in range(topics):
+                    pop()
             else:
                 raise ValueError(f"the evaluator does not implement {op!r}")
+            index = next_index
 
         result = []
         for spec in example["report"]:
@@ -1676,8 +1810,9 @@ class SbfRunner(Runner):
     """Solana SBF: the ALU, the memory accesses, the jumps and the internal call
     and return, with the rules of the engine's interpreter for each version.
     `mode` is the version: v1 when absent, v2 for the SIMD-0173/0174 instruction
-    set, v3 or v4 for static calls and the 32-bit jumps. Syscalls and `callx`
-    need a host and are not modelled. State names: `r0` to `r10`, `[addr]:w`
+    set, v3 or v4 for static calls and the 32-bit jumps. Syscalls need a host
+    and are not modelled. `callx` uses slot addresses with a text base of 0
+    and an 8-byte instruction size. State names: `r0` to `r10`, `[addr]:w`
     (little-endian memory)."""
     family = "sbf"
     MASK = (1 << 64) - 1
@@ -1806,6 +1941,18 @@ class SbfRunner(Runner):
                     raise ValueError("an internal call by offset needs SBF v3 or later: give the example mode \"v3\"")
                 frames.append((registers[6:10], registers[10], next_pc))
                 next_pc = pc + 1 + int(operands[0], 0)
+            elif mnemonic == "callx":
+                # v2 takes the target from src; v3 and later take it from dst;
+                # earlier versions take the register number from the immediate.
+                if version in ("v2", "v3", "v4"):
+                    target = registers[self.register(operands[0])]
+                else:
+                    target = registers[int(operands[0], 0)]
+                frames.append((registers[6:10], registers[10], next_pc))
+                slot = target // 8
+                if target % 8 or slot >= total:
+                    raise SbfFault("SBF indirect call target is outside program text")
+                next_pc = slot
             elif mnemonic == "exit":
                 if not frames:
                     break

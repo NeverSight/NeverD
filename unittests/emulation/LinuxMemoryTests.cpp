@@ -50,6 +50,148 @@ protected:
   }
 };
 
+TEST_F(LinuxMemory, RemapResizesByGuestPagesAndKeepsContentsAndPolicy) {
+  Options.LinuxKernel.emplace().AnonymousVMANames =
+      LinuxAnonymousVMANames::AndroidUserPointer;
+  ASSERT_EQ(map(PageSize), UnitHint);
+  llvm::cantFail(Space->writeInteger(UnitHint + PageSize - 1, FirstByte, 1));
+  ASSERT_EQ(call(ServiceKind::Madvise, UnitHint, PageSize, 12), 0u);
+  ASSERT_EQ(call(ServiceKind::Prctl, 0x53564d41, 0, UnitHint, PageSize, 73),
+            0u);
+  ASSERT_EQ(call(ServiceKind::Mprotect, UnitHint, PageSize, ProtRead), 0u);
+  ASSERT_EQ(call(ServiceKind::Mremap, UnitHint, 1, PageSize + 1), UnitHint);
+  EXPECT_EQ(RAM->allocatedBytes(), PageSize * 2);
+  EXPECT_EQ(*Space->readInteger(UnitHint + PageSize - 1, 1), FirstByte);
+  EXPECT_EQ(readBytes(UnitHint + PageSize, PageSize),
+            std::vector<uint8_t>(PageSize, 0));
+  EXPECT_FALSE(*Space->canAccess(UnitHint + PageSize, 1, Write));
+  EXPECT_TRUE(Memory->isMergeable(UnitHint + PageSize));
+  auto Maps = llvm::cantFail(Memory->procMappings());
+  ASSERT_EQ(Maps.size(), 1u);
+  EXPECT_EQ(Maps[0].Size, 2 * PageSize);
+  EXPECT_EQ(Maps[0].AnonymousName, 73u);
+  ASSERT_EQ(call(ServiceKind::Mremap, UnitHint, PageSize + 1, 1), UnitHint);
+  EXPECT_EQ(RAM->allocatedBytes(), PageSize);
+  EXPECT_FALSE(*Space->canAccess(UnitHint + PageSize, 1, Read));
+  EXPECT_FALSE(Memory->isMergeable(UnitHint + PageSize));
+  EXPECT_EQ(*Space->readInteger(UnitHint + PageSize - 1, 1), FirstByte);
+}
+
+TEST_F(LinuxMemory, RemapBlockedGrowthRetainsBackingAtTheMemoryLimit) {
+  ASSERT_EQ(map(UnitLimit - 2 * PageSize), UnitHint);
+  const uint64_t Before = UnitLimit - 2 * PageSize;
+  const uint64_t Blocker = UnitHint + Before;
+  ASSERT_EQ(map(PageSize, Blocker), Blocker);
+  llvm::cantFail(Space->writeInteger(Blocker, SecondByte, 1));
+  llvm::cantFail(Space->writeInteger(Blocker - 1, FirstByte, 1));
+  auto Original = llvm::cantFail(Space->pinBacking(UnitHint, PageSize));
+  auto Generation = Space->mappingGeneration();
+  EXPECT_EQ(call(ServiceKind::Mremap, UnitHint, Before, Before + 1), -NoMemory);
+  EXPECT_EQ(call(ServiceKind::Mremap, UnitHint, Before, UnitLimit, 1),
+            -NoMemory);
+  EXPECT_EQ(Space->mappingGeneration(), Generation);
+  auto Moved = call(ServiceKind::Mremap, UnitHint, Before, Before + 1, 1);
+  ASSERT_TRUE(Moved);
+  ASSERT_NE(*Moved, UnitHint);
+  ASSERT_TRUE(*Space->canAccess(*Moved, Before + PageSize, Read | Write));
+  EXPECT_FALSE(*Space->canAccess(UnitHint, 1, Read));
+  EXPECT_EQ(*Space->readInteger(Blocker, 1), SecondByte);
+  EXPECT_EQ(*Space->readInteger(*Moved + Before - 1, 1), FirstByte);
+  EXPECT_EQ(*Space->readInteger(*Moved + Before, 1), 0u);
+  auto Current = llvm::cantFail(Space->pinBacking(*Moved, PageSize));
+  EXPECT_EQ(Original.slices()[0].Region, Current.slices()[0].Region);
+  EXPECT_EQ(Space->mappedBytes(), UnitLimit);
+  EXPECT_EQ(RAM->allocatedBytes(), UnitLimit);
+}
+
+TEST_F(LinuxMemory,
+       RemapFixedReplacesOnlyTheDestinationAndMovesAnInteriorRange) {
+  const auto Target = UnitHint + 5 * PageSize;
+  ASSERT_EQ(map(3 * PageSize), UnitHint);
+  ASSERT_EQ(map(3 * PageSize, Target - PageSize), Target - PageSize);
+  for (auto Base : {UnitHint, Target - PageSize})
+    for (unsigned I = 0; I < 3; ++I)
+      llvm::cantFail(Space->writeInteger(Base + I * PageSize,
+                                         (Base == UnitHint ? 10 : 20) + I, 1));
+  ASSERT_EQ(call(ServiceKind::Mprotect, UnitHint + PageSize, PageSize, 0), 0u);
+  ASSERT_EQ(call(ServiceKind::Mremap, UnitHint + PageSize, PageSize, PageSize,
+                 3, Target),
+            Target);
+  EXPECT_FALSE(*Space->canAccess(Target, 1, Read));
+  EXPECT_EQ(call(ServiceKind::Mprotect, UnitHint + PageSize, PageSize, 1),
+            -NoMemory);
+  ASSERT_EQ(call(ServiceKind::Mprotect, Target, PageSize, 1), 0u);
+  EXPECT_EQ(*Space->readInteger(UnitHint, 1), 10u);
+  EXPECT_EQ(*Space->readInteger(UnitHint + 2 * PageSize, 1), 12u);
+  EXPECT_EQ(*Space->readInteger(Target - PageSize, 1), 20u);
+  EXPECT_EQ(*Space->readInteger(Target, 1), 11u);
+  EXPECT_EQ(*Space->readInteger(Target + PageSize, 1), 22u);
+  EXPECT_EQ(RAM->allocatedBytes(), 5 * PageSize);
+}
+
+TEST_F(LinuxMemory, RemapDontUnmapRetainsAZeroSourceAndMovesOriginalPages) {
+  Options.LinuxKernel.emplace().AnonymousVMANames =
+      LinuxAnonymousVMANames::AndroidUserPointer;
+  ASSERT_EQ(map(PageSize), UnitHint);
+  llvm::cantFail(Space->writeInteger(UnitHint, FirstByte, 8));
+  ASSERT_EQ(call(ServiceKind::Madvise, UnitHint, PageSize, 12), 0u);
+  ASSERT_EQ(call(ServiceKind::Prctl, 0x53564d41, 0, UnitHint, PageSize, 73),
+            0u);
+  auto Original = llvm::cantFail(Space->pinBacking(UnitHint, PageSize));
+  const auto Target = UnitHint + 3 * PageSize;
+  ASSERT_EQ(call(ServiceKind::Mremap, UnitHint, PageSize, PageSize, 7, Target),
+            Target);
+  EXPECT_EQ(*Space->readInteger(Target, 8), FirstByte);
+  EXPECT_EQ(readBytes(UnitHint, PageSize), std::vector<uint8_t>(PageSize, 0));
+  llvm::cantFail(Space->writeInteger(UnitHint, SecondByte, 8));
+  EXPECT_EQ(*Space->readInteger(Target, 8), FirstByte);
+  auto Current = llvm::cantFail(Space->pinBacking(Target, PageSize));
+  EXPECT_EQ(Original.slices()[0].Region, Current.slices()[0].Region);
+  auto Maps = llvm::cantFail(Memory->procMappings());
+  ASSERT_EQ(Maps.size(), 2u);
+  for (const auto &M : Maps) {
+    EXPECT_EQ(M.AnonymousName, 73u);
+    EXPECT_TRUE(Memory->isMergeable(M.Address));
+  }
+  EXPECT_EQ(RAM->allocatedBytes(), PageSize * 2);
+}
+
+TEST_F(LinuxMemory, RemapErrorsDoNotConsumePagesOrReplaceUnownedRanges) {
+  ASSERT_EQ(map(2 * PageSize), UnitHint);
+  llvm::cantFail(Space->writeInteger(UnitHint, FirstByte, 8));
+  const auto Unowned = UnitHint + 4 * PageSize;
+  llvm::cantFail(Space->map(Unowned, PageSize, Read | Write));
+  llvm::cantFail(Space->writeInteger(Unowned, SecondByte, 8));
+  const auto Generation = Space->mappingGeneration();
+  EXPECT_EQ(call(ServiceKind::Mremap, UnitHint + 1, PageSize, PageSize),
+            -InvalidArgument);
+  EXPECT_EQ(call(ServiceKind::Mremap, UnitHint, PageSize, 0), -InvalidArgument);
+  EXPECT_EQ(call(ServiceKind::Mremap, UnitHint, 0, PageSize, 1),
+            -InvalidArgument);
+  for (auto Flags : {2u, 4u, 6u, 8u})
+    EXPECT_EQ(call(ServiceKind::Mremap, UnitHint, PageSize, PageSize, Flags),
+              -InvalidArgument);
+  EXPECT_EQ(call(ServiceKind::Mremap, UnitHint, PageSize, 2 * PageSize, 5),
+            -InvalidArgument);
+  for (uint64_t Target :
+       {UnitHint, UnitHint + PageSize, UserLimit, Unowned + 1})
+    EXPECT_EQ(
+        call(ServiceKind::Mremap, UnitHint, 2 * PageSize, PageSize, 3, Target),
+        -InvalidArgument);
+  EXPECT_EQ(call(ServiceKind::Mremap, UnitHeap, PageSize, PageSize),
+            -BadAddress);
+  EXPECT_EQ(call(ServiceKind::Mremap, UnitHint, 3 * PageSize, UnitLimit, 1),
+            -BadAddress);
+  EXPECT_FALSE(
+      call(ServiceKind::Mremap, UnitHint, PageSize, PageSize, 3, Unowned));
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_FALSE(call(ServiceKind::Mremap, Unowned, PageSize, 2 * PageSize, 1));
+  EXPECT_EQ(Space->mappingGeneration(), Generation);
+  EXPECT_EQ(*Space->readInteger(UnitHint, 8), FirstByte);
+  EXPECT_EQ(*Space->readInteger(Unowned, 8), SecondByte);
+  EXPECT_EQ(RAM->allocatedBytes(), PageSize * 3);
+}
+
 TEST_F(LinuxMemory, NegativePrctlOptionsNarrowToIntAndPreserveAllMemory) {
   ASSERT_EQ(map(PageSize), UnitHint);
   const std::vector<uint8_t> Before(PageSize, 0xa5);

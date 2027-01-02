@@ -133,12 +133,12 @@ stats` prints what each category holds:
 | Integer comparison | 6 | 11 |
 | Carry and overflow | 3 | 6 |
 | Boolean logic | 4 | 8 |
-| Floating-point arithmetic | 16 | 39 |
+| Floating-point arithmetic | 16 | 40 |
 | Floating-point comparison | 5 | 14 |
-| Floating-point conversion | 6 | 11 |
+| Floating-point conversion | 6 | 13 |
 | Control flow | 6 | 4 |
 | Special | 4 | 0 |
-| **Total** | **81** | **151** |
+| **Total** | **81** | **154** |
 
 The four topics explain the notation: `lowir` and `medir` say what each level
 is and how it is made; `operands` how an operand is written in the CLI dump, in
@@ -186,10 +186,16 @@ floating-point values are decimal numbers or raw bits.
 
 ```bash
 python3 scripts/ir_help.py check --final   # schema, languages, formulas, references, every NdOps.h opcode
+python3 scripts/ir_help.py run             # compare without rewriting; skips are not passes
 python3 scripts/ir_help.py run --write     # re-record the examples
 python3 scripts/ir_help.py stats
 python3 -m unittest scripts.tests.test_ir_help -v
 ```
+
+`check --final` also rejects a missing result. Both `check` and `run` fail
+if an example cannot be evaluated. To update only one operation, use
+`run --entry FLOAT_FMA --write`. An unknown selection, a failed example or
+an unsupported format in the selection leaves the file unchanged.
 
 `check` also enforces what keeps a translation honest: the 11 languages are all
 present, a text is not left in English, each language is in its own script, and
@@ -202,6 +208,132 @@ To add an operation, add its entry with all 11 texts, run `format`, `run
 `lib/sdk/capi/InstructionHelpLanguages.def` and the workbench's `Languages.def`
 (the validator requires them to agree), then translate every text.
 
+## Scalar example contracts
+
+These are the rules the **example evaluator** checks, not a promise that
+every target, optimizer or back end accepts all these shapes. Sizes are in
+bytes, from 1 to 16. An integer is a bit pattern of its declared width.
+Every named input needs a value in `before`, even if the operation overwrites
+it. The observation for the following operations is the output alone. A flag
+is one byte, either 0 or 1. Malformed widths and out-of-domain operands give
+no result; they are not a zero, a simulated processor fault or a successful
+comparison.
+
+| Operation | Inputs, output and boundary behavior |
+| --- | --- |
+| `COPY` | Keep the low bytes on narrowing, zero-fill on widening. |
+| `INT_ZEXT`, `INT_SEXT` | The output must be wider. Fill with zero or copies of the input sign bit, respectively. |
+| `CONCAT`, `SUBBYTES` | Join high then low, with exactly the sum of their sizes. Slice from the low end at an unsigned byte offset; offset plus result size must fit. A slice can cross the join. |
+| `INT_LEFT`, `INT_RIGHT`, `INT_ASHR` | Shift at the **left** width using the full unsigned count. At or past that width in bits, logical shifts give zero; arithmetic right shift gives copies of the sign bit. Only then truncate or zero-extend the bit pattern to the output. |
+| `INT_CARRY`, `INT_SOVF`, `INT_SBOR` | Equal-width operands. Flag unsigned addition carry, signed addition overflow, or signed subtraction overflow, respectively. The last is not unsigned borrow. |
+| `INT_DIV`, `INT_REM`, `INT_SDIV`, `INT_SREM` | Inputs and result have the same width. The first pair is unsigned. Signed division truncates toward zero and the remainder is dividend minus quotient times divisor. Refuse zero divisors and, for both signed operations, minimum signed value divided by −1. |
+| `FLOAT_EQUAL`, `FLOAT_NOTEQUAL`, `FLOAT_LESS`, `FLOAT_LESSEQUAL`, `FLOAT_ISNAN` | Flag result. Compare equal-width floats; the two zeros compare equal. An unordered pair makes only `FLOAT_NOTEQUAL` true. The unary `FLOAT_ISNAN` recognizes either kind of NaN. |
+| `FLOAT_FMA`, `FLOAT_INT2FLOAT`, `FLOAT_UINT2FLOAT` | FMA inputs and result have one format. Round the exact product plus addend once. The conversions round a signed or unsigned integer directly to the output format. |
+
+**Floating-point profile.** The examples use IEEE binary16, binary32 or
+binary64, nearest with ties to even, gradual underflow and signed zeros.
+Decimal inputs are rounded to their declared format; hex inputs are raw bits.
+Overflow rounds to infinity at the overflow threshold. Invalid FMA operations
+such as zero times infinity produce NaN. Compare numeric result bits (including
+the sign of zero) but only the NaN class for a recorded `nan`. This does not
+validate NaN payloads, exception flags, dynamic rounding modes, flush-to-zero
+settings, x87 formats or other operations' rounding algorithms.
+
+For example, the product of binary32 `0x3fc00000` and `0x3f800001` is
+exactly halfway between `0x3fc00001` and `0x3fc00002`. Adding −2⁻⁶⁰ makes
+the lower neighbor nearer. Rounding the sum to binary64 first would erase
+the addend and incorrectly choose the even upper neighbor.
+
+**Different domains.** A refusal by the [strict LowIR executor](../lib/ir/low/NdOpEmulatorScalar.cpp)
+is not a machine fault. The [symbolic evaluator](../lib/symbolic/expr/SymExprEval.cpp)
+uses total bitvectors. The [AArch64 lifter](../lib/lift/AArch64/AArch64LiftShiftMulDiv.cpp)
+guards the divisor to implement the architecture's result. Here are signed
+quotients for 32- or 64-bit operands (`MIN` is the signed minimum; the x64
+dividend is sign-extended into the register pair):
+
+| Input | Example evaluator and strict `INT_SDIV` | Symbolic `SDiv` | AArch64 `SDIV` | x64 `IDIV` |
+| --- | --- | --- | --- | --- |
+| −7 / 3 | −2 | −2 | −2 | −2 |
+| 7 / 0 | Refused | −1 | 0 | Divide error |
+| −7 / 0 | Refused | 1 | 0 | Divide error |
+| `MIN` / −1 | Refused | `MIN` | `MIN` | Divide error |
+
+The symbolic signed remainder by zero is the dividend; for `MIN` and −1
+it is zero. Neither result licenses replacing a faulting operation.
+
+Likewise, [restricted scalar consumers](../include/neverd/ir/med/MedScalarShapes.h)
+require a constant slice offset and a shift count no wider than the value.
+Those restrictions are not a general rule for all SSA operations. For
+example, a byte shifted by a 64-bit count can survive normal SSA conversion.
+`0x81` shifted left by one and stored in two bytes gives `0x0002`, not
+`0x0102`. An arithmetic right shift by one gives `0x00c0`, not `0x0040`
+or `0xffc0`. A count of 256 is out of range, not a shift by zero.
+
+The [MedIR folder](../lib/ir/med/pass/MedPropagation.cpp) and
+[constant branch evaluation](../lib/backend/llvm/resolve/MedLLVMAddrResolve.cpp)
+share [one rule](../lib/ir/med/pass/MedConstantPropagation.cpp) for scalar
+shifts. It reads each operand at its own width and leaves operands wider
+than 64 bits to a wider evaluator. Bit 63 is not the sign of a 128-bit
+literal. [LLVM emission](../lib/backend/llvm/emit/MedLLVMOpEmitter.cpp)
+checks a wide dynamic count before narrowing it to LLVM's shift type.
+
+[`NeverDMedLLVMShiftTests`](../unittests/lift/core/MedLLVMShiftTests.cpp)
+starts with synthetic LowIR, checks constant folds separately from dynamic
+SSA values, and compiles both HighC and LLVMC with Clang. The C test uses
+an x64 ELF calling convention for the model and executes the generated C
+on the host. Each route checks all byte values at 22 counts with undefined
+behavior checks at `-O0` and `-O2`. This checks projections of those
+operations, not the lifting of any particular machine instruction.
+
+### Checking a MedIR byte projection
+
+For `SUBBYTES(CONCAT(high, low), offset)`, offset zero names the least
+significant byte of `low`. If both parts are four bytes, reading four bytes
+at offset two needs two bytes from **each** part. A copy of the join must
+still read its original SSA definition after a later write.
+
+[`NeverDMedProjectionTests`](../unittests/lift/core/MedProjectionTests.cpp)
+checks more than the shape of the simplified expression. It snapshots a
+synthetic block before and after MedIR propagation and also checks the
+return from ordinary LowIR conversion. Each SSA definition gets a fresh
+bitvector, so the symbolic expression builder cannot simplify the join and
+the slice together before they are compared. The reference indexes bytes
+individually. The byte cases replay all 65,536 input pairs at each offset;
+the wider cases use the built-in solver over both 64-bit input words.
+
+Only a feasible entry and no counterexample in **either** direction count
+as equality. For example, replacing `1` by partial integer `x / x` loses the
+input zero even though both give one wherever the division is defined.
+A visible fault is an observation. An unsupported body, timeout or unknown
+answer does not establish equality. This is a test of straight-line scalar
+operations, not a check run during decompilation or a proof about memory,
+calls, arbitrary control flow or the original instruction stream.
+
+## Reading the test results
+
+The reference evaluator runs **154** examples. The engine test uses a
+different executor (`NdOpEmulator`, strict x64, default floating-point
+environment). It accounts for every row, including those it cannot check:
+
+| Outcome | Examples | What the test observed |
+| --- | ---: | --- |
+| Compared | 126 | All recorded results matched, including the six `FLOAT_EQUAL` and `FLOAT_NOTEQUAL` rows. |
+| Declined | 24 | The engine refused 19 rows without a strict handler and 5 in the conversion handler that excludes x86 targets. |
+| Skipped | 4 | The linear executor does not report the program counter needed by `BRANCH`, `COND_BR` and `INDIR_BR`. |
+| Failed | 0 | A disagreement, unexpected refusal or stale expectation fails the test. |
+
+Run `NeverDIRReferenceExampleTests --gtest_output=xml:ir-examples.xml` to
+see the profile, counts and an `example_<opcode>_<index>` property for each
+row. It gives the outcome, a reason when not compared, and the operation
+with its widths. `examples_run` counts executions, not matches; use
+`examples_compared` for matches.
+
+The five `FLOAT_FLOAT2FLOAT` and `FLOAT_ROUNDEVEN` rows refused on x64
+match in a separate strict AArch64 test. A separate audit checked all 67
+floating-point rows with equivalent LLVM operations at `-O0` and `-O2`,
+and the four branch results with single AArch64 instructions in Unicorn.
+None of these changes the x64 counts.
+
 ## Limits
 
 - The reference explains operations; it reads no program. It shows what
@@ -210,12 +342,7 @@ To add an operation, add its entry with all 11 texts, run `format`, `run
   source spells them: MedIR window lines and the inspector's rows do; a LowIR
   window line spells its operands as `(space:offset:size)` numbers, so it
   explains the operation alone.
-- The reference evaluator in `scripts/ir_help.py` computes 151 examples.
-  `NeverDIRReferenceExampleTests` confirms 112 with the engine's linear
-  executor. A separate audit also checked the 35 floating-point examples
-  the executor declines using equivalent LLVM operations at `-O0` and
-  `-O2`, and the four branch examples using equivalent AArch64 instructions
-  in Unicorn. `CALL`, `INDIR_CALL`, `RETURN`, `NOP`, `INTRINSIC`, `CAST` and
+- `CALL`, `INDIR_CALL`, `RETURN`, `NOP`, `INTRINSIC`, `CAST` and
   `PHI` still need examples.
 - An intrinsic is explained as a kind of operation, not one by one: the
   operations a named intrinsic hides are not described here.

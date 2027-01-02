@@ -17,6 +17,7 @@
 
 #include "IndirectJumpScope.h"
 #include "IndirectTailFrame.h"
+#include "InstructionConstants.h"
 #include "LowInstructionSlice.h"
 #include "X86/LinuxPatchSites.h"
 #include "jumptable/JumpTableResolverDetail.h"
@@ -37,6 +38,7 @@
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
@@ -44,8 +46,87 @@
 
 #include <algorithm>
 #include <iterator>
+#include <map>
+#include <optional>
 
 namespace neverd {
+
+namespace {
+
+// A cartridge's fixed literal loader or ADR followed by BX can name a
+// routine in the other state. Reachability alone cannot justify rewriting
+// the branch: its register must be defined in the same basic block.
+static std::optional<va_t> fixedARMExchange(const BinaryImage &Img,
+                                            const LowBlock &Block) {
+  if (Block.Ops.empty())
+    return std::nullopt;
+  const LowOp &Jump = Block.Ops.back();
+  if (Jump.Opcode != NdOp::INDIR_BR || Jump.NumInputs != 1)
+    return std::nullopt;
+  const auto Mode = Img.instructionModeAt(Jump.Addr);
+  if (!Mode)
+    return std::nullopt;
+  const bool Thumb = *Mode == InstructionMode::Thumb;
+  const unsigned Width = Thumb ? arm::kThumbInsnSize : arm::kInsnSize;
+  if (Jump.Addr < Block.StartAddr + Width)
+    return std::nullopt;
+  const auto *Bytes = Img.readVA(Jump.Addr, Width);
+  if (!Bytes || !(Thumb ? branch::ThumbBranchExchangeRegister.matches(
+                              readLE<uint16_t>(Bytes))
+                        : branch::ArmBranchExchangeRegister.matches(
+                              readLE<uint32_t>(Bytes))))
+    return std::nullopt;
+
+  // The target may also be reachable from another site. Do not use
+  // that evidence to turn a predicated producer into an unconditional one.
+  const va_t Producer = Jump.Addr - Width;
+  if (Img.instructionModeAt(Producer) != Mode)
+    return std::nullopt;
+  if (!Thumb) {
+    const auto *Word = Img.readVA(Producer, Width);
+    if (!Word || branch::ArmCondition.extract(readLE<uint32_t>(Word)) !=
+                     branch::ArmConditionAlways)
+      return std::nullopt;
+  }
+  InstructionConstants Known;
+  for (const LowOp &Op : Block.Ops) {
+    if (Op.Addr != Producer)
+      continue;
+    if (Op.Opcode == NdOp::LOAD) {
+      const auto Memory = lowMemoryOperands(Op);
+      if (!Memory.Complete || !Memory.Address ||
+          Memory.AccessSize != sizeof(uint32_t) ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return std::nullopt;
+      const auto At = Known.of(*Memory.Address);
+      if (!At || *At % sizeof(uint32_t) ||
+          !Img.readOnlyAfterRelocations(*At, sizeof(uint32_t)))
+        return std::nullopt;
+      const auto *Value = Img.readVA(*At, sizeof(uint32_t));
+      if (!Value)
+        return std::nullopt;
+      LowOp Literal;
+      Literal.Opcode = NdOp::COPY;
+      Literal.Output = Op.Output;
+      Literal.addInput(NdVar::cst(readLE<uint32_t>(Value), sizeof(uint32_t)));
+      Known.note(Literal);
+    } else {
+      Known.note(Op);
+    }
+  }
+  if (const auto Pointer = Known.of(Jump.Inputs[0])) {
+    const va_t Target = clearThumbBit(*Pointer);
+    const InstructionMode State =
+        (*Pointer & 1u) ? InstructionMode::Thumb : InstructionMode::ARM;
+    if (Img.ARMVeneerTargets.count(Target) &&
+        Img.instructionModeAt(Target) == State)
+      return Target;
+  }
+  return std::nullopt;
+}
+
+} // namespace
 
 //===----------------------------------------------------------------------===//
 // convertIndirectTailCalls — model `bx reg`/`br reg`/`jmp *reg` (function
@@ -132,6 +213,14 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
           IndexedOffset(collectPathOps(Block.StartAddr, It->first)))
         It->second.IsTableBranch = true;
     }
+  std::map<va_t, va_t> Exchanges;
+  if (CurrentImg->Arch == Arch::ARM &&
+      CurrentImg->Format == BinaryFormat::Raw &&
+      CurrentImg->ARMReachabilityConstrained &&
+      !CurrentImg->ARMVeneerTargets.empty())
+    for (const LowBlock &Block : Func.Blocks)
+      if (const auto Target = fixedARMExchange(*CurrentImg, Block))
+        Exchanges.emplace(Block.Ops.back().Addr, *Target);
   bool Changed = false;
   for (auto &[Addr, Rec] : Insns) {
     // A lack of jump-table targets alone cannot establish a tail call. An
@@ -159,7 +248,17 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
         (UnsafeJumpTableBranches && UnsafeJumpTableBranches->count(Addr)) ||
         (!NeedsFrameGuard && StaysWithin(Addr)))
       continue;
-    rewriteAsIndirectTailCall(Rec);
+    if (const auto Exchange = Exchanges.find(Addr);
+        Exchange != Exchanges.end() && isTailCallTarget(Exchange->second)) {
+      Rec.BranchTarget = Exchange->second;
+      Rec.TargetMode = CurrentImg->instructionModeAt(Exchange->second) ==
+                               InstructionMode::Thumb
+                           ? LowInstructionTargetMode::Thumb
+                           : LowInstructionTargetMode::ARM;
+      rewriteAsTailCall(Rec);
+    } else {
+      rewriteAsIndirectTailCall(Rec);
+    }
     Changed = true;
   }
   if (Changed)
@@ -234,6 +333,31 @@ void CFGBuilder::classifyInsn(InsnRecord &Rec) {
 bool CFGBuilder::resolveConstantIndirectBranch(const BinaryImage &Img,
                                                uint32_t InsnId,
                                                InsnRecord &Rec) {
+  // BX PC at a word boundary crosses the two-byte padding and
+  // continues in ARM state. This is a local edge, not a new routine.
+  if (Img.Arch == Arch::ARM && Img.Format == BinaryFormat::Raw &&
+      Img.ARMReachabilityConstrained && Rec.Mode == InstructionMode::Thumb &&
+      InsnId == ARM_INS_BX && Rec.IsBranch && Rec.IsIndirect && !Rec.IsCall &&
+      !Rec.IsCond && Rec.Addr % arm::kInsnSize == 0 &&
+      Rec.Size == arm::kThumbInsnSize) {
+    const auto *Bytes = Img.readVA(Rec.Addr, Rec.Size);
+    const va_t Target = Rec.Addr + branch::ThumbPCOffset;
+    if (Bytes &&
+        branch::ThumbBranchExchangePC.matches(readLE<uint16_t>(Bytes)) &&
+        Img.instructionModeAt(Target) == InstructionMode::ARM &&
+        Img.isCodeRange(Target, arm::kInsnSize)) {
+      for (LowOp &Op : Rec.Ops) {
+        if (Op.Opcode != NdOp::INDIR_BR || Op.NumInputs != 1)
+          continue;
+        Op.Opcode = NdOp::BRANCH;
+        Op.Inputs[0] = NdVar::cst(Target, sizeof(uint32_t));
+        Rec.IsIndirect = false;
+        Rec.BranchTarget = Target;
+        Rec.TargetMode = LowInstructionTargetMode::ARM;
+        return true;
+      }
+    }
+  }
   // This exact A32 veneer reads the adjacent immutable literal into PC.
   // Decode its file-backed target as a direct edge so a patched entry can be
   // analyzed again, including a Thumb target selected by pointer bit 0.

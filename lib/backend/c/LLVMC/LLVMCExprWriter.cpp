@@ -1309,9 +1309,16 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
     // An LLVM global value is an address in initializers and expressions.
     // Only object declarations and direct loads/stores use the bare C name.
     if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(GV);
-        Global && !Global->getValueType()->isArrayTy() &&
-        !ExternalDataIdentifiers.count(Global))
-      return "&" + Name;
+        Global && !ExternalDataIdentifiers.count(Global)) {
+      // C gives the address the qualifiers of the storage. Represent
+      // the opaque LLVM pointer value explicitly, including in aggregate
+      // initializers. The object itself stays const at its declaration.
+      const bool Array = Global->getValueType()->isArrayTy();
+      if (Global->isConstant() && Global->getAddressSpace() == 0)
+        return (Array ? "(void *)" : "(void *)&") + Name;
+      if (!Array)
+        return "&" + Name;
+    }
     return Name;
   }
 
@@ -2969,10 +2976,20 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
 
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::addressedRecordMember(const llvm::Value *Ptr) const {
-  // Only a derived pointer can name a member here. A parameter names
-  // the record itself, and integer arithmetic on its address can wrap.
-  // Neither a null check nor a sum of address bits requires a live object.
+  // Computing an address alone need not touch an object. A plain GEP
+  // and a pointer reconstructed from integer arithmetic can both wrap.
+  // Keep the field view at a memory access or a call using that address.
   if (!Ptr->getType()->isPointerTy() || llvm::isa<llvm::Argument>(Ptr))
+    return std::nullopt;
+  const auto *Load =
+      llvm::dyn_cast_or_null<llvm::LoadInst>(EmittingInstruction);
+  const auto *Store =
+      llvm::dyn_cast_or_null<llvm::StoreInst>(EmittingInstruction);
+  const auto *Call =
+      llvm::dyn_cast_or_null<llvm::CallBase>(EmittingInstruction);
+  if ((!Load || Load->getPointerOperand() != Ptr) &&
+      (!Store || Store->getPointerOperand() != Ptr) &&
+      (!Call || Call->getCalledOperand() == Ptr))
     return std::nullopt;
   // Match the wider view first, keeping a nested record at its own start.
   if (auto Member = typedRecordAccess(Ptr, sizeof(uint64_t),
@@ -3699,19 +3716,11 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
   auto PeelCast = [&](const llvm::Value *Cur, bool HideCasts) {
     std::set<const llvm::Value *> CastSeen;
     while (Cur && CastSeen.insert(Cur).second) {
-      if (const auto *I2P = llvm::dyn_cast<llvm::IntToPtrInst>(Cur)) {
-        if (HideCasts)
-          Mark(Cur);
-        Cur = I2P->getOperand(0);
-        continue;
-      }
-      if (const auto *P2I = llvm::dyn_cast<llvm::PtrToIntInst>(Cur)) {
-        if (HideCasts)
-          Mark(Cur);
-        Cur = P2I->getOperand(0);
-        continue;
-      }
       if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Cur)) {
+        // A pointer-sized load can still be narrowed or converted before
+        // it supplies the table address or the call target.
+        if (!Cast->isNoopCast(CurMod->getDataLayout()))
+          break;
         if (HideCasts)
           Mark(Cur);
         Cur = Cast->getOperand(0);
@@ -3819,8 +3828,11 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
   }
   uint64_t Off = 0;
   const llvm::Value *Vtbl = nullptr;
+  // The folded slot uses addition. An OR denotes that offset only when
+  // none of its set bits can already be set in the table address.
   if (BO && (BO->getOpcode() == llvm::Instruction::Add ||
-             BO->getOpcode() == llvm::Instruction::Or)) {
+             (BO->getOpcode() == llvm::Instruction::Or &&
+              llvm::cast<llvm::PossiblyDisjointInst>(BO)->isDisjoint()))) {
     Mark(BO);
     if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(BO->getOperand(1))) {
       Off = CI->getZExtValue();
@@ -4754,10 +4766,15 @@ std::string LLVMCWriter::castStr(unsigned Opcode, const std::string &Src,
   const unsigned PointerWidth = CurMod->getDataLayout().getPointerSizeInBits(0);
   if (Opcode == llvm::Instruction::PtrToInt && DstWidth != PointerWidth)
     return Normalize(Cast("uintptr_t", Src), DstTy);
-  if (Opcode == llvm::Instruction::IntToPtr && SrcWidth < PointerWidth)
-    // LLVM zero-extends a narrow integer address. Preserve its unsigned
-    // bit pattern before converting to the host's pointer-sized carrier.
-    return Cast(Dst, Cast("uintptr_t", Normalize(Src, SrcTy)));
+  if (Opcode == llvm::Instruction::IntToPtr && SrcTy->isIntegerTy()) {
+    // Zero-extend a narrow address or keep just the low bits of a wide
+    // one. The target address space sets the width before the C cast.
+    auto *Word = CurMod->getDataLayout().getIntPtrType(DstTy);
+    if (SrcTy != Word) {
+      auto *Bits = SrcWidth < Word->getIntegerBitWidth() ? SrcTy : Word;
+      return Cast(Dst, Cast("uintptr_t", Normalize(Src, Bits)));
+    }
+  }
   // LLVM integer values have no signed type; their C storage is unsigned.
   // Interpret the source bits before a numeric floating conversion, and
   // convert a signed floating result before normalizing its integer bits.

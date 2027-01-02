@@ -767,8 +767,8 @@ void WorkspaceScreen::showOptions(int focus) {
     if (choice) {
       Choices.back().Trailing = display;
       Choices.back().Aliases = display;
-    } else if (row.Path == PathKind::File)
-      Choices.back().FullTitle = text.simplified();
+    } else if (!text.isEmpty())
+      Choices.back().FullTitle = display;
   }
   choose("F5   " + Sheet.ApplyLabel, [this] { applyOptions(); });
 }

@@ -517,6 +517,8 @@ inline constexpr size_t kSwiftVirtualCallsBudget = 16384;
 inline constexpr size_t kSwiftVirtualCallsNativeSelfCallsBudget = 1U << 18;
 
 // lib/loader/discovery/ARM/FunctionDiscoveryARM.cpp
+/// Halfwords in a Thumb return proof, including the direct callees it checks.
+inline constexpr size_t kThumbSavedLinkHalfwords = 4096;
 inline constexpr size_t kFunctionDiscoveryARMMaxDiscoveredInstructions =
     4'000'000;
 /// How many instructions the loader reads in a straight line from the address

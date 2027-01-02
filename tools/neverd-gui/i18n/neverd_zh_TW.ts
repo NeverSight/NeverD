@@ -1522,6 +1522,10 @@
         <translation>長度</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>大小</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>名稱</translation>
     </message>
@@ -6053,6 +6057,10 @@ Double-click to go to the declaration.</source>
         <translation>開啟檔案時自動套用內建簽章</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1 中沒有內建簽章庫</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>從執行檔旁的 signature 資料夾比對簽章。</translation>
     </message>
@@ -7217,6 +7225,20 @@ After:
         <translation>有可用更新</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>NeverD 更新</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>下載的安裝程式未通過 SHA-256 驗證。已取消更新，現有安裝未變更。</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>無法啟動 NeverD 更新：%1
+現有安裝未變更。</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>更新</translation>
     </message>
@@ -8031,6 +8053,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>%1 中沒有內建簽章庫</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>無法開啟 %1：%2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>請先開啟檔案，再套用內建簽章</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>未知錯誤</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -9831,8 +9865,56 @@ Original target: %1</source>
         <translation>找到 MAP 檔案</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>是否仍然載入 MAP 檔案？</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>MAP 檔案與目前的建置不符</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>略過 MAP</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>仍要載入</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>載入 MAP</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · %2 個名稱</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>MAP 時間戳記</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>輸入檔時間戳記</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 位元組</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>區段</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>MAP 檔案</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>輸入檔</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>位於程式碼範圍外的函式</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 / %2</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>
@@ -17044,6 +17126,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
         <translation>下載的檔案與 SHA256SUMS 不符。</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>下載的安裝程式未通過 SHA-256 驗證。已取消更新，現有安裝未變更。</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>無法驗證軟體套件簽章：%1</translation>
     </message>
@@ -17074,6 +17160,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
     <message>
         <source>Windows portable archive</source>
         <translation>Windows 可攜封存</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Windows 安裝套件</translation>
     </message>
     <message>
         <source>Linux portable archive</source>
@@ -17150,6 +17240,10 @@ Install with: %2</source><translation>已下載的軟體包：%1
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>找不到簽名庫。要下載到下列位置嗎？</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>找不到簽名庫。要下載到下列位置嗎？（%1）</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

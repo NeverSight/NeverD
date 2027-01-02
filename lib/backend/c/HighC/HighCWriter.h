@@ -537,10 +537,10 @@ public:
   bool tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
                           int Indent);
   /// The control statement joined by the function's last return, if any.
-  static const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body);
+  const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body) const;
   /// Print a terminal choice's result where each arm produces it.
   bool tryWriteFinalChoice(const HighStmt &Choice, const HighStmt &Ret,
-                           int Indent);
+                           int Indent, const HighStmt *Check = nullptr);
   /// Print the parts of \p E that do something, whose value nothing uses.
   void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
@@ -788,6 +788,9 @@ public:
     std::string Thunk;
     std::string Pad;
     va_t Landing = 0;
+    /// Only the grouping of distant failure transfers uses this key.
+    /// Landing and Pad remain the entries for this particular call.
+    va_t RunTarget = 0;
     /// An operand the argument record carries: the call's operand at
     /// \p Index (an indirect target at the operand count), in \p Field of
     /// type \p Type.
@@ -832,6 +835,7 @@ public:
                              size_t First = 0);
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
+  void collectItaniumRunTargets();
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
   bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
                            size_t &NextGroup);
@@ -2172,8 +2176,8 @@ public:
   /// What each i386 stdcall routine the image imports pops, by its import
   /// name (c_library::stdcallImportPops).
   c_library::ImportPops StdcallImportPops;
-  /// Callees with a call that never returns (HighExpr::DoesNotReturn); their
-  /// declarations say so, as for a routine the name list knows.
+  /// Direct callees whose declarations carry the unit's noreturn proof.
+  /// A stop on only some calls stays on those statements instead.
   std::set<std::string> NoReturnCallTargets;
   /// Call identifiers that name an import's slot (importSlotIdentifier):
   /// declared as function pointers, linked by their own names.
@@ -2332,9 +2336,15 @@ public:
   std::set<X87CHelper> X87Helpers;
   std::map<std::tuple<Intrinsic, uint32_t, NdMemoryAddressSpace>, std::string>
       X87ContextHelperNames;
+  // Signed IDIV guards by divisor width in bytes. The first use
+  // leaves an empty name so a lone check stays inline.
+  std::map<unsigned, std::string> X86SignedDivideChecks;
   std::map<std::pair<Intrinsic, unsigned>, std::string> X86FPStateHelpers;
   /// Raises a Windows program's divide error; empty where no division needs it.
   std::string X86DivideErrorHelper;
+  /// The two GBA division services differ only in the order of the inputs.
+  std::string GBADivisionHelper;
+  std::string GBASqrtHelper;
   std::map<std::pair<Intrinsic, unsigned>, std::string> MIPSScalarHelpers;
   bool UsesX87Extended = false;
   /// Checked addition of the dynamic frame's outgoing call storage.
@@ -3257,6 +3267,8 @@ public:
   /// The C type \p Type of a prototype on this target: `WINAPI` is stdcall
   /// on 32-bit x86 and nothing elsewhere.
   std::string prototypeType(std::string_view Type) const;
+  /// The final C expression of an instruction whose result is unused.
+  std::string discardedIntrinsicText(const HighExpr &E, std::string Text) const;
   /// The call a statement makes for its effect alone, whose result no
   /// conversion prints.
   const HighExpr *StatementCall = nullptr;
@@ -3265,7 +3277,7 @@ public:
     const HighExpr *Outer = std::exchange(StatementCall, &E);
     std::string Text = exprStr(E);
     StatementCall = Outer;
-    return Text;
+    return discardedIntrinsicText(E, std::move(Text));
   }
   /// The image's function symbols by address, which noteFunctionAddress()
   /// reads: those the emitter prepared for the image when it did, else the

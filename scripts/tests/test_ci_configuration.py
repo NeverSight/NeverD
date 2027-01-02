@@ -711,6 +711,18 @@ find() { return 0; }
             with self.subTest(report=report):
                 self.assertLess(gui.index(f"build-gui/ci-diagnostics/{report},txt"), contracts)
 
+    def test_native_workbench_filters_name_existing_slots(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        source = (ROOT / "tools/neverd-gui/tests/WorkbenchTests.cpp").read_text(encoding="utf-8")
+        slots = set(re.findall(r"\bvoid\s+(\w+)\(\)", source))
+        # Both the shell array and the multiline commands end the case list
+        # with QtTest's first output option.
+        filters = re.findall(r"build-gui/bin/neverd-gui-tests\s+(.*?)\s+-o\s",
+                             gui.replace("\\\n", " "), re.DOTALL)
+        self.assertTrue(filters)
+        for cases in filters:
+            self.assertEqual(sorted(set(cases.split()) - slots), [])
+
     def test_x11_gestures_share_the_private_desktop_launcher(self):
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
         for name in ("Verify native docking drags", "Verify native Quick Start lifecycle"):
@@ -1239,6 +1251,13 @@ find() { return 0; }
             self.assertRegex(prebuild, rf"&{key}(?: \|)?\n")
             self.assertIn(f"*{key}\n", profile)
         self.assertIn("SCCACHE_MULTILEVEL_CHAIN: disk,gha", prebuild)
+        cache = prebuild.split("- &ci-cache\n", 1)[1].split("\n      - ", 1)[0]
+        version = re.search(r"version: 'v(\d+)\.(\d+)\.(\d+)'", cache)
+        self.assertIsNotNone(version)
+        self.assertGreaterEqual(
+            tuple(map(int, version.groups())), (0, 18, 0),
+            "A read-only GHA level must not disable writes to the disk artifact",
+        )
         self.assertIn("SCCACHE_IDLE_TIMEOUT: '0'", prebuild)
         self.assertIn("SCCACHE_IGNORE_SERVER_IO_ERROR: '1'", prebuild)
         backend = self.workflow_step_containing(prebuild, "--target x86_64-softmmu")

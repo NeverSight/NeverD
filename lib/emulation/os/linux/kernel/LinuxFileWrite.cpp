@@ -39,7 +39,7 @@ LinuxFiles::MutableFile &LinuxFiles::mutableFile(const std::string &Path) {
       F.Metadata = Options->Metadata.at(Path);
       for (uint64_t Page = 0; Page * MemoryFilePageSize < F.Bytes.size();
            ++Page)
-        F.AllocatedPages.insert(Page);
+        F.DataPages.insert(Page);
     }
   }
   return F;
@@ -71,22 +71,30 @@ bool LinuxFiles::touchWrite(MutableFile &File, ProcessResult &Result) {
   return true;
 }
 
+void LinuxFiles::MutableFile::refreshAllocation() {
+  assert(Metadata && "allocation tracking requires file metadata");
+  Metadata->Size = Bytes.size();
+  Metadata->Blocks =
+      (DataPages.size() + ReservedPages.size()) * (PageSize / 512);
+}
+
 // File length belongs to the inode. Leave every open description's cursor
-// unchanged, even if it now points past EOF. Growth creates a sparse hole.
+// unchanged, even if it now points past EOF. New, unallocated pages are holes.
 bool LinuxFiles::resizeFile(MutableFile &File, uint64_t Length,
                             ProcessResult &Result) {
   if (!touchWrite(File, Result))
     return false;
+  // Growth retains reservations beyond EOF. Even an equal-size truncate
+  // drops complete pages beyond the requested length on tmpfs.
+  if (File.Metadata && Length <= File.Bytes.size()) {
+    const auto First = (Length + File.PageSize - 1) / File.PageSize;
+    for (auto *Pages : {&File.DataPages, &File.ReservedPages})
+      Pages->erase(Pages->lower_bound(First), Pages->end());
+  }
   File.Bytes.resize(Length, 0);
   File.Changed = true;
-  if (File.Metadata) {
-    auto &Pages = File.AllocatedPages;
-    Pages.erase(Pages.lower_bound((Length + MemoryFilePageSize - 1) /
-                                  MemoryFilePageSize),
-                Pages.end());
-    File.Metadata->Size = Length;
-    File.Metadata->Blocks = Pages.size() * MemoryFileBlocksPerPage;
-  }
+  if (File.Metadata)
+    File.refreshAllocation();
   return true;
 }
 
@@ -99,7 +107,7 @@ LinuxFiles::truncateFile(ServiceKind Kind, uint64_t Target, uint64_t Length,
 
   const std::string *Identity = nullptr;
   if (Kind == ServiceKind::Ftruncate) {
-    auto I = Descriptors.find(uint32_t(Target));
+    auto I = findIO(uint32_t(Target));
     if (I == Descriptors.end())
       return Reply(uint64_t(0) - BadDescriptor);
     if (const auto *S = std::get_if<Stream>(I->second.get())) {
@@ -151,6 +159,13 @@ LinuxFiles::truncateFile(ServiceKind Kind, uint64_t Target, uint64_t Length,
   if (!Limit)
     return unsupported(Result,
                        "memory-file write requires an explicit reservation");
+  if (auto I = MutableFiles.find(*Identity);
+      I != MutableFiles.end() && I->second.Seals) {
+    const auto &File = I->second;
+    if ((Length < File.Bytes.size() && (*File.Seals & SealShrink)) ||
+        (Length > File.Bytes.size() && (*File.Seals & SealGrow)))
+      return Reply(uint64_t(0) - PermissionDenied);
+  }
   if (Length > *Limit)
     return unsupported(Result,
                        "memory-file truncation exceeds explicit reservation");
@@ -159,18 +174,111 @@ LinuxFiles::truncateFile(ServiceKind Kind, uint64_t Target, uint64_t Length,
   return Reply(0);
 }
 
+// Only tracked, bounded tmpfs files have the page and timestamp state
+// needed for preallocation and hole punching. The shared cursor is untouched.
+std::optional<uint64_t> LinuxFiles::fallocateFile(uint32_t FD, uint32_t Mode,
+                                                  uint64_t Offset,
+                                                  uint64_t Length,
+                                                  ProcessResult &Result) {
+  auto I = findIO(FD);
+  if (I == Descriptors.end())
+    return uint64_t(0) - BadDescriptor;
+  if (!Length || Offset > MaxSignedIOSize || Length > MaxSignedIOSize)
+    return uint64_t(0) - InvalidArgument;
+
+  // vfs_fallocate checks incompatible modes before the descriptor access mode.
+  const uint32_t Operation = Mode & ~uint32_t(FallocateKeepSize);
+  const bool KeepSize = Mode & FallocateKeepSize;
+  switch (Operation) {
+  case 0:
+  case FallocateUnshareRange:
+  case FallocateZeroRange:
+    break;
+  case FallocatePunchHole:
+    if (!KeepSize)
+      return uint64_t(0) - OperationNotSupported;
+    break;
+  case FallocateInsertRange:
+  case FallocateCollapseRange:
+    if (KeepSize)
+      return uint64_t(0) - OperationNotSupported;
+    break;
+  default:
+    return uint64_t(0) - OperationNotSupported;
+  }
+  if (auto *Pipe = std::get_if<OpenPipe>(I->second.get()))
+    return uint64_t(0) - (Pipe->reader() ? BadDescriptor : IllegalSeek);
+  if (std::holds_alternative<OpenDirectory>(*I->second) ||
+      std::holds_alternative<OpenProcFile>(*I->second))
+    return uint64_t(0) - BadDescriptor;
+  const auto *F = std::get_if<OpenFile>(I->second.get());
+  if (!F)
+    return unsupported(Result, "fallocate requires a modeled file type");
+  if (!(F->Flags & 3))
+    return uint64_t(0) - BadDescriptor;
+  if (Length > MaxSignedIOSize - Offset)
+    return uint64_t(0) - FileTooLarge;
+  const uint64_t End = Offset + Length;
+  const auto Limit = fileWriteLimit(F->Path);
+  if (!Limit || !tracksFileMetadata(F->Path))
+    return unsupported(Result, "fallocate requires a tracked memory file");
+  if (Operation != 0 && Operation != FallocatePunchHole)
+    return uint64_t(0) - OperationNotSupported;
+  auto &File = mutableFile(F->Path);
+  if (File.Seals) {
+    if (Operation == FallocatePunchHole
+            ? (*File.Seals & (SealWrite | SealFutureWrite)) != 0
+            : ((*File.Seals & SealGrow) && End > File.Bytes.size()))
+      return uint64_t(0) - PermissionDenied;
+  }
+  if (!Operation && End > *Limit)
+    return unsupported(Result, "fallocate exceeds explicit reservation");
+  if (!touchWrite(File, Result))
+    return std::nullopt;
+  File.Changed = true;
+  const uint64_t PageSize = File.PageSize;
+  if (Operation == FallocatePunchHole) {
+    // The ends of partially covered pages keep their allocation. Remove
+    // complete pages even if they were reserved past the current EOF.
+    const uint64_t Size = File.Bytes.size();
+    if (Offset < Size)
+      std::fill(File.Bytes.begin() + Offset,
+                File.Bytes.begin() + std::min(End, Size), 0);
+    const uint64_t First = (Offset + PageSize - 1) / PageSize,
+                   Last = End / PageSize;
+    if (First < Last)
+      for (auto *Pages : {&File.DataPages, &File.ReservedPages})
+        Pages->erase(Pages->lower_bound(First), Pages->lower_bound(Last));
+  } else {
+    if (!KeepSize && End > File.Bytes.size())
+      File.Bytes.resize(End, 0);
+    for (uint64_t Page = Offset / PageSize; Page <= (End - 1) / PageSize;
+         ++Page) {
+      // shmem_get_folio_gfp initializes an existing unwritten page on
+      // a second allocation, even when the overlap is only one byte.
+      if (File.ReservedPages.erase(Page))
+        File.DataPages.insert(Page);
+      else if (!File.DataPages.contains(Page))
+        File.ReservedPages.insert(Page);
+    }
+  }
+  File.refreshAllocation();
+  return 0;
+}
+
 void LinuxFiles::allocateWrittenPages(MutableFile &File, uint64_t Begin,
                                       uint64_t Size) {
   if (!File.Metadata || !Size)
     return;
-  for (uint64_t Page = Begin / MemoryFilePageSize;
-       Page <= (Begin + Size - 1) / MemoryFilePageSize; ++Page)
-    File.AllocatedPages.insert(Page);
-  File.Metadata->Size = File.Bytes.size();
-  File.Metadata->Blocks = File.AllocatedPages.size() * MemoryFileBlocksPerPage;
+  for (uint64_t Page = Begin / File.PageSize;
+       Page <= (Begin + Size - 1) / File.PageSize; ++Page) {
+    File.ReservedPages.erase(Page);
+    File.DataPages.insert(Page);
+  }
+  File.refreshAllocation();
 }
 bool LinuxFiles::handlesWrite(uint32_t FD) const {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return false;
   const auto &D = *I->second;
@@ -195,7 +303,7 @@ llvm::Expected<std::optional<uint64_t>> LinuxFiles::writeDescriptor(
     return unsupported(Result, FileInputsMissing);
   const uint32_t FD = Event.Arguments[0];
   const uint64_t Address = Event.Arguments[1], Size = Event.Arguments[2];
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   if (auto *Socket = std::get_if<OpenSocket>(I->second.get())) {
@@ -274,14 +382,33 @@ LinuxFiles::writeFile(OpenFile &F, llvm::ArrayRef<WriteBuffer> Buffers,
   auto &Object = MutableFiles.at(F.Path);
   uint64_t Position = (F.Flags & OpenAppend) ? Object.Bytes.size() : F.Offset;
   Size = std::min(Size, Layout.maxReadWriteCount());
+  bool Denied = false;
+  if (Size && Object.Seals) {
+    const auto Seals = *Object.Seals;
+    Denied = Seals & (SealWrite | SealFutureWrite);
+    if (!Denied && (Seals & SealGrow) &&
+        Position + Size > Object.Bytes.size()) {
+      // shmem_write_begin checks each destination page. A short final page
+      // extending beyond EOF fails as a unit, even across iovec boundaries.
+      const uint64_t End =
+          Object.Bytes.size() / Object.PageSize * Object.PageSize;
+      if (Position >= End)
+        Denied = true;
+      else
+        Size = End - Position;
+    }
+  }
   const auto Limit = *fileWriteLimit(F.Path);
-  if (Size && (Position > Limit || Size > Limit - Position))
+  if (Size && !Denied && (Position > Limit || Size > Limit - Position))
     return unsupported(Result,
                        "memory-file write exceeds explicit reservation");
   // The selected noatime memory-file provider performs its timestamp update
-  // before copying data, including a nonempty write that later faults.
+  // before copying data. shmem checks seals in write_begin, after
+  // file_update_time, even when no page can be written.
   if (Size && !touchWrite(Object, Result))
     return Reply();
+  if (Denied)
+    return Reply(uint64_t(0) - PermissionDenied);
   uint64_t Done = 0;
   for (const auto &Buffer : Buffers) {
     uint64_t Copied = 0;

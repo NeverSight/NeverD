@@ -79,11 +79,19 @@ by `__sw_hweight64`. The output shows the low and high words separately.
   must have an `ANDROID!` header version 0–4 and a complete, nonempty kernel.
   The loader ignores ramdisk contents and does not verify AVB, unpack
   `vendor_boot` or interpret `init_boot` as a kernel.
+  Android v0 and v1 may carry an arm64 [`Image.gz` followed by DTBs](https://source.android.com/docs/core/architecture/bootloader/dtb-images).
+  They can also contain an [`Image.lz4-dtb`](https://android.googlesource.com/kernel/msm/+/android-msm-marlin-3.18-oreo/build.config).
+  Both files work on their own. `linux_boot.payload_size` counts the
+  compressed kernel through its last checksum or length trailer. The
+  input digest covers the complete file, including the trees.
 * An [x86 bzImage](https://docs.kernel.org/arch/x86/boot.html) needs a
   Linux setup header, high-load flag and boot protocol 2.08 or later. The
   protected payload's own offset and length select the ELF stream. Physical
   entry addresses are translated using the loaded segments and executable
-  section evidence.
+  section evidence. A single executable segment may also map read-only
+  data. On i386 and x86-64, padding and data-pointer scans check the code
+  section and skip ranges already claimed by function symbols, import
+  stubs or unwind records.
 * [Unified Kernel Images](https://uapi-group.org/specifications/specs/unified_kernel_image/)
   can supply a single file-backed `.linux` section. The loader validates
   its bounds and the inner architecture. It also accepts an
@@ -104,9 +112,12 @@ by `__sw_hweight64`. The output shows the low and high words separately.
   `near_dram_base` describe the Image flags. `page_size` is present only
   for an explicit 4096, 16384 or 65536 byte page granule. The enclosing
   Android boot header's alignment describes the container.
-* Recognized codecs include gzip, bzip2, Linux legacy LZ4, Zstandard, XZ
-  and legacy LZMA. A standalone stream must contain an arm64 Image or Linux
-  module. The [arm64 Image.bz2 build](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/Makefile)
+* Recognized codecs include gzip, bzip2, Linux legacy LZ4, standard
+  [LZ4 frames](https://github.com/lz4/lz4/blob/dev/doc/lz4_Frame_format.md),
+  Zstandard, XZ and legacy LZMA. An LZ4 frame (`lz4-frame`) can use linked
+  or independent blocks. NeverD checks its descriptor, declared size and
+  any block or content checksums. External dictionaries are unsupported.
+  A standalone stream must contain an arm64 Image or Linux module. The [arm64 Image.bz2 build](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/Makefile)
   produces a standalone stream. For an [x86 bzImage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/boot/compressed/Makefile)
   with a bzip2 payload, NeverD also checks the length appended by Kbuild.
   The build needs a static bzip2 library suitable for linking into the
@@ -387,8 +398,8 @@ Choose up to 256 distinct `--node` paths. Use either a text index up
 to 32 MiB or up to 64 `--module` files. The latter mode also shows
 firmware declarations for each file. The matcher normalizes hyphens
 to underscores and supports `*` and `?` in OF aliases. It rejects
-bracket expressions and escapes. It ignores other bus aliases,
-built-in drivers and host configuration.
+bracket expressions and escapes. This query ignores other bus aliases
+and host configuration. Use `--builtin-modinfo` to query built-in drivers.
 
 The third command requires one available node and one matching
 module name. It checks the actual file's `.modinfo` before following
@@ -486,8 +497,36 @@ verifies its module name and, for an alias, checks its own `.modinfo`.
 With `--modules-alias` alone, the query can see only declared aliases.
 Add `--module-dir` to include direct names and `directory_matches`, or use
 `--module` to check specific files instead of an index. The query does not
-apply host configuration, resolve built-ins, load code or change a replay
-result. Use `--modalias` for device requests such as `pci:…`.
+apply host configuration, load code or change a replay result. Use `--modalias` for device requests such as `pci:…`.
+
+### Look up drivers built into the kernel
+
+Use [`modules.builtin.modinfo`](https://docs.kernel.org/kbuild/kbuild.html#modules-builtin-modinfo)
+from the same kernel build. Kbuild prefixes each field with the built-in
+module name. This index can answer a `--node`, `--modalias` or
+`--request-name` query even when there is no separate `.ko`.
+
+```sh
+python3 scripts/match_linux_drivers.py --builtin-modinfo /gki/modules.builtin.modinfo \
+  --modalias platform:xhci-hcd
+python3 scripts/match_linux_drivers.py --package /images/modules.tar \
+  --package-builtin 6.12.0-gki/modules.builtin.modinfo --request-name xhci-hcd
+```
+
+For example, the Android 16 GKI 6.12 build declares `platform:xhci-hcd`
+on `xhci_plat_hcd`. The first query reports the original alias, the
+normalized name, `builtin: true` and the declared `module_files` and
+`firmware` strings. The arrays can be empty. Repeated values appear only
+once, in declaration order. A direct name takes precedence over a request
+alias. The matcher never opens paths from metadata.
+
+With `--package-builtin` alone, select a package with exactly one such
+index under `--package-root`. Supply an exact relative path if the package
+has multiple releases. A built-in query reads only that index and does
+not merge it with `modules.alias` or stage a module. The input must fit in
+32 MiB and contain NUL-terminated fields. The index identifies drivers in the
+build. Establishing whether the device bound to a driver requires separate
+evidence.
 
 ### Read DLKM partitions from an Android super image
 
@@ -693,12 +732,23 @@ to the next block boundary (a power of two from 512 bytes to 64 KiB).
 The listed size excludes this padding. Trees in the list remain contiguous,
 and declared DTB extents in boot images still require an exact fit.
 A container holds up to 256 trees. Supply a zero-based `--dtb-index` for
-multiple entries. The vendor ramdisk index is independent. The reader
-does not search the kernel for appended trees.
+multiple entries. The vendor ramdisk index is independent.
+
+For a standalone arm64 `Image.gz-dtb`, `Image.lz4-dtb` or the kernel field
+of Android boot v0/v1, the first DTB must follow one gzip member, one LZ4
+frame or the final legacy LZ4 block. The legacy stream may end in a zero
+word or the exact expanded size in little-endian bytes. The Python tree
+reader needs the `lz4` package for either LZ4 format. The list must fill
+the rest of that field or file. Padding, a second stream, unrelated
+suffixes and a tree in the ramdisk cannot supply a DTB.
+Both the input field and expanded kernel are limited to 512 MiB.
+`--list-dtbs` reports offsets in the original file. Reuse the same path
+with `--dtb` and select a tree with `--dtb-index`.
 
 To see the available indexes without applying any overlays, run
 
 ```sh
+python3 scripts/linux_device_tree.py /images/Image.gz-dtb --list-dtbs
 python3 scripts/linux_device_tree.py /images/vendor_boot.img --list-dtbs
 python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
 ```
@@ -841,11 +891,46 @@ File patch overlays on the wrapper are rejected.
 
 Stripped x86 ELF recovery checks kallsyms token, index, marker, address and
 name streams together. Validated exports and independent instruction and
-section evidence distinguish callable entries from objects. Kernel exports
-come from ordered `__ksymtab` and `__ksymtab_gpl` records. For arm64 flat
-images recovered boundary symbols locate those tables and their CRC arrays
-inside read-only storage. Some Linux 6.1 and later kernels include only
-text kallsyms. When the kernel version and read-only interval are known,
+section evidence distinguish callable entries from objects. A stripped
+i386 or x86-64 kernel can also identify a function through one `T` or `t`
+label in file-backed executable `.text` and exactly one matching function
+definition in a read-only `.BTF` section. This covers local names such as
+`put_dec_full8` on GKI builds without profiling markers. Weak or repeated
+labels, declarations and malformed tables supply no such evidence. The
+loader keeps the original address and does not infer a body length or
+publish a new export.
+
+Kernel exports come from ordered `__ksymtab` and `__ksymtab_gpl` records.
+On flat arm64 images the recovered linker boundaries locate these tables
+and their CRC arrays in read-only storage. Older images such as Android
+3.18 can use [two absolute pointers](https://github.com/torvalds/linux/blob/v3.18/include/linux/export.h)
+per entry. NeverD translates both pointers from the verified `_text`
+address to the loaded image. The value can identify zero-filled storage
+inside the boot allocation. The name must point into the file-backed
+string pool. These records have no namespace. On 3.18, each optional
+CRC occupies the low 32 bits of a zero-extended 64-bit slot. If the pointer
+and relative formats both match, the loader rejects the table.
+
+In some Android 4.4 and 4.9 kernels the export slots are initially zero.
+NeverD checks the [early arm64 relocation loop](https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/head.S)
+in `__relocate_kernel` or `__primary_switch`, its offset and size literals,
+and the link address against kallsyms. It resolves contiguous public and
+GPL tables in a temporary copy. Every pointer and 64-bit version slot needs
+one matching `R_AARCH64_RELATIVE`, including a zero CRC. A missing record,
+overlap, duplicate or conflicting on-disk value invalidates both tables.
+This query leaves the image unchanged. Kernel execution separately validates
+the other boot relocations.
+
+Later kernels can use [32-bit CRC slots](https://github.com/torvalds/linux/blob/v4.14/include/linux/export.h)
+alongside relocated 64-bit pointer pairs. For this layout the export
+query reads the embedded configuration. Both tables need exactly one
+32-bit word per export, `CONFIG_MODVERSIONS=y` and no enabled
+`CONFIG_MODULE_REL_CRCS`. The words are read directly. An `R_AARCH64_ABS32`
+at a version word is accepted only once, with symbol index, addend and
+stored value all zero. Missing or damaged configuration and relative
+CRC references leave this layout unsupported.
+
+Some Linux 6.1 and later kernels include only text kallsyms. When the kernel version and read-only interval are known,
 the loader can recover a unique pair of sorted PREL32 tables followed by
 one CRC per record and a contiguous string pool. Both runs must agree
 with independent text labels. Missing evidence, conflicting candidates or
@@ -973,6 +1058,17 @@ the same arm64 workload.
   targets prepares the mappings without calling an implicit boot entry.
   `cleanup:true` is valid only with `init_module` and no arguments. It
   calls `cleanup_module` only on a zero signed 32-bit initialization result.
+* Older arm64 EFI kernels can put code and data in a single writable
+  executable PE `.text` section. The entry branch normally targets the
+  section start. On older relocatable EFI and raw Images with a verified
+  early relocation loop, the header can branch to `_sinittext` instead.
+  In that layout `_stext` and the first regular code page must agree.
+  Both layouts require read-only bounds, `_sinittext`, `_einittext` and the
+  [initial thread union at the start of writable data](https://github.com/torvalds/linux/blob/v3.18/include/asm-generic/vmlinux.lds.h).
+  Permanent and init text pages are read/execute. Writable data and BSS
+  are read/write. Other pages in the section are read-only. A partial
+  final init page permits calls only within the text extent. Missing or
+  conflicting evidence leaves the combined section unsupported.
 * The checked CPU maps memory in 4 KiB units. A little-endian arm64 Image
   can still supply functions compiled for larger pages. For a direct call
   or a module with an Image provider, `kernel_page_size` reports the
@@ -1726,7 +1822,16 @@ At least two distinct relocated pointers must agree with recovered code
 labels. A zero addend at zero slide must leave a null pointer.
 The [arm64 early relocation loop](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/kernel/pi/relocate.c)
 uses in-place RELR addends, which require no change at zero slide.
-`relocations` counts explicit relative records. Duplicates, conflicting
+For the legacy literal loop, the `kimage_vaddr` field must match the
+[link origin before the text offset](https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/head.S).
+A 64-bit CRC slot must agree with an independently checked export version.
+Packed fields require all eight bytes in a single file-backed data object
+and a single writable mapping. A legacy raw Image ending before its page
+directories can use zero-filled data pages through the verified
+[boot allocation](https://github.com/torvalds/linux/blob/v4.9/Documentation/arm64/booting.txt).
+These pages count towards the RAM limit and contain no executable code.
+
+`relocations` counts explicit relative records. Overlaps, conflicting
 initial bytes and out-of-bounds fields reject the mapping. Literal slots
 are excluded from callable entries. Other boot-time changes, such as
 device setup and task initialization, remain outside the model.
@@ -1845,9 +1950,15 @@ functions never service a call.
 | `ns_to_timespec64` | Signed conversion with a normalized, nonnegative subsecond part |
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
-| `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
-| `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
+| `__netdev_alloc_skb` | [Receive buffer headroom](#reserve-network-receive-headroom) and a device pointer |
+| `__dev_kfree_skb_any`, `dev_kfree_skb_any_reason`, `__dev_kfree_skb_irq`, `dev_kfree_skb_irq_reason` | [Device packet release](#release-a-network-packet-with-irqs-masked) with a private completion queue |
+| `__alloc_skb`, `consume_skb`, `kfree_skb`, `kfree_skb_reason`, `sk_skb_reason_drop` | [Exclusive linear packets](#allocate-a-linear-packet-buffer) with `heap` and `skb_allocator` |
+| `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
+| `nla_memcpy`, `nla_strscpy`, `nla_strlcpy` | [Copy a Netlink attribute](#read-a-netlink-attribute) from a guest `nlattr` |
+| `nla_put`, `nla_put_64bit`, `nla_put_nohdr`, `nla_reserve`, `nla_reserve_64bit`, `nla_reserve_nohdr` | [Netlink attributes](#append-netlink-attributes) with `sk_buff_layout` |
+| `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink`, `skb_queue_purge`, `skb_queue_purge_reason` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
+| `__rcu_read_lock`, `__rcu_read_unlock` | [Preemptible RCU nesting](#track-preemptible-rcu-read-locks) in one guest task |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
 | `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest lists |
@@ -1856,6 +1967,10 @@ functions never service a call.
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
 | `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
+| Regulator lookup, voltage, current, load and enable counts | [Replay a regulator consumer](#replay-a-regulator-consumer) |
+| `regulator_bulk_*` and `devm_regulator_bulk_get*` | [Replay bulk regulator calls](#replay-bulk-regulator-calls) |
+| `__pm_runtime_*` and `pm_runtime_*` | [Replay runtime PM calls](#replay-runtime-pm-calls) |
+| `reset_control_*`, `__reset_control_get` and `__devm_reset_control_get` | [Replay reset control calls](#replay-reset-control-calls) |
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
@@ -1866,7 +1981,7 @@ functions never service a call.
 | `sscanf` | [Scan driver input using the kernel grammar and guest variadic ABI](#scan-formatted-driver-input) |
 | `simple_read_from_buffer`, `simple_write_to_buffer`, `memory_read_from_buffer` and user copies | [File offsets, short transfers and residual counts](#copy-between-module-and-user-buffers) |
 | `memcpy`, `memmove`, `memset`, `__memcpy`, `__memmove`, `__memset` | Guest RAM copy, move and fill, with overlap allowed for moves |
-| `memcmp`, `memchr`, `memchr_inv`, `memscan` | Bounded comparison and [byte searches](#parse-driver-strings) |
+| `memcmp`, `bcmp`, `memchr`, `memchr_inv`, `memscan` | Bounded comparison and [byte searches](#parse-driver-strings) |
 | `strlen`, `strnlen`, `strcmp`, `strncmp`, `strcasecmp`, `strncasecmp` | Lengths and comparisons using the kernel byte table |
 | `strchr`, `strchrnul`, `strrchr`, `strnchr`, `strstr`, `strnstr` | [Guest character and substring addresses](#parse-driver-strings) |
 | `strpbrk`, `strspn`, `strcspn`, `strsep`, `skip_spaces`, `strim` | Character sets, tokenization and whitespace |
@@ -1886,8 +2001,11 @@ functions never service a call.
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
 | `netdev_printk`, `netdev_emerg` through `netdev_info`, `__dynamic_netdev_dbg` | [Network device log](#inspect-network-device-logs) with the original interface pointer |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
+| `request_firmware_nowait` | [Deliver a firmware callback](#deliver-a-firmware-callback) |
+| `request_firmware_into_buf`, `request_partial_firmware_into_buf` | [Load firmware into a driver buffer](#load-firmware-into-a-driver-buffer) |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
-| `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
+| `schedule_timeout`, `schedule_timeout_interruptible`, `schedule_timeout_uninterruptible`, `schedule_timeout_killable`, `schedule_timeout_idle` | [Observed waits](#replay-driver-delays) returning the remaining ticks |
+| `msleep`, `msleep_interruptible`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
 | `sysfs_emit`, `sysfs_emit_at`, `sysfs_streq` | Page-bounded driver attributes and trailing newline comparisons |
 
 A standalone x86-64 [indirect thunk](https://github.com/torvalds/linux/blob/v6.12/arch/x86/lib/retpoline.S)
@@ -2082,6 +2200,10 @@ Addresses refer to guest RAM. A match at the end of a mapping does
 not require reading the next page. A search that still needs bytes
 from an inaccessible page stops the invocation.
 
+- [`bcmp`](https://github.com/torvalds/linux/blob/v6.12/lib/string.c#L646-L660)
+  compares exactly the requested range until a mismatch. A zero byte is
+  ordinary data. Only a zero result means equal. Use `memcmp` when the
+  sign matters. Both count two bytes per pair, including the first mismatch.
 - `memchr_inv` finds the first differing byte. An unsuccessful `memscan`
   returns the address just past the range. `strchrnul` returns the
   terminator address if the character is absent. For `strrchr(s, 0)`,
@@ -4713,6 +4835,316 @@ undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
 
+### Replay a regulator consumer
+
+Bind `I386-supplies-O2.ko`, `X64-supplies-O2.ko` or `AArch64-supplies-O2.ko`
+as `demo`. The driver checks a voltage range and a load, enables `vdd`,
+reads 1.8 V, disables it and releases the consumer. This example returns
+`0x2A` with seven calls consumed and no outstanding references.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_supplies",
+    "arguments": ["0x1230"],
+    "regulators": {
+      "transactions": [
+        {"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd","consumer":33},
+        {"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000},
+        {"op":"regulator_set_load","consumer":33,"load_uA":8000},
+        {"op":"regulator_enable","consumer":33},
+        {"op":"regulator_get_voltage","consumer":33,"value":1800000},
+        {"op":"regulator_disable","consumer":33},
+        {"op":"devm_regulator_put","consumer":33}
+      ]
+    }
+  }
+}
+```
+
+Use `regulators` for a standalone module without `kernel_id`. Supply
+1–4096 calls in order. [Single consumers](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)
+and `regulator_bulk` groups have independent histories.
+
+- Supply up to 4096 borrowed handles as `initial`, for example
+  `[{"consumer":88,"enabled":1}]`. The initial enable count defaults to zero
+  and is limited to 4096. The caller retains ownership.
+- `regulator_get`, `regulator_get_optional`, `regulator_get_exclusive` and
+  their `devm_` forms check the device and the supply name. Only unmanaged
+  lookups allow device zero. Return a distinct nonzero consumer or a positive
+  `errno` through 4095. Successful exclusive lookups may inherit one enable
+  reference via `"enabled":1`.
+- `regulator_set_voltage` takes `min_uV` and `max_uV`. For
+  `regulator_set_current_limit` use `min_uA` and `max_uA`. For
+  `regulator_set_load` use `load_uA`. These are nonnegative signed 32-bit
+  values. Record the actual `value` for `regulator_get_voltage` and
+  `regulator_get_current_limit` in the same units. `regulator_is_enabled`
+  reports a separate observed 0 or 1. A failed read takes `errno` only.
+- Successful `regulator_enable` and `regulator_disable` calls change the
+  consumer’s count by one. `regulator_put` and `devm_regulator_put` require
+  a matching owner and zero outstanding enables.
+- The [managed helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/devres.c)
+  `devm_regulator_get_enable`, `devm_regulator_get_enable_optional` and
+  `devm_regulator_get_enable_read_voltage` each keep one enabled consumer
+  on success. They take no consumer handle. The last also needs a voltage
+  `value` on success. The report includes these references in `live` and
+  `enabled` until the session ends. The host’s power state never changes.
+
+### Replay bulk regulator calls
+
+Load `I386-regulators-O2.ko`, `X64-regulators-O2.ko` or
+`AArch64-regulators-O2.ko` as `demo`. This standalone driver gets two
+supplies. Enable writes `-5` and `-22` into the two `ret` fields and returns
+the first error. The group stays disabled, so the driver can free it. The
+example returns `0x2C` with both consumer pointers cleared.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_regulators",
+    "arguments": ["0x1230", 1, 0],
+    "regulator_bulk": {
+      "layout": "supply-consumer-load-ret",
+      "transactions": [
+        {"op":"regulator_bulk_get","group":"aux","device":"0x1230",
+         "supplies":[{"name":"vdd","consumer":33},
+                     {"name":"vcc","consumer":34,"init_load_uA":350}]},
+        {"op":"regulator_bulk_enable","group":"aux","errors":[5,22]},
+        {"op":"regulator_bulk_free","group":"aux"}
+      ]
+    }
+  }
+}
+```
+
+Select the exact [regulator_bulk_data](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)
+field order. `prepare_linux_kernel.py --driver-layouts` can fill in the
+layout using BTF, including `--module-btf` for a driver with type data.
+For manual selection use `supply-consumer-ret` for the three-field form,
+`supply-load-consumer-ret` when `init_load_uA` precedes the consumer, or
+`supply-consumer-load-ret` when it follows the consumer. Load defaults
+to zero and is only accepted for the four-field forms.
+
+- Record 1–4096 calls in order without `kernel_id`. Each `regulator_bulk_get`,
+  `devm_regulator_bulk_get` or `devm_regulator_bulk_get_exclusive` names a
+  group of 1–64 supplies, up to 4096 supplies in total. Match the device,
+  names, order and nonnegative initial loads. Provide a distinct nonzero
+  consumer handle for each successful slot.
+- For a lookup failure supply a positive `errno` up to 4095. The zero-based
+  `failed_index` defaults to zero. Only earlier slots take handles. Their
+  pointer values remain visible after rollback, but no group is live.
+  Later calls on a live group must use the same array and consumers.
+- `regulator_bulk_enable` accepts one unsigned errno per slot in `errors`,
+  defaulting to all zeros. Only a complete success increments the group
+  count. A failed `regulator_bulk_disable` with a positive `errno` keeps
+  the count unchanged. `regulator_bulk_free` requires a disabled, unmanaged
+  group. Inspect `regulator_bulk.live` for live groups and `enabled` for
+  the sum of their outstanding enables. Managed handles remain bound for
+  the session. No regulator hardware or asynchronous work is run.
+
+### Replay runtime PM calls
+
+Load `I386-runtime_pm-O2.ko`, `X64-runtime_pm-O2.ko` or
+`AArch64-runtime_pm-O2.ko` as `demo`. The driver enables a suspended
+device, resumes it, releases references and defers one autosuspend.
+After a failed resume it drops the reference in guest code, restores
+active status and disables runtime PM. The entry returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_runtime_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "runtime_pm": {
+      "layout": {"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20},
+      "transactions": [
+        {"op":"__pm_runtime_set_status","device":"0x60000000","status":2},
+        {"op":"pm_runtime_enable","device":"0x60000000"},
+        {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"usage":0},
+        {"op":"__pm_runtime_idle","device":"0x60000000","flags":4,"usage":2},
+        {"op":"__pm_runtime_suspend","device":"0x60000000","flags":12,"defer":true},
+        {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":false},
+        {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":true},
+        {"op":"__pm_runtime_suspend","device":"0x60000000","flags":0,"usage":0},
+        {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"errno":5,"latch_error":true},
+        {"op":"__pm_runtime_set_status","device":"0x60000000","status":0,"usage":0},
+        {"op":"__pm_runtime_disable","device":"0x60000000","check_resume":true}
+      ]
+    }
+  }
+}
+```
+
+For a standalone module, supply one to 4096 ordered calls. Each names
+an exact `op` and a four-byte-aligned guest `device`. The optional `usage`
+checks the counter just before the call. Inlined `pm_runtime_get_noresume`
+and `pm_runtime_put_noidle` instructions update the same counter. A
+failed `pm_runtime_get_sync` retains a reference. The
+[resume-and-get wrapper](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/include/linux/pm_runtime.h)
+releases it on failure.
+
+All layout offsets are in bytes from `struct device`. The example uses
+a compact fixture. For a real module, `--driver-layouts` checks the direct
+imports and derives offsets from the selected BTF. Use `--module-btf`
+for matching module types. The counter must be a four-byte `atomic_t`,
+`disable_depth` the low three bits of a 32-bit word and `runtime_status`
+a four-byte enum. Omit `last_status` when absent. Include `runtime_error`.
+The model reads and updates the fields in guest memory, preserving other
+bits and checking writes before publishing the changes.
+
+- `pm_runtime_enable` and `__pm_runtime_disable` update nesting. The latter
+  requires the boolean `check_resume`. `__pm_runtime_set_status` accepts
+  `status` 0 (active) or 2 (suspended).
+- `__pm_runtime_resume`, `__pm_runtime_suspend` and `__pm_runtime_idle`
+  require `flags`. The low four bits denote asynchronous requests, no
+  waiting, get or put, and autosuspend. Resume excludes autosuspend.
+  An eligible asynchronous request leaves status unchanged. Use
+  `defer:true` for a synchronous idle or autosuspend observed to defer.
+- An optional positive `errno` models a failed synchronous callback.
+  For a failed resume also supply `latch_error` to record whether the
+  kernel keeps `runtime_error`. Error handling differs between
+  [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/drivers/base/power/runtime.c)
+  and [6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/drivers/base/power/runtime.c).
+  Callback `EACCES` on suspend or resume is outside the model.
+- For `pm_runtime_get_if_active`, set `ignore_usage_count` to the boolean
+  argument in the [older ABI](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/linux/pm_runtime.h).
+  Use `"implicit"` for the
+  [one-argument ABI](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/pm_runtime.h).
+  `pm_runtime_get_if_in_use` requires an existing positive count. Its
+  standalone import can only be paired with the one-argument ABI. Older
+  callers inline it as `pm_runtime_get_if_active(dev, false)`.
+
+This models a quiescent device with ordinary callbacks and no active
+parent or supplier dependencies. It does not run callbacks, schedule
+workers, expire timers, maintain accounting clocks or control hardware.
+Unbalanced releases, transitions in progress and unused callback outcomes
+stop the run. The report gives `transactions` and `consumed`.
+
+### Replay autosuspend policy
+
+Load `I386-runtime_pm-O2.ko`, `X64-runtime_pm-O2.ko` or
+`AArch64-runtime_pm-O2.ko` as `demo`. The driver holds one reference for
+a negative delay and a second while runtime PM is forbidden. It releases
+them independently. The entry returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_autosuspend",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "runtime_pm": {
+      "layout": {"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20,"autosuspend_delay":24},
+      "transactions": [
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":true},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-7,"usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":25,"defer":true},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":false},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":0},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1}
+      ]
+    }
+  }
+}
+```
+
+The four policy calls require `layout.autosuspend_delay`, a four-byte
+offset after `runtime_error`. This extended layout also declares bits 7
+(`runtime_auto`) and 11 (`use_autosuspend`) relative to the start of
+`disable_depth`. With `--driver-layouts`, the preparer checks the exact
+BTF bit positions and accepts unsigned word or boolean storage.
+
+- `delay` is a signed 32-bit number of milliseconds. A negative delay
+  blocks suspend only while `use` is true. Changing one negative delay
+  to another keeps the same reference.
+- Changing either setting can cause an immediate idle. For an active,
+  enabled device with no references, `"defer":true` records a positive
+  delay that has not expired. Otherwise eligible idle completes immediately.
+- `pm_runtime_forbid` and `pm_runtime_allow` are idempotent. Forbidding
+  can resume the device. Allowing it drops the reference and leaves the
+  asynchronous idle pending outside the replay.
+
+The model assumes successful policy callbacks. It preserves unrelated
+bits and stops on an unbalanced release or a deferral that cannot apply.
+
+### Replay reset control calls
+
+Load `I386-resets-O2.ko`, `X64-resets-O2.ko` or `AArch64-resets-O2.ko` as
+`demo`. The driver takes two references on the shared reset line and drops
+both before issuing a pulse. A provider error of `-EIO` restores the pulse
+count. The entry returns `0x2D` and leaves one managed handle live.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_resets",
+    "arguments": ["0x1230"],
+    "reset_controls": {
+      "get_abi": "booleans",
+      "transactions": [
+        {"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,"reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_deassert","reset":33},
+        {"op":"reset_control_status","reset":33,"status":0},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_assert","reset":33},
+        {"op":"reset_control_reset","reset":33,"errno":5}
+      ]
+    }
+  }
+}
+```
+
+- For a standalone module, supply 1–4096 ordered `transactions` and up to
+  4096 borrowed `initial` handles. Each nonzero handle identifies one live
+  line. The model covers single consumers. Bulk calls, multiple acquisitions
+  of the same live handle, automatic device teardown and hardware are outside
+  its scope.
+- For `__reset_control_get` and `__devm_reset_control_get` choose `get_abi`
+  from the module's actual declaration. [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/include/linux/reset.h)
+  uses `booleans` for shared, optional and acquired. [Linux 6.13](https://github.com/torvalds/linux/blob/v6.13/include/linux/reset.h)
+  uses `flags`. On i386 the trailing arguments follow the first three register
+  arguments on the stack. Both forms take a `device`, optional `connection`
+  (up to 256 bytes, omitted for NULL), `index` (default 0) and a `flags`
+  value. Use 0 for released exclusive, 4 for acquired exclusive or 1 for
+  shared. Add 2 for optional and, with the managed flags ABI, 8 to deassert
+  a shared or acquired line on success. Return a `reset` handle, 0 for an
+  absent optional line, or a positive `errno` (1–4095) for failure.
+- An initial record such as `{"reset":7,"flags":1,"deassert_count":2}`
+  accepts flags 0, 1 or 4. Only shared lines can start with a nonzero
+  `deassert_count` or `triggered_count` (at most 4096 each, mutually exclusive).
+  `reset_control_deassert` increments the first count and `reset_control_assert`
+  decrements it. `reset_control_reset` and `reset_control_rearm` use the second.
+  Only the first deassert or pulse and the last assert can report a provider
+  error. A failed pulse rolls back its increment.
+- Use `reset_control_acquire` and `reset_control_release` on exclusive lines.
+  A busy acquire takes `errno:16`. Operations driving a released line require
+  `errno:1`. `reset_control_status` takes a nonnegative `status` or an error.
+  `reset_control_put` drops an idle unmanaged acquisition. Null handles use
+  successful no-op calls. The report tracks `consumed`, `live`, `acquired` and
+  shared counts through the last call whose name and arguments matched.
+
 ### Replay clock consumer calls
 
 A standalone module can use `clocks` to replay a driver’s
@@ -4817,7 +5249,10 @@ a new `descriptor`. For failure give a positive `errno` up to 4095 and
 omit the descriptor. Only optional calls convert error 2 to null. Devices
 and descriptors are opaque nonzero guest pointers outside the error range.
 
-Later calls require a live `descriptor`. `gpiod_direction_input` and
+Later calls require a live `descriptor` except for
+[`gpiod_put(NULL)`](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib.c).
+Record that cleanup as `{"op":"gpiod_put","descriptor":0}`. It consumes
+one call and leaves the live count unchanged. `gpiod_direction_input` and
 `gpiod_direction_output` require `errno` (0 on success). Give the output
 `value` for the latter. `gpiod_get_value`, `gpiod_set_value` and their
 `_cansleep` forms use logical values 0 and 1. Omit `value` on a failed read.
@@ -6720,10 +7155,209 @@ module, check the layout against its own build.
 * `skb_trim` shortens a linear buffer. A length at least as large as
   the current length leaves the buffer unchanged.
 
+To check [`skb_copy_bits`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2776-L2866)
+with the same fixture, change `arguments` to `[9]`. This copies from the
+linear prefix and from headroom into a separate guest buffer. The signed
+offset is relative to `data`. Negative offsets may reach `head`. A nonempty
+copy must end by `tail`, even when the packet has fragments. A range
+beyond the total length returns `-EFAULT` without touching the destination.
+An in-range zero-length call returns zero without accessing the payload.
+A successful copy returns zero and preserves both cursors.
+
 The report includes the supplied layout, call counts and charged header
-bytes. Invalid geometry, insufficient room, length overflow and shrinking
-a fragmented buffer stop the call. These helpers move cursors only. They
-do not copy payloads, manage fragment storage or send network traffic.
+bytes. Each copied payload byte costs one read and one write. Invalid
+geometry, insufficient cursor space, length overflow and shrinking a
+fragmented buffer stop the call. Copying fragment bytes, overlapping
+source and destination ranges, reading before `head` and lengths outside
+the nonnegative signed 32-bit range also stop execution. These helpers
+operate only on guest RAM.
+
+### Allocate a linear packet buffer
+
+Standalone modules can use [`__alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L604-L650)
+on i386, x86-64 and arm64. Set `heap` and `skb_allocator`. With
+`prepare_linux_kernel.py --sk-buff`, a matching BTF source supplies both
+`sk_buff_layout` and `skb_allocator.layout`. Explicit offsets must agree.
+The latter layout gives byte offsets in `sk_buff`, except for `shared_size`
+(the size of `skb_shared_info`) and `dataref` (an offset in that record).
+`cloned` identifies the byte containing the clone and head flags.
+Omit `_nfct` or `active_extensions` if absent from the target type.
+
+Supply the target's [alignment](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L266-L268)
+and the **usable head capacity** in bytes for each exact request size.
+BTF alone does not tell us the allocation size class. List 1 to 4096 distinct
+requests, each with an aligned capacity at least as large as the request.
+Alignment is a power of two between the guest pointer size and 4096.
+The third argument must be zero and the NUMA node must be `-1`.
+An undeclared request stops execution. An exhausted heap returns null.
+
+The small layouts below belong to `X64-skb_alloc-O2.ko` and
+`AArch64-skb_alloc-O2.ko`. Bind either as `demo`. On success the guest
+returns `0x2A` and the heap reports four frees and no live objects.
+Use `[2]` to request a 4096-byte head plus metadata and check the null
+return path (`0x63`).
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_skb_cycle",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 165},
+    "sk_buff_layout": {
+      "size": 96, "len": 48, "data_len": 52,
+      "tail": 64, "end": 68, "head": 72, "data": 80
+    },
+    "skb_allocator": {
+      "alignment": 64,
+      "capacities": [{"size": 42, "capacity": 128}, {"size": 4096, "capacity": 4096}],
+      "layout": {
+        "sk": 16, "_skb_refdst": 24, "destructor": 32, "_nfct": 40,
+        "cloned": 56, "active_extensions": 57, "transport_header": 58,
+        "mac_header": 60, "truesize": 88, "users": 92,
+        "shared_size": 32, "dataref": 8
+      }
+    }
+  }
+}
+```
+
+One guest heap block holds the aligned header, linear head and aligned
+shared record. Their combined size is `truesize`. Both reference counts
+start at one. The initial data and tail point to the start of the head.
+The payload uses the heap fill policy. `consume_skb`, `kfree_skb`,
+`kfree_skb_reason` and [`sk_skb_reason_drop`](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L1251-L1258)
+(with a null socket) accept null buffers or exclusive allocations from
+this service. Unlink the packet before releasing it. Cloned or fragmented
+buffers, modified shared records, external owners, double frees and
+cross-allocator frees stop execution. This model has no slab cache,
+device delivery or drop tracing.
+
+### Release a network packet with IRQs masked
+
+For a single process-context caller, [`__dev_kfree_skb_any`](https://github.com/torvalds/linux/blob/v5.10/net/core/dev.c)
+and [`dev_kfree_skb_any_reason`](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L3213-L3241)
+check the guest mask at the call site. Enabled IRQs allow immediate release.
+A clear IF on i386 or x86-64, or a set DAIF.I on arm64, defers the release.
+[Checked arm64 starts with IRQs masked](#save-and-restore-interrupt-masks).
+`__dev_kfree_skb_irq` and `dev_kfree_skb_irq_reason` always defer. All four
+helpers accept null and otherwise require the same exclusive ownership as
+`consume_skb`.
+
+Deferred release needs `skb_allocator.layout.cb`, the byte offset of the
+48-byte control buffer. `--sk-buff` reads it from BTF when available.
+An older explicit layout without `cb` still permits immediate release.
+The guest writes the 32-bit reason to the start of `cb`, sets `users` to
+zero and prepends the packet to its CPU's completion list using `next`.
+Inspect `skb_allocator.tx_completion.head` and `pending` after the first
+enqueue. Pending packets remain live on the guest heap and cannot be
+released twice. This model does not run a network transmit softirq.
+Re-enabling interrupts leaves the queue intact.
+
+### Reserve network receive headroom
+
+[`__netdev_alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L676-L736)
+stores the device pointer (which may be null) and advances both `data`
+and the tail by [`NET_SKB_PAD`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L3002-L3004).
+Supply `skb_allocator.netdev.padding` as a power of two from 32 to 4096.
+The corresponding `netdev.capacities` records use the request **before**
+padding, and the total usable capacity **including** padding. The ordinary
+`skb_allocator.capacities` is optional for receive-only workloads.
+Together the two tables accept at most 4096 entries.
+
+Use `--sk-buff` to validate `layout.dev` just after the two queue links.
+For each receive request, set `head_frag` to the observed page-fragment
+flag. This choice depends on the target kernel and allocation flags.
+The model stores the flag in the header, checks it on release and keeps
+the linear data in its own guest block. It does not allocate from a shared
+page pool or simulate network input.
+
+Run `guest_netdev_cycle` from `X64-skb_alloc-O2.ko` or
+`AArch64-skb_alloc-O2.ko` as `demo`. Both paths should leave the heap empty
+and return `0x2A`. The following compact offsets apply to that fixture only.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_netdev_cycle",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 165},
+    "sk_buff_layout": {
+      "size": 96, "len": 48, "data_len": 52,
+      "tail": 64, "end": 68, "head": 72, "data": 80
+    },
+    "skb_allocator": {
+      "alignment": 64,
+      "netdev": {
+        "padding": 64,
+        "capacities": [
+          {"size": 42, "capacity": 256, "head_frag": false},
+          {"size": 43, "capacity": 256, "head_frag": true}
+        ]
+      },
+      "layout": {
+        "dev": 16, "sk": 24, "_skb_refdst": 32, "destructor": 40,
+        "cloned": 56, "active_extensions": 57, "transport_header": 58,
+        "mac_header": 60, "truesize": 88, "users": 92,
+        "shared_size": 32, "dataref": 8
+      }
+    }
+  }
+}
+```
+
+### Append Netlink attributes
+
+Use the [packet buffer example](#adjust-a-packet-buffer) with
+`"symbol":"guest_attributes"` and `"arguments":[0]`. The fixture exercises
+six [attribute helpers](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L848-L1078)
+on i386, x86-64 and arm64. It returns 42 after checking the packet length,
+tail, flags, padding and remaining capacity.
+
+| Import | Success | Insufficient room |
+| --- | --- | --- |
+| `nla_put`, `nla_put_64bit` | Copy the payload after the header and return zero | `-EMSGSIZE` |
+| `nla_put_nohdr` | Copy a raw payload and return zero | `-EMSGSIZE` |
+| `nla_reserve`, `nla_reserve_64bit` | Write the header, preserve the payload bytes and return the header address | Null |
+| `nla_reserve_nohdr` | Clear the entire reservation and return its start | Null |
+
+The four-byte header contains the little-endian length including the
+header, then the low 16 bits of the type. Each append rounds up to four
+bytes and clears padding. The [64-bit payload variants](https://github.com/torvalds/linux/blob/v6.12/include/net/netlink.h)
+use the same alignment because both [x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig)
+and [arm64](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/Kconfig)
+select `HAVE_EFFICIENT_UNALIGNED_ACCESS`.
+
+A fragmented packet has zero tailroom. A failed capacity check leaves the
+packet unchanged and does not read the source. A zero-byte raw append
+requires a linear packet. Unsupported lengths, overlapping input and output
+and inaccessible memory stop the call. Metadata and attribute bytes commit
+together. The guest only builds the message in memory.
+
+### Read a Netlink attribute
+
+Run `guest_attribute_copies` with argument zero in `I386-strings-O2.ko`,
+`X64-strings-O2.ko` or `AArch64-strings-O2.ko`. It returns 42 after
+checking binary and string copies. These standalone imports use the
+length in the guest's four-byte `nlattr` header and need no packet layout.
+
+* [`nla_memcpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L779-L798)
+  copies the smaller of the payload length and the requested count. It
+  returns the number copied, excluding any zero padding.
+* [`nla_strscpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L716-L755)
+  returns the source length on success and `-E2BIG` on truncation or zero
+  capacity. A size over 65,535 stops execution at the kernel warning path.
+* The older [`nla_strlcpy`](https://github.com/torvalds/linux/blob/v5.10/lib/nlattr.c#L670-L697)
+  returns the source length even when the destination is too small.
+
+The string helpers exclude one trailing NUL from the source length,
+preserve embedded NULs and reserve space for a terminator whenever the
+capacity is positive. All three helpers zero-fill unused destination bytes.
+Invalid lengths, overlapping payload and destination ranges, inaccessible
+memory and an exhausted helper budget stop the call.
 
 ### Queue packet buffers
 
@@ -6755,8 +7389,8 @@ unlocked. The table gives sizes and offsets in bytes.
 | i386 | 16 | 0 | 4 | 8 | 12 |
 | x86-64, arm64 | 24 | 0 | 8 | 16 | 20 |
 
-Each detached packet starts with two null links. Queue operations need
-no payload offsets or `sk_buff_layout`.
+Each detached packet starts with two null links. Insertion and removal
+need no payload offsets or `sk_buff_layout`.
 
 `skb_queue_head` and `skb_queue_tail` insert a packet. `skb_dequeue` and
 `skb_dequeue_tail` return the removed packet or null for an empty queue.
@@ -6767,6 +7401,59 @@ Guest reads and writes count towards `helper_bytes`. Each update checks
 all destinations before writing. The single stopped caller retains its
 interrupt mask and unlocked lock word. A busy lock stops execution.
 Debug locks, RT locks and concurrent writers require a different model.
+
+[`skb_queue_purge`](https://github.com/torvalds/linux/blob/v5.10/net/core/skbuff.c)
+and [`skb_queue_purge_reason`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L3691-L3707)
+accept an empty queue with just `spinlock_layout: "qspinlock"`.
+A nonempty queue needs [`skb_allocator`](#allocate-a-linear-packet-buffer).
+Every packet must be a live, exclusively owned linear buffer from that
+allocator. Both helpers check the full chain, count, ownership and write
+destinations before unlinking any packet. Success restores the empty
+sentinel and frees all packets immediately. A pending device completion
+cannot be purged this way. The reason argument does not emit a drop trace.
+
+### Track preemptible RCU read locks
+
+For a standalone module, `rcu_read` binds [`__rcu_read_lock` and
+`__rcu_read_unlock`](https://github.com/torvalds/linux/blob/v6.18/kernel/rcu/tree_plugin.h#L364-L423)
+to one task in guest memory. Bind `I386-rcu-O2.ko`, `X64-rcu-O2.ko` or
+`AArch64-rcu-O2.ko` as `core`. The fixture below checks nested reads and
+returns `0x2A` when the depth returns to zero.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_rcu",
+    "cpu": {"backend": "unicorn"},
+    "heap": {"size": 4096, "fill": 0},
+    "arguments": ["0x60000000", 0],
+    "rcu_read": {
+      "task": "0x60000000",
+      "nesting_offset": 16,
+      "special_offset": 20
+    }
+  },
+  "run": {"limits": {"instructions": 10000}}
+}
+```
+
+The offsets above belong to this fixture. For a real module supply the
+task address and use `prepare_linux_kernel.py --task-state` with matching
+BTF. It checks `task_struct.rcu_read_lock_nesting` (signed 32-bit integer)
+and `rcu_read_unlock_special` (four-byte union). Without BTF provide both
+aligned byte offsets explicitly. Use `"task":"current_task"` with an
+arm64 `current_task` block to check `SP_EL0`. A configured `mutex_owner`,
+`wait_event` or `schedule_task` must identify the same task. The RCU fields
+cannot overlap the sleep state. The report records the task and offsets.
+The guest counter persists between invocations.
+
+This models one PREEMPT_RCU caller, with no strict grace-period work,
+context switches or callbacks. A negative nesting count, an unmatched
+unlock or a lock beyond `INT_MAX / 2` stops execution. Only the outermost
+unlock checks the special word. A nonzero word stops before changing the
+depth. The model does not run a grace-period thread.
 
 ### Check one task waiting for a condition
 
@@ -6857,7 +7544,7 @@ the next prepare.
 }
 ```
 
-Add `resume` only when this prepare reaches `schedule` in the
+Add `resume` only when this prepare reaches `schedule` or `schedule_timeout` in the
 [wait loop](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298).
 An `event` records a successful [autoremove wake](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)
 and restores the entry's self-links. A `signal` records a
@@ -6870,6 +7557,55 @@ model does not run another task, set signal bits, freeze the process or
 change the driver's condition. For a separate check before waiting, declare
 `driver_policy.need_resched` false only when the check observed no pending
 reschedule.
+
+#### Replay a timed wait
+
+A [timed wait loop](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L358-L388)
+uses the same task as `wait_event`. Omit `schedule_task` and pair each
+`schedule_timeout` call with a [delay record](#replay-driver-delays).
+The observed state must match the active wait entry.
+
+Run `guest_timed_wait` from `wait_event-O2.ko` as `core`. An event wakes
+the first wait with three ticks left. Its next wait expires, then the
+driver checks the condition and calls `finish_wait`. A separate exclusive
+wait receives a signal. The fixture returns 42 and leaves `jiffies` at 14.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_timed_wait",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "jiffies": 7,
+    "wait_event": {
+      "task": "0x60000000", "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1, "resume": "event"},
+        {"state": 1, "resume": "timeout"},
+        {"state": 1},
+        {"state": 258, "resume": "signal"},
+        {"state": 258, "interrupted": true}
+      ]
+    },
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"ticks":2,"elapsed_ns":20},
+      {"op":"schedule_timeout","state":1,"timeout":3,"ticks":4,"elapsed_ns":40},
+      {"op":"schedule_timeout","state":258,"timeout":3,"ticks":1,"elapsed_ns":10}
+    ]
+  }
+}
+```
+
+Use `"resume":"timeout"` only when the timer expires. The remaining count
+must be zero. The task becomes runnable and its entry remains linked
+until the next prepare or finish. The guest evaluates its condition at
+the deadline, including the case that returns one tick for a true
+condition. A successful timer wake increments `wait_event.timeout_wakes`.
+The entry links, task state and tick counter change together.
 
 ### Manage a wait queue
 
@@ -7542,7 +8278,7 @@ objects and no active objects.
 ```
 
 Use `firmware` with a module and no `kernel_id`. Each record names one
-of the four [synchronous operations](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)
+of the four [loader-owned operations](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)
 above. The device is the guest pointer passed to that call, including zero
 for a null device. The name is a nonempty UTF-8 string of at most 4095
 bytes. An operation, name or device mismatch stops before consuming the
@@ -7563,12 +8299,144 @@ or a different nonzero pointer stops the run. Requests and releases persist acro
 nested calls. The `firmware` report gives `requests`, `consumed`, `active`,
 `released` and `reserved_bytes`. The budget covers a 4 KiB descriptor
 page and page-rounded payload per success, reserved against `memory_limit`
-even before the first call. The list allows 1 to 256 requests and up to
+even before the first call. The same list also accepts [driver buffers](#load-firmware-into-a-driver-buffer).
+It allows 1 to 256 requests and up to
 16 MiB of decoded data in total, subject to the input size limit.
 
-The guest receives only the supplied bytes. The model omits host and
+The guest receives only the supplied bytes. Execution omits host and
 platform searches, decompression, userspace fallback, shared caches,
-asynchronous completion and transfers to hardware.
+background workers and transfers to hardware.
+
+### Prepare firmware from a directory
+
+To use the [callback example](#deliver-a-firmware-callback) with a local
+file, save its configuration as `request.json`. Replace the request's
+`"bytes_hex":"00ff2a"` with `"from_file":"raw"` and put those three
+bytes in `firmware/radio.bin`. Prepare the standalone module against a
+matching kernel. The fixture uses `X64-linked.elf`.
+
+```sh
+python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
+  --firmware-dir firmware --options request.json X64-fwasync-O2.ko > execution.json
+```
+
+The preparation script embeds `bytes_hex` in the output. The execution
+host needs only the resulting configuration and the module. Choose one
+source per row. Inline data and explicit failures in other rows stay intact.
+
+| `from_file` | File below the specified directory for `name: radio.bin` |
+| --- | --- |
+| `raw` | `radio.bin` |
+| `xz` | `radio.bin.xz` |
+| `zstd` | `radio.bin.zst` |
+
+Use relative paths with ordinary files and directories. The script
+requires descriptor-relative open with `O_NOFOLLOW`. It refuses symlinks,
+empty or missing files, traversal and additional compressed members.
+It never tries a different suffix. Zstd requires Python 3.14 or
+`backports.zstd`. Compressed inputs together may occupy up to 32 MiB.
+The printed execution JSON including hex data must fit 2 MiB.
+
+A [partial request](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L862-L873)
+requires `raw`. It reads up to `size` bytes starting at `offset` and
+can end early at EOF. A full buffer request must fit the entire decoded
+file. A missing file stops preparation. To replay a missing response,
+supply `errno` or the asynchronous `missing` field instead of `from_file`.
+
+### Deliver a firmware callback
+
+Load `I386-fwasync-O2.ko`, `X64-fwasync-O2.ko` or
+`AArch64-fwasync-O2.ko` as `demo`. The module submits a
+[firmware request](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1112-L1124).
+At the wait, `fw_received` reads the final byte, releases the firmware
+and signals `fw_done`. The waiting driver resumes and returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_static_async",
+    "spinlock_layout": "qspinlock",
+    "firmware": [
+      {"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00",
+       "uevent":true,"gfp":"0xdc0","callback":"fw_received",
+       "delivery":"on_wait","completion_symbol":"fw_done","bytes_hex":"00ff2a"}
+    ]
+  }
+}
+```
+
+Record `request_firmware_nowait` in the same `firmware` list. The guest
+must pass the main module’s `__this_module`, a matching boolean `uevent`,
+name, nonzero device, 32-bit `gfp` flags and the address of the named
+local callback. The optional guest word `context` checks the sixth
+argument. The actual context is always forwarded unchanged.
+
+- A positive `errno` rejects submission. Leave out `delivery` and the
+  result data. There is no callback.
+- On acceptance, supply `bytes_hex` for a regular read-only firmware
+  object or `"missing":true` for a null firmware pointer. The helper
+  returns zero in both cases.
+- `"delivery":"before_return"` runs the callback before returning to
+  the caller. `"delivery":"on_wait"` queues one callback until a
+  `wait_for_completion` variant uses the selected object. Set
+  `spinlock_layout` to `qspinlock` and provide either a guest address in
+  `completion` or the name of a local data object in `completion_symbol`.
+  The original wait, including its timeout, resumes after the callback.
+
+Only one callback can be pending. The guest continuation shares the
+caller's stack, CPU and execution limits. The model replays the specified
+ordering without starting a worker thread. Nested asynchronous submissions
+are unsupported. Check `async_requests`, `pending`, `callbacks`, `missing`
+and `rejected` in the `firmware` report. A pending request may span
+successive invocations in one session.
+
+### Load firmware into a driver buffer
+
+Load `I386-fwbuf-O2.ko`, `X64-fwbuf-O2.ko` or `AArch64-fwbuf-O2.ko`
+as `demo`. Here the two [buffer requests](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1044-L1087)
+overlap. The driver reads the same bytes through both descriptors, releases
+them and still owns the buffer. The third request fails with `-ENOENT`.
+The driver returns `0x2A`, leaving `a500812a80a5a5a5` at `0x60000000`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_fwbuf",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":165},
+    "firmware": [
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"eeprom",
+       "size":7,"bytes_hex":"0081ff"},
+      {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom",
+       "size":4,"offset":"0x12345678","bytes_hex":"0a80"},
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"absent",
+       "size":8,"errno":2}
+    ]
+  }
+}
+```
+
+The two calls share the ordered `firmware` list and its total data limit.
+Set `size` to the caller's nonzero capacity in bytes, up to 16 MiB. Only
+`request_partial_firmware_into_buf` takes `offset`, a guest-sized file
+offset. Use `bytes_hex` for the response starting at that offset. The
+emulator checks the offset and copies the given bytes once. A short
+response leaves the rest of the buffer untouched.
+
+The complete capacity must be writable on success and disjoint from the
+output pointer slot. The read-only descriptor, pointer and bytes are
+published together. The descriptor's `size` is the response length and
+its `data` points into the caller's memory. Each success reserves only a
+4 KiB descriptor page. `release_firmware` unmaps just that page.
+An observed loader failure (`errno`) clears the output pointer and leaves
+the buffer intact. Check `firmware.buffer_requests` for the number of
+configured buffer calls and `copied_bytes` for the bytes copied so far.
 
 ### Replay driver register accesses
 
@@ -7903,9 +8771,9 @@ The array accepts 1 to 4096 records. `op` names the exact import.
 [Millisecond sleeps](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timer.c)
 take `msecs` in the range 0 through 2,147,483,647. Range sleeps take
 `min_us` and `max_us` in ascending order, including equal bounds.
-Only `usleep_range_state` takes `state`, either 2 (uninterruptible)
+For a range sleep, only `usleep_range_state` takes `state`, either 2 (uninterruptible)
 or 1026 (idle). The observed `elapsed_ns` must cover the requested
-milliseconds or minimum microseconds. It can exceed the range's upper
+milliseconds for `msleep` or minimum microseconds for a range sleep. It can exceed the range's upper
 bound when rescheduling takes longer. For busy waits, record the actual
 `usecs`, `nsecs` or `xloops` argument. Both
 [x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/lib/delay.c)
@@ -7929,10 +8797,92 @@ retain their full width. Reading `jiffies` gives the low word of
 in this example. Some earlier [GKI versions](android-gki-kernels.md#module-parameters)
 require one more tick for `msleep`.
 
+`msleep_interruptible` can return early. Supply `tick_hz`, `jiffies` and
+the observed `remaining_ticks` in addition to the elapsed time and ticks.
+The return value is the guest's `jiffies_to_msecs(remaining_ticks)`.
+Rounding can make this larger than the original request. A pending signal
+can prevent the first wait. Use zero remaining ticks for a completed wait.
+
+With `delay-O2.ko`, this example returns 12 milliseconds. At 250 Hz the
+request rounds to three ticks. The extra tick gives a four-tick timeout,
+of which one has elapsed.
+
+```json
+{
+  "environment": {
+    "symbol": "guest_interruptible",
+    "tick_hz": 250, "jiffies": 7, "msleep_extra_tick": true,
+    "delays": [
+      {"op":"msleep_interruptible","msecs":10,"elapsed_ns":4000000,"ticks":1,"remaining_ticks":3}
+    ]
+  }
+}
+```
+
+Set `msleep_extra_tick` for non-GKI builds such as
+[Linux 6.1](https://github.com/torvalds/linux/blob/v6.1/kernel/time/timer.c#L1957-L1977)
+that add one tick. It defaults to false, as in
+[Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timer.c#L2602-L2622).
+When `gki` selects the rule, omit `msleep_extra_tick`. Both helpers use the
+same rule. The remaining ticks must fit the initial timeout, and `ticks`
+must cover the decrease in the remaining count.
+
+The [timeout wrappers](https://github.com/torvalds/linux/blob/v5.10/kernel/time/timer.c#L1690-L1800)
+`schedule_timeout_interruptible`, `schedule_timeout_uninterruptible`,
+`schedule_timeout_killable` and `schedule_timeout_idle` take a signed guest
+`long` in ticks. Set `jiffies` in the environment and record the requested
+`timeout` and the observed advances of both counters. For example, this
+record returns two ticks to the driver.
+
+```json
+{"op":"schedule_timeout_interruptible","timeout":5,"elapsed_ns":12000000,"ticks":3}
+```
+
+The remaining time is `max(timeout - ticks, 0)`, including across a
+`jiffies` wrap. Both counts must fit a nonnegative signed guest `long`
+for a finite wait. A timeout equal to `LONG_MAX` (31 value bits on i386,
+63 on x86-64 and arm64) waits indefinitely and returns the same value
+for any observed 64-bit tick delta. These helpers replay the observed
+wake-up without delivering a signal or switching tasks.
+
+A direct `schedule_timeout` call also reads the state the driver stored
+in its task. A [timed wait loop](#replay-a-timed-wait) uses `wait_event`.
+For an unqueued single caller in a standalone module use `schedule_task`. Here the task starts at the first byte of the guest heap and
+the driver has stored `TASK_INTERRUPTIBLE` before calling the helper.
+
+```json
+{
+  "environment": {
+    "heap": {"size": 4096, "fill": 0},
+    "schedule_task": {"task": "0x60000000", "state_offset": 24, "state_size": 4},
+    "jiffies": 42,
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"elapsed_ns":12000000,"ticks":3}
+    ]
+  }
+}
+```
+
+Use the address the driver reads as its current task. On arm64 with a
+`current_task` block, use `"task":"current_task"` to follow the configured
+`SP_EL0` identity. Any `mutex_owner` must identify the same task. The
+example offset is build-specific. `scripts/prepare_linux_kernel.py
+--task-state` derives the offset and width from `task_struct` BTF and
+checks any supplied values. Add `--module-btf` to use module types.
+Without BTF, supply `state_offset` and the width in bytes. The width
+defaults to four for `__state` and must match the guest word for a
+legacy `long state`.
+
+The observed `state` may be 0 (running), 1, 2, 3, 258 (killable),
+1026 (idle), 8193 or 8450 (freezable). A mismatch or a read-only state
+field stops the call before the clock advances. On success the state
+returns to `TASK_RUNNING` (zero) together with the tick update. The
+direct call cannot share `schedule_task` with `wait_event` or `kernel_thread`.
+
 Nested calls share the cursor. Inspect `delays.consumed`, clock samples
 and `jiffies` after each call. A mismatch or exhaustion stops the run
-without consuming a record or advancing time. Interruptible sleeps,
-scheduler activity and asynchronous device completion remain unmodeled.
+without consuming a record or advancing time. Scheduler activity and
+asynchronous device completion remain unmodeled.
 
 ### Allocate whole pages in the guest heap
 
@@ -8129,10 +9079,16 @@ the block count in `cfg_blocks` and checks normal, LLVM and Fast output.
 Each must define `int_sqrt` with one parameter and return a value. The
 `decompile_bytes`, `llvm_bytes` and `fast-decompile_bytes` fields give the
 output sizes. These source checks do not establish arithmetic equivalence.
-With `--backend` it checks that a 64-bit guest returns 42 for
-`int_sqrt(1764)`. Omit `--backend` for
-static checks, including i386. The command exits unsuccessfully if any input
-fails.
+With `--backend` it checks that the guest returns 42 for `int_sqrt(1764)`.
+Use `--backend unicorn` on i386. Omit `--backend` for static checks.
+The command exits unsuccessfully if any input fails.
+
+For arm64 execution the verifier reports `shadow_call_stack`. It supplies
+private X18 stacks and checks their balance when the embedded configuration
+has `CONFIG_SHADOW_CALL_STACK=y`. Other builds may use X18 as a scratch
+register. If the build uses shadow stacks but the setting is missing, add
+`--shadow-call-stack` with `--backend`. An explicit disabled setting or a
+different architecture rejects this flag.
 
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd --decompile --backend unicorn Image boot.img vmlinuz
@@ -8151,6 +9107,19 @@ directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
 
+Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
+`memscan` in the image. The script also calls `bcmp` when it can resolve
+that symbol. It checks the first matching or differing byte, zero-length
+ranges and no-match pointers, including unaligned buffers and bytes past
+an embedded NUL. Each call must leave the entire input unchanged.
+
+`byte_search.entries` and `byte_search.calls` give the addresses and call
+counts. `byte_search.memscan_low_byte` reports whether `memscan` converts its
+second argument to a byte before comparing. The verifier measures this
+with a positive value above 255 and checks the result again with negative
+32-bit values. This distinguishes the two [GKI conventions](#parse-driver-strings)
+even with no version label.
+
 Use `--seq-file` with `--backend` to call the image's
 [`seq_file` writers](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c).
 The image must provide `seq_putc`, `seq_write` and at least one of `seq_puts`
@@ -8166,6 +9135,20 @@ the number of calls per writer. The same cases cover
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+Use `--decimal` with `--backend` to call `num_to_str` by name on i386,
+x86-64 or arm64. The verifier passes 24 unsigned 64-bit inputs, including
+values around multiples of eight decimal digits and the 32-bit boundary.
+For each input it checks six combinations of buffer size and field width.
+The comparison covers the return length, leading spaces, digits, untouched
+bytes on both sides and the absence of a trailing NUL. A short buffer must
+remain unchanged and return zero. `decimal.num_to_str` counts all 144 calls.
+An unresolved symbol fails the check.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --decimal /images/kernel
 ```
 
 Use `--tty-baud` with `--backend` to call the image's
@@ -8217,7 +9200,7 @@ three to be available by name. Each call checks the status and all 16
 bytes of an output buffer, including untouched bytes. The
 `parameters.boolean_inputs` result reports acceptance of `true`, `false`,
 `enable` and `disable` independently. The arm64 probe supplies a zeroed
-16 KiB current-task block and private shadow stacks.
+16 KiB current-task block.
 
 With `--mount-options --backend unicorn` the script builds a private guest
 table and calls the image's own `match_token` and `match_int`. Both symbols
@@ -8244,3 +9227,40 @@ When [`jiffies64_to_nsecs`](https://github.com/torvalds/linux/blob/v6.12/kernel/
 is available, `ticks.nsec_cases` counts seven conversions including inputs
 above 32 bits. The last case checks unsigned wraparound for whole nanoseconds
 per tick. For fractional rates it keeps the product in range before division.
+
+Use `--interruptible-sleep` with `--backend` to include `--ticks` and
+measure the image's `msleep_interruptible`. The check compares 21 requests
+from zero to `INT_MAX` against the guest's conversions. It determines whether
+the kernel adds a tick from the zero request, then checks the same rule on
+all other inputs. A missing `jiffies_to_msecs` is allowed only when each
+tick is a whole number of milliseconds. Use the reported
+`interruptible_sleep.msleep_extra_tick` for a standalone module without
+a `gki` selection.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --interruptible-sleep /images/kernel
+```
+
+The verifier temporarily sets one pending bit in the guest's
+`thread_info.flags` to return immediately. It restores the original byte
+before resuming `int_sqrt`. This requires `thread_info` at the start of
+the task. On arm64 the verifier supplies a task through `SP_EL0`. On x86
+it requires `current_task` or the first word of `pcpu_hot` to point to
+`init_task` in the image. The result records the source in `task_source`.
+This checks rounding for an immediate interruption. It does not advance
+a scheduler or send a host signal.
+
+Use `--backend unicorn --rcu-read` to check a kernel built with
+preemptible RCU. The verifier calls the image's `__rcu_read_lock` and
+`__rcu_read_unlock` at depths 1, 2, 3 and 6, using the same current task
+lookup as the sleep check. It starts with an idle reader and checks the
+nesting count and zero `rcu_read_unlock_special` after every call. The
+`rcu_read` result includes both entry addresses, the 24 calls, task source,
+layout source and byte offsets. This exercises the fast path on one task.
+
+The default layout comes from `task_struct` BTF in the selected kernel.
+For an image without BTF, pass `--rcu-read --rcu-offsets NESTING SPECIAL`
+with the byte offsets of `rcu_read_lock_nesting` and
+`rcu_read_unlock_special` from the matching build. Explicit offsets bypass
+the BTF query. The supplied pair applies to every image on that command line.

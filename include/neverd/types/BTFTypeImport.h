@@ -110,6 +110,9 @@ llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
 indexEmbeddedBTFIntegerCalls(llvm::ArrayRef<uint8_t> Image,
                              unsigned PointerBytes);
 
+/// Includes duplicate FUNC names and external declarations.
+bool btfHasFunction(const BTFIntegerCallIndex &Index, llvm::StringRef Name);
+
 /// Number of ID slots in this validated table, including void at zero.
 size_t btfTypeCount(const BTFIntegerCallIndex &Index);
 
@@ -133,6 +136,8 @@ struct BTFScalar {
   uint8_t Bytes = 0;
   bool Signed = false;
   bool Pointer = false;
+  /// A pointer directly to a struct or union. No layout or tag is implied.
+  bool RecordPointer = false;
 };
 
 struct BTFScalarDefinition {
@@ -157,6 +162,14 @@ btfScalarDefinition(const BTFIntegerCallIndex &Index, llvm::StringRef Name,
 std::optional<BTFScalarDefinition>
 btfScalarDefinitionByID(const BTFIntegerCallIndex &Index, uint32_t ID,
                         unsigned RegisterCount, bool RequireStatic = false);
+
+/// For a target with a direct register return, project a struct with a
+/// single, exactly fitting unsigned 64-bit member onto its carrier.
+/// Parameter checks are those of btfScalarDefinitionByID. This does not
+/// make the record a scalar type for comparison or callback matching.
+std::optional<BTFScalarDefinition>
+btfUnsignedWordResultByID(const BTFIntegerCallIndex &Index, uint32_t ID,
+                          unsigned RegisterCount);
 
 /// A unique complete struct with neither fields nor storage. A forward
 /// declaration, union or missing type cannot establish this.

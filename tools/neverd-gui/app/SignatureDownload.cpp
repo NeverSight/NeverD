@@ -97,6 +97,26 @@ void SignatureDownload::cancel() {
   stage_ = Stage::Idle;
 }
 
+void SignatureDownload::lookUpSize() {
+  if (!neverd::sigs::signatureDownloadNeedsReleaseQuery()) {
+    emit sizeKnown(0);
+    return;
+  }
+  auto *reply = network_->get(githubRequest(
+      QUrl(QString::fromStdString(neverd::sigs::signatureReleasesAPIURL())),
+      true));
+  connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    reply->deleteLater();
+    qint64 size = 0;
+    if (reply->error() == QNetworkReply::NoError) {
+      const auto source = neverd::sigs::resolveSignatureDownload(
+          NEVERD_VERSION_STRING, reply->readAll().toStdString());
+      size = static_cast<qint64>(source.ArchiveSize);
+    }
+    emit sizeKnown(size);
+  });
+}
+
 void SignatureDownload::fetchReleases() {
   reply_ = network_->get(githubRequest(
       QUrl(QString::fromStdString(neverd::sigs::signatureReleasesAPIURL())),

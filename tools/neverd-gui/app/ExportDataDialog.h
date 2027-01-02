@@ -18,6 +18,7 @@
 #include <functional>
 
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -42,6 +43,8 @@ private:
   void readNext();
   void fail(std::function<QString()> message,
             RangeError error = RangeError::None);
+  bool event(QEvent *event) override;
+  void alignLabels();
   void updatePreview();
   void setStatus(std::function<QString()> text, const QString &glyph,
                  const QString &tone = {});
@@ -49,8 +52,9 @@ private:
   QByteArray formatted(const QByteArray &data) const;
 
   Session &SessionRef;
+  QFormLayout *Form;
   QLineEdit *Start, *End;
-  QLabel *StartLabel, *EndLabel;
+  QLabel *StartLabel, *EndLabel, *FormatLabel;
   QComboBox *Format;
   QPlainTextEdit *Preview;
   IconLabel *StatusIcon;

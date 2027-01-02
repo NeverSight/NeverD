@@ -1,6 +1,6 @@
 **Idiomas**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b3d2add07fb9650a7085a7d2cb75c6fb48b40734914d71ec4ed89ae64c0caf3f -->
 
 [← Índice de documentación](README.md)
 
@@ -74,6 +74,10 @@ La política de tiempo de compilación se sitúa en el límite del ejecutable:
 - `neverd fast-decompile` es una ruta aparte en `lib/fast`. Reutiliza el loader, el decodificador y los lifters, pero no construye MedIR ni HighIR. Su salida es solo para lectura.
 - La etapa experimental de [recuperación de fuente de intérprete](interpreter-recovery.md) especializa LowIR levantado de forma estricta antes de MedIR. Su evidencia permanece separada de las instrucciones nativas y de los certificados de parche.
 
+Una búsqueda de traducción puede pasar la cadena recibida como formato de una llamada variádica. Al recuperar los parámetros del código fuente, se asigna a esa cadena el papel de mensaje definido por la función importada. Solo se infiere un tipo distinto para el argumento de sustitución en la llamada correspondiente, si los llamadores directos aportan formatos de solo lectura coherentes entre sí y no hay usos contradictorios. Si el valor se guarda temporalmente en una posición privada de la pila, sus usos se atribuyen al parámetro original, pero no se le transfiere la propiedad del almacenamiento. Estas observaciones no confirman la ABI nativa ni modifican la declaración variádica.
+
+Si cabe la posibilidad de que el llamador no haya extendido el byte bajo, HighIR suele conservar el entero promocionado a la entrada. En una función ELF x86-64 no exportada, una prueba de igualdad limitada a ese byte y argumentos distintos extendidos de manera uniforme en las llamadas directas permiten precisar el tipo del parámetro en el código fuente. Una variable local de un byte también puede reflejar el resultado de una carga extendida con signo o con ceros. Solo tras comprobar por completo la vivacidad se puede leer en su lugar la variable local más ancha en las comparaciones. Se mantiene la lectura de memoria original y no se añade ninguna otra.
+
 `PipelineOptions::allowsAnalysisRecovery` separa la recuperación de visualización de la salida binaria. Las rutas de visualización pueden conservar cuerpos tentativos, que LowIR, MedIR y HighIR marcan como `AnalysisOnly`. El parcheo, el lifting a LLVM y la especialización de intérprete siguen siendo estrictos, de modo que una visualización correcta no cualifica una función para parchearla ni para el manejo nativo de excepciones.
 
 <a id="component-map"></a>
@@ -111,6 +115,8 @@ Cada componente es un archivo estático creado por `add_neverd_component_library
 | `lib/types` | Biblioteca local de tipos, importación de tipos PDB y renderizado de tipos |
 | `lib/sigs` | Análisis de firmas, bases de datos y coincidencia |
 | `lib/libc` | Modelos de llamada para rutinas de la biblioteca C |
+
+Véanse el [límite de tipos locales](../architecture-details.md#local-types-boundary), las [bibliotecas de tipos de Microsoft Windows](../microsoft-windows-types.md) y las [fechas reproducibles de las bibliotecas de tipos](../type-generation-reproducibility.md).
 
 <a id="analysis-and-proofs"></a>
 <!-- i18n-section: analysis-and-proofs -->
@@ -178,7 +184,7 @@ La carga y la reescritura viven por separado:
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 
-Los lifters viven en `lib/lift/<ISA>` para X86, AArch64, ARM, MIPS, RISCV y PowerPC, con declaraciones en `include/neverd/lift`. La emisión LLVM específica del destino está en `lib/backend/llvm/<ISA>` y la generación de código en `lib/backend/codegen/<ISA>`.
+Los lifters viven en `lib/lift/<ISA>` para X86, AArch64, ARM, MIPS, RISCV, PowerPC, SPARC, Xtensa, AVR, M68K y SPU, con declaraciones en `include/neverd/lift`. La emisión LLVM específica del destino está en `lib/backend/llvm/<ISA>` y la generación de código en `lib/backend/codegen/<ISA>`.
 
 Coloque las nuevas reglas específicas de destino para pasadas compartidas en tablas por destino, en lugar de comprobaciones de arquitectura en línea:
 
@@ -186,7 +192,7 @@ Coloque las nuevas reglas específicas de destino para pasadas compartidas en ta
 - Las reglas de convención de llamada son entradas `CallArgumentConvention` en `lib/ir/med/abi/<ISA>/MedCallConvention<Name>.cpp`, registradas en `MedCallConvention.cpp`.
 - Las funciones que nunca retornan se listan por runtime bajo `include/neverd/libc`.
 
-Otros destinos tienen sus propias guías: [MIPS](mips.md), [RISC-V y PowerPC](riscv-powerpc.md), [EVM](evm.md) y [Solana SBF](sbf.md). Los contratos de Motorola 68000, AVR y NE de 16 bits, y las demás reglas de instrucción, están en los [detalles de arquitectura](architecture-details.md).
+Otros destinos tienen sus propias guías: [MIPS](mips.md), [RISC-V y PowerPC](riscv-powerpc.md), [SPARC](../sparc.md), [Xtensa](../xtensa.md), [AVR](../avr.md), [Game Boy Advance](../game-boy-advance.md), [NE de 16 bits](../ne.md), [EVM](evm.md) y [Solana SBF](sbf.md). Las entradas administradas y de bytecode también tienen sus propias guías: [recuperación de artefactos Java](jvm-recovery.md), [recuperación de artefactos de Python](python-recovery.md), [recuperación de fuentes Lua](lua-recovery.md), [WebAssembly](../wasm.md) y [ensamblados .NET](../cil.md). Los contratos de Motorola 68000 y las demás reglas de instrucción están en los [detalles de arquitectura](architecture-details.md#motorola-68000). Véase también [Cell SPU](architecture-details.md#cell-spu). Las explicaciones para usuarios de instrucciones y operaciones de IR están en la [referencia de instrucciones](../instruction-reference.md) y la [referencia de IR](../ir-reference.md). Véase los [contratos semánticos x87](../x87-semantics.md) para la propiedad de las consultas y los límites actuales.
 
 <a id="support-and-test-depth"></a>
 <!-- i18n-section: support-and-test-depth -->
@@ -223,7 +229,7 @@ Véase la [guía de pruebas](testing.md) para los comandos.
 | Cambiar el flujo de control estructurado | `lib/ir/high` | `NeverDCFGLoopXformTests` y pruebas de C estructurado |
 | Añadir una transformación LLVM | `lib/pass/ir` e `include/neverd/pass/ir` | Suite de transformación enfocada, más `NeverDPatchFullTests` si cambia la salida de parche |
 | Añadir una operación de la API C | `include/neverd/sdk/NeverDCAPI.h` y `lib/sdk/capi/NeverDCAPI*.cpp`; `SessionImpl.h` solo para estado | Pruebas de SDK y CLI; conserve `neverd_last_error` y las convenciones de asignación |
-| Añadir un comando de la CLI | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp` y el despacho en `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp` |
+| Añadir un comando de la CLI | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp` y el despacho en `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` |
 | Cambiar el análisis de seguridad de memoria | `lib/safety`, `include/neverd/safety`, `include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests` y `NeverDSafetyIntegrationTests` |
 | Añadir una regresión semántica | Un archivo enfocado en `unittests/semantic`, registrado en `unittests/semantic/CMakeLists.txt` | Compile su binario de prueba y luego ejecute `ctest -R` |
 
@@ -264,4 +270,4 @@ Mover archivos no cambia los objetivos de componente, los símbolos exportados n
 
 Para contratos comprobados, `auto` elige el backend de hardware del anfitrión cuando la ISA coincide y Unicorn en caso contrario. El hardware no disponible es un error, y la ejecución nunca cambia de backend después de un efecto. Linux ARM64 KVM y Windows ARM64 WHP siguen teniendo lagunas de validación.
 
-Véase [ejecución de CPU](cpu-execution.md), [ejecución de CPU y cargas invitadas](emulation.md), [emulación de proceso invitado](process-emulation.md), [entornos de proceso macOS/iOS](darwin-emulation.md), [HVF de macOS](macos-hvf.md) y [emulación de controladores de Windows](driver-emulation.md).
+Véase [ejecución de CPU](cpu-execution.md), [ejecución de CPU y cargas invitadas](emulation.md), [emulación de proceso invitado](process-emulation.md), [entornos de proceso macOS/iOS](darwin-emulation.md), [HVF de macOS](macos-hvf.md) y [emulación de controladores de Windows](driver-emulation.md). Véase también la [depuración remota](../remote-debugging.md), la [emulación nativa de Android](../android-native-emulation.md), los [núcleos GKI de Android publicados](android-gki-kernels.md), las [imágenes y módulos del núcleo de Linux y Android](../linux-kernel.md), los [módulos de ejecución](runtime-modules.md), el [desempaquetado](unpack.md), la [planificación de controladores](driver-scheduling.md) y la [inspección sin conexión de guardados QEMU](../qemu-save-snapshot.md).

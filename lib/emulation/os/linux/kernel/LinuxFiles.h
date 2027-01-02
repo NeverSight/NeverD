@@ -76,7 +76,7 @@ public:
                                                uint64_t Address,
                                                uint64_t Size) const;
   bool handlesWrite(uint32_t FD) const;
-  bool hasDescriptor(uint32_t FD) const { return Descriptors.contains(FD); }
+  bool hasIODescriptor(uint32_t FD) const;
   llvm::Expected<std::optional<uint64_t>>
   network(ServiceKind Kind, const ProcessServiceEvent &Event,
           const std::optional<LinuxNetworkOptions> &Network,
@@ -141,18 +141,34 @@ private:
     std::string Name;
     bool RequiresDirectory;
   };
+  // O_PATH retains a name or a regular file's stable identity. It does not
+  // open the corresponding file operations, even for a modeled device.
+  struct OpenPath {
+    PathKind Kind;
+    std::string Path;
+    uint32_t Flags;
+  };
   struct OpenFile {
     llvm::ArrayRef<uint8_t> Bytes;
     const LinuxFileMetadata *Metadata = nullptr;
     uint64_t Offset = 0;
     std::string Path;
     uint32_t Flags = 0;
+    // FMODE_CREATED belongs to this open description, not the inode.
+    bool Created = false;
   };
   struct MutableFile {
     std::vector<uint8_t> Bytes;
     bool Changed = false;
+    // Path-backed snapshots retain their declared 4 KiB granularity. Memfds
+    // use the guest page and keep seals on the object shared by duplicates.
+    uint64_t PageSize = MemoryFilePageSize;
+    std::optional<uint32_t> Seals;
     std::optional<LinuxFileMetadata> Metadata;
-    std::set<uint64_t> AllocatedPages;
+    // Fresh shmem preallocations count towards st_blocks but remain holes
+    // for SEEK_DATA. The two sets are disjoint.
+    std::set<uint64_t> DataPages, ReservedPages;
+    void refreshAllocation();
     // Last linked pathname, used solely for /proc/<pid>/fd display.
     std::string UnlinkedPath;
   };
@@ -257,7 +273,7 @@ private:
   using Descriptor =
       std::variant<Stream, OpenFile, ProcessDescriptor, OpenDevice,
                    OpenDirectory, OpenProcFile, OpenSocket, OpenEpoll,
-                   EventCounter, TimerCounter, OpenPipe>;
+                   EventCounter, TimerCounter, OpenPipe, OpenPath>;
   uint32_t directFlag() const {
     return CPU.architecture() == GuestArchitecture::X64 ? OpenDirectX64
                                                         : OpenDirectARM64;
@@ -321,6 +337,15 @@ private:
       {0, std::make_shared<Descriptor>(Stream::Input)},
       {1, std::make_shared<Descriptor>(Stream::Output)},
       {2, std::make_shared<Descriptor>(Stream::Error)}};
+  // Like fdget(), exclude FMODE_PATH from data operations. Lookups for
+  // close, dup, stat, dirfd, proc and descriptor flags use the table directly.
+  auto findIO(uint32_t FD) const {
+    auto I = Descriptors.find(FD);
+    return I != Descriptors.end() &&
+                   std::holds_alternative<OpenPath>(*I->second)
+               ? Descriptors.end()
+               : I;
+  }
   std::set<uint32_t> CloseOnExec;
   std::function<std::vector<ProcTask>()> TaskProvider;
   LocalTaskLookup LookupTask;
@@ -337,6 +362,7 @@ private:
   // Open descriptions and write grants retain their keys across name changes.
   std::optional<std::map<std::string, std::string>> FileNames;
   std::map<std::string, uint64_t> CreatedFileLimits;
+  uint32_t MemFDCreated = 0;
   std::map<std::string, uint32_t> FileCreationCounts;
   uint32_t FileRenameCount = 0;
   uint32_t FileUnlinkCount = 0;
@@ -390,6 +416,9 @@ private:
                                                        uint64_t Target,
                                                        uint64_t Length,
                                                        ProcessResult &Result);
+  std::optional<uint64_t> fallocateFile(uint32_t FD, uint32_t Mode,
+                                        uint64_t Offset, uint64_t Length,
+                                        ProcessResult &Result);
   void allocateWrittenPages(MutableFile &File, uint64_t Begin, uint64_t Size);
   llvm::ArrayRef<uint8_t> fileBytes(const OpenFile &File) const;
   std::optional<std::string> descriptorPath(uint32_t FD) const;
@@ -408,7 +437,12 @@ private:
   static std::optional<uint64_t> unsupported(ProcessResult &Result,
                                              const char *Reason);
   uint32_t nextDescriptor(uint32_t Minimum = 0) const;
-  llvm::Expected<Pathname> readPath(uint64_t Address, bool AllowEmpty = false);
+  llvm::Expected<Pathname> readPath(uint64_t Address, bool AllowEmpty = false,
+                                    uint64_t Limit = FilePathLimit);
+  llvm::Expected<std::optional<uint64_t>>
+  createMemFD(uint64_t Address, uint32_t Flags,
+              const std::optional<LinuxKernelOptions> &Kernel,
+              ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>> readAttributeName(uint64_t Address,
                                                             std::string &Name);
   // A lookup either produces a path, returns a Linux errno or records
@@ -441,7 +475,14 @@ private:
                                                      ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
   open(uint64_t Address, uint32_t Flags, uint32_t Mode, ProcessResult &Result,
-       uint32_t Directory = AtCurrentDirectory);
+       uint32_t Directory = AtCurrentDirectory,
+       std::optional<uint32_t> Resolve = std::nullopt);
+  llvm::Expected<std::optional<uint64_t>>
+  openAt2(uint32_t Directory, uint64_t Address, uint64_t How, uint64_t Size,
+          const std::optional<LinuxKernelOptions> &Kernel,
+          ProcessResult &Result);
+  PathWalk walkOpenAt2(llvm::StringRef Name, uint32_t Directory, uint32_t Flags,
+                       uint32_t Resolve, ProcessResult &Result) const;
   llvm::Expected<std::optional<uint64_t>>
   getWorkingDirectory(uint64_t Address, uint64_t Size, ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>> unlinkPath(uint32_t DirectoryFD,
@@ -470,6 +511,9 @@ private:
                                                 ProcessResult &Result);
   std::optional<uint64_t> closeRange(uint32_t First, uint32_t Last,
                                      uint32_t Flags, ProcessResult &Result);
+  std::optional<uint64_t> syncFile(ServiceKind Kind, uint32_t FD,
+                                   uint64_t Offset, uint64_t Bytes,
+                                   uint32_t Flags, ProcessResult &Result) const;
   std::optional<uint64_t> duplicate(ServiceKind Kind, uint32_t Old,
                                     uint32_t New, uint32_t Flags,
                                     ProcessResult &Result);

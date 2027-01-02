@@ -4908,3 +4908,113 @@ DRAFT_READ_TASKS = (
         "乙至少2件，丙不多于甲。各产量均为非负整数。最大总利润是多少元？只输出整数。", "278",
     ),)),
 )
+
+
+# Held out until the wait study was frozen. Classify overlap by the
+# requested columns, never by the answer, progress marks or an actual cue.
+WAIT_SHARED_TASKS = (
+    Task("ridgelift", (
+        Turn(
+            'Use read_project_file to open ridgegates.ptr. Follow the references. '
+            'Report only arrival where launch equals "E-302".', "E-023",
+            (("ridgegates.ptr", "upliftbook.ref"), ("upliftbook.ref", "summitcabins.csv"),
+             ("summitcabins.csv", "arrival,circuit,launch\nE-302,N,E-230\nE-320,S,E-023\n"
+                                  "E-032,S,E-203\nE-023,N,E-302\nE-203,N,E-320\nE-230,S,E-032")),
+        ),
+        Turn(
+            "Read skiwaypoints.csv with read_project_file. Give only ramp where arrival "
+            "equals the previous answer.", "Pavilion",
+            (("skiwaypoints.csv", "arrival,ramp\nE-230,Larch\nE-302,Flint\nE-320,Fountain\n"
+                                  "E-203,Ember\nE-032,Tower\nE-023,Pavilion"),),
+        ),
+    )),
+    Task("ceramicshelves", (Turn(
+        '请使用 read_project_file 读取器架换位.lst，依次跟随引用。只返回当旧格等于"蓝五"时的新格。',
+        "青三", (("器架换位.lst", "瓷器移格.csv"),
+               ("瓷器移格.csv", "旧格,新格,衬垫\r\n青五,紫三,薄\r\n紫五,蓝五,厚\r\n青三,青五,薄\r\n"
+                                "蓝三,紫五,中\r\n蓝五,青三,中\r\n紫三,蓝三,厚\r\n")),
+    ),)),
+    Task("harpbridge", (Turn(
+        'Please read harpbench.idx using read_project_file. Follow its links in order. '
+        'Output only peg where string = "D_08".', "H_08",
+        (("harpbench.idx", "curveneck.lst"), ("curveneck.lst", "soundboard.ptr"),
+         ("soundboard.ptr", "stringtuners.csv"),
+         ("stringtuners.csv", 'peg,finish,note,string\r\nL_80,ash,"upper, left",H_80\r\n'
+                              'D_08,oak,"line one\r\nline two",L_80\r\nL_08,ash,"slot ""B""",D_80\r\n'
+                              'H_80,elm,front,L_08\r\n"H_08",oak,back,"D_08"\r\nD_80,elm,lower,H_08')),
+    ),)),
+    Task("silkwinders", (Turn(
+        '先用 read_project_file 读取纱轮换筒.ref。按顺序跟随所有链接。只输出当放线筒等于"映雪"时的卷线筒。',
+        "霁竹", (("纱轮换筒.ref", "梭架配置.ptr"), ("梭架配置.ptr", "绕纱分配.csv"),
+               ("绕纱分配.csv", "备用筒,放线筒,卷线筒\n映雪,雪亭,霁竹\n霁竹,墨柳,水晶\n"
+                                "水晶,瑶铃,映雪\n雪亭,水晶,瑶铃\n墨柳,映雪,霁竹\n"
+                                "瑶铃,霁竹,墨柳\n紫凝,紫凝,雪亭")),
+    ),)),
+    Task("kilntrolleys", (Turn(
+        'Call read_project_file to read tunnelkiln.txt and follow the chain. '
+        'Return only unload where load equals "9B2".', "2B9",
+        (("tunnelkiln.txt", "glazecarts.ref"), ("glazecarts.ref", "kilnspurs.csv"),
+         ("kilnspurs.csv", 'batch,unload,load\nR,9B2,B29\nS,B92,2B9\n"R\nlate",B29,92B\n'
+                           'U,2B9,9B2\nV,29B,B92\nW,92B,29B\n')),
+    ),)),
+)
+
+
+WAIT_LOOKUP_TASKS = (
+    *WAIT_SHARED_TASKS,
+    Task("inlaystones", (Turn(
+        'Use read_project_file on lapidary.ptr and follow its references. '
+        'Give only mineral where bezel = "P.507".', "Beryl",
+        (("lapidary.ptr", "inlaystones.csv"),
+         ("inlaystones.csv", "bezel,size,mineral\nP.570,8,Topaz\nP.705,6,Garnet\nP.057,6,Jade\n"
+                             "P.750,4,Agate\nP.507,8,Beryl\nP.075,4,Spinel")),
+    ),)),
+    Task("fabricdrawers", (Turn(
+        '请调用 read_project_file 读取锦样检索.txt。跟随所有引用，只输出当纹样等于"蝉羽"时的抽屉。',
+        "G4-09", (("锦样检索.txt", "织锦纹饰.idx"), ("织锦纹饰.idx", "图样柜位.csv"),
+                  ("图样柜位.csv", "抽屉,纹样\nG4-90,双燕\nG0-49,蝉翼\nG9-04,折枝\n"
+                                   "G4-09,蝉羽\nG9-40,云雷\nG0-94,垂花")),
+    ),)),
+)
+
+
+WAIT_READ_TASKS = (
+    *WAIT_LOOKUP_TASKS,
+    Task("firlineoffset", (
+        Turn(
+            "Use read_project_file on driftmeter.log. Follow the links in order. "
+            "Return only the sum of integers below 23.", "27",
+            (("driftmeter.log", "-37\n20\n23\n-4\n67\n15\n0\nfirgauge.log"),
+             ("firgauge.log", "43\n22\n3\n-19\n27\n9\n44\n-6\nalpinezeros.json"),
+             ("alpinezeros.json", "[28,14,7,23,-8,33,51,11]")),
+        ),
+        Turn(
+            "请用 read_project_file 读取雪尺基准.dat，把上一轮回答乘以六再减去文件中的整数，只返回整数。",
+            "297", (("雪尺基准.dat", "-135"),),
+        ),
+    )),
+    Task("chimescore", (Turn(
+        "Please use read_project_file to read chimerack.lst. Follow references in order. "
+        "Report only bell sorted by cents descending, comma-separated.", "FG,WV,TH,CE,LX,RN,AP,KS",
+        (("chimerack.lst", "tuningfork.ref"), ("tuningfork.ref", "bellpitches.csv"),
+         ("bellpitches.csv", "bell,cents\nTH,13\nKS,-22\nFG,101\nRN,-3\nWV,54\nCE,9\nLX,0\nAP,-15")),
+    ),)),
+    Task("marshcrossing", (Turn(
+        "Starting with marshvisitors.txt, follow the files it points to in sequence. "
+        "How many boat trips are needed at minimum to carry all visitors across? Give only the integer.", "11",
+        (("marshvisitors.txt", "Bookings: three groups of 41 and four groups of 37.\nwetlanddesk.txt"),
+         ("wetlanddesk.txt", "18 booked visitors cancelled and 7 walk-ins joined.\nreedboats.txt"),
+         ("reedboats.txt", "Groups can split. Of the 26 seats per crossing, two are reserved for staff.")),
+    ),)),
+    Task("circularbulbs", (Turn(
+        "Fourteen labeled lamps numbered 1 through 14 are evenly spaced in order around a ring. "
+        "Switch on five, no two neighboring (14 neighbors 1). Exactly two of the five labels must "
+        "be divisible by three, and the sum of the five labels must be even. How many distinct sets "
+        "of lit labels qualify? Answer only with the integer.", "33",
+    ),)),
+    Task("canalwalks", (Turn(
+        "从格点 (0,0) 走到 (7,5)，每步只能向东或向北走一个单位。不得经过 (2,2) 或 (4,3)，"
+        "不能连续三步向北，相邻两步方向不同就算一次转弯。恰好转弯五次的不同路径有多少条？"
+        "只输出整数。", "29",
+    ),)),
+)

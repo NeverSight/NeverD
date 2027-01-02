@@ -47,8 +47,8 @@ if(NOT APPLE)
 endif()
 
 # Where programs are ELF files, `neverd` is a light entry: it reads a plain
-# input for `fast-decompile` by itself and becomes the whole command line,
-# `neverd-cli` beside it, for everything else (entry/NeverDEntry.cpp).
+# input for `fast-decompile` and plain native `objdump` queries by itself.
+# It becomes `neverd-cli` for other requests (entry/NeverDEntry.cpp).
 # Elsewhere `neverd` is the whole command line.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(_neverd_cli neverd-cli)
@@ -65,6 +65,7 @@ add_neverd_tool(${_neverd_cli}
   NeverDSignatureFetch.cpp
   NeverDUpdateCLI.cpp
   NeverDRunText.cpp
+  NeverDObjectOutput.cpp
   NeverDSkillHint.cpp
   # The macOS CLI resolves C++ helpers through libneverd, which does not
   # export NeverDSigs internals. Compile the installer into the tool as well.
@@ -162,6 +163,12 @@ if(APPLE)
     target_link_libraries(${_neverd_cli} PRIVATE "$<TARGET_FILE:${_component}>")
     add_dependencies(${_neverd_cli} ${_component})
   endforeach()
+  # Direct archive references also omit the loader's dispatch runtime.
+  # Keep Highway local to the link, without importing its compile flags.
+  if(NEVERD_ENABLE_HIGHWAY)
+    target_link_libraries(${_neverd_cli} PRIVATE "$<TARGET_FILE:hwy>")
+    add_dependencies(${_neverd_cli} hwy)
+  endif()
 else()
   target_link_libraries(${_neverd_cli} PRIVATE NeverDPipeline NeverDSigs
     NeverDBytecodeAnalysis NeverDSymbolic NeverDSolver)
@@ -230,10 +237,12 @@ if(NOT _neverd_cli STREQUAL "neverd")
   add_neverd_tool(neverd
     entry/NeverDEntry.cpp
     entry/PlainFast.cpp
+    entry/PlainObject.cpp
+    NeverDObjectOutput.cpp
     NeverDRunText.cpp
     NeverDSkillHint.cpp
 
-    LINK_COMPONENTS ImageFunctions Fast DebugInfo Loader Decode
+    LINK_COMPONENTS ImageFunctions Fast DebugInfo Loader Decode ObjectInspector
       Lift LibC TargetRegisters IRLowValidation IRIntrinsics X64UnwindFrame IR
       Support Compression
     LINK_LIBS NeverDUpdate)

@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 | **SPARC** ELF | 실험적. SPARC32(V8, V8+)와 SPARC64(V9), 빅 엔디언: 지연 슬롯, 레지스터 윈도우, PLT 임포트, GCC 위치 독립 코드를 다루는 정수 하위 집합입니다. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP 앱 이미지 | 실험적. 윈도우 ABI와 CALL0 ABI의 리틀 엔디언 ESP32·ESP8266 코드와 ESP32, ESP32-S2, ESP32-S3 앱 이미지: 레지스터 윈도우, 리터럴 풀, 제로 오버헤드 루프, 단정밀도 부동소수점, 원자적 연산, 프로세서 고유 레지스터를 다룹니다. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 실험적. avr-gcc와 Clang이 링크한 avr2~avr6 코어용 8비트 AVR 마이크로컨트롤러 실행 파일: 레지스터 쌍의 16비트 연산, 스택 프레임, 플래그, 스킵 명령, 프로그램 메모리. | [AVR](../avr.md) |
+| **Game Boy Advance** 카트리지 | 헤더 감지, ROM 매핑, 도달 가능한 ARM/Thumb 코드 분석을 실험적으로 지원합니다. | [카트리지 분석](../game-boy-advance.md) |
 | **Motorola 68000** ELF 및 플랫 바이너리 | 빅 엔디언 오브젝트 파일, 정적 실행 파일, 선형으로 매핑한 Mega Drive 카트리지의 정수 명령어 리프팅과 C 출력을 실험적으로 지원합니다. 플랫 바이너리에서는 68010이나 68020도 선택할 수 있습니다. | [68000 분석](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | 로컬 저장소의 정적 링크 빅 엔디언 ELF32 이미지를 실험적으로 지원합니다. 정수 및 부동소수점 연산을 C로 출력합니다. 장치에 접근하려면 외부 보조 함수가 필요합니다. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Fusaka까지 할당된 150개 옵코드 전체 → LLVM `i256`, C23 `_BitInt(256)`, Solidity. | [EVM](evm.md) |
@@ -160,6 +161,8 @@ Windows CLI 및 데스크톱 버전의 ZIP 파일에는 최상위에 `bin/`이 �
 
 기본 채널은 nightly입니다. `NEVERD_CHANNEL=stable` 또는 `NEVERD_VERSION=v3389.0.1`로 채널이나 게시된 태그를 고정할 수 있습니다. 설치 후 `neverd update`가 이 설치에 맞는 CLI 아카이브를 받습니다.
 
+CLI 패키지에는 Harness 터미널 작업 공간과 이에 필요한 런타임도 포함되어 있습니다. `neverd-harness-tui` 또는 단축 별칭 `ndh-tui`를 실행하여 열 수 있습니다.
+
 nightly `v3389.0.1-nightly.20270101`부터 macOS용 독립 CLI는 Developer ID로 서명되고 Apple의 공증을 받습니다. `curl ... | sh` 설치 프로그램은 `neverd-<version>-cli-macos-arm64.tar.xz`를 사용하며, `neverd-<version>-cli-macos-arm64.zip`를 직접 다운로드할 수도 있습니다. `curl ... | sh`로 설치하면 바로 사용할 수 있습니다. 브라우저에서 ZIP을 직접 다운로드한 경우에도 더 이상 `xattr`를 실행할 필요가 없습니다. 처음 실행할 때 macOS가 온라인으로 공증을 확인합니다.
 
 모든 플랫폼의 CLI 패키지에는 시그니처 데이터베이스가 포함되어 있지 않으며, 필요할 때 다운로드합니다.
@@ -223,6 +226,14 @@ cmake --build build --target check-neverd
 
 Linux와 Windows의 전체 데스크톱 패키지에는 계속해서 시그니처 데이터베이스가 포함됩니다.
 
+**Windows 설치.** 컴퓨터에 맞게 `<arch>`를 `x64` 또는 `arm64`로 선택하세요. 두 데스크톱 패키지 모두 시그니처 데이터베이스를 포함합니다.
+
+- **설치 프로그램(권장):** `neverd-<version>-windows-<arch>-setup.exe`을 실행하세요. 기본적으로 관리자 권한을 요청하고 모든 사용자를 위해 `%ProgramFiles%\NeverD`에 설치합니다. 현재 사용자만을 위해 `%LOCALAPPDATA%\Programs\NeverD`에 설치할 수도 있습니다. NeverD와 NeverD Harness의 시작 메뉴 바로 가기가 생성되며, 기본적으로 바탕 화면 바로 가기를 만들고 명령줄 도구를 PATH에 추가합니다. 내장 업데이트 도구는 새 설치 패키지를 사용해 설치된 버전을 자동으로 업그레이드합니다. 새 설치 프로그램을 직접 실행해 기존 위치에서 업그레이드할 수도 있습니다. 제거하려면 Windows 설정 → 앱을 사용하세요. AppData의 사용자 데이터는 유지됩니다.
+- **포터블 ZIP:** `neverd-<version>-windows-<arch>.zip` 전체를 빈 폴더에 압축 해제한 후 `bin\neverd-gui.exe` 또는 `bin\neverd-harness-gui.exe`를 실행하세요. ZIP은 바로 가기를 만들지 않습니다.
+- **PowerShell CLI:** `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`를 사용하면 터미널 작업 공간을 포함한 독립형 명령줄 도구만 설치됩니다.
+
+Windows 패키지는 현재 서명되지 않았습니다. 브라우저에서 다운로드한 설치 프로그램을 처음 실행하면 Windows SmartScreen이 알 수 없는 게시자 경고를 표시할 수 있습니다. **추가 정보 → 실행**을 한 번 선택하세요. 설치된 애플리케이션에서는 이 경고가 다시 나타나지 않습니다. PowerShell 명령으로 CLI를 설치하면 SmartScreen 경고가 나타나지 않습니다.
+
 <!-- i18n-section: cli -->
 
 ## CLI
@@ -249,8 +260,10 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 개수 | 로드된 모든 함수를 기본 C로 처리하며, 각 본문은 검사 후 버림 |
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
 | `decompile --stack-layout` | `.c` | C 출력에서 간결한 지역 변수 대신 전체 스택 레이아웃을 표시합니다. `--llvm`과 함께 사용할 수 있습니다 |
+| `decompile --func ADDR --stack-offset-names` | `.c` | [함수 진입 시점의 스택 포인터(SP)를 기준으로 한 오프셋](../gui-stack-frame.md)에 따라 독립적인 지역 변수의 이름을 지정합니다. 예를 들어 SP − 12 위치의 변수 이름은 `local_C`입니다 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
+| `decompile --inline-asm` | text / JSON | 함수 시그니처 안의 읽기 전용 네이티브 명령 목록. x86에서는 `--asm-syntax=auto|intel|att`. `--language=c`는 C 래퍼를 강제 |
 | `wasm` | `.c` / JSON | [WebAssembly 바이너리 모듈](../wasm.md) |
 | `cil` | `.c` / JSON | [관리형 .NET 어셈블리](../cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [외부 디코더 프로필과 범위가 제한된 관찰](../bytecode-profiles.md) |
@@ -260,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT, Luau 소스 복원](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 실험적: [Android](android.md), [iOS](ios.md) |
 | `patch` | 바이너리 | 기계어 재작성 |
+| `patch-bytes` | 바이너리 | 제자리 바이트 패치를 미리 보고, 적용하고, 되돌리거나 내보내기 |
+| `ne` | 목록 / C | [16비트 NE 모듈](../ne.md) |
+| `unpack` | 바이너리 | [패킹된 실행 파일 언패킹](unpack.md) |
 
 명령어 하나 때문에 리프팅을 완료할 수 없더라도 `decompile --func`(기본 C 출력)와 워크벤치의 C 및 LLVM에서 C로 변환하는 페이지에는 검토용 부분 보기가 남습니다. 명령어별 의사 코드를 표시하고 거부된 위치는 인라인 어셈블리와 주소로 표시합니다. 명령어 길이를 알 수 없으면 해당 경로만 중단하고 이미 알려진 다른 블록은 계속 처리합니다. 이 결과는 C로 다시 컴파일할 수 없습니다. `--check-all`, 전체 단위 출력 및 네이티브 리프팅은 여전히 원래의 거부 사유를 보고합니다.
 
@@ -274,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# 함수 시그니처 안의 읽기 전용 네이티브 명령
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # 인터프리터 복원
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -306,28 +325,51 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |------|------|
 | `info` / `dashboard` / `headers` | 메타데이터와 개요 |
 | `funcs` | 발견된 함수 |
+| `identify` | 불러오기 대화 상자와 같이 NeverD가 그 파일을 열 수 있는 방식을 나열 |
 | `disasm` | `--func`로 이름이나 주소를 지정해 함수를 디스어셈블합니다. `--instruction`과 16진 주소를 추가하면 복원된 LowIR을 확인할 수 있습니다 |
+| `objdump` / `objedit` | [오브젝트 검사기](object-inspector.md) |
+| `isa` | [11개 인터페이스 언어로 기계 명령을 설명합니다](../instruction-reference.md) |
+| `ir` | [11개 인터페이스 언어로 LowIR 및 MedIR 연산을 설명합니다](../ir-reference.md) |
 | `sym-explore` | 범위가 제한된 네이티브 LowIR 경로 탐색(`--func`, JSON 출력) |
+| `concolic` | 재실행으로 검증한 LowIR 조건 분기 시드 |
+| `simplify` | [비트벡터 식 단순화](solver.md) |
+| `optimize-ir` | 텍스트 LLVM IR을 트랜잭션으로 최적화 |
 | `scan --gguf` | [로컬 모델 검사, 텐서 비교, 별도로 재구성한 GGUF 검증](model-scan.md) |
 | `scan` | [객체 수명, 초기화, 경계, 형식 문자열 검사(JSON)](memory-safety-scan.md) |
 | `hex` | 지정한 주소의 16진 덤프 |
 | `cfg` / `callgraph` | CFG / 호출 그래프(JSON, DOT 또는 SVG 선택) |
+| `paths` | 경유지를 지나는 함수 간 호출 경로 |
+| `calltree` | 지정한 깊이까지의 함수 호출자와 피호출자 |
 | `xrefs` | 교차 참조 |
 | `switches` | 프로그램 전체 분석으로 얻은 switch 점프 테이블 |
+| `types` | 지역 형식, 배치, 소스 표시 |
+| `items` | 데이터 항목을 정의하거나 나열 |
+| `operands` | 지정한 진법으로 피연산자를 표시하거나 그 형식을 나열 |
+| `function-edits` | 함수 편집을 만들거나 삭제하거나 나열 |
+| `analysis-sections` | [분석 이미지 섹션을 나열, 추가 또는 제거](analysis-sections.md) |
 | `strings` / `search` | 문자열 / 바이트 또는 텍스트 검색 |
 | `imports` / `exports` / `symbols` / `relocs` | 각종 테이블 |
 | `segments` / `sections` / `entrypoints` | 레이아웃 |
 | `diff` | 두 바이너리 비교(`-a` / `-b`) |
+| `lineage` | [보존된 바이너리 비교를 가로질러 함수 추적](../binary-diff-lineage.md) |
 | `bench` | 벤치마크 도구(측정값을 JSON으로 출력) |
 | `sigmaker` / `sigmaker --verify` | 정적 라이브러리에서 `.pat` 생성 |
 | `emulate` | [게스트 프로세스 에뮬레이션](process-emulation.md) |
+| `emulate-driver` | [Windows 드라이버 에뮬레이션](driver-emulation.md) |
+| `execution` | [JSON 줄로 하나의 지속 작업 부하 제어](runtime-modules.md) |
+| `cpu-capabilities` | [CPU 구성, 기능, 백엔드 조회](cpu-execution.md) |
+| `x87-capabilities` | [범위가 정해진 x87 의미 기능 보고](../x87-semantics.md) |
+| `translate-object` | [제한된 x86-64 부분집합을 감사된 AArch64 객체로 컴파일](architecture-details.md) |
+| `debug` | [원격 디버깅](../remote-debugging.md) |
 | `sigs` | 시그니처 패턴(`--auto`) |
+| `modules` | 명시적 런타임 모듈 리소스 검사 또는 검증 |
 | `rename` / `annotate` / `bookmarks` | 세션 주석 |
 | `export` | 결과 내보내기 |
 | `arch` | [Python 프로세서 플러그인으로 디스어셈블리, 제어 흐름 그래프 또는 의사 코드 보기(Tiny8 및 Zenella 예제)](architecture-plugins.md) |
 | `plugins` | 플러그인 목록 보기 또는 실행 |
+| `setup-git` / `merge-project` | NeverD 프로젝트의 git 공유와 3방향 병합 설정 |
 
-대부분의 분석 명령은 `--json`을 지원합니다. `sigs --auto`는 형식, 아키텍처, 비트 수에 맞는 번들 시그니처 세트를 선택합니다([시그니처 선택](signature-selection.md) 참고). `sigs --fetch`는 프로그램 또는 `.app` 옆의 `signature/`에 저장합니다. 인증서로 서명된 macOS 패키지만 사용자의 Application Support를 사용합니다. 파싱한 대형 라이브러리는 사용자 캐시 디렉터리에 저장됩니다. `NEVERD_SIGNATURE_CACHE`로 다른 디렉터리를 지정하거나 `off`로 캐시를 끌 수 있습니다.
+대부분의 분석 명령은 `--json`을 지원합니다. `sigs --auto`는 형식, 아키텍처, 비트 수에 맞는 번들 시그니처 세트를 선택합니다([시그니처 선택](signature-selection.md) 참고). `sigs --fetch`는 프로그램 또는 `.app` 옆의 `signature/`에 저장합니다. 인증서로 서명된 macOS 패키지만 사용자의 Application Support를 사용합니다. 터미널에서는 `sigs --fetch`가 다운로드 크기를 표시하고 확인을 요청합니다. 확인 없이 다운로드하려면 `--yes`를 지정합니다. 표준 입력이 터미널이 아니면 이 옵션이 필수입니다. 파싱한 대형 라이브러리는 사용자 캐시 디렉터리에 저장됩니다. `NEVERD_SIGNATURE_CACHE`로 다른 디렉터리를 지정하거나 `off`로 캐시를 끌 수 있습니다.
 
 <!-- i18n-section: sdk-and-plugins -->
 
@@ -360,7 +402,7 @@ EVM에서는 `neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` 호출�
 
 ## 기여
 
-개발은 **`dev`** 브랜치에 통합됩니다. [CONTRIBUTING.md](CONTRIBUTING.md)에서 환경 설정, Release와 Debug 빌드의 차이, 스타일, 대상별 테스트, 풀 리퀘스트 요건을 다룹니다. [아키텍처](architecture.md)와 [테스트](testing.md) 가이드는 자주 하는 변경을 해당 코드와 테스트 스위트에 연결해 줍니다.
+개발은 **`dev`** 브랜치에 통합됩니다. [CONTRIBUTING.md](CONTRIBUTING.md)에서 환경 설정, Release와 Debug 빌드의 차이, 스타일, 대상별 테스트, 풀 리퀘스트 요건을 다룹니다. [아키텍처](architecture.md), [아키텍처 세부 사항](architecture-details.md), [구현 원칙](../development-principles.md), [테스트](testing.md), [테스트 세부 사항](testing-details.md) 가이드는 자주 하는 변경을 해당 코드와 테스트 스위트에 연결해 줍니다.
 
 <!-- i18n-section: license -->
 

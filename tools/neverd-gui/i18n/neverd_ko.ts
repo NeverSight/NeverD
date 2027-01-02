@@ -1522,6 +1522,10 @@
         <translation>길이</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>크기</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>이름</translation>
     </message>
@@ -6053,6 +6057,10 @@ Double-click to go to the declaration.</source>
         <translation>파일을 열 때 기본 제공 시그니처 자동 적용</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1에 기본 제공 시그니처 폴더가 없습니다</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>실행 파일 옆의 signature 폴더에서 시그니처를 찾습니다.</translation>
     </message>
@@ -7217,6 +7225,20 @@ After:
         <translation>업데이트 있음</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>NeverD 업데이트</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>다운로드한 설치 프로그램의 SHA-256 값이 예상 값과 일치하지 않습니다. 업데이트가 취소되었으며 기존 설치는 변경되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>NeverD 업데이트를 시작할 수 없습니다: %1
+기존 설치는 변경되지 않았습니다.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>업데이트</translation>
     </message>
@@ -8031,6 +8053,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>%1에 기본 제공 시그니처 폴더가 없습니다</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>%1을(를) 열 수 없습니다: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>기본 제공 시그니처를 적용하려면 먼저 파일을 여세요</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>알 수 없는 오류</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -9831,8 +9865,56 @@ Original target: %1</source>
         <translation>MAP 파일을 찾았습니다</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>그래도 MAP 파일을 불러오시겠습니까?</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>다른 빌드의 MAP 파일입니다</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>MAP 건너뛰기</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>그래도 불러오기</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>MAP 불러오기</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · 이름 %2개</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>MAP 타임스탬프</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>입력 파일 타임스탬프</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2바이트</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>섹션</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>MAP 파일</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>입력 파일</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>코드 범위 밖의 함수</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%2개 중 %1개</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>
@@ -17044,6 +17126,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
         <translation>다운로드한 파일이 SHA256SUMS와 일치하지 않습니다.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>다운로드한 설치 프로그램의 SHA-256 값이 예상 값과 일치하지 않습니다. 업데이트가 취소되었으며 기존 설치는 변경되지 않았습니다.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>패키지 서명을 확인할 수 없습니다: %1</translation>
     </message>
@@ -17074,6 +17160,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
     <message>
         <source>Windows portable archive</source>
         <translation>Windows 포터블 아카이브</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Windows 설치 패키지</translation>
     </message>
     <message>
         <source>Linux portable archive</source>
@@ -17150,6 +17240,10 @@ Install with: %2</source><translation>다운로드한 패키지: %1
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>시그니처 라이브러리를 찾을 수 없습니다. 아래 위치에 다운로드할까요?</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>시그니처 라이브러리를 찾을 수 없습니다. 아래 위치에 다운로드할까요? (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

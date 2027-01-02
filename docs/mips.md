@@ -4013,7 +4013,16 @@ The proof checks the incoming link and stack pointer on every path, including
 delay slots. It keeps loads and their possible faults. An earlier call, store,
 opaque effect, write to either register, or patch in either procedure prevents
 this inference. The final return must use the exact value produced by the
-transfer. A guessed entry or a synthetic fallthrough cannot establish it.
+transfer. A guessed entry is insufficient.
+
+A conditional branch or straight-line fallthrough into another procedure
+can end in a synthetic call and return. This pair has no instruction bytes
+at the destination. For unframed classic ELF code, both procedures need
+independent entry symbols. The proof checks the branch operand and both
+successors, any straight-line prefix before the destination, and the exact
+call and return operations. A path starting at the caller's entry can
+also fall through after ordinary instructions. The synthetic pair alone
+cannot establish the transfer.
 
 For a conditional callback in an unframed classic ELF procedure, a delayed
 `jr $t9` can forward a full integer word when the call site has a fixed

@@ -1522,6 +1522,10 @@
         <translation>Lunghezza</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>Dimensione</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>Nomi</translation>
     </message>
@@ -6059,6 +6063,10 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Applica automaticamente le firme incluse quando apri un file</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>Nessuna cartella di firme incluse in %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>Cerca le firme nella cartella signature accanto al file eseguibile.</translation>
     </message>
@@ -7223,6 +7231,20 @@ Dopo:
         <translation>Aggiornamento disponibile</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>Aggiornamento di NeverD</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Il valore SHA-256 del programma di installazione scaricato non corrisponde a quello previsto. L’aggiornamento è stato annullato e l’installazione attuale non è stata modificata.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>Impossibile avviare l’aggiornamento di NeverD: %1
+L’installazione attuale non è stata modificata.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>Aggiornamenti</translation>
     </message>
@@ -8037,6 +8059,18 @@ Destinazione originale: %1</translation>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>Nessuna cartella di firme incluse in %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>Impossibile aprire %1: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>Apri un file prima di applicare le firme incluse</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>errore sconosciuto</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -9850,8 +9884,56 @@ Destinazione originale: %1</translation>
         <translation>Trovato un file MAP</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>Caricare comunque il file MAP?</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>Il file MAP proviene da un’altra build</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>Ignora MAP</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>Carica comunque</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>Carica MAP</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · Nomi: %2</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>Marca temporale MAP</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>Marca temporale input</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 B</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>Sezione</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>File MAP</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>File di input</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>Funzioni fuori dal codice</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 su %2</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>
@@ -17081,6 +17163,10 @@ Le architetture registrate compaiono in «Apri file». Il processore fornisce il
         <translation>Il file scaricato non corrisponde a SHA256SUMS.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Il valore SHA-256 del programma di installazione scaricato non corrisponde a quello previsto. L’aggiornamento è stato annullato e l’installazione attuale non è stata modificata.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>Impossibile verificare la firma del pacchetto: %1</translation>
     </message>
@@ -17111,6 +17197,10 @@ Le architetture registrate compaiono in «Apri file». Il processore fornisce il
     <message>
         <source>Windows portable archive</source>
         <translation>Archivio portatile Windows</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Pacchetto di installazione per Windows</translation>
     </message>
     <message>
         <source>Linux portable archive</source>
@@ -17187,6 +17277,10 @@ Installa con: %2</translation></message></context>
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>Nessuna libreria di firme trovata. Scaricarla qui?</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>Nessuna libreria di firme trovata. Scaricarla qui? (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

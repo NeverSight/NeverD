@@ -781,6 +781,11 @@ QString ChooserModel::display(const QJsonObject &row,
     return region ? region->name : QString();
   }
   case Format::Hex: {
+    // A function's size needs no leading zeros; the narrow column leaves
+    // room for the name and the start.
+    if (kind_ == ChooserKind::Functions && column.field == QLatin1String("size") &&
+        value.isDouble())
+      return displayAddress(static_cast<Address>(value.toDouble()), 1);
     if (value.isString())
       if (const auto parsed = addressValue(value))
         return displayAddress(*parsed, 8);
@@ -1356,6 +1361,9 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
            metrics.horizontalAdvance(ChooserModel::tr("Up")) + cellPadding,
            metrics.horizontalAdvance(ChooserModel::tr("Down")) + cellPadding});
     }
+    if (kind == ChooserKind::Functions && column > 0 &&
+        model_->column(column).field == QLatin1String("size"))
+      width = 6 * codeDigit;
     return std::max(header->sectionSizeHint(column),
                     width + (column == 0 ? iconRoom : 0));
   };

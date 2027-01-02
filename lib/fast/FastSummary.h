@@ -404,6 +404,10 @@ struct CallFacts {
   /// may still use PairResults to keep inputs used solely by the second.
   bool JoinPairs = false;
 
+  /// A direct caller of a full-width kernel result dereferenced the
+  /// return register itself or a fixed field of that object.
+  llvm::DenseSet<va_t> KernelPointerResults;
+
   /// Untyped arm64 Linux functions with a four-byte status. Call sites
   /// still see what was written to w0, without implicit sign extension.
   llvm::DenseSet<va_t> SignedKernelResults;

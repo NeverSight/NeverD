@@ -593,6 +593,76 @@ TEST_F(SessionFunctionDiscovery, AddressedAssemblyKeepsOneCompleteNativeBody) {
     EXPECT_EQ(Match.getAsObject()->getBoolean("analysis_complete"), true);
 }
 
+TEST_F(SessionFunctionDiscovery, KernelNamesSurviveRenameAndRelisting) {
+  using namespace neverd;
+  constexpr char Body[] = "\xe0\x00\x80\x52\xc0\x03\x5f\xd6";
+  const auto Path =
+      write("kernel-entries.elf",
+            makeNativeELF(true, 0xffff800000400000ULL, {},
+                          std::string_view(Body, sizeof(Body) - 1)));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  auto &State = *static_cast<sdk::Session *>(Session);
+  const va_t Entry = neverd_session_entry_addr(Session);
+  State.Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const std::string Name = "registered_kernel_callback";
+  auto Function = Symbol::makeFunc(Entry);
+  Function.Size = 8;
+  Function.Name = Name;
+  Function.Origin = NameOrigin::Stated;
+  State.Img.Symbols.push_back(std::move(Function));
+  sdk::SessionTestAccess::resetFunctions(State);
+  ASSERT_EQ(State.Functions.size(), 1u);
+  ASSERT_EQ(State.Functions.front().LinkageName, Name);
+  const auto Check = [&] {
+    EXPECT_EQ(takeString(neverd_rename_original(Session, Entry)), Name);
+    EXPECT_TRUE(takeString(neverd_rename_original(Session, Entry + 4)).empty());
+    EXPECT_EQ(State.OriginalNames.count(Entry), 0u);
+  };
+  Check();
+  ASSERT_EQ(neverd_rename_take(Session, Entry, "selected"), 0);
+  EXPECT_EQ(State.Functions.front().Name, "selected");
+  Check();
+  sdk::SessionTestAccess::resetFunctions(State);
+  Check();
+  auto Renames = llvm::json::parse(takeString(neverd_renames_json(Session)));
+  ASSERT_TRUE(Renames && Renames->getAsArray());
+  ASSERT_EQ(Renames->getAsArray()->size(), 1u);
+  const auto *Row = Renames->getAsArray()->front().getAsObject();
+  ASSERT_TRUE(Row);
+  EXPECT_EQ(Row->getString("original"), llvm::StringRef(Name));
+  ASSERT_EQ(neverd_rename_take(Session, Entry, nullptr), 0);
+  EXPECT_EQ(State.Functions.front().Name, Name);
+  Check();
+
+  // When the row disappears its linkage name can no longer supply
+  // edit queries. Relisting it should release the separate copy again.
+  State.FunctionEdits[Entry] = false;
+  sdk::SessionTestAccess::resetFunctions(State);
+  ASSERT_TRUE(State.Functions.empty());
+  EXPECT_EQ(State.OriginalNames.count(Entry), 1u);
+  EXPECT_EQ(takeString(neverd_rename_original(Session, Entry)), Name);
+  State.FunctionEdits.erase(Entry);
+  sdk::SessionTestAccess::resetFunctions(State);
+  ASSERT_EQ(State.Functions.size(), 1u);
+  Check();
+
+  auto Alias = Symbol::makeFunc(Entry);
+  Alias.Size = 8;
+  Alias.Name = "alternative_callback";
+  Alias.Origin = NameOrigin::Stated;
+  State.Img.Symbols.push_back(std::move(Alias));
+  sdk::SessionTestAccess::resetFunctions(State);
+  ASSERT_EQ(State.Functions.size(), 2u);
+  ASSERT_NE(State.Functions.front().LinkageName,
+            State.Functions.back().LinkageName);
+  EXPECT_EQ(takeString(neverd_rename_original(Session, Entry)),
+            State.Functions.back().LinkageName);
+  EXPECT_EQ(State.OriginalNames.count(Entry), 1u);
+  ASSERT_EQ(neverd_rename_take(Session, Entry, "selected"), 0);
+  EXPECT_EQ(takeString(neverd_rename_original(Session, Entry)),
+            State.Functions.back().LinkageName);
+}
+
 TEST_F(SessionFunctionDiscovery, KernelDiscoveryPreservesCalledLoaderEntries) {
   using namespace neverd;
   // BL to each leaf, RET, then two MOV/RET leaves.

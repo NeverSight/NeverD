@@ -199,6 +199,60 @@ std::string decompile() {
   return fasttest::decompile(fixtureImage(), fixtureFunctions());
 }
 
+TEST(FastAArch64, OnlyAVerifiedKernelWarningResumesInsideItsFunction) {
+  constexpr va_t Warn = 0x401000, Bug = Warn + 16, Last = Bug + 16;
+  uint8_t Code[48]{};
+  size_t Offset = 0;
+  for (uint32_t Word :
+       {// Three identical BRKs. Only the first has a warning record
+        // and an instruction to resume at inside the function.
+        0xd503245fu, kAArch64LinuxBugWord, 0xd2800560u, 0xd65f03c0u,
+        0xd503245fu, kAArch64LinuxBugWord, 0xd2800520u, 0xd65f03c0u,
+        0xd503245fu, kAArch64LinuxBugWord, 0xd28005a0u, 0xd65f03c0u}) {
+    writeLE<uint32_t>(Code + Offset, Word);
+    Offset += 4;
+  }
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Entry = Warn;
+  fasttest::mapBytes(Image, ".text", Warn,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->WarningSites = {Warn + 4, Last + 4};
+  Kernel->FatalBugSites = {Bug + 4};
+  Kernel->BugTableStart = Warn + 0x1000;
+  Kernel->BugTableSize = 24;
+  Image.AArch64LinuxKernel = Kernel;
+  const auto Decode = [&] {
+    return fasttest::decompile(Image, {{Warn, "warn_site"},
+                                       {Bug, "bug_site"},
+                                       {Last, "last_site"},
+                                       {Last + 8, "next"}});
+  };
+  const auto Text = Decode();
+  const auto Live = fasttest::functionText(Text, "warn_site");
+  EXPECT_NE(Live.find("brk #0x800"), std::string::npos) << Text;
+  EXPECT_EQ(Live.find("execution stops here"), std::string::npos) << Text;
+  EXPECT_TRUE(Live.find("return 43;") != std::string::npos ||
+              Live.find("return 0x2b;") != std::string::npos)
+      << Text;
+  for (const auto Name : {"bug_site", "last_site"}) {
+    const auto Dead = fasttest::functionText(Text, Name);
+    EXPECT_NE(Dead.find("execution stops here"), std::string::npos) << Text;
+    EXPECT_EQ(Dead.find("return "), std::string::npos) << Text;
+  }
+  for (va_t Edited : {Warn + 4, Kernel->BugTableStart}) {
+    Image.BytePatchRanges.clear();
+    Image.BytePatchRanges.emplace_back(Edited, 4);
+    const auto Changed = fasttest::functionText(Decode(), "warn_site");
+    EXPECT_NE(Changed.find("execution stops here"), std::string::npos)
+        << Changed;
+  }
+}
+
 TEST(FastAArch64, KernelSVEListingKeepsPhysicalStateAndLineAddresses) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;

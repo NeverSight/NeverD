@@ -349,6 +349,9 @@ SignatureDownloadSource signatureAssetsFromReleasesJSON(std::string_view JSON) {
       if (ArchiveURL.empty() && endsWith(Name, "-signatures.tar.xz")) {
         ArchiveName = Name;
         ArchiveURL = URL;
+        const auto Size = Asset.find("size");
+        if (Size != Asset.end() && Size->is_number_unsigned())
+          Source.ArchiveSize = Size->get<uint64_t>();
       } else if (Name == "SHA256SUMS") {
         SumsURL = URL;
       }

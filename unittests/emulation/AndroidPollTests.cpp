@@ -203,6 +203,24 @@ TEST_P(AndroidPoll, PositionedFileIOUsesRawLibcAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, SyncPreservesBytesAndReturnsBionicErrno) {
+  selectFixture("truncate");
+  Options.LinuxFiles->DescriptorLimit = 16;
+  Options.LinuxFiles->Files["/fixture/truncate"] = {'a', 'b', 'c'};
+  Options.LinuxFiles->WriteLimits["/fixture/truncate"] = 7;
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("sync_io", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    if (Route == 2)
+      for (auto Name : {"fsync", "fdatasync", "syncfs", "sync_file_range"})
+        EXPECT_TRUE(std::any_of(R.NativeCalls.begin(), R.NativeCalls.end(),
+                                [&](const auto &C) { return C.Name == Name; }));
+  }
+}
+
 TEST_P(AndroidPoll, TruncateUsesBionicErrnoAndLongOffsetAliases) {
   selectFixture("truncate");
   Options.LinuxFiles->DescriptorLimit = 16;
@@ -221,6 +239,108 @@ TEST_P(AndroidPoll, TruncateUsesBionicErrnoAndLongOffsetAliases) {
         EXPECT_TRUE(std::any_of(R.NativeCalls.begin(), R.NativeCalls.end(),
                                 [&](const auto &C) { return C.Name == Name; }));
     }
+  }
+}
+
+TEST_P(AndroidPoll, CreationQueryFollowsTheSelectedKernel) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  for (auto K :
+       {AndroidGKIKernel::Android15_6_6, AndroidGKIKernel::Android16_6_12}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    for (unsigned Route : {0u, 1u, 2u}) {
+      SCOPED_TRACE(Route);
+      auto R =
+          run("creation_query", {Route, K == AndroidGKIKernel::Android16_6_12});
+      ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+      EXPECT_EQ(R.ReturnValue, 0u);
+    }
+  }
+}
+
+TEST_P(AndroidPoll, MemFDUsesRawAndVariadicSyscallRoutes) {
+  selectFixture("truncate");
+  Options.LinuxFiles.emplace().MemFD = LinuxMemFDOptions{7, 131072, 3};
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  for (auto K :
+       {AndroidGKIKernel::Android12_5_10, AndroidGKIKernel::Android17_6_18}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    for (unsigned Route : {0u, 1u}) {
+      SCOPED_TRACE(Route);
+      auto R =
+          run("memfd_data", {Route, K == AndroidGKIKernel::Android17_6_18});
+      ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+      EXPECT_EQ(R.ReturnValue, 0u);
+    }
+  }
+}
+
+TEST_P(AndroidPoll, OpenAt2SharesRawAndBionicSyscallResolution) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  Options.InstructionQuantum = 50000;
+  for (auto K :
+       {AndroidGKIKernel::Android12_5_10, AndroidGKIKernel::Android17_6_18}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    for (unsigned Route : {0u, 1u}) {
+      SCOPED_TRACE(Route);
+      auto R =
+          run("resolved_open", {Route, K == AndroidGKIKernel::Android17_6_18});
+      ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+      EXPECT_EQ(R.ReturnValue, 0u);
+    }
+  }
+}
+
+TEST_P(AndroidPoll, OrdinaryOpenFlagsKeepBionicErrnoAndStatus) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("ordinary_open", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+  }
+}
+
+TEST_P(AndroidPoll, PathDescriptorsUseBionicOpenAndOpenAtAliases) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("path_only", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    for (auto Name : {"open", "open64", "openat", "openat64"}) {
+      const auto Imported = llvm::any_of(
+          R.NativeCalls, [&](const auto &E) { return E.Name == Name; });
+      EXPECT_EQ(Imported,
+                Route == (llvm::StringRef(Name).ends_with("64") ? 3u : 2u));
+    }
+  }
+}
+
+TEST_P(AndroidPoll, FallocateUsesBothBionicAliases) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->WriteLimits["/fixture/data"] = 16384;
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("allocate_extents", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    auto called = [&](llvm::StringRef Name) {
+      return llvm::any_of(R.NativeCalls,
+                          [&](const auto &E) { return E.Name == Name; });
+    };
+    EXPECT_EQ(called("fallocate"), Route == 2);
+    EXPECT_EQ(called("fallocate64"), Route == 3);
   }
 }
 

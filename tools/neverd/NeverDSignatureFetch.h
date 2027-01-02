@@ -23,7 +23,7 @@ neverd::sigs::SignatureTreeQuery cliSignatureTreeQuery(const char *Argv0);
 
 /// Download, verify and install the signature library. Returns a process
 /// exit code.
-int runSigFetch(const char *Argv0);
+int runSigFetch(const char *Argv0, bool Yes);
 
 } // namespace neverd::cli
 

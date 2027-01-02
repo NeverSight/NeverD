@@ -51,6 +51,8 @@ struct StatedArgument {
   bool Pointer = false;
   /// Signedness of the incoming integer, before any register reuse.
   bool Signed = false;
+  /// A scalar access can be to the first field of this record.
+  bool RecordPointer = false;
 
   bool operator==(const StatedArgument &) const = default;
 };

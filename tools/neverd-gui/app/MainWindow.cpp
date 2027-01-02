@@ -304,7 +304,6 @@ constexpr char BinaryProcessorKey[] = "load/binaryProcessor";
 constexpr char DocumentationUrl[] =
     "https://github.com/NeverSight/NeverD/blob/dev/docs/gui.md";
 // Default proportions of the side and bottom windows, clamped in pixels.
-constexpr double FunctionsShare = 0.21;
 constexpr int
     MinimumFunctionsWidth =
         ::neverd::limits::gui_config::kMainWindowMinimumFunctionsWidth,
@@ -319,7 +318,10 @@ constexpr int StatusRefreshMs = 30000;
 
 void sizeFunctionPane(KDDockWidgets::QtWidgets::DockWidget *functions,
                       int width) {
-  const int target = std::clamp(int(width * FunctionsShare),
+  // Ordinary windows give the function list room for Name, Start and Size.
+  // Small screens give the listing and the pseudocode most of the width.
+  const double share = width <= 1100 ? 0.18 : 0.28;
+  const int target = std::clamp(int(width * share),
                                 MinimumFunctionsWidth, MaximumFunctionsWidth);
   const int current = functions->dockWidget()->sizeInLayout().width();
   functions->dockWidget()->resizeInLayout(0, 0, target - current, 0);
@@ -2055,6 +2057,13 @@ void MainWindow::initializeLayout() {
     rememberDesktopPositions();
   // Query and generated views reopen through an explicit analysis command.
   closeTransientDocks();
+  // A layout saved on a large display can leave the functions pane wider
+  // than a 1024-wide screen can spare, clipping the disassembly beside it.
+  if (width() <= 1100)
+    if (auto *functions = docks_.value(FunctionsDock);
+        functions && functions->isOpen() &&
+        functions->dockWidget()->sizeInLayout().width() > width() / 4)
+      sizeFunctionPane(functions, width());
 }
 
 void MainWindow::applyDefaultLayout() {
@@ -2324,6 +2333,12 @@ void MainWindow::connectSession() {
   // What waited for a file that did not open is not for the next one. A link
   // waiting with a program open waits for that program's addresses.
   connect(&session_, &Session::openFailed, this, [this] {
+    if (!session_.lastError().isEmpty())
+      if (auto *output = docks_.value(OutputDock)) {
+        if (!output->isOpen())
+          openDock(output, KDDockWidgets::Location_OnBottom);
+        output->setAsCurrentTab();
+      }
     updateObjectInspector();
     pendingCommands_.clear();
     if (!session_.loaded())
@@ -3222,9 +3237,19 @@ void MainWindow::connectActions() {
   });
   on(ActionId::FileLoadBundledSignatures, [this] {
     const auto tree = Session::bundledSignatureTree();
-    if (!QFileInfo(tree).isDir())
+    // The summary, or why nothing was applied, is written to Output.
+    if (auto *output = docks_.value(OutputDock)) {
+      if (!output->isOpen())
+        openDock(output, KDDockWidgets::Location_OnBottom);
+      output->setAsCurrentTab();
+    }
+    if (!QFileInfo(tree).isDir()) {
+      output_->append(
+          tr("No bundled signature folder at %1")
+              .arg(QDir::toNativeSeparators(tree)),
+          1);
       signatureLibrary_->offerDownload(tree);
-    else
+    } else
       session_.loadBundledSignatures();
   });
   on(ActionId::FileExportListing, [this] { exportCurrent(false); });
@@ -5452,10 +5477,17 @@ void MainWindow::openCodeDock(Dock *dock) {
       addDockWidget(dock, KDDockWidgets::Location_OnRight, assembly);
     else
       openDock(dock, KDDockWidgets::Location_OnRight);
-    if (functionsWidth)
+    if (functionsWidth) {
+      // On a small screen the listing and the pseudocode share what is left.
+      const int wanted = width() <= 1100
+                             ? std::min(functionsWidth,
+                                        std::max(MinimumFunctionsWidth,
+                                                 int(width() * 0.18)))
+                             : functionsWidth;
       functions->dockWidget()->resizeInLayout(
           0, 0,
-          functionsWidth - functions->dockWidget()->sizeInLayout().width(), 0);
+          wanted - functions->dockWidget()->sizeInLayout().width(), 0);
+    }
     if (assembly && assembly->QWidget::window() == this) {
       const int difference = assembly->dockWidget()->sizeInLayout().width() -
                              dock->dockWidget()->sizeInLayout().width();
@@ -5910,6 +5942,23 @@ void MainWindow::showCheckUpdates(bool manual) {
 }
 
 void MainWindow::applyAvailableUpdate(const QString &packagePath) {
+  if (update::detectInstallMode() == update::InstallMode::WindowsInstaller) {
+    pendingUpdateInstallerDigest_ =
+        updateDialog_ ? updateDialog_->verifiedDownloadDigest() : QString();
+    const auto actual = update::sha256File(packagePath.toStdString());
+    if (pendingUpdateInstallerDigest_.isEmpty() || !actual ||
+        pendingUpdateInstallerDigest_.compare(QString::fromStdString(*actual),
+                                              Qt::CaseInsensitive) != 0) {
+      QMessageBox::warning(
+          this, tr("NeverD Update"),
+          tr("The downloaded installer does not match the expected SHA-256. "
+             "The update was cancelled and the current installation was not "
+             "changed."));
+      pendingUpdatePackage_.clear();
+      pendingUpdateInstallerDigest_.clear();
+      return;
+    }
+  }
   pendingUpdatePackage_ = packagePath;
   close();
   if (isVisible())
@@ -5940,12 +5989,17 @@ void MainWindow::finishAvailableUpdate() {
     QApplication::quit();
     return;
   }
-  if (update::installModeIsPortable(mode)) {
+  if (update::installModeUsesUpdateHelper(mode)) {
     update::PortableApplyRequest request;
     request.Mode = mode;
     request.ArchivePath = packagePath.toStdString();
-    request.ArchiveSha256 =
-        update::sha256File(request.ArchivePath).value_or(std::string());
+    if (mode == update::InstallMode::WindowsInstaller) {
+      request.ArchiveSha256 = pendingUpdateInstallerDigest_.toStdString();
+      pendingUpdateInstallerDigest_.clear();
+    } else {
+      request.ArchiveSha256 =
+          update::sha256File(request.ArchivePath).value_or(std::string());
+    }
     request.InstallRoot = update::portableInstallRoot(
         QCoreApplication::applicationFilePath().toStdString());
     request.HelperDirectory = update::defaultUpdateCacheDirectory();
@@ -5963,15 +6017,24 @@ void MainWindow::finishAvailableUpdate() {
 #endif
     std::string error;
     const auto helper = update::writePortableApplyHelper(request, &error);
+    bool started = false;
     if (helper) {
       const auto plan = update::planPortableApply(request, &error);
       if (plan && !plan->LaunchCommand.empty()) {
         QStringList arguments;
         for (std::size_t i = 1; i < plan->LaunchCommand.size(); ++i)
           arguments.append(QString::fromStdString(plan->LaunchCommand[i]));
-        QProcess::startDetached(
+        started = QProcess::startDetached(
             QString::fromStdString(plan->LaunchCommand.front()), arguments);
       }
+    }
+    if (mode == update::InstallMode::WindowsInstaller && !started) {
+      QMessageBox::warning(
+          nullptr, tr("NeverD Update"),
+          tr("Could not start the NeverD update: %1\nThe current installation "
+             "was not changed.")
+              .arg(QString::fromStdString(
+                  error.empty() ? "cannot launch the update helper" : error)));
     }
   }
   QApplication::quit();

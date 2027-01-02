@@ -204,6 +204,29 @@ WindowsEHContinuationRootTestResult collectWindowsEHContinuationRootsForTesting(
     std::optional<size_t> TestBudget = std::nullopt,
     bool CompleteModule = true);
 
+/// Selected ELF x64 entries and the integer arguments set to constants
+/// in the calling block of each directly observed call. Ambiguous frames
+/// and unresolved direct sites withhold the entry. Source hints only:
+/// absence of other sites does not certify an internal ABI.
+using ConstantArguments = std::map<uint64_t, uint64_t>;
+using ObservedArguments = std::map<va_t, std::vector<ConstantArguments>>;
+ObservedArguments observeDirectArguments(const BinaryImage &Img,
+                                         const std::vector<LowFunc> &Bodies,
+                                         const std::set<va_t> &Targets);
+
+/// Entries with at least one such call where every observed caller
+/// replaces the integer result on fall-through before reading any part.
+/// For an incidental loop limit, also accept a single unobserved
+/// epilogue forwarding to callers which perform the same overwrite.
+std::set<va_t> overwrittenDirectResults(const BinaryImage &Img,
+                                        const PipelineResult &Result,
+                                        const std::set<va_t> &Targets,
+                                        const std::set<va_t> &LoopBounds);
+
+/// Types of the conversions of an unmodified, read-only printf format.
+std::optional<std::vector<TypeRef>>
+staticPrintfArguments(const BinaryImage &Img, va_t Format);
+
 /// The calls in \p F to a printf-family routine whose format is a constant
 /// string the image holds, keyed by the call instruction's address, added
 /// to \p Calls.  Only a convention that places every argument a format

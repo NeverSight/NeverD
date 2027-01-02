@@ -31,6 +31,7 @@
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/AArch64LinuxBug.h"
 #include "neverd/support/AArch64Literal.h"
+#include "neverd/support/BTFTable.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
@@ -746,16 +747,6 @@ llvm::StringRef nvheSymbolName(llvm::StringRef Name) {
   return linux_arm64::unhashedName(Name, '$');
 }
 
-// Android has both generations of the vector-state macros in 5.15.
-// Check the optional arguments in the bounded symbol, not the banner.
-// The physical projection still needs its own CFG and register proof.
-bool hasVectorABIVariants(AArch64LinuxRoutineABI ABI) {
-  using Kind = AArch64LinuxRoutineABI;
-  return ABI == Kind::SVEFlushFFR || ABI == Kind::SVESaveFFR ||
-         ABI == Kind::SVELoadFFR || ABI == Kind::SVEStatePair ||
-         ABI == Kind::SMEStateZT;
-}
-
 std::optional<linux_arm64::KernelEntryMatch>
 vectorStateEntry(const BinaryImage &Image, llvm::StringRef Name, va_t Entry,
                  uint64_t Size, AArch64LinuxRoutineABI ABI,
@@ -901,7 +892,8 @@ vectorStateEntry(const BinaryImage &Image, llvm::StringRef Name, va_t Entry,
   // that replaces it with one. This source ABI change has identical bytes.
   if (FixedFFR && !Release.Major)
     return std::nullopt;
-  if (!Guarded || (FixedFFR && !Release.atLeast(6, 10)))
+  if (!Guarded ||
+      (FixedFFR && Release.guestSVE() != linux_arm64::GuestSVE::WithFFR))
     return matched(Kind::SVEStatePair);
   return matched(Save ? Kind::SVESaveFFR : Kind::SVELoadFFR);
 }
@@ -2093,7 +2085,9 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
         Alternatives.push_back({.Site = *Site,
                                 .Replacement = *Replacement,
                                 .Capability = Cap,
-                                .Size = Bytes});
+                                .Size = Bytes,
+                                .StraightLine = true,
+                                .LinearReplacement = true});
         continue;
       }
       bool Controls = false;
@@ -2136,8 +2130,25 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
       Alt.BranchWhenApplied = !Nops;
       const auto Word = Nops ? std::optional(Original)
                              : relocateReplacementWord(Patched, Alt, 0);
-      const auto Target =
+      const auto RelocatedTarget =
           Word ? branch::a64BranchTarget(*Word, *Site) : std::nullopt;
+      const auto InstalledTarget = branch::a64BranchTarget(Patched, *Site);
+      const auto inText = [&](va_t Target) {
+        if (!Symbols)
+          return false;
+        const auto Owner = Symbols->textSymbolAtOrBefore(Target);
+        return Owner && Target - Owner->Addr < Owner->Size;
+      };
+      // Replacement storage normally uses storage-relative branch
+      // encodings. Some one-word NOP/branch selectors are linked for
+      // their installed PC instead. Prefer the spelling that lands in a
+      // known text extent; identical or unproven encodings keep the
+      // storage-relative interpretation.
+      std::optional<va_t> Target = RelocatedTarget;
+      if (InstalledTarget && inText(*InstalledTarget) &&
+          (!RelocatedTarget || !inText(*RelocatedTarget) ||
+           *RelocatedTarget == *InstalledTarget))
+        Target = InstalledTarget;
       if (!Target || *Target == Alt.continuation() ||
           !fileBytes(Image, *Target, 4, true)) {
         ExcludeControl(*Site, Bytes);
@@ -2152,9 +2163,12 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
                         !branch::A64Branch.matches(Original);
       const bool Break = (Original & 0xffe0001fu) == 0xd4200000u;
       const bool Return = Original == 0xd65f03c0u; // ret x30
+      const bool ReplacementCall =
+          Bytes == 4 && !Nops && branch::A64BranchLink.matches(Patched);
       if ((hasControlTransfer(Original) && !Call && !Break && !Return) ||
-          // A conditional call's ordinary continuation is shared with a NOP.
-          (Call && (!Nops || Bytes != 4))) {
+          // A conditional call's ordinary continuation is shared with a NOP
+          // or a relocated one-word call.
+          (Call && (!Nops || Bytes != 4) && !ReplacementCall)) {
         ++Unsupported;
         ExcludeControl(*Site, Bytes);
         continue;
@@ -2194,6 +2208,30 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
   else
     mergePatchRanges(Storage, &SharedStorage);
   mergePatchRanges(PatchWords);
+  // A storage-relative target inside replacement storage cannot execute
+  // there. Some one-word NOP/branch selectors are instead linked for
+  // their installed PC. Prefer that unambiguous encoding when it lands
+  // in a known text extent outside the copies.
+  for (auto &Alt : Alternatives) {
+    if (Alt.Size != 4 || Alt.DirectTarget == InvalidVA ||
+        !hasPatch(Storage, Alt.DirectTarget, Alt.DirectTarget + 4))
+      continue;
+    const auto *Bytes = fileBytes(Image, Alt.Replacement, 4, true);
+    if (!Bytes)
+      continue;
+    const auto Installed =
+        branch::a64BranchTarget(readLE<uint32_t>(Bytes), Alt.Site);
+    if (!Installed || *Installed == Alt.continuation() ||
+        hasPatch(Storage, *Installed, *Installed + 4) ||
+        !fileBytes(Image, *Installed, 4, true))
+      continue;
+    if (Symbols) {
+      const auto Owner = Symbols->textSymbolAtOrBefore(*Installed);
+      if (!Owner || *Installed - Owner->Addr >= Owner->Size)
+        continue;
+    }
+    Alt.DirectTarget = *Installed;
+  }
   Legacy = Legacy && LegacyTag && *LegacyTag > MaxOrdinary &&
            llvm::any_of(Peers, [&](va_t Peer) {
              return !hasPatch(PatchWords, Peer, Peer + 4) &&
@@ -2706,6 +2744,11 @@ bool AArch64LinuxKernelMetadata::isNoReturnTextLabel(
              /*RequireUniqueGlobal=*/false);
 }
 
+std::optional<AArch64LinuxLegacyBoot>
+AArch64LinuxKernelMetadata::legacyBoot() const {
+  return EmbeddedTextNames ? EmbeddedTextNames->LegacyBoot : std::nullopt;
+}
+
 bool AArch64LinuxKernelMetadata::hasEmbeddedTextStart(va_t Address) const {
   return std::binary_search(EmbeddedTextStarts.begin(),
                             EmbeddedTextStarts.end(), Address);
@@ -2959,6 +3002,15 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     return;
   if (auto Symbols = linux_arm64::readKallsyms(ImageBytes, Image.Base))
     linux_arm64::populateKernelMetadata(Image, ImageBytes, &*Symbols);
+}
+
+static bool hasPackedBTF(const BinaryImage &Image,
+                         const linux_arm64::KernelSymbols &Symbols) {
+  const auto [Begin, End] = Symbols.BTF;
+  if (Begin >= End)
+    return false;
+  const auto *Data = fileBytes(Image, Begin, End - Begin);
+  return Data && btf::isPackedTable({Data, size_t(End - Begin)});
 }
 
 void linux_arm64::populateKernelMetadata(BinaryImage &Image,
@@ -4167,6 +4219,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
     const auto TypeWords =
         recordFrameTypes(Image, *Symbols, Metadata, PatchWords, Frames);
     auto TextNames = std::make_shared<linux_arm64::KernelTextNames>(*Symbols);
+    const auto [BTFBegin, BTFEnd] = Symbols->BTF;
+    const bool PackedBTF = hasPackedBTF(Image, *Symbols);
     // Both indexes and the validated symbol groups are in address order.
     // A range that ends at a label no longer contains it.
     auto NextLinker = Metadata.LinkerAddresses.begin();
@@ -4412,7 +4466,12 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
       } else if (Begin < End && !Image.imageBaseOffset(Begin)) {
         const Segment *Segment = Image.getSegmentFor(Begin);
         if (Segment && Segment->isReadable() && Segment->contains(End - 1)) {
-          Metadata.EmbeddedData.emplace_back(Begin, End - Begin);
+          // A malformed optional type table cannot authenticate its bytes as
+          // data in the executable flat mapping.
+          if (Begin == BTFBegin && End == BTFEnd && !PackedBTF)
+            Metadata.UnauthenticatedBTF = {Begin, End};
+          else
+            Metadata.EmbeddedData.emplace_back(Begin, End - Begin);
           if (End <= HypPerCPU.End && Begin > HypPerCPU.Begin &&
               Symbols->hasDataPrefix(Group, "__kvm_nvhe_"))
             Metadata.LinkerAddresses.try_emplace(

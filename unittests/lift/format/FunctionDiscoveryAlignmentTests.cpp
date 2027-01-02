@@ -1143,6 +1143,37 @@ TEST(FunctionDiscoveryAlignment,
   }
 }
 
+TEST(FunctionDiscoveryAlignment, X86ELFPaddingRespectsSectionAndClaimedRanges) {
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = A == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+    Img.Format = BinaryFormat::ELF;
+    // One RX mapping can contain code, an unmapped section gap and data.
+    // Only the unclaimed entry at 0x1040 should be added.
+    std::vector<uint8_t> Bytes(0x80, 0);
+    for (unsigned I : {0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70}) {
+      Bytes[I - 1] = codePaddingByte(A);
+      Bytes[I] = 0x55;
+      Bytes[I + 1] = 0x5d;
+      Bytes[I + 2] = 0xc3;
+    }
+    Img.Segments.push_back(executableSegment(0x1000, Bytes));
+    Img.addSection(".text", 0x1000, 0x50, Img.Segments.front().Flags);
+    Img.addSection(".rodata", 0x1060, 0x20);
+    Img.ImportStubRanges.emplace_back(0x100f, 0x1011);
+    Img.KnownCodeRanges.emplace_back(0x101f, 0x1021);
+    Img.addSymbol("outer", 0x102f, 17, true);
+    Img.addSymbol("explicit", 0x106f, 2, true);
+    ASSERT_TRUE(Img.hasExecutableCodeOwnerRange(0x1070, 1));
+    scanPaddingBoundaries(Img);
+    ASSERT_EQ(Img.Symbols.size(), 3u);
+    EXPECT_EQ(Img.Symbols.back().Addr, 0x1040u);
+    EXPECT_TRUE(Img.Symbols.back().IsBoundaryGuess);
+  }
+}
+
 TEST(FunctionDiscoveryAlignment, PreservesAlignedEntriesAfterPadding) {
   struct Case {
     Arch Architecture;

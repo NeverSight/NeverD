@@ -18,11 +18,17 @@
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-arm-sideeffect"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/Module.h"
+
+#include <stdexcept>
 
 namespace neverd {
 
@@ -66,7 +72,43 @@ bool MedLLVMEmitter::emitARMBarrier(const MedOp &Op, Intrinsic IC,
 bool MedLLVMEmitter::emitARMException(const MedOp &Op, Intrinsic IC,
                                       llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
+  if (const auto *Service = gba::externalService(IC)) {
+    if (gbaExternalMedService(Op) != Service)
+      throw std::runtime_error("invalid returning GBA BIOS service");
+    llvm::SmallVector<llvm::Type *, 2> Types;
+    llvm::SmallVector<llvm::Value *, 2> Args;
+    for (unsigned K = 1; K < Op.NumInputs; ++K) {
+      auto *Arg = getVar(Op.Inputs[K], Builder);
+      if (!Arg->getType()->isIntegerTy(32))
+        throw std::runtime_error("invalid GBA BIOS register type");
+      Types.push_back(Arg->getType());
+      Args.push_back(Arg);
+    }
+    auto *Ty = llvm::FunctionType::get(Builder.getVoidTy(), Types, false);
+    const char *Name = Service->Name;
+    if (auto *F = Mod->getFunction(Name);
+        F && (!F->isDeclaration() || F->getFunctionType() != Ty))
+      throw std::runtime_error("conflicting GBA BIOS service declaration");
+    Builder.CreateCall(Mod->getOrInsertFunction(Name, Ty), Args);
+    return true;
+  }
   switch (IC) {
+  case I::ArmGBASoftReset:
+  case I::ArmGBAHardReset: {
+    if (Op.NumInputs != 1 || Op.Output.Size || !Op.IntrinsicOutputs.empty())
+      throw std::runtime_error("invalid GBA BIOS reset");
+    // The target environment supplies the reset. A host trap would neither
+    // restart the machine nor transfer to the program chosen by the BIOS.
+    auto *Ty = llvm::FunctionType::get(Builder.getVoidTy(), false);
+    const char *Name = gba::resetName(IC);
+    if (auto *F = Mod->getFunction(Name);
+        F && (!F->isDeclaration() || F->getFunctionType() != Ty))
+      throw std::runtime_error("conflicting GBA BIOS reset declaration");
+    auto *Call = Builder.CreateCall(Mod->getOrInsertFunction(Name, Ty));
+    Call->setDoesNotReturn();
+    Builder.CreateUnreachable();
+    return true;
+  }
   case I::ArmSvc:
   case I::ArmHvc:
   case I::ArmSmc:

@@ -984,6 +984,22 @@ public:
       std::rethrow_exception(Computed->Error);
     return keep(Read, Kept, convert(Target, lift(Target, Low), Kept));
   }
+  /// A return proof can visit many different bodies. Charge each block
+  /// against the shared operation allowance, including on a memo hit.
+  std::shared_ptr<const MedFunc> returnBody(va_t Entry, size_t &Operations) {
+    OmittedCalleeMemo::Callee Local;
+    auto &Read = callee(Entry, Local);
+    std::optional<LowFunc> Low;
+    readLift(Entry, Read, Low);
+    if (!Read.BlockOps)
+      return {};
+    for (size_t Count : *Read.BlockOps) {
+      if (Count > limits::kMaxSSAFunctionOps - Operations)
+        return {};
+      Operations += Count;
+    }
+    return conversion(Entry, Read, &Read != &Local, Low).Body;
+  }
   /// Lifts and converts, on the pipeline's workers, those of \p Next (the
   /// callees a run reads next, in its order) that the memo holds no answer
   /// for, as readLift and conversion would.  The run still takes each in
@@ -1496,6 +1512,26 @@ callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
            B.Ops[0].Output.RegOff == ResultReg &&
            B.Ops[0].Inputs[0].isConst() && B.Ops[1].Opcode == NdOp::CALL;
   };
+  // With a proved r1 clobber, also recognize a single register
+  // transfer or literal-pool load into r0. The latter lifts to a
+  // load and a copy at the same instruction. Do not skip other work.
+  auto PreparesFirst = [&](const MedBlock &B, const MedOp &Call) {
+    const size_t I = &Call - B.Ops.data();
+    if (I != 1 && I != 2)
+      return false;
+    const auto &Set = B.Ops[I - 1];
+    if (Set.Opcode != NdOp::COPY || Set.Output.Kind != MedVar::Reg ||
+        Set.Output.RegOff != ResultReg || Set.Output.Size != Layout.SlotBytes)
+      return false;
+    const auto &Word = Set.Inputs[0];
+    if (I == 1)
+      return Word.isConst() ||
+             (Word.Kind == MedVar::Reg && Word.RegOff != ResultReg);
+    const auto &Load = B.Ops.front();
+    return Load.Opcode == NdOp::LOAD && Load.Addr == Set.Addr &&
+           Load.Inputs[0].isConst() && Load.Output == Word &&
+           Load.Output.Size == Layout.SlotBytes;
+  };
   llvm::SmallVector<int, 8> Pending, Clobbered;
   for (const auto &B : F.Blocks) {
     if (B.Phis.empty())
@@ -1538,7 +1574,8 @@ callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
       });
       if (First == B.Ops.end())
         llvm::append_range(Work, B.Succs);
-      else if (First->Opcode == NdOp::CALL && (!Slot || SetsFirst(B)))
+      else if (First->Opcode == NdOp::CALL &&
+               (!Slot || PreparesFirst(B, *First)))
         Calls.try_emplace(&*First, Slot);
     }
   };
@@ -3194,39 +3231,22 @@ void confirmOmittedStructReturns(
       return false;
     ++Inspected;
     bool Proven = false;
-    OmittedCalleeMemo::Callee Local;
-    auto &Read = Reader.callee(Entry, Local);
-    std::optional<LowFunc> Low;
-    Reader.readLift(Entry, Read, Low);
-    bool Fits = Read.BlockOps.has_value();
-    if (Fits)
-      for (size_t Count : *Read.BlockOps) {
-        if (Count > limits::kMaxSSAFunctionOps - Operations) {
-          Fits = false;
-          break;
-        }
-        Operations += Count;
-      }
-    if (Fits) {
-      const auto &Conversion =
-          Reader.conversion(Entry, Read, &Read != &Local, Low);
-      const MedFunc *Body = Conversion.Body.get();
-      if (Body && !Body->SourceParametersBound) {
-        Proven = returnsStructFields(*Body, Shape, Image.Arch,
-                                     Image.abiFormat(), PreservedArguments);
-        if (!Proven && Depth > 0) {
-          const std::set<va_t> Forwarded = forwardedRecordCallees(
-              *Body, Shape, limits::pipeline::kStructReturnForwarderScanOps);
-          Proven =
-              !Forwarded.empty() &&
-              llvm::all_of(Forwarded,
-                           [&](va_t Callee) {
-                             return Prove(Callee, Shape, PreservedArguments,
-                                          Depth - 1);
-                           }) &&
-              returnsStructFields(*Body, Shape, Image.Arch, Image.abiFormat(),
-                                  PreservedArguments, &Forwarded);
-        }
+    if (auto Body = Reader.returnBody(Entry, Operations);
+        Body && !Body->SourceParametersBound) {
+      Proven = returnsStructFields(*Body, Shape, Image.Arch, Image.abiFormat(),
+                                   PreservedArguments);
+      if (!Proven && Depth > 0) {
+        const std::set<va_t> Forwarded = forwardedRecordCallees(
+            *Body, Shape, limits::pipeline::kStructReturnForwarderScanOps);
+        Proven =
+            !Forwarded.empty() &&
+            llvm::all_of(Forwarded,
+                         [&](va_t Callee) {
+                           return Prove(Callee, Shape, PreservedArguments,
+                                        Depth - 1);
+                         }) &&
+            returnsStructFields(*Body, Shape, Image.Arch, Image.abiFormat(),
+                                PreservedArguments, &Forwarded);
       }
     }
     Proving.erase(Entry);
@@ -3318,6 +3338,35 @@ void recoverOmittedCallee(
   Into.EntryRegArity = valueAt(RegArity, Body.Entry);
   Into.EntryTotalArity = valueAt(TotalArity, Body.Entry);
   Into.EntryIsVariadic = valueAt(IsVariadic, Body.Entry);
+}
+
+void visitOmittedReturnBodies(const BinaryImage &Img,
+                              const PipelineResult &Result,
+                              std::set<va_t> Targets,
+                              llvm::function_ref<void(const MedFunc &)> Visit) {
+  if (Targets.empty() || Img.IsRelocatable)
+    return;
+  if (Result.OmittedCallees)
+    for (const auto &Body : Result.OmittedCallees->Bodies)
+      if (Targets.erase(Body->Entry))
+        Visit(*Body);
+  if (Targets.empty())
+    return;
+  if (auto *Memo = Result.CalleeSignatureMemo.get())
+    Memo->adopt(Img, Result);
+  CalleeReader Reader(Img, Result);
+  if (!Reader.init())
+    return;
+  size_t Operations = 0, Remaining = limits::pipeline::kOmittedTailResultReads;
+  for (va_t Target : Targets) {
+    if (!Remaining)
+      break;
+    if (!Reader.reads(Target))
+      continue;
+    --Remaining;
+    if (auto Body = Reader.returnBody(Target, Operations))
+      Visit(*Body);
+  }
 }
 
 void visitOmittedCallSignatureBodies(

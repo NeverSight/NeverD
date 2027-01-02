@@ -2325,6 +2325,10 @@ Analysis revision %3 · %4</source>
         <source>Show failed calls only</source>
         <translation>실패한 호출만 표시</translation>
     </message>
+    <message>
+        <source>Waiting for expert %1…</source>
+        <translation>전문가 %1의 응답 대기 중…</translation>
+    </message>
 </context>
 <context>
     <name>FilePreview</name>
@@ -5157,6 +5161,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Signed out of %1.</source>
         <translation>%1에서 로그아웃했습니다.</translation>
+    </message>
+    <message>
+        <source>Ask or follow up by name without a file or check.</source>
+        <translation>파일 제출이나 검사 없이 이름으로 전문가에게 질문하거나 후속 질문을 합니다.</translation>
+    </message>
+    <message>
+        <source>Time limit for --ask-expert, including queue time (0: no limit).</source>
+        <translation>대기 시간을 포함한 --ask-expert 제한 시간입니다(0: 무제한).</translation>
+    </message>
+    <message>
+        <source>List active and recent expert receipts in this chat.</source>
+        <translation>이 채팅에서 진행 중이거나 최근에 완료된 전문가 작업 기록을 나열합니다.</translation>
+    </message>
+    <message>
+        <source>Read the latest receipt and full answer by name.</source>
+        <translation>이름으로 최신 작업 기록과 전체 답변을 읽습니다.</translation>
+    </message>
+    <message>
+        <source>Full expert answer unavailable.</source>
+        <translation>전문가의 전체 답변을 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>No such expert in this chat.</source>
+        <translation>이 채팅에 해당 전문가가 없습니다.</translation>
     </message>
 </context>
 <context>
@@ -8296,6 +8324,66 @@ Notes, scripts and reports appear here.</source>
         <source>Some requests have no usage data.</source>
         <translation>일부 요청의 사용량 정보가 없습니다.</translation>
     </message>
+    <message>
+        <source>Assigned by you</source>
+        <translation>내가 할당함</translation>
+    </message>
+    <message>
+        <source>Assigned by the agent</source>
+        <translation>에이전트가 할당함</translation>
+    </message>
+    <message>
+        <source>Updates applied: %1</source>
+        <translation>반영된 추가 지시: %1개</translation>
+    </message>
+    <message>
+        <source>Updates pending: %1</source>
+        <translation>대기 중인 추가 지시: %1개</translation>
+    </message>
+    <message>
+        <source>Time limit (s)</source>
+        <translation>제한 시간(초)</translation>
+    </message>
+    <message>
+        <source>Ask an expert</source>
+        <translation>전문가에게 질문</translation>
+    </message>
+    <message>
+        <source>Deliver a file</source>
+        <translation>파일 제출</translation>
+    </message>
+    <message>
+        <source>Send update</source>
+        <translation>추가 지시 보내기</translation>
+    </message>
+    <message>
+        <source>Read full answer</source>
+        <translation>전체 답변 보기</translation>
+    </message>
+    <message>
+        <source>What should this expert change?</source>
+        <translation>이 전문가가 무엇을 변경해야 하나요?</translation>
+    </message>
+    <message>
+        <source>What should this expert investigate?</source>
+        <translation>이 전문가에게 무엇을 조사하도록 할까요?</translation>
+    </message>
+    <message>
+        <source>This job no longer accepts updates. Reopen the team to follow up.</source>
+        <translation>이 작업은 더 이상 추가 지시를 받지 않습니다. 팀을 다시 열어 후속 질문을 하세요.</translation>
+    </message>
+    <message>
+        <source>Only this job receives the update. Its limits stay the same.</source>
+        <translation>이 작업에만 추가 지시가 전달됩니다. 기존 한도는 그대로 유지됩니다.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, question and limits.</source>
+        <translation>전문가 이름과 질문, 한도를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Receive an answer without a file or check. Time includes the queue. Model charges may apply.</source>
+        <translation>파일 제출이나 검사 없이 답변을 받습니다. 대기 시간도 제한 시간에 포함되며 모델 사용료가 발생할 수 있습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessUpdate</name>
@@ -8306,6 +8394,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Checking for updates…</source>
         <translation>업데이트를 확인하는 중…</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>NeverD 업데이트를 시작할 수 없습니다. 기존 설치는 변경되지 않았습니다.</translation>
     </message>
     <message>
         <source>Downloaded package: %1

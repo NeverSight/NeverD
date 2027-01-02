@@ -910,7 +910,9 @@ readComparisonInputImpl(Session &S, const ComparisonInputOptions &Options,
           A != S.FunctionAttributeEdits.end() &&
           A->second.Library.value_or(false))
         Traits |= TraitLibrary;
-      llvm::StringRef Name = S.OriginalNames.at(F.Entry);
+      const auto Original = S.OriginalNames.find(F.Entry);
+      llvm::StringRef Name =
+          Original == S.OriginalNames.end() ? F.LinkageName : Original->second;
       if (Name == F.LinkageName)
         Name = functionNameBeforeNumbering(S.Img, F.Entry, Name);
       if (F.Name != Name) {

@@ -375,6 +375,10 @@ add_neverd_unittest(NeverDMedConstantDivisionTests
   core/MedConstantDivisionTests.cpp
   LINK_COMPONENTS IRMed)
 
+add_neverd_unittest(NeverDMedProjectionTests
+  core/MedProjectionTests.cpp
+  LINK_COMPONENTS IRMed Solver)
+
 add_neverd_unittest(NeverDX86ScalarSignsTests
   x86_64/X86ScalarSignsTests.cpp
   LINK_COMPONENTS IRMed)
@@ -782,6 +786,7 @@ add_neverd_unittest(NeverDLiftTests
   format/COFFARMPipelineTests.cpp
   format/COFFARMStackAnalysisTests.cpp
   arm32/FunctionDiscoveryThumbTests.cpp
+  arm32/GameBoyAdvancePipelineTests.cpp
   core/NdOpEmulatorTests.cpp
   core/NdOpEmulatorBitOpsTests.cpp
   core/NdOpEmulatorMemoryTests.cpp
@@ -2639,6 +2644,15 @@ add_neverd_unittest(NeverDLLVMMemoryAlignmentTests
   core/MedLLVMMemoryAlignmentTests.cpp
   LINK_COMPONENTS BackendLLVM
 )
+
+add_neverd_unittest(NeverDMedLLVMShiftTests
+  core/MedLLVMShiftTests.cpp
+  LINK_COMPONENTS IRMed BackendLLVM BackendC Pipeline
+)
+if(NEVERD_TEST_CLANG_EXECUTABLE)
+  target_compile_definitions(NeverDMedLLVMShiftTests PRIVATE
+    NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+endif()
 
 add_neverd_unittest(NeverDMedLLVMDirectDataTests
   core/MedLLVMDirectDataTests.cpp

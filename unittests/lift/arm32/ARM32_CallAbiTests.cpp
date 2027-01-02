@@ -917,6 +917,18 @@ TEST(ARM32_DirectCalls, ALoopTestCarriesThePreviousCallsClobber) {
     EXPECT_FALSE(Img.hasFunctionSymbolAt(Callee));
   };
   Check(1);
+  // The single instruction preparing r0 can also forward a register
+  // or fetch the argument from the literal pool, not just a MOVS.
+  Code[8] = 0x28;
+  Code[9] = 0x46; // mov r0,r5
+  Check(1);
+  Code[8] = 6;
+  Code[9] = 0x48; // ldr r0,[pc,#24]
+  Code.insert(Code.end(), {0x20, 0x10, 0, 0});
+  Check(1);
+  Code.resize(Callee - Caller + 4);
+  Code[8] = 1;
+  Code[9] = 0x20;
   Code[Callee - Caller] = 0x40; // adds r0,r0,r1
   Code[Callee - Caller + 1] = 0x18;
   Check(4);

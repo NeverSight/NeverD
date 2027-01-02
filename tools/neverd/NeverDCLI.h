@@ -823,6 +823,7 @@ extern llvm::cl::opt<std::string> SigFile;
 extern llvm::cl::opt<bool> SigAuto;
 extern llvm::cl::opt<std::string> SigBase;
 extern llvm::cl::opt<bool> SigFetch;
+extern llvm::cl::opt<bool> SigFetchYes;
 extern llvm::cl::opt<std::string> SigsInput;
 
 // Instruction reference.

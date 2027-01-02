@@ -12,14 +12,17 @@
 //===----------------------------------------------------------------------===//
 
 #include "HighBodyBuilder.h"
+#include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
 #include <functional>
@@ -588,6 +591,74 @@ bool keepsWhole(const Uses &Then, ExprPtr Start = P::at(-40),
       .returns(plus(word(-32), word(-8)));
   // The two objects lie next to each other unless it holds the whole frame.
   return C.declares().find("var_m20; uint64_t var_m10;") == std::string::npos;
+}
+
+TEST(HighCFrameStorage, ForwardedPointerMemberKeepsItsTypeInStorage) {
+  const TypeRef Pointer = NdType::makePtr(NdType::makeInt(4));
+  const TypeRef Queue = NdType::makeNamedRecord("queue", 40);
+  Queue->FieldDisplayNames = {"tag", "items", "back", "count"};
+  Queue->FieldDisplayOffsets = {0, 8, 24, 32};
+  Queue->FieldDisplayTypes = {Word, NdType::makeArray(Pointer, 2, 16), Pointer,
+                              Word};
+  struct Fixture : OneObject {
+    using OneObject::OneObject;
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x2000)
+        return std::nullopt;
+      FunctionSym Fn;
+      Fn.Name = "fill";
+      Fn.Addr = Address;
+      Fn.ReturnType = NdType::makeInt(4);
+      Fn.Params = {{"p", NdType::makePtr(Object.Type)}, {"bits", Word}};
+      return Fn;
+    }
+  } Debug("q", -40, Queue);
+  auto Compare = [](const char *Name, va_t Entry, int64_t Disp) {
+    Function C;
+    C.F.Name = Name;
+    C.F.Entry = Entry;
+    C.F.FrameSize = 56;
+    C.F.ObjectRegions.emplace().Regions = {{-40, 0}};
+    C.does(HighExpr::makeCall("fill", 0x2000, {P::at(-40), P::parameter(0)}))
+        .set(Held, word(Disp))
+        .returns(P::step(NdOp::INT_EQUAL, Held, P::parameter(1)));
+    return C.F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct queue { uint64_t tag; int32_t *items[2]; "
+                       "int32_t *back; uint64_t count; };\n";
+    Definitions.Records = Definitions.Tags = {{"queue", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Compare("item", 0x1000, -24),
+                                   Compare("last", 0x3000, -16),
+                                   Compare("count", 0x4000, -8)},
+                                  OS, Options, &Debug));
+  EXPECT_NE(Source.find(".items[1]"), std::string::npos) << Source;
+  EXPECT_NE(Source.find(".back"), std::string::npos) << Source;
+  EXPECT_NE(Source.find(".count == b"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+int fill(struct queue *q, uint64_t bits) {
+  q->count = bits;
+  q->back = q->items[1] = (int32_t *)(uintptr_t)bits;
+  return 0;
+}
+int main(void) {
+  int32_t x[2];
+  uintptr_t a = (uintptr_t)x, b = (uintptr_t)(x + 1);
+  return !item(a, a) || item(a, b) || !item(0, 0) || item(0, a) ||
+         !last(a, a) || last(a, b) || !last(0, 0) || last(0, a) ||
+         !count(a, a) || count(a, b) || !count(0, 0) || count(0, a);
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
 }
 
 TEST(HighCFrameStorage, AVariableNamesItsPlaceWhereverItIsSet) {

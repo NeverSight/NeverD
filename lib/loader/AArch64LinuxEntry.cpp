@@ -6,6 +6,7 @@
 
 #include "AArch64LinuxEntry.h"
 
+#include "AArch64LinuxBranchScan.h"
 #include "AArch64LinuxEL1Vectors.h"
 #include "AArch64LinuxVectors.h"
 
@@ -284,39 +285,102 @@ static va_t idmapTransferEnd(const BinaryImage &Image,
 // Kallsyms supplies the *next name*, not the end of an assembly routine.
 // head.S places a literal pool after its indirect transfer. Older kernels
 // can also have tens of KiB of unnamed code after the jump to start_kernel.
+static std::optional<va_t>
+primarySwitchTransfer(const BinaryImage &Image,
+                      const linux_arm64::KernelSymbols &Symbols,
+                      const PatchRanges &PatchWords) {
+  const auto Find = [&](llvm::StringRef Name) {
+    return llvm::find_if(Symbols.Routines,
+                         [&](const auto &R) { return R.Name == Name; });
+  };
+  const auto Switch = Find("__primary_switch");
+  const auto Switched = Find("__primary_switched");
+  if (Switch == Symbols.Routines.end() || Switched == Symbols.Routines.end() ||
+      Switch->Entry >= Switched->Entry || !Symbols.LinkText ||
+      !Symbols.soleTextLabel(Switch->Entry, "__primary_switch") ||
+      !Symbols.soleTextLabel(Switched->Entry, "__primary_switched"))
+    return std::nullopt;
+  const auto *Code = fileBytes(Image, Switch->Entry, Switch->Size, true);
+  if (!Code)
+    return std::nullopt;
+  const auto word = [&](va_t PC) {
+    return readLE<uint32_t>(Code + (PC - Switch->Entry));
+  };
+  const va_t Limit = Switch->Entry + Switch->Size;
+  if (hasPatch(PatchWords, Switch->Entry, Limit))
+    return std::nullopt;
+  const va_t Slide = Image.Base - Symbols.LinkText;
+  for (va_t PC = Switch->Entry + 8; PC < Limit; PC += 4) {
+    if (word(PC) != 0xd61f0100)
+      continue;
+    bool Independent = true;
+    for (va_t At = Switch->Entry + 4; At < PC; At += 4)
+      Independent &= !hasControlTransfer(word(At));
+    const auto Load = word(PC - 8);
+    const auto Page = word(PC - 4);
+    const auto Pool = aarch64::decodeLiteralLoad(Load, PC - 8);
+    if (!Independent || (Load & 0xff00001f) != 0x58000008 ||
+        (Page & aarch64::kADRP_FixedBits) != aarch64::kADRP_Op ||
+        (Page & 31) != 0 ||
+        aarch64::decodePCRelativeAddress(Page, PC - 4 - Slide) !=
+            Symbols.LinkText ||
+        !Pool || Pool->Address <= PC || Pool->Address >= Limit ||
+        Limit - Pool->Address < 8 || (Pool->Address - Slide) % 8 ||
+        aarch64::encodePointerLiteralLoad(8, PC - 8, Pool->Address) != Load ||
+        readLE<uint64_t>(Code + (Pool->Address - Switch->Entry)) !=
+            Symbols.LinkText + (Switched->Entry - Image.Base))
+      return std::nullopt;
+    return PC + 4;
+  }
+  return std::nullopt;
+}
+
+// Kallsyms supplies the *next name*, not the end of an assembly routine.
+// head.S places a literal pool after its indirect transfer. Older kernels
+// can also have tens of KiB of unnamed code after the jump to start_kernel.
 static va_t primaryTransferEnd(const BinaryImage &Image,
                                const linux_arm64::KernelSymbols &Symbols,
                                const linux_arm64::KernelRoutine &Routine,
-                               const uint8_t *Code, va_t End) {
+                               const uint8_t *Code, va_t End,
+                               const PatchRanges &PatchWords) {
   const bool Indirect = Routine.Name == "__primary_switch";
   const auto Name = Indirect ? "__primary_switched" : "start_kernel";
   const auto Target = llvm::find_if(
       Symbols.Routines, [&](const auto &R) { return R.Name == Name; });
   if (Target == Symbols.Routines.end())
     return End;
+  const auto Linked = primarySwitchTransfer(Image, Symbols, PatchWords);
+  if (!Linked)
+    return End;
+  if (Indirect)
+    return *Linked;
   const auto word = [&](va_t PC) {
     return readLE<uint32_t>(Code + (PC - Routine.Entry));
   };
   for (va_t PC = Routine.Entry + 8; PC < End; PC += 4) {
-    if (!Indirect) {
-      // Clear the frame chain before the tail call, not the earlier
-      // conditional return to the KASLR remapping path.
-      if (branch::A64Branch.matches(word(PC)) &&
-          branch::a64BranchTarget(word(PC), PC) == Target->Entry &&
-          word(PC - 8) == 0xd280001d && word(PC - 4) == 0xd280001e)
-        return PC + 4;
+    // Clear the frame chain before the tail call, not the earlier
+    // conditional return to the KASLR remapping path.
+    if (!branch::A64Branch.matches(word(PC)) ||
+        branch::a64BranchTarget(word(PC), PC) != Target->Entry ||
+        word(PC - 8) != 0xd280001d || word(PC - 4) != 0xd280001e ||
+        !Symbols.soleTextLabel(Target->Entry, "start_kernel",
+                               /*RequireGlobal=*/true))
       continue;
+    va_t Guard = 0;
+    bool Valid = true;
+    for (va_t At = Routine.Entry + 4; At < PC - 8; At += 4) {
+      if (Guard && At == Guard + 4)
+        continue;
+      const auto Delta = kernelConditionalDisplacement(word(At));
+      if (Delta && At + *Delta == PC - 8 && At + 4 < PC - 8 &&
+          word(At + 4) == 0xd65f03c0 && !Guard) {
+        Guard = At;
+        continue;
+      }
+      if (hasControlTransfer(word(At)))
+        Valid = false;
     }
-    // ldr x8, =__primary_switched; adrp x0, __PHYS_OFFSET; br x8.
-    if (word(PC) != 0xd61f0100 ||
-        (word(PC - 4) & aarch64::kADRP_FixedBits) != aarch64::kADRP_Op ||
-        (word(PC - 8) & 0xff00001f) != 0x58000008)
-      continue;
-    const auto Pool = aarch64::decodeLiteralLoad(word(PC - 8), PC - 8);
-    if (Pool && Pool->Address > PC && Pool->Address < End &&
-        End - Pool->Address >= 8 &&
-        readLE<uint64_t>(Code + (Pool->Address - Routine.Entry)) ==
-            Symbols.LinkText + (Target->Entry - Image.Base))
+    if (Valid && Guard && !hasPatch(PatchWords, Routine.Entry, PC + 4))
       return PC + 4;
   }
   return End;
@@ -549,7 +613,7 @@ uint64_t flatAssemblySize(const BinaryImage &Image,
         Image.hasBytePatchIn(Entry, Size))
       return Size;
   } else if (Boot) {
-    End = primaryTransferEnd(Image, Symbols, Routine, Code, Limit);
+    End = primaryTransferEnd(Image, Symbols, Routine, Code, Limit, PatchWords);
     if (End == Limit || hasPatch(PatchWords, End - 12, End))
       return Size;
   } else {

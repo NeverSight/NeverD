@@ -6,6 +6,11 @@ add_neverd_unittest(NeverDRawISATests
   Support
 )
 
+add_neverd_unittest(NeverDGameBoyAdvanceTests
+  GameBoyAdvanceTests.cpp
+  LINK_COMPONENTS Loader Support
+)
+
 add_neverd_unittest(NeverDCortexMLoadTests
   CortexMLoadTests.cpp
   LINK_COMPONENTS Loader Support

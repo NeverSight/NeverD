@@ -18,6 +18,7 @@
 #include "MedLiveValues.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
@@ -60,6 +61,33 @@ struct DCEValueKeyInfo : llvm::DenseMapInfo<std::pair<int, int>> {
   static constexpr std::pair<int, int> getEmptyKey() { return {-1, -1}; }
   static constexpr std::pair<int, int> getTombstoneKey() { return {-2, -2}; }
 };
+
+using GBAValue = std::pair<int, int>;
+using GBAScratch = llvm::SmallDenseSet<GBAValue, 4, DCEValueKeyInfo>;
+
+/// r1 can be the upper half of an ARM result. A BIOS scratch definition
+/// gives no such result, including at a join where one incoming path has
+/// no specified value. Explicit uses must still reach that definition.
+void followGBAScratchPhis(const MedFunc &Func, GBAScratch &Scratch) {
+  llvm::DenseMap<GBAValue, llvm::SmallVector<GBAValue, 2>, DCEValueKeyInfo>
+      Users;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Phi : Block.Phis)
+      if (Phi.Output.Kind == MedVar::Reg && Phi.Output.Id >= 0)
+        for (const auto &[Pred, Arg] : Phi.Args)
+          if (Arg.Id >= 0 && Arg.Kind == MedVar::Reg &&
+              Arg.RegOff == Phi.Output.RegOff)
+            Users[{Arg.Id, Arg.SSAVer}].push_back(
+                {Phi.Output.Id, Phi.Output.SSAVer});
+  llvm::SmallVector<GBAValue, 4> Open(Scratch.begin(), Scratch.end());
+  while (!Open.empty()) {
+    const auto It = Users.find(Open.pop_back_val());
+    if (It != Users.end())
+      for (const auto &Result : It->second)
+        if (Scratch.insert(Result).second)
+          Open.push_back(Result);
+  }
+}
 
 // A full-width nonzero count guarantees at least one comparison, regardless
 // of the incoming ZF. A test of the enclosing register is not sufficient for
@@ -159,6 +187,8 @@ void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
 
 // Whether the operation does more than compute its outputs.
 bool isEssential(const MedOp &Op) {
+  if (gbaPureResultMedShapeIsValid(Op))
+    return false;
   if (mipsScalarMedShapeIsValid(Op)) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
     if (mips::isPureScalarValue(Id))
@@ -181,6 +211,7 @@ bool isEssential(const MedOp &Op) {
 
 void LowToMedConverter::runDce(MedFunc &Func) {
   llvm::DenseSet<std::pair<int, int>, DCEValueKeyInfo> LiveDefs;
+  GBAScratch Scratch;
 
   const auto &TRI = getTargetRegInfo(TargetArch);
   const auto DefinesSP = [&](const MedVar &V) {
@@ -199,6 +230,11 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     HasStackPointerPhi |= llvm::any_of(
         Blk.Phis, [&](const PhiNode &Phi) { return DefinesSP(Phi.Output); });
     for (auto &Op : Blk.Ops) {
+      if (TargetArch == Arch::ARM && !Func.SkippedSSA &&
+          Op.Output.Kind == MedVar::Reg && Op.Output.Id >= 0 &&
+          gbaPureResultMedShapeIsValid(Op) &&
+          Op.Inputs[0].ConstVal == unsigned(Intrinsic::ArmGBAUnspecified))
+        Scratch.insert({Op.Output.Id, Op.Output.SSAVer});
       if (DefinesSP(Op.Output))
         StackWrites.push_back(&Op);
       if (CheckFrameRecord && Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
@@ -272,6 +308,16 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     for (const auto &[Id, Exit] : *Exits)
       MarkLive(Exit.Restore->Output);
 
+  if (!Scratch.empty())
+    followGBAScratchPhis(Func, Scratch);
+  const auto IsScratch = [&](const MedVar &V) {
+    return !Scratch.empty() && Scratch.contains({V.Id, V.SSAVer});
+  };
+  const auto SeedReturn = [&](const MedVar &V) {
+    if (!IsScratch(V))
+      MarkLive(V);
+  };
+
   // Seed: return value registers in blocks containing RETURN
   for (auto &Blk : Func.Blocks) {
     bool HasReturn = false;
@@ -285,7 +331,8 @@ void LowToMedConverter::runDce(MedFunc &Func) {
 
     for (auto &Phi : Blk.Phis) {
       if (Phi.Output.Kind == MedVar::Reg &&
-          TRI.isReturnReg(Phi.Output.RegOff) && Phi.Output.Size > 0) {
+          TRI.isReturnReg(Phi.Output.RegOff) && Phi.Output.Size > 0 &&
+          !IsScratch(Phi.Output)) {
         MarkLive(Phi.Output);
         for (auto &[PredId, Arg] : Phi.Args)
           MarkLive(Arg);
@@ -308,7 +355,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
           continue;
         if (Prev.Output.RegOff == TRI.IntReturnReg) {
           if (!FoundInt) {
-            MarkLive(Prev.Output);
+            SeedReturn(Prev.Output);
             FoundInt = true;
           }
           if (!WidestInt || Prev.Output.Size > WidestInt->Size)
@@ -320,7 +367,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
         // dead high half (an i32 return) is removed later by LLVM.
         if (TRI.IntReturnReg2 != 0 && Prev.Output.RegOff == TRI.IntReturnReg2) {
           if (!FoundHi) {
-            MarkLive(Prev.Output);
+            SeedReturn(Prev.Output);
             FoundHi = true;
           }
           if (!WidestHi || Prev.Output.Size > WidestHi->Size)
@@ -336,9 +383,9 @@ void LowToMedConverter::runDce(MedFunc &Func) {
         }
       }
       if (WidestInt)
-        MarkLive(*WidestInt);
+        SeedReturn(*WidestInt);
       if (WidestHi)
-        MarkLive(*WidestHi);
+        SeedReturn(*WidestHi);
       if (WidestFP)
         MarkLive(*WidestFP);
     }
@@ -367,9 +414,9 @@ void LowToMedConverter::runDce(MedFunc &Func) {
           }
         }
         if (Last)
-          MarkLive(*Last);
+          SeedReturn(*Last);
         if (Widest)
-          MarkLive(*Widest);
+          SeedReturn(*Widest);
       };
       for (uint64_t R : TRI.FPReturnRegs)
         if (RegOffVars.contains(R))
@@ -431,7 +478,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       for (const auto &[Register, Known] : Registers)
         for (const MedVar *Written : {Known.Last, Known.Widest})
           if (!ReplacedAfter(Pred, *Written))
-            MarkLive(*Written);
+            SeedReturn(*Written);
     }
   }
 
@@ -985,7 +1032,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
   for (auto &Blk : Func.Blocks) {
     for (auto &Phi : Blk.Phis) {
       const MedVar &V = Phi.Output;
-      if (isFlagVar(V) || V.Kind != MedVar::Reg)
+      if (isFlagVar(V) || V.Kind != MedVar::Reg || IsScratch(V))
         continue;
       if (!(MayPassArgument(V.RegOff) || TRI.isReturnReg(V.RegOff) ||
             TRI.isCalleeSaveReg(V.RegOff) || TRI.isStackPointer(V.RegOff) ||
@@ -1463,7 +1510,7 @@ void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
 } // namespace
 
 void markProbingLoads(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
-  if (Image.abiFormat() != BinaryFormat::COFF ||
+  if (Image.ARMGameBoyAdvance || Image.abiFormat() != BinaryFormat::COFF ||
       Image.ExceptionMetadata.GoModule)
     return;
   // The tables name a callback whose parent is not among the functions too.

@@ -231,7 +231,10 @@ bool MedLLVMEmitter::getVarHasDirectDataSymbolizationIntent(
     uint64_t Val, uint16_t Size) const {
   // Untagged zero remains the null/scalar value even when a distinct exact
   // relocation occurrence authenticates data at VA 0 in the same image.
-  if (!Img || Val == 0)
+  // GPIO registers overlap the cartridge segment, but their physical
+  // addresses must never become a reference to a global array.
+  if (!Img || Val == 0 ||
+      (Img->ARMGameBoyAdvance && Img->mayAccessDeviceMemory(Val, 1)))
     return false;
   unsigned PtrSize = getTargetRegInfo(TargetArch).PointerSize;
   bool IsPointerWidth = Size == 0 || PtrSize == 0 || Size >= PtrSize;

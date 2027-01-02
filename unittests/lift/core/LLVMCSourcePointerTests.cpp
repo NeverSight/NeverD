@@ -66,6 +66,114 @@ public:
   bool hasInfo() const override { return true; }
 };
 
+TEST(LLVMCSourcePointers, ConstantPointerStorageKeepsWritableTargets) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+    target datalayout = "e-p:64:64"
+    @left_count = internal global i32 3
+    @right_count = internal global i32 5
+    @pinned_slot = internal constant ptr @left_count
+    @pointer_table = internal constant [2 x ptr] [ptr @left_count, ptr @right_count]
+    @moving_slot = internal global ptr @right_count
+    define ptr @read_slot() {
+      %p = load ptr, ptr @pinned_slot
+      ret ptr %p
+    }
+    define ptr @read_table(i64 %i) {
+      %a = getelementptr [2 x ptr], ptr @pointer_table, i64 0, i64 %i
+      %p = load ptr, ptr %a
+      ret ptr %p
+    }
+    define ptr @read_moving() {
+      %p = load ptr, ptr @moving_slot
+      ret ptr %p
+    }
+  )ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  const auto Program = Source + R"c(
+_Static_assert(__builtin_types_compatible_p(__typeof__(&pinned_slot),
+                                            void *const *), "constant slot");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&pointer_table[0]),
+                                            void *const *), "constant entries");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&moving_slot),
+                                            void **), "writable slot");
+int main(void) {
+  if (read_slot() != read_table(0) || read_moving() != read_table(1)) return 1;
+  *(uint32_t *)read_slot() = 9;
+  moving_slot = read_table(0);
+  return *(uint32_t *)read_moving() != 9 || *(uint32_t *)read_table(1) != 5;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program,
+        {Level, "-Werror=incompatible-pointer-types-discards-qualifiers"});
+}
+
+TEST(LLVMCSourcePointers, ConstantObjectAddressesCrossOpaquePointerUses) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+    target datalayout = "e-p:64:64"
+    %stamp = type { i32, ptr }
+    @end_stamp = internal constant %stamp { i32 8, ptr null }
+    @empty_range = internal constant [0 x %stamp] zeroinitializer
+    @stamp_table = internal constant [2 x %stamp] [
+      %stamp { i32 4, ptr @end_stamp }, %stamp { i32 5, ptr @empty_range }]
+    @first_stamp = internal constant %stamp { i32 3, ptr @stamp_table }
+    @tiny_tag = internal constant [3 x i8] c"ok\00"
+    @saved_text = internal constant ptr @tiny_tag
+    @saved_stamp = internal constant ptr @first_stamp
+    declare ptr @observe_stamp(ptr)
+    define ptr @read_stamp() {
+      %p = call ptr @observe_stamp(ptr @first_stamp)
+      ret ptr %p
+    }
+    define ptr @get_tag() {
+      %p = load ptr, ptr @saved_text
+      ret ptr %p
+    }
+    define ptr @last_stamp() {
+      ret ptr @end_stamp
+    }
+    define ptr @saved_address() {
+      %p = load ptr, ptr @saved_stamp
+      ret ptr %p
+    }
+  )ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  const auto Program = Source + R"c(
+_Static_assert(__builtin_types_compatible_p(__typeof__(&first_stamp),
+                                            const __typeof__(first_stamp) *),
+               "the object itself stays constant");
+static unsigned visits;
+void *observe_stamp(void *p) {
+  ++visits;
+  return p;
+}
+int main(void) {
+  if (read_stamp() != &first_stamp || visits != 1) return 1;
+  if (saved_address() != &first_stamp) return 2;
+  if (first_stamp.field_1 != stamp_table || get_tag() != tiny_tag) return 3;
+  if (stamp_table[1].field_1 != empty_range) return 4;
+  return stamp_table[0].field_1 != last_stamp() || last_stamp() != &end_stamp;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program,
+        {Level, "-Werror=incompatible-pointer-types-discards-qualifiers"});
+}
+
 TEST(LLVMCSourcePointers, ConstructorAddressUsesTheFinalNestedMemberRead) {
   // Projecting the constructor argument during declaration planning can
   // precede the name of the snapshot taken before the field is cleared.
@@ -472,6 +580,585 @@ int main(void) {
 )c";
     for (llvm::StringRef Level : {"-O0", "-O2"})
       source_call_execution_test::compileAndRun(Program, {Level});
+  }
+}
+
+TEST(LLVMCSourcePointers, CallsTakeAnAddressInAQualifiedRecord) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+    target datalayout = "e-p:64:64"
+    declare i64 @observe(ptr)
+    define i64 @visit_direct(ptr %window) {
+      %field = getelementptr i8, ptr %window, i64 8
+      %shown = load ptr, ptr %field
+      %address = getelementptr i8, ptr %shown, i64 8
+      %result = call i64 @observe(ptr %address)
+      ret i64 %result
+    }
+    define i64 @visit_item(ptr %window) {
+      %field = getelementptr i8, ptr %window, i64 8
+      %shown = load ptr, ptr %field
+      %callback = load ptr, ptr %shown
+      %address = getelementptr i8, ptr %shown, i64 8
+      %result = call i64 %callback(ptr %address)
+      ret i64 %result
+    }
+  )ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  rewrite_source::setOriginalVA(*Module->getFunction("visit_item"), 0x1000);
+  rewrite_source::setOriginalVA(*Module->getFunction("visit_direct"), 0x2000);
+  auto Word = NdType::makeInt(8, false);
+  auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Item = NdType::makeNamedRecord("Item", 16);
+  Item->FieldDisplayNames = {"callback", "payload"};
+  Item->FieldDisplayOffsets = {0, 8};
+  Item->FieldDisplayTypes = {Pointer, Pointer};
+  auto View = NdType::makePtr(Item);
+  auto Window = NdType::makeNamedRecord("Window", 16);
+  Window->FieldDisplayNames = {"count", "shown"};
+  Window->FieldDisplayOffsets = {0, 8};
+  Window->FieldDisplayTypes = {Word, View};
+
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "visit_item";
+  Signature.Params = {{"window", NdType::makePtr(Window)}};
+  Signature.ReturnType = Word;
+  auto &Direct = Debug.Functions[0x2000];
+  Direct = Signature;
+  Direct.Addr = 0x2000;
+  Direct.Name = "visit_direct";
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (const std::string Qualifiers :
+       {"", "const ", "volatile ", "const volatile "}) {
+    SCOPED_TRACE(Qualifiers);
+    View->DisplayPointeeConst = Qualifiers.find("const") != std::string::npos;
+    View->DisplayPointeeVolatile =
+        Qualifiers.find("volatile") != std::string::npos;
+    Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Item { void *callback, *payload; };\n"
+                         "struct Window { uint64_t count; " +
+                         Qualifiers + "struct Item *shown; };\n";
+      Definitions.Records =
+          Definitions.Tags = {{"Item", false}, {"Window", false}};
+      return Definitions;
+    };
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    EXPECT_NE(Source.find("->shown->payload"), std::string::npos) << Source;
+    const auto Program = Source + R"c(
+static const void *expected;
+static unsigned visits;
+uint64_t observe(void *p) {
+  ++visits;
+  return p == expected;
+}
+int main(void) {
+  struct Item item = {(void *)observe, 0};
+  struct Window window = {1, &item};
+  expected = &item.payload;
+  if (visit_item(&window) != 1 || visits != 1) return 1;
+  return visit_direct(&window) != 1 || visits != 2;
+}
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program,
+          {Level, "-Werror=incompatible-pointer-types-discards-qualifiers"});
+  }
+}
+
+TEST(LLVMCSourcePointers, HighCOrdersPointerLocalsAndMembersAsAddresses) {
+  // The record holds a pointer, but the comparison orders machine words.
+  // The earlier value must survive a call which changes the member.
+  const auto Word = NdType::makeInt(8, false);
+  auto Record = NdType::makeNamedRecord("Reading", 16);
+  Record->FieldDisplayNames = {"count", "current"};
+  Record->FieldDisplayOffsets = {0, 8};
+  const auto Pointer = NdType::makePtr(NdType::makeInt(4));
+  Record->FieldDisplayTypes = {Word, Pointer};
+  PointerContext Debug;
+  auto &Advance = Debug.Functions[0x5000];
+  Advance.Addr = 0x5000;
+  Advance.Name = "advance_reading";
+  Advance.Params = {{"reading", NdType::makePtr(Record)}};
+  Advance.ReturnType = NdType::makeVoid();
+  auto Compare = [&](const char *Name, va_t Entry, NdOp Op, bool Reverse,
+                     bool Capture, bool Narrow = false) {
+    auto &Signature = Debug.Functions[Entry];
+    Signature.Addr = Entry;
+    Signature.Name = Name;
+    Signature.Params = Advance.Params;
+    Signature.Params.push_back({"limit", Word});
+    Signature.ReturnType = NdType::makeInt(4);
+    HighFunc F;
+    F.Name = Name;
+    F.Entry = Entry;
+    F.Params = {{"arg0", Word}, {"arg1", Word}};
+    F.ReturnType = Signature.ReturnType;
+    MedVar Arg;
+    Arg.Kind = MedVar::Param;
+    Arg.Id = 0;
+    Arg.Size = 8;
+    Arg.TheArch = Arch::X64;
+    auto Owner = HighExpr::makeVar(Arg, Word);
+    auto Field =
+        HighExpr::makeBinop(NdOp::INT_ADD, Owner, HighExpr::makeConst(8, 8));
+    auto Left = HighExpr::makeLoad(Field, Word);
+    Arg.Id = 1;
+    auto Right = HighExpr::makeVar(Arg, Word);
+    HighStmt Step, Return;
+    Step.Kind = StmtKind::Call;
+    Step.CallExpr = HighExpr::makeCall(Advance.Name, Advance.Addr, {Owner});
+    if (Capture) {
+      MedVar Saved = Arg;
+      Saved.Kind = MedVar::Temp;
+      HighStmt Save;
+      Save.Kind = StmtKind::Assign;
+      Save.Dst = HighExpr::makeVar(Saved, Pointer);
+      Save.Val = Left;
+      F.Body.push_back(Save);
+      Left = HighExpr::makeVar(Saved, Narrow ? NdType::makeInt(4) : Word);
+    }
+    if (Reverse)
+      std::swap(Left, Right);
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeBinop(Op, Left, Right);
+    F.Body.push_back(Step);
+    F.Body.push_back(Return);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text =
+        "struct Reading { uint64_t count; int32_t *current; };\n";
+    Definitions.Records = Definitions.Tags = {{"Reading", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Compare("below", 0x1000, NdOp::INT_LESS, false, true),
+       Compare("at_least", 0x2000, NdOp::INT_LESSEQUAL, true, false),
+       Compare("above_signed", 0x3000, NdOp::INT_SLESS, true, true),
+       Compare("at_most_signed", 0x4000, NdOp::INT_SLESSEQUAL, false, false),
+       Compare("low_word", 0x6000, NdOp::INT_SLESS, false, true, true)},
+      OS, Options, &Debug));
+  ASSERT_NE(Source.find("reading->current"), std::string::npos) << Source;
+  ASSERT_NE(Source.find("int32_t* t1"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+void advance_reading(struct Reading *r) {
+  r->current = (int32_t *)~(uintptr_t)r->current;
+  ++r->count;
+}
+int main(void) {
+  const uint64_t words[] = {0, 1, UINT32_MAX, INT64_MAX, UINT64_C(1) << 63, UINT64_MAX};
+  for (unsigned i = 0; i < sizeof(words) / sizeof(*words); ++i) {
+    uint64_t a = words[i];
+    for (unsigned j = 0; j < sizeof(words) / sizeof(*words); ++j) {
+      uint64_t b = words[j];
+      struct Reading r = {0, (int32_t *)(uintptr_t)a};
+      if (below(&r, b) != (a < b) || at_least(&r, b) != (b <= a) ||
+          above_signed(&r, b) != ((int64_t)b < (int64_t)a) ||
+          at_most_signed(&r, b) != ((int64_t)a <= (int64_t)b) ||
+          low_word(&r, b) != ((uint32_t)a < (int64_t)b) || r.count != 5)
+        return 1;
+    }
+  }
+  return 0;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
+TEST(LLVMCSourcePointers, HighCComparesCapturedPointerAddresses) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Number = NdType::makePtr(NdType::makeInt(4));
+  auto Record = NdType::makeNamedRecord("Pair", 32);
+  Record->FieldDisplayNames = {"left", "right", "next", "data"};
+  Record->FieldDisplayOffsets = {0, 8, 16, 24};
+  Record->FieldDisplayTypes = {Number, NdType::makePtr(Word),
+                               NdType::makePtr(NdType::makeInt(4)),
+                               NdType::makePtr(NdType::makeVoid())};
+  PointerContext Debug;
+  auto &Clear = Debug.Functions[0x5000];
+  Clear.Addr = 0x5000;
+  Clear.Name = "clear_pair";
+  Clear.Params = {{"pair", NdType::makePtr(Record)}};
+  Clear.ReturnType = NdType::makeVoid();
+  auto Compare = [&](const char *Name, va_t Entry, NdOp Op, unsigned Index) {
+    auto &Signature = Debug.Functions[Entry];
+    Signature.Addr = Entry;
+    Signature.Name = Name;
+    Signature.Params = Clear.Params;
+    Signature.ReturnType = NdType::makeInt(4);
+    HighFunc F;
+    F.Entry = Entry;
+    F.Name = Name;
+    F.Params = {{"arg0", Word}};
+    F.ReturnType = Signature.ReturnType;
+    MedVar Arg;
+    Arg.Kind = MedVar::Param;
+    Arg.Id = 0;
+    Arg.Size = 8;
+    Arg.TheArch = Arch::X64;
+    auto Owner = HighExpr::makeVar(Arg, Word);
+    auto Capture = [&](unsigned Field, int Id) {
+      auto Address = HighExpr::makeBinop(
+          NdOp::INT_ADD, Owner,
+          HighExpr::makeConst(Record->FieldDisplayOffsets[Field], 8));
+      MedVar Temp = Arg;
+      Temp.Kind = MedVar::Temp;
+      Temp.Id = Id;
+      HighStmt Save;
+      Save.Kind = StmtKind::Assign;
+      Save.Dst = HighExpr::makeVar(Temp, Record->FieldDisplayTypes[Field]);
+      Save.Val = HighExpr::makeLoad(Address, Word);
+      F.Body.push_back(Save);
+      return HighExpr::makeVar(Temp, Word);
+    };
+    auto Left = Capture(0, 1);
+    auto Right = Capture(Index, 2);
+    HighStmt Step, Return;
+    Step.Kind = StmtKind::Call;
+    Step.CallExpr = HighExpr::makeCall(Clear.Name, Clear.Addr, {Owner});
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeBinop(Op, Left, Right);
+    F.Body.push_back(Step);
+    F.Body.push_back(Return);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Pair { int32_t *left; uint64_t *right; int32_t "
+                       "*next; void *data; };\n";
+    Definitions.Records = Definitions.Tags = {{"Pair", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Compare("equal_count", 0x1000, NdOp::INT_EQUAL, 1),
+       Compare("different_count", 0x2000, NdOp::INT_NOTEQUAL, 1),
+       Compare("equal_number", 0x3000, NdOp::INT_EQUAL, 2),
+       Compare("different_object", 0x4000, NdOp::INT_NOTEQUAL, 3)},
+      OS, Options, &Debug));
+  EXPECT_NE(Source.find("t1 == t2"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("t1 != t2"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+void clear_pair(struct Pair *p) { *p = (struct Pair){0}; }
+int main(void) {
+  union { int32_t number; uint64_t count; } a, b;
+  struct Pair both = {&a.number, &a.count, &a.number, &a};
+  struct Pair apart = {&a.number, &b.count, &b.number, &b};
+  struct Pair p = both, q = apart;
+  if (!equal_count(&p) || equal_count(&q) || p.left || q.right)
+    return 1;
+  p = both; q = apart;
+  if (different_count(&p) || !different_count(&q))
+    return 2;
+  p = both; q = apart;
+  if (!equal_number(&p) || !different_object(&q))
+    return 3;
+  if (!equal_count(&p) || different_count(&q))
+    return 4;
+  return 0;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
+TEST(LLVMCSourcePointers, HighCComparesPointerElementsOfRecordArrays) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Pointer = NdType::makePtr(NdType::makeInt(4));
+  auto Table = NdType::makeNamedRecord("Table", 48);
+  Table->FieldDisplayNames = {"limit", "items", "counts"};
+  Table->FieldDisplayOffsets = {0, 8, 32};
+  Table->FieldDisplayTypes = {Word, NdType::makeArray(Pointer, 3, 24),
+                              NdType::makeArray(Word, 2, 16)};
+  PointerContext Debug;
+  auto Compare = [&](const char *Name, va_t Entry, NdOp Op, unsigned Offset,
+                     bool Reverse = false) {
+    auto &Signature = Debug.Functions[Entry];
+    Signature.Addr = Entry;
+    Signature.Name = Name;
+    Signature.Params = {{"table", NdType::makePtr(Table)}};
+    Signature.ReturnType = NdType::makeInt(4);
+    HighFunc F;
+    F.Entry = Entry;
+    F.Name = Name;
+    F.Params = {{"arg0", Word}};
+    F.ReturnType = Signature.ReturnType;
+    MedVar Arg;
+    Arg.Kind = MedVar::Param;
+    Arg.Id = 0;
+    Arg.Size = 8;
+    Arg.TheArch = Arch::X64;
+    auto Owner = HighExpr::makeVar(Arg, Word);
+    auto Load = [&](unsigned At) {
+      auto Address =
+          HighExpr::makeBinop(NdOp::INT_ADD, Owner, HighExpr::makeConst(At, 8));
+      return HighExpr::makeLoad(Address, Word);
+    };
+    auto Left = Load(Offset);
+    auto Right = Load(0);
+    if (Reverse)
+      std::swap(Left, Right);
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeBinop(Op, Left, Right);
+    F.Body.push_back(Return);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Table { uint64_t limit; int32_t *items[3]; "
+                       "uint64_t counts[2]; };\n";
+    Definitions.Records = Definitions.Tags = {{"Table", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Compare("equal_item", 0x1000, NdOp::INT_EQUAL, 8),
+       Compare("different_item", 0x2000, NdOp::INT_NOTEQUAL, 16, true),
+       Compare("earlier_item", 0x3000, NdOp::INT_LESS, 24),
+       Compare("equal_count", 0x4000, NdOp::INT_EQUAL, 40)},
+      OS, Options, &Debug));
+  ASSERT_NE(Source.find("table->items[1]"), std::string::npos) << Source;
+  ASSERT_NE(Source.find("table->counts[1]"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+int main(void) {
+  int32_t a[2];
+  struct Table t = {(uintptr_t)&a[1], {&a[1], &a[0], &a[0]}, {0, (uintptr_t)&a[1]}};
+  if (!equal_item(&t) || !different_item(&t) || !earlier_item(&t) || !equal_count(&t))
+    return 1;
+  t.limit = (uintptr_t)&a[0];
+  if (equal_item(&t) || different_item(&t) || earlier_item(&t) || equal_count(&t))
+    return 2;
+  t.limit = 0;
+  t.items[0] = 0;
+  return !equal_item(&t);
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
+TEST(LLVMCSourcePointers, HighCNarrowsMemberAddressesThroughAnInteger) {
+  auto Word = NdType::makeInt(8, false);
+  auto Record = NdType::makeNamedRecord("Row", 24);
+  Record->FieldDisplayNames = {"key", "cursor", "value"};
+  Record->FieldDisplayOffsets = {0, 8, 16};
+  Record->FieldDisplayTypes = {Word, NdType::makePtr(NdType::makeInt(4)), Word};
+  PointerContext Debug;
+  auto Narrow = [&](const char *Name, va_t Entry, bool TakeAddress,
+                    bool PointerLoad = false, bool Mask = false) {
+    auto &Signature = Debug.Functions[Entry];
+    Signature.Addr = Entry;
+    Signature.Name = Name;
+    Signature.Params = {{"row", NdType::makePtr(Record)}};
+    Signature.ReturnType = NdType::makeInt(4, TakeAddress);
+    HighFunc F;
+    F.Entry = Entry;
+    F.Name = Name;
+    F.Params = {{"arg0", Word}};
+    F.ReturnType = Signature.ReturnType;
+    MedVar Arg;
+    Arg.Kind = MedVar::Param;
+    Arg.Id = 0;
+    Arg.Size = 8;
+    Arg.TheArch = Arch::X64;
+    auto Address =
+        HighExpr::makeBinop(NdOp::INT_ADD, HighExpr::makeVar(Arg, Word),
+                            HighExpr::makeConst(TakeAddress ? 16 : 8, 8));
+    Address->Type = Word;
+    auto Cast = std::make_shared<HighExpr>();
+    Cast->Kind = ExprKind::Cast;
+    Cast->Type = Cast->CastTo = F.ReturnType;
+    const auto Type = PointerLoad ? Record->FieldDisplayTypes[1] : Word;
+    Cast->Operands.push_back(TakeAddress ? Address
+                                         : HighExpr::makeLoad(Address, Type));
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = Cast;
+    if (Mask) {
+      Return.RetVal =
+          HighExpr::makeBinop(NdOp::INT_XOR, Cast, HighExpr::makeConst(1, 4));
+      Return.RetVal->Type = F.ReturnType;
+    }
+    F.Body.push_back(Return);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text =
+        "struct Row { uint64_t key; int32_t *cursor; uint64_t value; };\n";
+    Definitions.Records = Definitions.Tags = {{"Row", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Narrow("cursor_bits", 0x1000, false),
+       Narrow("value_address", 0x2000, true),
+       Narrow("typed_cursor_bits", 0x3000, false, true),
+       Narrow("flipped_cursor_bits", 0x4000, false, false, true)},
+      OS, Options, &Debug));
+  EXPECT_NE(Source.find("row->cursor"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("&row->value"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+int main(void) {
+  struct Row row = {0};
+  const uint64_t words[] = {0, UINT32_MAX, UINT64_C(1) << 32, UINT64_MAX};
+  for (unsigned i = 0; i < sizeof(words) / sizeof(*words); ++i) {
+    row.cursor = (int32_t *)(uintptr_t)words[i];
+    if (cursor_bits(&row) != (uint32_t)words[i] ||
+        typed_cursor_bits(&row) != (uint32_t)words[i] ||
+        flipped_cursor_bits(&row) != ((uint32_t)words[i] ^ 1u) ||
+        value_address(&row) != (int32_t)(uintptr_t)&row.value)
+      return 1;
+  }
+  return 0;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
+TEST(LLVMCSourcePointers, HighCCapturesAQualifiedMemberAcrossACall) {
+  auto Word = NdType::makeInt(8, false);
+  auto Slot = NdType::makeNamedRecord("Slot", 16);
+  Slot->FieldDisplayNames = {"serial", "state"};
+  Slot->FieldDisplayOffsets = {0, 8};
+  Slot->FieldDisplayTypes = {Word, Word};
+  auto View = NdType::makePtr(Slot);
+  auto Window = NdType::makeNamedRecord("Window", 16);
+  Window->FieldDisplayNames = {"count", "shown"};
+  Window->FieldDisplayOffsets = {0, 8};
+  Window->FieldDisplayTypes = {Word, View};
+
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "compare_slots";
+  Signature.Params = {{"window", NdType::makePtr(Window)}};
+  Signature.ReturnType = Word;
+  auto &Advance = Debug.Functions[0x2000];
+  Advance.Addr = 0x2000;
+  Advance.Name = "next_slot";
+  Advance.Params = Signature.Params;
+  Advance.ReturnType = NdType::makeVoid();
+  auto &Compare = Debug.Functions[0x3000];
+  Compare.Addr = 0x3000;
+  Compare.Name = "check_slots";
+  Compare.Params = {{"before", NdType::makePtr(Slot)},
+                    {"after", NdType::makePtr(Slot)},
+                    {"state", NdType::makePtr(Word)},
+                    {"opaque", NdType::makePtr()}};
+  Compare.ReturnType = Word;
+
+  HighFunc Function;
+  Function.Name = Signature.Name;
+  Function.Entry = Signature.Addr;
+  Function.Params = {{"arg0", Word}};
+  Function.ReturnType = Word;
+  MedVar Arg;
+  Arg.Kind = MedVar::Param;
+  Arg.Id = 0;
+  Arg.Size = 8;
+  Arg.TheArch = Arch::X64;
+  auto Owner = HighExpr::makeVar(Arg, Word);
+  auto Field =
+      HighExpr::makeBinop(NdOp::INT_ADD, Owner, HighExpr::makeConst(8, 8));
+  MedVar Cursor = Arg;
+  Cursor.Kind = MedVar::Temp;
+  Cursor.Id = 1;
+  HighStmt Save, Step, Return;
+  Save.Kind = StmtKind::Assign;
+  Save.Dst = HighExpr::makeVar(Cursor, Word);
+  Save.Val = HighExpr::makeLoad(Field, Word);
+  Step.Kind = StmtKind::Call;
+  Step.CallExpr = HighExpr::makeCall(Advance.Name, Advance.Addr, {Owner});
+  auto After = HighExpr::makeLoad(Field, Word);
+  auto State =
+      HighExpr::makeBinop(NdOp::INT_ADD, After, HighExpr::makeConst(8, 8));
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = HighExpr::makeCall(Compare.Name, Compare.Addr,
+                                     {Save.Dst, After, State, State});
+  Return.RetVal->Type = Word;
+  Function.Body = {Save, Step, Return};
+
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (const std::string Qualifiers :
+       {"", "const ", "volatile ", "const volatile "}) {
+    SCOPED_TRACE(Qualifiers);
+    View->DisplayPointeeConst = Qualifiers.find("const") != std::string::npos;
+    View->DisplayPointeeVolatile =
+        Qualifiers.find("volatile") != std::string::npos;
+    Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Slot { uint64_t serial, state; };\n"
+                         "struct Window { uint64_t count; " +
+                         Qualifiers + "struct Slot *shown; };\n";
+      Definitions.Records =
+          Definitions.Tags = {{"Slot", false}, {"Window", false}};
+      return Definitions;
+    };
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({Function}, OS, Options, &Debug));
+    EXPECT_NE(Source.find(Qualifiers + "struct Slot *shown;"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("&window->shown->state"), std::string::npos)
+        << Source;
+    // The captured pointer already has the parameter's type.
+    EXPECT_EQ(Source.find("check_slots(("), std::string::npos) << Source;
+    if (Qualifiers.empty())
+      EXPECT_NE(
+          Source.find(
+              ", window->shown, &window->shown->state, &window->shown->state)"),
+          std::string::npos)
+          << Source;
+    const std::string Program = Source + R"c(
+static struct Slot left = {5, 12}, right = {17, 24};
+void next_slot(struct Window *w) { w->shown = &right; ++w->count; }
+uint64_t check_slots(struct Slot *old, struct Slot *now, uint64_t *state, void *opaque) {
+  return old == &left && now == &right && state == &right.state && opaque == state;
+}
+int main(void) {
+  struct Window w = {0, &left};
+  return compare_slots(&w) != 1 || w.count != 1;
+}
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program,
+          {Level, "-Werror=incompatible-pointer-types-discards-qualifiers"});
   }
 }
 
@@ -1113,6 +1800,51 @@ TEST(LLVMCSourcePointers, AddressArithmeticCanWrapBeforeTheNullTest) {
         {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
+TEST(LLVMCSourcePointers, TestTheComputedAddressBeforeReadingTheField) {
+  for (const char *Offset : {
+           "%address = getelementptr i8, ptr %node, i64 8",
+           "%bits = ptrtoint ptr %node to i64\n"
+           "      %sum = add i64 %bits, 8\n"
+           "      %address = inttoptr i64 %sum to ptr",
+       }) {
+    const std::string IR = std::string(R"(
+      target datalayout = "e-p:64:64"
+      define i64 @read_if_present(ptr %node) {
+        )") + Offset + R"(
+        %end = icmp eq ptr %address, null
+        br i1 %end, label %wrapped, label %check
+      wrapped:
+        ret i64 91
+      check:
+        %missing = icmp eq ptr %node, null
+        br i1 %missing, label %empty, label %read
+      empty:
+        ret i64 39
+      read:
+        %value = load i64, ptr %address
+        ret i64 %value
+      }
+    )";
+    NodeProgram Program(IR.c_str());
+    const std::string Text =
+        Program.print("read_if_present", "node", NdType::makePtr(Program.Node));
+    // Only the read needs a live object. The comparison can see a wrapped sum.
+    EXPECT_EQ(Text.find("&node->"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("node->value"), std::string::npos) << Text;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Text + R"(
+        int main(void) {
+          Node item = {0, 17};
+          return read_if_present(0) != 39 || read_if_present(&item) != 17 ||
+                 (sizeof(uintptr_t) == 8 &&
+                  read_if_present((Node *)(UINTPTR_MAX - 7)) != 91);
+        }
+      )",
+          {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+  }
+}
+
 // Behind a pointer to a record's pointer lies that pointer. It is no member
 // of the record, which would be read one pointer too early.
 TEST(LLVMCSourcePointers, ARecordsPointerIsReachedThroughItsOwn) {
@@ -1302,6 +2034,117 @@ TEST(LLVMCSourcePointers, ComplexResultIdentitySurvivesCallsAndSerialization) {
         source_call_execution_test::compileAndRun(Source, {Optimization});
     }
   }
+}
+
+TEST(LLVMCSourcePointers, TableCallsKeepConvertedAddressesAndOverlappingBits) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64"
+define i64 @from_table(ptr %object, i64 %arg) {
+  %table = load i64, ptr %object
+  %entry = add i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %bits = load i64, ptr %at
+  %low = trunc i64 %bits to i63
+  %callee = inttoptr i63 %low to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define i64 @from_base(ptr %object, i64 %arg) {
+  %bits = load i64, ptr %object
+  %low = trunc i64 %bits to i63
+  %table = zext i63 %low to i64
+  %entry = add i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %word = load i64, ptr %at
+  %callee = inttoptr i64 %word to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define i64 @from_or(ptr %object, i64 %arg) {
+  %table = load i64, ptr %object
+  %entry = or i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %word = load i64, ptr %at
+  %callee = inttoptr i64 %word to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+)",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  // Both table entries are callable. The address of the second already
+  // has bit 3 set, so OR selects it again while addition skips to the third.
+  // A tag in either loaded word must disappear before using the pointer.
+  Source += R"c(
+static uint64_t selected(uint64_t x) { return x + 7; }
+static uint64_t other(uint64_t x) { return x + 9; }
+int main(void) {
+    _Alignas(16) uint64_t slots[3] = { 0, (uintptr_t)selected, (uintptr_t)other };
+    uint64_t base = (uintptr_t)&slots[1];
+    if (from_or(&base, 1) != 8) return 1;
+    const uint64_t tag = UINT64_C(1) << 63;
+    base = (uintptr_t)slots;
+    if ((slots[1] | base) & tag) return 0;
+    slots[1] |= tag;
+    if (from_table(&base, 2) != 9) return 2;
+    slots[1] &= ~tag;
+    base |= tag;
+    if (from_base(&base, 3) != 10) return 3;
+    return 0;
+}
+)c";
+  for (auto Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Source, {Level});
+}
+
+TEST(LLVMCSourcePointers, IntegerCallTargetsUseThePointerWidth) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64-p1:32:32"
+define i64 @from_narrow(i32 %code, i64 %arg) {
+  %callee = inttoptr i32 %code to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define i64 @from_constant() {
+  %result = call i64 inttoptr (i16 -1 to ptr)()
+  ret i64 %result
+}
+define i64 @from_wide(i64 %code, i64 %arg) {
+  %low = zext i64 %code to i128
+  %wide = or i128 %low, 18446744073709551616
+  %callee = inttoptr i128 %wide to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define ptr addrspace(1) @as_word(i64 %code) {
+  %ptr = inttoptr i64 %code to ptr addrspace(1)
+  ret ptr addrspace(1) %ptr
+}
+)",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  // The negative literal denotes the low sixteen bits only.
+  EXPECT_NE(Source.find("(uint16_t)(-1)"), std::string::npos) << Source;
+  Source += R"c(
+static uint64_t triple(uint64_t x) { return x * 3; }
+int main(void) {
+    if ((uintptr_t)as_word(UINT64_C(0x100000007)) != 7) return 1;
+    return from_wide((uintptr_t)triple, 7) != 21;
+}
+)c";
+  for (auto Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Source, {Level, "-Werror=int-to-pointer-cast"});
 }
 
 TEST(LLVMCSourcePointers, ARM64ImageBackedImportLoadBelongsToItsCalleeUse) {

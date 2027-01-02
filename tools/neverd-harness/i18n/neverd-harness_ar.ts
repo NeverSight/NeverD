@@ -2325,6 +2325,10 @@ Analysis revision %3 · %4</source>
         <source>Show failed calls only</source>
         <translation>إظهار الاستدعاءات الفاشلة فقط</translation>
     </message>
+    <message>
+        <source>Waiting for expert %1…</source>
+        <translation>في انتظار الخبير %1…</translation>
+    </message>
 </context>
 <context>
     <name>FilePreview</name>
@@ -5157,6 +5161,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Signed out of %1.</source>
         <translation>تم تسجيل الخروج من %1.</translation>
+    </message>
+    <message>
+        <source>Ask or follow up by name without a file or check.</source>
+        <translation>اطرح سؤالًا أو تابعه مع خبير بالاسم دون ملف أو فحص.</translation>
+    </message>
+    <message>
+        <source>Time limit for --ask-expert, including queue time (0: no limit).</source>
+        <translation>المهلة الزمنية لـ --ask-expert بما فيها وقت الانتظار (0: بلا حد).</translation>
+    </message>
+    <message>
+        <source>List active and recent expert receipts in this chat.</source>
+        <translation>اعرض إيصالات مهام الخبراء النشطة والأخيرة في هذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>Read the latest receipt and full answer by name.</source>
+        <translation>اقرأ أحدث إيصال والإجابة الكاملة بالاسم.</translation>
+    </message>
+    <message>
+        <source>Full expert answer unavailable.</source>
+        <translation>إجابة الخبير الكاملة غير متاحة.</translation>
+    </message>
+    <message>
+        <source>No such expert in this chat.</source>
+        <translation>لا يوجد خبير بهذا الاسم في هذه المحادثة.</translation>
     </message>
 </context>
 <context>
@@ -8296,6 +8324,66 @@ Notes, scripts and reports appear here.</source>
         <source>Some requests have no usage data.</source>
         <translation>لا تتوفر بيانات الاستخدام لبعض الطلبات.</translation>
     </message>
+    <message>
+        <source>Assigned by you</source>
+        <translation>أسندتها أنت</translation>
+    </message>
+    <message>
+        <source>Assigned by the agent</source>
+        <translation>أسندها الوكيل</translation>
+    </message>
+    <message>
+        <source>Updates applied: %1</source>
+        <translation>التحديثات المطبّقة: %1</translation>
+    </message>
+    <message>
+        <source>Updates pending: %1</source>
+        <translation>التحديثات المعلّقة: %1</translation>
+    </message>
+    <message>
+        <source>Time limit (s)</source>
+        <translation>المهلة (ث)</translation>
+    </message>
+    <message>
+        <source>Ask an expert</source>
+        <translation>اسأل خبيرًا</translation>
+    </message>
+    <message>
+        <source>Deliver a file</source>
+        <translation>تسليم ملف</translation>
+    </message>
+    <message>
+        <source>Send update</source>
+        <translation>إرسال توضيح</translation>
+    </message>
+    <message>
+        <source>Read full answer</source>
+        <translation>قراءة الإجابة الكاملة</translation>
+    </message>
+    <message>
+        <source>What should this expert change?</source>
+        <translation>ما الذي ينبغي لهذا الخبير تغييره؟</translation>
+    </message>
+    <message>
+        <source>What should this expert investigate?</source>
+        <translation>ما الذي ينبغي لهذا الخبير بحثه؟</translation>
+    </message>
+    <message>
+        <source>This job no longer accepts updates. Reopen the team to follow up.</source>
+        <translation>لم تعد هذه المهمة تقبل التحديثات. افتح الفريق مجددًا للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Only this job receives the update. Its limits stay the same.</source>
+        <translation>ستتلقى هذه المهمة وحدها التحديث. ولن تتغير حدودها.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, question and limits.</source>
+        <translation>تحقق من اسم الخبير والسؤال والحدود.</translation>
+    </message>
+    <message>
+        <source>Receive an answer without a file or check. Time includes the queue. Model charges may apply.</source>
+        <translation>احصل على إجابة دون ملف أو فحص. تشمل المهلة وقت الانتظار، وقد تُفرض رسوم على استخدام النموذج.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessUpdate</name>
@@ -8306,6 +8394,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Checking for updates…</source>
         <translation>جارٍ التحقق من التحديثات…</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>تعذّر بدء تحديث NeverD. لم يتغيّر التثبيت الحالي.</translation>
     </message>
     <message>
         <source>Downloaded package: %1

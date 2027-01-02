@@ -185,9 +185,12 @@ static OptimizationResult
 runOptimizationPipeline(llvm::Module &Mod,
                         const Pipeline::OptimizationOptions &Options) {
   uint64_t DefinitionCount = 0;
-  for (const llvm::Function &F : Mod)
+  bool HasOptNone = false;
+  for (const llvm::Function &F : Mod) {
+    HasOptNone |= F.hasOptNone();
     if (!F.isDeclaration())
       addSaturating(DefinitionCount, 1);
+  }
 
   auto Result = std::make_shared<OptimizationResult>();
   llvm::LoopAnalysisManager LAM;
@@ -196,12 +199,19 @@ runOptimizationPipeline(llvm::Module &Mod,
   llvm::ModuleAnalysisManager MAM;
   llvm::PassInstrumentationCallbacks PIC;
   llvm::OptNoneInstrumentation OptNone(/*DebugLogging=*/false);
-  OptNone.registerCallbacks(PIC);
-  registerOptNoneInterproceduralGuard(PIC);
+  // The emitter and the source view mark protected bodies before this
+  // pipeline starts. Without one, a module scan at each call-graph pass
+  // would visit every ordinary function once per SCC. Keep both guards
+  // for mixed modules, including those with a filter adapter.
+  if (HasOptNone) {
+    OptNone.registerCallbacks(PIC);
+    registerOptNoneInterproceduralGuard(PIC);
+  }
   llvm::PipelineTuningOptions Tuning;
   // A source view shows a loop once, however few rounds it makes.
   Tuning.LoopUnrolling = !Options.KeepFunctionBoundaries;
-  llvm::PassBuilder PB(nullptr, Tuning, std::nullopt, &PIC);
+  llvm::PassBuilder PB(nullptr, Tuning, std::nullopt,
+                       HasOptNone ? &PIC : nullptr);
 
   if (!Options.Conservative && Options.EnableSemantic &&
       Options.Strength == Pipeline::OptStrength::Deep) {
@@ -424,8 +434,8 @@ runCheckedOptimization(llvm::Module &Mod,
   }
 
   auto CandidateContracts =
-      exception_rewrite::validateExceptionRewriteContracts(Mod,
-                                                           Options.KeptBody);
+      exception_rewrite::validateExceptionRewriteContracts(
+          Mod, Options.KeptBody, /*ToleratePartialSource=*/true);
   if (!CandidateContracts) {
     Result.Diagnostic = llvm::toString(CandidateContracts.takeError());
     Result.Changed = false;
@@ -500,7 +510,7 @@ Pipeline::optimizeModule(llvm::Module &Mod,
   }
 
   auto Contracts = exception_rewrite::validateExceptionRewriteContracts(
-      Mod, Options.KeptBody);
+      Mod, Options.KeptBody, /*ToleratePartialSource=*/true);
   if (!Contracts) {
     Result.Diagnostic = llvm::toString(Contracts.takeError());
     Result.Stop = OptimizationStopReason::InputInvalid;
@@ -654,7 +664,7 @@ public:
 OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
                                                LLVMSourceMap *Sources,
                                                const SourceViewOptions &View) {
-  auto Input = exception_rewrite::validateExceptionRewriteContracts(Mod);
+  auto Input = exception_rewrite::validateExceptionRewriteContracts(Mod, nullptr, true);
   if (Input) {
     auto Result =
         runCheckedOptimization(Mod, sourceOptimizationOptions(Sources, View));
@@ -677,7 +687,7 @@ OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
     if (llvm::verifyModule(Mod))
       return OwnedSourceResult::Rebuild;
     auto Contracts =
-        exception_rewrite::validateExceptionRewriteContracts(Mod, Kept);
+        exception_rewrite::validateExceptionRewriteContracts(Mod, Kept, true);
     if (!Contracts) {
       llvm::consumeError(Contracts.takeError());
       return OwnedSourceResult::Rebuild;

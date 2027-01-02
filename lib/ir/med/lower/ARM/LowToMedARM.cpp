@@ -14,16 +14,26 @@
 
 #include "../../../low/InstructionConstants.h"
 
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
+#include "neverd/ir/low/ARM7Address.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/CodePointerSources.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/Support/KnownBits.h"
+#include "llvm/Support/MathExtras.h"
+
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
+#include <tuple>
 #include <vector>
 
 namespace neverd {
@@ -823,6 +833,140 @@ LowToMedConverter::armPoolNumbers(const LowFunc &Low, Arch TheArch) const {
     }
   }
   return Numbers;
+}
+
+namespace {
+
+using ARMValueKey = std::tuple<int, int, int>;
+using ARMDefinitions = llvm::DenseMap<ARMValueKey, const MedOp *>;
+
+ARMValueKey armKey(const MedVar &Value) {
+  return {static_cast<int>(Value.Kind), Value.Id, Value.SSAVer};
+}
+
+// A variable byte offset may affect the rotate count without changing the
+// bus address. Keep partially known bits through the arithmetic, including
+// any carry into the next word. Charge both inputs against the same budget.
+llvm::KnownBits arm7AddressBits(const BinaryImage &Image, const MedVar &Value,
+                                const ARMDefinitions &Defs,
+                                unsigned &Remaining) {
+  const llvm::KnownBits Unknown(32);
+  if (Value.Size != sizeof(uint32_t))
+    return Unknown;
+  if (Value.isConst())
+    return arm7::constantAddress(Value.ConstVal);
+  if (!Remaining || Value.Id < 0 ||
+      (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp))
+    return Unknown;
+  --Remaining;
+  const MedOp *Op = Defs.lookup(armKey(Value));
+  if (!Op || Op->Output.Size != Value.Size || Op->SourceObserved ||
+      Op->MemoryOrdering != NdMemoryOrdering::None ||
+      Op->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return Unknown;
+  const auto Follow = [&](unsigned Index) {
+    return arm7AddressBits(Image, Op->Inputs[Index], Defs, Remaining);
+  };
+  if (Op->NumInputs == 1 && Op->Opcode == NdOp::COPY)
+    return Follow(0);
+  if (Op->NumInputs == 1 && Op->Opcode == NdOp::LOAD) {
+    const auto At = Follow(0);
+    if (At.isConstant()) {
+      const uint32_t Addr = At.getConstant().getZExtValue();
+      if (Addr % sizeof(uint32_t) == 0)
+        if (const auto Bits = Image.readImmutableARMLiteral(Addr, Value.Size))
+          return arm7::constantAddress(*Bits);
+    }
+    return Unknown;
+  }
+  if (Op->NumInputs == 2 && Op->Inputs[0].Size == Value.Size &&
+      Op->Inputs[1].Size == Value.Size)
+    return arm7::addressOperation(Op->Opcode, Follow);
+  return Unknown;
+}
+
+} // namespace
+
+void LowToMedConverter::resolveARM7Memory(MedFunc &Func) {
+  if (Func.SkippedSSA)
+    return;
+  ARMDefinitions Defs;
+  const auto Define = [&](const MedVar &Value, const MedOp *Def) {
+    if (Value.Id < 0 || !Value.Size ||
+        (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp))
+      return;
+    auto [It, Added] = Defs.try_emplace(armKey(Value), Def);
+    if (!Added)
+      It->second = nullptr;
+  };
+  for (const auto &Block : Func.Blocks) {
+    for (const auto &Phi : Block.Phis)
+      Define(Phi.Output, nullptr);
+    for (const auto &Op : Block.Ops)
+      Define(Op.Output, &Op);
+  }
+  const auto Bounds = [&](const MedVar &V) {
+    unsigned Remaining = limits::ir::kARM7DeviceAddressDepth;
+    return arm7AddressBits(*Image, V, Defs, Remaining);
+  };
+  const auto Address = [&](const MedVar &V) -> std::optional<uint32_t> {
+    const auto Bits = Bounds(V);
+    if (!Bits.isConstant())
+      return std::nullopt;
+    return static_cast<uint32_t>(Bits.getConstant().getZExtValue());
+  };
+
+  for (auto &Block : Func.Blocks)
+    for (auto &Op : Block.Ops) {
+      if (Op.SourceObserved ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        continue;
+      if (arm7LdrshMedShapeIsValid(Op)) {
+        if (const auto At = Address(Op.Inputs[1])) {
+          const unsigned Bytes = arm7SignedHalfwordBytes(*At);
+          if (const auto Bits = Image->readImmutableARMLiteral(*At, Bytes)) {
+            const uint32_t Value = llvm::SignExtend64(*Bits, Bytes * 8);
+            Op.Opcode = NdOp::COPY;
+            Op.NumInputs = 1;
+            Op.Inputs[0] = MedVar::makeConst(Value, Op.Output.Size);
+          } else {
+            Op.Inputs[1] = MedVar::makeConst(*At, sizeof(uint32_t));
+          }
+        }
+        continue;
+      }
+      // Expose a known bus address and rotate count to scalar propagation.
+      if (Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2) {
+        if (const auto Value = Address(Op.Output)) {
+          Op.Opcode = NdOp::COPY;
+          Op.NumInputs = 1;
+          Op.Inputs[0] = MedVar::makeConst(*Value, Op.Output.Size);
+        }
+        continue;
+      }
+      const bool Load = Op.Opcode == NdOp::LOAD && Op.NumInputs == 1;
+      const bool Store = Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
+      if (!Load && !Store)
+        continue;
+      const auto Size = Load ? Op.Output.Size : Op.Inputs[1].Size;
+      const auto Range = Bounds(Op.Inputs[0]);
+      if (arm7::mayTouchDevice(*Image, Range, Size)) {
+        Op.SourceObserved = true;
+        if (Range.isConstant())
+          Op.Inputs[0] = MedVar::makeConst(Range.getConstant().getZExtValue(),
+                                           sizeof(uint32_t));
+      } else if (Load && Size && Size <= sizeof(uint32_t) &&
+                 Op.MemoryOrdering == NdMemoryOrdering::None &&
+                 Range.isConstant()) {
+        const uint32_t At = Range.getConstant().getZExtValue();
+        if (At % Size)
+          continue;
+        if (const auto Bits = Image->readImmutableARMLiteral(At, Size)) {
+          Op.Opcode = NdOp::COPY;
+          Op.Inputs[0] = MedVar::makeConst(*Bits, Size);
+        }
+      }
+    }
 }
 
 } // namespace neverd

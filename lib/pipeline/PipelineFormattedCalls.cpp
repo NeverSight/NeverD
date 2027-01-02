@@ -13,12 +13,15 @@
 //===----------------------------------------------------------------------===//
 
 #include "PipelineLowIRDetail.h"
+#include "X86/X64DirectBranchSites.h"
 
 #include "neverd/Limits.h"
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/CallRegisterContract.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
@@ -41,6 +44,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -360,9 +364,11 @@ using PrintfCallVisitor = llvm::function_ref<void(
 /// The constants \p Block of the function at \p Caller leaves each family
 /// when it begins with \p Constants, visiting its printf-family calls with
 /// \p OnCall, if given.
-FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
-                          const LowBlock &Block, FamilyConstants Constants,
-                          PrintfCallVisitor OnCall = nullptr) {
+FamilyConstants scanBlock(
+    const BinaryImage &Img, va_t Caller, const LowBlock &Block,
+    FamilyConstants Constants, PrintfCallVisitor OnCall = nullptr,
+    llvm::function_ref<void(const LowOp &, const FamilyConstants &)> OnValues =
+        nullptr) {
   const std::optional<unsigned> VectorCountFamily =
       Img.Arch == Arch::X64 && !isWin64(Img)
           ? gprFamilyOf(Img.Arch, x86reg::RAX)
@@ -400,6 +406,8 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
   };
   for (const LowOp &Op : Block.Ops) {
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+      if (OnValues)
+        OnValues(Op, Constants);
       if (OnCall && Op.NumInputs > 0 && Op.Inputs[0].isConst())
         if (const auto Callee = printfCallee(Img, Op.Inputs[0].Offset)) {
           // The format itself, or the messages it is a translation of.
@@ -662,6 +670,279 @@ void selectLogOperands(const X86LinuxPatchSites::Logger &Log,
 }
 
 } // namespace
+
+std::optional<std::vector<TypeRef>>
+staticPrintfArguments(const BinaryImage &Img, va_t Format) {
+  const auto Units = constantFormat(Img, Format, false);
+  if (!Units || Img.hasBytePatchIn(Format, Units->size() + 1))
+    return std::nullopt;
+  return objcFormatArgumentTypes(*Units,
+                                 SourceCallTypeHint::FormatSyntax::Printf);
+}
+
+// These are source hints only. The absence of other direct callers does
+// not establish an internal ABI, or exclude calls through function pointers.
+static std::set<va_t> observeDirectCalls(
+    const BinaryImage &Img, const std::vector<LowFunc> &Bodies,
+    const std::set<va_t> &Targets,
+    llvm::function_ref<bool(const LowFunc &, const LowBlock &, const LowOp &,
+                            const FamilyConstants &)>
+        Accept) {
+  if (Targets.empty() || Img.Arch != Arch::X64 || !Img.isELF() ||
+      Img.ExceptionMetadata.GoModule)
+    return {};
+  size_t Left = ::neverd::limits::pipeline::kSourceCallerScanBytes;
+  for (const auto &S : Img.Segments)
+    if (S.isExecutable()) {
+      if (S.Data.size() > Left)
+        return {};
+      Left -= S.Data.size();
+    }
+  struct Caller {
+    const ExceptionFunction *Owner = nullptr;
+    std::map<va_t, va_t> Sites;
+  };
+  std::map<va_t, Caller> Pending;
+  std::set<va_t> Rejected;
+  size_t Bytes = ::neverd::limits::pipeline::kSourceCallerFrameBytes;
+  for (const auto &Site : findX64DirectBranchSites(Img, Targets)) {
+    const auto *Owner = Img.ExceptionMetadata.findFunction(Site.Opcode);
+    if (!Site.Call || !Owner ||
+        Owner->Encoding != ExceptionEncoding::DwarfFDE ||
+        Owner->ParseStatus != ExceptionParseStatus::Complete ||
+        !Owner->CodeRange.contains(Site.Opcode) ||
+        (Owner->FunctionEntry &&
+         Owner->FunctionEntry != Owner->CodeRange.Begin)) {
+      Rejected.insert(Site.Target);
+      continue;
+    }
+    const auto Range = Owner->CodeRange;
+    auto [It, Fresh] = Pending.try_emplace(Range.Begin);
+    if (Fresh) {
+      if (Pending.size() > ::neverd::limits::pipeline::kSourceCallerFrames ||
+          Range.End - Range.Begin > Bytes ||
+          Img.hasBytePatchIn(Range.Begin, Range.End - Range.Begin))
+        return {};
+      It->second.Owner = Owner;
+      Bytes -= Range.End - Range.Begin;
+    }
+    if (It->second.Owner != Owner ||
+        !It->second.Sites.emplace(Site.Opcode, Site.Target).second)
+      Rejected.insert(Site.Target);
+  }
+  if (Pending.empty())
+    return {};
+  // Do not choose a calling frame from overlapping unwind records.
+  for (const auto &F : Img.ExceptionMetadata.Functions) {
+    auto I = Pending.lower_bound(F.CodeRange.Begin);
+    if (I != Pending.begin() &&
+        std::prev(I)->second.Owner->CodeRange.contains(F.CodeRange.Begin))
+      return {};
+    if (I != Pending.end() && &F != I->second.Owner &&
+        F.CodeRange.contains(I->first))
+      return {};
+  }
+  std::map<va_t, const LowFunc *> Selected;
+  for (const LowFunc &F : Bodies)
+    if (Pending.count(F.Entry) && !Selected.emplace(F.Entry, &F).second)
+      return {};
+  Decoder Dec;
+  if (!Dec.init(Img))
+    return {};
+  Dec.readsWholeFunctions();
+  CFGBuilder Builder;
+  std::set<va_t> Result;
+  for (auto &[Owner, Frame] : Pending) {
+    auto &Sites = Frame.Sites;
+    // An encoded displacement can be data inside another instruction.
+    // Require each CALL and target at its real instruction boundary in
+    // the recovered owner. Do not infer operands across basic blocks.
+    const auto Observe = [&](const LowFunc &F) {
+      if (F.AnalysisOnly || !F.hasCompleteInstructionLift())
+        return;
+      for (const auto &B : F.Blocks) {
+        const auto At = Sites.lower_bound(B.StartAddr);
+        if (At == Sites.end() || At->first >= B.EndAddr ||
+            B.StartAddr < Owner || B.EndAddr > Frame.Owner->CodeRange.End)
+          continue;
+        scanBlock(Img, Owner, B, {}, nullptr,
+                  [&](const LowOp &Op, const FamilyConstants &Constants) {
+                    auto Match = Sites.find(Op.Addr);
+                    if (Match == Sites.end() || Op.Opcode != NdOp::CALL ||
+                        !Op.NumInputs || !Op.Inputs[0].isConst() ||
+                        Op.Inputs[0].Offset != Match->second)
+                      return;
+                    if (Accept(F, B, Op, Constants))
+                      Result.insert(Match->second);
+                    else
+                      Rejected.insert(Match->second);
+                    Sites.erase(Match);
+                  });
+      }
+    };
+    if (const auto It = Selected.find(Owner); It != Selected.end())
+      Observe(*It->second);
+    else
+      Observe(Builder.buildIntegerFrameProof(Img, Dec, Owner, ""));
+    for (const auto &[Site, Callee] : Sites)
+      Rejected.insert(Callee);
+  }
+  for (va_t Callee : Rejected)
+    Result.erase(Callee);
+  return Result;
+}
+
+// Keep this local to the first instruction. Later uses, implicit operands
+// and another call would all require more than a fall-through observation.
+static bool replacesResult(const LowFunc &F, const LowBlock &B,
+                           const LowOp &Call) {
+  if (!B.ExceptionalSuccs.empty())
+    return false;
+  llvm::ArrayRef<LowOp> Next =
+      llvm::ArrayRef(B.Ops).drop_front(&Call - B.Ops.data() + 1);
+  if (Next.empty() && B.Succs.size() == 1) {
+    const int Id = B.Succs.front();
+    if (static_cast<unsigned>(Id) >= F.Blocks.size() ||
+        F.Blocks[Id].StartAddr != B.EndAddr)
+      return false;
+    Next = F.Blocks[Id].Ops;
+  }
+  for (const auto &Op : Next) {
+    if (Op.Addr <= Call.Addr || Op.Addr != Next.front().Addr)
+      return false;
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+    case NdOp::LOAD:
+    case NdOp::INT_ZEXT:
+    case NdOp::INT_SEXT:
+    case NdOp::INT_ADD:
+      break;
+    default:
+      return false;
+    }
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (Op.Inputs[I].isReg() &&
+          gprFamilyOf(Arch::X64, Op.Inputs[I].Offset) == x86reg::RAX / 8)
+        return false;
+    if (Op.Output.isReg() && Op.Output.Offset == x86reg::RAX)
+      // EAX writes zero the whole upper half too.
+      return Op.Output.Size == 4 || Op.Output.Size == 8;
+  }
+  return false;
+}
+
+// A simple epilogue hands the entire register on without inspecting it. Do
+// not step over another call, a conditional edge, or unknown effects.
+static bool handsBackResult(const LowFunc &F, const LowBlock &B,
+                            const LowOp &Call) {
+  const LowBlock *Block = &B;
+  auto Rest = llvm::ArrayRef(B.Ops).drop_front(&Call - B.Ops.data() + 1);
+  if (!B.ExceptionalSuccs.empty())
+    return false;
+  if (Rest.empty() && B.Succs.size() == 1) {
+    if (static_cast<unsigned>(B.Succs.front()) >= F.Blocks.size())
+      return false;
+    Block = &F.Blocks[B.Succs.front()];
+    if (Block->StartAddr != B.EndAddr)
+      return false;
+    Rest = Block->Ops;
+  }
+  if (!Block->Succs.empty() || !Block->ExceptionalSuccs.empty() ||
+      Rest.empty() || Rest.back().Opcode != NdOp::RETURN ||
+      Rest.back().NumInputs != 1 || !Rest.back().Inputs[0].isReg() ||
+      Rest.back().Inputs[0].Offset != x86reg::RAX ||
+      Rest.back().Inputs[0].Size != 8)
+    return false;
+  for (const auto &Op : Rest.drop_back()) {
+    if (Op.Addr <= Call.Addr)
+      return false;
+    switch (Op.Opcode) {
+    case NdOp::NOP:
+    case NdOp::COPY:
+    case NdOp::INT_ADD:
+    case NdOp::LOAD:
+      break;
+    default:
+      return false;
+    }
+    const auto Frame = [](const NdVar &V) {
+      return !V.isReg() || (V.Size == 8 && (V.Offset == x86reg::RSP ||
+                                            V.Offset == x86reg::RBP));
+    };
+    if (!Frame(Op.Output))
+      return false;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (!Frame(Op.Inputs[I]))
+        return false;
+  }
+  return true;
+}
+
+std::set<va_t> overwrittenDirectResults(const BinaryImage &Img,
+                                        const PipelineResult &Result,
+                                        const std::set<va_t> &Targets,
+                                        const std::set<va_t> &LoopBounds) {
+  const auto &Bodies = Result.LowFuncs;
+  std::map<va_t, std::set<va_t>> Forwarded;
+  std::set<va_t> Parents;
+  auto Dropped = observeDirectCalls(
+      Img, Bodies, Targets,
+      [&](const LowFunc &F, const LowBlock &B, const LowOp &Op,
+          const FamilyConstants &) {
+        if (replacesResult(F, B, Op))
+          return true;
+        if (!LoopBounds.contains(Op.Inputs[0].Offset) || F.Entry == Img.Entry ||
+            Img.findExportAt(F.Entry) || Img.functionHasBytePatch(F.Entry) ||
+            Result.CallUserPrototypes.count(F.Entry) ||
+            Result.CallPrototypeArguments.count(F.Entry) ||
+            !handsBackResult(F, B, Op))
+          return false;
+        Parents.insert(F.Entry);
+        Forwarded[Op.Inputs[0].Offset].insert(F.Entry);
+        return true;
+      });
+  if (!Parents.empty()) {
+    // An observed address use of the wrapper invalidates the same
+    // inference as one of the callee. Do not infer through a second wrapper.
+    for (const auto &F : Result.MedFuncs)
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          for (unsigned I = Op.Opcode == NdOp::CALL; I < Op.NumInputs; ++I)
+            if (Op.Inputs[I].isConst())
+              Parents.erase(Op.Inputs[I].ConstVal);
+    auto Dead = observeDirectCalls(
+        Img, Bodies, Parents,
+        [](const LowFunc &F, const LowBlock &B, const LowOp &Op,
+           const FamilyConstants &) { return replacesResult(F, B, Op); });
+    for (const auto &[Entry, Via] : Forwarded)
+      if (!llvm::all_of(Via,
+                        [&](va_t Wrapper) { return Dead.contains(Wrapper); }))
+        Dropped.erase(Entry);
+  }
+  return Dropped;
+}
+
+ObservedArguments observeDirectArguments(const BinaryImage &Img,
+                                         const std::vector<LowFunc> &Bodies,
+                                         const std::set<va_t> &Targets) {
+  ObservedArguments Observed;
+  auto Complete = observeDirectCalls(
+      Img, Bodies, Targets,
+      [&](const LowFunc &, const LowBlock &, const LowOp &Op,
+          const FamilyConstants &Constants) {
+        auto &Values = Observed[Op.Inputs[0].Offset].emplace_back();
+        for (uint64_t Reg : getTargetRegInfo(Img.Arch).IntParamRegs)
+          if (auto Key = formatRegister(Img.Arch, Reg))
+            if (const auto It = Constants.find(*Key);
+                It != Constants.end() && It->second.size() == 1)
+              Values.emplace(Reg, *It->second.begin());
+        return true;
+      });
+  std::erase_if(Observed, [&](const auto &Pair) {
+    return !Complete.contains(Pair.first);
+  });
+  return Observed;
+}
 
 void projectSelectedLogFormats(const BinaryImage &Image, MedFunc &F) {
   if (F.SkippedSSA || !F.CompleteLiftCoverage || Image.IsRelocatable ||

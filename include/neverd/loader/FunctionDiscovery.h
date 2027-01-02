@@ -77,6 +77,11 @@ size_t pairVariadicImportJumps(BinaryImage &Img);
 /// Shared by all loaders (COFF IAT thunks, ELF PLT stubs).
 void scanImportThunks(BinaryImage &Img);
 
+/// Register direct-call targets proved by validated AArch64 Linux
+/// alternative replacement code. The call evidence is stronger than the
+/// missing kallsyms label or prologue of small assembly helpers.
+void scanAArch64LinuxReplacementCalls(BinaryImage &Img);
+
 /// Scan executable segments for padding boundaries (int3 / zero runs)
 /// and register functions at the first plausible prologue after each gap.
 void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress = {});
@@ -96,6 +101,14 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress = {});
 /// pointer's tag, alignment and image evidence all agree with the mode.
 std::optional<va_t> armExchangeTarget(const BinaryImage &Img, va_t Pointer,
                                       InstructionMode Mode);
+
+/// The fixed destination of an ARMv4T MOV lr,pc / BX pair, when neither
+/// instruction can be reached around its address producer.
+std::optional<va_t> armLinkedExchangeTarget(const BinaryImage &Img, va_t Entry,
+                                            va_t At);
+
+/// Whether a raw Thumb BX consumes the link word saved at entry.
+bool thumbPopsSavedLink(const BinaryImage &Img, va_t Entry, va_t At);
 
 /// How an image holds an AArch32 code pointer, which says how much of the
 /// instruction set its bit 0 states.
@@ -260,6 +273,7 @@ inline void runPostLoadDiscovery(BinaryImage &Img,
     scanX86HotpatchEntries(Img, Progress);
     Progress.check();
     Progress.report("load-discovery", 0, 1, "padding boundaries");
+    scanAArch64LinuxReplacementCalls(Img);
     scanPaddingBoundaries(Img, Progress);
     Progress.check();
     Progress.report("load-discovery", 0, 1, "data function pointers");

@@ -55,6 +55,9 @@ public:
         // POLLHUP satisfies a read set and POLLERR satisfies either set.
         R.Available = Wanted & ((R.Available & (1 | 8 | 16) ? 1 : 0) |
                                 (R.Available & (4 | 8) ? 2 : 0));
+      } else if (std::holds_alternative<OpenPath>(*Owner)) {
+        // Modern select includes POLLNVAL in each of its three masks.
+        R.Available = Wanted;
       } else if (std::holds_alternative<OpenFile>(*Owner))
         R.Available = Wanted & 3;
       else

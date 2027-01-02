@@ -19,7 +19,7 @@ LinuxFiles::descriptorStatus(uint32_t FD, ProcessResult &Result) const {
     unsupported(Result, FileInputsMissing);
     return std::nullopt;
   }
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return uint32_t(BadDescriptor);
   if (const auto *File = std::get_if<OpenFile>(I->second.get()))
@@ -46,8 +46,12 @@ LinuxFiles::descriptorStatus(uint32_t FD, ProcessResult &Result) const {
   return std::nullopt;
 }
 
+bool LinuxFiles::hasIODescriptor(uint32_t FD) const {
+  return findIO(FD) != Descriptors.end();
+}
+
 std::optional<uint64_t> LinuxFiles::outputError(uint32_t FD) const {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
   if (std::holds_alternative<ProcessDescriptor>(*I->second) ||
@@ -90,6 +94,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return open(A0, A1, A2, Result);
   case ServiceKind::OpenAt:
     return open(A1, A2, A3, Result, A0);
+  case ServiceKind::OpenAt2:
+    return openAt2(A0, A1, A2, A3, Kernel, Result);
   case ServiceKind::Unlink:
     return unlinkPath(AtCurrentDirectory, A0, 0, Result);
   case ServiceKind::UnlinkAt:
@@ -107,6 +113,15 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Truncate:
   case ServiceKind::Ftruncate:
     return truncateFile(Kind, A0, A1, Result);
+  case ServiceKind::Fsync:
+  case ServiceKind::Fdatasync:
+  case ServiceKind::SyncFS:
+  case ServiceKind::SyncFileRange:
+    return syncFile(Kind, A0, A1, A2, A3, Result);
+  case ServiceKind::MemFDCreate:
+    return createMemFD(A0, A1, Kernel, Result);
+  case ServiceKind::Fallocate:
+    return fallocateFile(A0, A1, A2, A3, Result);
   case ServiceKind::Close:
     return close(A0, Result);
   case ServiceKind::CloseRange:
@@ -137,6 +152,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::PWrite:
   case ServiceKind::PReadV:
   case ServiceKind::PWriteV:
+  case ServiceKind::PReadV2:
+  case ServiceKind::PWriteV2:
     return positionedIO(Kind, Event, Kernel, Result);
   case ServiceKind::Readlink:
     return readLink(AtCurrentDirectory, A0, A1, A2, Result);

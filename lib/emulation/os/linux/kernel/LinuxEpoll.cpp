@@ -207,12 +207,12 @@ LinuxFiles::epoll(ServiceKind Kind, const ProcessServiceEvent &Event,
         uint64_t(Maximum) * Size > Layout.UserLimit - A[1])
       return Reply(uint64_t(0) - BadAddress);
   }
-  auto Found = Descriptors.find(uint32_t(A[0]));
+  auto Found = findIO(uint32_t(A[0]));
   if (Found == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   auto *Owner = std::get_if<OpenEpoll>(Found->second.get());
   if (Kind == ServiceKind::EpollCtl) {
-    const auto Target = Descriptors.find(uint32_t(A[2]));
+    const auto Target = findIO(uint32_t(A[2]));
     if (Target == Descriptors.end())
       return Reply(uint64_t(0) - BadDescriptor);
     const auto &Description = *Target->second;

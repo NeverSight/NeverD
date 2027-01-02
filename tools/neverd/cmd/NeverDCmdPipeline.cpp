@@ -12,6 +12,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/sdk/capi/FunctionSelector.h"
 #include "../../../lib/sdk/capi/KernelTextExport.h"
 #include "../../common/reading/Reading.h"
 #include "../../common/reading/StackLayout.h"
@@ -561,10 +562,12 @@ std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,
     if (nd_find_kernel_text_definition(Sess, Name.c_str(), &Entry))
       return Entry;
   }
-  const std::optional<uint64_t> Address = parseAddrArg(Name);
-  if (Address)
-    warnInteriorEntry(Sess, *Address);
-  return Address;
+  const auto Address = parseAddrArg(Name);
+  if (!Address)
+    return std::nullopt;
+  const auto Entry = nd_cli_function_address(Sess, *Address);
+  warnInteriorEntry(Sess, Entry);
+  return Entry;
 }
 
 bool configureAnalysisSession(neverd_session_t Sess) {

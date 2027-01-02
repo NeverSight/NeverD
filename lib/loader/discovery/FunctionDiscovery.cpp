@@ -402,8 +402,9 @@ bool checkPrologueAtOffset(const Segment &Seg, size_t Off, Arch A) {
   return isPrologueAt(Seg.Data.data() + Off, Size, A);
 }
 
-static bool checkCodePrologueAtOffset(const BinaryImage &Img,
-                                      const Segment &Seg, size_t Off, Arch A) {
+// Both discovery scans discard every address in collectClaimedRanges().
+static bool checkUnclaimedPrologue(const BinaryImage &Img, const Segment &Seg,
+                                   size_t Off, Arch A) {
   // Most padding boundaries are not prologues. Reject their bounded byte
   // probes before consulting image-wide ownership metadata.
   if (!checkPrologueAtOffset(Seg, Off, A))
@@ -411,7 +412,15 @@ static bool checkCodePrologueAtOffset(const BinaryImage &Img,
   const uint64_t ProbeSize = A == Arch::X64 || A == Arch::X86 ? 1
                              : A == Arch::Unknown             ? 0
                                                               : 4;
-  return Img.hasExecutableCodeOwnerRange(Seg.VA + Off, ProbeSize);
+  const va_t Addr = Seg.VA + Off;
+  // In an executable x86 ELF mapping, every fallback owner (stub, unwind
+  // range or sized function) already claims this byte. x86 symbol addresses
+  // have no mode tag. Check the section directly instead of scanning every
+  // symbol for each prologue lookalike in a kernel's read-only data.
+  if (ProbeSize == 1 && Img.isELF() && Seg.isExecutable() &&
+      Img.getSegmentFor(Addr) == &Seg)
+    return Img.isCodeRange(Addr, 1);
+  return Img.hasExecutableCodeOwnerRange(Addr, ProbeSize);
 }
 
 /// Whether no two segments, and no two readable sections, of \p Img overlap:
@@ -573,6 +582,30 @@ bool matchesKernelTextStart(const BinaryImage &Img, va_t Address) {
          Kernel->hasEmbeddedTextStart(Address);
 }
 
+void scanAArch64LinuxReplacementCalls(BinaryImage &Img) {
+  const auto *Kernel = Img.AArch64LinuxKernel.get();
+  if (Img.Arch != Arch::AArch64 || !Kernel ||
+      Kernel->ReplacementTransfers.empty())
+    return;
+  DiscoverySymbols Symbols(Img);
+  std::optional<ExecutableCodeOwnerIndex> Owners;
+  std::set<va_t> Seen;
+  for (const auto &Transfer : Kernel->ReplacementTransfers) {
+    if (!Transfer.IsCall || Transfer.Target % 4 ||
+        !Seen.insert(Transfer.Target).second ||
+        Kernel->isReplacementStorage(Transfer.Target) ||
+        Img.DataInCode.contains(Transfer.Target) ||
+        !Img.readVA(Transfer.Target, 4))
+      continue;
+    if (!Owners)
+      Owners.emplace(Img);
+    if (!Img.hasExecutableCodeOwnerAt(Transfer.Target, &*Owners) ||
+        Symbols.contains(Transfer.Target))
+      continue;
+    Symbols.append(Symbol::makeFunc(Transfer.Target));
+  }
+}
+
 void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
   Progress.check();
   // LC_FUNCTION_STARTS lists every function a linked Mach-O image lays out,
@@ -624,7 +657,7 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
     const size_t N = Seg.Data.size();
     auto Consider = [&](size_t I) {
       const va_t Addr = Seg.VA + I;
-      if (checkCodePrologueAtOffset(Img, Seg, I, Img.Arch) &&
+      if (checkUnclaimedPrologue(Img, Seg, I, Img.Arch) &&
           matchesKernelTextStart(Img, Addr) && !insideInterval(Known, Addr) &&
           !(Literals && Literals->at(Seg, I)) && !Symbols.contains(Addr) &&
           !AlignmentNop(Addr, D + I)) {
@@ -955,7 +988,7 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
       if (!ESeg)
         continue;
       size_t Off = static_cast<size_t>(Val - ESeg->VA);
-      if (!checkCodePrologueAtOffset(Img, *ESeg, Off, Img.Arch) ||
+      if (!checkUnclaimedPrologue(Img, *ESeg, Off, Img.Arch) ||
           (Literals && Literals->at(*ESeg, Off)))
         continue;
       auto Candidate = Symbol::makeFunc(Val);

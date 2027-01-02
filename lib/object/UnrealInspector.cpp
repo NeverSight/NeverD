@@ -42,16 +42,48 @@ struct Fingerprint {
   bool Control;
 };
 
+struct APISymbol {
+  StringLiteral ID, Feature, Name, QualifiedName, Prefix, ItaniumPrefix;
+};
+
 #ifdef NEVERD_UNREAL_DATABASE
 #include "UnrealDatabase.inc"
 #else
 constexpr ArrayRef<VersionDefault> Defaults;
 constexpr ArrayRef<Fingerprint> Files;
+constexpr ArrayRef<APISymbol> APISymbols;
 #endif
 
 } // namespace
 
+static std::optional<json::Object> apiSymbolEvidence(StringRef Symbol,
+                                                     StringRef Lane,
+                                                     bool Itanium) {
+  for (const auto &Record : APISymbols) {
+    const StringLiteral &Prefix = Itanium ? Record.ItaniumPrefix : Record.Prefix;
+    if (!Symbol.starts_with(Prefix))
+      continue;
+    return json::Object{{"id", Record.ID.str()},
+                        {"feature", Record.Feature.str()},
+                        {"name", Record.Name.str()},
+                        {"qualified_name", Record.QualifiedName.str()},
+                        {"match", Lane.str()}};
+  }
+  return std::nullopt;
+}
+
+std::optional<json::Object> unrealSymbolEvidence(StringRef Symbol,
+                                                 StringRef Lane) {
+  return apiSymbolEvidence(Symbol, Lane, false);
+}
+
+std::optional<json::Object> unrealItaniumSymbolEvidence(StringRef Symbol,
+                                                        StringRef Lane) {
+  return apiSymbolEvidence(Symbol, Lane, true);
+}
+
 void inspectUnrealFingerprint(Report &Out) {
+  Out.Summary["unreal_database"] = std::size(Defaults) != 0;
   const StringRef File = Out.data();
   std::string Digest;
   for (const auto &Record : Files) {
@@ -120,7 +152,7 @@ bool known(StringRef Series) {
                      [&](const auto &D) { return Series == D.Series; });
 }
 
-json::Object buildVersion(Report &Out) {
+std::optional<json::Object> buildVersion(Report &Out) {
   auto File = Out.data();
   if (File.size() > limits::kMaxUnrealManifestBytes)
     return failure("malformed", "Unreal build manifest exceeds the size limit");
@@ -129,6 +161,9 @@ json::Object buildVersion(Report &Out) {
   if (!Parsed)
     return failure("malformed", toString(Parsed.takeError()));
   const auto *Root = Parsed->getAsObject();
+  // A declared stub keeps its native reader even under this filename.
+  if (Root && Root->get("tapi_tbd_version"))
+    return std::nullopt;
   if (!Root || !Root->getString("BranchName"))
     return failure("unsupported_input",
                    "Expected an Unreal Build.version manifest");
@@ -175,7 +210,6 @@ std::optional<json::Object> inspectUnreal(MemoryBufferRef Buffer,
   if (Request.get("member") || Request.get("slice"))
     return failure("invalid_selection",
                    "Unreal metadata has no selectable member or slice");
-  Out.Summary["unreal_database"] = std::size(Defaults) != 0;
   if (!Package)
     return buildVersion(Out);
 

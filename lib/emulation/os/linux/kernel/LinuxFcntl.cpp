@@ -17,8 +17,11 @@ enum : uint32_t {
   GetFL = 3,
   SetFL = 4,
   DupFDQuery = 1027,
+  CreatedQuery = 1028,
   DupFDCloseOnExec = 1030,
   GetPipeSize = 1032,
+  AddSeals = 1033,
+  GetSeals = 1034,
   DescriptorCloseOnExec = 1,
   OpenAsync = 020000,
   OpenNoAtime = 01000000,
@@ -27,7 +30,10 @@ enum : uint32_t {
 } // namespace
 
 uint32_t LinuxFiles::inodeStatusFlags(uint32_t Flags) const {
-  Flags &= ~(OpenCreate | OpenExclusive | OpenTruncate | OpenCloseOnExec);
+  if (Flags & OpenPathOnly)
+    return Flags & ~OpenCloseOnExec;
+  Flags &= ~(OpenCreate | OpenExclusive | OpenNoCTTY | OpenTruncate |
+             OpenCloseOnExec);
   return Flags |
          (CPU.architecture() == GuestArchitecture::X64 ? OpenLargeFileX64
                                                        : OpenLargeFileARM64);
@@ -53,14 +59,56 @@ LinuxFiles::fcntl(uint32_t FD, uint32_t Command, uint32_t Argument,
     return duplicate(ServiceKind::Dup3, FD, New,
                      Command == DupFDCloseOnExec ? OpenCloseOnExec : 0, Result);
   }
+  case AddSeals:
+  case GetSeals: {
+    if (std::holds_alternative<OpenPath>(*I->second))
+      return uint64_t(0) - BadDescriptor;
+    const auto *F = std::get_if<OpenFile>(I->second.get());
+    auto File = F ? MutableFiles.find(F->Path) : MutableFiles.end();
+    if (File == MutableFiles.end() || !File->second.Seals)
+      return unsupported(Result, "seal operations require a memfd");
+    auto &Seals = *File->second.Seals;
+    if (Command == GetSeals)
+      return Seals;
+    if (Argument & ~(SealSeal | SealShrink | SealGrow | SealWrite |
+                     SealFutureWrite | SealExec))
+      return uint64_t(0) - InvalidArgument;
+    if (Argument & SealExec) {
+      const auto *Rules =
+          Kernel && Kernel->GKI ? gkiRules(*Kernel->GKI) : nullptr;
+      if (!Rules)
+        return unsupported(Result,
+                           "F_SEAL_EXEC requires a selected GKI kernel");
+      if (!Rules->MemFDExec)
+        return uint64_t(0) - InvalidArgument;
+      if (File->second.Metadata->Mode & 0111)
+        Argument |= SealShrink | SealGrow | SealWrite | SealFutureWrite;
+    }
+    if (Seals & SealSeal)
+      return uint64_t(0) - PermissionDenied;
+    Seals |= Argument;
+    return 0;
+  }
+  case CreatedQuery:
   case DupFDQuery: {
     const auto *Rules =
         Kernel && Kernel->GKI ? gkiRules(*Kernel->GKI) : nullptr;
     if (!Rules)
       return unsupported(Result,
-                         "F_DUPFD_QUERY requires a selected GKI kernel");
-    if (!Rules->DupFDQuery)
-      return uint64_t(0) - InvalidArgument;
+                         Command == CreatedQuery
+                             ? "F_CREATED_QUERY requires a selected GKI kernel"
+                             : "F_DUPFD_QUERY requires a selected GKI kernel");
+    if (!Rules->DescriptorQueries)
+      return uint64_t(0) - (std::holds_alternative<OpenPath>(*I->second)
+                                ? BadDescriptor
+                                : InvalidArgument);
+    if (Command == CreatedQuery) {
+      if (std::holds_alternative<Stream>(*I->second))
+        return unsupported(Result,
+                           "F_CREATED_QUERY requires observed open history");
+      const auto *File = std::get_if<OpenFile>(I->second.get());
+      return File && File->Created;
+    }
     const auto Other = Descriptors.find(Argument);
     if (Other == Descriptors.end())
       return uint64_t(0) - BadDescriptor;
@@ -79,7 +127,12 @@ LinuxFiles::fcntl(uint32_t FD, uint32_t Command, uint32_t Argument,
     opened(FD, Argument & DescriptorCloseOnExec ? OpenCloseOnExec : 0);
     return 0;
   case GetFL:
+    if (const auto *P = std::get_if<OpenPath>(I->second.get()))
+      return inodeStatusFlags(P->Flags);
+    break;
   case SetFL:
+    if (std::holds_alternative<OpenPath>(*I->second))
+      return uint64_t(0) - BadDescriptor;
     break;
   default:
     return unsupported(Result, "unmodeled fcntl command");

@@ -55,6 +55,8 @@ void Session::refreshFunctionNames(
   // The list is in address order, as the map is, so each name lands at or
   // just before where the last one did instead of being searched for.
   auto Next = OriginalNames.begin();
+  const bool ShareLinkage = Img.AArch64LinuxKernel && functionsInAddressOrder();
+  const FuncInfo *Previous = nullptr;
   const std::optional<va_t> Main = programMain();
   for (auto &F : Functions) {
     if (F.LinkageName.empty()) {
@@ -73,7 +75,20 @@ void Session::refreshFunctionNames(
         F.Origin = NameOrigin::Analysis;
       }
     }
-    Next = std::next(OriginalNames.insert_or_assign(Next, F.Entry, F.Name));
+    // LinkageName already owns an unchanged kernel name. An address
+    // with aliases keeps the last spelling as before, even though a
+    // lookup in the list returns the first. Skip over unlisted entries
+    // (deleted functions and data) without losing their originals.
+    const bool Alias = Previous && Previous->Entry == F.Entry;
+    Previous = &F;
+    if (ShareLinkage && !Alias && F.Name == F.LinkageName) {
+      while (Next != OriginalNames.end() && Next->first < F.Entry)
+        ++Next;
+      if (Next != OriginalNames.end() && Next->first == F.Entry)
+        Next = OriginalNames.erase(Next);
+    } else {
+      Next = std::next(OriginalNames.insert_or_assign(Next, F.Entry, F.Name));
+    }
     F.ResolvedOrigin = F.Origin;
     if (auto Rename = Renames.find(F.Entry); Rename != Renames.end()) {
       F.Name = Rename->second;

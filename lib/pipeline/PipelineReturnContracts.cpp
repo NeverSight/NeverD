@@ -56,6 +56,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "PipelineCallAbiDetail.h"
+#include "PipelineLowIRDetail.h"
 #include "PipelineReturnModelingDetail.h"
 
 #include "neverd/Common.h"
@@ -70,6 +72,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntegerMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -500,16 +503,25 @@ public:
       if (Register.From == Origin::Unresolved)
         return false;
       if (Common && *Common != Register) {
-        // A w0-only PHI does not define x0. A path through a void call
-        // contributes no result; the untouched entry value on the other
-        // edge still needs the usual check for writes and caller reads.
-        if (!canJoinEntryWithVoid() || !((Common->From == Origin::Entry &&
-                                          Register.From == Origin::VoidCall) ||
-                                         (Register.From == Origin::Entry &&
-                                          Common->From == Origin::VoidCall)))
+        if (!((Common->From == Origin::Entry &&
+               Register.From == Origin::VoidCall) ||
+              (Register.From == Origin::Entry &&
+               Common->From == Origin::VoidCall)))
+          return false;
+        // A conditional BIOS wait leaves the old r0 on only one edge.
+        // No result survives both, including through a forwarding thunk.
+        const ReturnRegister &Void =
+            Common->From == Origin::VoidCall ? *Common : Register;
+        if (Image.ARMGameBoyAdvance && Void.Call && hasCompleteSSA() &&
+            gbaExternalMedService(*Void.Call))
+          Register = Void;
+        else if (canJoinEntryWithVoid())
+          // A w0-only PHI does not define x0. The untouched entry value
+          // still needs the usual check for writes and caller reads.
+          Register = {Origin::Entry};
+        else
           return false;
         MixedEntry = true;
-        Register = {Origin::Entry};
       }
       Common = Register;
       return true;
@@ -1208,6 +1220,12 @@ private:
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (Writes(Output))
           return ReturnRegister{Origin::Definition, &Output};
+      // DCE can discard an unobserved BIOS scratch definition. The SWI
+      // still clobbers r0, so a wrapper cannot forward its old argument.
+      if (Image.ARMGameBoyAdvance)
+        if (const auto *Service = gbaExternalMedService(Op);
+            Service && gba::isUnspecifiedResult(Service->Number, 0))
+          return ReturnRegister{Origin::VoidCall, nullptr, &Op};
       // Even if a local trace stub leaves x0 physically intact, the
       // argument of trace_cpu_idle_rcuidle(PWR_EVENT_EXIT, cpu) is not
       // cpu_idle_poll's result. A later w0 write wins above as usual.
@@ -2452,6 +2470,11 @@ public:
       bindEmbeddedReturns();
       bindOmittedStorage();
     }
+    if (!OmittedBodyDemand && Projection == MedStackProjection::Source &&
+        Img.Arch == Arch::X64 && Img.isELF() && !Img.IsRelocatable) {
+      checkTailReturns();
+      checkDiscardedPredicates();
+    }
     for (size_t I = 0; I < Selected; ++I) {
       if (Projection == MedStackProjection::Source && States[I].Settles)
         States[I].PreservesInput = returnsIncomingX0(States[I].Facts);
@@ -2556,6 +2579,8 @@ public:
     for (MedFunc &Func : Result.MedFuncs) {
       const State &S = States[IndexOf.find(Func.Entry)->second];
       Func.ReturnsNoValue = S.NoValue;
+      if (S.Func == &Func && S.TailImport != InvalidVA)
+        bindImportedTail(Func, S);
       if (S.PreservesInput && !S.NoValue && S.Func == &Func) {
         Func.Params.front().Size = TRI.FullRegWidth;
         Func.TypedParams.front().Type =
@@ -2587,6 +2612,10 @@ private:
     bool Settles = false;
     /// A return phi carries the full first argument on an unwritten path.
     bool PreservesInput = false;
+    /// The one unselected import every return directly forwards.
+    va_t TailImport = InvalidVA;
+    /// The register holds only a discarded test or loop limit.
+    bool DiscardedPredicate = false;
     /// Whether what it returns may be what the integer return register
     /// holds (returnsInIntegerRegister).
     bool IntegerResult = true;
@@ -2645,6 +2674,443 @@ private:
     const auto Body = LowBodies.find(Entry);
     return Body == LowBodies.end() ? nullptr : Body->second;
   }
+
+  // A direct jump to a routine returning int passes on its EAX result,
+  // not an eight-byte C value. All exits must forward the same declared
+  // import. Leave selected callers and their byte demands undisturbed.
+  void bindImportedTail(MedFunc &Func, const State &S) const {
+    if (!Dbg || S.NoValue || !S.Callers.empty() || !S.PathCallers.empty() ||
+        !Func.ReturnType || Func.ReturnType->Size != TRI.FullRegWidth ||
+        Func.DefinedReturnBytes || !Func.UnsafeIndirectBranchAddresses.empty())
+      return;
+    const auto Target = S.TailImport;
+    const auto *Stub = Img.findImportStubAt(Target);
+    if (!Stub || importOwnRoutine(Img, &Result.callArgumentSources(), Target))
+      return;
+    auto Declared = Dbg->resolveFunction(Target);
+    if (!Declared || Declared->Addr != Target || !Declared->ReturnType)
+      Declared = Dbg->resolvePrototype(
+          cNameOfStatedName(Stub->Name, Img.Format, Img.Arch).str());
+    if (!Declared || !Declared->ReturnType ||
+        Declared->ReturnType->Kind != NdTypeKind::Int ||
+        Declared->ReturnType->Size != 4)
+      return;
+    Func.ReturnType = Declared->ReturnType;
+    Func.DefinedReturnBytes = Func.ReturnType->Size;
+  }
+
+  // On the zero edge of a comparison, return the tested
+  // operand, never the predicate's register or a different subregister.
+  static const MedVar *zeroEdge(const MedFunc &F, const MedBlock &B,
+                                const MedBlock &Exit) {
+    if (B.Succs.size() != 2 || !B.ExceptionalSuccs.empty() ||
+        B.Ops.size() < 2 || llvm::count(B.Succs, Exit.Id) != 1)
+      return nullptr;
+    const auto &Jump = B.Ops.back(), &Cmp = B.Ops[B.Ops.size() - 2];
+    if (Jump.Opcode != NdOp::COND_BR || Jump.NumInputs != 2 ||
+        !Jump.Inputs[0].isConst() || Cmp.Output != Jump.Inputs[1] ||
+        Cmp.NumInputs != 2 || !isScalarLiteral(Cmp.Inputs[1]) ||
+        Cmp.Inputs[1].ConstVal || Cmp.Inputs[0].Size != Cmp.Inputs[1].Size)
+      return nullptr;
+    const int Other = B.Succs[0] == Exit.Id ? B.Succs[1] : B.Succs[0];
+    if (static_cast<unsigned>(Other) >= F.Blocks.size())
+      return nullptr;
+    const auto Target = Jump.Inputs[0].ConstVal;
+    const bool Taken = Target == Exit.StartAddr;
+    if (Taken == (F.Blocks[Other].StartAddr == Target) ||
+        Cmp.Opcode != (Taken ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL))
+      return nullptr;
+    return &Cmp.Inputs[0];
+  }
+
+  // A call can be the loop predicate itself. At low optimization levels
+  // its comparison reads the immediately preceding stack spill instead.
+  bool testedResult(llvm::ArrayRef<MedOp> Ops, const MedVar &Test,
+                    const MedVar &Returned) const {
+    if (Test.Size != Returned.Size)
+      return false;
+    if (Test == Returned)
+      return true;
+    if (Ops.size() < 4)
+      return false;
+    const auto Tail = Ops.take_back(4);
+    const auto &A = Tail[0], &Store = Tail[1], &B = Tail[2], &Load = Tail[3];
+    return A.Opcode == NdOp::INT_ADD && B.Opcode == NdOp::INT_ADD &&
+           A.NumInputs == 2 && B.NumInputs == 2 &&
+           A.Inputs[0].Kind == MedVar::Reg &&
+           TRI.isFrameReg(A.Inputs[0].RegOff) && A.Inputs[0] == B.Inputs[0] &&
+           A.Inputs[0].Size == 8 && B.Inputs[0].Size == 8 &&
+           isScalarLiteral(A.Inputs[1]) && A.Inputs[1] == B.Inputs[1] &&
+           A.Output.Size == 8 && B.Output.Size == 8 &&
+           Store.Opcode == NdOp::STORE && Store.NumInputs == 2 &&
+           Store.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Store.MemoryOrdering == NdMemoryOrdering::None &&
+           Store.Inputs[0] == A.Output && Store.Inputs[1] == Returned &&
+           Store.Inputs[1].Size == Returned.Size && Load.Opcode == NdOp::LOAD &&
+           Load.NumInputs == 1 && Load.Inputs[0] == B.Output &&
+           Load.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Load.MemoryOrdering == NdMemoryOrdering::None &&
+           Load.Output == Test && Load.Output.Size == Test.Size;
+  }
+
+  bool exitsWithTestedZero(const MedFunc &Body) const {
+    bool NameOnly = false;
+    if (!Body.CompleteLiftCoverage || Body.SkippedSSA || Body.DoesNotReturn ||
+        !Body.UnsafeIndirectBranchAddresses.empty() || !settles(Body) ||
+        declaredNoValue(Body, NameOnly).has_value())
+      return false;
+    bool Found = false;
+    for (const auto &B : Body.Blocks)
+      for (const auto &Op : B.Ops) {
+        if (Op.Opcode != NdOp::RETURN)
+          continue;
+        if (Found || Op.NumInputs != 1 || B.Preds.size() != 1 ||
+            !B.ExceptionalPreds.empty() || B.isFunctionEntry(Body.Entry) ||
+            static_cast<unsigned>(B.Preds.front()) >= Body.Blocks.size())
+          return false;
+        const auto &Pred = Body.Blocks[B.Preds.front()];
+        const auto &V = Op.Inputs[0];
+        const auto *Test = zeroEdge(Body, Pred, B);
+        if (!Test || V.Size != TRI.FullRegWidth || V.Kind != MedVar::Reg ||
+            V.RegOff != TRI.IntReturnReg ||
+            !testedResult(llvm::ArrayRef(Pred.Ops).drop_back(2), *Test, V) ||
+            !llvm::any_of(Pred.Ops, [&](const MedOp &Call) {
+              return Call.Opcode == NdOp::CALL && Call.Output == V &&
+                     Call.Output.Size == V.Size && !Call.IsTailCall &&
+                     !Call.DoesNotReturn;
+            }))
+          return false;
+        Found = true;
+      }
+    return Found;
+  }
+
+  // Match the two incoming SSA values, not just the number of branches.
+  // The bypass contributes a zero-extended load *only* on its zero edge.
+  const MedOp *guardedCall(const FunctionFacts &F) const {
+    if (F.Returns.size() != 1 || !F.Returns.front().Value ||
+        F.Returns.front().Value->isConst())
+      return nullptr;
+    const auto &Ret = F.Returns.front();
+    const auto &Join = *Ret.Block;
+    auto It = F.Phis.find(keyOf(*Ret.Value));
+    if (It == F.Phis.end() || It->second.Block != &Join ||
+        Join.Preds.size() != 2 || !Join.ExceptionalPreds.empty() ||
+        Ret.Value->Size != TRI.FullRegWidth ||
+        !hasCompleteOrdinaryPhiInputs(Join, *It->second.Phi,
+                                      {Join.Preds.begin(), Join.Preds.end()}))
+      return nullptr;
+    const MedBlock *Arm = nullptr, *Check = nullptr;
+    const MedOp *Call = nullptr;
+    for (const auto &[Id, V] : It->second.Phi->Args) {
+      if (static_cast<unsigned>(Id) >= F.Func->Blocks.size() ||
+          V.Size != Ret.Value->Size || V.Kind != MedVar::Reg ||
+          V.RegOff != TRI.IntReturnReg)
+        return nullptr;
+      const auto &B = F.Func->Blocks[Id];
+      const MedOp *Def = F.Defs.lookup(keyOf(V));
+      if (!Def || Def->Output.Size != V.Size)
+        return nullptr;
+      if (Def->Opcode == NdOp::CALL) {
+        if (B.Ops.size() != 1 || &B.Ops.front() != Def || Def->IsTailCall ||
+            !Def->NumInputs || !Def->Inputs[0].isConst() ||
+            Def->DoesNotReturn ||
+            Def->RegisterContract != CallRegisterContract::Platform ||
+            Def->SourceCallHint || !B.ExceptionalPreds.empty() ||
+            !B.ExceptionalSuccs.empty() || B.Preds.size() != 1 ||
+            B.Succs.size() != 1 || B.Succs.front() != Join.Id)
+          return nullptr;
+        Call = Def;
+        Arm = &B;
+        continue;
+      }
+      const auto *Test = zeroEdge(*F.Func, B, Join);
+      if (!Test || Test->isConst())
+        return nullptr;
+      const auto *Slice = F.Defs.lookup(keyOf(*Test));
+      if (!Slice || Slice->Opcode != NdOp::SUBBYTES || Slice->NumInputs != 2 ||
+          Slice->Output.Size != Test->Size || Slice->Inputs[0] != V ||
+          Slice->Inputs[0].Size != V.Size ||
+          !isScalarLiteral(Slice->Inputs[1]) || Slice->Inputs[1].ConstVal)
+        return nullptr;
+      while (Def && Def->Opcode == NdOp::INT_ZEXT && Def->NumInputs == 1 &&
+             Def->Inputs[0].Size < Def->Output.Size &&
+             !Def->Inputs[0].isConst())
+        Def = F.Defs.lookup(keyOf(Def->Inputs[0]));
+      if (!Def || Def->Opcode != NdOp::LOAD || Def->Output.Size != Test->Size)
+        return nullptr;
+      Check = &B;
+    }
+    return Arm && Check && Arm->Preds.front() == Check->Id ? Call : nullptr;
+  }
+
+  // Source-only: a counted loop can leave its last limit in the return
+  // register. Require the same load and the same bits at the exit test,
+  // not a reload after the branch or a value used to compute that limit.
+  bool leavesLoopBound(const FunctionFacts &F) const {
+    if (F.Returns.size() != 1 || F.SelectsReturnValue)
+      return false;
+    const auto &R = F.Returns.front();
+    if (R.Origin != ReturnRegister::Origin::Definition || !R.Value ||
+        R.Value->Kind != MedVar::Reg || R.Value->RegOff != TRI.IntReturnReg ||
+        R.Value->Size != 8 || R.Block->Preds.size() != 1 ||
+        !R.Block->ExceptionalPreds.empty() ||
+        R.Block->isFunctionEntry(F.Func->Entry))
+      return false;
+    const auto &Blocks = F.Func->Blocks;
+    const auto &B = Blocks[R.Block->Preds.front()];
+    if (B.Succs.size() != 2 || B.Preds.size() != 2 ||
+        !B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
+        B.Ops.size() < 2 || llvm::count(B.Succs, R.Block->Id) != 1)
+      return false;
+    const auto &Cmp = B.Ops[B.Ops.size() - 2], &Branch = B.Ops.back();
+    if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+        !Branch.Inputs[0].isConst() || Branch.Inputs[1] != Cmp.Output ||
+        Cmp.NumInputs != 2 ||
+        (Cmp.Opcode != NdOp::INT_LESS && Cmp.Opcode != NdOp::INT_SLESS &&
+         Cmp.Opcode != NdOp::INT_LESSEQUAL &&
+         Cmp.Opcode != NdOp::INT_SLESSEQUAL) ||
+        Cmp.Inputs[0].isConst() || Cmp.Inputs[1].isConst() ||
+        Cmp.Inputs[0].Size != 4 || Cmp.Inputs[1].Size != 4)
+      return false;
+    const auto *Ext = F.Defs.lookup(keyOf(*R.Value));
+    if (!Ext || Ext->Opcode != NdOp::INT_ZEXT || Ext->NumInputs != 1 ||
+        Ext->Inputs[0].Size != 4 || Ext->Output.Size != 8 ||
+        Ext->Inputs[0].isConst())
+      return false;
+    const auto *Load = F.Defs.lookup(keyOf(Ext->Inputs[0]));
+    if (!Load || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+        Load->Output.Size != 4 ||
+        Load->MemoryOrdering != NdMemoryOrdering::None ||
+        Load->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !llvm::any_of(B.Ops, [&](const MedOp &Op) { return &Op == Load; }))
+      return false;
+    // Require a fixed image object, not a value returned by dereferencing
+    // an argument, a frame slot or the cursor just advanced in the loop.
+    const auto *Address = &Load->Inputs[0];
+    if (!Address->isConst()) {
+      const auto *Copy = F.Defs.lookup(keyOf(*Address));
+      if (!Copy || Copy->Opcode != NdOp::COPY || Copy->NumInputs != 1)
+        return false;
+      Address = &Copy->Inputs[0];
+    }
+    if (!Address->isConst() || Address->Size != 8 ||
+        !Img.readVA(Address->ConstVal, 4))
+      return false;
+    const auto IsBound = [&](const MedVar &Value) {
+      if (Value == Load->Output)
+        return true;
+      const auto *Def = F.Defs.lookup(keyOf(Value));
+      return Def && Def->Opcode == NdOp::SUBBYTES && Def->NumInputs == 2 &&
+             Def->Inputs[0] == *R.Value && Def->Inputs[0].Size == 8 &&
+             isScalarLiteral(Def->Inputs[1]) && !Def->Inputs[1].ConstVal;
+    };
+    // Compare the limit with a separate frame counter. A load that
+    // leaves through a relational branch need not be a loop limit.
+    const bool Left = IsBound(Cmp.Inputs[0]);
+    if (Left == IsBound(Cmp.Inputs[1]))
+      return false;
+    const int Next = B.Succs[0] == R.Block->Id ? B.Succs[1] : B.Succs[0];
+    const va_t Target = Branch.Inputs[0].ConstVal;
+    // The counter increases. A comparison with the limit on the left
+    // must therefore branch out, not back to the increment.
+    if ((Target == R.Block->StartAddr) != Left ||
+        (Target == Blocks[Next].StartAddr) == Left)
+      return false;
+    EntryStackOffsetProof Stack(*F.Func, Img.Arch, F.Format, F.Func->EntryKind);
+    auto ReadSlot = [&](const MedVar &V) -> std::optional<int64_t> {
+      if (V.isConst() || V.Size != 4)
+        return std::nullopt;
+      const auto *Read = F.Defs.lookup(keyOf(V));
+      if (!Read || Read->Opcode != NdOp::LOAD || Read->NumInputs != 1 ||
+          Read->Output.Size != 4 ||
+          Read->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Read->MemoryOrdering != NdMemoryOrdering::None)
+        return std::nullopt;
+      return Stack.offset(Read->Inputs[0]);
+    };
+    const auto Slot = ReadSlot(Cmp.Inputs[Left ? 1 : 0]);
+    if (!Slot || *Slot >= 0)
+      return false;
+    int Latch = -1;
+    bool Initial = false;
+    for (int I : B.Preds) {
+      const auto &Pred = Blocks[I];
+      if (Pred.Succs.size() != 1 || Pred.Succs.front() != B.Id ||
+          !Pred.ExceptionalSuccs.empty())
+        return false;
+      bool Seen = false;
+      for (const auto &Op : Pred.Ops) {
+        if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+            Stack.offset(Op.Inputs[0]) != Slot)
+          continue;
+        if (Seen || Op.Inputs[1].Size != 4 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
+          return false;
+        Seen = true;
+        if (isScalarLiteral(Op.Inputs[1])) {
+          Initial = true;
+          continue;
+        }
+        const auto *Step = F.Defs.lookup(keyOf(Op.Inputs[1]));
+        if (!Step || Step->Opcode != NdOp::INT_ADD || Step->NumInputs != 2 ||
+            Step->Output.Size != 4 || !isScalarLiteral(Step->Inputs[1]) ||
+            Step->Inputs[1].ConstVal != 1 || ReadSlot(Step->Inputs[0]) != Slot)
+          return false;
+        Latch = I;
+      }
+    }
+    if (!Initial || Latch < 0)
+      return false;
+    // The arm that stays in the loop must reach the updating predecessor
+    // without going through this test again.
+    llvm::SmallVector<int, 8> Work = {Next};
+    llvm::SmallDenseSet<int, 8> Seen;
+    Seen.insert(B.Id);
+    while (!Work.empty()) {
+      int I = Work.pop_back_val();
+      if (I == Latch)
+        return true;
+      if (Seen.insert(I).second)
+        llvm::append_range(Work, Blocks[I].Succs);
+    }
+    return false;
+  }
+
+  // A guarded action can return the zero which skipped the action
+  // or the zero which terminated its callee. Neither arm materializes a
+  // status. This is a source hint, and only if the directly observed
+  // callers actually replace that word without reading it.
+  void checkDiscardedPredicates() {
+    std::set<va_t> Guards, Targets, Bounds;
+    std::map<va_t, va_t> Drains;
+    for (const auto &S : States) {
+      auto Entry = S.Func->Entry;
+      if (!S.Settles || !S.IntegerResult || S.Func->SkippedSSA ||
+          !S.Func->CompleteLiftCoverage || S.Func->DefinedReturnBytes ||
+          !S.Func->UnsafeIndirectBranchAddresses.empty() ||
+          Entry == Img.Entry || Img.functionHasBytePatch(Entry))
+        continue;
+      if (!Img.findExportAt(Entry) && !Result.CallUserPrototypes.count(Entry) &&
+          leavesLoopBound(S.Facts)) {
+        Guards.insert(Entry);
+        Bounds.insert(Entry);
+        continue;
+      }
+      const auto *Call = guardedCall(S.Facts);
+      if (!Call || Img.findExportAt(Entry))
+        continue;
+      const auto Drain = Call->Inputs[0].ConstVal;
+      if (Img.functionHasBytePatch(Drain) || importAt(Drain))
+        continue;
+      Guards.insert(Entry);
+      Drains.emplace(Entry, Drain);
+    }
+    if (Guards.empty())
+      return;
+    // A known address use leaves open a different way to observe it.
+    for (const auto &F : Result.MedFuncs)
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          for (unsigned I = Op.Opcode == NdOp::CALL; I < Op.NumInputs; ++I)
+            if (Op.Inputs[I].isConst())
+              Guards.erase(Op.Inputs[I].ConstVal);
+    const auto Dropped =
+        pipeline_detail::overwrittenDirectResults(Img, Result, Guards, Bounds);
+    if (Dropped.empty())
+      return;
+    for (va_t Entry : Dropped) {
+      if (Bounds.contains(Entry))
+        States[IndexOf.at(Entry)].DiscardedPredicate = true;
+      else
+        Targets.insert(Drains.at(Entry));
+    }
+    if (Targets.empty())
+      return;
+    std::set<va_t> Proven;
+    for (const auto &S : States)
+      if (Targets.erase(S.Func->Entry) && exitsWithTestedZero(*S.Func))
+        Proven.insert(S.Func->Entry);
+    visitOmittedReturnBodies(Img, Result, std::move(Targets),
+                             [&](const MedFunc &Body) {
+                               if (exitsWithTestedZero(Body))
+                                 Proven.insert(Body.Entry);
+                             });
+    for (va_t Entry : Dropped)
+      if (!Bounds.contains(Entry) && Proven.contains(Drains.at(Entry)))
+        States[IndexOf.at(Entry)].DiscardedPredicate = true;
+  }
+
+  // A signature summary can already account for all the arguments. It
+  // says nothing about the word in the result register. Look at the
+  // definition only for a direct tail that hands that word straight back.
+  std::set<const MedOp *> GuardTails;
+  void checkTailReturns() {
+    std::map<va_t, llvm::SmallVector<const MedOp *, 1>> Calls;
+    std::set<va_t> Targets;
+    for (auto &S : States) {
+      if (!S.Settles || !S.IntegerResult || S.Func->SkippedSSA ||
+          !S.Func->CompleteLiftCoverage ||
+          Img.functionHasBytePatch(S.Func->Entry))
+        continue;
+      size_t Imports = 0;
+      va_t Stub = InvalidVA;
+      for (const auto &Ret : S.Facts.Returns) {
+        if (!Ret.Value || Ret.Value->isConst())
+          continue;
+        const auto Def = S.Facts.Defs.find(keyOf(*Ret.Value));
+        if (Def == S.Facts.Defs.end())
+          continue;
+        const auto &Call = *Def->second;
+        if (Call.Opcode != NdOp::CALL || !Call.IsTailCall ||
+            Call.DoesNotReturn || !Call.NumInputs ||
+            !Call.Inputs[0].isConst() || Call.SourceCallHint ||
+            Call.RegisterContract != CallRegisterContract::Platform)
+          continue;
+        const auto Target = Call.Inputs[0].ConstVal;
+        if (IndexOf.contains(Target) || Img.functionHasBytePatch(Target))
+          continue;
+        if (importAt(Target)) {
+          if (!Imports || Stub == Target) {
+            Stub = Target;
+            ++Imports;
+          }
+          continue;
+        }
+        Targets.insert(Target);
+        Calls[Target].push_back(&Call);
+      }
+      if (Imports && Imports == S.Facts.Returns.size())
+        S.TailImport = Stub;
+    }
+    visitOmittedReturnBodies(
+        Img, Result, std::move(Targets), [&](const MedFunc &Body) {
+          bool NameOnly = false;
+          if (!Body.CompleteLiftCoverage || Body.SkippedSSA ||
+              Body.DoesNotReturn ||
+              !Body.UnsafeIndirectBranchAddresses.empty() || !settles(Body) ||
+              declaredNoValue(Body, NameOnly).has_value())
+            return;
+          const MedStackGuard Guard(Body, Img);
+          if (Guard.empty())
+            return;
+          // An unresolved exit must not disappear from the proof. Inspect
+          // every RETURN rather than filtering out unknown register values.
+          bool SawReturn = false;
+          for (const auto &Block : Body.Blocks)
+            for (const auto &Op : Block.Ops)
+              if (Op.Opcode == NdOp::RETURN) {
+                if (Op.NumInputs != 1 || !Guard.holds(Op.Inputs[0]))
+                  return;
+                SawReturn = true;
+              }
+          if (SawReturn)
+            for (auto *Tail : Calls.at(Body.Entry))
+              GuardTails.insert(Tail);
+        });
+  }
+
   /// What each declared function's declaration says: true for none.
   std::map<va_t, bool> Declared;
   std::map<va_t, std::string> Names;
@@ -3429,6 +3895,8 @@ private:
         if (const std::optional<bool> None =
                 namedNoValue(Name->second, /*ByProgramPrototype=*/false))
           return Known(*None);
+      if (GuardTails.contains(&Call))
+        return Known(true);
       // A function whose type is not this pass's to settle returns a value.
       if (Function != IndexOf.end())
         return States[Function->second].Settles
@@ -3816,6 +4284,20 @@ private:
                           ? ReturnedValue::Other
                           : ReturnedValue::Undefined);
       }
+      if (Id == Intrinsic::ArmGBASqrt)
+        return Record(Img.ARMGameBoyAdvance && gbaSqrtMedShapeIsValid(Op)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
+      if (Id == Intrinsic::ArmGBAUnspecified)
+        return Record(ReturnedValue::Undefined);
+      if (gba::isDivision(Id))
+        return Record(Img.ARMGameBoyAdvance && gbaDivisionMedShapeIsValid(Op)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
+      if (Id == Intrinsic::Arm7Ldrsh)
+        return Record(Img.Arch == Arch::ARM && arm7LdrshMedShapeIsValid(Op)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       if (const auto Roles = intrinsicMemoryAccessRoles(Id)) {
         // An exclusive load and a scalar LSE operation return memory bits.
         // A store-exclusive instead returns the status of its attempted write.
@@ -4005,6 +4487,8 @@ private:
       return {true, Shown};
     if (Read || S.Facts.SelectsReturnValue)
       return {};
+    if (S.DiscardedPredicate)
+      return {true, false};
     // What a compiler computes for a return alone outweighs a path that hands
     // back what a call left: a way its tests rule out (`x >= 0x5a`, then
     // `x > 0x59`) has nothing to set the result to.  A path from the entry

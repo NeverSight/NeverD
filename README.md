@@ -68,6 +68,7 @@ The other targets each have their own guide:
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) and SPARC64 (V9), big-endian: an integer subset with delay slots, register windows, PLT imports and GCC’s position-independent code. | [SPARC](docs/sparc.md) |
 | **Xtensa** ELF, ESP app image | Experimental. Little-endian ESP32 and ESP8266 code under the windowed and CALL0 ABIs, and ESP32, ESP32-S2 and ESP32-S3 app images: register windows, literal pools, zero-overhead loops, single-precision floating point, atomics and the processor's own registers. | [Xtensa](docs/xtensa.md) |
 | **AVR** ELF | Experimental. 8-bit AVR microcontroller executables for the avr2 to avr6 cores, as avr-gcc and Clang link them: 16-bit register-pair operations, the stack frame, flags, skips and program memory. | [AVR](docs/avr.md) |
+| **Game Boy Advance** cartridge | Experimental header detection, ROM mapping and reachable ARM/Thumb code analysis. | [Cartridge analysis](docs/game-boy-advance.md) |
 | **Motorola 68000** ELF and flat binaries | Experimental integer lifting and C output for big-endian objects, static executables and linear Mega Drive cartridges. Flat images also support explicit 68010 and 68020 selection. | [68000 analysis](docs/architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | Experimental support for static big-endian ELF32 images in local storage. C output covers integer and floating-point operations. Device access requires external helpers. | [Cell SPU](docs/architecture-details.md#cell-spu) |
 | **EVM** | All 150 assigned opcodes through Fusaka → LLVM `i256`, C23 `_BitInt(256)` and Solidity. | [EVM](docs/evm.md) |
@@ -158,6 +159,8 @@ Windows CLI and desktop ZIPs contain `bin/` at the archive root. For a manual in
 
 The default channel is nightly. Pin a channel or a published tag with `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`. After install, `neverd update` downloads the matching CLI archive for this install.
 
+The CLI package also includes the Harness terminal workspace and the runtime it needs. Run `neverd-harness-tui` or its short alias `ndh-tui` to open it.
+
 Starting with nightly `v3389.0.1-nightly.20270101`, the standalone macOS CLI is signed with Developer ID and notarized by Apple. The `curl ... | sh` installer uses `neverd-<version>-cli-macos-arm64.tar.xz`, and `neverd-<version>-cli-macos-arm64.zip` is available for manual download. Installations with `curl ... | sh` work directly. If you download the ZIP manually in a browser, you no longer need to run `xattr`: macOS verifies the notarization online on first run.
 
 CLI packages do not bundle the signature database on any platform; it is downloaded on demand.
@@ -221,6 +224,14 @@ The optional [desktop workbench](docs/gui.md) follows the classic interactive-di
 
 On Linux and Windows, the full desktop packages continue to include the signature database.
 
+**Windows installation.** Choose `<arch>` = `x64` or `arm64` to match your computer. Both desktop packages include the signature database.
+
+- **Installer (recommended):** Run `neverd-<version>-windows-<arch>-setup.exe`. By default, it asks for administrator permission and installs for all users in `%ProgramFiles%\NeverD`. You can instead install only for the current user in `%LOCALAPPDATA%\Programs\NeverD`. It creates Start menu shortcuts for NeverD and NeverD Harness and, by default, desktop shortcuts and a PATH entry for the command-line tools. The built-in updater upgrades installed copies automatically using the newer setup package; running a newer installer also upgrades in place. To uninstall, use Windows Settings → Apps; user data in AppData is preserved.
+- **Portable ZIP:** Extract the entire `neverd-<version>-windows-<arch>.zip` into an empty folder and run `bin\neverd-gui.exe` or `bin\neverd-harness-gui.exe`. The ZIP does not create shortcuts.
+- **PowerShell CLI:** Install only the standalone command-line tools, including the terminal workspace, with `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+The Windows packages are currently unsigned. When you first run an installer downloaded in a browser, Windows SmartScreen may show an unknown-publisher warning. Select **More info → Run anyway** once. The installed applications do not show this warning again. Installing the CLI with the PowerShell command does not trigger SmartScreen.
+
 <!-- i18n-section: cli -->
 
 ## CLI
@@ -251,6 +262,7 @@ available. `neverd update` downloads and verifies that release for this install.
 | `decompile --func ADDR --stack-offset-names` | `.c` | Name standalone locals by [entry-SP offset](docs/gui-stack-frame.md), e.g. `local_C` at SP − 12 |
 | `decompile --devirtualize` | `.c` + optional JSON | Experimental x64 interpreter recovery; needs `--func`; see the [contract and examples](docs/interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Fast pseudocode for reading; not recompilable |
+| `decompile --inline-asm` | text / JSON | Read-only listing inside the function signature; `--asm-syntax=auto|intel|att` on x86; `--language=c` forces C |
 | `wasm` | `.c` / JSON | [WebAssembly binary modules](docs/wasm.md) |
 | `cil` | `.c` / JSON | [Managed .NET assemblies](docs/cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [External decoder profiles and bounded observations](docs/bytecode-profiles.md) |
@@ -260,6 +272,9 @@ available. `neverd update` downloads and verifies that release for this install.
 | `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT and Luau source recovery](docs/lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Experimental: [Android](docs/android.md), [iOS](docs/ios.md) |
 | `patch` | binary | Rewrite machine code |
+| `patch-bytes` | binary | Preview, apply, revert or export in-place byte patches |
+| `ne` | listing / C | [16-bit NE modules](docs/ne.md) |
+| `unpack` | binary | [Unpacking packed executables](docs/unpack.md) |
 
 For inspection, `decompile --func` (default C) and the workbench's C and
 LLVM-to-C pages keep a partial view when an instruction prevents a full lift.
@@ -279,6 +294,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# Read-only native instructions inside the function signature
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # Interpreter recovery
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -311,28 +329,51 @@ An assertion that conflicts with verified binary metadata fails loading; a valid
 |---------|---------|
 | `info` / `dashboard` / `headers` | Metadata and overview |
 | `funcs` | Discovered functions |
+| `identify` | Ways NeverD can load a file, as the load dialog does |
 | `disasm` | Disassemble a function by name or address with `--func`; add `--instruction` and a hexadecimal address to inspect its recovered LowIR |
+| `objdump` / `objedit` | [Object Inspector](docs/object-inspector.md) |
+| `isa` | [Explain machine instructions in the 11 interface languages](docs/instruction-reference.md) |
+| `ir` | [Explain LowIR and MedIR operations in the 11 interface languages](docs/ir-reference.md) |
 | `sym-explore` | Bounded native LowIR path exploration (`--func`; JSON output) |
+| `concolic` | Replay-verified LowIR conditional-branch seeds |
+| `simplify` | [Simplify a bitvector expression](docs/solver.md) |
+| `optimize-ir` | Optimize textual LLVM IR transactionally |
 | `scan --gguf` | [Inspect local models, compare tensors and verify a separate GGUF rebuild](docs/model-scan.md) |
 | `scan` | [Check object lifetime, initialization, bounds and format strings (JSON)](docs/memory-safety-scan.md) |
 | `hex` | Hex dump at an address |
 | `cfg` / `callgraph` | CFG / call graph (JSON; DOT or SVG optional) |
+| `paths` | Call paths between functions through waypoints |
+| `calltree` | Callers and callees of a function, to a chosen depth |
 | `xrefs` | Cross-references |
 | `switches` | Switch jump tables from whole-program analysis |
+| `types` | Local types, layout and source rendering |
+| `items` | Define or list data items |
+| `operands` | Show operand numbers in a chosen base, or list those formats |
+| `function-edits` | Create, delete or list function edits |
+| `analysis-sections` | [List, add or remove analysis image sections](docs/analysis-sections.md) |
 | `strings` / `search` | Strings / byte or text search |
 | `imports` / `exports` / `symbols` / `relocs` | Tables |
 | `segments` / `sections` / `entrypoints` | Layout |
 | `diff` | Compare two binaries (`-a` / `-b`) |
+| `lineage` | [Trace functions across retained binary comparisons](docs/binary-diff-lineage.md) |
 | `bench` | Benchmark harness (JSON timings) |
 | `sigmaker` / `sigmaker --verify` | `.pat` generator from static libraries |
 | `emulate` | [Guest process emulation](docs/process-emulation.md) |
+| `emulate-driver` | [Windows driver emulation](docs/driver-emulation.md) |
+| `execution` | [Control one persistent workload with JSON lines](docs/runtime-modules.md) |
+| `cpu-capabilities` | [Query CPU configuration, capabilities and backends](docs/cpu-execution.md) |
+| `x87-capabilities` | [Report scoped x87 semantic capabilities](docs/x87-semantics.md) |
+| `translate-object` | [Compile a bounded x86-64 subset to an audited AArch64 object](docs/architecture-details.md) |
+| `debug` | [Remote debugging](docs/remote-debugging.md) |
 | `sigs` | Signature patterns (`--auto`) |
+| `modules` | Inspect or validate explicit runtime module resources |
 | `rename` / `annotate` / `bookmarks` | Session markup |
 | `export` | Export results |
 | `arch` | [Disassemble a file, show its CFG or generate pseudocode with a Python processor plugin (Tiny8 and Zenella examples)](docs/architecture-plugins.md) |
 | `plugins` | List or run plugins |
+| `setup-git` / `merge-project` | Set up git sharing and three-way merge for NeverD projects |
 
-Most analysis commands accept `--json`. `sigs --auto` picks the bundled signature set that matches the format, architecture and bitness (see [signature selection](docs/signature-selection.md)). `sigs --fetch` installs it in `signature/` beside the program (beside the `.app` on macOS). Only certificate-signed macOS releases install into Application Support. Large parsed libraries are cached under the user cache directory; `NEVERD_SIGNATURE_CACHE` names another directory, or `off` disables the cache.
+Most analysis commands accept `--json`. `sigs --auto` picks the bundled signature set that matches the format, architecture and bitness (see [signature selection](docs/signature-selection.md)). `sigs --fetch` installs it in `signature/` beside the program (beside the `.app` on macOS). Only certificate-signed macOS releases install into Application Support. `sigs --fetch` shows the download size and asks for confirmation on a terminal; pass `--yes` to download without asking, which is required when standard input is not a terminal. Large parsed libraries are cached under the user cache directory; `NEVERD_SIGNATURE_CACHE` names another directory, or `off` disables the cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 
@@ -368,7 +409,7 @@ gateway.
 
 ## Contributing
 
-Development is integrated on the **`dev`** branch. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, Release versus Debug builds, style, targeted tests and pull-request expectations. The [architecture](docs/architecture.md) and [testing](docs/testing.md) guides map common changes to the code and test suites that own them.
+Development is integrated on the **`dev`** branch. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, Release versus Debug builds, style, targeted tests and pull-request expectations. The [architecture](docs/architecture.md), [architecture details](docs/architecture-details.md), [implementation principles](docs/development-principles.md), [testing](docs/testing.md) and [testing details](docs/testing-details.md) guides map common changes to the code and test suites that own them.
 
 <!-- i18n-section: license -->
 

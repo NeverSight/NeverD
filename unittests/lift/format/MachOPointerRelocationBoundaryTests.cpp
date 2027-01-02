@@ -5947,16 +5947,32 @@ MedFunc makeMultiRawPointerTableArgumentCaller(Arch TargetArch) {
   return Func;
 }
 
-enum class MixedWidthControlCase { Shift, Select, IntNot, IntNeg2 };
+enum class MixedWidthControlCase {
+  Shift,
+  ShiftWrap,
+  ShiftSign,
+  Select,
+  IntNot,
+  IntNeg2
+};
+
+bool isMixedWidthShift(MixedWidthControlCase Case) {
+  return Case == MixedWidthControlCase::Shift ||
+         Case == MixedWidthControlCase::ShiftWrap ||
+         Case == MixedWidthControlCase::ShiftSign;
+}
 
 MedFunc makeMixedWidthControlPhiTableLookup(Arch TargetArch,
-                                            MixedWidthControlCase Case) {
+                                            MixedWidthControlCase Case,
+                                            NdOp ShiftComparison) {
   MedFunc Func = makePhiConstTableLookup(
       TargetArch, PhiTableBaseCase::AmbiguousRuntimeClobber);
-  const char *CaseName = Case == MixedWidthControlCase::Shift    ? "shift"
-                         : Case == MixedWidthControlCase::Select ? "select"
-                         : Case == MixedWidthControlCase::IntNot ? "not"
-                                                                 : "neg2";
+  const char *CaseName = Case == MixedWidthControlCase::Shift       ? "shift"
+                         : Case == MixedWidthControlCase::ShiftWrap ? "wrap"
+                         : Case == MixedWidthControlCase::ShiftSign ? "sign"
+                         : Case == MixedWidthControlCase::Select    ? "select"
+                         : Case == MixedWidthControlCase::IntNot    ? "not"
+                                                                    : "neg2";
   Func.Name = std::string(TargetArch == Arch::AArch64
                               ? "mixed_width_control_phi_table_arm64_"
                               : "mixed_width_control_phi_table_x86_64_") +
@@ -5978,30 +5994,35 @@ MedFunc makeMixedWidthControlPhiTableLookup(Arch TargetArch,
   Entry.Ops.clear();
 
   MedVar FoldedCond = makeTemp(72, 1);
-  if (Case == MixedWidthControlCase::Shift) {
-    MedVar SmallOne = makeTemp(70, 1);
+  if (isMixedWidthShift(Case)) {
+    const bool Overshift = Case == MixedWidthControlCase::Shift;
+    const bool Arithmetic = Case == MixedWidthControlCase::ShiftSign;
+    MedVar Byte = makeTemp(70, 1);
     MedVar Shifted = makeTemp(71, TRI.PointerSize);
 
-    MedOp MaterializeOne;
-    MaterializeOne.Opcode = NdOp::COPY;
-    MaterializeOne.Output = SmallOne;
-    MaterializeOne.addInput(MedVar::makeConst(1, 1));
-    Entry.Ops.push_back(std::move(MaterializeOne));
+    MedOp Materialize;
+    Materialize.Opcode = NdOp::COPY;
+    Materialize.Output = Byte;
+    Materialize.addInput(MedVar::makeConst(Overshift ? 1 : 0x81, 1));
+    Entry.Ops.push_back(std::move(Materialize));
 
-    // emitOp first zero-extends the i8 value to the i64 shift-count width, so
-    // this is 1 << 8 == 256, not an overshift of an eight-bit value.
+    // Equality selects the runtime arm. Shift the byte before
+    // widening: 1 << 8 is zero, 0x81 << 1 wraps to 2 and ASHR fills bit 7.
     MedOp Shift;
-    Shift.Opcode = NdOp::INT_LEFT;
+    Shift.Opcode = Arithmetic ? NdOp::INT_ASHR : NdOp::INT_LEFT;
     Shift.Output = Shifted;
-    Shift.addInput(SmallOne);
-    Shift.addInput(MedVar::makeConst(8, TRI.PointerSize));
+    Shift.addInput(Byte);
+    Shift.addInput(MedVar::makeConst(Overshift ? 8 : 1, TRI.PointerSize));
     Entry.Ops.push_back(std::move(Shift));
 
     MedOp Compare;
-    Compare.Opcode = NdOp::INT_NOTEQUAL;
+    Compare.Opcode = ShiftComparison;
     Compare.Output = FoldedCond;
     Compare.addInput(Shifted);
-    Compare.addInput(MedVar::makeConst(0, TRI.PointerSize));
+    Compare.addInput(MedVar::makeConst(Overshift    ? 0
+                                       : Arithmetic ? 0xc0
+                                                    : 2,
+                                       TRI.PointerSize));
     Entry.Ops.push_back(std::move(Compare));
   } else if (Case == MixedWidthControlCase::Select) {
     MedVar WideScalar = makeTemp(70, TRI.PointerSize);
@@ -21463,27 +21484,40 @@ TEST(MachOLLVMDataPointerBoundary,
      MixedWidthControlFoldingMatchesEmitterBeforePruningPhiEdges) {
   for (Arch TargetArch : {Arch::AArch64, Arch::X64})
     for (MixedWidthControlCase Case :
-         {MixedWidthControlCase::Shift, MixedWidthControlCase::Select,
+         {MixedWidthControlCase::Shift, MixedWidthControlCase::ShiftWrap,
+          MixedWidthControlCase::ShiftSign, MixedWidthControlCase::Select,
           MixedWidthControlCase::IntNot, MixedWidthControlCase::IntNeg2}) {
       SCOPED_TRACE(TargetArch == Arch::AArch64 ? "arm64" : "x86_64");
       SCOPED_TRACE(static_cast<int>(Case));
-      BinaryImage Image = makeSpilledConstTableImage(TargetArch);
-      MedFunc Lookup = makeMixedWidthControlPhiTableLookup(TargetArch, Case);
-      llvm::LLVMContext Context;
-      auto Module = MedLLVMEmitter().emit(
-          {Lookup}, Context, "macho-mixed-width-control-phi", TargetArch, {},
-          &Image, BinaryFormat::MachO);
-      ASSERT_NE(Module, nullptr);
-      expectValidModule(*Module);
+      auto Check = [&](NdOp ShiftComparison) {
+        SCOPED_TRACE(static_cast<int>(ShiftComparison));
+        BinaryImage Image = makeSpilledConstTableImage(TargetArch);
+        MedFunc Lookup = makeMixedWidthControlPhiTableLookup(TargetArch, Case,
+                                                             ShiftComparison);
+        llvm::LLVMContext Context;
+        auto Module = MedLLVMEmitter().emit(
+            {Lookup}, Context, "macho-mixed-width-control-phi", TargetArch, {},
+            &Image, BinaryFormat::MachO);
+        ASSERT_NE(Module, nullptr);
+        expectValidModule(*Module);
 
-      llvm::Function *Function = Module->getFunction(Lookup.Name);
-      ASSERT_NE(Function, nullptr);
-      const llvm::LoadInst *TableLoad = findNonAllocaI16Load(*Function);
-      ASSERT_NE(TableLoad, nullptr);
-      EXPECT_EQ(TableLoad->getPointerOperand()->getName(), "memptr");
-      std::set<const llvm::Value *> Seen;
-      EXPECT_FALSE(
-          valueReferencesConstantGlobal(TableLoad->getPointerOperand(), Seen));
+        llvm::Function *Function = Module->getFunction(Lookup.Name);
+        ASSERT_NE(Function, nullptr);
+        const llvm::LoadInst *TableLoad = findNonAllocaI16Load(*Function);
+        ASSERT_NE(TableLoad, nullptr);
+        const bool Constant = ShiftComparison == NdOp::INT_NOTEQUAL;
+        if (!Constant)
+          EXPECT_EQ(TableLoad->getPointerOperand()->getName(), "memptr");
+        std::set<const llvm::Value *> Seen;
+        EXPECT_EQ(
+            valueReferencesConstantGlobal(TableLoad->getPointerOperand(), Seen),
+            Constant);
+      };
+      Check(NdOp::INT_EQUAL);
+      // Invert just the predicate: declining every shift would select the
+      // runtime fallback twice and miss the reachable constant arm.
+      if (isMixedWidthShift(Case))
+        Check(NdOp::INT_NOTEQUAL);
     }
 }
 

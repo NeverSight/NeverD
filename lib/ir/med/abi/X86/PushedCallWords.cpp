@@ -94,43 +94,66 @@ std::optional<int64_t> PushedCallWords::frameTarget(const MedBlock &Block,
   return std::nullopt;
 }
 
-std::optional<size_t>
-PushedCallWords::printfSpills(const AbiCallContext &C,
-                              llvm::ArrayRef<MedVar> Args,
-                              llvm::ArrayRef<int64_t> Offsets) const {
+const libc::LibCVariadicForward *
+PushedCallWords::printfRoutine(const MedCallInfo &Call) const {
   if (!Win32Image || Func.SkippedSSA || !Func.CompleteLiftCoverage ||
       Win32Image->IsRelocatable || Win32Image->getPointerSize() != Word ||
-      C.CI.ArgumentsFromPrototype || !C.CI.Args.empty() || Args.empty() ||
+      Call.ArgumentsFromPrototype || !Call.Args.empty())
+    return nullptr;
+  const auto *Import = Win32Image->findImportAt(Call.TargetAddr);
+  if (!Import || Import->IsDelayImport || Import->Name != Call.TargetName ||
+      !(coff_loader::isX86LegacyCRTProvider(Import->Module) ||
+        coff_loader::isUCRTStdioProvider(Import->Module)))
+    return nullptr;
+  return libc::windowsPrintfRoutine(Import->Name);
+}
+
+std::optional<size_t> PushedCallWords::printfSpills(
+    const AbiCallContext &C, const libc::LibCVariadicForward &Print,
+    llvm::ArrayRef<MedVar> Args, llvm::ArrayRef<int64_t> Offsets,
+    BytesFromStore Reaching) const {
+  if (!Win32Image || !Print.FixedCount || Print.FixedCount >= Args.size() ||
       Args.size() != Offsets.size() ||
       Args.size() > limits::kMaxBoundSourceCallArgs)
     return std::nullopt;
-  const auto *Import = Win32Image->findImportAt(C.CI.TargetAddr);
-  if (!Import || Import->IsDelayImport || Import->Name != C.CI.TargetName ||
-      !(coff_loader::isX86LegacyCRTProvider(Import->Module) ||
-        coff_loader::isUCRTStdioProvider(Import->Module)))
-    return std::nullopt;
-  const auto *Routine = libc::windowsPrintfRoutine(Import->Name);
-  if (!Routine || !Routine->FixedCount || Routine->FixedCount >= Args.size())
-    return std::nullopt;
   for (size_t I = 0; I < Args.size(); ++I)
-    if (Args[I].Size != Word || Offsets[I] != static_cast<int64_t>(I) * Word)
+    if (Offsets[I] != static_cast<int64_t>(I) * Word ||
+        (!C.CI.IsIndirect && Args[I].Size != Word))
       return std::nullopt;
-  const auto &Format = Args[Routine->FixedCount - 1];
-  if (!Format.isConst() || !isDataAddressProvenance(Format.Provenance))
+  // The format address may itself be reloaded from the adjacent locals.
+  // Use the possible value to size the call, then require the scan below
+  // to prove that this exact load read the unmodified address.
+  size_t FormatSlot = Print.FixedCount - 1;
+  const MedOp *FormatLoad = nullptr;
+  if (!Args[FormatSlot].isConst()) {
+    const auto Def = Deltas.definitions().find(Args[FormatSlot]);
+    if (Def.Ambiguous || Def.Block != &C.Blk || !Def.Op ||
+        Def.Op->Opcode != NdOp::LOAD || Def.Op->NumInputs != 1 ||
+        Def.Op->Output.Size != Word || Args[FormatSlot].Size != Word)
+      return std::nullopt;
+    const auto Offset = C.CallStackOffset(Def.Op->Inputs[0]);
+    if (!Offset || *Offset < Offsets[Print.FixedCount] ||
+        *Offset > Offsets.back() || *Offset % Word)
+      return std::nullopt;
+    FormatSlot = *Offset / Word;
+    FormatLoad = Def.Op;
+  }
+  const auto &Format = Args[FormatSlot];
+  if (!Format.isConst() || Format.Size != Word ||
+      !isDataAddressProvenance(Format.Provenance))
     return std::nullopt;
-  const auto Text =
-      libc::windowsFormatText(*Win32Image, Format.ConstVal, *Routine,
-                              /*CodeOnly=*/false);
+  const auto Text = libc::windowsFormatText(*Win32Image, Format.ConstVal, Print,
+                                            /*CodeOnly=*/false);
   if (!Text)
     return std::nullopt;
   const auto Tail = libc::windowsPrintfArguments(
       Text->Text, Text->Kind == strings::Encoding::UTF16LE, Word);
   if (!Tail)
     return std::nullopt;
-  size_t Required = Routine->FixedCount;
+  size_t Required = Print.FixedCount;
   for (const auto &Argument : *Tail)
     Required += Argument.Bytes / Word;
-  if (Required >= Args.size())
+  if (Required >= Args.size() || (FormatLoad && FormatSlot < Required))
     return std::nullopt;
 
   // At a fixed ESP the outgoing stores may run right up to a local.
@@ -140,7 +163,12 @@ PushedCallWords::printfSpills(const AbiCallContext &C,
   const auto Index = static_cast<size_t>(C.CallIdx);
   const auto Window = std::min(Index, limits::kMaxCallSetupStackProofWork);
   llvm::SmallPtrSet<const MedOp *, 8> Sources;
-  std::vector<bool> Stored(Args.size()), Reloaded(Args.size());
+  struct WordState {
+    bool Stored = false;
+    bool Reloaded = false;
+    unsigned EditedBytes = 0;
+  };
+  std::vector<WordState> Words(Args.size());
   size_t Seen = 0;
   for (size_t I = Index; I > Index - Window;) {
     const auto &Op = C.Blk.Ops[--I];
@@ -152,28 +180,57 @@ PushedCallWords::printfSpills(const AbiCallContext &C,
       if (Sources.contains(&Op) && Op.Output.Size == Word)
         if (const auto Offset = C.CallStackOffset(Op.Inputs[0]);
             Offset && *Offset >= Offsets[Required] &&
-            *Offset <= Offsets.back() && *Offset % Word == 0)
-          Reloaded[*Offset / Word] = true;
+            *Offset <= Offsets.back() && *Offset % Word == 0) {
+          const size_t Slot = *Offset / Word;
+          if (Slot != FormatSlot || &Op == FormatLoad)
+            Words[Slot].Reloaded = true;
+        }
       continue;
     }
     if (isSourceFrameScalarTransfer(Op.Opcode))
       continue;
-    if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
-        Op.Inputs[1].Size != Word)
+    if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2)
       return std::nullopt;
     const auto Offset = C.CallStackOffset(Op.Inputs[0]);
-    if (!Offset || *Offset < 0 || *Offset > Offsets.back() || *Offset % Word)
+    if (!Offset || *Offset < 0 || *Offset >= Offsets.back() + Word)
       return std::nullopt;
     const size_t Slot = *Offset / Word;
-    if (Stored[Slot] || Args[Slot] != Op.Inputs[1])
+    const unsigned At = *Offset % Word;
+    const auto &Value = Op.Inputs[1];
+    auto &State = Words[Slot];
+    if (State.Stored || !Value.Size || At + Value.Size > Word ||
+        (Slot >= Required && (Seen < Required || !State.Reloaded)))
       return std::nullopt;
-    Stored[Slot] = true;
-    if (Slot < Required) {
-      const auto Source = Deltas.definitions().find(Op.Inputs[1]);
+    // A local can be edited before its final reload. Keep the full
+    // outgoing store check. Only a local whose earlier whole write and
+    // disjoint edits account for every byte can be left out of the call.
+    if (Value.Size != Word) {
+      if (Slot < Required || Slot == FormatSlot ||
+          Reaching(Slot, At, Value) != Value.Size)
+        return std::nullopt;
+      // For a call through the IAT the scan retains the last narrow
+      // write. Match that value before counting earlier edits.
+      if (C.CI.IsIndirect && !State.EditedBytes &&
+          (Args[Slot].Size != Value.Size || Args[Slot] != Value))
+        return std::nullopt;
+      State.EditedBytes += Value.Size;
+      continue;
+    }
+    if (State.EditedBytes) {
+      if (State.EditedBytes >= Word ||
+          State.EditedBytes + Reaching(Slot, 0, Value) != Word)
+        return std::nullopt;
+    } else if (Args[Slot].Size != Word || Args[Slot] != Value)
+      return std::nullopt;
+    State.Stored = true;
+    // The register allocator can copy a local through another spill
+    // before loading the argument. Follow only intact words. An edited
+    // copy does not show that the earlier slot supplied the same value.
+    if (!State.EditedBytes) {
+      const auto Source = Deltas.definitions().find(Value);
       if (!Source.Ambiguous && Source.Block == &C.Blk && Source.Op)
         Sources.insert(Source.Op);
-    } else if (Seen < Required || !Reloaded[Slot])
-      return std::nullopt;
+    }
     if (++Seen == Args.size())
       return Required;
   }

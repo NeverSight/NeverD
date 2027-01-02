@@ -399,6 +399,100 @@ TEST(ReturnContracts, ALocalAboveTheResultDoesNotDefineIt) {
       settle({Allocated(4), Wrapper, Reader}, BinaryFormat::COFF).front());
 }
 
+TEST(ReturnContracts, ATailCanForwardAnOmittedStackCheck) {
+  auto Body = [](uint64_t Field) {
+    auto TLS =
+        operation(NdOp::LOAD, temporary(3), {MedVar::makeConst(Field, 8)});
+    TLS.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    const auto Check =
+        operation(NdOp::INT_SUB, rax(2), {temporary(4), temporary(3)});
+    auto F = function(CalleeEntry, {block({TLS, Check, returning(rax(2))})});
+    F.CompleteLiftCoverage = true;
+    return F;
+  };
+  auto Run = [&](MedFunc Callee, bool Tail, MedStackProjection Projection) {
+    auto Jump = callTo(CalleeEntry, 1);
+    Jump.IsTailCall = Tail;
+    auto Caller = function(CallerEntry, {block({Jump, returning(rax(1))})});
+    Caller.CompleteLiftCoverage = true;
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Arch::X64;
+    PipelineResult Result;
+    Result.MedFuncs.push_back(Caller);
+    auto Read = std::make_shared<OmittedCalleeBodies>();
+    Read->Functions = {CallerEntry};
+    Read->IncludesSourceParameterReads = true;
+    Read->Bodies.push_back(std::make_shared<const MedFunc>(std::move(Callee)));
+    Result.OmittedCallees = Read;
+    settleReturnContracts(Image, Result, nullptr, Projection);
+    EXPECT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_FALSE(Read->Bodies.front()->ReturnsNoValue);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  const auto Source = MedStackProjection::Source;
+  EXPECT_TRUE(settle({Body(0x28)}).front());
+  EXPECT_TRUE(Run(Body(0x28), true, Source));
+  EXPECT_FALSE(Run(Body(0x30), true, Source));
+  EXPECT_FALSE(Run(Body(0x28), false, Source));
+  EXPECT_FALSE(Run(Body(0x28), true, MedStackProjection::Machine));
+  auto Other = Body(0x28);
+  Other.Blocks.front().Ops.back() = returning(MedVar::makeConst(1, 8));
+  EXPECT_FALSE(Run(Other, true, Source));
+  auto Mixed = Body(0x28);
+  Mixed.Blocks.push_back(block({returning(MedVar::makeConst(7, 8))}));
+  Mixed.Blocks.back().Id = 1;
+  EXPECT_FALSE(Run(Mixed, true, Source));
+  Mixed.Blocks.back().Ops.back() = operation(NdOp::RETURN, {}, {});
+  EXPECT_FALSE(Run(Mixed, true, Source));
+  auto Declared = Body(0x28);
+  Declared.Name = "strcmp";
+  EXPECT_FALSE(Run(Declared, true, Source));
+  auto Incomplete = Body(0x28);
+  Incomplete.CompleteLiftCoverage = false;
+  EXPECT_FALSE(Run(Incomplete, true, Source));
+  Incomplete.CompleteLiftCoverage = true;
+  Incomplete.SkippedSSA = true;
+  EXPECT_FALSE(Run(Incomplete, true, Source));
+}
+
+TEST(ReturnContracts, OnlyTheTailTargetIsReadForItsCheck) {
+  auto Forward = [](uint8_t Field) {
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = Image.Entry = CalleeEntry;
+    Segment Code;
+    Code.VA = CalleeEntry;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Code.Data = {
+        0x64, 0x48, 0x8b, 0x04, 0x25, Field, 0, 0, 0, // mov rax,fs:[field]
+        0x48, 0x89, 0x44, 0x24, 0xf8,                 // mov [rsp-8],rax
+        0x48, 0x8b, 0x44, 0x24, 0xf8,                 // mov rax,[rsp-8]
+        0x64, 0x48, 0x2b, 0x04, 0x25, Field, 0, 0, 0, // sub rax,fs:[field]
+        0x75, 1,                                      // jne failure
+        0xc3,                                         // ret
+        0x0f, 0x0b                                    // failure: ud2
+    };
+    Code.Size = Code.FileSz = Code.Data.size();
+    Image.Symbols.push_back(Symbol::makeFunc(CalleeEntry, Code.Size));
+    Image.Segments.push_back(std::move(Code));
+    auto Call = callTo(CalleeEntry, 1);
+    Call.IsTailCall = true;
+    auto Caller = function(CallerEntry, {block({Call, returning(rax(1))})});
+    Caller.CompleteLiftCoverage = true;
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(Caller));
+    settleReturnContracts(Image, Result, nullptr, MedStackProjection::Source);
+    EXPECT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_FALSE(Result.OmittedCallees);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  EXPECT_TRUE(Forward(0x28));
+  EXPECT_FALSE(Forward(0x30));
+}
+
 /// A function that links an exception registration and returns with the link in
 /// EAX: the one its prologue read from fs:[0], or the one its epilogue put back
 /// there. \p Field is the thread block's field it reads instead.
@@ -3808,6 +3902,71 @@ TEST(ReturnContracts, ARMPLTStubUsesItsRegisteredImportReturnContract) {
   }
 }
 
+TEST(ReturnContracts, AnImportedTailDefinesOnlyItsDeclaredResult) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Segment Code;
+  Code.VA = CalleeEntry;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data.resize(16);
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(std::move(Code));
+  Import Finish;
+  Finish.Name = "finish";
+  Finish.IATAddr = 0x4018;
+  Image.Imports.push_back(Finish);
+  Image.ImportStubIndices.emplace(CalleeEntry, 0);
+  ASSERT_NE(Image.findImportStubAt(CalleeEntry), nullptr);
+  DeclaringDebugContext Debug;
+  Debug.Prototypes["finish"] = NdType::makeInt(4, false);
+  MedOp First = callTo(CalleeEntry, 1), Last = callTo(CalleeEntry, 2);
+  First.IsTailCall = Last.IsTailCall = true;
+  MedFunc Body = function(
+      CallerEntry,
+      {block({operation(NdOp::COND_BR, {}, {temporary(9)})}, {}, {1, 2}),
+       block({First, returning(rax(1))}, {0}),
+       block({Last, returning(rax(2))}, {0})});
+  Body.CompleteLiftCoverage = true;
+  auto Recover = [&](MedFunc F,
+                     MedStackProjection P = MedStackProjection::Source,
+                     bool WithCaller = false) {
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(F));
+    if (WithCaller)
+      Result.MedFuncs.push_back(function(
+          0x3000, {block({callTo(CallerEntry, 1), returning(rax(1))})}));
+    settleReturnContracts(Image, Result, &Debug, P);
+    return std::move(Result.MedFuncs.front());
+  };
+  const auto Recovered = Recover(Body);
+  ASSERT_TRUE(Recovered.ReturnType);
+  EXPECT_EQ(Recovered.ReturnType->Size, 4u);
+  EXPECT_FALSE(Recovered.ReturnType->IsSigned);
+  EXPECT_EQ(Recovered.DefinedReturnBytes, 4u);
+  EXPECT_FALSE(Recovered.ReturnsNoValue);
+  EXPECT_EQ(Recover(Body, MedStackProjection::Machine).ReturnType->Size, 8u);
+  EXPECT_EQ(Recover(Body, MedStackProjection::Source, true).ReturnType->Size,
+            8u);
+
+  MedFunc Mixed = Body;
+  Mixed.Blocks[1].Ops.front().IsTailCall = false;
+  EXPECT_EQ(Recover(Mixed).ReturnType->Size, 8u);
+  Mixed.Blocks[1].Ops = {returning(MedVar::makeConst(1, 8))};
+  EXPECT_EQ(Recover(Mixed).ReturnType->Size, 8u);
+  Debug.Returns[CallerEntry] = NdType::makeInt(8);
+  EXPECT_EQ(Recover(Body).ReturnType->Size, 8u);
+  Debug.Returns.clear();
+  Debug.Returns[CalleeEntry] = NdType::makeInt(8);
+  EXPECT_EQ(Recover(Body).ReturnType->Size, 8u);
+  Debug.Returns[CalleeEntry] = NdType::makeInt(4);
+  EXPECT_EQ(Recover(Body).ReturnType->Size, 4u);
+  EXPECT_TRUE(Recover(Body).ReturnType->IsSigned);
+  Debug.Returns.clear();
+  Debug.Prototypes.clear();
+  EXPECT_EQ(Recover(Body).ReturnType->Size, 8u);
+}
+
 TEST(ReturnContracts, AStubOfAVoidImportReturnsNoValue) {
   // A PLT stub hands back what __cxa_finalize, void by its prototype, left
   // in RAX: `jmp *slot`, the slot bound to the import.
@@ -5677,7 +5836,9 @@ LowFunc liftedCode(Arch Target, std::vector<uint8_t> Bytes) {
 TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
   // GCC -fzero-call-used-regs=all, SysV x64. A real return of zero
   // clears EAX before the x87 stack, not among the discarded registers.
-  for (bool ZeroResult : {false, true}) {
+  enum class Tail { Void, Zero, Word, Partial };
+  for (auto Kind : {Tail::Void, Tail::Zero, Tail::Word, Tail::Partial}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
     BinaryImage Image;
     Image.Arch = Arch::X64;
     Image.Format = BinaryFormat::ELF;
@@ -5688,13 +5849,15 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
     auto &B = Code.Data;
     B = {0x89, 0x37}; // *rdi = esi
-    if (ZeroResult)
+    if (Kind == Tail::Zero)
       B.insert(B.end(), {0x31, 0xc0});
+    if (Kind == Tail::Word || Kind == Tail::Partial)
+      B.insert(B.end(), {0x89, 0xf0}); // mov eax, esi
     for (int I = 0; I < 8; ++I)
       B.insert(B.end(), {0xd9, 0xee}); // fldz
     for (int I = 0; I < 8; ++I)
       B.insert(B.end(), {0xdd, 0xd8}); // fstp st(0)
-    if (!ZeroResult)
+    if (Kind == Tail::Void)
       B.insert(B.end(), {0x31, 0xc0});
     B.insert(B.end(), {0x31, 0xd2, 0x31, 0xc9, 0x31, 0xf6, 0x31, 0xff});
     for (unsigned I = 0; I < 8; ++I)
@@ -5704,6 +5867,8 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     for (unsigned I = 0; I < 8; ++I)
       B.insert(B.end(),
                {0x66, 0x45, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    if (Kind == Tail::Partial)
+      B.resize(B.size() - 5); // XMM15 left intact
     B.push_back(0xc3);
     Code.Size = Code.FileSz = B.size();
     auto Function = Symbol::makeFunc(CalleeEntry, B.size());
@@ -5717,7 +5882,7 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     auto Result = Pipeline().run(Image, Context, Options);
     ASSERT_TRUE(Result.Success) << Result.Error;
     ASSERT_EQ(Result.MedFuncs.size(), 1u);
-    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, !ZeroResult);
+    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, Kind == Tail::Void);
     CEmitterOptions COptions;
     COptions.TheArch = Image.Arch;
     COptions.Format = Image.Format;
@@ -5725,10 +5890,16 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     std::string Source;
     llvm::raw_string_ostream Out(Source);
     ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions));
-    EXPECT_EQ(Source.find("void set_value(") != std::string::npos, !ZeroResult);
+    EXPECT_EQ(Source.find("void set_value(") != std::string::npos,
+              Kind == Tail::Void);
     EXPECT_EQ(Source.find("zero_call_used_regs(\"all\")") != std::string::npos,
-              !ZeroResult);
-    EXPECT_EQ(Source.find("fldz") != std::string::npos, ZeroResult);
+              Kind != Tail::Partial);
+    EXPECT_EQ(Source.find("fldz") != std::string::npos, Kind == Tail::Partial);
+    if (Kind != Tail::Void) {
+      const auto At = Source.find(" set_value(");
+      ASSERT_NE(At, std::string::npos);
+      EXPECT_NE(Source.find("return ", At), std::string::npos);
+    }
   }
 }
 

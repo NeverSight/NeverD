@@ -11,6 +11,7 @@
 
 #include "neverd/ir/low/LowIR.h"
 
+#include <optional>
 #include <vector>
 
 namespace neverd {
@@ -24,6 +25,11 @@ class StackProbeIndex;
 std::vector<LowOp> canonicalizePrologueStackAllocation(
     const BinaryImage &, LowFunc &,
     const libc::StackProbeIndex *StackProbes = nullptr);
+/// The register proved equal to the stack pointer on the fallthrough
+/// of an x86 stack probe loop. This alone does not prove preservation of
+/// other registers or that the loop has no side effects.
+std::optional<NdVar> stackProbeExitRegister(const LowBlock &, const NdVar &);
+
 /// After an x86 stack clash probe loop, read the stack pointer as the
 /// register its exit condition proves equal to it (X86/StackClashProbeLoopX86).
 void canonicalizeStackClashProbeLoops(const BinaryImage &, LowFunc &);

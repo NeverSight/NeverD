@@ -108,6 +108,22 @@ Las reglas siguen `pid_for_clock`, `posix_cpu_clock_get`, el despachador y las d
 
 La distinción FD y el enrutamiento CPU siguen también el [despachador 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) y las [definiciones de ID](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h) fijados. Los relojes FD siguen sin soporte. Los relojes de CPU codificados por hilo siguen la vida de cada hilo local. El ID 3 identifica al hilo que llama. El catálogo es una observación invitada fija; permisos, espacios de nombres, vida del proceso y contabilidad CPU requieren sus propios contratos.
 
+## Copia entre archivos normales
+
+Android 16 con 6.12 y Android 17 con 6.18 admiten `F_CREATED_QUERY` (1028) y `F_DUPFD_QUERY` (1027). La primera consulta comprueba si esa apertura creó el archivo; la segunda compara si dos descriptores comparten el mismo objeto abierto. Las versiones fijadas anteriores devuelven `EINVAL` en un descriptor ordinario y `EBADF` en un identificador `O_PATH`. Un descriptor cerrado devuelve `EBADF` en cada versión. Ambas consultas exigen una selección GKI explícita para un descriptor vivo.
+
+En los archivos de memoria anónimos, las ocho versiones aceptan `MFD_CLOEXEC` y `MFD_ALLOW_SEALING`. `MFD_EXEC`, `MFD_NOEXEC_SEAL` y `F_SEAL_EXEC` exigen una GKI seleccionada. Hasta 6.1 esos indicadores devuelven `EINVAL`. De 6.6 a 6.18 el modelo usa `vm.memfd_noexec=0`. El modo predeterminado es `0777`. `MFD_NOEXEC_SEAL` elige `0666` y empieza solo con `F_SEAL_EXEC`. Combinarlo con `MFD_EXEC` devuelve `EINVAL`. Añadir `F_SEAL_EXEC` a un archivo con bits de ejecución también sella la reducción, el crecimiento, la escritura y la escritura futura. Esos bits solo afectan a las operaciones de metadatos y datos.
+
+En una apertura ordinaria, `O_NOFOLLOW` sobre un enlace simbólico final devuelve `ELOOP`. Añadir `O_DIRECTORY` da `ENOTDIR`, y la creación exclusiva devuelve `EEXIST`. Los archivos de memoria y los directorios comparten `O_NONBLOCK` entre duplicados y omiten `O_NOCTTY` al abrir.
+
+`openat2` acepta `RESOLVE_CACHED` en las ocho versiones. Desde 6.1, `O_CREAT | O_DIRECTORY` devuelve `EINVAL`. Los perfiles anteriores no modelan este modo de creación. Hasta 6.12, la comprobación de indicadores borra el bit interno 26. 6.18 lo rechaza como indicador desconocido.
+
+Con `O_PATH` (`0x200000`), `open` y `openat` conservan solo los indicadores de ruta, directorio, no seguimiento y cierre al ejecutar. `O_NOFOLLOW` vale `0x8000` en arm64 y `0x20000` en x86-64. El descriptor de ruta puede servir de base de directorio o retener un enlace final declarado. Consultarlo produce `POLLNVAL`. Las ocho versiones fijadas incluyen ese bit en cada máscara de resultado de `pselect6`.
+
+Para invitados LP64, `fallocate` usa la llamada al sistema 285 en x86-64 y 47 en arm64. Los perfiles nativos API 28 pueden usar `fallocate` o `fallocate64` para reservar o liberar rangos en archivos de memoria rastreados.
+
+Para invitados LP64, `sendfile` usa la llamada al sistema 40 en x86-64 y 71 en arm64. `copy_file_range` usa 326 y 285 respectivamente. Ambos comparten los [desplazamientos de archivo de Linux y las reservas de escritura](process-emulation.md#explicit-memory-files). Los perfiles nativos de API 28 también aceptan `sendfile` y `sendfile64` por nombre. Use `syscall` o una trampa cruda para `copy_file_range`.
+
 ## Validación y cobertura pendiente
 
 `LinuxPIDFDTests.cpp` ejecuta ELF independientes x64/AArch64 O0/O2 para ocho ramas y backends disponibles: flags, tabla compartida, límites/reutilización, orden de errores, metadatos inaccesibles, límite frente a rangos originales, catálogos omitidos/cerrados, no líderes y objetivos antes del agotamiento. `AndroidSyscallTests.cpp` repite propiedad raw/Bionic, búsqueda y errno en seis perfiles O0/O2 con relocaciones normales, Android packed y RELR. Fuentes y ejecuciones prueban este subconjunto; no hay arranque nativo de todas las imágenes GKI fijadas. Ampliar Linux servicio por servicio conservando versiones, configuración y observaciones.

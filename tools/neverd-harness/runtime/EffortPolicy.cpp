@@ -465,6 +465,18 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   return choose(Task::Conversation, "chat");
 }
 
+bool HarnessLoop::shouldPrepareReadTls(const ModelProfile &profile,
+                                       ToolAccess access) {
+  // This is a workspace setup decision. There is no prompt yet, and
+  // neither the model's credentials nor a project are needed here.
+  if (access != ToolAccess::ReadOnly || !profile.ReasoningEffort.isEmpty() ||
+      profile.Protocol != ModelProtocol::Responses || profile.Model.isEmpty() ||
+      profile.endpoint().scheme() != "https")
+    return false;
+  const auto policy = scopedBudget(profile, "NEVERD_HARNESS_EFFORT_BUDGET");
+  return policy["serialRead"] == true && policy["readPrepareTls"] == true;
+}
+
 void HarnessLoop::configureReadTrial() {
   // Opt in per profile, not per file. Keep the ordinary Auto effort ladder
   // and the normal registry whenever the user did not request a direct read.

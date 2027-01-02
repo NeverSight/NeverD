@@ -6,8 +6,8 @@
 ///
 /// \file
 /// The `neverd` program where programs are ELF files. It reads a plain input
-/// for `fast-decompile` by itself (PlainFast.h) and runs every other command
-/// by the whole command line, a program beside it, which it becomes.
+/// for `fast-decompile` and simple native tables for `objdump`. For other
+/// commands it becomes the whole command line beside it.
 ///
 /// The whole command line starts the engine library, for which the dynamic
 /// linker relocates and initializes megabytes before a command begins. That
@@ -17,6 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "PlainFast.h"
+#include "PlainObject.h"
 
 #include "neverd/support/Parallel.h"
 #include "neverd/support/StackSizeMain.h"
@@ -61,8 +62,10 @@ int runWholeCommandLine(char *Argv[]) {
   return EXIT_FAILURE;
 }
 
-int runFastCommand(int Argc, char *Argv[]) {
-  if (auto Status = runPlainFast(Argc, Argv))
+int runPlainCommand(int Argc, char *Argv[]) {
+  const auto Status = isObjectDump(Argc, Argv) ? runPlainObject(Argc, Argv)
+                                               : runPlainFast(Argc, Argv);
+  if (Status)
     return *Status;
   return runWholeCommandLine(Argv);
 }
@@ -70,7 +73,7 @@ int runFastCommand(int Argc, char *Argv[]) {
 } // namespace
 
 int main(int Argc, char *Argv[]) {
-  if (!readsPlainly(Argc, Argv))
+  if (!isObjectDump(Argc, Argv) && !readsPlainly(Argc, Argv))
     return runWholeCommandLine(Argv);
   // The program's first thread runs it where it can: a thread in its place
   // would start on another core, which knows nothing yet.
@@ -81,9 +84,9 @@ int main(int Argc, char *Argv[]) {
   } Given{Argc, Argv};
   const auto Run = [](void *Context) {
     Arguments &Given = *static_cast<Arguments *>(Context);
-    Given.Status = runFastCommand(Given.Count, Given.Values);
+    Given.Status = runPlainCommand(Given.Count, Given.Values);
   };
   if (neverd::runOnNewStack(neverd::kDecompilerMainStackSize, Run, &Given))
     return Given.Status;
-  return neverd::runWithLargeStack(runFastCommand, Argc, Argv);
+  return neverd::runWithLargeStack(runPlainCommand, Argc, Argv);
 }

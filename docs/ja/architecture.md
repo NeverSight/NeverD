@@ -1,6 +1,6 @@
 **言語**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: b3d2add07fb9650a7085a7d2cb75c6fb48b40734914d71ec4ed89ae64c0caf3f -->
 
 [← ドキュメント索引](README.md)
 
@@ -74,6 +74,10 @@ Qt ワークベンチはプロジェクトの書き込みと閲覧を 1 つの `
 - `neverd fast-decompile` は `lib/fast` の別経路である。ローダ、デコーダ、リフターは再利用するが、MedIR も HighIR も作らない。出力は読むためだけにある。
 - 実験的な[インタプリタのソース復元](interpreter-recovery.md)段階は、MedIR の前に厳密リフト済み LowIR を特化する。その証拠はネイティブ命令およびパッチ証明書から分離したままにする。
 
+翻訳の検索処理は、受け取った文字列を可変長引数呼び出しの書式文字列として渡すことがあります。ソースの仮引数を復元する際は、インポートした関数でメッセージを表す引数の役割をその文字列に適用します。置換用引数の型を別に推論するのは、直接の呼び出し元が渡す読み取り専用の書式が一致し、矛盾する使い方がない場合に、該当する呼び出し箇所に限られます。専用のスタックスロットに退避した値の用途は元の引数に帰属しますが、記憶領域の所有権は移りません。これらの観測でネイティブ ABI が確定したり、可変長引数の宣言が変わったりすることはありません。
+
+呼び出し側が下位バイトを拡張していない可能性がある場合、HighIR は通常、関数の入口で整数昇格後の型を維持します。エクスポートされていない x86-64 ELF 関数では、下位バイトだけの等値判定があり、直接呼び出しで渡される異なる実引数が同じ方法で拡張されていれば、ソース上の仮引数の型を絞り込めます。1 バイトのローカル変数が、符号拡張またはゼロ拡張したロード結果を保持する幅の広いローカル変数の値を写している場合もあります。比較で後者を代わりに参照できるのは、生存性を完全に確認できたときだけです。元のメモリ読み出しは残り、新たな読み出しは発生しません。
+
 `PipelineOptions::allowsAnalysisRecovery` は表示用の復元とバイナリ出力を分ける。表示経路は暫定本体を残してよく、LowIR、MedIR、HighIR はそれを `AnalysisOnly` として印を付ける。パッチ、LLVM リフト、インタプリタ特化は厳密のままなので、表示が成功してもパッチやネイティブ例外処理の対象にはならない。
 
 <a id="component-map"></a>
@@ -111,6 +115,8 @@ Qt ワークベンチはプロジェクトの書き込みと閲覧を 1 つの `
 | `lib/types` | ローカル型ライブラリ、PDB 型の取り込み、型のレンダリング |
 | `lib/sigs` | シグネチャ解析、データベース、照合 |
 | `lib/libc` | C ライブラリルーチンの呼び出しモデル |
+
+[ローカル型の境界](../architecture-details.md#local-types-boundary)、[Microsoft Windows の型ライブラリ](../microsoft-windows-types.md)、[再現可能な型ライブラリ日付](../type-generation-reproducibility.md)を参照。
 
 <a id="analysis-and-proofs"></a>
 <!-- i18n-section: analysis-and-proofs -->
@@ -178,7 +184,7 @@ Qt ワークベンチはプロジェクトの書き込みと閲覧を 1 つの `
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 
-リフターは X86、AArch64、ARM、MIPS、RISCV、PowerPC 向けに `lib/lift/<ISA>` にあり、宣言は `include/neverd/lift` にある。ターゲット固有の LLVM 出力は `lib/backend/llvm/<ISA>`、コード生成は `lib/backend/codegen/<ISA>` にある。
+リフターは X86、AArch64、ARM、MIPS、RISCV、PowerPC、SPARC、Xtensa、AVR、M68K、SPU 向けに `lib/lift/<ISA>` にあり、宣言は `include/neverd/lift` にある。ターゲット固有の LLVM 出力は `lib/backend/llvm/<ISA>`、コード生成は `lib/backend/codegen/<ISA>` にある。
 
 共有パス向けの新しいターゲット固有規則は、インラインのアーキテクチャ判定ではなく、ターゲット別の表に置く。
 
@@ -186,7 +192,7 @@ Qt ワークベンチはプロジェクトの書き込みと閲覧を 1 つの `
 - 呼び出し規約の規則は `lib/ir/med/abi/<ISA>/MedCallConvention<Name>.cpp` の `CallArgumentConvention` エントリで、`MedCallConvention.cpp` に登録する。
 - 戻らない関数は `include/neverd/libc` 配下でランタイムごとに列挙する。
 
-他のターゲットには独自のガイドがある。[MIPS 解析](mips.md)、[RISC-V と PowerPC](riscv-powerpc.md)、[EVM デコンパイル](evm.md)、[Solana SBF デコンパイル](sbf.md)を参照。 Motorola 68000、AVR、16 ビット NE の契約とその他の命令規則は[アーキテクチャの詳細](architecture-details.md)にある。
+他のターゲットには独自のガイドがある。[MIPS 解析](mips.md)、[RISC-V と PowerPC](riscv-powerpc.md)、[SPARC](../sparc.md)、[Xtensa](../xtensa.md)、[AVR](../avr.md)、[Game Boy Advance](../game-boy-advance.md)、[16 ビット NE](../ne.md)、[EVM デコンパイル](evm.md)、[Solana SBF デコンパイル](sbf.md)を参照。マネージド入力とバイトコード入力にも独自のガイドがあります。[Java 成果物の復元](jvm-recovery.md)、[Python 成果物の復元](python-recovery.md)、[Lua ソース復元](lua-recovery.md)、[WebAssembly](../wasm.md)、[.NET アセンブリ](../cil.md)を参照。Motorola 68000 の契約とその他の命令規則は[アーキテクチャの詳細](architecture-details.md#motorola-68000)にある。あわせて [Cell SPU](architecture-details.md#cell-spu) を参照。利用者向けの命令と IR の説明は[命令リファレンス](../instruction-reference.md)と[IR リファレンス](../ir-reference.md)にある。問い合わせの所有と現在の制限は[x87 の意味契約](../x87-semantics.md)を参照。
 
 <a id="support-and-test-depth"></a>
 <!-- i18n-section: support-and-test-depth -->
@@ -223,7 +229,7 @@ README の対応行列の各セルは実装済みだが、どのセルもすべ�
 | 構造化制御フローの変更 | `lib/ir/high` | `NeverDCFGLoopXformTests` と構造化 C テスト |
 | LLVM 変換の追加 | `lib/pass/ir` と `include/neverd/pass/ir` | 対象を絞った変換スイート。パッチ出力が変わる場合は `NeverDPatchFullTests` |
 | C API 操作の追加 | `include/neverd/sdk/NeverDCAPI.h` と `lib/sdk/capi/NeverDCAPI*.cpp`。状態は `SessionImpl.h` のみ | SDK と CLI テスト。`neverd_last_error` と割り当て規約を維持 |
-| CLI コマンドの追加 | `tools/neverd/NeverDCLIOptions.cpp`、`NeverDCLI.h`、`tools/neverd/cmd/NeverDCmd*.cpp`、および `neverd.cpp` のディスパッチ | `unittests/semantic/common/CLIEndToEndTests.cpp` |
+| CLI コマンドの追加 | `tools/neverd/NeverDCLIOptions.cpp`、`NeverDCLI.h`、`tools/neverd/cmd/NeverDCmd*.cpp`、および `neverd.cpp` のディスパッチ | `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` |
 | メモリ安全性解析の変更 | `lib/safety`、`include/neverd/safety`、`include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests` と `NeverDSafetyIntegrationTests` |
 | セマンティック回帰の追加 | `unittests/semantic` の対象を絞ったファイルを `unittests/semantic/CMakeLists.txt` に登録 | テストバイナリをビルドし、`ctest -R` を実行 |
 
@@ -264,4 +270,4 @@ README の対応行列の各セルは実装済みだが、どのセルもすべ�
 
 検査済み契約では、ISA が一致するときは `auto` がホストのハードウェアバックエンドを選び、それ以外は Unicorn を選ぶ。使えないハードウェアはエラーであり、作用が起きたあとで実行がバックエンドを切り替えることはない。Linux ARM64 KVM と Windows ARM64 WHP には検証の欠落が残っている。
 
-[CPU 実行](cpu-execution.md)、[CPU 実行とゲスト環境](emulation.md)、[ゲストプロセスのエミュレーション](process-emulation.md)、[macOS と iOS のゲストプロセス環境](darwin-emulation.md)、[macOS のネイティブ CPU 実行（HVF）](macos-hvf.md)、[Windows ドライバーエミュレーション](driver-emulation.md)を参照。
+[CPU 実行](cpu-execution.md)、[CPU 実行とゲスト環境](emulation.md)、[ゲストプロセスのエミュレーション](process-emulation.md)、[macOS と iOS のゲストプロセス環境](darwin-emulation.md)、[macOS のネイティブ CPU 実行（HVF）](macos-hvf.md)、[Windows ドライバーエミュレーション](driver-emulation.md)を参照。あわせて[リモートデバッグ](../remote-debugging.md)、[Android ネイティブエミュレーション](../android-native-emulation.md)、[公開済み Android GKI カーネル](android-gki-kernels.md)、[Linux と Android のカーネルイメージとモジュール](../linux-kernel.md)、[ランタイムモジュール](runtime-modules.md)、[アンパック](unpack.md)、[ドライバースケジューリング](driver-scheduling.md)、[オフライン QEMU 保存検査](../qemu-save-snapshot.md) を参照。

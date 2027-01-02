@@ -8,6 +8,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "MedProjectionFixture.h"
 #include "gtest/gtest.h"
 
 #include "neverd/ir/Limits.h"
@@ -3172,66 +3173,25 @@ TEST(MedConstantPropagation, UntaggedSliceStaysVisibleToItsShift) {
 }
 
 TEST(MedConstantPropagation, ByteProjectionSelectsOnlyOneConcatPart) {
-  for (auto Architecture : {Arch::X64, Arch::AArch64, Arch::MIPS64}) {
-    const auto &TRI = getTargetRegInfo(Architecture);
-    const auto Args = TRI.integerArgumentLayout(BinaryFormat::ELF).Registers;
-    for (unsigned Offset : {0u, 2u, 4u, 6u}) {
-      for (unsigned Width : {2u, 4u}) {
-        if (Offset + Width > 8)
+  projection_test::forEachWordSlice([](const projection_test::Slice &S) {
+    SCOPED_TRACE(testing::Message()
+                 << unsigned(S.Architecture) << ':' << S.Offset << ':'
+                 << S.Width << ':' << S.Redefine);
+    const auto Med =
+        LowToMedConverter().convert(S.low(), S.Architecture, BinaryFormat::ELF);
+    ASSERT_TRUE(verifyMedFunc(Med, "concat-projection"));
+    unsigned CrossPartReads = 0;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops) {
+        if (Op.Opcode != NdOp::SUBBYTES || Op.Output.Size != S.Width ||
+            Op.Inputs[0].Size != 8 || !Op.Inputs[1].isConst())
           continue;
-        for (bool Redefine : {false, true}) {
-          SCOPED_TRACE(testing::Message()
-                       << unsigned(Architecture) << ':' << Offset << ':'
-                       << Width << ':' << Redefine);
-          LowFunc Low;
-          Low.Entry = 0x1000;
-          Low.Name = "project_concat";
-          Low.Blocks.resize(1);
-          auto &Block = Low.Blocks.front();
-          Block.Id = 0;
-          Block.StartAddr = Low.Entry;
-          Block.EndAddr = Low.Entry + 4;
-          const auto Add = [&](NdOp Code, NdVar Output,
-                               std::initializer_list<NdVar> Inputs) {
-            LowOp Op;
-            Op.Addr = Low.Entry;
-            Op.Opcode = Code;
-            Op.Output = Output;
-            for (const auto &Input : Inputs)
-              Op.addInput(Input);
-            Block.Ops.push_back(Op);
-          };
-          const auto High = NdVar::tmp(0, 4), LowPart = NdVar::tmp(1, 4);
-          const auto Joined = NdVar::tmp(2, 8), Copied = NdVar::tmp(3, 8);
-          Add(NdOp::SUBBYTES, High, {NdVar::reg(Args[0], 8), NdVar::cst(0, 4)});
-          Add(NdOp::SUBBYTES, LowPart,
-              {NdVar::reg(Args[1], 8), NdVar::cst(0, 4)});
-          Add(NdOp::CONCAT, Joined, {High, LowPart});
-          Add(NdOp::COPY, Copied, {Joined});
-          if (Redefine)
-            Add(NdOp::CONCAT, Joined, {LowPart, High});
-          const auto Projected = NdVar::tmp(4, Width);
-          Add(NdOp::SUBBYTES, Projected, {Copied, NdVar::cst(Offset, 4)});
-          Add(NdOp::INT_ZEXT, NdVar::reg(TRI.IntReturnReg, 8), {Projected});
-          Add(NdOp::RETURN, {}, {NdVar::reg(TRI.IntReturnReg, 8)});
-          const auto Med =
-              LowToMedConverter().convert(Low, Architecture, BinaryFormat::ELF);
-          ASSERT_TRUE(verifyMedFunc(Med, "concat-projection"));
-          unsigned CrossPartReads = 0;
-          for (const auto &B : Med.Blocks)
-            for (const auto &Op : B.Ops) {
-              if (Op.Opcode != NdOp::SUBBYTES || Op.Output.Size != Width ||
-                  Op.Inputs[0].Size != 8 || !Op.Inputs[1].isConst())
-                continue;
-              CrossPartReads += Op.Inputs[1].ConstVal == Offset &&
-                                Op.Inputs[0].Kind == MedVar::Temp;
-            }
-          // The 4-byte read at offset 2 straddles the boundary and must stay.
-          EXPECT_EQ(CrossPartReads, Offset == 2 && Width == 4 ? 1u : 0u);
-        }
+        CrossPartReads += Op.Inputs[1].ConstVal == S.Offset &&
+                          Op.Inputs[0].Kind == MedVar::Temp;
       }
-    }
-  }
+    // The 4-byte read at offset 2 straddles the boundary and must stay.
+    EXPECT_EQ(CrossPartReads, S.Offset == 2 && S.Width == 4 ? 1u : 0u);
+  });
 }
 
 TEST(MedConstantPropagation, MipsUpperWordProofDoesNotFreezeRelocatableBits) {

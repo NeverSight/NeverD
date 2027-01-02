@@ -35,6 +35,8 @@
 #include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/low/AArch64ImmediateMemoryImage.h"
 #include "neverd/ir/low/AArch64LinuxAlternative.h"
+#include "neverd/ir/low/ARMInterworking.h"
+#include "neverd/ir/low/DirectTailCall.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/ImportCallee.h"
@@ -1790,6 +1792,31 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // branch does, instead of a synthetic block at the callee's entry. Earlier
   // CFG changes can withdraw a proof only while it remains a branch.
   bool ScalarTailCalls = false;
+  // A proven BXcc has one taken edge and the original fallthrough. Once
+  // new predecessors can no longer withdraw its proof, make this an ordinary
+  // conditional edge to the tail stub. It has no runtime table selector.
+  if (Img.ARMGameBoyAdvance)
+    for (auto &[Addr, Rec] : Insns) {
+      if (!Rec.ScalarBranchInput || !Rec.IsIndirect ||
+          !Rec.IsInstructionGuard || Rec.JumpTableTargets.size() != 1)
+        continue;
+      const auto Condition = armExchangeCondition(Rec.Ops);
+      if (!Condition)
+        continue;
+      const va_t Target = Rec.JumpTableTargets.front();
+      Rec.Ops.pop_back();
+      Rec.Ops.back().Inputs[0] = NdVar::cst(Target, sizeof(uint32_t));
+      Rec.Ops.back().Inputs[1] = *Condition;
+      Rec.IsIndirect = Rec.IsInstructionGuard = false;
+      Rec.TargetMode = Img.instructionModeAt(Target) == InstructionMode::Thumb
+                           ? LowInstructionTargetMode::Thumb
+                           : LowInstructionTargetMode::ARM;
+      Rec.BranchTarget = Target;
+      Rec.Immediate = Target;
+      Rec.JumpTableTargets.clear();
+      Rec.ScalarBranchInput.reset();
+      ScalarTailCalls = true;
+    }
   bool KernelDataGuard = false;
   const auto NeedsGuardProof = [&](va_t Target) {
     return Img.DataInCode.contains(Target) ||
@@ -3301,9 +3328,17 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
                       : instructionRelocations(Img, DI);
       const std::vector<RelocatedAddressOperand> &RelocatedOperands =
           Relocations.Addresses;
+      bool LinkedExchange = false;
       try {
         Rec.DelaySlot = Dec.liftUnitToLow(Unit, Rec.Ops, Relocations.Addresses,
                                           Relocations.Scalars);
+        if (!Replacement && Img.Arch == Arch::ARM &&
+            Img.Format == BinaryFormat::Raw)
+          if (auto TargetMode =
+                  refineARMExchange(Img, CurrentFuncEntry, Cur, Rec.Ops)) {
+            Rec.TargetMode = *TargetMode;
+            LinkedExchange = true;
+          }
       } catch (const UnliftedInstruction &Failure) {
         UnsupportedInstructionAddresses.insert(Replacement ? Cur
                                                            : Failure.getAddr());
@@ -3547,7 +3582,10 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       // the embedded data a trap is often planted in front of. A known range
       // end or another function's entry takes precedence over decodable bytes:
       // resuming there must not manufacture a tail call to the next function.
-      if (!Rec.IsBranch && !Rec.IsRet && Dec.isFunctionTerminator(DI)) {
+      // An ARMv4T BX recovered as a linked call returns to the next
+      // instruction even though the individual BX terminates a path.
+      if (!LinkedExchange && !Rec.IsBranch && !Rec.IsRet &&
+          Dec.isFunctionTerminator(DI)) {
         Rec.IsOpaqueTerminator = true;
         const bool KernelResume =
             (Img.X86LinuxSites &&
@@ -3761,7 +3799,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
     }
     InsnRecord Stub;
     Stub.Addr = Entry;
-    Stub.Size = 1;
+    Stub.Size = kTailCallStubSpan;
     Stub.Mode = *Mode;
     Stub.BranchTarget = Entry;
     rewriteAsTailCall(Stub);
@@ -3770,7 +3808,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
     // Low-to-Med lowering; sequence zero would falsely bind the call/return to
     // an original operation in the callee.
     for (auto &Op : Stub.Ops)
-      Op.Seq = -1;
+      Op.Seq = kTailCallStubSequence;
     Insns[Entry] = std::move(Stub);
     ExploredAddrs.insert(Entry);
   }

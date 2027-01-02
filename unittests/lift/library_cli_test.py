@@ -50,9 +50,11 @@ def run(executable, fixture, pack, compiler, mode="compile"):
             assert len(identifiers) == len(set(identifiers)), identifiers
             if mode == "msvc-names":
                 # PDB projections retain the existing external type contract.
-                # These four template instances share each operation's stem.
+                # The vector, string and wstring instances keep their class
+                # stems; the two vector instances of each operation collide.
                 for stem in ("data", "size", "empty", "capacity"):
-                    assert {stem, *(f"{stem}_{n}" for n in range(2, 5))} <= set(identifiers)
+                    assert {f"std_vector_{stem}", f"std_vector_{stem}_2",
+                            f"std_string_{stem}", f"std_wstring_{stem}"} <= set(identifiers)
             else:
                 result = subprocess.run(
                     [compiler, "-fsyntax-only", "-std=c11", str(annotated)],

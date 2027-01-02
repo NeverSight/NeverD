@@ -81,13 +81,8 @@ foreach(NEVERD_HEADER_LIBRARY IN LISTS NEVERD_HEADER_LIBRARIES)
   set(Supplement)
   if(NEVERD_WINDOWS_TYPES_DIRECTORY AND NEVERD_HEADER_LIBRARY IN_LIST WindowsNames)
     set(Supplement "${CMAKE_CURRENT_BINARY_DIR}/headers/${NEVERD_HEADER_LIBRARY}Supplement.inc")
-    add_custom_command(
-      OUTPUT "${Supplement}"
-      COMMAND "${CMAKE_COMMAND}" "-DINPUT=${Source}" "-DOUTPUT=${Supplement}"
-              -P "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-      DEPENDS "${Source}" "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-      COMMENT "Embedding the ${NEVERD_HEADER_LIBRARY} compatibility supplement"
-      VERBATIM)
+    neverd_embed_bytes("${Source}" "${Supplement}"
+                       "Embedding the ${NEVERD_HEADER_LIBRARY} compatibility supplement")
     set(NEVERD_HEADER_SUPPLEMENT "#include \"${NEVERD_HEADER_LIBRARY}Supplement.inc\"")
     set(Source "${NEVERD_WINDOWS_TYPES_DIRECTORY}/${NEVERD_HEADER_LIBRARY}.h")
   endif()
@@ -95,13 +90,8 @@ foreach(NEVERD_HEADER_LIBRARY IN LISTS NEVERD_HEADER_LIBRARIES)
       "${CMAKE_CURRENT_BINARY_DIR}/headers/${NEVERD_HEADER_LIBRARY}.inc")
   set(Unit
       "${CMAKE_CURRENT_BINARY_DIR}/headers/${NEVERD_HEADER_LIBRARY}Source.cpp")
-  add_custom_command(
-    OUTPUT "${Embedded}"
-    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${Source}" "-DOUTPUT=${Embedded}"
-            -P "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-    DEPENDS "${Source}" "${PROJECT_SOURCE_DIR}/cmake/NeverDEmbedBytes.cmake"
-    COMMENT "Embedding the ${NEVERD_HEADER_LIBRARY} type library"
-    VERBATIM)
+  neverd_embed_bytes("${Source}" "${Embedded}"
+                     "Embedding the ${NEVERD_HEADER_LIBRARY} type library")
   configure_file(HeaderLibrarySource.cpp.in "${Unit}" @ONLY)
   set_source_files_properties("${Unit}" PROPERTIES OBJECT_DEPENDS
                               "${Embedded};${Supplement}")

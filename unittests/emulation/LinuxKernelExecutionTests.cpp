@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/loader/AArch64LinuxKallsyms.h"
 #include "HvfTestPolicy.h"
 #include "gtest/gtest.h"
 #include "os/linux/supervisor/LinuxKernelImage.h"
@@ -234,12 +235,20 @@ protected:
   void checkMutexOwner();
   void checkNestedMutex();
   void checkMutexRefusals();
+  void checkPacketAllocations();
+  void checkPacketPurge();
+  void checkPacketRelease();
+  void checkReceivePackets();
   void checkPacketCursors();
+  void checkPacketCopy();
+  void checkPacketAttributes();
   void checkPacketCursorRefusals();
   void checkPacketQueues();
   void checkPacketQueueRefusals();
+  void checkRCURead();
   void checkWaitEvent();
   void checkWaitResume();
+  void checkTimedWait();
   void checkWaitQueueRefusals();
   void checkCompletionCounts();
   void checkCompletionTimeouts();
@@ -269,6 +278,10 @@ protected:
   void checkManagedDevice();
   void checkDeviceProbeErrors();
   void checkNetworkLogs();
+  void checkSupplies();
+  void checkRegulators();
+  void checkRuntimePM();
+  void checkResets();
   void checkClocks();
   void checkGPIO();
   void checkTreeCells();
@@ -276,6 +289,9 @@ protected:
   void checkTreeOutputs();
   void checkDeviceErrors();
   void checkDelays();
+  void checkTimeouts();
+  void checkInterruptibleSleep();
+  void checkScheduleTask();
   void checkDelayMismatch();
   void checkCalendar();
   void checkFixedTime();
@@ -302,6 +318,7 @@ protected:
   void checkX86CPUIds();
   void checkBitmapImports();
   void checkStringLengths();
+  void checkAttributeCopies();
   void checkListUpdates();
   void checkBrokenLists();
   void checkIdleTimers();
@@ -360,6 +377,8 @@ protected:
   void checkPlatformAddedPrefix();
   void checkPendingPointers();
   void checkIOMappings();
+  void checkFirmwareCallbacks();
+  void checkFirmwareBuffers();
   void checkFirmwareRequests();
   void checkFirmwareRelease();
   void checkFirmwareLifetime();
@@ -5872,6 +5891,524 @@ void LinuxKernelExecution::checkDynamicDebug() {
   }
 }
 
+TEST_P(LinuxKernelExecution, RegulatorConsumersTrackOwnershipAndRanges) {
+  checkSupplies();
+}
+TEST_P(LinuxI386Execution, RegulatorConsumersTrackOwnershipAndRanges) {
+  checkSupplies();
+}
+
+void LinuxKernelExecution::checkSupplies() {
+  auto Create = [&](const char *File, const std::string &Rows,
+                    bool Limit = false) {
+    return create(File,
+                  (Limit ? std::string(R"(,"symbol":"guest_supply_limit")")
+                         : std::string(R"(,"symbol":"guest_supplies")")) +
+                      R"(,"arguments":["0x1230",88],"regulators":{"initial":)" +
+                      (Limit ? R"([{"consumer":88,"enabled":1}])" : "[]") +
+                      R"(,"transactions":[)" + Rows + "]}");
+  };
+  const std::string Get =
+      R"({"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd",)";
+  const std::string Acquire = Get + R"("consumer":33})";
+  const std::string Range =
+      R"(,{"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000})";
+  const std::string Load =
+      R"(,{"op":"regulator_set_load","consumer":33,"load_uA":8000})";
+  const std::string Enable = R"(,{"op":"regulator_enable","consumer":33})";
+  const std::string Disable = R"(,{"op":"regulator_disable","consumer":33})";
+  const std::string Release = R"(,{"op":"devm_regulator_put","consumer":33})";
+  const std::string Limit = R"(
+    {"op":"regulator_get_exclusive","device":"0x1230","supply":"io","consumer":34,"enabled":1},
+    {"op":"regulator_is_enabled","consumer":34,"value":1},
+    {"op":"regulator_set_current_limit","consumer":34,"min_uA":1000,"max_uA":2000},
+    {"op":"regulator_get_current_limit","consumer":34,"value":1500},
+    {"op":"regulator_disable","consumer":34},
+    {"op":"regulator_put","consumer":34},
+    {"op":"regulator_disable","consumer":88,"errno":16},
+    {"op":"regulator_disable","consumer":88},
+    {"op":"devm_regulator_get_enable_read_voltage","device":"0x1230","supply":"adc","value":3300000})";
+  for (auto File : {"supplies-O0.ko", "supplies-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value, bool Extra = false) {
+      auto Scene = Create(File, Rows, Extra);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("regulators");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"), Extra ? "0x2" : "0x0");
+      EXPECT_EQ(State->getString("enabled"), Extra ? "0x1" : "0x0");
+    };
+    Check(
+        Acquire + Range + Load + Enable +
+            R"(,{"op":"regulator_get_voltage","consumer":33,"value":1800000})" +
+            Disable + Release,
+        "0x7", "0x2A");
+    Check(Get + R"("errno":517})", "0x1", "0x2B");
+    Check(Acquire + Range + Load +
+              R"(,{"op":"regulator_enable","consumer":33,"errno":5})" + Release,
+          "0x5", "0x2C");
+    Check(Limit, "0x9", "0x2A", true);
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          "", Get + R"("consumer":0})", Get + R"("consumer":33,"errno":5})",
+          Get + R"("consumer":33,"enabled":0})", Acquire + "," + Acquire,
+          Acquire + Disable, Acquire + Release + Enable,
+          Acquire + Enable + Release,
+          Acquire + Enable +
+              R"(,{"op":"regulator_disable","consumer":33,"errno":16})" +
+              Release,
+          Acquire + R"(,{"op":"regulator_put","consumer":33})",
+          Acquire +
+              R"(,{"op":"regulator_set_voltage","consumer":33,"min_uV":8,"max_uV":7})",
+          Acquire +
+              R"(,{"op":"regulator_get_voltage","consumer":33,"value":3,"errno":5})",
+          Acquire + R"(,{"op":"regulator_is_enabled","consumer":33,"value":2})",
+          Acquire +
+              R"(,{"op":"regulator_set_load","consumer":33,"load_uA":2147483648})",
+          R"({"op":"devm_regulator_get_enable","device":1,"supply":"vdd","consumer":33})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("supplies-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          Acquire, Acquire + Enable,
+          Acquire +
+              R"(,{"op":"regulator_set_voltage","consumer":33,"min_uV":0,"max_uV":1820000})",
+          R"({"op":"devm_regulator_get_optional","device":1,"supply":"vdd","errno":517})",
+          R"({"op":"devm_regulator_get_optional","device":"0x1230","supply":"vcc","errno":517})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("supplies-O2.ko", Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("regulator"))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("regulators");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"),
+              Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, RegulatorBulkChecksSupplyArrayAndLifetime) {
+  checkRegulators();
+}
+TEST_P(LinuxI386Execution, RegulatorBulkChecksSupplyArrayAndLifetime) {
+  checkRegulators();
+}
+
+void LinuxKernelExecution::checkRegulators() {
+  auto Create = [&](const char *File, const std::string &Rows, int Plain = 0,
+                    int Mutate = 0) {
+    return create(
+        File,
+        R"(,"symbol":"guest_regulators","arguments":["0x1230",)" +
+            std::to_string(Plain) + "," + std::to_string(Mutate) +
+            R"(],"regulator_bulk":{"layout":"supply-consumer-load-ret","transactions":[)" +
+            Rows + "]}");
+  };
+  const std::string Get = R"({"op":"devm_regulator_bulk_get",)";
+  const std::string PlainGet = R"({"op":"regulator_bulk_get",)";
+  const std::string First =
+      R"("group":"aux","device":"0x1230","supplies":[{"name":"vdd","consumer":33},)";
+  const std::string Both =
+      First + R"({"name":"vcc","consumer":34,"init_load_uA":350}]})";
+  const std::string Acquire = Get + Both;
+  const std::string Enable = R"(,{"op":"regulator_bulk_enable","group":"aux"})";
+  const std::string Fail =
+      R"(,{"op":"regulator_bulk_enable","group":"aux","errors":[5,22]})";
+  const std::string Disable =
+      R"(,{"op":"regulator_bulk_disable","group":"aux"})";
+  const std::string Free = R"(,{"op":"regulator_bulk_free","group":"aux"})";
+  for (auto File : {"regulators-O0.ko", "regulators-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value, bool Plain = false) {
+      auto Scene = Create(File, Rows, Plain);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("regulator_bulk");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"),
+                Plain || Value == "0x2B" ? "0x0" : "0x1");
+      EXPECT_EQ(State->getString("enabled"), "0x0");
+    };
+    Check(Acquire + Enable + Disable, "0x3", "0x2A");
+    Check(
+        Get + First +
+            R"({"name":"vcc","init_load_uA":350}],"errno":517,"failed_index":1})",
+        "0x1", "0x2B");
+    Check(Acquire + Fail, "0x2", "0x2C");
+    Check(PlainGet + Both + Fail + Free, "0x3", "0x2C", true);
+    Check(PlainGet + Both + Enable +
+              R"(,{"op":"regulator_bulk_disable","group":"aux","errno":16})" +
+              Disable + Free,
+          "0x5", "0x2D", true);
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          "", Acquire + "," + Acquire, Acquire + Disable, Acquire + Free,
+          Acquire + Fail + Disable, PlainGet + Both + Enable + Free,
+          PlainGet + Both + Free + Enable,
+          PlainGet + Both + "," + Get +
+              R"("group":"ext","device":3,"supplies":[{"name":"aux","consumer":34}]})",
+          Acquire +
+              R"(,{"op":"regulator_bulk_enable","group":"aux","errors":[5]})",
+          Acquire +
+              R"(,{"op":"regulator_bulk_enable","group":"aux","errors":[0,4096]})",
+          Get + First + R"({"name":"vcc","consumer":33}]})",
+          Get + First +
+              R"({"name":"vcc","consumer":34}],"errno":517,"failed_index":1})",
+          Get + First + R"({"name":"vcc"}],"errno":517,"failed_index":2})",
+          Get + First +
+              R"({"name":"vcc","consumer":34,"init_load_uA":2147483648}]})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("regulators-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          Acquire, Acquire + Enable, PlainGet + Both,
+          Get + First + R"({"name":"vcc","consumer":34}]})",
+          Get + First + R"({"name":"aux","consumer":34,"init_load_uA":350}]})",
+          Get +
+              R"("group":"aux","device":"0x1230","supplies":[{"name":"vdd","consumer":33}]})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("regulators-O2.ko", Rows, 0, 1);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("regulator"))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("regulator_bulk");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"),
+              Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, RuntimePMReadsInlineUpdatesAndCommitsTogether) {
+  checkRuntimePM();
+}
+TEST_P(LinuxI386Execution, RuntimePMReadsInlineUpdatesAndCommitsTogether) {
+  checkRuntimePM();
+}
+
+void LinuxKernelExecution::checkRuntimePM() {
+  const std::string Layout =
+      R"({"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20})";
+  auto Create = [&](const char *File, const std::string &Rows,
+                    const std::string &L,
+                    const std::string &Entry = "guest_runtime_pm",
+                    const std::string &Args = R"("0x60000000")") {
+    return create(File, R"(,"heap":{"size":4096,"fill":0},"symbol":")" + Entry +
+                            R"(","arguments":[)" + Args +
+                            R"(],"runtime_pm":{"layout":)" + L +
+                            R"(,"transactions":[)" + Rows + "]}");
+  };
+  const std::string Script = R"(
+    {"op":"__pm_runtime_set_status","device":"0x60000000","status":2},
+    {"op":"pm_runtime_enable","device":"0x60000000"},
+    {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"usage":0},
+    {"op":"__pm_runtime_idle","device":"0x60000000","flags":4,"usage":2},
+    {"op":"__pm_runtime_suspend","device":"0x60000000","flags":12,"defer":true},
+    {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":false},
+    {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":true},
+    {"op":"__pm_runtime_suspend","device":"0x60000000","flags":0,"usage":0},
+    {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"errno":5,"latch_error":true},
+    {"op":"__pm_runtime_set_status","device":"0x60000000","status":0,"usage":0},
+    {"op":"__pm_runtime_disable","device":"0x60000000","check_resume":true})";
+  for (auto File : {"runtime_pm-O0.ko", "runtime_pm-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, Script, Layout);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *State = Root.getObject("runtime_pm");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"), "0xB");
+    EXPECT_EQ(State->getString("transactions"), "0xB");
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000000, 24));
+    EXPECT_EQ(read32le(Bytes.data()), 1234u);
+    EXPECT_EQ(read32le(Bytes.data() + 4), 0u);
+    EXPECT_EQ(read32le(Bytes.data() + 8), 0xa5a50001u);
+    EXPECT_EQ(read32le(Bytes.data() + 12), 0u);
+    EXPECT_EQ(read32le(Bytes.data() + 16), 0u);
+    EXPECT_EQ(read32le(Bytes.data() + 20), 0u);
+  }
+  const std::string Extended =
+      R"({"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20,"autosuspend_delay":24})";
+  const std::string Policy = R"(
+    {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1},
+    {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":true},
+    {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-7,"usage":1},
+    {"op":"pm_runtime_forbid","device":"0x60000000","usage":1},
+    {"op":"pm_runtime_forbid","device":"0x60000000","usage":2},
+    {"op":"pm_runtime_allow","device":"0x60000000","usage":2},
+    {"op":"pm_runtime_allow","device":"0x60000000","usage":1},
+    {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":25,"defer":true},
+    {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":false},
+    {"op":"pm_runtime_forbid","device":"0x60000000","usage":0},
+    {"op":"pm_runtime_allow","device":"0x60000000","usage":1})";
+  for (auto File : {"runtime_pm-O0.ko", "runtime_pm-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, Policy, Extended, "guest_autosuspend");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *State = Root.getObject("runtime_pm");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"), "0xB");
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000000, 28));
+    EXPECT_EQ(read32le(Bytes.data() + 8), 0xa5a50080u);
+    EXPECT_EQ(read32le(Bytes.data() + 24), 25u);
+  }
+  for (
+      const auto *Row :
+      {R"({"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1})",
+       R"({"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":24,"defer":true})",
+       R"({"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":24,"usage":1})"}) {
+    auto Scene = Create("runtime_pm-O2.ko", Row, Extended,
+                        "guest_autosuspend_step", R"("0x60000000",0,24)");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000000, 28));
+    EXPECT_EQ(Bytes, std::vector<uint8_t>(28));
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("runtime_pm");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"), "0x0");
+  }
+  for (
+      const auto *Row :
+      {R"({"op":"pm_runtime_set_autosuspend_delay","device":4,"delay":2147483648})",
+       R"({"op":"pm_runtime_set_autosuspend_delay","device":4,"delay":-2147483649})",
+       R"({"op":"__pm_runtime_use_autosuspend","device":4,"use":1})",
+       R"({"op":"pm_runtime_forbid","device":4,"defer":true})"}) {
+    auto Scene = Create("runtime_pm-O2.ko", Row, Extended);
+    ASSERT_FALSE(bool(Scene)) << Row;
+    llvm::consumeError(Scene.takeError());
+  }
+  const std::string Prefix =
+      R"({"op":"__pm_runtime_resume","device":"0x60000000",)";
+  struct ResumeCase {
+    const char *Tail;
+    bool Mismatch;
+    bool Resumed;
+  };
+  for (const auto &[Tail, Mismatch, Resumed] :
+       {ResumeCase{R"("flags":4,"errno":5,"latch_error":false})", false, false},
+        ResumeCase{R"("flags":4})", false, true},
+        ResumeCase{R"("flags":0})", true, false},
+        ResumeCase{R"("flags":4,"usage":3})", true, false}}) {
+    SCOPED_TRACE(Tail);
+    auto Scene = Create("runtime_pm-O2.ko", Prefix + Tail, Layout,
+                        "guest_pm_resume", R"("0x60000000",2,1,0)");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    if (Mismatch)
+      EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    else
+      EXPECT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000000, 24));
+    EXPECT_EQ(read32le(Bytes.data() + 4), Resumed ? 2u : 1u);
+    EXPECT_EQ(read32le(Bytes.data() + 12), Resumed ? 0u : 2u);
+    EXPECT_EQ(read32le(Bytes.data() + 20), 0u);
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("runtime_pm");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"), Mismatch ? "0x0" : "0x1");
+  }
+  for (
+      const auto &Row : std::vector<std::string>{
+          Prefix + R"("flags":4,"errno":5})", Prefix + R"("flags":12})",
+          Prefix + R"("flags":1,"errno":5,"latch_error":true})",
+          Prefix + R"("flags":4,"defer":true})",
+          R"({"op":"__pm_runtime_suspend","device":0,"flags":0})",
+          R"({"op":"pm_runtime_allow","device":4})",
+          R"({"op":"pm_runtime_get_if_active","device":4})",
+          R"({"op":"pm_runtime_get_if_active","device":4,"ignore_usage_count":false},
+              {"op":"pm_runtime_get_if_in_use","device":4})",
+          R"({"op":"pm_runtime_get_if_in_use","device":4},
+              {"op":"pm_runtime_get_if_active","device":4,"ignore_usage_count":true})",
+          R"({"op":"__pm_runtime_set_status","device":4,"status":3})"}) {
+    auto Scene = Create("runtime_pm-O2.ko", Row, Layout);
+    ASSERT_FALSE(bool(Scene)) << Row;
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto *L :
+      {R"({})",
+       R"({"usage_count":4,"disable_depth":4,"runtime_status":12,"runtime_error":16})",
+       R"({"usage_count":4,"disable_depth":9,"runtime_status":12,"runtime_error":16})"}) {
+    auto Scene = Create("runtime_pm-O2.ko", Script, L);
+    ASSERT_FALSE(bool(Scene)) << L;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, ResetControlsCheckSharedCountsAndGetterABIs) {
+  checkResets();
+}
+TEST_P(LinuxI386Execution, ResetControlsCheckSharedCountsAndGetterABIs) {
+  checkResets();
+}
+
+void LinuxKernelExecution::checkResets() {
+  auto Create = [&](const char *File, const std::string &Rows,
+                    const std::string &Symbol = "guest_resets",
+                    const std::string &ABI = "booleans",
+                    const std::string &Initial = "[]") {
+    return create(
+        File, R"(,"symbol":")" + Symbol +
+                  R"(","arguments":["0x1230"],"reset_controls":{"get_abi":")" +
+                  ABI + R"(","initial":)" + Initial + R"(,"transactions":[)" +
+                  Rows + "]}");
+  };
+  const std::string Get =
+      R"({"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,)";
+  const std::string Shared = Get + R"("reset":33})";
+  const std::string Start = Shared + R"(,
+    {"op":"reset_control_deassert","reset":33},
+    {"op":"reset_control_deassert","reset":33},
+    {"op":"reset_control_status","reset":33,"status":0},
+    {"op":"reset_control_assert","reset":33},
+    {"op":"reset_control_assert","reset":33},)";
+  const std::string Reset = R"({"op":"reset_control_reset","reset":33})";
+  const std::string Rearm = R"({"op":"reset_control_rearm","reset":33})";
+  const std::string Put = R"({"op":"reset_control_put","reset":33})";
+  const std::string Exclusive =
+      R"({"op":"__reset_control_get","device":"0x1230","index":7,"flags":2,"reset":33},)";
+  for (auto File : {"resets-O0.ko", "resets-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value, bool Managed, bool Live) {
+      auto Scene = Managed
+                       ? Create(File, Rows)
+                       : Create(File, Rows, "guest_reset_exclusive", "flags");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("reset_controls");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"), Live ? "0x1" : "0x0");
+      EXPECT_EQ(State->getString("acquired"), "0x0");
+      EXPECT_EQ(State->getString("deassert_count"), "0x0");
+      EXPECT_EQ(State->getString("triggered_count"), "0x0");
+    };
+    Check(Start + Reset + "," + Reset + "," + Rearm + "," + Rearm, "0xA",
+          "0x2A", true, true);
+    Check(Get + R"("errno":517})", "0x1", "0x2B", true, false);
+    Check(Get + R"("reset":0},{"op":"reset_control_reset","reset":0})", "0x2",
+          "0x2C", true, false);
+    Check(Start + R"({"op":"reset_control_reset","reset":33,"errno":5})", "0x7",
+          "0x2D", true, true);
+    Check(Exclusive + R"({"op":"reset_control_acquire","reset":33},
+       {"op":"reset_control_deassert","reset":33},
+       {"op":"reset_control_assert","reset":33},
+       {"op":"reset_control_release","reset":33},
+       {"op":"reset_control_reset","reset":33,"errno":1},)" +
+              Put,
+          "0x7", "0x2A", false, false);
+    Check(Exclusive +
+              R"({"op":"reset_control_acquire","reset":33,"errno":16},)" + Put,
+          "0x3", "0x2E", false, false);
+    auto Scene =
+        Create(File, R"({"op":"reset_control_reset","reset":"0x1230"})",
+               "guest_reset_pulse", "flags",
+               R"([{"reset":"0x1230","flags":1,"triggered_count":2}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("reset_controls");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("triggered_count"), "0x3");
+    auto Cleanup =
+        create(File, R"(,"symbol":"guest_reset_unwind","arguments":["0x1230"],
+      "gpio":[{"op":"gpiod_get_optional","device":"0x1230","connection":"reset","flags":3,"errno":2},
+              {"op":"gpiod_put","descriptor":0}],
+      "reset_controls":{"get_abi":"flags","transactions":[
+        {"op":"__reset_control_get","device":"0x1230","connection":"phy","flags":6,"errno":517}]})");
+    ASSERT_TRUE(bool(Cleanup)) << llvm::toString(Cleanup.takeError());
+    auto End = llvm::cantFail(Cleanup->Run->run());
+    ASSERT_EQ(End.Reason, Reason::Completed) << End.Diagnostic;
+    auto Unwind = report(*Cleanup);
+    EXPECT_EQ(Unwind.getAsObject()->getString("return_value"), "0x2A");
+    auto *GPIO = Unwind.getAsObject()->getObject("gpio");
+    ASSERT_NE(GPIO, nullptr);
+    EXPECT_EQ(GPIO->getString("consumed"), "0x2");
+    EXPECT_EQ(GPIO->getString("live"), "0x0");
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          "", Shared + "," + Shared, Put, Shared + "," + Put,
+          Shared + "," + Rearm,
+          Shared + R"(,{"op":"reset_control_assert","reset":33})",
+          Shared + R"(,{"op":"reset_control_deassert","reset":33},)" + Reset,
+          Shared + "," + Reset +
+              R"(,{"op":"reset_control_reset","reset":33,"errno":5})",
+          R"({"op":"__reset_control_get","device":1,"flags":4,"reset":0})",
+          R"({"op":"__devm_reset_control_get","device":1,"flags":13,"reset":1})",
+          Get + R"("reset":33,"errno":517})", Exclusive + Reset}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("resets-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          Shared, Shared + "," + Reset,
+          R"({"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":6,"errno":517})",
+          R"({"op":"__devm_reset_control_get","device":"0x1230","connection":"bus","flags":3,"index":1,"errno":517})",
+          R"({"op":"__devm_reset_control_get","device":"0x1230","connection":"aux","flags":3,"errno":517})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("resets-O2.ko", Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("reset"))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("reset_controls");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"),
+              Rows.starts_with(Shared) ? "0x1" : "0x0");
+  }
+}
+
 TEST_P(LinuxKernelExecution, ClockTransactionsCheckReferencesAndABI) {
   checkClocks();
 }
@@ -9258,6 +9795,46 @@ void LinuxKernelExecution::checkStringLengths() {
   }
 }
 
+TEST_P(LinuxKernelExecution, NetlinkAttributeCopiesRespectExplicitLength) {
+  checkAttributeCopies();
+}
+
+TEST_P(LinuxI386Execution, NetlinkAttributeCopiesRespectExplicitLength) {
+  checkAttributeCopies();
+}
+
+void LinuxKernelExecution::checkAttributeCopies() {
+  const std::string Options =
+      R"(,"symbol":"guest_attribute_copies","arguments":[)";
+  for (auto Fixture : {"strings-O0.ko", "strings-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, Options + "0]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("nla_memcpy"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_strscpy"), "0x4");
+    EXPECT_EQ(Calls->getString("nla_strlcpy"), "0x3");
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "attribute length"},
+                           {"2", "negative nla_memcpy"},
+                           {"3", "kernel warning"},
+                           {"4", "overlapping netlink attribute"},
+                           {"5", "destination is not writable"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("strings-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+}
+
 TEST_P(LinuxKernelExecution, StringHelpersUseKernelByteAndPointerRules) {
   for (auto Fixture : {"strings-O0.ko", "strings-O2.ko"}) {
     SCOPED_TRACE(Fixture);
@@ -9319,6 +9896,39 @@ TEST_P(LinuxKernelExecution, StringSearchUsesGKIIntegerWidthForMemscan) {
   EXPECT_EQ(
       Snapshot.getAsObject()->getObject("kernel_calls")->getString("memscan"),
       "0x3");
+}
+
+TEST_P(LinuxKernelExecution, BinaryCompareStopsAfterTheFirstUnequalPair) {
+  for (auto Fixture : {"strings-O0.ko", "strings-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, R"(,"heap":{"size":8192,"fill":97})",
+                        R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &R = *Scene->Run;
+    ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
+    constexpr auto Middle = HeapBase + 4096;
+    constexpr auto End = Middle + 4096;
+    ASSERT_EQ(llvm::toString(R.writeMemory(Middle - 1, {0, 128, 255})), "");
+    ASSERT_EQ(llvm::toString(R.writeMemory(End - 3, {0, 128, 254})), "");
+    GuestInvocationRequest Call;
+    Call.ABI = ABI;
+    Call.Entry = symbol(R, "guest_bcmp");
+    auto Check = [&](uint64_t A, uint64_t B, uint64_t Count, bool Different) {
+      Call.Arguments = {{A, {}}, {B, {}}, {Count, {}}};
+      ASSERT_EQ(llvm::toString(R.invoke(Call)), "");
+      auto Stop = llvm::cantFail(R.run());
+      ASSERT_TRUE(Stop.Invocation) << Stop.Diagnostic;
+      EXPECT_EQ(Stop.Invocation->Value, uint64_t(Different));
+    };
+    Check(0, 0, 0, false);
+    Check(Middle - 1, End - 3, 2, false);
+    Check(Middle - 1, End - 3, 3, true);
+    Check(End - 3, Middle - 1, 4096, true);
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getObject("kernel_calls")->getString("bcmp"), "0x4");
+    EXPECT_EQ(O.getString("helper_bytes"), "0x10");
+  }
 }
 
 TEST_P(LinuxKernelExecution, StringSearchStopsAtTheMatchOrBound) {
@@ -9483,6 +10093,302 @@ constexpr char PacketLayoutI386[] =
 constexpr char PacketLayout[] =
     R"(,"sk_buff_layout":{"size":232,"len":112,"data_len":116,"tail":188,"end":192,"head":200,"data":208})";
 
+TEST_P(LinuxKernelExecution, PacketAllocationsRequireExclusiveOwnership) {
+  checkPacketAllocations();
+}
+
+TEST_P(LinuxI386Execution, PacketAllocationsRequireExclusiveOwnership) {
+  checkPacketAllocations();
+}
+
+void LinuxKernelExecution::checkPacketAllocations() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":64,"len":24,"data_len":28,"tail":40,"end":44,"head":48,"data":52})"
+          : R"(,"sk_buff_layout":{"size":96,"len":48,"data_len":52,"tail":64,"end":68,"head":72,"data":80})";
+  const std::string Fields =
+      Small
+          ? R"({"sk":8,"_skb_refdst":12,"destructor":16,"_nfct":20,"cloned":32,"active_extensions":33,"transport_header":34,"mac_header":36,"truesize":56,"users":60,"shared_size":24,"dataref":4})"
+          : R"({"sk":16,"_skb_refdst":24,"destructor":32,"_nfct":40,"cloned":56,"active_extensions":57,"transport_header":58,"mac_header":60,"truesize":88,"users":92,"shared_size":32,"dataref":8})";
+  const std::string Start =
+      R"(,"symbol":"guest_skb_cycle","heap":{"size":4096,"fill":165})" + Layout;
+  const std::string Options =
+      Start + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields +
+      R"(,"capacities":[{"size":42,"capacity":128},{"size":4096,"capacity":4096}]},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Exhausted : {false, true}) {
+      auto Scene = create(Fixture, Options + (Exhausted ? "2]" : "0]"));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Exhausted ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      ASSERT_TRUE(Allocator->getObject("layout"));
+      EXPECT_EQ(Allocator->getObject("layout")->getInteger("users"),
+                Small ? 60 : 92);
+      const auto *H = O.getObject("heap");
+      ASSERT_TRUE(H);
+      EXPECT_EQ(H->getString("live"), "0x0");
+      EXPECT_EQ(H->getString("allocations"), Exhausted ? "0x0" : "0x4");
+      EXPECT_EQ(H->getString("frees"), H->getString("allocations"));
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "missing __alloc_skb capacity"},
+                           {"3", "requires zero flags"},
+                           {"4", "NUMA_NO_NODE"},
+                           {"5", "linked sk_buff"},
+                           {"6", "exclusive sk_buff"},
+                           {"7", "exclusive sk_buff"},
+                           {"8", "exclusive sk_buff"},
+                           {"9", "exclusive sk_buff"},
+                           {"10", "exclusive sk_buff"},
+                           {"11", "private skb_shared_info"},
+                           {"12", "private skb_shared_info"},
+                           {"13", "original linear storage"},
+                           {"14", "original linear storage"},
+                           {"15", "original device or allocator"},
+                           {"16", "live __alloc_skb"},
+                           {"17", "null socket"},
+                           {"18", "exclusive sk_buff"},
+                           {"19", "exclusive sk_buff"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("skb_alloc-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto *H = Snapshot.getAsObject()->getObject("heap");
+    ASSERT_TRUE(H);
+    EXPECT_EQ(H->getString("live"), (llvm::StringRef(Mode) == "16" ||
+                                     (Mode[1] == 0 && Mode[0] <= '4'))
+                                        ? "0x0"
+                                        : "0x1");
+  }
+  for (auto [From, To] : {std::pair{"\"alignment\":64", "\"alignment\":48"},
+                          {"\"size\":4096", "\"size\":42"},
+                          {"\"capacity\":128", "\"capacity\":32"},
+                          {"\"dataref\":", "\"missing\":"},
+                          {"\"users\":", "\"cloned_field\":"}}) {
+    std::string Bad = Options + "0]";
+    Bad.replace(Bad.rfind(From), llvm::StringRef(From).size(), To);
+    auto Scene = create("skb_alloc-O2.ko", Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
+std::string receivePacketLayout(bool Small) {
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":64,"len":24,"data_len":28,"tail":40,"end":44,"head":48,"data":52})"
+          : R"(,"sk_buff_layout":{"size":96,"len":48,"data_len":52,"tail":64,"end":68,"head":72,"data":80})";
+  const std::string Fields =
+      Small
+          ? R"({"dev":8,"sk":12,"_skb_refdst":16,"destructor":20,"cloned":32,"active_extensions":33,"transport_header":34,"mac_header":36,"truesize":56,"users":60,"shared_size":24,"dataref":4})"
+          : R"({"dev":16,"sk":24,"_skb_refdst":32,"destructor":40,"cloned":56,"active_extensions":57,"transport_header":58,"mac_header":60,"truesize":88,"users":92,"shared_size":32,"dataref":8})";
+  return Layout + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields;
+}
+
+TEST_P(LinuxKernelExecution, PacketPurgeValidatesAllOwnersBeforeRelease) {
+  checkPacketPurge();
+}
+
+TEST_P(LinuxI386Execution, PacketPurgeValidatesAllOwnersBeforeRelease) {
+  checkPacketPurge();
+}
+
+void LinuxKernelExecution::checkPacketPurge() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Start =
+      R"(,"symbol":"guest_packet_purge","spinlock_layout":"qspinlock")";
+  const auto Options =
+      Start + R"(,"heap":{"size":4096,"fill":165})" +
+      receivePacketLayout(Small) +
+      R"(,"capacities":[{"size":42,"capacity":128}],"netdev":{"padding":64,"capacities":[{"size":43,"capacity":256,"head_frag":true}]}},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Empty : {false, true}) {
+      auto Scene = create(Fixture, Empty ? Start + R"(,"arguments":[7])"
+                                         : Options + "0]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), "0x2A");
+      if (!Empty) {
+        const auto *Heap = O.getObject("heap");
+        ASSERT_TRUE(Heap);
+        EXPECT_EQ(Heap->getString("live"), "0x0");
+        EXPECT_EQ(Heap->getString("frees"), "0xC");
+        EXPECT_EQ(Heap->getString("allocations"), "0xC");
+      }
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{1u, "exclusive sk_buff"},
+                           {2u, "purge backlink"},
+                           {3u, "purge chain length"},
+                           {4u, "original linear storage"},
+                           {5u, "head overlaps"},
+                           {6u, "live __alloc_skb"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene =
+        create("skb_alloc-O2.ko", Options + std::to_string(Mode) + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &R = *Scene->Run;
+    auto Stop = llvm::cantFail(R.run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto *Heap = Snapshot.getAsObject()->getObject("heap");
+    ASSERT_TRUE(Heap);
+    EXPECT_EQ(Heap->getString("live"), "0x3");
+    EXPECT_EQ(Heap->getString("frees"), "0x0");
+    const unsigned W = Small ? 4 : 8;
+    auto First = llvm::cantFail(R.readMemory(HeapBase, 2 * W));
+    auto Head = Small ? read32le(First.data() + W) : read64le(First.data() + W);
+    ASSERT_NE(Head, 0u);
+    auto Links = llvm::cantFail(R.readMemory(Head, 2 * W + 4));
+    EXPECT_EQ(Small ? read32le(Links.data()) : read64le(Links.data()),
+              HeapBase);
+    EXPECT_EQ(read32le(Links.data() + 2 * W), Mode == 3 ? 2u : 3u);
+  }
+}
+
+TEST_P(LinuxKernelExecution, PacketReleaseHonorsGuestInterruptMask) {
+  checkPacketRelease();
+}
+
+TEST_P(LinuxI386Execution, PacketReleaseHonorsGuestInterruptMask) {
+  checkPacketRelease();
+}
+
+void LinuxKernelExecution::checkPacketRelease() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":112,"len":72,"data_len":76,"tail":88,"end":92,"head":96,"data":100})"
+          : R"(,"sk_buff_layout":{"size":144,"len":96,"data_len":100,"tail":112,"end":116,"head":120,"data":128})";
+  const std::string Fields =
+      Small
+          ? R"({"sk":12,"_skb_refdst":64,"destructor":68,"cloned":80,"active_extensions":81,"transport_header":82,"mac_header":84,"truesize":104,"users":108,"shared_size":24,"dataref":4)"
+          : R"({"sk":24,"_skb_refdst":80,"destructor":88,"cloned":104,"active_extensions":105,"transport_header":106,"mac_header":108,"truesize":136,"users":140,"shared_size":32,"dataref":8)";
+  auto Options = [&](std::string CB, unsigned Mode) {
+    return R"(,"symbol":"guest_packet_release","heap":{"fill":165,"size":4096})" +
+           Layout + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields +
+           CB +
+           R"(},"capacities":[{"size":42,"capacity":128}]},"arguments":[)" +
+           std::to_string(Mode) + "]";
+  };
+  const std::string Control = Small ? R"(,"cb":16)" : R"(,"cb":32)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (unsigned Mode : {0u, 1u, 4u}) {
+      auto Scene = create(Fixture, Options(Mode == 1 ? "" : Control, Mode));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Mode == 4 ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      const auto *Queue = Allocator->getObject("tx_completion");
+      if (Mode == 1) {
+        EXPECT_FALSE(Queue);
+      } else {
+        ASSERT_TRUE(Queue);
+        EXPECT_EQ(Queue->getInteger("pending"), Mode == 4 ? 8 : 4);
+        ASSERT_TRUE(Queue->getString("head"));
+        EXPECT_NE(Queue->getString("head"), "0x0");
+      }
+      const auto *Heap = O.getObject("heap");
+      ASSERT_TRUE(Heap);
+      EXPECT_EQ(Heap->getString("live"), Mode == 1   ? "0x0"
+                                         : Mode == 4 ? "0x8"
+                                                     : "0x4");
+      EXPECT_EQ(Heap->getString("failed"), Mode == 4 ? "0x1" : "0x0");
+      EXPECT_EQ(Heap->getString("frees"), "0x2");
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{0u, "layout.cb"},
+                           {2u, "exclusive sk_buff"},
+                           {3u, "live __alloc_skb"}}) {
+    auto Scene = create("skb_alloc-O2.ko", Options(Mode ? Control : "", Mode));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+  for (auto Bad : {R"(,"cb":4)", R"(,"cb":33)", R"(,"cb":64)"}) {
+    auto Scene = create("skb_alloc-O2.ko", Options(Bad, 0));
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, ReceivePacketAllocationReservesHeadroom) {
+  checkReceivePackets();
+}
+
+TEST_P(LinuxI386Execution, ReceivePacketAllocationReservesHeadroom) {
+  checkReceivePackets();
+}
+
+void LinuxKernelExecution::checkReceivePackets() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  auto Options =
+      R"(,"symbol":"guest_netdev_cycle","heap":{"size":4096,"fill":165})" +
+      receivePacketLayout(Small) +
+      R"(,"netdev":{"padding":64,"capacities":[{"size":42,"capacity":256,"head_frag":false},{"size":43,"capacity":256,"head_frag":true},{"size":4096,"capacity":4352,"head_frag":true}]}},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Exhausted : {false, true}) {
+      auto Scene = create(Fixture, Options + (Exhausted ? "3]" : "0]"));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Exhausted ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      ASSERT_TRUE(Allocator->getObject("netdev"));
+      EXPECT_EQ(Allocator->getObject("netdev")->getInteger("padding"), 64);
+      const auto *H = O.getObject("heap");
+      ASSERT_TRUE(H);
+      EXPECT_EQ(H->getString("live"), "0x0");
+      EXPECT_EQ(H->getString("frees"), Exhausted ? "0x0" : "0x2");
+    }
+  }
+  for (auto [Mode, Why] :
+       {std::pair{"1", "missing __netdev_alloc_skb capacity"},
+        {"2", "exclusive sk_buff"}}) {
+    auto Scene = create("skb_alloc-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+  for (auto [From, To] : {std::pair{"\"padding\":64", "\"padding\":24"},
+                          {"\"size\":43", "\"size\":42"},
+                          {"\"capacity\":256", "\"capacity\":64"},
+                          {"\"head_frag\":true", "\"head_frag\":1"},
+                          {"\"dev\":", "\"unknown\":"}}) {
+    std::string Bad = Options + "0]";
+    Bad.replace(Bad.rfind(From), llvm::StringRef(From).size(), To);
+    auto Scene = create("skb_alloc-O2.ko", Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
 TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
   checkPacketCursors();
 }
@@ -9518,6 +10424,79 @@ void LinuxKernelExecution::checkPacketCursors() {
   }
 }
 
+TEST_P(LinuxKernelExecution, PacketCopyUsesHeadroomAndTheLinearPrefix) {
+  checkPacketCopy();
+}
+
+TEST_P(LinuxI386Execution, PacketCopyUsesHeadroomAndTheLinearPrefix) {
+  checkPacketCopy();
+}
+
+void LinuxKernelExecution::checkPacketCopy() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  for (auto Fixture : {"skb-O0.ko", "skb-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene =
+        create(Fixture, std::string(Small ? PacketLayoutI386 : PacketLayout) +
+                            R"(,"symbol":"guest_packet","arguments":[9])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    // Three full headers, three length-only checks and 11 bytes each way.
+    EXPECT_EQ(O.getString("helper_bytes"), Small ? "0x6A" : "0x82");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("skb_copy_bits"), "0x6");
+  }
+}
+
+TEST_P(LinuxKernelExecution, NetlinkAttributesKeepPayloadAndCheckTailroom) {
+  checkPacketAttributes();
+}
+
+TEST_P(LinuxI386Execution, NetlinkAttributesKeepPayloadAndCheckTailroom) {
+  checkPacketAttributes();
+}
+
+void LinuxKernelExecution::checkPacketAttributes() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  auto Options = std::string(Small ? PacketLayoutI386 : PacketLayout) +
+                 R"(,"symbol":"guest_attributes","arguments":[)";
+  for (auto Fixture : {"skb-O0.ko", "skb-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, Options + "0]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("nla_put"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_put_64bit"), "0x1");
+    EXPECT_EQ(Calls->getString("nla_put_nohdr"), "0x2");
+    EXPECT_EQ(Calls->getString("nla_reserve"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_reserve_64bit"), "0x1");
+    EXPECT_EQ(Calls->getString("nla_reserve_nohdr"), "0x1");
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "attribute length"},
+                           {"2", "attribute length"},
+                           {"3", "source is not readable"},
+                           {"4", "overlapping netlink attribute"},
+                           {"5", "linear sk_buff"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("skb-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+}
+
 TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
   checkPacketCursorRefusals();
 }
@@ -9535,7 +10514,12 @@ void LinuxKernelExecution::checkPacketCursorRefusals() {
                            {"5", "linear sk_buff"},
                            {"6", "length overflow"},
                            {"7", "invalid sk_buff address"},
-                           {"8", "data_len exceeds len"}}) {
+                           {"8", "data_len exceeds len"},
+                           {"10", "headroom"},
+                           {"11", "fragmented data"},
+                           {"12", "nonnegative int lengths"},
+                           {"13", "overlapping skb_copy_bits"},
+                           {"14", "destination is not writable"}}) {
     SCOPED_TRACE(Mode);
     auto Scene =
         create("skb-O2.ko",
@@ -9736,6 +10720,72 @@ void LinuxKernelExecution::checkPacketQueueRefusals() {
   Reject(4, B, 64, A, "chain");
 }
 
+TEST_P(LinuxKernelExecution, RCUReadNestingTracksTheCurrentTask) {
+  checkRCURead();
+}
+
+TEST_P(LinuxI386Execution, RCUReadNestingTracksTheCurrentTask) {
+  checkRCURead();
+}
+
+void LinuxKernelExecution::checkRCURead() {
+  const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
+  const std::string Task =
+      Arm ? R"(,"current_task":{"size":4096},"rcu_read":{"task":"current_task")"
+          : R"(,"heap":{"size":4096,"fill":0},"rcu_read":{"task":"0x60000000")";
+  const auto Start = R"(,"symbol":"guest_rcu")" + Task;
+  const auto Options =
+      Start + R"(,"nesting_offset":16,"special_offset":20},"arguments":[)" +
+      (Arm ? "0," : R"("0x60000000",)");
+  for (auto Fixture : {"rcu-O0.ko", "rcu-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (unsigned Mode = 0; Mode <= 4; ++Mode) {
+      SCOPED_TRACE(Mode);
+      auto Scene = create(Fixture, Options + std::to_string(Mode) + "]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      if (Mode) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+        EXPECT_NE(Stop.Diagnostic.find(Mode == 4 ? "rcu_read_unlock_special"
+                                                 : "rcu_read_lock_nesting"),
+                  std::string::npos)
+            << Stop.Diagnostic;
+      } else {
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      }
+      auto Snapshot = report(*Scene);
+      const auto &O = *Snapshot.getAsObject();
+      const auto *Reader = O.getObject("rcu_read");
+      ASSERT_TRUE(Reader);
+      uint64_t Base = 0;
+      ASSERT_FALSE(
+          Reader->getString("task").value_or("").getAsInteger(0, Base));
+      if (Arm)
+        EXPECT_EQ(O.getString("current_task_base"), Reader->getString("task"));
+      else
+        EXPECT_EQ(Base, HeapBase);
+      EXPECT_EQ(Reader->getInteger("nesting_offset"), 16);
+      EXPECT_EQ(Reader->getInteger("special_offset"), 20);
+      auto Bytes = llvm::cantFail(Scene->Run->readMemory(Base + 16, 8));
+      constexpr uint32_t Depth[] = {0, 0, 0x3fffffff, UINT32_MAX, 1};
+      EXPECT_EQ(read32le(Bytes.data()), Depth[Mode]);
+      EXPECT_EQ(read32le(Bytes.data() + 4), Mode == 4 ? 1u : 0u);
+      if (!Mode)
+        EXPECT_EQ(O.getString("return_value"), "0x2A");
+    }
+  }
+  for (auto Bad :
+       {R"(,"nesting_offset":16})",
+        R"(,"nesting_offset":14,"special_offset":20})",
+        R"(,"nesting_offset":16,"special_offset":16})",
+        R"(,"nesting_offset":16,"special_offset":65536})",
+        R"(,"nesting_offset":16,"special_offset":20},"mutex_owner":8192)"}) {
+    auto Scene = create("rcu-O2.ko", Start + Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
 TEST_P(LinuxKernelExecution, WaitEventChecksTaskStateAndQueueOwnership) {
   checkWaitEvent();
 }
@@ -9802,6 +10852,83 @@ void LinuxKernelExecution::checkWaitEvent() {
                                                     : "0x4");
     EXPECT_EQ(E->getInteger("state"), Mode >= 7 && Mode < 11 ? 1 : 0);
   }
+}
+
+TEST_P(LinuxKernelExecution, WaitEventDistinguishesTimeExpiryFromWakes) {
+  checkTimedWait();
+}
+TEST_P(LinuxI386Execution, WaitEventDistinguishesTimeExpiryFromWakes) {
+  checkTimedWait();
+}
+
+void LinuxKernelExecution::checkTimedWait() {
+  auto Create = [&](const char *File, unsigned Mode) {
+    std::string Fields = R"(,"symbol":"guest_timed_wait","arguments":[)";
+    Fields += std::to_string(Mode);
+    Fields += R"(],"heap":{"size":4096,"fill":0},"spinlock_layout":"qspinlock",
+      "jiffies":7,"monotonic_ns":1,
+      "wait_event":{"task":"0x60000000","state_offset":16,
+      "wake_function":"0x51000200","prepare":[)";
+    Fields += Mode == 1 || Mode == 3 ? R"({"state":1,"resume":"timeout"},)"
+                                     : R"({"state":1,"resume":"event"},)";
+    Fields += R"({"state":1,"resume":"timeout"},{"state":1},
+         {"state":258,"resume":"signal"},{"state":258,"interrupted":true}]})";
+    if (Mode != 5) {
+      Fields +=
+          R"(,"delays":[{"op":"schedule_timeout","timeout":5,"elapsed_ns":20,"ticks":2,"state":)";
+      Fields += Mode == 4 ? "2" : "1";
+      Fields +=
+          R"(},{"op":"schedule_timeout","timeout":3,"elapsed_ns":40,"ticks":4,"state":1},
+        {"op":"schedule_timeout","timeout":3,"elapsed_ns":10,"ticks":1,"state":258}])";
+    }
+    return create(File, Fields);
+  };
+  for (auto File : {"wait_event-O0.ko", "wait_event-O2.ko"}) {
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x47");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 14u);
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x3");
+    const auto *W = O.getObject("wait_event");
+    ASSERT_TRUE(W);
+    EXPECT_EQ(W->getString("consumed"), "0x5");
+    EXPECT_EQ(W->getString("active_entry"), "0x0");
+    EXPECT_EQ(W->getInteger("state"), 0);
+    for (auto Key : {"event_wakes", "signal_wakes", "timeout_wakes", "finishes",
+                     "interruptions"})
+      EXPECT_EQ(W->getString(Key), "0x1") << Key;
+  }
+  const char *Errors[] = {"", "requires an expired", "callback mismatch",
+                          "requires an expired", "state disagrees"};
+  for (unsigned Mode = 1; Mode < std::size(Errors); ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("wait_event-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.State, ExecutionRunState::Failed) << Stop.Diagnostic;
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x0");
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x1");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 7u);
+    const auto *W = O.getObject("wait_event");
+    ASSERT_TRUE(W);
+    EXPECT_EQ(W->getInteger("state"), 1);
+    EXPECT_NE(W->getString("active_entry"), "0x0");
+    EXPECT_EQ(W->getString("timeout_wakes"), "0x0");
+  }
+  auto Missing = Create("wait_event-O2.ko", 5);
+  ASSERT_FALSE(bool(Missing));
+  EXPECT_NE(
+      llvm::toString(Missing.takeError()).find("requires schedule_timeout"),
+      std::string::npos);
 }
 
 TEST_P(LinuxKernelExecution, WaitEventResumesOnlyRecordedCalls) {
@@ -11794,6 +12921,176 @@ void LinuxKernelExecution::checkIOMappings() {
   }
 }
 
+TEST_P(LinuxKernelExecution, FirmwareCallbacksResumeTheCorrectGate) {
+  checkFirmwareCallbacks();
+}
+TEST_P(LinuxI386Execution, FirmwareCallbacksResumeTheCorrectGate) {
+  checkFirmwareCallbacks();
+}
+
+void LinuxKernelExecution::checkFirmwareCallbacks() {
+  const std::string Prefix =
+      R"({"op":"request_firmware_nowait","name":"radio.bin",
+    "device":"0x5a00","uevent":true,"callback":"fw_received",)";
+  const std::string Start = Prefix + R"("gfp":"0xdc0",)";
+  const std::string Early = Start + R"("delivery":"before_return",)";
+  const std::string Wait =
+      Start + R"("delivery":"on_wait","completion":"0x60000000",)";
+  const std::string Data = R"("bytes_hex":"00FF2A"})";
+  const std::string Missing = R"("missing":true})";
+  auto Fields = [](const std::string &Rows, int Later, int Timeout = 73) {
+    return R"(,"symbol":"guest_fwasync","spinlock_layout":"qspinlock","heap":{"size":4096,"fill":0},"arguments":["0x60000000",)" +
+           std::to_string(Later) + "," + std::to_string(Timeout) +
+           R"(],"firmware":[)" + Rows + "]";
+  };
+  for (auto File : {"fwasync-O0.ko", "fwasync-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, int Later, int Timeout,
+                     llvm::StringRef Expected) {
+      auto Scene = create(File, Fields(Rows, Later, Timeout));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Expected);
+      const auto *F = O.getObject("firmware");
+      ASSERT_TRUE(F);
+      EXPECT_EQ(F->getString("requests"), "0x1");
+      EXPECT_EQ(F->getString("async_requests"), "0x1");
+      EXPECT_EQ(F->getString("consumed"), "0x1");
+      EXPECT_EQ(F->getString("active"), "0x0");
+      EXPECT_EQ(F->getBoolean("pending"), false);
+      EXPECT_EQ(F->getString("released"), Expected == "0x2A" ? "0x1" : "0x0");
+      EXPECT_EQ(F->getString("missing"), Expected == "0x2B" ? "0x1" : "0x0");
+      EXPECT_EQ(F->getString("rejected"), Expected == "0x2C" ? "0x1" : "0x0");
+      EXPECT_EQ(F->getString("callbacks"), Expected == "0x2C" ? "0x0" : "0x1");
+    };
+    Check(Early + Data, 0, 17, "0x2A");
+    Check(Early + Missing, 0, 0, "0x2B");
+    Check(Wait + R"("context":"0x60000000",)" + Data, 1, 73, "0x2A");
+    Check(Wait + Missing, 1, 0, "0x2B");
+    Check(Start + R"("errno":12})", 0, 0, "0x2C");
+    auto Scene = create(
+        File, R"(,"symbol":"guest_static_async","spinlock_layout":"qspinlock",
+      "firmware":[{"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00",
+      "uevent":true,"gfp":"0xdc0","callback":"fw_received","delivery":"on_wait",
+      "completion_symbol":"fw_done","bytes_hex":"00ff2a"}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+  }
+  for (const auto &Bad : std::vector<std::string>{
+           Start + Data, Early + R"("completion":8,)" + Data,
+           Early + R"("missing":false})", Early + R"("missing":true,)" + Data,
+           Start + R"("delivery":"on_wait",)" + Data,
+           Start + R"("delivery":"on_wait","completion":9,)" + Data,
+           Wait + R"("completion_symbol":"fw_done",)" + Data,
+           Early + R"("completion_symbol":"fw_done",)" + Data,
+           Start + R"("delivery":"before_return","errno":5})",
+           Prefix + R"("gfp":"0x100000000","errno":5})",
+           Start + R"("errno":12,"missing":true})"}) {
+    SCOPED_TRACE(Bad);
+    auto Scene = create("fwasync-O2.ko", Fields(Bad, 0));
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Wrong : std::vector<std::string>{
+          Prefix + R"("gfp":1,"errno":12})", Early + R"("context":0,)" + Data,
+          R"({"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00","uevent":false,"callback":"fw_received","gfp":"0xdc0","errno":12})",
+          R"({"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00","uevent":true,"callback":"guest_submit","gfp":"0xdc0","errno":12})"}) {
+    auto Scene = create("fwasync-O2.ko", Fields(Wrong, 0));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    auto Snapshot = report(*Scene);
+    const auto *F = Snapshot.getAsObject()->getObject("firmware");
+    ASSERT_TRUE(F);
+    EXPECT_EQ(F->getString("consumed"), "0x0");
+    EXPECT_EQ(F->getString("callbacks"), "0x0");
+    EXPECT_EQ(F->getBoolean("pending"), false);
+  }
+}
+
+TEST_P(LinuxKernelExecution, BufferedFirmwareKeepsCallerOwnership) {
+  checkFirmwareBuffers();
+}
+TEST_P(LinuxI386Execution, BufferedFirmwareKeepsCallerOwnership) {
+  checkFirmwareBuffers();
+}
+
+void LinuxKernelExecution::checkFirmwareBuffers() {
+  const std::string Heap = R"(,"heap":{"size":4096,"fill":165})";
+  for (auto Fixture : {"fwbuf-O0.ko", "fwbuf-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, Heap + R"(,"symbol":"guest_fwbuf",
+      "arguments":["0x60000000"],"firmware":[
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"eeprom","size":7,"bytes_hex":"0081FF"},
+      {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom","size":4,"offset":"0x12345678","bytes_hex":"0A80"},
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"absent","size":8,"errno":2}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *F = O.getObject("firmware");
+    ASSERT_TRUE(F);
+    EXPECT_EQ(F->getString("requests"), "0x3");
+    EXPECT_EQ(F->getString("consumed"), "0x3");
+    EXPECT_EQ(F->getString("active"), "0x0");
+    EXPECT_EQ(F->getString("released"), "0x2");
+    EXPECT_EQ(F->getString("reserved_bytes"), "0x2000");
+    EXPECT_EQ(F->getString("buffer_requests"), "0x3");
+    EXPECT_EQ(F->getString("copied_bytes"), "0x5");
+    auto Data = llvm::cantFail(Scene->Run->readMemory(0x60000000, 8));
+    EXPECT_EQ(llvm::toHex(Data), "A500812A80A5A5A5");
+  }
+  const std::string Spec =
+      Heap + R"(,"symbol":"guest_fwbuf_request","firmware":[
+    {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom","size":8,"offset":17,"bytes_hex":"1122"}])";
+  for (const char *Args :
+       {R"(["0x60000000","0x60000040",8,18])",
+        R"(["0x60000000","0x60000040",7,17])",
+        R"(["0x60000000","0x60000003",8,17])",
+        R"(["0x60000003","0x60000000",8,17])",
+        R"(["0x60000000","0x60000ffc",8,17])", R"(["0x60000000",0,8,17])",
+        R"([0,"0x60000040",8,17])"}) {
+    SCOPED_TRACE(Args);
+    auto Scene = create("fwbuf-O2.ko", Spec + R"(,"arguments":)" + Args);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(E.State, ExecutionRunState::Failed);
+    auto Snapshot = report(*Scene);
+    auto *F = Snapshot.getAsObject()->getObject("firmware");
+    ASSERT_TRUE(F);
+    EXPECT_EQ(F->getString("consumed"), "0x0");
+    EXPECT_EQ(F->getString("copied_bytes"), "0x0");
+    EXPECT_EQ(F->getString("active"), "0x0");
+    for (uint64_t Addr : {0x60000000, 0x60000040, 0x60000ffc}) {
+      auto Data = llvm::cantFail(Scene->Run->readMemory(Addr, 4));
+      EXPECT_EQ(llvm::toHex(Data), "A5A5A5A5");
+    }
+  }
+  for (
+      const char *Bad :
+      {R"({"op":"request_firmware","device":0,"name":"a","size":2,"errno":2})",
+       R"({"op":"request_firmware_into_buf","device":0,"name":"a","size":0,"errno":2})",
+       R"({"op":"request_firmware_into_buf","device":0,"name":"a","size":1,"bytes_hex":"12AA"})",
+       R"({"op":"request_firmware_into_buf","device":0,"name":"a","size":3,"offset":0,"errno":2})",
+       R"({"op":"request_partial_firmware_into_buf","device":0,"name":"a","size":3,"errno":2})",
+       R"({"op":"request_partial_firmware_into_buf","device":0,"name":"a","offset":3,"errno":2})"}) {
+    auto Scene =
+        create("fwbuf-O2.ko",
+               Heap + R"(,"symbol":"guest_fwbuf","firmware":[)" + Bad + "]");
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
 TEST_P(LinuxKernelExecution, FirmwareRequestsPreserveSeparateLifetimes) {
   checkFirmwareRequests();
 }
@@ -12193,6 +13490,205 @@ TEST_P(LinuxKernelExecution,
   ASSERT_FALSE(bool(Conflict));
   EXPECT_NE(llvm::toString(Conflict.takeError()).find("without kernel_id"),
             std::string::npos);
+}
+
+TEST_P(LinuxKernelExecution, ScheduleTimeoutChecksAndRestoresTheCaller) {
+  checkScheduleTask();
+}
+TEST_P(LinuxI386Execution, ScheduleTimeoutChecksAndRestoresTheCaller) {
+  checkScheduleTask();
+}
+
+void LinuxKernelExecution::checkScheduleTask() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Start =
+      R"(,"symbol":"guest_schedule","jiffies":1,"monotonic_ns":3,
+    "heap":{"size":4096,"fill":165},"delays":[
+      {"op":"schedule_timeout","timeout":5,"elapsed_ns":70,"ticks":2,"state":1}])";
+  const std::string Task =
+      R"(,"schedule_task":{"task":"0x60000000","state_offset":16)";
+  for (auto Fixture : {"delay-O0.ko", "delay-O2.ko"}) {
+    for (unsigned Width : {4u, 8u}) {
+      if (Small && Width == 8)
+        continue;
+      auto Scene = create(Fixture, Start + Task + R"(,"state_size":)" +
+                                       std::to_string(Width) +
+                                       R"(},"arguments":["0x60000010",)" +
+                                       std::to_string(Width) + ",1,5]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto E = Scene->Run->run();
+      ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
+      ASSERT_EQ(E->Reason, Reason::Completed) << E->Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), "0x3");
+      EXPECT_EQ(O.getString("monotonic_ns"), "0x49");
+      EXPECT_EQ(word(*Scene->Run, JiffiesBase), 3u);
+      EXPECT_EQ(word(*Scene->Run, HeapBase + 16),
+                Small || Width == 8 ? 0 : 0xa5a5a5a500000000ULL);
+    }
+  }
+  for (bool ReadOnly : {false, true}) {
+    auto Fields = ReadOnly ? R"(,"schedule_task":{"task":)" +
+                                 std::to_string(JiffiesBase) +
+                                 R"(,"state_offset":0},"arguments":[0,0,0,5])"
+                           : Task + R"(},"arguments":["0x60000010",4,2,5])";
+    auto Scene = create("delay-O2.ko", Start + Fields);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = Scene->Run->run();
+    ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
+    ASSERT_EQ(E->State, ExecutionRunState::Failed);
+    EXPECT_NE(
+        E->Diagnostic.find(ReadOnly ? "not writable"
+                                    : "unexpected schedule_timeout task state"),
+        std::string::npos)
+        << E->Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x3");
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x0");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 1u);
+    if (!ReadOnly)
+      EXPECT_EQ(uint32_t(word(*Scene->Run, HeapBase + 16)), 2u);
+  }
+  for (const auto &Fields : {Start, Start + Task + R"(,"state_size":2})",
+                             Start + Task + R"(},"mutex_owner":"0x60000100")",
+                             Start + Task + R"(,"wake_function":1})",
+                             R"(,"symbol":"guest_schedule")" + Task + "}"}) {
+    auto Invalid = create("delay-O2.ko", Fields);
+    ASSERT_FALSE(bool(Invalid)) << Fields;
+    llvm::consumeError(Invalid.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, InterruptibleSleepReturnsMilliseconds) {
+  checkInterruptibleSleep();
+}
+TEST_P(LinuxI386Execution, InterruptibleSleepReturnsMilliseconds) {
+  checkInterruptibleSleep();
+}
+
+void LinuxKernelExecution::checkInterruptibleSleep() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Fields = R"(,"symbol":"guest_interruptible_series",
+    "jiffies":"0xffffffffffffffff","monotonic_ns":3,"tick_hz":250,
+    "delays":[
+      {"op":"msleep_interruptible","msecs":7,"elapsed_ns":4000000,"ticks":1,"remaining_ticks":2},
+      {"op":"msleep_interruptible","msecs":7,"elapsed_ns":0,"ticks":0,"remaining_ticks":3},
+      {"op":"msleep_interruptible","msecs":12,"elapsed_ns":16000000,"ticks":4,"remaining_ticks":0}])";
+  for (auto File : {"delay-O0.ko", "delay-O2.ko"}) {
+    auto Scene = create(File, Fields + (Small ? R"(,"msleep_extra_tick":true)"
+                                              : R"(,"gki":"android15-6.6")"));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x3");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 4u);
+  }
+  const std::string Call = R"(,"symbol":"guest_interruptible")";
+  const std::string Start =
+      R"(,"delays":[{"op":"msleep_interruptible","msecs":10,"elapsed_ns":4000000,)";
+  auto Partial = Call + Start + R"("ticks":1,"remaining_ticks":2}])";
+  auto Base = Partial + R"(,"tick_hz":300,"jiffies":7)";
+  auto Valid =
+      create("delay-O2.ko", Base + (Small ? "" : R"(,"gki":"android16-6.12")"));
+  ASSERT_TRUE(bool(Valid)) << llvm::toString(Valid.takeError());
+  auto Stop = llvm::cantFail(Valid->Run->run());
+  ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+  EXPECT_EQ(report(*Valid).getAsObject()->getString("return_value"), "0x7");
+  for (
+      const auto &Bad :
+      {Fields, Base + R"(,"msleep_extra_tick":true)",
+       Base + R"(,"msleep_extra_tick":1)",
+       Call + R"(,"msleep_extra_tick":false)", Partial + R"(,"tick_hz":300)",
+       Partial + R"(,"jiffies":2)",
+       Call + Start + R"("ticks":8}],"tick_hz":250,"jiffies":7)",
+       Call + Start +
+           R"("ticks":0,"remaining_ticks":4}],"jiffies":7,"tick_hz":250)",
+       Call +
+           R"(,"delays":[{"op":"msleep","msecs":0,"remaining_ticks":0,"elapsed_ns":0}])"}) {
+    auto Invalid = create("delay-O0.ko", Bad);
+    ASSERT_FALSE(bool(Invalid)) << Bad;
+    llvm::consumeError(Invalid.takeError());
+  }
+  if (!Small) {
+    auto Conflict =
+        create("delay-O0.ko",
+               Base + R"(,"gki":"android16-6.12","msleep_extra_tick":false)");
+    ASSERT_FALSE(bool(Conflict));
+    EXPECT_NE(llvm::toString(Conflict.takeError()).find("choose gki"),
+              std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, TimeoutWrappersReturnRemainingGuestTicks) {
+  checkTimeouts();
+}
+TEST_P(LinuxI386Execution, TimeoutWrappersReturnRemainingGuestTicks) {
+  checkTimeouts();
+}
+
+void LinuxKernelExecution::checkTimeouts() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Forever = I386 ? "0x7fffffff" : "0x7fffffffffffffff";
+  const std::string TooLarge = I386 ? "0x80000000" : "0x8000000000000000";
+  for (auto Fixture : {"delay-O0.ko", "delay-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(
+        Fixture, R"(,"symbol":"guest_timeouts",
+      "jiffies":"0xfffffffffffffffe","monotonic_ns":9,
+      "delays":[
+        {"op":"schedule_timeout_interruptible","timeout":5,"elapsed_ns":12000000,"ticks":3},
+        {"op":"schedule_timeout_uninterruptible","timeout":2,"elapsed_ns":12000000,"ticks":3},
+        {"op":"schedule_timeout_killable","timeout":0,"elapsed_ns":0,"ticks":0},
+        {"op":"schedule_timeout_idle","timeout":")" +
+                     Forever + R"(","elapsed_ns":2,"ticks":"0x100000002"}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = Scene->Run->run();
+    ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
+    ASSERT_EQ(E->Reason, Reason::Completed) << E->Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    EXPECT_EQ(O.getString("jiffies"), "0x100000006");
+    ASSERT_TRUE(O.getObject("delays"));
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x4");
+  }
+
+  const std::string Fields = R"(,"symbol":"guest_timeout","monotonic_ns":7)";
+  const std::string Start =
+      R"(,"jiffies":19,"delays":[{"op":"schedule_timeout_interruptible","elapsed_ns":1,)";
+  for (
+      const std::string &Invalid :
+      {Start + R"("timeout":")" + TooLarge + R"(","ticks":0}])",
+       Start + R"("timeout":1,"ticks":")" + TooLarge + R"("}])",
+       Start + R"("timeout":1,"state":1,"ticks":1}])",
+       Start + R"("timeout":1}])",
+       std::string(
+           R"(,"delays":[{"op":"schedule_timeout_idle","timeout":3,"elapsed_ns":1}])")}) {
+    auto Scene = create("delay-O0.ko", Fields + Invalid);
+    ASSERT_FALSE(bool(Scene)) << Invalid;
+    llvm::consumeError(Scene.takeError());
+  }
+
+  for (auto Args : {"[0,2]", "[1,1]"}) {
+    auto Scene = create("delay-O2.ko",
+                        Fields + Start +
+                            R"("timeout":1,"ticks":1}],"arguments":)" + Args);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = Scene->Run->run();
+    ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
+    EXPECT_EQ(E->State, ExecutionRunState::Failed);
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    ASSERT_TRUE(O.getObject("delays"));
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x0");
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x7");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 19u);
+  }
 }
 
 TEST_P(LinuxKernelExecution, DelaysAdvanceObservedClocksAndReadOnlyTicks) {
@@ -15371,6 +16867,228 @@ TEST(LinuxKernelMapping, FlatArm64SeparatesAnalysisAndGuestAddresses) {
   ASSERT_FALSE(bool(BigEndian));
   EXPECT_NE(llvm::toString(BigEndian.takeError()).find("little-endian"),
             std::string::npos);
+}
+
+TEST(LinuxKernelMapping, SplitsLegacyArm64EFIOnlyAtProvenBoundaries) {
+  constexpr uint64_t Link = 0xffffffc000080000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0;
+  Image.Raw.assign(0x8000, 0);
+  auto *H = Image.Raw.data();
+  write32le(H, 0x91005a4d);
+  write32le(H + 4, 0x140003ff);
+  write64le(H + 8, 0x80000);
+  write64le(H + 16, 0x9000);
+  write32le(H + 56, 0x644d5241);
+  write32le(H + 0x1000, 0xd65f03c0);
+  write32le(H + 0x5800, 0xd65f03c0);
+  H[0x7000] = 42;
+  auto &Header = Image.addSegment("<PE headers>", 0, 0x1000);
+  Header.Flags = SegmentFlags::Readable;
+  Header.FileSz = Header.Size;
+  Header.Data.assign(H, H + Header.FileSz);
+  auto &Text = Image.addSegment(".text", 0x1000, 0x8000);
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Writable |
+               SegmentFlags::Executable;
+  Text.FileOff = 0x1000;
+  Text.FileSz = 0x7000;
+  Text.Data.assign(H + Text.FileOff, H + Image.Raw.size());
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->LinkedTextBase = Link;
+  // The init boundary itself need not be a published text label.
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x5040, 0x5800};
+  Meta->ReadOnlyData = {0x3000, 0x4000};
+  Meta->LinkerAddresses[0x5000].Name = "_sinittext";
+  Meta->LinkerAddresses[0x5804].Name = "_einittext";
+  Meta->LinkerAddresses[0x7000].Name = "init_thread_union";
+  Meta->EmbeddedData.emplace_back(0x7000, 0x1000);
+  Image.AArch64LinuxKernel = Meta;
+
+  auto Plan = mapKernelImage(Image, 0x9000);
+  ASSERT_TRUE(bool(Plan)) << llvm::toString(Plan.takeError());
+  const auto &Regions = Plan->Image.Regions;
+  ASSERT_EQ(Regions.size(), 6u);
+  const uint64_t Starts[] = {0, 0x1000, 0x3000, 0x5000, 0x6000, 0x7000};
+  const unsigned Flags[] = {Read,           Read | Execute, Read,
+                            Read | Execute, Read,           Read | Write};
+  for (size_t I = 0; I < Regions.size(); ++I) {
+    EXPECT_EQ(Regions[I].Address, Link + Starts[I]);
+    EXPECT_EQ(Regions[I].Permissions, Flags[I]);
+  }
+  ASSERT_EQ(Regions.back().Bytes.size(), 0x2000u);
+  EXPECT_EQ(Regions.back().Bytes[0], 42u);
+  EXPECT_EQ(Regions.back().Bytes[0x1000], 0u);
+  const auto &Layout = static_cast<const KernelLayout &>(*Plan->RuntimeData);
+  EXPECT_TRUE(Layout.executable(Link + 0x1000));
+  EXPECT_TRUE(Layout.executable(Link + 0x5800));
+  EXPECT_FALSE(Layout.executable(Link + 0x5800, 8));
+  for (auto Offset : {0, 0x3000, 0x4000, 0x5804, 0x6000, 0x7000, 0x8000})
+    EXPECT_FALSE(Layout.executable(Link + Offset));
+
+  auto Reject = [&] {
+    auto Bad = mapKernelImage(Image, 0x9000);
+    ASSERT_FALSE(bool(Bad));
+    EXPECT_NE(llvm::toString(Bad.takeError()).find("writable executable"),
+              std::string::npos);
+  };
+  H[4] ^= 1;
+  Reject();
+  H[4] ^= 1;
+  ++Text.FileOff;
+  Reject();
+  --Text.FileOff;
+  Meta->ReadOnlyData.second = 0x5004;
+  Reject();
+  Meta->ReadOnlyData.second = 0x4000;
+  Meta->LinkerAddresses[0x6000].Name = "_einittext";
+  Reject();
+  Meta->LinkerAddresses.erase(0x6000);
+  Meta->EmbeddedTextStarts.push_back(0x7000);
+  Reject();
+  Meta->EmbeddedTextStarts.pop_back();
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x6000};
+  Reject();
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x5000};
+  Meta->EmbeddedData.front().second += 1;
+  Reject();
+  Meta->EmbeddedData.front().second -= 1;
+  Meta->LinkerAddresses.erase(0x7000);
+  Reject();
+}
+
+TEST(LinuxKernelMapping,
+     LegacyBootSeparatesPointersVersionValuesAndPackedData) {
+  constexpr uint64_t Link = 0xffffff8008080000;
+  constexpr uint64_t Table = 0x6000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Base = 0;
+  Image.Raw.assign(0x9000, 0);
+  auto *H = Image.Raw.data();
+  write32le(H, 0x14001400); // b _sinittext
+  write64le(H + 8, 0x80000);
+  write64le(H + 16, Image.Raw.size());
+  write32le(H + 56, 0x644d5241);
+  std::copy_n("alpha\0zeta", 11, H + 0x3030);
+  auto &S = Image.addSegment("Image", 0, Image.Raw.size());
+  S.FileSz = S.Size;
+  S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->LinkedTextBase = Link;
+  Meta->ReadOnlyData = {0x3000, 0x4000};
+  Meta->EmbeddedTextStarts = {0x1100, 0x5040};
+  Meta->LinkerAddresses[0x1000].Name = "_stext";
+  Meta->LinkerAddresses[0x2000].Name = "__hyp_text_end";
+  Meta->LinkerAddresses[0x5000].Name = "_sinittext";
+  Meta->LinkerAddresses[0x5800].Name = "_einittext";
+  Meta->EmbeddedData = {{0x7000, 0x1000}, {0x8000, 17}};
+  linux_arm64::KernelSymbols Symbols;
+  Symbols.LegacyBoot = AArch64LinuxLegacyBoot{0x2000, 0x7000};
+  Meta->EmbeddedTextNames =
+      std::make_shared<linux_arm64::KernelTextNames>(Symbols);
+  Meta->ExportBoundaries = {
+      {"__start___ksymtab", 0x3000},     {"__stop___ksymtab", 0x3010},
+      {"__start___ksymtab_gpl", 0x3010}, {"__stop___ksymtab_gpl", 0x3020},
+      {"__start___kcrctab", 0x3020},     {"__stop___kcrctab", 0x3028},
+      {"__start___kcrctab_gpl", 0x3028}, {"__stop___kcrctab_gpl", 0x3030}};
+  Image.AArch64LinuxKernel = Meta;
+  Meta->BootRelocations = {Table, 9 * 24};
+  const auto Record = [&](unsigned I, uint64_t Offset, uint64_t Value) {
+    auto *At = H + Table + I * 24;
+    write64le(At, Link + Offset);
+    write64le(At + 8, R_AARCH64_RELATIVE);
+    write64le(At + 16, Value);
+  };
+  Record(0, 0x2000, Link - 0x80000);
+  Record(1, 0x3000, Link + 0x1100);
+  Record(2, 0x3008, Link + 0x3030);
+  Record(3, 0x3010, Link + 0x8000);
+  Record(4, 0x3018, Link + 0x3036);
+  Record(5, 0x3028, 0xffffffff);
+  Record(6, 0x3020, 9);
+  Record(7, 0x8001, Link + 0x1100);
+  Record(8, 0x8009, Link + 0x2000);
+  const auto Map = [&](uint64_t Available = 0x9000) {
+    S.Data.assign(Image.Raw.begin(), Image.Raw.end());
+    return mapKernelImage(Image, Available);
+  };
+  auto Plan = Map();
+  ASSERT_TRUE(bool(Plan)) << llvm::toString(Plan.takeError());
+  const auto &Layout = static_cast<const KernelLayout &>(*Plan->RuntimeData);
+  EXPECT_EQ(Layout.Relocations, 9u);
+  EXPECT_TRUE(Layout.executable(Link + 0x1100));
+  EXPECT_FALSE(Layout.executable(Link + 0x2004));
+  EXPECT_FALSE(Layout.executable(Link + 0x8000));
+  const auto &Regions = Plan->Image.Regions;
+  ASSERT_EQ(Regions.size(), 6u);
+  EXPECT_EQ(Regions.front().Permissions, Read);
+  EXPECT_EQ(read64le(Regions[1].Bytes.data() + 0x1000), Link - 0x80000);
+  EXPECT_EQ(read64le(Regions[2].Bytes.data() + 0x20), 9u);
+  EXPECT_EQ(read64le(Regions[2].Bytes.data() + 0x28), 0xffffffffu);
+  EXPECT_EQ(Regions.back().Permissions, Read | Write);
+  EXPECT_EQ(read64le(Regions.back().Bytes.data() + 0x1001), Link + 0x1100);
+  EXPECT_EQ(read64le(Regions.back().Bytes.data() + 0x1009), Link + 0x2000);
+  EXPECT_EQ(read64le(S.Data.data() + 0x8001), 0u);
+  const auto Reject = [&] {
+    auto Bad = Map();
+    ASSERT_FALSE(bool(Bad));
+    llvm::consumeError(Bad.takeError());
+    EXPECT_EQ(read64le(S.Data.data() + 0x8001), 0u);
+  };
+  // The final page-directory pages are part of the boot allocation,
+  // even if the raw file stops at the end of the data segment.
+  write64le(H + 16, 0xc000);
+  Record(8, 0x8009, Link + 0xb000);
+  Reject(); // boot size exceeds the available RAM
+  auto Extended = Map(0xc000);
+  ASSERT_TRUE(bool(Extended)) << llvm::toString(Extended.takeError());
+  EXPECT_EQ(Extended->Image.MappedBytes, 0xc000u);
+  const auto &Tail = Extended->Image.Regions.back();
+  EXPECT_EQ(Tail.Permissions, Read | Write);
+  ASSERT_EQ(Tail.Bytes.size(), 0x5000u);
+  EXPECT_EQ(read64le(Tail.Bytes.data() + 0x1009), Link + 0xb000);
+  EXPECT_EQ(read64le(Tail.Bytes.data() + 0x4000), 0u);
+  const auto &Full = static_cast<const KernelLayout &>(*Extended->RuntimeData);
+  EXPECT_TRUE(Full.range(Link + 0xbfff));
+  EXPECT_FALSE(Full.executable(Link + 0xb000));
+  EXPECT_FALSE(Full.range(Link + 0xc000));
+  Meta->BootEnd = 0xb000;
+  auto Conflict = Map(0xc000);
+  ASSERT_FALSE(bool(Conflict));
+  llvm::consumeError(Conflict.takeError());
+  Meta->BootEnd = 0;
+  write64le(H + 16, 0x8000);
+  Record(8, 0x8009, Link + 0x2000);
+  Reject();
+  write64le(H + 16, 0x9000);
+  Meta->BootRelocations.second = 0;
+  Reject();
+  Meta->BootRelocations.second = 9 * 24;
+  Record(0, 0x2000, Link - 0x1000);
+  Reject();
+  Record(0, 0x2008, Link);
+  Reject();
+  Record(0, 0x2000, Link - 0x80000);
+  Record(8, 0x8009, 9);
+  Reject();
+  Record(8, 0x8009, Link - 0x80000);
+  Reject();
+  Record(8, 0x800a, Link);
+  Reject();
+  Record(8, 0x1001, Link);
+  Reject();
+  Record(7, 0x8001, 0);
+  Record(8, 0x8008, 0);
+  Reject();
+  Record(8, 0x8009, Link);
+  Meta->EmbeddedData.pop_back();
+  Reject();
+  Meta->EmbeddedData.emplace_back(0x8000, 17);
+  write32le(H, 0x14000400);
+  Reject();
 }
 
 TEST(LinuxKernelMapping, Arm64BootRelaUsesPrivateDataAndRejectsConflicts) {

@@ -1379,6 +1379,35 @@ TEST(TypeRender, ReusedNameMappingsKeepCollisionsAndRequestOptions) {
   }
 }
 
+TEST(TypeRender, EmbeddedCallbacksSeeTagsDefinedLater) {
+  // The table and its payload refer to one another. A tag first introduced
+  // in a parameter list would name a different type for each callback.
+  TypeLibrary Library(DataModel::LLP64);
+  ASSERT_TRUE(parseCTypes("struct Hooks; struct Event; union Detail; "
+                          "struct Hooks { "
+                          "  void (*begin)(struct Event *, union Detail *); "
+                          "  void (*end)(struct Event *); }; "
+                          "struct Event { struct Hooks *hooks; }; "
+                          "union Detail { int code; unsigned bits; };",
+                          Library)
+                  .ok());
+  ASSERT_NE(Library.find("Hooks"), nullptr);
+  ASSERT_NE(Library.find("Event"), nullptr);
+  ASSERT_NE(Library.find("Detail"), nullptr);
+  const EmbeddedC Unit = renderEmbeddedC(
+      Library,
+      {Library.find("Hooks"), Library.find("Event"), Library.find("Detail")},
+      in(Language::C));
+  const size_t Callback = Unit.Text.find("(*begin)(");
+  ASSERT_NE(Callback, std::string::npos) << Unit.Text;
+  EXPECT_LT(Unit.Text.find("struct Event;"), Callback) << Unit.Text;
+  EXPECT_LT(Unit.Text.find("union Detail;"), Callback) << Unit.Text;
+  EXPECT_EQ(Unit.Text.find("struct Hooks;"), std::string::npos) << Unit.Text;
+  EXPECT_TRUE(Unit.Declared.empty());
+  EXPECT_TRUE(Unit.DeclaredTypes.empty());
+  EXPECT_EQ(Unit.Records.size(), 3u);
+}
+
 TEST(TypeRender, UnitsSpellReservedTypedefsInExactWidths) {
   // Darwin's headers define __darwin_size_t as unsigned long, which
   // uint64_t, an unsigned long long there, is not: a decompiled unit that

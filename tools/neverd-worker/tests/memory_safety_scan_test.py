@@ -219,9 +219,9 @@ def verify_native_indexed_output(cli, host):
                     assert (site["function_va"], site["call_va"], site["callee_va"]) == (
                         "0x207E8", "0x20820", "0x20600")
                     assert q["reads"] == 61 and q["written_before_read"]["UNKNOWN"] == 60, (path, q)
-                    exact, _ = cli_report(cli, path, "--analyzer=audit", "--max-steps=2666")
+                    exact, _ = cli_report(cli, path, "--analyzer=audit", "--max-steps=2586")
                     assert exact["analyzers"]["audit"]["indexed_read_output"]["call_sites"] == [site]
-                    limits.append("--max-steps=2665")
+                    limits.append("--max-steps=2585")
                 for limit in limits:
                     limited, _ = cli_report(cli, path, "--analyzer=audit", limit)
                     limited_site, = limited["analyzers"]["audit"]["indexed_read_output"]["call_sites"]

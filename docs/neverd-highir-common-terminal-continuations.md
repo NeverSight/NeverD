@@ -19,3 +19,6 @@ labels, unknown values and exception wrappers.
 `CommonTerminalTailKeepsExceptionEntries` places a catch continuation, a
 language table and a dispatcher entry on the matched arm. Run
 `NeverDHighControlFlowTests` and `NeverDWindowsEHSourceTests`.
+
+For the separate writer rules that retain exception entries, see
+[Structured exits in HighC and LLVMC](neverd-structured-exception-exits.md).

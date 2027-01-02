@@ -489,6 +489,10 @@ private:
   /// (LowToMedX86.cpp).  Empty for other targets.
   std::map<std::pair<va_t, int>, const RelocatedInstructionAddressOccurrence *>
   x86ZeroExtendedAddressOutputs(const LowFunc &Low, Arch TheArch) const;
+  /// Preserve device accesses before liveness and simplify fixed ARM7
+  /// transfers.
+  void resolveARM7Memory(MedFunc &Func);
+
   /// ARM/AArch64: reconstruct a full-width NEON Q read from its two more-recent
   /// 8-byte D halves within a block (LowToMedARM.cpp, Phase B3).
   void mergeWideVectorReadsARM(MedFunc &Func);
@@ -609,6 +613,8 @@ private:
   CallArgumentSetup VariableCallSetup;
   void buildSsa(MedFunc &Func, const LowFunc &Low);
   void runDce(MedFunc &Func);
+  // Capture the SSA immediately around this pass, before later folds or DCE.
+  friend struct MedPropagationTestAccess;
   void propagate(MedFunc &Func);
   void resolveSwitchSelectorPlans(MedFunc &Func);
   void projectOriginalAddressSelectors(MedFunc &Func);

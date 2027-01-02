@@ -1520,8 +1520,8 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
   const std::vector<const LocalType *> Order =
       writeDefinitions(Writer, Library, All, Defined, /*Guarded=*/true,
                        /*Pragmas=*/false, Enums, Body);
-  // The records the definitions only point to, declared, through the
-  // typedefs the unit spells through too.
+  // A callback can name a record defined later in this unit. Declare its
+  // tag at file scope before a parameter list gives it prototype scope.
   std::string Declarations;
   llvm::StringSet<> Declared;
   const NameSpelling &Names = Writer.names();
@@ -1539,6 +1539,8 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
     return Name;
   };
   for (const LocalType *Type : Order) {
+    // A record's own tag is in scope throughout its definition.
+    Declared.insert(Type->Name);
     std::vector<std::string> Named;
     mentionedTypes(*Type, Named);
     llvm::StringSet<> Through;
@@ -1547,10 +1549,12 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
         mentionedTypes(*Library.find(Named[I]), Named);
     for (const std::string &Name : Named)
       if (const LocalType *Found = Library.find(Name);
-          Found && !Defined.contains(Name) && !Writer.fromHeaders(Name) &&
+          Found && !Writer.fromHeaders(Name) &&
           (Found->Kind == TypeKind::Struct || Found->Kind == TypeKind::Union) &&
           Declared.insert(Name).second) {
         Writer.forwardDeclaration(*Found, Declarations);
+        if (Defined.contains(Name))
+          continue;
         Result.Declared.emplace_back(LocalTag(*Found),
                                      Found->Kind == TypeKind::Union);
         Result.DeclaredTypes.push_back(Name);

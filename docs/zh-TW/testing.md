@@ -1,6 +1,6 @@
 **語言**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
+<!-- i18n-source: 44928f21b9887eb593524e8fa85ff7d0c77dfff0a9845ae57e96400b7000283a -->
 
 [← 文件索引](README.md)
 
@@ -128,11 +128,15 @@ CTest 以 `DISCOVERY_MODE PRE_TEST` 發現案例，因此二進位必須先存�
 | 載入器或輸入重定位 | `unittests/lift` 中對應的格式 fixture | 該格式的完整載入與反編譯測試 |
 | 重寫程式碼產生 | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | Patch 使用的 LLVM 轉換 | 聚焦的轉換二進位 | `NeverDPatchFullTests` |
-| C API 或 CLI | `NeverDSessionCAPITests`、`unittests/semantic/common/CLIEndToEndTests.cpp` | 相關的管線或格式套件 |
+| C API 或 CLI | `NeverDSessionCAPITests`、`unittests/semantic/common/CLIEndToEndTests.cpp`、`tools/neverd/tests/unified_cli_test.py` | 相關的管線或格式套件 |
 | EVM 或 SBF | 最小的所屬 `NeverDEVM*Tests` 或 `NeverDSBF*Tests` 目標 | 該系列的全部目標 |
+| Cell SPU | `SPUDecoder`、`SPUImage`、`SPUInstruction`、`SPUInstructionShape` 與 `FastSPU` 用例 | `NeverDELFIntegerTargetTests` 與 `NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests`、`NeverDMedStackAlignmentTests` 與 `FastM68K.*` | 更改裸映像對應時再執行 `NeverDObjectInspectorTests` 與 `NeverDSessionCAPITests` |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests` 與 `NeverDLiftTests` 中的 `GameBoyAdvancePipeline` 用例 | 卡帶檢查變化時再執行 `NeverDObjectInspectorTests` |
 | Libc 識別 | `NeverDLibCTests` | 語意呼叫與 ABI 案例 |
 | 記憶體安全分析 | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | 行程執行 | `NeverDTestProcessTests` | 每個受支援宿主上一個受影響案例 |
+| 離線函式語料 | `scripts.tests.test_make_function_samples`、`scripts.tests.test_prepare_function_corpus`、`scripts.tests.test_export_function_views`、`scripts.tests.test_check_function_corpus`、`scripts.tests.test_fetch_open_function_sources`, `scripts.tests.test_make_open_function_samples`, `scripts.tests.test_function_corpus_source`, `scripts.tests.test_function_corpus_integer` | [函式語料](../function-corpus.md)管線 |
 
 在最低的穩定邊界進行測試。用 LowIR 形狀測試釘住 lifter；當兩種看似合理的形狀可能行為不同時，使用往返。寧可寫一個小斷言，也不要傾印整份函式的黃金輸出。
 

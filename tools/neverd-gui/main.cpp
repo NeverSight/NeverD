@@ -3,6 +3,7 @@
 #include "app/Address.h"
 #include "app/AnalysisPlugins.h"
 #include "app/DeepLink.h"
+#include "app/DesktopShutdown.h"
 #include "app/DialogReturnKey.h"
 #include "app/DisassemblyView.h"
 #include "app/Docking.h"
@@ -33,6 +34,7 @@
 #include <QFileInfo>
 #include <QScreen>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
@@ -76,8 +78,16 @@ void restoreGeometry(MainWindow &window) {
                available.height() *
                    ::neverd::limits::gui_config::kMainDefaultHeightPercent /
                    100));
-  window.resize(size);
-  window.move(available.center() - QPoint(size.width() / 2, size.height() / 2));
+  QSize fitted = size;
+  if (available.width() <= 1100) {
+    // A small screen needs nearly all of its width for the workbench. At
+    // 80% of the height this stays below the area at which GNOME maximizes
+    // a new window.
+    fitted.setWidth(available.width() - std::max(16, available.width() / 20));
+  }
+  window.resize(fitted);
+  window.move(available.center() -
+              QPoint(fitted.width() / 2, fitted.height() / 2));
 }
 
 void configureOptions(QCommandLineParser &parser) {
@@ -288,9 +298,13 @@ int main(int argc, char **argv) {
                      parser.isSet(QStringLiteral("analysis-test"));
   automated = automated || probe;
 #endif
+  std::unique_ptr<DesktopShutdown> shutdown;
+  if (automated)
+    shutdown = std::make_unique<DesktopShutdown>();
   std::unique_ptr<QTemporaryDir> temporarySettings;
   if (automated) {
-    temporarySettings = std::make_unique<QTemporaryDir>();
+    temporarySettings = std::make_unique<QTemporaryDir>(
+        desktopTempTemplate(QStringLiteral("NeverD-gui-")));
     if (!temporarySettings->isValid()) {
       qCritical("Could not create temporary workbench test settings");
       return 2;
@@ -365,6 +379,8 @@ int main(int argc, char **argv) {
     Theme::instance().startWithDefaultCodeFont();
   Theme::instance().apply();
 
+  if (!shutdown)
+    shutdown = std::make_unique<DesktopShutdown>();
   Session session(QFileInfo(worker).absoluteFilePath());
   std::unique_ptr<StartupMetrics> startupMetrics;
   const bool openingFile = !files.isEmpty();
@@ -405,9 +421,12 @@ int main(int argc, char **argv) {
       return 2;
     }
   }
-  QTemporaryDir testLayout;
-  if (automated || parser.isSet(QStringLiteral("fresh-layout")))
-    window.setLayoutPath(testLayout.filePath(QStringLiteral("layout.json")));
+  std::unique_ptr<QTemporaryDir> testLayout;
+  if (automated || parser.isSet(QStringLiteral("fresh-layout"))) {
+    testLayout = std::make_unique<QTemporaryDir>(
+        desktopTempTemplate(QStringLiteral("NeverD-gui-")));
+    window.setLayoutPath(testLayout->filePath(QStringLiteral("layout.json")));
+  }
   restoreGeometry(window);
   // Nobody answers the questions of a run that captures or measures.
   const bool unattended = automated || parser.isSet(QStringLiteral("capture"));
@@ -463,6 +482,11 @@ int main(int argc, char **argv) {
     return app.exec();
   }
 #endif
+  QTimer::singleShot(0, &app, [] {
+    removeStaleDesktopFiles(
+        QDir::tempPath(),
+        QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation));
+  });
   window.runAfterOpen(parser.values(QStringLiteral("command")));
   if (link)
     window.openLinkAfterOpen(*link);

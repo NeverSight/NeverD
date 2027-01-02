@@ -35,7 +35,9 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -1114,6 +1116,26 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                .str() +
            aarch64PAuthTargetUseC(Name) + Name + "; })";
   }
+  if (const auto *Service = gba::externalService(Id)) {
+    if (ResultBytes || Ops.size() != Service->Arguments ||
+        OperandBytes.size() != Ops.size())
+      throw std::invalid_argument("invalid GBA BIOS input count");
+    std::string Types = Ops.empty() ? "void" : "";
+    std::string Values;
+    for (size_t K = 0; K < Ops.size(); ++K) {
+      if (OperandBytes[K] != sizeof(uint32_t))
+        throw std::invalid_argument("invalid GBA BIOS register width");
+      if (K) {
+        Types += ", ";
+        Values += ", ";
+      }
+      Types += "uint32_t";
+      Values += "(uint32_t)(" + Ops[K] + ")";
+    }
+    const std::string Name = Service->Name;
+    return "__extension__ ({ extern void " + Name + "(" + Types + "); " + Name +
+           "(" + Values + "); })";
+  }
   switch (Id) {
   case I::A64_Rbit: {
     if (Ops.size() != 1)
@@ -1565,6 +1587,30 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
   case I::ArmMsr:
   case I::ArmCps:
     return renderArmStatusInstruction(Id, Ops, ResultBytes);
+  case I::ArmGBASoftReset:
+  case I::ArmGBAHardReset: {
+    if (!Ops.empty() || ResultBytes)
+      throw std::invalid_argument("invalid GBA BIOS reset");
+    const std::string Name = gba::resetName(Id);
+    return "__extension__ ({ extern void " + Name +
+           "(void) __attribute__((__noreturn__)); " + Name + "(); })";
+  }
+  case I::Arm7Ldrsh: {
+    if (Ops.size() != 1 || (ResultBytes && ResultBytes != 4) ||
+        OperandBytes.size() != 1 || OperandBytes[0] != 4)
+      throw std::invalid_argument("invalid ARM7TDMI signed halfword load");
+    if (const auto Address = constantOperand(Ops[0])) {
+      const auto *Type =
+          arm7SignedHalfwordBytes(*Address) == 1 ? "int8_t" : "int16_t";
+      return "((int32_t)*(const volatile " + std::string(Type) +
+             " *)(uintptr_t)(" + Ops[0] + "))";
+    }
+    // Evaluate the address once and issue exactly one volatile access.
+    return "__extension__ ({ uintptr_t __arm7_addr = (uintptr_t)(" + Ops[0] +
+           "); (int32_t)((__arm7_addr & 1) ? *(const volatile int8_t "
+           "*)__arm7_addr"
+           " : *(const volatile int16_t *)__arm7_addr); })";
+  }
   case I::ArmThreadPointer:
     // The builtin's `void *` is the word the routine returns in r0.
     if (!Ops.empty())

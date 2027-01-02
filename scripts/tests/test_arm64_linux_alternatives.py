@@ -1066,7 +1066,7 @@ def check_guarded_entries(neverd, folder):
         assert {first, second} <= got.keys() and not {first + 4, second + 8, slow} & got.keys(), got
         for text in kernel_sources(neverd, opts, base + at, folder / "guards.c"):
             assert "__jump_table" in text and "__builtin_trap" not in text, text
-            assert text.count(f"sub_{base + caller:X}(") >= 2 and "return " in text, text
+            assert (text.count("dispatch(") + text.count(f"sub_{base + caller:X}(")) >= 2 and "return " in text, text
         assert slow in entries(bti, altered=True)
         assert slow in entries(bti, absent=True)
         assert first + 4 in entries(bti, independent=True)
@@ -1077,7 +1077,7 @@ def check_guarded_entries(neverd, folder):
     assert at + 16 not in got and at + 20 not in got, got
     for text in kernel_sources(neverd, opts, base + at, folder / "guards.c"):
         assert "__jump_table" in text and "__builtin_trap" not in text, text
-        assert text.count(f"sub_{base + caller:X}(") >= 2 and "return " in text, text
+        assert (text.count("dispatch(") + text.count(f"sub_{base + caller:X}(")) >= 2 and "return " in text, text
     assert entries(True, landing=BTI).get(at) != ("static_filter", 56)
     assert entries(True, landing=0xD503249F, altered=True).get(at) != ("static_filter", 56)
 
@@ -2682,6 +2682,56 @@ def check_embedded_functions(neverd, folder):
         assert unproven["name_origin"] == "synthesized" and unproven["size"] == 0, unproven
 
 
+def check_btf_word_result(neverd, folder):
+    path, output = folder / "kernel", folder / "word.c"
+    entry, btf, base = 0x200, 0x800, 0x540000
+    opts = [str(path), "--loader=binary", "--processor=aarch64",
+            f"--load-base={base:#x}", "--no-debug", f"--func={base + entry:#x}"]
+    # The parameter is not read. Only a checked direct return can supply
+    # its width and name. Neither the size nor a tag alone is sufficient.
+    for case in ("whole", "typedef", "signed", "pointer", "short", "offset",
+                 "union", "bitfield", "padding", "multiple", "anonymous",
+                 "duplicate", "alias", "weak", "variadic", "conflict"):
+        member = {"short": 2, "pointer": 3}.get(case, 1)
+        info = (5 if case == "union" else 4) << 24
+        if case == "bitfield":
+            info |= 1 << 31
+        field = ("bits" if case != "anonymous" else 0, member,
+                 32 << 24 if case == "bitfield" else 8 if case == "offset" else 0)
+        fields = field + ("extra", 2, 64) if case == "multiple" else field
+        records = [("unsigned long", 1 << 24, 8, 0x01000040 if case == "signed" else 64),
+                   ("unsigned int", 1 << 24, 4, 32), (0, 2 << 24, 0),
+                   ("handle", info | (len(fields) // 3),
+                    16 if case in ("padding", "multiple") else 8, *fields),
+                   ("handle_t", 8 << 24, 4)]
+        args = ("sequence", 2, 0, 0) if case == "variadic" else ("sequence", 2)
+        records += [(0, 13 << 24 | (len(args) // 2), 5 if case == "typedef" else 4,
+                     *args), ("make_handle", 12 << 24, 6)]
+        if case == "duplicate":
+            records.append(records[-1])
+        table = scalar_btf(records)
+        symbols = [(entry, ("W" if case == "weak" else "T") + "make_handle"),
+                   (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+                   (btf + len(table), "R__stop_BTF"),
+                   (btf + len(table), "D__end_rodata")]
+        if case == "alias":
+            symbols.append((entry, "Tother_handle"))
+        data = make_image(0x1000, extra_symbols=symbols, modern_kallsyms=True)
+        # Only the conflicting case tests an extra incoming register.
+        struct.pack_into("<4I", data, entry, BTI, 0xB4000021 if case == "conflict" else NOP,
+                         0xD28000E0, RET)
+        data[btf:btf + len(table)] = table
+        path.write_bytes(data)
+        for mode in ("decompile", "fast-decompile"):
+            subprocess.run([neverd, mode, *opts, "-o", str(output)], check=True)
+            text = output.read_text()
+            if case in ("whole", "typedef"):
+                assert re.search(r"\buint64_t make_handle\(uint32_t [^)]*sequence", text), text
+                assert "return " in text, text
+            else:
+                assert "sequence" not in text, (mode, case, text)
+
+
 def check_embedded_parameters(neverd, folder):
     path, output = folder / "kernel", folder / "typed.c"
     jt, btf, base = 0x600, 0x800, 0x540000
@@ -2707,16 +2757,32 @@ def check_embedded_parameters(neverd, folder):
                (0x2B0, "Tfixed_status"), (0x2C0, "Tnotify_done"),
                (0x2D0, "Ttest_first"), (0x2E0, "tsend_flags.cfi"),
                (0x2F0, "tcheck_third.cfi"), (0x300, "tweak_slot.cfi")]
+    # The prefixed linker alias may appear on either side of the
+    # host spelling. Neither repeated labels nor a second FUNC qualify.
+    entries += [(0x310, "Thost_call"), (0x320, "T__kvm_nvhe_host_reverse"),
+                (0x330, "Thost_weak"), (0x340, "Thost_extra"),
+                (0x350, "Thost_conflict"), (0x360, "Thost_split"),
+                (0x370, "Thost_third"), (0x380, "thost_local"),
+                (0x390, "Thost_repeated")]
     slots = [(jt + 4, "ttake_flags.cfi_jt"), (jt + 8, "Tsend_flags"),
              (jt + 16, "Tcheck_third"), (jt + 20, "Wweak_slot"),
              (jt + 24, "tlocal_only.cfi_jt")]
     symbols = entries + slots + [(0x230, "Tsome_alias"), (jt, "T__cfi_jt_start"),
                                  (jt + 28, "T__cfi_jt_end"), (btf, "D__start_rodata"),
                                  (btf, "R__start_BTF")]
+    symbols += [(0x310, "T__kvm_nvhe_host_call"), (0x320, "Thost_reverse"),
+                (0x330, "W__kvm_nvhe_host_weak"), (0x340, "T__kvm_nvhe_host_extra"),
+                (0x340, "tother"), (0x350, "T__kvm_nvhe_host_conflict"),
+                (0x360, "T__kvm_nvhe_host_split"), (0x3A0, "t__kvm_nvhe_host_split"),
+                (0x370, "T__kvm_nvhe_host_third"), (0x380, "T__kvm_nvhe_host_local"),
+                (0x390, "T__kvm_nvhe_host_repeated"), (0x3B0, "thost_repeated")]
     for text in ("take_flags", "local_only", "weak_only", "has_alias",
                  "two_addresses", "two_types", "two_types", "test_third",
                  "load_and_test", "branch_on_third", "test_loaded",
-                 "send_flags", "check_third", "weak_slot"):
+                 "send_flags", "check_third", "weak_slot", "host_call", "host_reverse",
+                 "host_weak", "host_extra", "host_conflict", "host_split", "host_third",
+                 "host_local", "host_repeated", "__kvm_nvhe_host_conflict",
+                 "__kvm_nvhe_host_conflict"):
         # Some producers use FUNC_STATIC even for exported definitions.
         records.extend(struct.pack("<3I", name(text), 12 << 24, 3))
     for text, proto in (("fixed_status", 4), ("notify_done", 5), ("test_first", 5)):
@@ -2731,7 +2797,8 @@ def check_embedded_parameters(neverd, folder):
     # The same name can belong to a different source definition. Testing
     # an incoming w2 disagrees with the two-argument declaration. Testing
     # the value just loaded into w2 does not.
-    for at, first in ((0x270, BTI), (0x280, 0x39C00008), (0x2A0, 0xB9400002)):
+    for at, first in ((0x270, BTI), (0x280, 0x39C00008), (0x2A0, 0xB9400002),
+                      (0x370, BTI)):
         struct.pack_into("<4I", data, at, first, 0x7100045F, 0x1A9F07E0, RET)
     struct.pack_into("<4I", data, 0x290, BTI, 0x34000042, 0x528000E0, RET)
     # A test on live w0 rules out the empty declaration.
@@ -2757,6 +2824,9 @@ def check_embedded_parameters(neverd, folder):
                     assert re.search(r"int32_t take_flags\(void\s*\*\s*owner, int32_t flags\)", text), text
             elif at in (0x2A0, 0x2E0, jt + 4, jt + 8):
                 assert "owner" in text and "flags" in text, (at, text)
+            elif at in (0x310, 0x320):
+                host = "host_call" if at == 0x310 else "host_reverse"
+                assert re.search(r"\bint32_t " + host + r"\([^)]*owner[^)]*,[^)]*flags", text), text
             elif at == 0x2B0:
                 assert re.search(r"\bint32_t fixed_status\((?:void)?\)", text), text
                 assert "return " in text and "Prototype unknown" not in text, text
@@ -4412,12 +4482,12 @@ def check_cfi_scalar_groups(neverd, folder):
             assert "outside_group(void *" not in text, text
             # A patch can publish the body before the CFI check has
             # supplied its type. Only the unique, stable entry qualifies.
-            for opts in ({}, dict(offset=4), dict(binding="t"), dict(binding="W"),
-                         dict(alias=True), dict(changed=True)):
-                patched = cfi_alternative_owner(step, **opts)
+            for variant in ({}, dict(offset=4), dict(binding="t"), dict(binding="W"),
+                            dict(alias=True), dict(changed=True)):
+                patched = cfi_alternative_owner(step, **variant)
                 item = listing(patched, mode, 0x240)
                 typed = re.search(r"\bint32_t handle_event\(void\s*\*", item)
-                assert bool(typed) == (not opts), (step, opts, item)
+                assert bool(typed) == (not variant), (step, variant, item)
             # The BTF names remain exclusive to their original functions.
             image = btf_cfi_group(step)
             text = listing(image, mode, 0x240)
@@ -6028,6 +6098,62 @@ def check_embedded_extents(neverd, folder):
         assert sizes(repeated(word))[0x200] == 0, hex(word)
 
 
+def check_cfi_frame_group(neverd, folder):
+    path, output = folder / "kernel", folder / "frame.c"
+    link, base = 0xFFFF800012000000, 0x540000
+    table, jt = 0x800, 0x600
+    name = "__arm64_compat_sys_unlisted"
+    opts = [str(path), "--loader=binary", "--processor=aarch64",
+            f"--load-base={base:#x}", "--no-debug", f"--func={base + 0x240:#x}"]
+
+    def build(step, *, repeat=False, weak=False, binding="T", alias=False,
+              conflict=False, broken=False, prefix=True,
+              boundary=None, third_copy=False, unlisted_copy=False):
+        extra = [(table, "D__start_rodata"), (table, "Dsys_call_table"),
+                 (table + 16, "D__end_rodata")]
+        if boundary:
+            extra.append((jt + step, boundary))
+            if third_copy:
+                extra.append((jt + step, boundary))
+        if unlisted_copy:
+            extra.append((jt + 3 * step, "t" + name + ".cfi_jt"))
+        if alias:
+            extra.append((0x240, "Tother_handler"))
+        data = unlabelled_cfi_group(
+            step, first="T__arm64_sys_one",
+            second=("W" if weak else "T") + "__arm64_sys_two",
+            third=binding + (name if prefix else "unrelated"), extra=extra)
+        first = link + jt + step
+        struct.pack_into("<QQ", data, table, first, first if repeat else first + step)
+        if broken:
+            struct.pack_into("<I", data, jt + 4 * step - 4, RET)
+        if conflict:
+            # cmp x1, #0; mov w0, #7; ret
+            struct.pack_into("<III", data, 0x244, 0xF100003F, 0x528000E0, RET)
+        return data
+
+    def typed(action, data):
+        path.write_bytes(data)
+        subprocess.run([neverd, action, *opts, "-o", str(output)], check=True)
+        text = output.read_text()
+        assert "return " in text, text
+        return "regs" in text.split("{", 1)[0]
+
+    for action in ("decompile", "fast-decompile"):
+        for step in (4, 8):
+            assert typed(action, build(step)), (action, step, output.read_text())
+        repeated = "t__arm64_sys_one.cfi_jt"
+        assert typed(action, build(8, boundary=repeated)), output.read_text()
+        for options in (dict(boundary="tunrelated.cfi_jt"), dict(unlisted_copy=True),
+                        dict(boundary="T" + repeated[1:]),
+                        dict(boundary="Dunrelated"),
+                        dict(boundary=repeated, third_copy=True),
+                        dict(repeat=True), dict(weak=True), dict(binding="W"),
+                        dict(binding="t"), dict(alias=True), dict(broken=True),
+                        dict(prefix=False), dict(conflict=True)):
+            assert not typed(action, build(8, **options)), (action, options, output.read_text())
+
+
 def check_syscall_wrapper_tables(neverd, folder):
     path, output = folder / "kernel", folder / "syscalls.c"
     link, base = 0xFFFF800012000000, 0x540000
@@ -6054,7 +6180,7 @@ def check_syscall_wrapper_tables(neverd, folder):
         text = output.read_text()
         shown = name if action == "fast-decompile" else name.replace(".", "_")
         match = re.search(rf"\b{re.escape(shown)}\(([^)]*)\)", text)
-        assert match and "return " in text, text
+        assert match and re.search(r"\breturn\b", text), text
         return match[1]
 
     marker = (table, "Dsys_call_table")
@@ -6103,7 +6229,8 @@ def check_syscall_wrapper_tables(neverd, folder):
         for at in (0x200, 0x220, 0x240):
             struct.pack_into("<III", data, at, BTI, 0xD28000E0, RET)
         if test_input:
-            struct.pack_into("<I", data, 0x224, 0xB4000021)  # cbz x1, next
+            # Preserve the explicit result under test after cbz x1, next.
+            struct.pack_into("<III", data, 0x224, 0xB4000021, 0xD28000E0, RET)
         struct.pack_into("<QQ", data, table, link + table_entry, 0)
         data[0x820:0x820 + len(btf)] = btf
         return data
@@ -14538,6 +14665,7 @@ def main():
             check_linker_frames(args.neverd, Path(directory))
             check_embedded_functions(args.neverd, Path(directory))
             check_embedded_parameters(args.neverd, Path(directory))
+            check_btf_word_result(args.neverd, Path(directory))
             check_kcfi_definitions(args.neverd, Path(directory))
             check_receiver_call(args.neverd, Path(directory))
             check_embedded_scalar_calls(args.neverd, Path(directory))
@@ -14548,6 +14676,7 @@ def main():
             check_preserved_destination(args.neverd, Path(directory))
             check_embedded_extents(args.neverd, Path(directory))
             check_syscall_wrapper_tables(args.neverd, Path(directory))
+            check_cfi_frame_group(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
             check_legacy_bss(args.neverd, Path(directory))
             check_register_bank_leaf(args.neverd, Path(directory))

@@ -62,6 +62,27 @@ class RewriteIncludePathsTests(unittest.TestCase):
         self.assertIn("no include paths matched", self.run_tool(mapping))
         self.assertEqual(source.read_bytes(), original)
 
+    def test_rewrite_does_not_follow_source_symlinks(self):
+        mapping = self.write("mapping.txt", b"old.h -> new.h\n")
+        original = b'#include "old.h"\n'
+        with tempfile.TemporaryDirectory() as external_dir:
+            external = Path(external_dir)
+            outside = external / "outside.cpp"
+            outside.write_bytes(original)
+            normal = self.write("lib/normal.cpp", original)
+            try:
+                (self.root / "lib/linked.cpp").symlink_to(outside)
+                (self.root / "lib/linked-dir").symlink_to(external, target_is_directory=True)
+                (self.root / "tools").symlink_to(external, target_is_directory=True)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"symlinks unavailable: {error}")
+            self.assertIn("would rewrite 1 include(s)", self.run_tool(mapping, "--check"))
+            self.assertEqual(outside.read_bytes(), original)
+            self.assertIn("rewrote 1 include(s)", self.run_tool(mapping))
+            self.assertEqual(outside.read_bytes(), original)
+            self.assertEqual(normal.read_bytes(), b'#include "new.h"\n')
+            self.assertTrue((self.root / "lib/linked.cpp").is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()

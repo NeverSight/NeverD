@@ -21,8 +21,11 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/Limits.h"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/ARM7Address.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
@@ -39,6 +42,7 @@
 #include "llvm/ADT/bit.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/KnownBits.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -3517,6 +3521,23 @@ bool BlockEvaluator::divisionFits(llvm::ArrayRef<Value> Operands) const {
          (!Zeros || Half < Bytes || *By != 1);
 }
 
+static llvm::KnownBits arm7AddressBits(const ValueGraph &Values, Value V,
+                                       unsigned &Remaining) {
+  const llvm::KnownBits Unknown(32);
+  if (V == NoValue || Values.node(V).Size != sizeof(uint32_t))
+    return Unknown;
+  if (const auto At = Values.asConstant(V))
+    return arm7::constantAddress(*At);
+  const auto &N = Values.node(V);
+  if (!Remaining || N.Kind != ValueKind::Operation || N.A == NoValue ||
+      N.B == NoValue)
+    return Unknown;
+  --Remaining;
+  return arm7::addressOperation(N.Opcode, [&](unsigned Index) {
+    return arm7AddressBits(Values, Index ? N.B : N.A, Remaining);
+  });
+}
+
 bool BlockEvaluator::evaluateInstruction(
     const ExploredInstruction &Insn, llvm::SmallVectorImpl<uint8_t> &Releases) {
   Temps.clear();
@@ -3557,6 +3578,32 @@ bool BlockEvaluator::evaluateInstruction(
       continue;
     }
     const WalkOp &Op = Ops[Index];
+    // A device can change on each access. Keep the effect in instruction
+    // order even when no register uses the value the device returned.
+    const auto DeviceAccess = [&](Value Address, unsigned Bytes,
+                                  Value Stored) -> std::optional<uint32_t> {
+      if (!FixedImage || !FixedImage->ARMGameBoyAdvance ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return std::nullopt;
+      unsigned Remaining = neverd::limits::ir::kARM7DeviceAddressDepth;
+      const auto Range = arm7AddressBits(Values, Address, Remaining);
+      if (!arm7::mayTouchDevice(*FixedImage, Range, Bytes))
+        return std::nullopt;
+      const uint32_t Id =
+          addStatement(StatementKind::DeviceAccess, Insn.Address);
+      Statement &S = Body->Statements[Id];
+      S.Opcode = Stored == NoValue ? NdOp::LOAD : NdOp::STORE;
+      S.Size = static_cast<uint8_t>(Bytes);
+      Body->Operands.push_back(Address);
+      S.OperandCount = 1;
+      if (Stored != NoValue) {
+        Body->Operands.push_back(Stored);
+        ++S.OperandCount;
+      }
+      S.ChangesMemory = true;
+      memoryChanged(false);
+      return Id;
+    };
     if (isPure(Op.Opcode)) {
       if (Op.NumInputs > 3)
         return fail(std::string("the operation ") + ndOpName(Op.Opcode) +
@@ -3648,10 +3695,14 @@ bool BlockEvaluator::evaluateInstruction(
       if (Registers.PopsRoom && Address != NoValue && Values.isStack(Address) &&
           movesStack())
         notePop(Values.stackOffset(Address));
-      if (Address == NoValue ||
-          !write(Op.Output,
-                 loadAt(Address, Op.Output.Size,
-                        static_cast<uint8_t>(Op.MemoryAddressSpace))))
+      if (Address == NoValue)
+        return false;
+      if (const auto Id = DeviceAccess(Address, Op.Output.Size, NoValue)) {
+        if (!write(Op.Output, Values.result(*Id, 0, Op.Output.Size)))
+          return false;
+      } else if (!write(Op.Output,
+                        loadAt(Address, Op.Output.Size,
+                               static_cast<uint8_t>(Op.MemoryAddressSpace))))
         return false;
       break;
     }
@@ -3663,6 +3714,8 @@ bool BlockEvaluator::evaluateInstruction(
       const Value V = read(Op.Inputs[1]);
       if (Address == NoValue || V == NoValue)
         return false;
+      if (DeviceAccess(Address, Values.node(V).Size, V))
+        break;
       // A compiler may reserve a word with PUSH of an incoming register
       // and immediately replace the whole word. The stack adjustment stays.
       // No intervening instruction or memory read can have seen the store.
@@ -3755,6 +3808,23 @@ bool BlockEvaluator::evaluateInstruction(
         if (V == NoValue)
           return false;
         Read.push_back(V);
+      }
+      if (Which == Intrinsic::Arm7Ldrsh) {
+        if (Read.size() != 1 || Op.Inputs[1].Size != 4 || Op.Output.Size != 4 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return fail("invalid ARM7TDMI signed halfword load at " +
+                      hex(Insn.Address));
+        const Value Address = address(Read[0]);
+        if (const auto At = Values.asConstant(Address)) {
+          const unsigned Bytes = arm7SignedHalfwordBytes(*At);
+          const auto Id = DeviceAccess(Address, Bytes, NoValue);
+          const Value V =
+              Id ? Values.result(*Id, 0, Bytes) : loadAt(Address, Bytes, 0);
+          if (V == NoValue ||
+              !write(Op.Output, Values.operation(NdOp::INT_SEXT, 4, V)))
+            return false;
+          continue;
+        }
       }
       // A check such as CHK can examine a computed result before the
       // return. If the instruction only tests that value and updates

@@ -342,6 +342,36 @@ llvm::Expected<uint64_t> resolveFunction(const modules::ModuleImage &Image,
 }
 } // namespace
 
+// Use the driver's own symbols for THIS_MODULE and the continuation. A
+// callback imported from another image cannot be dispatched as local code.
+llvm::Error KernelFirmware::bind(const modules::ModuleImage &Image,
+                                 const KernelLayout &Layout, unsigned Width) {
+  if (!AsyncRequests)
+    return llvm::Error::success();
+  auto Owner = resolve(Image, Layout, "__this_module", Width);
+  if (!Owner)
+    return Owner.takeError();
+  Module = Owner->Address;
+  for (auto &R : Requests) {
+    if (!R.Work)
+      continue;
+    auto Entry =
+        resolveFunction(Image, Layout, R.Work->Callback, "firmware callback");
+    if (!Entry)
+      return Entry.takeError();
+    R.Work->Entry = *Entry;
+    if (!R.Work->CompletionSymbol.empty()) {
+      auto C = resolve(Image, Layout, R.Work->CompletionSymbol, Width);
+      if (!C)
+        return C.takeError();
+      if (C->Size < 4 * Width)
+        return failure("firmware completion object is too small");
+      R.Work->Completion = C->Address;
+    }
+  }
+  return llvm::Error::success();
+}
+
 llvm::Expected<KernelDriverPolicy>
 KernelDriverPolicy::decode(const j::Value &Input) {
   const auto *O = Input.getAsObject();

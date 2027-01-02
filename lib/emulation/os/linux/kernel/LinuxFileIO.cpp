@@ -11,6 +11,39 @@
 #include <algorithm>
 
 namespace neverd::emulation::linux_model {
+std::optional<uint64_t> LinuxFiles::syncFile(ServiceKind Kind, uint32_t FD,
+                                             uint64_t Offset, uint64_t Bytes,
+                                             uint32_t Flags,
+                                             ProcessResult &Result) const {
+  const auto I = findIO(FD);
+  if (I == Descriptors.end())
+    return uint64_t(0) - BadDescriptor;
+  const auto &D = *I->second;
+  // ksys_sync_file_range() gets the file before checking flags and
+  // signed loff_t endpoints. A zero count extends through EOF.
+  if (Kind == ServiceKind::SyncFileRange &&
+      ((Flags & ~SyncRangeMask) || Offset > INT64_MAX ||
+       Bytes > INT64_MAX - Offset))
+    return uint64_t(0) - InvalidArgument;
+  if (std::holds_alternative<Stream>(D) ||
+      std::holds_alternative<OpenDevice>(D) ||
+      std::holds_alternative<ProcessDescriptor>(D))
+    return unsupported(Result, "unmodeled Linux descriptor synchronization");
+
+  // Successful writes are already visible in the process-owned snapshots.
+  // There is no separate writeback queue or host filesystem to flush.
+  if (Kind == ServiceKind::SyncFS || std::holds_alternative<OpenFile>(D))
+    return 0;
+  const auto *Dir = std::get_if<OpenDirectory>(&D);
+  if (Kind == ServiceKind::SyncFileRange)
+    return Dir || std::holds_alternative<OpenProcFile>(D)
+               ? 0
+               : uint64_t(0) - IllegalSeek;
+  if (Dir && !procKind(Dir->Path, true))
+    return 0;
+  return uint64_t(0) - InvalidArgument;
+}
+
 std::optional<uint64_t> LinuxFiles::duplicate(ServiceKind Kind, uint32_t Old,
                                               uint32_t New, uint32_t Flags,
                                               ProcessResult &Result) {
@@ -100,7 +133,7 @@ LinuxFiles::readDescriptor(ServiceKind Kind, uint32_t FD, uint64_t Address,
                            const std::optional<LinuxKernelOptions> &Kernel,
                            ProcessResult &Result, ThreadContext *Thread) {
   using Reply = std::optional<uint64_t>;
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   auto &D = *I->second;
@@ -170,7 +203,7 @@ LinuxFiles::readDescriptor(ServiceKind Kind, uint32_t FD, uint64_t Address,
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::seekDescriptor(uint32_t FD, uint64_t Offset, uint32_t Whence,
                            ProcessResult &Result) {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
   if (Whence > SeekHole)
@@ -291,22 +324,30 @@ LinuxFiles::positionedIO(ServiceKind Kind, const ProcessServiceEvent &Event,
   const auto &A = Event.Arguments;
   const uint32_t FD = A[0];
   const uint64_t Address = A[1], Size = A[2], Offset = A[3];
-  const bool Store =
-      Kind == ServiceKind::PWrite || Kind == ServiceKind::PWriteV;
+  const bool V2 = Kind == ServiceKind::PReadV2 || Kind == ServiceKind::PWriteV2;
+  const uint32_t Flags = V2 ? uint32_t(A[5]) : 0;
+  const bool Shared = V2 && Offset == UINT64_MAX;
+  const bool Store = Kind == ServiceKind::PWrite ||
+                     Kind == ServiceKind::PWriteV ||
+                     Kind == ServiceKind::PWriteV2;
   const bool Vector =
-      Kind == ServiceKind::PReadV || Kind == ServiceKind::PWriteV;
+      V2 || Kind == ServiceKind::PReadV || Kind == ServiceKind::PWriteV;
+  if (Flags & ~(RWAppend | RWNoAppend))
+    return unsupported(Result, "unmodeled Linux vector I/O flags");
   // Reject a negative offset before looking up the descriptor, and a
   // nonseekable provider before touching any guest iovec.
-  if (Offset > MaxSignedIOSize)
+  if (!Shared && Offset > MaxSignedIOSize)
     return Reply(uint64_t(0) - InvalidArgument);
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
-  const auto &D = *I->second;
+  auto &D = *I->second;
   if (std::holds_alternative<OpenDevice>(D) ||
       std::holds_alternative<OpenProcFile>(D))
     return unsupported(Result, DeviceOperation);
-  const auto *File = std::get_if<OpenFile>(&D);
+  auto *File = std::get_if<OpenFile>(&D);
+  if (!File && (Shared || (Flags && std::holds_alternative<OpenDirectory>(D))))
+    return unsupported(Result, "Linux vector I/O flags require a regular file");
   if (!File && !std::holds_alternative<OpenDirectory>(D))
     return Reply(uint64_t(0) - IllegalSeek);
 
@@ -329,6 +370,21 @@ LinuxFiles::positionedIO(ServiceKind Kind, const ProcessServiceEvent &Event,
       return Reply(uint64_t(0) - BadDescriptor);
     if (!*Total)
       return Reply(0);
+    // vfs_{read,write}v validates the original range before
+    // kiocb_set_rw_flags. An empty iterator never reaches either check.
+    if (Flags) {
+      if (uint64_t(*Total) > MaxSignedIOSize - (Shared ? File->Offset : Offset))
+        return Reply(uint64_t(0) - InvalidArgument);
+      if (Flags & RWNoAppend) {
+        if (!Rules)
+          return unsupported(Result,
+                             "RWF_NOAPPEND requires a selected GKI kernel");
+        if (!Rules->NoAppend)
+          return Reply(uint64_t(0) - OperationNotSupported);
+        if (Flags & RWAppend)
+          return Reply(uint64_t(0) - InvalidArgument);
+      }
+    }
   } else {
     if (!Layout.containsUserRange(Address, Size))
       return Reply(uint64_t(0) - BadAddress);
@@ -339,13 +395,22 @@ LinuxFiles::positionedIO(ServiceKind Kind, const ProcessServiceEvent &Event,
   }
   if (!File)
     return Reply(uint64_t(0) - IsDirectory);
-  // Offset belongs to this transfer, including a partial copy. Flags and
-  // inode contents still select the same provider and append semantics.
+  // RWF_APPEND and RWF_NOAPPEND apply to the current write only. Keep
+  // the open description's flags intact across dup and short transfers.
   OpenFile At = *File;
-  At.Offset = Offset;
-  if (Store)
-    return writeFile(At, Writes, Result);
-  auto Value = read(At, Reads);
+  if (!Shared)
+    At.Offset = Offset;
+  if (Store) {
+    if (Flags & RWAppend)
+      At.Flags |= OpenAppend;
+    if (Flags & RWNoAppend)
+      At.Flags &= ~OpenAppend;
+    auto Written = writeFile(At, Writes, Result);
+    if (Shared && Written && *Written && **Written <= MaxSignedIOSize)
+      File->Offset = At.Offset;
+    return Written;
+  }
+  auto Value = read(Shared ? *File : At, Reads);
   if (!Value)
     return Value.takeError();
   return Reply(*Value);
@@ -358,7 +423,7 @@ LinuxFiles::mappingFile(uint32_t FD, ProcessResult &Result) const {
     unsupported(Result, FileInputsMissing);
     return std::monostate{};
   }
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
   if (const auto *File = std::get_if<OpenFile>(I->second.get())) {
@@ -433,19 +498,21 @@ uint64_t LinuxFiles::seek(OpenFile &File, uint64_t Offset, uint32_t Whence) {
       File.Offset = Whence == SeekData ? Offset : Size;
       return File.Offset;
     }
-    const auto &Pages = I->second.AllocatedPages;
-    uint64_t Page = Offset / MemoryFilePageSize;
+    const auto &Pages = I->second.DataPages;
+    const uint64_t PageSize = I->second.PageSize;
+    uint64_t Page = Offset / PageSize;
     auto Next = Pages.lower_bound(Page);
     if (Whence == SeekData) {
-      if (Next == Pages.end())
+      // Repeated KEEP_SIZE allocations can initialize pages past EOF.
+      if (Next == Pages.end() || *Next * PageSize >= Size)
         return uint64_t(0) - NoDeviceOrAddress;
-      File.Offset = std::max(Offset, *Next * MemoryFilePageSize);
+      File.Offset = std::max(Offset, *Next * PageSize);
     } else {
       while (Next != Pages.end() && *Next == Page) {
         ++Next;
         ++Page;
       }
-      File.Offset = std::min(Size, std::max(Offset, Page * MemoryFilePageSize));
+      File.Offset = std::min(Size, std::max(Offset, Page * PageSize));
     }
     return File.Offset;
   }

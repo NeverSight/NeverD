@@ -13,6 +13,9 @@ from transport_test import Client
 QUERIES = (
     ("INT_ADD", "zh-CN"),
     ("ATOMIC_ADD seq_cst", "de"),
+    ("NdOp::FLOAT_FMA", "zh-TW"),
+    ("FLOAT_INT2FLOAT", "ko"),
+    ("FLOAT_UINT2FLOAT", "es"),
     ("PHI", "ar"),
     ("cond_br", "fr"),
     ("lowir", "ja"),

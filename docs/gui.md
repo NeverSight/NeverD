@@ -2179,12 +2179,13 @@ and lld-link `/MAP`, whose layout Borland's and IDA's MAPs share, lld-link
 `/lldmap`, ld.lld, GNU ld or ld64) and how many names it gives, with its first
 names in the tooltip, and says whether it belongs to the input's build: a
 link.exe MAP records the build stamp, and the others place the output sections
-the input has. A MAP of another build — another stamp, a section placed
-elsewhere, or most of its functions outside the input's code — asks *Load the
-MAP file anyway?* with **No** the default, since the open would pass over it;
-**Yes** loads it unchecked, which the project keeps. **No**, Escape or closing
-the dialog opens the file without the MAP, which the project keeps too. The
-Output window names the MAP that loaded and the names it added, and says so
+the input has. For a different build the dialog lines up the two build stamps
+or the two placements of the same section, or shows how many functions fall
+outside the input's code. **Skip MAP** opens the input without those names.
+This is the default for a different build; **Load anyway** loads its names
+unchecked. For other MAPs the default is **Load MAP**. Escape and closing the
+dialog always skip the MAP. The project remembers the choice. The Output
+window names the MAP that loaded and the names it added, and says so
 when a binary file's MAP, which can be held against the image only as it
 loads, does not fit it. The command line reads an image without the MAP beside
 it with `--no-map`, names one with `--map`, which a PDB or DWARF still
@@ -2298,6 +2299,16 @@ two-space indentation, sorted keys and its rows by address, and the command
 line writes the same bytes as the workbench, so a diff shows only the edits.
 Files an older NeverD kept beside the binary (`ls.neverd-renames.json` and
 its siblings) move into the folder the first time the binary opens.
+
+The `<binary>.neverd/` folder beside the binary is written on purpose, the
+first time something is saved there, such as an edit or a load option the
+user chose (`--macho-slice`, `--loader`, `--archive-member`). When the
+binary's folder cannot be written, as for `/bin/ls`, the workbench and the
+command line keep the project in the user's data directory instead
+(`~/Library/Application Support/NeverD/databases` on macOS,
+`$XDG_DATA_HOME/NeverD/databases` or `~/.local/share/NeverD/databases` on
+Linux, `%LOCALAPPDATA%\NeverD\databases` on Windows), beside a copy of the
+binary, without a warning.
 
 `project.json` records which build of the binary the project describes: its
 name, size and SHA-256. A project opened with another build, as after a pull
@@ -3055,3 +3066,5 @@ GUI; their shared task runtime survives closing and recreating that pane.
 
 See [GUI process plugins](gui-plugins.md), [NPH](plugin-host.md) and the
 [independent SDK examples](process-plugin-sdk.md) for authoring and verification.
+
+See [stack frame corrections](gui-stack-frame.md) and [arrays, alignment and enum operands](gui-data-presentation.md).

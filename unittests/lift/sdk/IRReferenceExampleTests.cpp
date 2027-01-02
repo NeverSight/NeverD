@@ -15,10 +15,10 @@
 /// Registers get slots of their own, memory the example mentions is written
 /// with STORE operations on constant addresses of a writable page and read back
 /// with LOAD, and a recorded `after` is compared as an integer, a flag or a
-/// float according to what it shows. Two lists name what is not compared: the
+/// float according to what it shows. What is not compared here: the
 /// transfers of control, whose examples show a `pc` the executor does not
-/// report, and the operations the executor has no model of, which must keep
-/// declining so that the day it learns one the example is compared too.
+/// report, and the operations this strict x64 profile declines. If any of
+/// the latter starts running, compare it and fail the stale expectation.
 //===----------------------------------------------------------------------===//
 
 #include "gtest/gtest.h"
@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -64,14 +65,20 @@ const std::map<std::string, const char *> &notRun() {
   return Table;
 }
 
-/// Operations the executor has no model of: it declines them in strict mode.
-/// Every example of each must decline; one that runs is compared and the
-/// operation has to leave this list, so the list cannot outlive the gap.
+/// These are expectations, not skips. Every listed row must reach step()
+/// and increment the unsupported-operation counter.
 const std::set<std::string> &notModelled() {
   static const std::set<std::string> Table = {
-      "FLOAT_CEIL",      "FLOAT_EQUAL",     "FLOAT_FLOAT2FLOAT", "FLOAT_FLOOR",
-      "FLOAT_MAX",       "FLOAT_MAXNUM",    "FLOAT_MIN",         "FLOAT_MINNUM",
-      "FLOAT_NOTEQUAL",  "FLOAT_ROUND",     "FLOAT_ROUNDEVEN",   "FLOAT_TRUNC"};
+      "FLOAT_CEIL", "FLOAT_FLOOR",  "FLOAT_MAX",   "FLOAT_MAXNUM",
+      "FLOAT_MIN",  "FLOAT_MINNUM", "FLOAT_ROUND", "FLOAT_TRUNC"};
+  return Table;
+}
+
+/// executeFloatConvert declines these on x86 rather than guessing the
+/// rounding environment. The same rows must run in the AArch64 profile.
+const std::set<std::string> &x86ExcludedConversions() {
+  static const std::set<std::string> Table = {"FLOAT_FLOAT2FLOAT",
+                                              "FLOAT_ROUNDEVEN"};
   return Table;
 }
 
@@ -182,14 +189,15 @@ std::optional<uint64_t> floatBits(llvm::StringRef Text, unsigned Size) {
   }
   const std::string Owned = Text.str();
   char *End = nullptr;
-  const double Value = std::strtod(Owned.c_str(), &End);
+  if (Size != 4 && Size != 8)
+    return std::nullopt;
+  // An intermediate double could move the decimal onto a binary32 midpoint.
+  const uint64_t Bits =
+      Size == 4 ? std::bit_cast<uint32_t>(std::strtof(Owned.c_str(), &End))
+                : std::bit_cast<uint64_t>(std::strtod(Owned.c_str(), &End));
   if (End == Owned.c_str() || *End != '\0')
     return std::nullopt;
-  if (Size == 4)
-    return std::bit_cast<uint32_t>(static_cast<float>(Value));
-  if (Size == 8)
-    return std::bit_cast<uint64_t>(Value);
-  return std::nullopt;
+  return Bits;
 }
 
 struct Memory {
@@ -245,11 +253,12 @@ std::string shown(uint64_t Value) {
 /// What running one example produced and how it compared.
 struct Outcome {
   bool Ran = false;
+  std::string Refusal;
   std::vector<std::string> Problems;
 };
 
 Outcome runExample(const std::string &Key, unsigned Index,
-                   const llvm::json::Object &Example) {
+                   const llvm::json::Object &Example, Arch Target) {
   Outcome Result;
   const auto Describe = [&](const std::string &Message) {
     Result.Problems.push_back(Key + " example " + std::to_string(Index) + ": " +
@@ -265,7 +274,11 @@ Outcome runExample(const std::string &Key, unsigned Index,
     Describe("the op text '" + OpText->str() + "' does not parse");
     return Result;
   }
-  if (notRun().contains(Op->Mnemonic))
+  if (Op->Mnemonic != Key) {
+    Describe("the op is " + Op->Mnemonic);
+    return Result;
+  }
+  if (notRun().contains(Key))
     return Result;
 
   // One slot per name, far enough apart that no two overlap.
@@ -285,9 +298,9 @@ Outcome runExample(const std::string &Key, unsigned Index,
   }
 
   // A page of writable memory at 0x1000 for the examples that touch memory,
-  // in an x86-64 image because the atomic exchange is modelled for x86 only.
+  // using x86-64 for the full set because atomic exchange is x86-only.
   BinaryImage Image;
-  Image.Arch = Arch::X64;
+  Image.Arch = Target;
   Image.Bits = Bitness::Bits64;
   Segment Page;
   Page.Name = ".data";
@@ -348,9 +361,22 @@ Outcome runExample(const std::string &Key, unsigned Index,
     Low.addInput(Input.Constant ? NdVar::cst(Input.Value,
                                              static_cast<uint16_t>(Input.Size))
                                 : variable(Slots.at(Input.Name), Input.Size));
-  if (!Emulator.step(Low))
-    return Result; // not run: the caller decides whether that is allowed
+  const bool Excluded =
+      Target == Arch::X64 && x86ExcludedConversions().contains(Key);
+  if (!Emulator.step(Low)) {
+    if (notModelled().contains(Key) && Emulator.skips().UnsupportedOps)
+      Result.Refusal = "no strict LowIR handler";
+    else if (Excluded && !Emulator.skips().any())
+      Result.Refusal = "float conversion excludes x86 targets";
+    else
+      Describe("unexpected refusal by the strict executor");
+    return Result;
+  }
   Result.Ran = true;
+  if (Emulator.skips().any())
+    Describe("the executor skipped part of the example");
+  if (Excluded || notModelled().contains(Key))
+    Describe("runs now: remove its refusal expectation");
 
   const auto *After = Example.getArray("after");
   if (!After || After->empty()) {
@@ -442,7 +468,8 @@ TEST(IRReferenceExamples, TheEngineComputesWhatEveryExampleRecords) {
   ASSERT_NE(Entries, nullptr);
 
   unsigned Ran = 0, Total = 0;
-  std::set<std::string> Declined, Modelled;
+  unsigned Compared = 0, Declined = 0, Skipped = 0, Failed = 0;
+  RecordProperty("example_profile", "strict x64, default FP environment");
   for (const auto &[Key, Entry] : *Entries) {
     const auto *Object = Entry.getAsObject();
     ASSERT_NE(Object, nullptr) << Key.str();
@@ -455,34 +482,126 @@ TEST(IRReferenceExamples, TheEngineComputesWhatEveryExampleRecords) {
       ++Total;
       const auto *Example = Item.getAsObject();
       ASSERT_NE(Example, nullptr) << Key.str();
-      const auto Result = runExample(Key.str(), Index, *Example);
-      for (const auto &Problem : Result.Problems)
-        ADD_FAILURE() << Problem;
-      if (Result.Ran) {
-        ++Ran;
-        if (notModelled().contains(Key.str()))
-          Modelled.insert(Key.str());
-      } else if (Result.Problems.empty() && !notRun().contains(Key.str()) &&
-                 !notModelled().contains(Key.str())) {
-        Declined.insert(Key.str());
+      const auto Name = Key.str();
+      const auto Result = runExample(Name, Index, *Example, Arch::X64);
+      Ran += Result.Ran;
+      std::string Disposition;
+      if (!Result.Problems.empty()) {
+        ++Failed;
+        Disposition = "failed: " + Result.Problems.front();
+        for (const auto &Problem : Result.Problems)
+          ADD_FAILURE() << Problem;
+      } else if (Result.Ran) {
+        ++Compared;
+        Disposition = "compared";
+      } else if (const auto It = notRun().find(Name); It != notRun().end()) {
+        ++Skipped;
+        Disposition = std::string("skipped: ") + It->second;
+      } else {
+        ++Declined;
+        Disposition = "declined: " + Result.Refusal;
       }
+      // The row text records the input and output widths, including constants.
+      RecordProperty("example_" + Name + "_" + std::to_string(Index),
+                     Disposition + " | " +
+                         Example->getString("op").value_or("<no op>").str());
     }
   }
 
-  std::string Names;
-  for (const auto &Name : Declined)
-    Names += Name + " ";
-  EXPECT_TRUE(Declined.empty())
-      << "the executor declined the examples of: " << Names
-      << "(an operation it has no model of belongs in notModelled())";
-  for (const auto &Name : Modelled)
-    ADD_FAILURE() << Name
-                  << " runs now: remove it from notModelled() so that its "
-                     "examples stay compared";
-  // The lists above are meant to stay short; most of the examples must run.
-  EXPECT_GT(Ran, Total * 2 / 3) << Ran << " of " << Total << " ran";
+  EXPECT_EQ(Compared + Declined + Skipped + Failed, Total);
+  EXPECT_GT(Compared, Total * 2 / 3);
   RecordProperty("examples_run", std::to_string(Ran));
   RecordProperty("examples_total", std::to_string(Total));
+  RecordProperty("examples_compared", std::to_string(Compared));
+  RecordProperty("examples_declined", std::to_string(Declined));
+  RecordProperty("examples_skipped", std::to_string(Skipped));
+  RecordProperty("examples_failed", std::to_string(Failed));
+}
+
+TEST(IRReferenceExamples, AArch64ChecksTheConversionsExcludedOnX86) {
+  const auto Document = readOps();
+  const auto *Root = Document.getAsObject();
+  ASSERT_NE(Root, nullptr);
+  const auto *Entries = Root->getObject("entries");
+  ASSERT_NE(Entries, nullptr);
+  unsigned Compared = 0;
+  RecordProperty("example_profile",
+                 "strict AArch64, x86-excluded conversions only");
+  for (const auto &Name : x86ExcludedConversions()) {
+    SCOPED_TRACE(Name);
+    const auto *Entry = Entries->getObject(Name);
+    ASSERT_NE(Entry, nullptr);
+    const auto *Examples = Entry->getArray("examples");
+    ASSERT_NE(Examples, nullptr);
+    ASSERT_FALSE(Examples->empty());
+    unsigned Index = 0;
+    for (const auto &Item : *Examples) {
+      const auto *Example = Item.getAsObject();
+      ASSERT_NE(Example, nullptr);
+      const auto Result = runExample(Name, ++Index, *Example, Arch::AArch64);
+      for (const auto &Problem : Result.Problems)
+        ADD_FAILURE() << Problem;
+      EXPECT_TRUE(Result.Ran) << Index << ": " << Result.Refusal;
+      Compared += Result.Ran && Result.Problems.empty();
+    }
+  }
+  RecordProperty("examples_compared", std::to_string(Compared));
+}
+
+TEST(IRReferenceExamples, DecimalInputRoundsDirectlyToBinary32) {
+  EXPECT_EQ(floatBits("1.000000059604644775390625", 4), 0x3f800000u);
+  EXPECT_EQ(floatBits("1.0000000596046447753906250001", 4), 0x3f800001u);
+}
+
+TEST(IRReferenceExamples, StrictExecutorRoundsOnceAtBinary32Midpoints) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  const auto Check = [&](NdOp Code, std::initializer_list<NdVar> Inputs,
+                         uint32_t Expected) {
+    SCOPED_TRACE(static_cast<unsigned>(Code));
+    NdOpEmulator Emulator(Image);
+    Emulator.setStrictMode(true);
+    LowOp Op;
+    Op.Opcode = Code;
+    Op.Output = variable(0x100, 4);
+    for (const auto &Input : Inputs)
+      Op.addInput(Input);
+    ASSERT_TRUE(Emulator.step(Op));
+    EXPECT_FALSE(Emulator.skips().any());
+    EXPECT_EQ(Emulator.getRegister(Op.Output.Offset), Expected);
+  };
+
+  // Below, exactly at, and above a midpoint. These bits are independent of
+  // the recorded examples: the FMA tie goes up, the two integer ties go down.
+  constexpr uint32_t Addends[] = {0xa1800000, 0, 0x21800000};
+  constexpr uint64_t SignedMid = UINT64_C(0x4000004000000000);
+  constexpr uint64_t UnsignedMid = UINT64_C(0x8000008000000000);
+  for (unsigned I = 0; I != 3; ++I) {
+    SCOPED_TRACE(I);
+    Check(NdOp::FLOAT_FMA,
+          {NdVar::scalar(0x3fc00000, 4), NdVar::scalar(0x3f800001, 4),
+           NdVar::scalar(Addends[I], 4)},
+          I == 0 ? 0x3fc00001 : 0x3fc00002);
+    Check(NdOp::FLOAT_INT2FLOAT, {NdVar::scalar(SignedMid - 1 + I, 8)},
+          I == 2 ? 0x5e800001 : 0x5e800000);
+    Check(NdOp::FLOAT_UINT2FLOAT, {NdVar::scalar(UnsignedMid - 1 + I, 8)},
+          I == 2 ? 0x5f000001 : 0x5f000000);
+  }
+
+  // A negative midpoint neighbor, a carry into the next binade, and
+  // ties at signed zero and at the smallest normal number.
+  Check(NdOp::FLOAT_INT2FLOAT, {NdVar::scalar(UINT64_C(0xbfffffbfffffffff), 8)},
+        0xde800001);
+  Check(NdOp::FLOAT_UINT2FLOAT, {NdVar::scalar(UINT64_MAX, 8)}, 0x5f800000);
+  Check(NdOp::FLOAT_FMA,
+        {NdVar::scalar(0x80000001, 4), NdVar::scalar(0x3f000000, 4),
+         NdVar::scalar(0, 4)},
+        0x80000000);
+  Check(NdOp::FLOAT_FMA,
+        {NdVar::scalar(1, 4), NdVar::scalar(0x3f000000, 4),
+         NdVar::scalar(0x007fffff, 4)},
+        0x00800000);
 }
 
 } // namespace

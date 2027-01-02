@@ -12,6 +12,7 @@
 #include "ArtifactInspection.h"
 
 #include "../../object/ObjectInspectorInternal.h"
+#include "ArtifactFamily.h"
 
 #include "neverd/analysis/JVMRecovery.h"
 #include "neverd/analysis/LuaRecovery.h"
@@ -47,67 +48,8 @@ using namespace neverd::object;
 namespace neverd::sdk {
 namespace {
 
-enum class Family { Model, Web, JVM, Python, Lua, Android, IOS };
-
-std::optional<Family> family(const std::filesystem::path &Path,
-                             const json::Object &Request) {
-  if (auto Explicit = Request.getString("input_kind")) {
-    if (*Explicit == "model")
-      return Family::Model;
-    if (*Explicit == "web")
-      return Family::Web;
-    if (*Explicit == "jvm")
-      return Family::JVM;
-    if (*Explicit == "python")
-      return Family::Python;
-    if (*Explicit == "lua")
-      return Family::Lua;
-    if (*Explicit == "android")
-      return Family::Android;
-    if (*Explicit == "ios")
-      return Family::IOS;
-    return std::nullopt;
-  }
-  const auto Filename = StringRef(pathToUTF8(Path.filename())).lower();
-  const auto Extension = StringRef(pathToUTF8(Path.extension())).lower();
-  if (llvm::is_contained({".gguf", ".safetensors", ".onnx", ".pt", ".pth",
-                          ".ckpt", ".pkl", ".pickle"},
-                         Extension) ||
-      StringRef(Filename).ends_with(".safetensors.index.json"))
-    return Family::Model;
-  if (llvm::is_contained({".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".html",
-                          ".htm", ".asar", ".zip", ".tgz", ".tar", ".map"},
-                         Extension))
-    return Family::Web;
-  if (Extension == ".class" || Extension == ".jar" || Extension == ".java")
-    return Family::JVM;
-  if (Extension == ".pyc" || Extension == ".pyz" || Extension == ".py")
-    return Family::Python;
-  if (Extension == ".lua" || Extension == ".luac" || Extension == ".luau")
-    return Family::Lua;
-  if (Extension == ".apk" || Extension == ".dex" || Extension == ".smali")
-    return Family::Android;
-  if (Extension == ".ipa" || Extension == ".app")
-    return Family::IOS;
-  std::error_code EC;
-  if (std::filesystem::is_directory(Path, EC))
-    return std::nullopt;
-  if (!std::filesystem::is_regular_file(Path, EC))
-    return std::nullopt;
-  std::ifstream Input(Path, std::ios::binary);
-  char Header[8] = {};
-  Input.read(Header, sizeof(Header));
-  const StringRef Magic(Header, Input.gcount());
-  if (Magic.starts_with("GGUF"))
-    return Family::Model;
-  if (Magic.starts_with("\x1bLua") || Magic.starts_with("\x1bLJ"))
-    return Family::Lua;
-  if (Magic.starts_with("dex\n"))
-    return Family::Android;
-  // Java's magic is also the Mach-O universal magic. Its extension or an
-  // explicit kind resolves the collision without overriding a native file.
-  return std::nullopt;
-}
+using artifact::Family;
+using artifact::family;
 
 Expected<json::Object> document(StringRef Text) {
   auto Data = json::parse(Text);
@@ -1275,6 +1217,9 @@ inspectDomainArtifact(const std::filesystem::path &Path,
     return failure("invalid_request", "Expected a string action");
   if (Request.get("input_kind") && !Request.getString("input_kind"))
     return failure("invalid_request", "Expected a string input kind");
+  if (Request.get("tables") && Action != "inspect")
+    return failure("invalid_request",
+                   "Only inspection accepts a list of tables");
   if (Path.empty() || Action == "capabilities")
     return std::nullopt;
   const auto Selected = family(Path, Request);
@@ -1331,28 +1276,31 @@ inspectDomainArtifact(const std::filesystem::path &Path,
 #endif
     return failure("read_only", "The selected artifact profile is read-only");
   }
-  auto Filter = readQuery(Request);
-  if (!Filter)
-    return failure("invalid_request", toString(Filter.takeError()));
-  switch (*Selected) {
-  case Family::Model:
-    return inspectModel(Path, Request, *Filter, Stop);
-  case Family::Web:
+  return inspectTables(
+      Request, Stop, [&](const json::Object &Page) -> json::Object {
+        auto Filter = readQuery(Page);
+        if (!Filter)
+          return failure("invalid_request", toString(Filter.takeError()));
+        switch (*Selected) {
+        case Family::Model:
+          return inspectModel(Path, Page, *Filter, Stop);
+        case Family::Web:
 #ifdef NEVERD_ENABLE_WEB_ANALYSIS
-    return inspectWeb(Path, Request, *Filter, Stop);
+          return inspectWeb(Path, Page, *Filter, Stop);
 #else
     return failure("unsupported_profile",
                    "Offline Web support is disabled in this build");
 #endif
-  case Family::JVM:
-  case Family::Python:
-  case Family::Lua:
-    return inspectManaged(*Selected, Path, Request, *Filter, Stop);
-  case Family::Android:
-  case Family::IOS:
-    return inspectMobile(*Selected, Path, Request, *Filter, Stop);
-  }
-  llvm_unreachable("unknown artifact reader");
+        case Family::JVM:
+        case Family::Python:
+        case Family::Lua:
+          return inspectManaged(*Selected, Path, Page, *Filter, Stop);
+        case Family::Android:
+        case Family::IOS:
+          return inspectMobile(*Selected, Path, Page, *Filter, Stop);
+        }
+        llvm_unreachable("unknown artifact reader");
+      });
 }
 
 } // namespace neverd::sdk

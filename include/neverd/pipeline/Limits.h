@@ -133,6 +133,12 @@ inline constexpr uint32_t kPipelineFormattedCallsMaxUnits = 65536;
 /// instructions that set the last arguments up.
 inline constexpr size_t kPipelineFormattedCallsMaxSharedOps = 256;
 inline constexpr size_t kPipelineFormattedCallsMaxSharedPaths = 16;
+/// Bound optional caller observations per source projection: executable
+/// bytes searched for direct branches, distinct omitted or selected frames,
+/// and their combined encoded size. Exhaustion supplies no observations.
+inline constexpr size_t kSourceCallerScanBytes = 8u << 20;
+inline constexpr size_t kSourceCallerFrames = 16;
+inline constexpr size_t kSourceCallerFrameBytes = 128u << 10;
 
 // lib/pipeline/PipelineHighIR.cpp
 /// Optional library expression matching, independent of statement navigation.
@@ -201,6 +207,10 @@ inline constexpr uint64_t kPipelineLowIRMinParallelBytes = 4096;
 // end) does not distort the ordering — it is only a scheduling hint and never
 // affects the decoded result.
 inline constexpr uint64_t kPipelineLowIRMaxDecodeWeight = 1ull << 20;
+
+/// Additional signature conversions for direct tail result proofs per
+/// settlement. Already retained bodies require no extra lift.
+inline constexpr size_t kOmittedTailResultReads = 32;
 
 // lib/pipeline/PipelineReturnContracts.cpp
 // Each function's answer reads its callees' and its callers'.  The callers

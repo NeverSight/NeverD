@@ -13,9 +13,20 @@ def load(root, name):
     return data
 
 
+def text(item, key):
+    value = item[key]
+    if (type(value) is not str or not value or len(value) > 512
+            or any(ord(char) < 0x20 or ord(char) > 0x7e or char in '"\\'
+                   for char in value)):
+        raise ValueError(f"invalid Unreal symbol {key}")
+    return value
+
+
 def generate(root):
     series = load(root, "serialization.json")["series"]
     files = load(root, "fingerprints.json")
+    symbols_path = root / "symbols.json"
+    symbols = load(root, "symbols.json") if symbols_path.exists() else {"functions": []}
     if not series or not files["files"]:
         raise ValueError("empty Unreal database")
     lines = ["// Generated from signatures/engines/unreal.",
@@ -47,7 +58,30 @@ def generate(root):
                 raise ValueError(f"invalid {kind} version")
             control = "true" if group == "controls" else "false"
             lines.append(f'  {{{size}ULL, "{digest}", "{blob}", "{kind}", "{version}", {control}}},')
-    return "\n".join(lines + ["};", ""])
+    lines += ["};"]
+    rows = []
+    seen.clear()
+    for item in symbols["functions"]:
+        values = [text(item, key) for key in
+                  ("id", "feature", "name", "qualified_name", "msvc_export_prefix",
+                   "itanium_prefix")]
+        owner = text(item, "class")
+        declaration = text(item, "declaration").rstrip()
+        declaration = re.sub(r"\s+(?:override|final)\s*$", "", declaration)
+        declaration = re.sub(r"\s+noexcept(?:\s*\([^)]*\))?\s*$", "", declaration)
+        const = "K" if re.search(r"\sconst$", declaration) else ""
+        expected_itanium = f"_ZN{const}{len(owner)}{owner}{len(values[2])}{values[2]}"
+        if (values[0] in seen or not values[4].startswith("?")
+                or values[5] != expected_itanium):
+            raise ValueError(f"invalid or repeated Unreal symbol {values[0]}")
+        seen.add(values[0])
+        rows.append('  {' + ', '.join(f'"{value}"' for value in values) + '},')
+    if not rows:
+        lines += ["constexpr ArrayRef<APISymbol> APISymbols;"]
+    else:
+        lines += ["constexpr APISymbol APISymbolData[] = {", *rows, "};",
+                  "constexpr ArrayRef<APISymbol> APISymbols(APISymbolData);"]
+    return "\n".join(lines + [""])
 
 
 if __name__ == "__main__":

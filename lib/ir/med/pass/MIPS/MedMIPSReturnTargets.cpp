@@ -19,6 +19,7 @@
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
@@ -552,6 +553,66 @@ bool preservesTailContext(const LowFunc &Low, Arch Target) {
   return true;
 }
 
+// A tail stub has no instruction bytes of its own. Authenticate the edge
+// that reaches it instead. A block may contain straight-line instructions
+// before the stub when the path falls through into the next procedure.
+bool hasDirectEntryEdge(const LowFunc &Low, const LowBlock &Block,
+                        const LowInstructionBoundary &Tail) {
+  if (!isSyntheticTailCall(Block, Tail) || Tail.OpCount != 2 ||
+      Tail.Size != kTailCallStubSpan || Tail.DelaySlot ||
+      Tail.Immediate != Tail.Address ||
+      Tail.ControlFlags != (LowInstructionControlFlag::Call |
+                            LowInstructionControlFlag::Return) ||
+      Tail.TargetMode != LowInstructionTargetMode::Preserve ||
+      !Block.Succs.empty() || !Block.ExceptionalSuccs.empty() ||
+      !Block.ExceptionalPreds.empty() || Block.Id < 0 ||
+      size_t(Block.Id) >= Low.Blocks.size() || &Low.Blocks[Block.Id] != &Block)
+    return false;
+  for (const auto &I : llvm::drop_end(Block.InstructionBoundaries)) {
+    if (I.Control != LowInstructionControl::None || I.DelaySlot ||
+        I.ControlFlags != LowInstructionControlFlag::None ||
+        I.Size != sizeof(uint32_t))
+      return false;
+  }
+  if (Block.Preds.empty())
+    return &Block == &Low.Blocks.front() && Block.StartAddr == Low.Entry &&
+           Block.InstructionBoundaries.size() > 1;
+  for (int Id : Block.Preds) {
+    if (Id < 0 || size_t(Id) >= Low.Blocks.size())
+      return false;
+    const auto &Pred = Low.Blocks[Id];
+    if (Pred.Id != Id || Pred.Succs.size() > 2 || !Pred.hasSucc(Block.Id) ||
+        Pred.InstructionBoundaries.empty() || Pred.Ops.empty())
+      return false;
+    const auto &Edge = Pred.InstructionBoundaries.back();
+    const auto &Branch = Pred.Ops.back();
+    if (Edge.Control != LowInstructionControl::Branch ||
+        Edge.ControlFlags != (LowInstructionControlFlag::Branch |
+                              LowInstructionControlFlag::Conditional) ||
+        Edge.TargetMode != LowInstructionTargetMode::Preserve ||
+        !Edge.Immediate || !Edge.OpCount || Branch.Addr != Edge.Address ||
+        Branch.Seq < 0 || Branch.Opcode != NdOp::COND_BR ||
+        Branch.NumInputs != 2 || !Branch.Inputs[0].isConst() ||
+        Branch.Inputs[0].Offset != *Edge.Immediate)
+      return false;
+    // Both successors are physical destinations, including the path
+    // that starts immediately after the slot.
+    if (Pred.Succs.size() != (*Edge.Immediate == Pred.EndAddr ? 1u : 2u))
+      return false;
+    bool Taken = false, FallsThrough = false;
+    for (int Next : Pred.Succs) {
+      if (Next < 0 || size_t(Next) >= Low.Blocks.size() ||
+          Low.Blocks[Next].Id != Next)
+        return false;
+      Taken |= Low.Blocks[Next].StartAddr == *Edge.Immediate;
+      FallsThrough |= Low.Blocks[Next].StartAddr == Pred.EndAddr;
+    }
+    if (!Taken || !FallsThrough)
+      return false;
+  }
+  return true;
+}
+
 // In a delayed JR through t9 the target is sampled before the slot. A
 // prototype can describe the call, but cannot supply a missing snapshot
 // or change the register forwarded by the synthetic return.
@@ -871,7 +932,15 @@ bool hasMIPSSourceReturnTargets(
             Return.Opcode != NdOp::RETURN)
           return false;
         const Site Origin{Call.Addr, Call.Seq};
-        if (Call.Opcode == NdOp::CALL && Call.Seq >= 0 && Boundary.Immediate &&
+        const bool Synthetic = Call.Seq < 0 || Return.Seq < 0 ||
+                               Boundary.Size == kTailCallStubSpan;
+        if (Synthetic &&
+            (Call.Opcode != NdOp::CALL || Call.Seq != kTailCallStubSequence ||
+             Return.Seq != kTailCallStubSequence ||
+             !hasDirectEntryEdge(Low, Block, Boundary) || !KeepsTailContext() ||
+             !IsLocalEntry || !IsLocalEntry(Low.Entry)))
+          return false;
+        if (Call.Opcode == NdOp::CALL && Boundary.Immediate &&
             *Boundary.Immediate != Low.Entry && IsLocalEntry &&
             Format == BinaryFormat::ELF && !SourceResultOperands &&
             SavedFPRs.empty() && IsLocalEntry(*Boundary.Immediate)) {
@@ -886,7 +955,9 @@ bool hasMIPSSourceReturnTargets(
                 (Boundary.TargetMode != LowInstructionTargetMode::Preserve &&
                  Boundary.TargetMode !=
                      LowInstructionTargetMode::MIPSClassic) ||
-                Return.Seq <= Call.Seq || Return.Seq - Call.Seq != 1 ||
+                (!Synthetic &&
+                 (Boundary.Address == *Boundary.Immediate ||
+                  Return.Seq <= Call.Seq || Return.Seq - Call.Seq != 1)) ||
                 Call != Expected[0] || Return != Expected[1] ||
                 !DirectTails.emplace(Origin, *Boundary.Immediate).second ||
                 !TailReturns.emplace(Site{Return.Addr, Return.Seq}, Origin)

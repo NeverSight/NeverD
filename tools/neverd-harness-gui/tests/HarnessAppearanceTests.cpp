@@ -733,12 +733,14 @@ ExpertTeam {
         property var activeProject: ({sessionId:"main"})
         property var modelSettings: ({maxAgents: 3, maxDepth: 1})
         property var expertLimits: ({nameLength:64, timeout:60000, minTimeout:100, maxTimeout:3600000,
-                                     attempts:0, maxAttempts:2147483647, tokens:0})
+                                     attempts:0, maxAttempts:2147483647, tokens:0,
+                                     questionLength:65536, seconds:0, maxSeconds:2147483647})
         property var goal: ({})
         property string toolAccess: "full"
         property bool running: false
         property var pendingInputs: []
         property var expertTeam: []
+        property var expertActivity: ({})
         property var expertBatch: ({})
         property var sideChat: ({id:"side", running:false, pendingInputs:[], expertTeam:[]})
         function previewBatch(path) {
@@ -758,6 +760,18 @@ ExpertTeam {
             team.record = [side, spec.projectId, spec.sessionId, spec.taskName, spec.task,
                            spec.attempts, spec.tokenBudget, spec.timeoutMs].join("/")
             return true
+        }
+        function askExpert(side, spec) {
+            team.record = ["ask",side,spec.projectId,spec.sessionId,spec.taskName,
+                           spec.task,spec.tokenBudget,spec.timeLimitSeconds].join("/")
+            return !("script" in spec || "target" in spec || "attempts" in spec)
+        }
+        function steerExpert(side, name, job, text) {
+            team.record = ["update",side,name,job,text].join("/")
+            return true
+        }
+        function expertAnswer(side, name, job) {
+            return ["full",side,name,job].join("/")
         }
         function armExpertCheck(side, spec) {
             team.record = "arm/" + side + "/" + spec.sessionId + "/" + spec.taskName
@@ -783,6 +797,25 @@ ExpertTeam {
     QVERIFY(!panel->property("visible").toBool());
     // Even without a receipt strip, the slash command can open the form.
     QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("expertSeconds") && item("expertAssignment"));
+    QVERIFY(!item("expertTarget") && !item("expertScript") &&
+            !item("expertAttempts"));
+    item("expertName")->setProperty("text", "review");
+    item("expertAssignment")->setProperty("text", "Inspect the data");
+    item("expertTokens")->setProperty("text", "8200");
+    for (auto bad : {"-1", "3.5", "2147483648"}) {
+      item("expertSeconds")->setProperty("text", bad);
+      QVERIFY(!item("submitExpert")->isEnabled());
+    }
+    item("expertSeconds")->setProperty("text", "60");
+    QVERIFY(item("submitExpert")->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(item("submitExpert"), "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "ask/false/project/main/review/Inspect the data/8200/60");
+    QTRY_VERIFY(!item("submitExpert"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("switchQuestionMode"));
+    QVERIFY(QMetaObject::invokeMethod(item("switchQuestionMode"), "click"));
     QTRY_VERIFY(item("expertName") && item("expertScript") &&
                 item("expertTarget") && item("expertAssignment"));
     item("expertName")->setProperty("text", "rows");
@@ -822,6 +855,7 @@ ExpertTeam {
     QVERIFY(panel->property("text").toString().contains("rows"));
     QVERIFY(QMetaObject::invokeMethod(panel.get(), "click"));
     QTRY_VERIFY(item("stopExpert"));
+    QVERIFY(!item("updateExpert"));
     QVERIFY(QMetaObject::invokeMethod(item("stopExpert"), "click"));
     QCOMPARE(panel->property("record").toString(),
              "stop/false/rows/instance-1");
@@ -829,6 +863,8 @@ ExpertTeam {
     panel->setProperty("side", true);
     QTRY_VERIFY(!item("stopExpert"));
     QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("switchQuestionMode"));
+    QVERIFY(QMetaObject::invokeMethod(item("switchQuestionMode"), "click"));
     QTRY_VERIFY(item("expertName") && item("expertScript") &&
                 item("expertTarget") && item("armNextExpert"));
     QCOMPARE(item("expertScript")->property("text").toString(), "");
@@ -904,6 +940,52 @@ ExpertTeam {
              "batch/true/project/side/batch.json/approved/0/0/60000/none");
     QTRY_VERIFY(!item("submitExpert"));
     panel->setProperty("side", false);
+    QVariantMap worker{{"task_name", "look"},
+                       {"job_id", "job-1"},
+                       {"status", "working"},
+                       {"active", true},
+                       {"source", "agent"}};
+    backend->setProperty("expertTeam", QVariantList{worker});
+    backend->setProperty(
+        "expertActivity",
+        QVariantMap{{"job-1", QVariantMap{{"canSteer", true}}}});
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("updateExpert"));
+    QVERIFY(QMetaObject::invokeMethod(item("updateExpert"), "click"));
+    QTRY_VERIFY(item("expertAssignment") && !item("expertTokens"));
+    QVERIFY(item("expertName")->property("readOnly").toBool());
+    item("expertAssignment")->setProperty("text", "Only row 3");
+    QVERIFY(item("submitExpert")->isEnabled());
+    // A new job with the same name must not receive the previous correction.
+    backend->setProperty("expertActivity", QVariantMap{});
+    QVERIFY(!item("submitExpert")->isEnabled());
+    backend->setProperty(
+        "expertActivity",
+        QVariantMap{{"job-1", QVariantMap{{"canSteer", true}}}});
+    QVERIFY(QMetaObject::invokeMethod(item("submitExpert"), "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "update/false/look/job-1/Only row 3");
+    QTRY_VERIFY(!item("submitExpert"));
+    worker.insert("status", "succeeded");
+    worker.insert("active", false);
+    worker.insert("answer", "preview");
+    worker.insert("truncated", true);
+    backend->setProperty("expertTeam", QVariantList{worker});
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("fullExpertAnswer"));
+    QVERIFY(QMetaObject::invokeMethod(item("fullExpertAnswer"), "click"));
+    QTRY_VERIFY(item("expertDetails")
+                    ->property("text")
+                    .toString()
+                    .contains("full/false/look/job-1"));
+    QVERIFY(QMetaObject::invokeMethod(item("resumeExpert"), "click"));
+    QTRY_VERIFY(item("expertAssignment") && !item("expertScript"));
+    QCOMPARE(item("expertName")->property("text").toString(), "look");
+    item("expertAssignment")->setProperty("text", "What about row 4?");
+    QVERIFY(QMetaObject::invokeMethod(item("submitExpert"), "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "ask/false/project/main/look/What about row 4?/0/0");
+    QTRY_VERIFY(!item("submitExpert"));
     backend->setProperty("expertTeam", QVariantList{});
     backend->setProperty("expertBatch", QVariantMap{{"batch_id", "batch-1"},
                                                     {"batch_name", "beta"},
@@ -921,6 +1003,29 @@ ExpertTeam {
     QVERIFY(QMetaObject::invokeMethod(panel.get(), "click"));
     QTRY_VERIFY(item("stopExpert"));
     QVERIFY(QMetaObject::invokeMethod(item("stopExpert"), "click"));
+    QCOMPARE(panel->property("record").toString(), "stop/false/stock/batch-1");
+
+    // A CLI predating questions still supports checked assignments and batches.
+    panel->setProperty("side", true);
+    QTRY_VERIFY(!item("submitExpert"));
+    auto limits =
+        backend->property("expertLimits").value<QJSValue>().toVariant().toMap();
+    QVERIFY(limits.remove("questionLength"));
+    limits.remove("seconds");
+    limits.remove("maxSeconds");
+    backend->setProperty("expertLimits", limits);
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("expertScript") && item("expertTarget"));
+    QVERIFY(!item("expertSeconds") && !item("switchQuestionMode"));
+    QVERIFY(item("switchExpertMode"));
+    QVERIFY(QMetaObject::invokeMethod(item("switchExpertMode"), "click"));
+    QTRY_VERIFY(item("batchManifest"));
+    QVERIFY(!item("switchQuestionMode"));
+    QVERIFY(item("switchExpertMode"));
+    QCOMPARE(item("switchExpertMode")->property("text").toString(),
+             "New assignment");
+    QVERIFY(QMetaObject::invokeMethod(item("switchExpertMode"), "click"));
+    QTRY_VERIFY(item("expertScript") && item("expertTarget"));
     QCOMPARE(panel->property("record").toString(), "stop/false/stock/batch-1");
   }
 
@@ -10707,6 +10812,12 @@ private slots:
     entry["text"] = "Hello";
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
+    run["activeTools"] = 1;
+    run["tool"] = "read_subagent";
+    run["waitingForExpert"] = "rows";
+    publish();
+    QTRY_VERIFY(progress().contains("Waiting for expert rows…"));
+    run.remove("waitingForExpert");
     run["revision"] = 1;
     run["activeTools"] = 3;
     run["tool"] = "read_project_file";

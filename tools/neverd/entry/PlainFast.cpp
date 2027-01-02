@@ -17,11 +17,13 @@
 #include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastDecompile.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectFiles.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Support/Error.h"
@@ -109,7 +111,12 @@ bool isPlainImage(const char *Input, bool Selected) {
   close(File);
   if (Size <= 0)
     return false;
-  switch (identify_magic(StringRef(Head, Size))) {
+  const StringRef Prefix(Head, Size);
+  switch (identify_magic(Prefix)) {
+  case file_magic::unknown:
+    return Status.st_size >= Size &&
+           gba::resetTarget(arrayRefFromStringRef(Prefix), Status.st_size)
+               .has_value();
   case file_magic::elf_relocatable:
   case file_magic::elf_executable:
   case file_magic::elf_shared_object:
@@ -192,7 +199,7 @@ int writeText(BinaryImage &Image, const fast::StatedFunctions &Stated,
   return Text.finish();
 }
 
-std::optional<int> runPlain(const PlainArguments &Plain) {
+std::optional<int> runPlain(PlainArguments Plain) {
   const auto Input = pathFromUTF8(Plain.Input);
   // Do not print twice if the selected address needs a temporary entry
   // or the session's diagnostic for an address inside a function.
@@ -266,6 +273,8 @@ std::optional<int> runPlain(const PlainArguments &Plain) {
                   E.what());
   }
   if (Plain.Entry) {
+    if (const auto Code = sdk::thumbFunctionAddress(*Image, *Plain.Entry))
+      Plain.Entry = *Code;
     const auto It = llvm::lower_bound(
         Functions, *Plain.Entry,
         [](const auto &F, va_t Entry) { return F.first < Entry; });

@@ -8,6 +8,7 @@
 #ifndef NEVERD_BACKEND_LLVM_CONTROL_VALUE_H
 #define NEVERD_BACKEND_LLVM_CONTROL_VALUE_H
 
+#include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedIR.h"
 
 #include <algorithm>
@@ -124,27 +125,8 @@ std::optional<uint64_t> evaluate(const MedOp &Op, ReadInput Read,
   case NdOp::INT_LEFT:
   case NdOp::INT_RIGHT:
   case NdOp::INT_ASHR:
-    if (auto AB = two()) {
-      // emitOp coerces both operands to their widest integer type before
-      // shifting.  Use that same width for the overshift guard and ASHR
-      // sign bit; the left operand's original width is insufficient when a
-      // narrow value is shifted by a pointer-width count.
-      unsigned OpWidth = std::max(width(Op.Inputs[0]), width(Op.Inputs[1]));
-      if (OpWidth != 0) {
-        uint64_t Shift = AB->second;
-        if (Op.Opcode == NdOp::INT_LEFT)
-          Result = Shift >= OpWidth ? 0 : atWidth(AB->first << Shift, OutWidth);
-        else if (Op.Opcode == NdOp::INT_RIGHT)
-          Result = Shift >= OpWidth ? 0 : atWidth(AB->first >> Shift, OutWidth);
-        else {
-          unsigned Clamped =
-              static_cast<unsigned>(std::min<uint64_t>(Shift, OpWidth - 1));
-          Result = atWidth(static_cast<uint64_t>(
-                               signedAtWidth(AB->first, OpWidth) >> Clamped),
-                           OutWidth);
-        }
-      }
-    }
+    if (auto AB = two())
+      Result = medConstantShift(Op, AB->first, AB->second);
     break;
   case NdOp::INT_EQUAL:
   case NdOp::INT_NOTEQUAL:
@@ -215,7 +197,7 @@ std::optional<uint64_t> evaluate(const MedOp &Op, ReadInput Read,
   }
 
   // setVar stores every operation result at the declared output width after
-  // emitOp has evaluated it at the operands' coerced width.  SELECT needs
+  // emitOp has evaluated it at the operation's own width.  SELECT needs
   // this in particular: choosing a wide non-zero arm can still produce zero
   // after truncation to a narrow condition variable.
   if (Result)

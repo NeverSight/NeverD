@@ -116,8 +116,10 @@ TEST(FastM68K, ArithmeticFlagsKeepTheWidthOfALiteralFirstOperand) {
     const auto Text = fasttest::decompile(Image, {{Image.Entry, "flag"}});
     EXPECT_NE(Text.find(Flag), std::string::npos) << Text;
   };
-  Check(0xd0, 0x01, 0x55, "__int_carry8((uint8_t)1,");
-  Check(0xd0, 0x41, 0x55, "__int_carry8((uint16_t)1,");
+  // Carry from adding one becomes an unsigned threshold comparison. Check
+  // both the input width and the boundary, not just the literal's spelling.
+  Check(0xd0, 0x01, 0x55, "if ((uint8_t)stack_4 >= 0xff)");
+  Check(0xd0, 0x41, 0x55, "if ((uint16_t)stack_4 >= 0xffff)");
   Check(0xd0, 0x41, 0x59, "__int_sovf8((uint16_t)1,");
   Check(0x90, 0x01, 0x59, "__int_sbor8((uint8_t)1,");
 }

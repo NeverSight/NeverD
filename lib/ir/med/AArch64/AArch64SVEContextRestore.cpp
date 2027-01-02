@@ -1152,8 +1152,15 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
           Transfer == BankTransfer::QLoad || Transfer == BankTransfer::QStore
               ? 2
               : 1;
-      if (NextRegister == Registers)
+      if (NextRegister == Registers) {
+        // The kernel bank verifier owns scalable Z/P state. If that strict
+        // proof rejected the leaf, do not redescribe the same bank as a
+        // generic physical context.
+        if (Image.AArch64LinuxKernel &&
+            (Kind == BankTransfer::ZLoad || Kind == BankTransfer::ZStore))
+          return {};
         return contextAssembly(Low, Image, Body, End, Begin, Address + Width);
+      }
     }
   }
   if (!PredicateClearReturn)

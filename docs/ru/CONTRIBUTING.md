@@ -1,6 +1,6 @@
 **Языки**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # Участие в разработке NeverD
 
@@ -15,9 +15,8 @@ NeverD — проект анализа бинарных файлов, в кот�
 указывайте исходный источник и ревизию повторно используемых материалов и проверяйте
 их лицензию перед отправкой. Сохраняйте уведомления третьих сторон под их исходными лицензиями.
 
-Перед изменениями прочитайте [руководство по архитектуре](architecture.md).
-Для выбора набора тестов используйте [руководство по тестированию](testing.md),
-а запланированную продуктовую работу сверяйте с
+Перед изменениями прочитайте [руководство по архитектуре](architecture.md) и [подробности архитектуры](architecture-details.md). Перед изменением кода прочитайте [принципы реализации](../development-principles.md).
+Для выбора набора тестов используйте [руководство по тестированию](testing.md) и [подробности тестирования](testing-details.md), а запланированную продуктовую работу сверяйте с
 [дорожной картой](roadmap.md).
 
 <!-- i18n-section: prerequisites -->

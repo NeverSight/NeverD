@@ -200,6 +200,20 @@ TEST(LinuxGuestPages, ChecksKernelAndDependentInputsTogether) {
             std::string::npos);
 }
 
+TEST_P(LinuxPIDFDProcess, RemapResizesAndRelocatesGuestPages) {
+  for (uint32_t Page : {4096u, 16384u, 65536u}) {
+    if (Page != 4096 && GetParam().ISA != GuestArchitecture::AArch64)
+      continue;
+    SCOPED_TRACE(Page);
+    Options.LinuxKernel.emplace().PageSize = Page;
+    for (auto Opt : {"O0", "O2"}) {
+      auto R = run('r', Opt, 0, "remap");
+      ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+      EXPECT_EQ(R.ExitStatus, 0u) << Opt;
+    }
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, GuestPageSizeReachesStackMappingsAndDescriptors) {
   for (uint32_t Page : {4096u, 16384u, 65536u}) {
     if (Page != 4096 && GetParam().ISA != GuestArchitecture::AArch64)
@@ -654,6 +668,18 @@ TEST_P(LinuxPIDFDProcess, PositionedFileIOPreservesSharedCursors) {
   }
 }
 
+TEST_P(LinuxPIDFDProcess, SyncPreservesBytesAndReturnsRawErrno) {
+  Options.LinuxFiles->DescriptorLimit = 16;
+  Options.LinuxFiles->Files["/fixture/truncate"] = {'a', 'b', 'c'};
+  Options.LinuxFiles->WriteLimits["/fixture/truncate"] = 7;
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('f', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, TruncatePreservesCursorsAndDiscardsBytes) {
   Options.LinuxFiles->DescriptorLimit = 16;
   Options.LinuxFiles->Files["/fixture/truncate"] = {'a', 'b', 'c',
@@ -662,6 +688,98 @@ TEST_P(LinuxPIDFDProcess, TruncatePreservesCursorsAndDiscardsBytes) {
   for (const char *Opt : {"O0", "O2"}) {
     SCOPED_TRACE(Opt);
     auto R = run('x', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
+TEST_P(LinuxPIDFDProcess, CreationQueryTracksWhichOpenCreatedTheFile) {
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  for (const auto &K : Kernels) {
+    SCOPED_TRACE(K.Label);
+    Options.LinuxKernel.emplace().GKI = K.Kernel;
+    const bool Available = K.Kernel == AndroidGKIKernel::Android16_6_12 ||
+                           K.Kernel == AndroidGKIKernel::Android17_6_18;
+    for (const char *Opt : {"O0", "O2"}) {
+      auto R = run('q', Opt, Available, "truncate");
+      ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+      EXPECT_EQ(R.ExitStatus, 0u) << Opt;
+    }
+  }
+  Options.LinuxKernel.reset();
+  auto Unknown = run('q', "O2", 0, "truncate");
+  EXPECT_EQ(Unknown.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_NE(Unknown.Diagnostic.find("F_CREATED_QUERY"), std::string::npos);
+}
+
+TEST_P(LinuxPIDFDProcess, MemFDSealsAndAllocationFollowTheGuestPage) {
+  Options.LinuxFiles.emplace().MemFD = LinuxMemFDOptions{7, 131072, 3};
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  for (uint32_t Page : {4096u, 16384u, 65536u}) {
+    if (Page != 4096 && GetParam().ISA != GuestArchitecture::AArch64)
+      continue;
+    Options.LinuxKernel.emplace().PageSize = Page;
+    for (auto K :
+         {AndroidGKIKernel::Android14_6_1, AndroidGKIKernel::Android15_6_6}) {
+      Options.LinuxKernel->GKI = K;
+      for (const char *Opt : {"O0", "O2"}) {
+        SCOPED_TRACE(Page);
+        SCOPED_TRACE(Opt);
+        auto R = run(K == AndroidGKIKernel::Android15_6_6 ? 'M' : 'm', Opt, 0,
+                     "truncate");
+        ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+        EXPECT_EQ(R.ExitStatus, 0u);
+      }
+    }
+  }
+}
+
+TEST_P(LinuxPIDFDProcess, OpenAt2UsesTheGuestRootAndStrictArguments) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (auto K :
+       {AndroidGKIKernel::Android12_5_10, AndroidGKIKernel::Android17_6_18}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    for (const char *Opt : {"O0", "O2"}) {
+      SCOPED_TRACE(Opt);
+      auto R = run(K == AndroidGKIKernel::Android17_6_18 ? 'H' : 'h', Opt, 0,
+                   "truncate");
+      ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+      EXPECT_EQ(R.ExitStatus, 0u);
+    }
+  }
+}
+
+TEST_P(LinuxPIDFDProcess, OrdinaryOpenFlagsPreserveLookupErrors) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('o', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
+TEST_P(LinuxPIDFDProcess, PathDescriptorsRetainNamesAndSkipDataOperations) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('p', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
+TEST_P(LinuxPIDFDProcess, FallocateTracksReservationsAndHolePunches) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->WriteLimits["/fixture/data"] = 16384;
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('a', Opt, 0, "truncate");
     ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
     EXPECT_EQ(R.ExitStatus, 0u);
   }

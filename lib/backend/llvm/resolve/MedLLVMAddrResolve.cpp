@@ -5670,7 +5670,8 @@ MedLLVMEmitter::traceTableBaseConst(const MedVar &V, int Depth, bool *SawLoad,
       return std::nullopt;
     size_t Off = static_cast<size_t>(*Addr - Seg->VA);
     uint16_t Sz = Def->Output.Size ? Def->Output.Size : 4;
-    if (Sz > 8 || !rangeInBounds(Off, Sz, Seg->Data.size()))
+    if (Sz > 8 || !rangeInBounds(Off, Sz, Seg->Data.size()) ||
+        Img->mayAccessDeviceMemory(*Addr, Sz))
       return std::nullopt;
     uint64_t Val = 0;
     for (unsigned I = 0; I < Sz; ++I)

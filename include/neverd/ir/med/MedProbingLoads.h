@@ -78,6 +78,17 @@ private:
   bool computedAlike(const MedVar &A, const MedVar &B, bool ThroughMemory);
   bool computedAlike(const MedVar &A, const MedVar &B, bool ThroughMemory,
                      int &Budget);
+  /// A conservative unsigned upper endpoint of \p Value, or none.
+  std::optional<uint64_t> unsignedUpperBound(const MedVar &Value, int &Budget);
+  /// An upper bound on the nonnegative displacement by which \p Address
+  /// follows \p Base in their common modular machine width, when every
+  /// computation along one additive path proves one.
+  std::optional<uint64_t> positiveOffsetUpperBound(const MedVar &Base,
+                                                   const MedVar &Address,
+                                                   int &Budget);
+  /// Whether the access at \p Address is entirely inside the prior access.
+  bool coveredByAccess(const MedOp &Prior, const MedVar &Address,
+                       uint16_t Size);
 
   void index();
 

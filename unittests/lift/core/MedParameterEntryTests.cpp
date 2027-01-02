@@ -741,6 +741,92 @@ TEST(MedParameterEntry, OnlyAnIntactSpillCarriesAPointerRole) {
       }
 }
 
+TEST(MedParameterEntry,
+     ANullTestNeitherProvesNorConflictsWithAForwardedObject) {
+  for (const auto A : {Arch::X64, Arch::AArch64}) {
+    const auto Word = getTargetRegInfo(A).PointerSize;
+    MedVar P;
+    P.Kind = MedVar::Param;
+    P.Id = -1;
+    P.TheArch = A;
+    P.Size = Word;
+    P.RegOff = getTargetRegInfo(A).IntParamRegs.front();
+    const auto Pointer = NdType::makePtr(NdType::makeInt(1, false));
+    enum Use {
+      Null,
+      NotNull,
+      Tested,
+      Compared,
+      NonNullLiteral,
+      Truncated,
+      Masked,
+      NoCall,
+      ResultUsed,
+      OtherSlot
+    };
+    auto infer = [&](Use Kind) {
+      MedFunc F;
+      F.Params.push_back(P);
+      auto &Block = F.Blocks.emplace_back();
+      Block.Id = 0;
+      auto Value = P;
+      if (Kind == Tested || Kind == Compared || Kind == Masked ||
+          Kind == ResultUsed || Kind == OtherSlot) {
+        auto &Identity = Block.Ops.emplace_back();
+        Identity.Opcode = Kind == Compared ? NdOp::INT_SUB : NdOp::INT_AND;
+        Identity.addInput(P);
+        auto Other = P;
+        if (Kind == OtherSlot) {
+          Other.RegOff = getTargetRegInfo(A).IntParamRegs[1];
+          F.Params.push_back(Other);
+        }
+        if (Kind == Compared || Kind == Masked)
+          Other = MedVar::makeConst(Kind == Masked ? 7 : 0, Word);
+        Identity.addInput(Other);
+        Value.Kind = MedVar::Temp;
+        Value.Id = 1;
+        Identity.Output = Value;
+      }
+      if (Kind == Truncated)
+        Value.Size = Word / 2;
+      auto &Test = Block.Ops.emplace_back();
+      Test.Opcode = Kind == NotNull ? NdOp::INT_NOTEQUAL : NdOp::INT_EQUAL;
+      Test.Output.Kind = MedVar::Temp;
+      Test.Output.Id = 2;
+      Test.Output.Size = 1;
+      auto Literal =
+          MedVar::makeConst(Kind == NonNullLiteral ? 1 : 0, Value.Size);
+      Test.addInput(Kind == NotNull ? Literal : Value);
+      Test.addInput(Kind == NotNull ? Value : Literal);
+      if (Kind == ResultUsed) {
+        auto &Store = Block.Ops.emplace_back();
+        Store.Opcode = NdOp::STORE;
+        Store.addInput(MedVar::makeConst(0x5000, Word));
+        Store.addInput(Value);
+      }
+      if (Kind != NoCall) {
+        auto &Call = Block.Ops.emplace_back();
+        Call.Opcode = NdOp::CALL;
+        Call.addInput(MedVar::makeConst(0x4000, Word));
+        Call.addInput(P);
+      }
+      return inferMedSourcePointerParameterTypes(F, A, {{0x4000, {Pointer}}})
+          .front();
+    };
+    for (auto Role : {Null, NotNull, Tested, Compared}) {
+      SCOPED_TRACE(Role);
+      auto Type = infer(Role);
+      EXPECT_TRUE(Type && Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
+                  Type->Pointee->Size == 1);
+    }
+    for (auto Role :
+         {NonNullLiteral, Truncated, Masked, NoCall, ResultUsed, OtherSlot}) {
+      SCOPED_TRACE(Role);
+      EXPECT_FALSE(infer(Role));
+    }
+  }
+}
+
 TEST(MedParameterEntry, UnmaterializedForwardersKeepDistinctSlots) {
   for (auto Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (unsigned Mutation = 0; Mutation != 13; ++Mutation) {

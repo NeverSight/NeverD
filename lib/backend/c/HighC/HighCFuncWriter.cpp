@@ -1350,7 +1350,8 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
   // survives (for example, a third arm still reads an earlier definition).
   std::string ChoiceLocal;
   if (const auto *Join = finalJoinControl(Func.Body);
-      Join && Join->Kind == StmtKind::IfElse) {
+      Join && (Join->Kind == StmtKind::IfElse ||
+               Join->Kind == StmtKind::While)) {
     const auto &Value = Func.Body.back().RetVal;
     if (Value && Value->Kind == ExprKind::Var &&
         (Value->Var.Kind == MedVar::Temp || Value->Var.Kind == MedVar::Reg))
@@ -1526,12 +1527,14 @@ void HighCWriter::writeExceptionAnnotation(const HighFunc &Func) {
   if (!Opts.EmitComments || !Func.ExceptionMetadata)
     return;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
+  const ExceptionAddressRange Code =
+      exceptionAnnotationCodeRange(Opts.Image, Func.Entry, EH);
   OS << "/* neverd.exception: encoding="
      << getExceptionEncodingName(EH.Encoding)
      << ", status=" << getExceptionParseStatusName(EH.ParseStatus)
      << ", personality=" << getExceptionPersonalityName(EH.Personality) << "\n";
-  OS << " * code=[0x" << llvm::utohexstr(EH.CodeRange.Begin) << ", 0x"
-     << llvm::utohexstr(EH.CodeRange.End) << ")";
+  OS << " * code=[0x" << llvm::utohexstr(Code.Begin) << ", 0x"
+     << llvm::utohexstr(Code.End) << ")";
   if (EH.UnwindInfoVA)
     OS << ", unwind=0x" << llvm::utohexstr(EH.UnwindInfoVA);
   OS << "\n";
@@ -5069,7 +5072,26 @@ void HighCWriter::collectValueForward(
   // reaches the result only through operators that print each operand once
   // and always evaluate it, so the call runs once, where it ran.
   auto callResultTestedNext = [&](const HighStmt &Def, const Site &Info) {
-    const HighExpr &Call = *Def.Val;
+    // A lifted integer result can arrive as the low word of a wider
+    // call. Keep that slice (and its capture conversion) in the test;
+    // only look through it for the call-contract checks below.
+    const auto &Value = *Def.Val;
+    const auto &Dst = Def.Dst->Type;
+    const bool LowWord =
+        Value.Kind == ExprKind::BinOp && Value.Op == NdOp::SUBBYTES &&
+        Value.Operands.size() == 2 &&
+        Value.Operands[1]->Kind == ExprKind::Const &&
+        !Value.Operands[1]->ConstVal && Value.Type &&
+        Value.Type->Kind == NdTypeKind::Int && !Value.Type->IsEnum && Dst &&
+        Dst->Kind == NdTypeKind::Int && !Dst->IsEnum &&
+        Dst->Size == Value.Type->Size && Value.Operands[0]->Type &&
+        Value.Operands[0]->Type->Kind == NdTypeKind::Int &&
+        Value.Operands[0]->Type->Size > Dst->Size &&
+        !isSourceBooleanType(Dst) && Value.IntrinsicId == Intrinsic::None &&
+        Value.IntrinsicOutputs.empty() &&
+        Value.MemoryOrdering == NdMemoryOrdering::None &&
+        Value.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+    const auto &Call = LowWord ? *Value.Operands[0] : Value;
     if (Call.Kind != ExprKind::Call || Info.Cleanup || Info.Handler ||
         Def.Dst->Var.Kind == MedVar::Stack ||
         Call.IntrinsicId != Intrinsic::None || !Call.IntrinsicOutputs.empty() ||
@@ -7317,31 +7339,56 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
 /// Only the x87 effects survive dead register elimination. Replace them
 /// with the compiler's complete register-clearing contract, not a set of
 /// temporary stores. Keep any ordinary computation or alternate exit.
-static llvm::ArrayRef<HighStmt> callRegisterScrub(const HighFunc &Func,
+static llvm::ArrayRef<HighStmt> callRegisterScrub(HighCWriter &W,
+                                                  const HighFunc &Func,
                                                   const BinaryImage &Image) {
   constexpr unsigned Slots = 8;
-  if (Image.Arch != Arch::X64 || Func.Body.size() < 2 * Slots + 1 ||
-      !Func.ReturnsNoValue)
+  if (Image.Arch != Arch::X64 || Func.Body.size() < 2 * Slots + 1)
     return {};
   const auto &Ret = Func.Body.back();
-  if (Ret.Kind != StmtKind::Return || Ret.RetVal ||
-      !Ret.CxxContinuationReturnTargets.empty())
+  const bool HasResult = Ret.RetVal != nullptr;
+  if (Ret.Kind != StmtKind::Return ||
+      !Ret.CxxContinuationReturnTargets.empty() ||
+      HasResult == Func.ReturnsNoValue)
     return {};
-  const auto Start = x64CallRegisterScrub(Image, Ret.Addr);
+  // A value already in RAX can survive the exact same scrub minus
+  // XOR EAX,EAX. Do not move a computation past the scrub or assume
+  // that a second return register, a vector or x87 value survives it.
+  const auto *Value =
+      HasResult ? W.peelIntegerViewOps(Ret.RetVal.get()) : nullptr;
+  if (HasResult && !Value)
+    return {};
+  if (Value &&
+      ((Value->Kind != ExprKind::Var && Value->Kind != ExprKind::Const) ||
+       !Value->Type || Value->Type->Kind != NdTypeKind::Int ||
+       !Value->Type->Size || Value->Type->Size > sizeof(uint64_t)))
+    return {};
+  const auto Start = x64CallRegisterScrub(Image, Ret.Addr,
+                                          Value ? X64ScrubResult::Preserved
+                                                : X64ScrubResult::Cleared);
   if (!Start || Image.functionHasBytePatch(Func.Entry))
     return {};
   const auto Tail = llvm::ArrayRef(Func.Body).drop_back().take_back(2 * Slots);
   for (unsigned I = 0; I != Slots; ++I) {
     const auto &Read = Tail[2 * I];
     const auto &Push = Tail[2 * I + 1];
+    // A discarded x87 result may still have its original SSA name
+    // until statement rendering. A live destination must remain explicit.
+    const bool Discarded =
+        Push.Kind == StmtKind::ExprStmt ||
+        (Push.Kind == StmtKind::Assign && !Push.KeepsName && Push.Dst &&
+         Push.Dst->Kind == ExprKind::Var &&
+         W.Analysis.DeadVars.count(W.varName(Push.Dst->Var)));
     if (Read.Addr != *Start + 2 * I || Push.Addr != Read.Addr ||
         Read.Kind != StmtKind::Assign || Read.KeepsName || !Read.Val ||
         Read.Val->Kind != ExprKind::Call ||
         Read.Val->IntrinsicId != Intrinsic::X87ReadControl ||
         !Read.Val->Operands.empty() || !Read.Dst ||
         Read.Dst->Kind != ExprKind::Var || Read.Dst->Var.Kind != MedVar::Temp ||
-        Push.Kind != StmtKind::ExprStmt || !Push.Val ||
-        Push.Val->Kind != ExprKind::Call ||
+        (Value && Value->Kind == ExprKind::Var &&
+         highSourceLocalIdentity(Value->Var) ==
+             highSourceLocalIdentity(Read.Dst->Var)) ||
+        !Discarded || !Push.Val || Push.Val->Kind != ExprKind::Call ||
         Push.Val->IntrinsicId != Intrinsic::X87LoadConstant)
       return {};
     const auto &Args = Push.Val->Operands;
@@ -7997,11 +8044,15 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   const auto RestoreConstants =
       llvm::scope_exit([&] { LocalConstants.writeEnd(OS); });
   llvm::ArrayRef<HighStmt> Scrub;
-  if (EmitFunctionWrapper && InferredVoid && !PortableInterface && Opts.Image &&
+  const bool ScalarResult =
+      FuncReturnType && FuncReturnType->Kind == NdTypeKind::Int &&
+      FuncReturnType->Size && FuncReturnType->Size <= sizeof(uint64_t);
+  if (EmitFunctionWrapper && InferredVoid == Func.ReturnsNoValue &&
+      (InferredVoid || ScalarResult) && !PortableInterface && Opts.Image &&
       GotoTargets.empty() && GotoTargetUses.empty() && !currentVaStart() &&
       !GoLowered && ItaniumInvokes.empty() && MsvcInvokes.empty() &&
       SEHLandings.empty() && !PrecallEntry)
-    Scrub = callRegisterScrub(Func, *Opts.Image);
+    Scrub = callRegisterScrub(*this, Func, *Opts.Image);
   if (EmitFunctionWrapper && Func.Entry && !PortableInterface)
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
   if (EmitFunctionWrapper && !PortableInterface && !Func.SourceTypeHint &&
@@ -8832,7 +8883,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   {
     llvm::raw_string_ostream BodyOS(Body);
     llvm::raw_ostream *Saved = OS.redirect(&BodyOS);
-    if (Scrub.empty())
+    if (Scrub.empty() || !InferredVoid)
       Fallthrough = writeStmts(Func.Body, 1);
     else {
       writeStmts(Func.Body, 1, Scrub.data() - Func.Body.data());

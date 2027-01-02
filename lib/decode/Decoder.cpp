@@ -459,6 +459,8 @@ void Decoder::configureFor(const BinaryImage &Img) {
     InvalidInstructionAddressBits =
         integerInvalidAddressBits(TargetArch, RISCV);
   configureX86For(Img);
+  if (ARM)
+    ARM->setGameBoyAdvance(Img.ARMGameBoyAdvance);
   if (MIPS) {
     // The R5900 executes MIPS IV's conditional moves and prefetch, which the
     // MIPS III decoder does not read; its own availability admits each word.
@@ -523,7 +525,10 @@ bool Decoder::init(const BinaryImage &Img) {
     configureFor(Img);
     return true;
   }
-  return initARMImageMode(Img);
+  if (!initARMImageMode(Img))
+    return false;
+  ARM->setGameBoyAdvance(Img.ARMGameBoyAdvance);
+  return true;
 }
 
 bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
@@ -549,7 +554,9 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
       SameProfile &&
       (!MIPS ||
        (MIPSISARevision == Revision && MIPSHistoricalISA == Historical))) {
-    if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
+    if (ARM)
+      ARM->setGameBoyAdvance(Img.ARMGameBoyAdvance);
+    else if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
       configureFor(Img);
     return true;
   }
@@ -559,7 +566,9 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
     return false;
   setDetail(WasDetail);
   setText(WasText);
-  if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
+  if (ARM)
+    ARM->setGameBoyAdvance(Img.ARMGameBoyAdvance);
+  else if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
     configureFor(Img);
   return true;
 }
@@ -980,7 +989,9 @@ bool Decoder::isFunctionTerminator(const DecodedInsn &Insn) const {
   if (AArch64)
     return AArch64Lifter::isFunctionTerminator(Insn.Raw);
   if (ARM)
-    return ARMLifter::isFunctionTerminator(Insn.Raw);
+    return ARMLifter::isFunctionTerminator(Insn.Raw) ||
+           (ARM->isUnconditionalGBAReset(Insn.Raw) &&
+            !(ThumbIT && ThumbState.mayBePredicated(Insn.Addr)));
   return MIPS ? MIPS->isFunctionTerminator(*Insn.Raw)
               : integerControl(TargetArch, RISCV, AVRCore, *Insn.Raw)
                     .terminates();

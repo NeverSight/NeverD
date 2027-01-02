@@ -13,6 +13,7 @@ add_neverd_component_library(NeverDObjectInspector
   ../loader/ISO/ISOInspector.cpp
   ../loader/MachO/MachOInspector.cpp
   ../loader/RPX/RPXInspector.cpp
+  ../loader/Raw/GameBoyAdvanceInspector.cpp
   ../loader/Vita/VitaInspector.cpp
   ../loader/XBE/XboxDiscInspector.cpp
   LINK_COMPONENTS Loader Patch
@@ -29,9 +30,13 @@ set(unreal_db "${CMAKE_CURRENT_SOURCE_DIR}/../../signatures/engines/unreal")
 if(EXISTS "${unreal_db}/serialization.json" OR EXISTS "${unreal_db}/fingerprints.json")
   set(unreal_inc "${CMAKE_CURRENT_BINARY_DIR}/UnrealDatabase.inc")
   set(unreal_generator "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/generate_unreal_database.py")
+  set(unreal_inputs "${unreal_generator}" "${unreal_db}/serialization.json" "${unreal_db}/fingerprints.json")
+  if(EXISTS "${unreal_db}/symbols.json")
+    list(APPEND unreal_inputs "${unreal_db}/symbols.json")
+  endif()
   add_custom_command(OUTPUT "${unreal_inc}"
     COMMAND "${Python3_EXECUTABLE}" "${unreal_generator}" "${unreal_db}" "${unreal_inc}"
-    DEPENDS "${unreal_generator}" "${unreal_db}/serialization.json" "${unreal_db}/fingerprints.json"
+    DEPENDS ${unreal_inputs}
     VERBATIM)
   target_sources(NeverDObjectInspector PRIVATE "${unreal_inc}")
   target_include_directories(NeverDObjectInspector PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

@@ -2406,6 +2406,36 @@ TEST(LoadDebugInfoTest, CachedImagesDoNotSearchContainerCompanions) {
   EXPECT_NE(R.Error.find("DWARF file not found"), std::string::npos);
 }
 
+TEST(LoadDebugInfoTest, DisabledSearchDoesNotAnnounceSymbolLoading) {
+  ScratchDir Dir;
+  const auto Path = Dir.path("probe.exe");
+  BinaryImage Img;
+  DebugInfoRequest Req;
+  Req.Enabled = false;
+  bool Announced = false;
+  LoadProgress Progress;
+  Progress.User = &Announced;
+  Progress.Callback = [](void *User, const char *Phase, unsigned long long,
+                         unsigned long long, const char *) {
+    if (llvm::StringRef(Phase) == "debug")
+      *static_cast<bool *>(User) = true;
+  };
+  const auto Empty = loadDebugInfo(Path, Img, Req, Progress);
+  EXPECT_FALSE(Empty);
+  EXPECT_TRUE(Empty.Error.empty());
+  EXPECT_FALSE(Announced);
+
+  Progress.Stop = [](void *) { return 1; };
+  EXPECT_THROW(loadDebugInfo(Path, Img, Req, Progress), LoadCancelled);
+  Progress.Stop = nullptr;
+
+  // A named database is independent of companion discovery.
+  Req.IDADatabasePath = Dir.path("missing.i64");
+  const auto Missing = loadDebugInfo(Path, Img, Req, Progress);
+  EXPECT_FALSE(Missing.Error.empty());
+  EXPECT_TRUE(Announced);
+}
+
 TEST(LoadDebugInfoTest, DisabledSearchIgnoresAnAvailableMap) {
   ScratchDir Dir;
   Dir.write("probe.map", kMSVCMap);

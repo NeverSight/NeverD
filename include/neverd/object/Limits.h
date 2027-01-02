@@ -14,6 +14,8 @@ namespace neverd::object::limits {
 inline constexpr uint64_t kMaxUnrealManifestBytes = 64u << 10;
 inline constexpr unsigned kPageSize = 100;
 inline constexpr unsigned kMaxPageRows = 256;
+/// Number of independently paged tables in a single inspection request.
+inline constexpr unsigned kMaxTablePages = 32;
 inline constexpr uint64_t kMaxByteRequest = 4096;
 inline constexpr uint64_t kInlineBytes = 32;
 inline constexpr unsigned kMaxOperations = 64;

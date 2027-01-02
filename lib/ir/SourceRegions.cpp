@@ -49,6 +49,11 @@ struct Fragment {
 
 void append(List &Into, List &Suffix) { Into.splice(Into.end(), Suffix); }
 
+bool unconditionalLoop(const Region &R) {
+  return R.K == Region::Loop && R.Condition.K == Test::Constant &&
+         !R.Condition.Invert;
+}
+
 bool assignLiterals(const Region &Y, const Region &N) {
   return Y.K == Region::Set && N.K == Region::Set && Y.Index == N.Index &&
          Y.Condition.K == Test::Constant && N.Condition.K == Test::Constant;
@@ -591,11 +596,7 @@ class GuardedSections {
   bool shareRetry(Region &Outer, unsigned Depth, llvm::ArrayRef<Block> Guarded,
                   const auto &Keep) {
     auto &Body = Outer.Arms.front();
-    auto Forever = [](const Region &R) {
-      return R.K == Region::Loop && R.Condition.K == Test::Constant &&
-             !R.Condition.Invert;
-    };
-    if (Body.size() < 2 || !Forever(Outer))
+    if (Body.size() < 2 || !unconditionalLoop(Outer))
       return false;
     auto &Entry = Body.front();
     const Test Gate = Entry.Condition;
@@ -605,7 +606,8 @@ class GuardedSections {
     if (Arm.size() != 2 || Arm.front().K != Region::Set ||
         Arm.front().Index != Gate.Index ||
         Arm.front().Condition.K != Test::Constant ||
-        Arm.front().Condition.Invert == Gate.Invert || !Forever(Arm.back()))
+        Arm.front().Condition.Invert == Gate.Invert ||
+        !unconditionalLoop(Arm.back()))
       return false;
 
     auto &Inner = Arm.back().Arms.front();
@@ -1028,6 +1030,65 @@ std::optional<unsigned> previousDecision(const List &Code,
   return std::nullopt;
 }
 
+// Contracting a loop with two exits may leave another unconditional
+// loop around it. A private flag chooses between leaving both loops and
+// starting the inner one again. Keep the choice on each edge instead;
+// copies preceding the assignment still execute on exactly that edge.
+bool foldEmptyRestart(Region &Outer, std::vector<unsigned> &References) {
+  if (!unconditionalLoop(Outer))
+    return false;
+  auto &Body = Outer.Arms.front();
+  if (Body.size() != 3 || Body.front().K != Region::Declare)
+    return false;
+  auto &Inner = *std::next(Body.begin());
+  auto &Exit = Body.back();
+  if (!unconditionalLoop(Inner) || Exit.K != Region::If ||
+      Exit.Condition.K != Test::Flag ||
+      Exit.Condition.Index != Body.front().Index || !Exit.Arms[1].empty() ||
+      Exit.Arms[0].size() != 1 || Exit.Arms[0].front().K != Region::Break)
+    return false;
+  const auto Flag = Exit.Condition.Index;
+  llvm::SmallVector<List *, 4> Leaves;
+  auto Check = [&](auto &Self, List &Code) -> bool {
+    for (auto &R : Code) {
+      if (R.K == Region::Loop || R.K == Region::DoWhile ||
+          R.K == Region::Switch)
+        return false;
+      if (R.K == Region::Break) {
+        if (&R != &Code.back() || Code.size() < 2)
+          return false;
+        const auto &Set = *std::prev(Code.end(), 2);
+        if (Set.K != Region::Set || Set.Index != Flag ||
+            Set.Condition.K != Test::Constant)
+          return false;
+        Leaves.push_back(&Code);
+      }
+      for (auto &Arm : R.Arms)
+        if (!Self(Self, Arm))
+          return false;
+    }
+    return true;
+  };
+  auto &Steps = Inner.Arms.front();
+  if (!Check(Check, Steps) || Leaves.empty() ||
+      References[Flag] != 1 + Leaves.size())
+    return false;
+  for (auto *Leaf : Leaves) {
+    Leaf->pop_back();
+    auto &Set = Leaf->back();
+    Set = Region(Set.Condition.Invert == Exit.Condition.Invert
+                     ? Region::Break
+                     : Region::Continue);
+  }
+  if (!Steps.empty() && Steps.back().K == Region::Continue)
+    Steps.pop_back();
+  References[Flag] = End;
+  List Kept;
+  Kept.splice(Kept.end(), Steps);
+  Body.swap(Kept);
+  return true;
+}
+
 // Once every loop and choice has its final shape we can see the
 // last use of a temporary, including any tests inside an arm.
 void simplifyPrivateDecisions(Plan &P) {
@@ -1054,6 +1115,10 @@ void simplifyPrivateDecisions(Plan &P) {
     return Shared.empty() || Shared[Id] == End ? Id : Shared[Id];
   };
   Visit(Visit, P.Code, [&](List &Code, auto At) {
+    if (foldEmptyRestart(*At, References)) {
+      Changed = true;
+      return;
+    }
     if (auto Prev = previousDecision(Code, At, References)) {
       if (Shared.empty())
         Shared.resize(P.Flags, End);

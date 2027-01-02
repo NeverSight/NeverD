@@ -25,10 +25,11 @@
 
 namespace neverd::emulation::linux_model {
 std::vector<LinuxMemory::AnonymousVMAName>
-LinuxMemory::keptAnonymousVMANames(uint64_t Address, uint64_t Size) const {
+LinuxMemory::keptAnonymousVMANames(llvm::ArrayRef<AnonymousVMAName> Names,
+                                   uint64_t Address, uint64_t Size) {
   const auto End = Address + Size;
   std::vector<AnonymousVMAName> Kept;
-  for (auto N : AnonymousVMANames) {
+  for (auto N : Names) {
     if (N.End <= Address || N.Begin >= End) {
       Kept.push_back(N);
       continue;
@@ -41,8 +42,26 @@ LinuxMemory::keptAnonymousVMANames(uint64_t Address, uint64_t Size) const {
   return Kept;
 }
 
+bool LinuxMemory::normalizeNames(std::vector<AnonymousVMAName> &Updated) {
+  std::sort(Updated.begin(), Updated.end(),
+            [](const auto &A, const auto &B) { return A.Begin < B.Begin; });
+  std::vector<AnonymousVMAName> Merged;
+  for (const auto &N : Updated) {
+    if (!Merged.empty() && Merged.back().End == N.Begin &&
+        Merged.back().Name == N.Name)
+      Merged.back().End = N.End;
+    else
+      Merged.push_back(N);
+  }
+  if (Merged.size() > ::neverd::limits::emulation::
+                          kLinuxProcMapsLinuxMemoryProcMappingsOutSizeLimit)
+    return false;
+  Updated = std::move(Merged);
+  return true;
+}
+
 void LinuxMemory::retireAnonymousVMANames(uint64_t Address, uint64_t Size) {
-  AnonymousVMANames = keptAnonymousVMANames(Address, Size);
+  AnonymousVMANames = keptAnonymousVMANames(AnonymousVMANames, Address, Size);
 }
 
 llvm::Expected<std::optional<uint64_t>>
@@ -88,7 +107,7 @@ LinuxMemory::prctl(const ProcessServiceEvent &Event, ProcessResult &Result) {
     if (M.Device && M.Address < End && Address < M.Address + M.Size)
       return Unsupported("PR_SET_VMA on an MMIO VMA is unmodeled");
 
-  auto Updated = keptAnonymousVMANames(Address, *Size);
+  auto Updated = keptAnonymousVMANames(AnonymousVMANames, Address, *Size);
   uint64_t Cursor = Address;
   bool Hole = false;
   for (const auto &M : *Ranges) {
@@ -102,20 +121,9 @@ LinuxMemory::prctl(const ProcessServiceEvent &Event, ProcessResult &Result) {
       Updated.push_back({Begin, Limit, Event.Arguments[4]});
   }
   Hole |= Cursor < End;
-  std::sort(Updated.begin(), Updated.end(),
-            [](const auto &A, const auto &B) { return A.Begin < B.Begin; });
-  std::vector<AnonymousVMAName> Merged;
-  for (const auto &N : Updated) {
-    if (!Merged.empty() && Merged.back().End == N.Begin &&
-        Merged.back().Name == N.Name)
-      Merged.back().End = N.End;
-    else
-      Merged.push_back(N);
-  }
-  if (Merged.size() > ::neverd::limits::emulation::
-                          kLinuxProcMapsLinuxMemoryProcMappingsOutSizeLimit)
+  if (!normalizeNames(Updated))
     return Unsupported("anonymous VMA name metadata budget exhausted");
-  AnonymousVMANames = std::move(Merged);
+  AnonymousVMANames = std::move(Updated);
   // Holes do not stop the legacy walk: mapped intervals on both sides change.
   return std::optional<uint64_t>(Hole ? uint64_t(0) - NoMemory : 0);
 }

@@ -108,6 +108,22 @@ Bionic 將原始負錯誤轉換為 `-1` 和執行緒區域性 `errno`；成功�
 
 FD 時鐘判別與 CPU 路由還依據固定的 [6.18 分派器](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c)和[時鐘 ID 定義](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)。基於 FD 的時鐘仍不支援。編碼的執行緒 CPU 時鐘會檢查本機執行緒的生命週期。ID 3 指向呼叫該函式的執行緒。任務清單是固定來賓觀察值；許可權、名稱空間、程序生命週期及 CPU 用量計量的擴充套件需要各自明確的支援契約。
 
+## 複製普通檔案
+
+Android 16 的 6.12 核心和 Android 17 的 6.18 核心支援 `F_CREATED_QUERY`（1028）和 `F_DUPFD_QUERY`（1027）。前者檢查這次開啟是否建立了檔案，後者比較兩個描述符是否共用同一開啟物件。較早的固定版本對普通描述符回傳 `EINVAL`，對 `O_PATH` 回傳 `EBADF`。失效的描述符始終回傳 `EBADF`。對有效描述符發起這些查詢時，必須顯式選擇 GKI。
+
+在匿名記憶體檔案上，8 個版本都支援 `MFD_CLOEXEC` 與 `MFD_ALLOW_SEALING`。使用 `MFD_EXEC`、`MFD_NOEXEC_SEAL` 或 `F_SEAL_EXEC` 需要選定 GKI。截至 6.1，這些旗標回傳 `EINVAL`。6.6 至 6.18 按 `vm.memfd_noexec=0` 建模，預設權限 `0777`。`MFD_NOEXEC_SEAL` 選擇 `0666`，初始僅有 `F_SEAL_EXEC`，與 `MFD_EXEC` 同時使用回傳 `EINVAL`。給帶執行位的檔案加上 `F_SEAL_EXEC` 也會禁止縮小、增長、寫入和未來寫入。這裡只模擬中繼資料和資料操作。
+
+普通開啟末級符號連結時，`O_NOFOLLOW` 回傳 `ELOOP`，再加 `O_DIRECTORY` 回傳 `ENOTDIR`，獨佔建立回傳 `EEXIST`。記憶體檔案和目錄會在描述符副本之間共享 `O_NONBLOCK`，開啟後去掉 `O_NOCTTY`。
+
+`openat2` 在八個版本上都接受 `RESOLVE_CACHED`。從 6.1 起，`O_CREAT | O_DIRECTORY` 回傳 `EINVAL`。舊版不模擬這種建立方式。至 6.12 為止，旗標檢查會清除內部第 26 位。6.18 將它作為未知旗標拒絕。
+
+`open` 和 `openat` 收到 `O_PATH`（`0x200000`）時只保留路徑、目錄、不跟隨連結和執行時關閉這四個旗標。`O_NOFOLLOW` 在 arm64 上為 `0x8000`，在 x86-64 上為 `0x20000`。可以用路徑描述符進行相對目錄查找，或引用已宣告的末級符號連結。`poll` 回傳 `POLLNVAL`。八個固定版本的 `pselect6` 在各個結果集合中都包含此位。
+
+LP64 來賓在 x86-64 和 arm64 上呼叫 `fallocate` 的系統呼叫號分別為 285 和 47。API 28 原生設定可用 `fallocate` 或 `fallocate64` 在追蹤的記憶體檔案中預留或釋放區間。
+
+LP64 來賓在 x86-64 和 arm64 上呼叫 `sendfile` 的系統呼叫號分別為 40 和 71，`copy_file_range` 分別為 326 和 285。兩者共用 [Linux 的檔案游標和寫入額度](process-emulation.md#explicit-memory-files)。API 28 的 Bionic 可以按名稱匯入 `sendfile` 和 `sendfile64`。呼叫 `copy_file_range` 時使用 `syscall` 或原始系統呼叫。
+
 ## 驗證與後續覆蓋
 
 `LinuxPIDFDTests.cpp` 使用獨立的 x64／AArch64 O0／O2 ELF 樣例，覆蓋八個分支及可用後端，檢查標誌、共享檔案表、限額／複用、標量／向量錯誤順序、元資料故障、限長與原始範圍、清單省略／封閉、非首領和描述符耗盡前的目標查詢。`AndroidSyscallTests.cpp` 在普通、Android packed 和 RELR 的 O0／O2 六種配置中複驗 raw／Bionic 所有權、查詢和 errno。原始碼及模型執行只證明此係統呼叫子集，尚無逐個啟動全部固定 GKI 映像的原生測試；擴充套件其他 Linux 發行版前須逐服務保留版本、配置和觀察值證據。

@@ -72,7 +72,7 @@ inline constexpr qreal kGraphViewTextPixelThreshold = 5.0;
 inline constexpr int kLocalTypesViewMinimumPaneWidth = 48;
 
 // tools/neverd-gui/app/MainWindow.cpp
-inline constexpr int kMainWindowMinimumFunctionsWidth = 240;
+inline constexpr int kMainWindowMinimumFunctionsWidth = 180;
 /// The digits of the input's SHA-256 a copied link names it by: 64 bits tell
 /// builds apart, and the link stays short.
 inline constexpr int kCopiedLinkHashDigits = 16;

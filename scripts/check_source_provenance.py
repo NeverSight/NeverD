@@ -89,8 +89,8 @@ RULES: tuple[Rule, ...] = (
         name="private-path",
         explanation="an absolute path from a developer's machine",
         pattern=re.compile(
-            r"(?:/Users/[^/\r\n]+|/home/[^/\r\n]+"
-            r"|[Cc]:\\\\?Users\\\\?[^\\/\r\n]+)"
+            r"(?:/Users/[^/\r\n$%][^/\r\n]*|/home/[^/\r\n$%][^/\r\n]*"
+            r"|[Cc]:\\\\?Users\\\\?[^\\/\r\n$%][^\\/\r\n]*)"
         ),
     ),
     Rule(
@@ -295,6 +295,15 @@ class Allowance:
 
 
 ALLOWED: tuple[Allowance, ...] = (
+    Allowance(
+        path="install.sh",
+        rule="private-path",
+        reason=(
+            "The macOS login-shell lookup interpolates the current account "
+            "into the system /Users root. It records no developer identity "
+            "or machine-specific path."
+        ),
+    ),
     Allowance(
         path="tools/neverd-harness/tests/MemoryTests.cpp",
         rule="private-path",

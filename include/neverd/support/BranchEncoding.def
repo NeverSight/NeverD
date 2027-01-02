@@ -73,6 +73,17 @@ NEVERD_BRANCH_FORM(ArmMoveTopToIP, 0xFFF0F000, 0xE340C000)
 NEVERD_BRANCH_FIELD(ArmMoveImm4, 16, 4)
 NEVERD_BRANCH_FIELD(ArmMoveImm12, 0, 12)
 NEVERD_BRANCH_FORM(ArmAddIPIPPC, 0xFFFFFFFF, 0xE08CC00F)
+// An ARMv4T linked register branch and its unconditional PC-relative
+// producers. A word literal load uses pre-indexing without writeback.
+NEVERD_BRANCH_FORM(ArmSetLinkFromPC, 0xFFFFFFFF, 0xE1A0E00F)
+NEVERD_BRANCH_FORM(ArmLoadLiteralWord, 0xFF7F0000, 0xE51F0000)
+NEVERD_BRANCH_FORM(ArmAddPCImmediate, 0xFFFF0000, 0xE28F0000)
+NEVERD_BRANCH_FORM(ArmSubtractPCImmediate, 0xFFFF0000, 0xE24F0000)
+NEVERD_BRANCH_FIELD(ArmPositiveOffset, 23, 1)
+NEVERD_BRANCH_FIELD(ArmAddressRegister, 12, 4)
+NEVERD_BRANCH_FIELD(ArmExchangeRegister, 0, 4)
+NEVERD_BRANCH_FORM(ArmBranchExchangeRegister, 0xFFFFFFF0, 0xE12FFF10)
+NEVERD_BRANCH_FORM(ArmBranchExchangeAnyCondition, 0x0FFFFFF0, 0x012FFF10)
 NEVERD_BRANCH_FORM(ArmBranchExchangeIP, 0xFFFFFFFF, 0xE12FFF1C)
 
 // The A32 PLT entry an ELF linker writes: `add ip, pc, #imm`, an optional
@@ -111,6 +122,18 @@ NEVERD_BRANCH_FIELD(ThumbMoveI, 10, 1)
 NEVERD_BRANCH_FIELD(ThumbMoveImm3, 12, 3)
 NEVERD_BRANCH_FIELD(ThumbMoveImm8, 0, 8)
 NEVERD_BRANCH_FORM(ThumbAddIPPC, 0xFFFF, 0x44FC)
+// Thumb-1 non-interworking POP and the register-only instructions a
+// saved-link proof can cross without assuming anything about memory.
+NEVERD_BRANCH_FORM(ThumbPushWithLink, 0xFF00, 0xB500)
+NEVERD_BRANCH_FORM(ThumbPopLow, 0xFF00, 0xBC00)
+NEVERD_BRANCH_FIELD(ThumbStackRegisters, 0, 8)
+NEVERD_BRANCH_FORM(ThumbLowImmediate, 0xC000, 0x0000)
+NEVERD_BRANCH_FORM(ThumbLowALU, 0xFC00, 0x4000)
+NEVERD_BRANCH_FORM(ThumbFrameBase, 0xFF00, 0xAF00)
+NEVERD_BRANCH_FORM(Thumb1LinkLow, 0xF800, 0xF800)
+NEVERD_BRANCH_FORM(ThumbReturnLR, 0xFFFF, 0x4770)
+NEVERD_BRANCH_FIELD(ThumbExchangeSource, 3, 4)
+NEVERD_BRANCH_FORM(ThumbBranchExchangeRegister, 0xFF87, 0x4700)
 NEVERD_BRANCH_FORM(ThumbBranchExchangeIP, 0xFFFF, 0x4760)
 
 // `bx pc` at a word goes on in ARM state at the next one.  The halfword

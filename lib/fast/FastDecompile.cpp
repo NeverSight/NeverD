@@ -51,6 +51,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
@@ -230,6 +231,7 @@ struct Summary {
     va_t From;
     /// The most bytes of it an instruction reads (Statement::ResultBytes).
     uint8_t Bytes;
+    bool AsAddress = false;
   };
   llvm::SmallVector<ResultRead, 0> ResultReads;
   AddressList SlotResultReads;
@@ -240,6 +242,7 @@ struct Summary {
   AddressList ResultFrom;
   AddressList SlotResultFrom;
   bool ResultUnset = false;
+  bool BIOSClobbersResult = false;
   bool ResultAsFound = false;
   bool ResultUsed = false;
   bool ResultUnknown = false;
@@ -518,6 +521,42 @@ void eachWalk(llvm::ArrayRef<size_t> Order, size_t SingleWalkCount, Fn &Work) {
   });
 }
 
+/// One private register layout per active worker. A page reader can keep a
+/// single copy of its image's model once it reuses lifts. Concurrent reads
+/// take independent copies and never share the mutable vector layout.
+class WorkerRegisters {
+public:
+  struct Slot {
+    std::atomic_flag Busy{};
+    std::unique_ptr<RegisterModel> Copy;
+  };
+
+  explicit WorkerRegisters(Slot *Page)
+      : Page(Page && !Page->Busy.test_and_set(std::memory_order_acquire)
+                 ? Page
+                 : nullptr) {}
+  ~WorkerRegisters() {
+    if (Page)
+      Page->Busy.clear(std::memory_order_release);
+  }
+  WorkerRegisters(const WorkerRegisters &) = delete;
+  WorkerRegisters &operator=(const WorkerRegisters &) = delete;
+
+  RegisterModel &get(const RegisterModel &Model) {
+    if (!Page)
+      return Local.emplace(Model);
+    if (!Page->Copy)
+      Page->Copy = std::make_unique<RegisterModel>(Model);
+    else if (Page->Copy->heldVectors() != Model.heldVectors())
+      Page->Copy->holdVectors(Model.heldVectors());
+    return *Page->Copy;
+  }
+
+private:
+  Slot *Page;
+  std::optional<RegisterModel> Local;
+};
+
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
@@ -581,6 +620,7 @@ public:
   /// Size the template table for a local read. The distance to the
   /// following entry is a hint only. It never bounds the walk.
   std::optional<uint64_t> LocalBytes;
+  WorkerRegisters::Slot *PageRegisters = nullptr;
   std::optional<FunctionExplorer::ReturnCache> Returns;
   /// The shared lifts of the reading's walks.
   const LiftTemplates::Table &templates() const { return Templates; }
@@ -609,12 +649,14 @@ static bool singleBodyPage(Arch A, ViewRead Request) {
          (Request == ViewRead::Preview || Request == ViewRead::Independent);
 }
 
+enum class PageCalls { None, Direct, Returning };
+
 // A closed walk of the same x64 body costs one charge per instruction
 // again in the listing. Require contiguous starts and direct, internal
 // edges. Computed transfers and additional entries can change which
 // instructions the listing visits after the summary.
 static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent,
-                            bool AllowDirectCalls = false) {
+                            PageCalls Calls = PageCalls::None) {
   const auto &Insns = Function.Instructions;
   if (Insns.empty() || Insns.size() != Spent || !Function.Refusal.empty() ||
       Insns.back().Leaves != Transfer::Return || !Function.FusedRuns.empty() ||
@@ -624,12 +666,12 @@ static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent,
   for (const auto &Insn : Insns) {
     if (Insn.Address != Next || Insn.Gap || Insn.Leaves == Transfer::Stop)
       return false;
-    // Before evaluation any call may end the path. Once the summary
-    // succeeds without a new ending site, only the single entry being
-    // read can acquire a new non-returning fact. A direct call elsewhere
-    // still falls through. Restoration also checks the callee facts.
+    // Before evaluation any call can end a path. A returning indirect
+    // call can still resolve to the entry itself. Do not rely on its
+    // continuation to refuse a listing before the summary settles.
     if (Insn.preventsIndependentRead() &&
-        (!AllowDirectCalls || !Insn.Calls || Insn.Target == InvalidVA ||
+        (Calls == PageCalls::None || !Insn.Calls ||
+         (Calls == PageCalls::Direct && Insn.Target == InvalidVA) ||
          Insn.LeavesFunction || Insn.Leaves != Transfer::None ||
          !Insn.fallsThrough() ||
          (Insn.Target >= Function.Entry &&
@@ -654,15 +696,17 @@ public:
          const ImageNames &Names, const llvm::DenseSet<va_t> &NeverReturns,
          size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr,
          ViewRead Request = ViewRead::None)
-      : Image(Image), Entries(Entries), Registers(Model), Names(Names),
-        NeverReturns(NeverReturns), Storage(Storage),
+      : Image(Image), Entries(Entries),
+        Layout(Storage ? Storage->PageRegisters : nullptr),
+        Registers(Layout.get(Model)), Names(Names), NeverReturns(NeverReturns),
+        Storage(Storage),
         PageBudget(singleBodyPage(Image.Arch, Request) ? InstructionBudget
                                                        : nullptr),
         ReturnsNarrow(returnsNarrowNumbers(Image)),
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values, &Image),
         ParameterReader(Image, Registers, Values),
-        Printer(Image, Registers, Values, Names) {
+        Printer(Image, Registers, Values, Names, NeverReturns) {
     Explorer.setRegisters(Model);
     // A code address held as a value may carry the low bits a jump
     // through it clears.
@@ -763,7 +807,8 @@ public:
   /// learned: this one starts from it, and does not assume again what did
   /// not hold.
   bool read(va_t Entry, const CallFacts &Facts, Purpose Use,
-            const JumpFindings *Known = nullptr);
+            const JumpFindings *Known = nullptr,
+            const KeptWalk *Start = nullptr);
   bool hasRuntimeJump() const {
     return llvm::any_of(Jumps, [](const ResolvedJump &J) {
       return J.Kind == JumpKind::Runtime;
@@ -810,7 +855,8 @@ public:
   /// unless a listing could read it otherwise.
   bool readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
                    PairSummary *High, const JumpFindings *Known = nullptr,
-                   KeptReadings *Kept = nullptr, size_t I = 0);
+                   KeptReadings *Kept = nullptr, size_t I = 0,
+                   bool PreferWalk = false);
   /// Puts \p Kept, the body the first pass read of the function at \p Entry,
   /// in place of a reading, where one with \p Facts of the functions and
   /// slots it calls would evaluate the function to the same. False, changing
@@ -1103,7 +1149,8 @@ private:
   llvm::ArrayRef<va_t> Entries;
   /// The worker's own copy: how it has the vector registers changes with the
   /// function being read (BlockEvaluator::holdVectorsIn()).
-  RegisterModel Registers;
+  WorkerRegisters Layout;
+  RegisterModel &Registers;
   const ImageNames &Names;
   const llvm::DenseSet<va_t> &NeverReturns;
   WalkStorage *Storage;
@@ -1203,9 +1250,12 @@ private:
 };
 
 bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
-                  const JumpFindings *Known) {
+                  const JumpFindings *Known, const KeptWalk *Start) {
   Explorer.setListing(Use == Purpose::Listing);
-  if (readBody(Entry, Facts, Use, Known))
+  Walked = Start;
+  const bool Read = readBody(Entry, Facts, Use, Known);
+  Walked = nullptr;
+  if (Read)
     return true;
   if (Use != Purpose::Listing || Function.Refusal.empty() || Function.Assembly)
     return false;
@@ -1585,8 +1635,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     if (!keepEntryCall(Facts))
       return false;
     Use = Purpose::Listing;
-  } else if (const KeptWalk *Walk =
-                 Guess ? std::exchange(Walked, nullptr) : nullptr) {
+  } else if (const KeptWalk *Walk = std::exchange(Walked, nullptr)) {
     Walk->restore(Function, Storage->templates(), Room.Items);
     Explorer.resume(Function, Walk->Ends);
     FollowedEnds = Walk->FollowedEnds;
@@ -2126,6 +2175,10 @@ uint64_t Worker::factsTaken(const KeptBody &Kept, va_t Entry,
 bool Worker::restore(const KeptBody &Kept, va_t Entry, const CallFacts &Facts,
                      llvm::ArrayRef<va_t> Callees,
                      llvm::ArrayRef<va_t> SlotCallees) {
+  // An indirect call may have resolved to the very entry that the
+  // summary found does not return. Its continuation must be read again.
+  if (PageBudget && NeverReturns.contains(Entry))
+    return false;
   if (factsTaken(Kept, Entry, Facts, Callees, SlotCallees) != Kept.Facts)
     return false;
   Kept.restore(parts(), Room.Items);
@@ -2306,22 +2359,36 @@ bool Worker::walkOnly(va_t Entry, const CallFacts &Facts, Summary &Out,
 
 bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
                          PairSummary *High, const JumpFindings *Known,
-                         KeptReadings *Kept, size_t I) {
+                         KeptReadings *Kept, size_t I, bool PreferWalk) {
   if (Kept)
     Kept->dropBody(I);
-  Walked = Kept && !Known ? Kept->walk(I) : nullptr;
+  const auto *Start = Kept && !Known ? Kept->walk(I) : nullptr;
   const size_t Before = PageBudget ? *PageBudget : 0;
-  const bool Read = read(Entry, Facts, Purpose::Summary, Known);
-  Walked = nullptr;
-  if (Kept)
+  const bool Read = read(Entry, Facts, Purpose::Summary, Known, Start);
+  // Keep only the initial instruction walk, never a guessed jump or a
+  // path after an inferred end. A listing still evaluates it with the
+  // final register writes, arguments and returns.
+  const bool KeepWalk = Read && PreferWalk && Start && Start->Ends.empty() &&
+                        !Start->FollowedEnds && Start->Cases.empty() &&
+                        !FollowedEnds && !LeavesTablesOpen &&
+                        CaseTargets.empty() && EndingCalls.empty() &&
+                        Given.empty() && Function.Gaps.empty() &&
+                        Function.Unread == InvalidVA && listsAlike();
+  if (KeepWalk)
+    Kept->keepForListing(I);
+  else if (Kept)
     Kept->dropWalk(I);
-  // A direct call can make this the first point at which the listing's
-  // cost is known. Do not pack a body that the page cannot afford to read.
-  const bool Save = Read && Kept && listsAlike() &&
-                    (!PageBudget ||
-                     repeatsPageWalk(Function, Before - *PageBudget,
-                                     /*AllowDirectCalls=*/EndingCalls.empty()));
-  if (Save && PageBudget && Function.Instructions.size() >= *PageBudget) {
+  // With space for the whole listing, restoration can check a returning
+  // indirect call against the final facts. An early budget refusal needs
+  // a fixed cost even if this entry turns out never to return.
+  const bool Fits = !PageBudget || Function.Instructions.size() < *PageBudget;
+  const PageCalls Calls = !EndingCalls.empty() ? PageCalls::None
+                          : Fits               ? PageCalls::Returning
+                                               : PageCalls::Direct;
+  const bool Save =
+      Read && !KeepWalk && Kept && listsAlike() &&
+      (!PageBudget || repeatsPageWalk(Function, Before - *PageBudget, Calls));
+  if (Save && !Fits) {
     refusePageListing();
   } else if (Read) {
     // Before the summary analyzes the body, which is the text's to do anew.
@@ -4008,6 +4075,7 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultFrom.clear();
   Out.SlotResultFrom.clear();
   Out.ResultUnset = Out.ResultAsFound = Out.ResultUsed = false;
+  Out.BIOSClobbersResult = false;
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
   Out.KernelStatus = false;
@@ -4084,6 +4152,44 @@ void Worker::resultEvidence(Summary &Out) {
                                       return A.From == B.From;
                                     }),
                         Out.ResultReads.end());
+  // A call result used directly as the base of a memory access is
+  // independent evidence about a full-width result. Stripping a constant
+  // field displacement is safe. Do not follow an index, a masked value
+  // or the bits of another register used to build the address.
+  if (Flow.facts() && Flow.facts()->CheckKernelCalls &&
+      !Out.ResultReads.empty()) {
+    const auto Address = [&](fast::Value V) {
+      if (V == NoValue)
+        return;
+      const ValueNode &X = Values.node(V);
+      if (X.Size != Registers.AddressBytes)
+        return;
+      if (X.Kind == ValueKind::Operation && X.Opcode == NdOp::INT_ADD &&
+          Values.isConstant(X.B) && llvm::isInt<13>(Values.signedConstant(X.B)))
+        V = X.A;
+      const ValueNode &R = Values.node(V);
+      if (R.Kind != ValueKind::Result || R.B != 0 ||
+          R.Size != Registers.AddressBytes)
+        return;
+      const Statement &Call = Body.Statements[R.A];
+      if (Call.Kind != StatementKind::Call || Call.A != NoValue ||
+          Call.ThroughSlot)
+        return;
+      auto It = llvm::lower_bound(Out.ResultReads, Call.Target,
+                                  [](const Summary::ResultRead &Use, va_t At) {
+                                    return Use.From < At;
+                                  });
+      if (It != Out.ResultReads.end() && It->From == Call.Target &&
+          It->Bytes == Registers.AddressBytes)
+        It->AsAddress = true;
+    };
+    for (auto V : Values.loads())
+      if (const ValueNode &L = Values.node(V); !L.Aux)
+        Address(L.A);
+    for (const Statement &S : Body.Statements)
+      if (S.Kind == StatementKind::Store && !S.Space)
+        Address(S.A);
+  }
   Unique(Out.SlotResultReads);
   Unique(Out.SecondReads);
   // A result left where it is, in a result cell that is also an argument
@@ -4259,8 +4365,23 @@ void Worker::resultEvidence(Summary &Out) {
       // zero a compiler told to clear the registers a call may change left
       // there with the argument registers; nor the room of the frame a pop
       // took back.
-      if (Way == NotReadLater && (B.ResultUses[0] & ResultReadSince) &&
-          !(B.ResultUses[0] & ResultLeftOver) && TestsArgument(B, Left->V))
+      // An unspecified r0 is a clobber, not a result of a void SWI.
+      // A later calculation or a move from another register is a real use.
+      const auto BIOSClobber = [&] {
+        const auto &N = Values.node(Left->V);
+        if (N.Kind != ValueKind::Result)
+          return false;
+        const auto &Write = Body.Statements[N.A];
+        if (Write.Kind != StatementKind::Intrinsic ||
+            Write.Target != unsigned(Intrinsic::ArmGBAUnspecified))
+          return false;
+        const auto Args = Body.operands(Write);
+        return Args.size() == 2 && Values.asConstant(Args[1]) == 0;
+      };
+      if (Image.ARMGameBoyAdvance && BIOSClobber())
+        Out.BIOSClobbersResult = Out.ResultUnset = true;
+      else if (Way == NotReadLater && (B.ResultUses[0] & ResultReadSince) &&
+               !(B.ResultUses[0] & ResultLeftOver) && TestsArgument(B, Left->V))
         Out.ResultUsed = true;
       else if (Way == ReadLater || (B.ResultUses[0] & ResultLeftOver) ||
                ((B.ResultUses[0] & ResultReadSince) &&
@@ -5256,18 +5377,19 @@ struct NativeFunctionIndex {
     return Declarations;
   }
 
-  /// Reuse only instruction lifts for this unchanged image. Each walk
-  /// still owns its targets, facts, mappings and remaining budget.
-  X64Templates::Table pageLifts(const BinaryImage &Image) const {
+  /// Reuse instruction lifts and a register layout for an unchanged
+  /// image. Each walk owns its targets, facts, mappings and budget.
+  void preparePage(const BinaryImage &Image, WalkStorage &Walks) const {
     // A reader opened for a single page has no lifts to reuse. Only
     // call_once publishes the table; this flag merely detects reuse.
     if (!ReadBefore.test_and_set(std::memory_order_relaxed))
-      return {};
+      return;
     std::call_once(PageOnce, [&] {
       X64Templates Maker;
       Maker.enable(Image, nullptr, &PageLifts, std::nullopt, &Registers);
     });
-    return PageLifts;
+    Walks.usePageLifts(PageLifts);
+    Walks.PageRegisters = &PageRegisters;
   }
 
   // Register layout and calling convention depend only on the image.
@@ -5323,6 +5445,7 @@ private:
   mutable std::vector<va_t> DoubleWords;
   mutable std::optional<ImageImports> Imports;
   mutable ImportDeclarations Declarations;
+  mutable WorkerRegisters::Slot PageRegisters;
   mutable std::atomic_flag ReadBefore{};
   mutable std::once_flag PageOnce;
   mutable X64Templates::Table PageLifts;
@@ -5748,7 +5871,7 @@ llvm::Error run(const BinaryImage &Image,
       if (Next != Listed.size())
         Walks.LocalBytes = Listed[Next] - *Only;
       if (!LocalIndex && Image.Arch == Arch::X64 && Walks.canUsePageLifts(View))
-        Walks.usePageLifts(Prepared->pageLifts(Image));
+        Prepared->preparePage(Image, Walks);
     }
   }
   // A bounded reading numbers its selected entries locally. Whole-image
@@ -6357,6 +6480,13 @@ llvm::Error run(const BinaryImage &Image,
              return Target == Entry || Never(Target);
            }));
   };
+  // A cartridge entry may only forward the result of a Thumb stub. Let the
+  // ordinary call graph decide whether that stub supplies a result.
+  const auto CheckCartridgeResult = [&](va_t Entry, const Summary &S) {
+    return Image.ARMGameBoyAdvance && Entry == Image.Entry && !S.ResultSet &&
+           !S.ResultUnknown && S.SlotResultFrom.empty() &&
+           (S.BIOSClobbersResult || !S.ResultFrom.empty());
+  };
   // Whether the function returns something though no caller the image shows
   // reads it: \p Handed says that one hands it on that others may call, and
   // \p Returns the same as this of what it hands back.
@@ -6365,7 +6495,7 @@ llvm::Error run(const BinaryImage &Image,
     if (StatesResultOf(Entry, S))
       return StatedResultOf(Entry, S) != StatedFunction::Result::Nothing;
     if (Entry == Image.Entry)
-      return !Registers.EntryResultUnread;
+      return !Registers.EntryResultUnread && !CheckCartridgeResult(Entry, S);
     if (Handlers.contains(Entry))
       return false;
     if (!S.Read || S.ResultFloats)
@@ -6660,6 +6790,22 @@ llvm::Error run(const BinaryImage &Image,
         TodoWeight.push_back(Weight[I]);
       }
   }
+  // A call whose walk leaves x0 untouched still counts as writing
+  // the result until return inference finishes. Its callers are likely
+  // to need another evaluation. Keep their lifts in the same budget
+  // instead of packing an evaluated body that may be discarded.
+  const bool KeepKernelWalks =
+      !Only && !Walk && !Budget && !WalkWrites.empty() &&
+      Image.Arch == Arch::AArch64 && Image.AArch64LinuxKernel &&
+      Image.BytePatchRanges.empty();
+  const auto PreferWalk = [&](size_t I) {
+    return KeepKernelWalks && !JumpsFound[I] && Readings.walk(I) &&
+           llvm::any_of(Summaries[I].Callees, [&](va_t Address) {
+             const auto It = IndexOf.find(Address);
+             return It != IndexOf.end() &&
+                    WalkWrites[It->second] != Writes[It->second];
+           });
+  };
   std::vector<std::pair<va_t, int>> RejectedPops;
   for (bool Reuse = CalledFunctions; !Todo.empty(); Reuse = false) {
     if (!Reuse)
@@ -6669,9 +6815,10 @@ llvm::Error run(const BinaryImage &Image,
         Worker &W = *Own;
         for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
           const size_t I = Todo[Slot];
-          const bool Read = W.readSummary(Entries[I], Facts, Summaries[I],
-                                          High.empty() ? nullptr : &High[I],
-                                          JumpsFound[I].get(), &Readings, I);
+          const bool Read =
+              W.readSummary(Entries[I], Facts, Summaries[I],
+                            High.empty() ? nullptr : &High[I],
+                            JumpsFound[I].get(), &Readings, I, PreferWalk(I));
           JumpsFound[I] = W.findings();
           if (!Only && !Walk &&
               W.function().Instructions.size() >=
@@ -8297,6 +8444,7 @@ llvm::Error run(const BinaryImage &Image,
     // The most bytes a caller reads of each result, and the functions that
     // may hand back a result they read before.
     std::vector<uint8_t> ReadBytes(Count, 0);
+    llvm::SmallVector<size_t, 0> Dereferenced;
     std::vector<size_t> ReadAndHandBack;
     for (size_t I = 0; I < Count; ++I) {
       // On o32 the first stack argument can instead be the saved gp.
@@ -8317,6 +8465,9 @@ llvm::Error run(const BinaryImage &Image,
         if (const size_t From = Defined(Read.From); From != NoFunction) {
           KeepCell(From, /*Second=*/false, SeenRead);
           ReadBytes[From] = std::max(ReadBytes[From], Read.Bytes);
+          if (Read.AsAddress && From != I && !Declared[From] &&
+              !StatesResult(From))
+            Dereferenced.push_back(From);
         }
       if (ResultOf(I) == StatedFunction::Result::Integer) {
         Shapes[I].Low = Prototype[I]->ResultBytes;
@@ -8691,11 +8842,11 @@ llvm::Error run(const BinaryImage &Image,
       const bool Unknown =
           S.ResultUnknown && (S.CheckVoidExit || S.ResultSet ||
                               !(S.ResultUnset || (Closed(I) && !HandedOn[I])));
-      Void[I] =
-          S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
-          !Facts.StackResults.count(Entry) &&
-          (Unread(I) || (!S.ResultFloats && !Unknown &&
-                         (Closed(I) || !S.ResultSet) && Entry != Image.Entry));
+      Void[I] = S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
+                !Facts.StackResults.count(Entry) &&
+                (Unread(I) ||
+                 (!S.ResultFloats && !Unknown && (Closed(I) || !S.ResultSet) &&
+                  (Entry != Image.Entry || CheckCartridgeResult(Entry, S))));
       if (Void[I] || !S.CheckVoidExit || !S.Read || S.ResultFloats ||
           Entry == Image.Entry || ReadBy[I] ||
           Facts.PairResults.contains(Entry) ||
@@ -8791,9 +8942,58 @@ llvm::Error run(const BinaryImage &Image,
       if (!Kept)
         break;
     }
-    for (size_t I = 0; I < Count; ++I)
-      if (Void[I])
+    // A caller may discard a status even though every exit supplies one.
+    // A constant or a shared producer must corroborate the checked
+    // result on another path. Require a scalar result from each source.
+    // A read of an otherwise untouched register is insufficient.
+    const auto CheckedKernelStatus = [&](size_t I, const Summary &S) {
+      if (!CheckKernelCalls || !S.CheckVoidExit || !S.ResultUsed ||
+          S.ResultUnset || S.ResultUnknown || S.Shape.Open ||
+          S.ResultAgain.empty() || !S.SlotResultFrom.empty() || Unread(I))
+        return false;
+      const auto Scalar = [&](size_t J) {
+        if (J == NoFunction || J == I || Void[J] || Nothing[J] ||
+            !Summaries[J].Read || Summaries[J].ResultFloats)
+          return false;
+        if (StatesResult(J))
+          return ResultOf(J) == StatedFunction::Result::Integer;
+        return (ReadBy[J] & SeenRead) && Summaries[J].CheckVoidExit &&
+               !Summaries[J].ResultUnset && !Summaries[J].ResultUnknown;
+      };
+      if (!S.ResultConstant) {
+        // A wrapper can test a result on one path and call the same
+        // producer directly on the other. Require the tested function
+        // to forward exactly that producer. An unrelated call made
+        // under a guard alone provides no evidence of a result.
+        if (!HandedOn[I] || S.ResultSet || S.ResultAgain.size() != 1 ||
+            From[I].size() != 1)
+          return false;
+        const size_t Tested = Defined(S.ResultAgain.front());
+        const size_t Producer = From[I].front();
+        if (Tested == Producer || !Scalar(Tested) || !Scalar(Producer))
+          return false;
+        const Summary &Forwarder = Summaries[Tested];
+        return Forwarder.CheckVoidExit && !Forwarder.ResultSet &&
+               !Forwarder.ResultUsed && !Forwarder.ResultUnset &&
+               !Forwarder.ResultUnknown && Forwarder.SlotResultFrom.empty() &&
+               From[Tested].size() == 1 && From[Tested].front() == Producer;
+      }
+      return llvm::all_of(From[I], Scalar) &&
+             llvm::all_of(S.ResultAgain,
+                          [&](va_t Target) { return Scalar(Defined(Target)); });
+    };
+    for (size_t I = 0; I < Count; ++I) {
+      if (!Void[I])
+        continue;
+      // A caller that only ends with this call may discard its status.
+      // Resolve this local evidence after propagating actual reads so
+      // that the caller does not acquire a result just by forwarding x0.
+      if (!Nothing[I] && !StatesResult(I) &&
+          CheckedKernelStatus(I, Summaries[I]))
+        Void[I] = 0;
+      else
         Facts.VoidResults.insert(Entries[I]);
+    }
     // How many bytes the results have: by what callers read of them where the
     // code of the functions does not say. One that returns nothing says
     // nothing of what it hands on.
@@ -8827,6 +9027,25 @@ llvm::Error run(const BinaryImage &Image,
       for (const va_t Entry : Facts.PairResults)
         if (const auto It = IndexOf.find(Entry); It != IndexOf.end())
           ResultBytes[It->second] = 0;
+      // Require a full register written by the producer itself. Leave
+      // untyped tail transfers, narrow integers and open exits alone.
+      for (size_t I : Dereferenced) {
+        const Summary &S = Summaries[I];
+        if (S.Read && S.CheckVoidExit && S.ResultSet && !S.ResultUnset &&
+            !S.ResultUnknown && !S.ResultUsed && !S.ResultFloats &&
+            !S.Contradicts && !S.Shape.Open && !S.Shape.Number &&
+            S.Shape.Whole == Registers.AddressBytes &&
+            ResultBytes[I] == Registers.AddressBytes && S.ResultFrom.empty() &&
+            S.SlotResultFrom.empty() && S.ResultAgain.empty() &&
+            !Facts.VoidResults.contains(Entries[I]) &&
+            !Facts.stated(Entries[I]) &&
+            // A recursive consumer may compute different kinds of values.
+            // An address use outside the recursion cannot settle those.
+            llvm::none_of(S.ResultReads, [&](const Summary::ResultRead &Read) {
+              return Read.From == Entries[I];
+            }))
+          Facts.KernelPointerResults.insert(Entries[I]);
+      }
     }
   } else {
     // A local read has no callee summaries.
@@ -9093,7 +9312,10 @@ llvm::Error run(const BinaryImage &Image,
             Reuse || Restored ||
             W.read(Entries[I], Facts,
                    Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,
-                   JumpsFound[I].get());
+                   JumpsFound[I].get(),
+                   KeepKernelWalks && !JumpsFound[I]
+                       ? Readings.walk(I, /*Listing=*/true)
+                       : nullptr);
         // A scalar walk can also succeed on a load with opaque SVE
         // transfers. Prefer the physical leaf in either case.
         if (!Walk && Image.AArch64LinuxKernel &&

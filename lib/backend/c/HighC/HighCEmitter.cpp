@@ -78,7 +78,9 @@
 #include "neverd/ir/high/SEHFinallyBodies.h"
 #include "neverd/ir/high/X86/X86FPStateShape.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
 #include "neverd/ir/intrinsics/X86/X86FourSource.h"
@@ -880,6 +882,8 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   StackAllocationSizeHelper.clear();
   StackCheckHelper.clear();
   X86DivideErrorHelper.clear();
+  GBADivisionHelper.clear();
+  GBASqrtHelper.clear();
   FloatToIntegerHelpers.clear();
   RoundEvenHelpers.clear();
   FloatExtremaHelpers.clear();
@@ -899,6 +903,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   Int128AsBitInt = false;
   X87Helpers.clear();
   X86FPStateHelpers.clear();
+  X86SignedDivideChecks.clear();
   MIPSScalarHelpers.clear();
   UsesX87Extended = false;
   // A unit can hold two bodies of one entry, and a later unit a body at a
@@ -961,12 +966,34 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         It->second = GlobalIdentifierAllocator.allocate(
             x86FPStateCHelper(E.IntrinsicId, Bytes), "nd_fp_state");
     }
+    // Do not interpose another call between a Windows handler's frame
+    // and the instruction which raises a native divide error.
+    if (E.Kind == ExprKind::Call &&
+        E.IntrinsicId == Intrinsic::X86RequireDivPrecondition &&
+        !raisesX86DivideError(Opts.TheArch, Opts.Format)) {
+      const auto Shape = x86DivisionCheckShape(Opts.TheArch, E);
+      if (Shape.Kind == static_cast<uint64_t>(X86DivKind::Signed)) {
+        auto [It, First] = X86SignedDivideChecks.try_emplace(Shape.DivisorSize);
+        if (!First && It->second.empty())
+          It->second = GlobalIdentifierAllocator.allocate(
+              "neverd_check_idiv" + std::to_string(8 * Shape.DivisorSize),
+              "nd_idiv");
+      }
+    }
     if (E.Kind == ExprKind::Call &&
         E.IntrinsicId == Intrinsic::X86RequireDivPrecondition &&
         raisesX86DivideError(Opts.TheArch, Opts.Format) &&
         X86DivideErrorHelper.empty())
       X86DivideErrorHelper = GlobalIdentifierAllocator.allocate(
           X86DivideErrorCHelper, "nd_divide_error");
+    if (E.Kind == ExprKind::Call && gba::isDivision(E.IntrinsicId) &&
+        GBADivisionHelper.empty())
+      GBADivisionHelper = GlobalIdentifierAllocator.allocate(
+          intrinsicName(Intrinsic::ArmGBADiv), "nd_gba_div");
+    if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::ArmGBASqrt &&
+        GBASqrtHelper.empty())
+      GBASqrtHelper = GlobalIdentifierAllocator.allocate(
+          intrinsicName(Intrinsic::ArmGBASqrt), "nd_gba_sqrt");
     if (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::LZCOUNT &&
         !E.Operands.empty() && E.Operands[0]) {
       const unsigned Bits =
@@ -1218,11 +1245,37 @@ void HighCWriter::writeMemoryHelpers() {
   }
   if (!X86DivideErrorHelper.empty())
     writeX86DivideErrorCHelper(OS, X86DivideErrorHelper, Opts.TheArch);
+  if (!GBASqrtHelper.empty())
+    OS << "static inline uint32_t " << GBASqrtHelper
+       << "(uint32_t input) {\n"
+          "    uint32_t root = 0;\n"
+          "    for (uint32_t bit = "
+       << gba::kFirstRootBit
+       << "u; bit; bit >>= 1) {\n"
+          "        uint32_t trial = root | bit;\n"
+          "        if (trial * trial <= input)\n"
+          "            root = trial;\n"
+          "    }\n"
+          "    return root;\n"
+          "}\n\n";
+  if (!GBADivisionHelper.empty()) {
+    // A zero divisor has no specified returning BIOS result. Widen the
+    // dividend before division to handle INT_MIN / -1 without C overflow.
+    OS << "static inline uint32_t " << GBADivisionHelper
+       << "(int32_t numerator, int32_t denominator) {\n"
+          "    if (!denominator)\n"
+          "        __builtin_trap();\n"
+          "    return (uint32_t)((int64_t)numerator / denominator);\n"
+          "}\n\n";
+  }
   for (const auto &[Key, Name] : FloatToIntegerHelpers) {
     auto [Bits, FloatBits, Signed] = Key;
     c_float::writeConversion(
         OS, Name, {Bits, FloatBits, Signed, fpToIntegerPolicy(Opts.TheArch)});
   }
+  for (const auto &[Bytes, Name] : X86SignedDivideChecks)
+    if (!Name.empty())
+      writeX86SignedDivideCheck(OS, Name, Bytes);
   for (const auto &[Bits, Name] : RoundEvenHelpers)
     c_float::writeRoundEven(OS, Name, Bits);
   // Older Clang lacks the IEEE builtins. C's fmin/fmax discard a single
@@ -2143,10 +2196,13 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
               Ex.IsIndirectCall || Name == "indirect";
           if (!UnresolvedIndirect) {
             ExternalCallSources[Name].insert(SourceName);
-            Targets.insert(Name);
-            // The statement writer's own rule, read from the call itself: a
-            // C name need not be the symbol the rule knows.
-            if (isNoreturnCallExpr(Ex))
+            // Termination can depend on the arguments. Only the first
+            // observation can introduce a unit-wide promise; any ordinary
+            // call that may return revokes it, in either encounter order.
+            const bool First = Targets.insert(Name).second;
+            if (!isNoreturnCallExpr(Ex))
+              NoReturnCallTargets.erase(Name);
+            else if (First)
               NoReturnCallTargets.insert(Name);
             // Only a callee named like a different definition calls through
             // its slot (callIdentifier).
@@ -2586,6 +2642,16 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     OS << "#define _GNU_SOURCE 1\n";
   for (auto &H : Headers)
     emitTargetCHeader(OS, Opts.TheArch, H);
+  // MinGW's stdio.h can own the _iob import pointer as FILE (*)[].
+  // Reserve its C spelling so a less specific data-slot declaration does
+  // not conflict with the header. The assembler label still owns the link.
+  if (Opts.Format == BinaryFormat::COFF && Headers.count("stdio.h")) {
+    const auto Slot = (importSlotPrefix(Opts.Format) +
+                       symbolOfCName("_iob", Opts.Format, Opts.TheArch))
+                          .str();
+    GlobalIdentifierAllocator.allocateVerbatim(
+        cNameOfSymbol(Slot, Opts.Format, Opts.TheArch));
+  }
   OS << characterTypeAliases(NeedsChar16, NeedsChar32);
   // MinGW omits this declaration when Clang supplies the builtin, while
   // Clang's intrin.h declares it only for _MSC_VER. A builtin still needs its
@@ -3800,7 +3866,8 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
     if (const auto Label = SlotLabel(Symbol); !Label.empty())
       OS << Label;
     else if (Identifier != Symbol)
-      OS << " __asm__(\"" << Symbol << "\")";
+      OS << " __asm__(\"" << symbolOfCName(Symbol, Opts.Format, Opts.TheArch)
+         << "\")";
     OS << ";\n";
     ImportDataSlotNames.emplace(Slot, Identifier);
     DeclaredDataSlot = true;
@@ -6865,6 +6932,15 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         noteObjectExternAddress(Target);
       } else if (sizedObjectAt(Target)) {
         NotePointee(Target);
+      } else if (Opts.Image->isCOFF() && !Opts.Image->IsRelocatable &&
+                 Opts.Image->DataPtrRelocSlots.count(*Slot) &&
+                 isImageDataAddress(Target)) {
+        // A relocated PE table can be the only reference to a writable
+        // array. Keep the storage and the offset each entry selects.
+        const auto *Data = Opts.Image->getSegmentFor(Target);
+        if (Data && Data->isWritable() && !Data->isExecutable())
+          Obj.HoldsPointers |= NoteWhole(Target, nullptr, false, nullptr,
+                                         llvm::MinAlign(Target, PointerBytes));
       } else if (Opts.Image->X86LinuxSites && !ImageObjects.count(Target)) {
         // The address in a linked kernel table can escape through a load
         // or a whole-record copy. Give equal strings at distinct addresses

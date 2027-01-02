@@ -75,7 +75,7 @@ OS 策略复用现有 ELF 加载器解析出的 program headers。它验证 ABI 
 
 初始栈含对齐的 argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、页大小和身份值。模型 PID/TID/UID/GID 均为 1000。为保证可复现，`AT_RANDOM` 是输入 SHA-256 的前 16 字节；这是确定性的模型策略，不是加密熵。x64 上 `AT_HWCAP` 是受检用户处理器的 CPUID 叶 1 EDX，与 Linux 的报告方式一致；`AT_HWCAP2` 及 AArch64 的值为 0。没有 vDSO。
 
-已实现的调用为 `write`、`exit`、`exit_group`、`getpid`、`gettid`, `mmap`, `mprotect`, `munmap`, `brk`，其编号分别遵循 [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) 与 [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。x64 SYSCALL 返回时会应用 RCX/R11 clobber，同时设置 RAX 与下一 PC；ARM64 使用 x8 作为编号、x0 作为结果。未知调用会以 `unsupported_service` 停止，不会执行宿主 syscall。
+已实现的调用为 `write`、`exit`、`exit_group`、`getpid`、`gettid`, `mmap`, `mremap`, `mprotect`, `munmap`, `brk`，其编号分别遵循 [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) 与 [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。x64 SYSCALL 返回时会应用 RCX/R11 clobber，同时设置 RAX 与下一 PC；ARM64 使用 x8 作为编号、x0 作为结果。未知调用会以 `unsupported_service` 停止，不会执行宿主 syscall。
 
 另外实现了 `set_tid_address`、`set_robust_list`、`getrlimit`、`prlimit64` 和 `getrandom`。`set_tid_address` 记录该字并返回调用者的 TID；`set_robust_list` 只接受 24 字节的 LP64 链表头，否则返回 `EINVAL`。多线程工作负载中某个任务退出时，其 `clear_child_tid` 字被清零，并像 Linux 一样忽略故障；若鲁棒链表仍持有 futex 或待处理的锁，工作负载会停止，因为 owner-died 遍历未建模。
 
@@ -98,6 +98,10 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
 匿名内存服务与映像、栈共用进程地址空间和物理内存预算。`mmap` 接受 `MAP_PRIVATE | MAP_ANONYMOUS`，可附加 `MAP_FIXED` 以及 Linux 对私有映射忽略的 `MAP_DENYWRITE`、`MAP_NORESERVE`，权限为普通 `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC` 或可读的 RWX。空闲且页对齐的提示地址会被采用；否则从 `0x100000000` 起、再从最低用户地址起查找空隙，并保留栈保护区。这是确定性布局，不模拟 Linux ASLR。新页独立分配并清零；部分解除映射能回收未被固定的页。CPU 投影或仍持有的 backing view 可以将已退役分配的生命周期延长到自身释放时。
 
 长度向上取整到页。`munmap` 允许空洞和重复移除；`mprotect` 遇到空洞前会修改已映射前缀，然后返回 `ENOMEM`。`PROT_NONE` 保留分配和字节，但禁止来宾访问。原始 `brk` 成功时返回请求的字节边界，失败时返回旧边界，不采用 libc 包装器的零／负一约定。初始 break 是页对齐的映像末尾。增长受其他映射与内存预算限制；收缩保留剩余部分页中的字节。受支持子集的规则与错误优先级遵循 Linux 的[映射](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c)和[保护](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c)服务。
+
+[Linux 的 `mremap`](https://github.com/torvalds/linux/blob/v6.12/mm/mremap.c) 可以调整进程自己分配的私有匿名页，长度按来宾页大小向上取整。原地增长时保留已有字节，新增页为零。后方已有映射时，增长需要 `MREMAP_MAYMOVE`，否则返回 `ENOMEM`。使用 `MREMAP_FIXED` 或 `MREMAP_DONTUNMAP` 都必须同时设置 `MREMAP_MAYMOVE`。前者要求目标按页对齐且与源区不重叠，可替换已有私有匿名页。后者要求新旧长度一致，旧地址保留原权限并映射到新的零页。
+
+移动保留物理页、权限、匿名名称和 KSM 合并资格。模型先为增长部分或旧地址的零页预留内存，再移除原映射。若预留会超出进程预算，调用会返回 `ENOMEM`。复制共享映射、移动程序堆边界、覆盖设备或映像页、跨越不同名称或合并策略的区间都超出当前支持范围。[API 28 的 Bionic 包装函数](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/mremap.cpp) 会先检查申请大小，只在设置 `MREMAP_FIXED` 时读取可选目标地址。
 
 `MAP_FIXED` 先对超出用户范围的区间返回 `ENOMEM`，再对未对齐地址返回 `EINVAL`、对低于 `0x10000` 的地址返回 `EPERM`，所有其他检查通过后才替换该处原有映射。被替换的页在内存预算中按已释放计算；替换后仍超出预算时返回 `ENOMEM` 并保留这些页，与 Linux 地址空间限额拒绝时一样。若随后分配新页失败，该范围将保持未映射。替换栈、栈保护区、设备或 GPU 对象会停止。`linux_files` 中文件的私有映射在建立时复制其字节：文件末尾之前是文件内容，最后一页其余部分为零，完全越过文件末尾的页不可访问，之后无论设置何种保护都保持不可访问（Linux 在访问时发出 SIGBUS）；`MAP_FIXED` 和 `munmap` 会替换这些页，dynamic linker 先映射库的整个范围再逐段覆盖时正是如此。未对齐的偏移在查找描述符之前就返回 `EINVAL`。放置之后，最后一页越过最大文件偏移时返回 `EOVERFLOW`；随后文件必须可读，因此声明为管道的输出流返回 `EACCES`，声明为管道的输入流、目录、epoll 和进程描述符没有映射操作（`ENODEV`）。映射可写的内存文件、设备、proc 文件、套接字或未声明的标准流会停止，对文件页执行 `madvise(MADV_DONTNEED)` 也会停止。`pread64` 按偏移读取而不移动游标：负偏移返回 `EINVAL`，管道返回 `ESPIPE`，目录返回 `EISDIR`。`ptrace(PTRACE_TRACEME)` 使父进程成为该任务的跟踪者，只成功一次，之后返回 `EPERM`，与未在调试器下启动的程序相同；被跟踪任务之后的信号停止要等待跟踪者，而跟踪者未建模，因此向它投递 SIGKILL 以外的信号会停止。其他 ptrace 请求会停止。参见 Linux 的 [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) 和 [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c) 实现。
 
@@ -265,6 +269,41 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 ## 显式内存文件
 
+**匿名内存文件**
+
+在 `linux_files` 内设置 `"memfd":{"device":7,"write_limit":131072,"count":3}`，并在 `linux_time.clocks` 中提供 `CLOCK_REALTIME`。每次成功创建会消耗一个名额，关闭后名额不恢复。正整数 `count` 默认为 1，与 `file_creations` 合计最多预留 64 个对象，仍受 256 个文件的总数限制。每个对象从 16 MiB 总预算中预留正整数 `write_limit` 加 257 字节。
+
+`memfd_create` 接受空名称、带斜杠的名称以及最多 249 字节的名称，长度不含末尾的 NUL。同名创建得到独立的未链接文件。启用 `dynamic_proc_fds` 后，`a/b` 显示为 `/memfd:a/b (deleted)`，不能按此名称打开。复制描述符共享数据、游标和封印，`MFD_CLOEXEC` 只作用于新建的描述符。分配、`st_blocks` 和数据空洞查询使用来宾页大小。
+
+`MFD_ALLOW_SEALING` 允许从空封印集开始，默认带 `F_SEAL_SEAL`。通过 `fcntl` 的 `F_GET_SEALS` 和 `F_ADD_SEALS` 读取或增加封印。禁止缩小和禁止增长分别限制长度变化，禁止增长时可能在页边界发生短写。`F_SEAL_WRITE` 和 `F_SEAL_FUTURE_WRITE` 禁止写入和打洞。非空写入到达页面封印检查时，即使返回 `EPERM` 也会更新修改时间和状态变更时间。零长度写入和被拒绝的截断保留原时间。禁止增加封印后，即使追加零也会失败。`MFD_NOEXEC_SEAL`、`MFD_EXEC` 与 `F_SEAL_EXEC` 的支持范围见 [GKI 版本说明](android-gki-kernels.md)。
+
+该模型不更新访问时间，不支持大页、共享映射或执行，不访问宿主文件。预留耗尽时明确停止，描述符表满则返回 `EMFILE`。使用 `LinuxFileOptions` 的 C++ 客户端需要重新编译。
+
+**指定打开时的查找规则**
+
+x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述符、路径指针、[`struct open_how`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/openat2.h) 指针和字节数。来宾按顺序写入 `flags`、`mode`、`resolve` 三个小端 64 位字段。大小至少 24 字节，最多一页，扩展部分必须全为零。服务在读取路径前检查大小、结构和标志。
+
+以 `/files` 的目录描述符为起点，`RESOLVE_IN_ROOT` 把 `"/data"` 和 `"../data"` 都解释为 `/files/data`。`RESOLVE_BENEATH` 对这两个路径都返回 `EXDEV`。二者不能同时指定。
+
+- 路径分量和声明的 `symbolic_links` 只在来宾目录中解析，每次查找最多跟随 40 个链接。`RESOLVE_NO_SYMLINKS` 禁止跟随链接，仍允许用 `O_PATH | O_NOFOLLOW` 持有末级链接。启用进程视图后，可用 `readlinkat(fd, "", buf, size)` 读取这样打开的 `/proc/self` 和 `/proc/thread-self`。
+- `RESOLVE_NO_MAGICLINKS` 拒绝跟随动态描述符链接。未指定限制时也不模拟实际跟随这类链接。`RESOLVE_NO_XDEV` 将目录视为一个挂载点，将可选的动态 `/proc` 视为另一个挂载点，不推断绑定挂载。
+- `RESOLVE_CACHED` 把已提供的项视为已缓存。模型没有负目录项缓存。遇到缺失项或需要创建、截断时返回 `EAGAIN`。
+
+支持的数据操作沿用普通打开的文件描述。合法但超出回放范围的选项（如 `O_TMPFILE`）会停止执行。各版本标志差异见 [GKI 说明](android-gki-kernels.md)。
+
+使用 `open` 或 `openat` 普通打开时，末级符号链接遇到 `O_NOFOLLOW` 返回 `ELOOP`。同时指定 `O_DIRECTORY` 返回 `ENOTDIR`，同时指定 `O_CREAT | O_EXCL` 返回 `EEXIST`。链接后还有路径分量或斜杠时仍需要跟随链接，执行会明确停止。
+
+内存文件和目录接受 `O_NONBLOCK` 和 `O_NOCTTY`。[打开文件描述](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)在 `F_GETFL` 中保留 `O_NOFOLLOW` 和 `O_NONBLOCK`，去掉 `O_NOCTTY`。[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77) 改动的非阻塞位由所有副本共享。`FD_CLOEXEC` 仍按描述符分别保存。设备非阻塞打开仍限于 Binder。
+
+在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 获取目录描述符，再用 `openat(dir, "data", O_RDONLY)` 打开目录下的 `data`。路径查找仍检查各级目录的搜索权限。
+
+[传统的 open 和 openat](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1127-L1142) 遇到 `O_PATH`（`0x200000`）时只保留该标志以及 `O_DIRECTORY`、`O_NOFOLLOW` 和 `O_CLOEXEC`。即使传入 `O_CREAT` 或 `O_TRUNC` 也不会创建或截断文件。引用设备路径不会触发设备打开操作。
+
+- 对 `symbolic_links` 中的末级链接可使用 `O_PATH | O_NOFOLLOW`，再通过 `readlinkat(fd, "", buf, size)` 读取目标。仍不跟随链接，也不推断链接元数据。
+- 复制描述符保留原对象。`F_GETFL` 返回保留的标志，去掉 `O_CLOEXEC`，不额外添加 `O_LARGEFILE`。用 `F_GETFD` 和 `F_SETFD` 查询和修改每个描述符自己的关闭标志。`F_SETFL` 返回 `EBADF`。
+- 普通文件在改名或删除后仍可通过描述符查询原对象。`fstat`、`newfstatat` 和 `statx` 仍要求提供对应元数据。读写、`mmap`、`ioctl` 和 `getdents64` 返回 `EBADF`。
+- `poll` 和 `ppoll` 返回 `POLLNVAL`。[固定的 GKI 版本](android-gki-kernels.md#路径描述符)与 [Linux 6.12](https://github.com/torvalds/linux/blob/v6.12/fs/select.c#L430-L435) 的 `pselect6` 都会将这个已打开的描述符放入调用者指定的每个集合。未模拟缺少这项行为的旧版内核。
+
 普通文件可配置 `extended_attributes`，分别声明[按名称读取的结果与有序名称列表](android-gki-kernels.md)。
 
 属性值每个字节对应的两位十六进制字符，以及查询和列表中名称的 UTF-8 字节，计入 Linux 文件数据预算。引号、转义开销和空白仍计入 64 KiB 的元数据限额。
@@ -272,6 +311,25 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 [`truncate` 和 `ftruncate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L66-L196) 可按路径或可写描述符设置普通来宾文件的字节长度。调用号在 x86-64 上为 76 和 77，在 arm64 上为 45 和 46。两种架构的 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 也支持 `truncate64` 和 `ftruncate64`。缩短会丢弃尾部数据，再次扩展时读到零。所有已打开的文件都保留原游标，即使游标已经越过文件尾。
 
 负长度先于路径或描述符检查返回 `EINVAL`。只读描述符返回 `EINVAL`，已关闭的描述符返回 `EBADF`，目录路径返回 `EISDIR`。缺少 `write_limit` 或新长度超过额度时，程序以 `unsupported_service` 停止，内容和元数据保持原样。启用 `track_write_metadata` 后，扩展形成的空洞不占块，缩短会释放完全移除的 4 KiB 页。修改时间和状态变更时间使用来宾实时时钟。
+
+启用 `linux_files` 后，Linux 和 Android LP64 来宾可通过原始系统调用、Bionic `syscall` 或 API 28 同名导入使用[描述符同步接口](https://github.com/torvalds/linux/blob/v6.12/fs/sync.c#L140-L293)。下表的调用号按 x86-64 / arm64 排列。
+
+| 接口 | 调用号 | 来宾结果 |
+| --- | --- | --- |
+| `fsync` | 74 / 82 | 普通文件、memfd 和普通目录成功，也支持只读打开 |
+| `fdatasync` | 75 / 83 | 与 `fsync` 相同 |
+| `syncfs` | 306 / 267 | 对支持的描述符成功，包括管道和事件描述符 |
+| `sync_file_range` | 277 / 84 | 普通文件、memfd、目录和动态 proc 文件在范围有效时成功 |
+
+已关闭、无效或 `O_PATH` 描述符先返回 `EBADF`。`sync_file_range(fd, offset, count, flags)` 只接受低三位标志，起点和右开区间的终点都要能用非负的有符号 64 位偏移表示。长度为零表示直到文件末尾。标志或范围无效时先于类型检查返回 `EINVAL`。管道、套接字、eventfd、timerfd 和 epoll 的合法范围返回 `ESPIPE`，对它们调用 `fsync`、`fdatasync` 会返回 `EINVAL`。这两个调用对动态 proc 文件和目录也返回 `EINVAL`。标准流、建模设备和 pidfd 以 `unsupported_service` 停止。
+
+来宾写入时已经更新快照。同步不改变文件游标、内容、已分配区间或时间戳，不向宿主文件系统回写，也不提供持久化保证或模拟延迟存储错误。
+
+LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324) 支持已开启 `track_write_metadata` 的可写内存文件和工作负载中新建的文件。它沿用写入额度 `write_limit`、虚拟时钟和 4 KiB 分配页，即使扩展文件也不移动任何游标。API 28 的 Bionic 客户程序可按名称导入 `fallocate` 和 `fallocate64`。
+
+- 模式 `0` 预留页面，必要时扩展文件。`FALLOC_FL_KEEP_SIZE`（`1`）只预留页面。首次预留会增加 `st_blocks`，但 `SEEK_DATA` 仍视该页为空洞。写入或[再次预留](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L2214-L2231)时会初始化该页。截断到相同或更短的长度会释放文件末尾之外的整页。
+- `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE`（`3`）将指定范围清零，仅释放完整覆盖的页，包括文件末尾之外的预留页。文件长度不变。
+- 关闭的描述符返回 `EBADF`。偏移为负或长度非正时返回 `EINVAL`，有符号区间溢出返回 `EFBIG`。已跟踪的可写文件对其他模式返回 `EOPNOTSUPP`。预留范围超出额度或可写文件缺少分配跟踪时，程序会在修改文件前以 `unsupported_service` 停止。
 
 [文件复制](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1240-L1636)只在两个已打开的来宾普通文件之间进行。目标文件需要 `write_limit`，超出额度会在写入前停止。成功写入按现有规则更新稀疏页和元数据。
 
@@ -283,6 +341,8 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 起始偏移为负、达到或越过文件末尾，或 `SEEK_DATA` 找不到后续数据时，调用返回 `ENXIO`，已共享的游标保持原样。没有分配记录的文件仍会以 `unsupported_service` 停止。规则参考 Linux 的 [shmem 定位](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)和[页缓存查找](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898)。
 
+选择 `android16-6.12` 或 `android17-6.18` 后，可以通过 [`fcntl(fd, F_CREATED_QUERY)`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c) 查询这次打开是否使用 `file_creations` 配额创建了文件。两种 LP64 架构的命令号都是 1028。创建文件的描述符和副本返回 1，删除目录项后仍保持该结果。重新打开已有文件或使用 `O_PATH` 时返回 0。继承的标准流缺少创建记录，查询会明确停止。旧版内核行为见 [GKI 版本说明](android-gki-kernels.md)。
+
 `file_renames` 可授权在同一父目录内移动已跟踪元数据、链接数为一的普通文件。默认只允许移动到空闲名称。例如，配置 `{"parents":["/work"],"limit":2,"replace_existing":true}` 后，`rename`、`renameat` 和零标志的 `renameat2` 还可以覆盖另一个符合条件的文件。被[覆盖的文件](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3516-L3545)失去链接，已打开的描述符仍保留其数据、偏移、inode 和写入额度。覆盖消耗一次重命名额度，独立的 `file_unlinks` 授权不受影响。
 
 [`renameat2`](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L4772-L4849) 的 `RENAME_NOREPLACE`（1）遇到已有普通文件返回 `EEXIST`。启用覆盖后，`RENAME_EXCHANGE`（2）能交换两个文件的名称，保留各自的链接数，只消耗一次额度。交换时缺少目标会返回 `ENOENT`。未知或冲突的标志返回 `EINVAL`，暂不支持白化文件。Android 的 [Bionic `renameat2` 符号](https://github.com/aosp-mirror/platform_bionic/blob/master/libc/include/stdio.h#L176-L184)从 API 30 起提供。API 28 配置通过原始系统调用或 `syscall` 传递标志，x64 调用号为 316，AArch64 为 276。
@@ -293,7 +353,11 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 对普通来宾文件，`pread64`、`pwrite64` 使用一个缓冲区，`preadv`、`pwritev` 使用与 `readv`、`writev` 相同的向量导入规则。显式偏移以字节为单位，部分传输也不会移动通过 `dup` 共享的文件游标。以 `O_APPEND` 打开的文件仍从文件尾写入。写入需要 `write_limit`。负偏移会在查询描述符前返回 `EINVAL`，管道返回 `ESPIPE`。
 
-[`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 目前仅支持零标志。偏移为 `-1` 时使用普通 `readv`、`writev`，传输后会更新普通文件的共享游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。非零标志会以 `unsupported_service` 停止。[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。
+[`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 在零标志下沿用原有向量读写语义。仅当偏移为 `-1` 时，传输后才会更新通过 `dup` 共享的文件游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。
+
+普通文件支持[单次追加标志](https://github.com/torvalds/linux/blob/v6.12/include/linux/fs.h)。`RWF_APPEND`（`0x10`）从文件尾写入，`RWF_NOAPPEND`（`0x20`）使以 `O_APPEND` 打开的文件也按指定位置写入。两者均仅作用于本次调用，不改变读操作选择的位置。非空传输使用 `RWF_NOAPPEND` 需要选择 GKI 分支。5.10 至 6.6 返回 `EOPNOTSUPP`，6.12 和 6.18 支持此标志，但与 `RWF_APPEND` 同时指定会返回 `EINVAL`。其余标志位会以 `unsupported_service` 停止。
+
+[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。
 
 x86-64 的原始 `stat` 和 `lstat` 与 `newfstatat` 共享路径和元数据检查。两种架构都支持 `statx`，x86-64 的调用号为 332，arm64 为 291。Bionic 可经 `syscall` 调用。结果固定为 256 字节，返回 `STATX_BASIC_STATS`、分开的主次设备号和已声明的时间戳。未提供的出生时间、挂载标识、扩展属性位和填充字节均为零。可指定 `AT_STATX_DONT_SYNC` 读取当前快照。强制刷新会停止，保留掩码位或冲突的同步标志返回 `EINVAL`。
 

@@ -21,18 +21,30 @@ neverd objdump Example.dll --table=version --json
 ```
 
 - `summary.unreal_file` identifies an exact SHA-256 file match in the
-  [fingerprint database](../signatures/engines/unreal/fingerprints.json).
+  [fingerprint database](https://github.com/NeverSight/signatures/blob/439771a8a48f512bda1cd4870a57cb8a018dae40/engines/unreal/fingerprints.json).
   UE1 and UE2 controls are marked `out_of_scope`. Matching a file never
   identifies other files in its directory.
 - `summary.unreal_serialization` lists candidate series for a little-endian
   package version prefix. A value shared by several releases or disputed
   by source tables remains ambiguous. A tag alone cannot establish UDK
   identity. This reader does not validate the rest of the asset.
-- `summary.unreal_build` records a manifest declaration. A zero changelist
+- `summary.unreal_build` records a manifest declaration, including compact JSON that begins with an object key. A zero changelist
   appears as null. `summary.unreal_module` on the PE version page compares
   the fixed file version with the release branch in a single version
   resource. A disagreement is a conflict. Numeric product strings alone
   cannot identify Unreal.
+- PE import rows can carry `evidence.unreal_symbol`, and export rows can
+  carry `evidence.unreal_symbols`, when a decorated name begins with a
+  catalogued MSVC class/name prefix from the Unreal symbol table. An
+  `import_prefix` match proves only that this module references the symbol
+  through its import table. An `export_prefix` match proves only that the
+  module publishes that name. ELF and Mach-O symbol rows can carry
+  `evidence.unreal_symbol` when a symbol begins with the catalogued Itanium
+  class/name prefix for the same declaration; the comparison removes Mach-O's
+  leading symbol underscore. An `itanium_symbol_prefix` match proves only that
+  the name appears in that symbol table. None of these results locates an
+  implementation in a stripped binary, chooses an ABI, or creates a
+  machine-code pattern.
 
 Initialize the pinned `signatures` submodule before configuring CMake to
 embed its tables in the inspector. Reconfigure after initializing a missing
@@ -52,6 +64,16 @@ neverd objdump contract.json --input-kind=evm --profile=compiler-json --table=re
 neverd objdump weights.gguf --table=tensors --limit=20 --json
 neverd objdump --capabilities
 ```
+
+The version 1 inspection API accepts `tables` in place of `table`.
+For example, `{"tables":["headers","segments"],"limit":10}` returns a
+`pages` array in request order, with the first table's summary and table
+list at the top level. Use 1 to 32 distinct, nonempty table names.
+Sorting, filters, offset and limit apply to each page. An error in any
+page fails the request. The single-table response is unchanged.
+
+Native multi-table inspection opens the file once. When inspecting a
+GBA cartridge, the pages share the save library scan for that request.
 
 The summary lists the tables available for the selected input. Use
 `--section` or `--segment` to filter a structural table and

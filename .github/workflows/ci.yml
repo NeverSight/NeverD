@@ -305,7 +305,8 @@ jobs:
         name: Enable compiler cache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
-          version: 'v0.16.0'
+          # Since 0.18, a read-only GHA level leaves the disk cache writable.
+          version: 'v0.23.0'
 
       - &ci-linux
         name: Install Linux dependencies

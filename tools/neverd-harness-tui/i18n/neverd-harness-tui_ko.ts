@@ -682,6 +682,10 @@ F10      종료
       <translation>Ctrl-U 지우기</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>초안 보관됨. 미전송.</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>초안이 유지됩니다. 설정을 저장한 뒤 준비되면 전송하세요.</translation>
     </message>
@@ -760,6 +764,10 @@ F10      종료
     <message>
       <source>ID or F3</source>
       <translation>ID 또는 F3</translation>
+    </message>
+    <message>
+      <source>F5 removes key</source>
+      <translation>F5로 키 삭제</translation>
     </message>
     <message>
       <source>Blank keeps key</source>

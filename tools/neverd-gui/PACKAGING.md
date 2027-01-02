@@ -133,7 +133,7 @@ The archive target writes `dist/neverd-<version>-windows-<arch>.zip` on Windows
 and `dist/neverd-<version>-linux-<arch>.tar.xz` on Linux. Extract the whole
 directory. Run `bin/neverd` or `bin/neverd-harness` in a terminal, or open
 `bin/neverd-gui` or `bin/neverd-harness-gui` for the corresponding window.
-A standalone CLI archive without Qt, Harness GUI or `signature/` is
+A standalone CLI archive without the GUI applications or `signature/` is
 `python3 scripts/package_cli.py --source build-release --release-id <version> --output dist`,
 or the `neverd-cli-archive` target. Those archives are named
 `neverd-<release_id>-cli-<platform>.tar.xz` or `.zip`.
@@ -141,11 +141,16 @@ The archive target builds `neverd` (`neverd.exe` on Windows), with the optional
 `nd` shortcut. If the input already contains `neverd-worker`, `neverd-mcp`,
 `neverd-web-mcp` or `neverd-plugin-host`, the packager keeps those independent
 programs and their dependencies. It does not require them in a CLI-only build.
+
+The CLI archive includes `bin/neverd-harness-tui` and `bin/ndh-tui` (a relative symlink on Linux and macOS; `ndh-tui.cmd` on Windows), together with `neverd-harness`, the Monty runtime `neverd-harness-python`, and the Qt libraries and plugins they need. Shared libraries and the existing Python runtime are reused. The `neverd-cli-archive` target builds these programs when Harness is enabled. For release packages, pass `--require-tui` to `scripts/package_cli.py`; use `--tui-source <build-or-prefix>` if the terminal workspace was built separately from the engine CLI.
+
 Both distributions include `bin/skills/neverd-cli/SKILL.md` and its local
 references. The `wasm`, `cil`, `bytecode`, `bytecode-observe`, `sigmaker` and
 `bench` commands are part of `neverd`. Use `emulate --options-file` for a
 file-based process request. Keep the matching runtime libraries and the skill
 tree when moving or updating an installation.
+
+On macOS the standalone CLI archive embeds CPython and omits Tcl/Tk, tkinter and idle. The CLI does not use them, and the python.org Tcl framework cannot be ad-hoc signed because it carries unsigned helper scripts.
 
 Both Windows ZIPs must contain `bin/neverd.exe` at the archive root. Keep
 the version in the filename, not in a wrapper directory: older updaters
@@ -347,6 +352,106 @@ that loaded Qt and non-system dependency paths stay inside the package. Linux
 checks do not qualify Windows or macOS runtime behavior. Before public release,
 retain the matching Qt/dependency notices and corresponding sources, and apply
 the platform's signing and release qualification process.
+
+## Windows installer package
+
+On Windows, `neverd-desktop-archive` builds both the portable ZIP and
+`dist/neverd-<release-id>-windows-<arch>-setup.exe`, for `x64` and `arm64`.
+The installer uses NSIS 3 because the same script builds on Windows and Linux.
+It reuses the audited CPack staging tree, so its contents match the desktop ZIP
+and include `bin/signature/`. The ZIP remains available for portable installations
+and their automatic updates. Set `-DNEVERD_RELEASE_ID=<release-id>` when configuring a
+nightly or stable release; the installer filename uses this full release ID.
+
+NSIS is found on PATH and in its standard Windows installation directories.
+Use `-DNEVERD_MAKENSIS=<path>` to select a compiler. If NSIS is not installed on
+Windows, packaging downloads the portable NSIS 3.11 ZIP, verifies its pinned
+SHA-256 and caches it in the build directory. Configure with
+`-DNEVERD_WINDOWS_INSTALLER=OFF` to build only the ZIP.
+`neverd-desktop-setup` builds the same combined output as `neverd-desktop-archive`.
+
+To package an existing desktop ZIP or an extracted desktop installation prefix:
+
+```sh
+python3 tools/neverd-gui/package_windows_installer.py dist/neverd-<release-id>-windows-x64.zip
+python3 tools/neverd-gui/package_windows_installer.py /path/to/stage --version <release-id> --arch arm64 --output dist
+```
+
+The installer defaults to a per-machine installation in
+`%ProgramFiles%\NeverD`, which requires administrator approval (UAC). Users
+can select a per-user installation in `%LOCALAPPDATA%\Programs\NeverD`.
+It creates Start menu shortcuts and offers desktop shortcuts and a PATH entry,
+both selected by default. A newer installer upgrades the existing installation
+in the same scope. To change scopes, uninstall the existing installation first.
+The uninstaller removes the installed files, shortcuts, its PATH entry and its
+registry entry, while preserving user data in AppData.
+
+Silent installation uses `/S`. Add `/AllUsers` or `/CurrentUser` to select the
+scope, `/NoDesktopShortcuts` to skip desktop shortcuts, and `/NoModifyPath` to
+leave PATH unchanged.
+
+The packager adds or replaces the installer's entry in `SHA256SUMS` beside the
+installer. Publish both architectures' setup executables alongside the ZIPs,
+include the final setup executables in the published `SHA256SUMS`, and pass them
+to `scripts/generate_update_manifest.py`. The generator assigns setup executables
+`install_modes: ["WindowsInstaller"]` for the matching architecture's updater.
+
+The installer writes `neverd-installer.ini` in the installation root. The built-in
+updater recognizes this marker, or the uninstaller and file manifest of an
+earlier installer, and downloads the setup executable for that architecture.
+It verifies SHA-256 before closing and again after NeverD exits, then runs the
+installer with `/S /AutoUpdate`, the registered scope (`/AllUsers` or
+`/CurrentUser`), and `/D=<installation directory>` as the last argument.
+Only per-machine upgrades request administrator permission; per-user upgrades
+run without elevation. The installer retains the registered directory and the
+saved desktop shortcut and PATH choices. When initiated by NeverD or NeverD
+Harness, `/RelaunchGUI` or `/RelaunchHarness` starts that application again after
+a successful upgrade; CLI updates do not relaunch a GUI. If verification fails
+or UAC is declined, the updater reports the error and leaves the current
+installation unchanged. Installer update failures are also recorded in
+`windows-installer-update.log` in the update cache.
+Portable ZIP copies continue to update with the portable ZIP.
+
+On Linux, install the `nsis` package to build the same installer. These tests use
+a small payload and do not build the project:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 tools/neverd-gui/tests/test_package_windows_installer.py -v
+```
+
+## macOS installer package
+
+Create the installer root directly from the unsigned desktop distribution: either
+the extracted `neverd-<version>-macos-arm64.tar.xz` directory or the CMake
+`NeverDDesktop` install prefix.
+
+```sh
+python3 tools/neverd-gui/package_macos_pkg.py --desktop "$DESKTOP" --stage-root "$PKGROOT"
+# Sign the applications and command-line binaries in $PKGROOT with Developer ID here.
+python3 tools/neverd-gui/package_macos_pkg.py --root "$PKGROOT" --version <version> unsigned.pkg
+```
+
+`--stage-root` must name a new directory. To build the installer in one step,
+pass `--desktop "$DESKTOP" --version <version> unsigned.pkg` without `--stage-root`.
+The source distribution is not modified.
+
+| Desktop distribution | Installed location |
+| --- | --- |
+| `NeverD.app`, `NeverD Harness.app` | `/Applications/NeverD.app`, `/Applications/NeverD Harness.app` |
+| `bin/`, including `bin/skills/neverd-cli/` | `/usr/local/bin/`, with the skill at `/usr/local/bin/skills/neverd-cli/`, beside the `neverd` executable where it looks for it |
+| `include/`, including `include/neverd/gui/GuiPluginUi.h` | `/usr/local/include/` |
+| `share/`, including the licenses and notices in `share/neverd`, `share/neverd-harness` and `share/neverd-harness-gui` | `/usr/local/share/` |
+
+Staging rewrites command-line library paths and GUI launchers to use
+`/Applications`. It omits the `signature` database and its links; the signed
+application downloads that database on demand. Unknown top-level entries stop
+staging so that no files are silently omitted. All bundles in the installer are
+non-relocatable, so `NeverD.app` and `NeverD Harness.app` always install to
+`/Applications`. Sign and notarize the resulting package afterwards.
+
+```sh
+python3 tools/neverd-gui/tests/test_package_macos_pkg.py -v
+```
 
 ## macOS development bundle
 

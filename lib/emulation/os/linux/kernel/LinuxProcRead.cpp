@@ -121,6 +121,10 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
     } else if (const auto *D = std::get_if<OpenDirectory>(I->second.get())) {
       Position = D->Offset;
       Flags = D->Flags;
+    } else if (const auto *P = std::get_if<OpenPath>(I->second.get())) {
+      Flags = P->Flags;
+      if (P->Kind == PathKind::File)
+        Regular = fileMetadata(P->Path);
     } else if (const auto *P = std::get_if<OpenProcFile>(I->second.get())) {
       Position = P->Offset;
       Flags = P->Flags;

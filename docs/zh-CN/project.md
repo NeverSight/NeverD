@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 | **SPARC** ELF | 实验性。SPARC32（V8、V8+）与 SPARC64（V9），大端：整数子集，支持延迟槽、寄存器窗口、PLT 导入以及 GCC 位置无关代码。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP 应用镜像 | 实验性。窗口 ABI 与 CALL0 ABI 下的小端 ESP32 和 ESP8266 代码，以及 ESP32、ESP32-S2、ESP32-S3 应用镜像：支持寄存器窗口、字面量池、零开销循环、单精度浮点、原子操作以及处理器自身的寄存器。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 实验性。avr-gcc 与 Clang 链接的 avr2 至 avr6 内核 8 位 AVR 单片机可执行文件：支持寄存器对的 16 位运算、栈帧、标志位、跳过指令与程序存储器。 | [AVR](../avr.md) |
+| **Game Boy Advance** 卡带 | 实验性支持：检测卡带头、映射 ROM，并分析可达的 ARM/Thumb 代码。 | [卡带分析](../game-boy-advance.md) |
 | **Motorola 68000** ELF 与裸二进制 | 实验性整数指令提升和 C 输出，支持大端目标文件、静态可执行文件和线性映射的 Mega Drive 卡带。裸映像还可选择 68010 或 68020。 | [68000 分析](architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | 实验性支持本地存储中的静态大端 ELF32 映像。C 输出覆盖整数和浮点运算，访问设备时需要外部辅助函数。 | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | 截至 Fusaka 的全部 150 个已分配操作码 → LLVM `i256`、C23 `_BitInt(256)` 和 Solidity。 | [EVM](evm.md) |
@@ -160,6 +161,8 @@ Windows 的独立 CLI 包和完整桌面包都将 `bin/` 放在 ZIP 根目录。
 
 默认通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已发布标签。安装后，`neverd update` 会下载适用于此安装的 CLI 归档。
 
+CLI 包还包含 Harness 终端工作区及其所需的运行库。运行 `neverd-harness-tui` 或简短别名 `ndh-tui` 即可打开。
+
 从 nightly `v3389.0.1-nightly.20270101` 开始，macOS 独立 CLI 已使用 Developer ID 签名并经过 Apple 公证。`curl ... | sh` 安装程序使用 `neverd-<version>-cli-macos-arm64.tar.xz`，也可以手动下载 `neverd-<version>-cli-macos-arm64.zip`。通过 `curl ... | sh` 安装后可直接使用。如果通过浏览器手动下载 ZIP，则无需再运行 `xattr`：macOS 会在首次运行时联网验证公证。
 
 所有平台的 CLI 包均不内置签名数据库，需要时会按需下载。
@@ -223,6 +226,14 @@ cmake --build build --target check-neverd
 
 Linux 和 Windows 的完整桌面包仍然内置签名数据库。
 
+**Windows 安装。** 请根据电脑选择 `<arch>` 为 `x64` 或 `arm64`。两种桌面包都内置签名数据库。
+
+- **安装程序（推荐）：** 运行 `neverd-<version>-windows-<arch>-setup.exe`。默认会请求管理员权限，并为所有用户安装到 `%ProgramFiles%\NeverD`；也可以选择仅为当前用户安装到 `%LOCALAPPDATA%\Programs\NeverD`。安装程序会为 NeverD 和 NeverD Harness 创建开始菜单快捷方式，并默认创建桌面快捷方式、将命令行工具加入 PATH。内置更新程序会使用新版安装程序自动升级，也可以手动运行新版安装程序进行原地升级。要卸载，请打开 Windows 设置 → 应用；AppData 中的用户数据会保留。
+- **便携版 ZIP：** 将整个 `neverd-<version>-windows-<arch>.zip` 解压到一个空文件夹，然后运行 `bin\neverd-gui.exe` 或 `bin\neverd-harness-gui.exe`。ZIP 版不会创建快捷方式。
+- **PowerShell CLI：** 使用 `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` 仅安装独立的命令行工具，其中包括终端工作区。
+
+Windows 安装包目前尚未签名。首次运行从浏览器下载的安装程序时，Windows SmartScreen 可能会显示未知发布者警告。选择一次 **更多信息 → 仍要运行** 即可。之后打开已安装的应用程序不会再出现此警告。使用 PowerShell 命令安装 CLI 不会触发 SmartScreen。
+
 <!-- i18n-section: cli -->
 
 ## CLI
@@ -249,8 +260,10 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 计数 | 默认对每个已加载函数生成 C；每个函数体检查后即丢弃 |
 | `decompile --llvm` | `.c` | 经由 LLVM IR 和优化器 |
 | `decompile --stack-layout` | `.c` | C 文本默认显示简洁的局部变量；用此选项展开完整栈布局，`--llvm` 也适用 |
+| `decompile --func ADDR --stack-offset-names` | `.c` | 按[相对于函数入口处栈指针（SP）的偏移量](../gui-stack-frame.md)为独立局部变量命名，例如 SP − 12 处的变量名为 `local_C` |
 | `decompile --devirtualize` | `.c` + 可选 JSON | 实验性的 x64 解释器恢复；需要 `--func`；见[约定与示例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供阅读的快速伪代码；不可重新编译 |
+| `decompile --inline-asm` | text / JSON | 在函数签名内列出只读原生指令；x86 可用 `--asm-syntax=auto|intel|att`；`--language=c` 强制 C 包装 |
 | `wasm` | `.c` / JSON | [WebAssembly 二进制模块](wasm.md) |
 | `cil` | `.c` / JSON | [托管 .NET 程序集](cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [外部解码配置与有界观察](../bytecode-profiles.md) |
@@ -260,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 与 Luau 源码恢复](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 实验性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二进制文件 | 重写机器码 |
+| `patch-bytes` | 二进制文件 | 预览、应用、还原或导出处内字节补丁 |
+| `ne` | 清单 / C | [16 位 NE 模块](ne.md) |
+| `unpack` | 二进制文件 | [加壳可执行文件的脱壳](unpack.md) |
 
 如果某条指令无法提升，`decompile --func`（默认 C 输出）以及工作台的 C 和 LLVM 转 C 页面仍会保留可读的部分结果。视图按指令显示伪代码，以内联汇编和地址标出无法提升的位置。若无法确定指令长度，仅停止当前路径，不影响其他已知基本块。这份代码不能作为 C 重新编译。`--check-all`、整个单元的输出和原生提升仍会报告原先的拒绝原因。
 
@@ -274,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# 函数签名内的只读原生指令
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # 解释器恢复
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -306,28 +325,51 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |------|------|
 | `info` / `dashboard` / `headers` | 元数据与概览 |
 | `funcs` | 已发现的函数 |
+| `identify` | 列出 NeverD 能加载该文件的方式，与加载对话框相同 |
 | `disasm` | 用 `--func` 按名称或地址反汇编函数；加上 `--instruction` 和十六进制地址可查看其恢复出的 LowIR |
+| `objdump` / `objedit` | [对象检查器](object-inspector.md) |
+| `isa` | [用 11 种界面语言解释机器指令](../instruction-reference.md) |
+| `ir` | [用 11 种界面语言解释 LowIR 与 MedIR 操作](../ir-reference.md) |
 | `sym-explore` | 有界的原生 LowIR 路径探索（`--func`；输出 JSON） |
+| `concolic` | 经重放验证的 LowIR 条件分支种子 |
+| `simplify` | [化简位向量表达式](solver.md) |
+| `optimize-ir` | 以事务方式优化文本 LLVM IR |
 | `scan --gguf` | [检查本地模型、比较张量并验证单独重建的 GGUF](model-scan.md) |
 | `scan` | [检查对象生命周期、初始化、边界和格式化字符串（JSON）](memory-safety-scan.md) |
 | `hex` | 在指定地址输出十六进制转储 |
 | `cfg` / `callgraph` | CFG / 调用图（JSON；可选 DOT 或 SVG） |
+| `paths` | 经路标查找函数之间的调用路径 |
+| `calltree` | 按指定深度列出函数的调用方与被调用方 |
 | `xrefs` | 交叉引用 |
 | `switches` | 全程序分析得到的 switch 跳转表 |
+| `types` | 局部类型、布局与源码呈现 |
+| `items` | 定义或列出数据项 |
+| `operands` | 按指定进制显示操作数，或列出这些格式 |
+| `function-edits` | 创建、删除或列出函数编辑 |
+| `analysis-sections` | [列出、添加或移除分析镜像节区](analysis-sections.md) |
 | `strings` / `search` | 字符串 / 字节或文本搜索 |
 | `imports` / `exports` / `symbols` / `relocs` | 各类表 |
 | `segments` / `sections` / `entrypoints` | 布局 |
 | `diff` | 比较两个二进制文件（`-a` / `-b`） |
+| `lineage` | [在保留的二进制对比之间追踪函数](../binary-diff-lineage.md) |
 | `bench` | 基准测试工具（以 JSON 输出耗时） |
 | `sigmaker` / `sigmaker --verify` | 从静态库生成 `.pat` 文件 |
 | `emulate` | [来宾进程模拟](process-emulation.md) |
+| `emulate-driver` | [Windows 驱动模拟](driver-emulation.md) |
+| `execution` | [用 JSON 行控制一次持久工作负载](runtime-modules.md) |
+| `cpu-capabilities` | [查询 CPU 配置、能力与后端](cpu-execution.md) |
+| `x87-capabilities` | [报告限定范围的 x87 语义能力](../x87-semantics.md) |
+| `translate-object` | [把有界的 x86-64 子集编译为经审计的 AArch64 对象](architecture-details.md) |
+| `debug` | [远程调试](../remote-debugging.md) |
 | `sigs` | 签名模式（`--auto`） |
+| `modules` | 检查或验证显式运行时模块资源 |
 | `rename` / `annotate` / `bookmarks` | 会话标注 |
 | `export` | 导出结果 |
 | `arch` | [使用 Python 处理器插件查看反汇编、控制流图或伪代码（Tiny8 和 Zenella 示例）](architecture-plugins.md) |
 | `plugins` | 列出或运行插件 |
+| `setup-git` / `merge-project` | 为 NeverD 项目配置 git 共享与三方合并 |
 
-大多数分析命令都支持 `--json`。`sigs --auto` 会选择与格式、架构和位数相匹配的自带签名集（见[签名选择](signature-selection.md)）。`sigs --fetch` 下载到程序旁的 `signature/`（macOS 上在 `.app` 旁）。只有使用证书签名的 macOS 发行版才写入用户的 Application Support。解析后的大型库会缓存在用户缓存目录下；`NEVERD_SIGNATURE_CACHE` 可指定其他目录，设为 `off` 则禁用缓存。
+大多数分析命令都支持 `--json`。`sigs --auto` 会选择与格式、架构和位数相匹配的自带签名集（见[签名选择](signature-selection.md)）。`sigs --fetch` 下载到程序旁的 `signature/`（macOS 上在 `.app` 旁）。只有使用证书签名的 macOS 发行版才写入用户的 Application Support。在终端中，`sigs --fetch` 会显示下载大小并请求确认。传入 `--yes` 可直接下载；标准输入不是终端时，必须提供此选项。解析后的大型库会缓存在用户缓存目录下；`NEVERD_SIGNATURE_CACHE` 可指定其他目录，设为 `off` 则禁用缓存。
 
 <!-- i18n-section: sdk-and-plugins -->
 
@@ -360,7 +402,7 @@ neverd_session_destroy(s);
 
 ## 参与贡献
 
-所有开发工作都合入 **`dev`** 分支。[CONTRIBUTING.md](CONTRIBUTING.md) 介绍了环境搭建、Release 与 Debug 构建的区别、代码风格、针对性测试以及拉取请求的要求。[架构](architecture.md)和[测试](testing.md)指南把常见改动对应到负责它们的代码和测试套件。
+所有开发工作都合入 **`dev`** 分支。[CONTRIBUTING.md](CONTRIBUTING.md) 介绍了环境搭建、Release 与 Debug 构建的区别、代码风格、针对性测试以及拉取请求的要求。[架构](architecture.md)、[架构细节](architecture-details.md)、[实现原则](../development-principles.md)、[测试](testing.md)和[测试细节](testing-details.md)指南把常见改动对应到负责它们的代码和测试套件。
 
 <!-- i18n-section: license -->
 

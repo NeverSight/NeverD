@@ -16,7 +16,7 @@ struct GKIRules {
   uint32_t PidFDNonLeaderError;
   LinuxXAttrQueryImport XAttrQueryImport;
   bool EventFDExactWrite;
-  bool DupFDQuery;
+  bool DescriptorQueries;
   // A zero value means this release predates pidfd signal scopes.
   int32_t PidFDSelfGroup;
   FutexABI Futex;
@@ -26,6 +26,10 @@ struct GKIRules {
   StatusNullPath NullStatus;
   bool SchedExt;
   bool ExtendedRseq;
+  bool MemFDExec;
+  bool RejectDirectoryCreate;
+  bool StripNonotify;
+  bool NoAppend;
 };
 const GKIRules *gkiRules(AndroidGKIKernel Kernel);
 std::optional<uint32_t> rseqAuxValue(const LinuxKernelOptions &Kernel,

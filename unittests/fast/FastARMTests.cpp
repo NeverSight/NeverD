@@ -438,6 +438,182 @@ TEST(FastARM, AJumpTakesTheWordsItLeavesInPlace) {
       << Out;
 }
 
+TEST(FastARM, CartridgeWaitCannotReuseAnOldBranchAddress) {
+  BinaryImage Image = armWordsImage(
+      {
+          0xe28f3008, // adr r3,0x401010
+          0xef050000, // swi VBlankIntrWait
+          0xe12fff13, // bx r3
+          0xe12fff1e, // bx lr
+          0xe2800007, // add r0,r0,#7
+          0xe12fff1e, // bx lr
+      },
+      BinaryFormat::Raw);
+  Image.ARMGameBoyAdvance = true;
+  const auto Out = fasttest::decompile(Image, {{0x401000, "entry"}});
+  EXPECT_NE(Out.find("__gba_swi_vblank_intr_wait()"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("__gba_swi_unspecified(5, 3)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("return r0 + 7;"), std::string::npos) << Out;
+}
+
+TEST(FastARM, CodeAfterACartridgeResetCallCannotSupplyAResult) {
+  for (const bool Conditional : {false, true}) {
+    SCOPED_TRACE(Conditional);
+    BinaryImage Image = armWordsImage(
+        {
+            0xe92d4010,                              // 0x401000 push {r4, lr}
+            0xeb000001,                              // bl restart
+            0xe3a0003d,                              // mov r0, #61
+            0xe8bd8010,                              // pop {r4, pc}
+            0xe3500009,                              // 0x401010 cmp r0, #9
+            Conditional ? 0x0f000000u : 0xef000000u, // swieq or swi SoftReset
+            0xe12fff1e,                              // bx lr
+        },
+        BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = true;
+    const auto Out = fasttest::decompile(
+        Image, {{0x401000, "entry"}, {0x401010, "restart"}});
+    const auto Text = functionText(Out, "entry");
+    EXPECT_NE(Text.find("restart("), std::string::npos) << Out;
+    EXPECT_EQ(Text.find("return 0x3d;") != std::string::npos, Conditional)
+        << Out;
+  }
+}
+
+TEST(FastARM, AJumpToANonReturningTargetHasNoResult) {
+  BinaryImage Image = armWordsImage(
+      {
+          0xea000000, // 0x401000 enter: b restart
+          0xeaffffff, // 0x401004 relay: b restart
+          0xef000000, // 0x401008 restart: swi SoftReset
+      },
+      BinaryFormat::Raw);
+  Image.ARMGameBoyAdvance = true;
+  const auto Out = fasttest::decompile(
+      Image, {{0x401000, "enter"}, {0x401004, "relay"}, {0x401008, "restart"}});
+  EXPECT_NE(Out.find("__gba_swi_soft_reset();"), std::string::npos) << Out;
+  for (auto Name : {"enter", "relay"}) {
+    const auto Text = functionText(Out, Name);
+    EXPECT_NE(Text.find("restart();"), std::string::npos) << Out;
+    EXPECT_EQ(Text.find("return"), std::string::npos) << Out;
+  }
+}
+
+TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::Raw;
+  Image.Mode = InstructionMode::ARM;
+  Image.Base = 0x08000000;
+  Image.Entry = Image.Base + 0xd0;
+  Image.ARMCodeModeEntries[Image.Entry] = InstructionMode::ARM;
+  // ldr r0, [pc, #-20] reads a word at 0x080000c4, then bx lr.
+  constexpr uint8_t Bytes[] = {0x78, 0x56, 0x34, 0x12, 0,    0,    0,
+                               0,    0,    0,    0,    0,    0x14, 0x00,
+                               0x1f, 0xe5, 0x1e, 0xff, 0x2f, 0xe1};
+  fasttest::mapBytes(Image, "rom", Image.Base + 0xc4,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Decompile = [&] {
+    return fasttest::decompile(Image, {{Image.Entry, "sample"}});
+  };
+  const auto Flat = Decompile();
+  EXPECT_NE(Flat.find("return 0x12345678;"), std::string::npos) << Flat;
+  Image.ARMGameBoyAdvance = true;
+  const auto GBA = Decompile();
+  EXPECT_NE(GBA.find("return "), std::string::npos) << GBA;
+  EXPECT_EQ(GBA.find("0x12345678"), std::string::npos) << GBA;
+  EXPECT_NE(GBA.find("80000C4"), std::string::npos) << GBA;
+  EXPECT_NE(GBA.find("volatile uint32_t"), std::string::npos) << GBA;
+}
+
+TEST(FastARM, AVariableDeviceAddressKeepsTheIndexAndBothReads) {
+  // r0 & 7 can select either word in the register pair. Both reads also
+  // use the low two bits for rotation. The difference is not always zero.
+  const auto Read = [](uint32_t Base) {
+    auto Image = armWordsImage({0xe59f3010, 0xe2001007, 0xe7930001, 0xe7933001,
+                                0xe0400003, 0xe12fff1e, Base},
+                               BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = true;
+    return fasttest::decompile(Image, {{Image.Entry, "difference"}});
+  };
+  const auto Text = Read(0x040000a0);
+  EXPECT_EQ(llvm::StringRef(Text).count("volatile uint32_t"), 2u) << Text;
+  EXPECT_NE(Text.find("r0 & 7"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("return 0;"), std::string::npos) << Text;
+  EXPECT_EQ(Read(0x02000088).find("volatile"), std::string::npos);
+}
+
+TEST(FastARM, AVariableLaneKeepsEachDeviceRead) {
+  // r1 = r0 & 1. Both r3+0 and r3+1 lie in the word at 0x040000a0.
+  auto Image = armWordsImage({0xe59f3010, 0xe2001001, 0xe7930001, 0xe7933001,
+                              0xe0400003, 0xe12fff1e, 0x040000a1},
+                             BinaryFormat::Raw);
+  Image.ARMGameBoyAdvance = true;
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "diff"}});
+  EXPECT_EQ(llvm::StringRef(Text).count("volatile uint32_t"), 2u) << Text;
+  EXPECT_EQ(llvm::StringRef(Text).count("0x40000A0"), 2u) << Text;
+  EXPECT_EQ(Text.find("return 0;"), std::string::npos) << Text;
+}
+
+TEST(FastARM, SignedHalfwordUsesOneByteAtAnOddAddress) {
+  const auto Read = [](uint32_t Port) {
+    auto Image = armWordsImage({0xe59f3004, 0xe1d300f0, 0xe12fff1e, Port},
+                               BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = true;
+    return fasttest::decompile(Image, {{Image.Entry, "sample"}});
+  };
+  const auto Odd = Read(0x040000a1);
+  EXPECT_NE(Odd.find("volatile uint8_t"), std::string::npos) << Odd;
+  EXPECT_NE(Odd.find("return (int8_t)"), std::string::npos) << Odd;
+  const auto Even = Read(0x040000a0);
+  EXPECT_NE(Even.find("volatile uint16_t"), std::string::npos) << Even;
+  EXPECT_NE(Even.find("return (int16_t)"), std::string::npos) << Even;
+}
+
+TEST(FastARM, OnlyARM7RotatesTheAlignedWord) {
+  // ldr r0,[pc,#1] points at the second byte of the first word.
+  auto Image = armWordsImage({0xe59f0001, 0xe12fff1e, 0x4f4e4d4c, 0x53525150},
+                             BinaryFormat::Raw);
+  const auto Run = [&] {
+    return fasttest::decompile(Image, {{Image.Entry, "read_word"}});
+  };
+  const auto Flat = Run();
+  EXPECT_NE(Flat.find("return 0x504f4e4d;"), std::string::npos) << Flat;
+  Image.ARMGameBoyAdvance = true;
+  const auto Cartridge = Run();
+  EXPECT_NE(Cartridge.find("return 0x4c4f4e4d;"), std::string::npos)
+      << Cartridge;
+}
+
+TEST(FastARM, DeviceReadsAndWritesAreSeparateStatements) {
+  // Read the same halfword twice and subtract, discard an input sample,
+  // or write two halfwords before reading the register back.
+  const auto Run = [](llvm::ArrayRef<uint32_t> Words, bool Cartridge) {
+    BinaryImage Image = armWordsImage(Words, BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = Cartridge;
+    return fasttest::decompile(Image, {{Image.Entry, "sample"}});
+  };
+  constexpr uint32_t Diff[] = {0xe59f300c, 0xe1d300b0, 0xe1d310b0,
+                               0xe0500001, 0xe12fff1e, 0x04000130};
+  constexpr uint32_t Discard[] = {0xe59f3008, 0xe1d310b0, 0xe3b00007,
+                                  0xe12fff1e, 0x04000130};
+  constexpr uint32_t Store[] = {0xe59f300c, 0xe1c300b0, 0xe1c310b0,
+                                0xe1d300b0, 0xe12fff1e, 0x04000000};
+  const auto Difference = Run(Diff, true);
+  EXPECT_EQ(llvm::StringRef(Difference).count("volatile uint16_t"), 2u)
+      << Difference;
+  EXPECT_EQ(Difference.find("return 0;"), std::string::npos) << Difference;
+  const auto Dead = Run(Discard, true);
+  EXPECT_EQ(llvm::StringRef(Dead).count("volatile uint16_t"), 1u) << Dead;
+  EXPECT_NE(Dead.find("return 7;"), std::string::npos) << Dead;
+  const auto Writes = Run(Store, true);
+  EXPECT_EQ(llvm::StringRef(Writes).count("volatile uint16_t"), 3u) << Writes;
+  const auto Flat = Run(Diff, false);
+  EXPECT_EQ(Flat.find("volatile"), std::string::npos) << Flat;
+}
+
 TEST(FastARM, DirectBranchCarriesTheProvenEntryState) {
   BinaryImage Image;
   Image.Arch = Arch::ARM;

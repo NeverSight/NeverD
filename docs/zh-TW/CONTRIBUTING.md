@@ -1,6 +1,6 @@
 **語言**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # 為 NeverD 做出貢獻
 
@@ -11,9 +11,9 @@ NeverD 是一個語意優先的二進位分析專案。有價值的貢獻應聚�
 請遵循[署名與引用指南](ATTRIBUTION.md)，註明重用內容的原始來源和版本，
 並在提交前檢查其授權條款。第三方聲明應按其原有授權條款保留。
 
-開始修改前，請閱讀[架構指南](architecture.md)。測試套件的選擇請參考
-[測試指南](testing.md)，產品規劃請參考
-[路線圖](roadmap.md)。
+開始修改前，請閱讀[架構指南](architecture.md)和[架構細節](architecture-details.md)。修改程式碼前請閱讀[實作原則](../development-principles.md)。
+測試套件的選擇請參考[測試指南](testing.md)與[測試細節](testing-details.md)，
+產品規劃請參考[路線圖](roadmap.md)。
 
 <!-- i18n-section: prerequisites -->
 ## 必要條件

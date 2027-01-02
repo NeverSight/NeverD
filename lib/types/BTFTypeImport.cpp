@@ -692,10 +692,14 @@ class BTFIntegerCallIndex final : private TableIndex {
     if (!T)
       return std::nullopt;
     switch (T->Kind) {
-    case BTF_KIND_PTR:
+    case BTF_KIND_PTR: {
       if (T->Count || T->Flag)
         return std::nullopt;
-      return BTFScalar{uint8_t(PointerBytes), false, true};
+      const auto *Object = unqualified(T->Value);
+      return BTFScalar{uint8_t(PointerBytes), false, true,
+                       Object &&
+                           (Object->record() || Object->Kind == BTF_KIND_FWD)};
+    }
     case BTF_KIND_INT: {
       const auto Bits = T->word(0);
       if (T->Count || T->Flag || T->Value > PointerBytes ||
@@ -1171,13 +1175,39 @@ public:
     if (!P || P->Flag || P->Count > RegisterCount ||
         (RequireStatic && F->Count != FUNC_STATIC))
       return std::nullopt;
+    if (!P->Value)
+      return withParameters(P, {});
+    const auto Result = scalar(P->Value);
+    if (!Result)
+      return std::nullopt;
+    return withParameters(P, *Result);
+  }
+
+  std::optional<BTFScalarDefinition>
+  unsignedWordResultByID(uint32_t ID, unsigned RegisterCount) const {
+    if (PointerBytes != 8 || ID >= UniqueFunctions.size() ||
+        !UniqueFunctions[ID])
+      return std::nullopt;
+    const auto *P = prototype(&Types[ID]);
+    if (!P || P->Flag || P->Count > RegisterCount || !P->Value)
+      return std::nullopt;
+    const auto *R = unqualified(P->Value);
+    if (!R || R->Kind != BTF_KIND_STRUCT || R->Count != 1 || R->Flag ||
+        R->Value != 8 || R->Name.empty() || Records.lookup(R->Name) != R ||
+        R->word(8) || !R->word(0) || R->word(0) >= Input.Strings.size() ||
+        !Input.Strings[R->word(0)])
+      return std::nullopt;
+    const auto *Field = unqualified(R->word(4));
+    if (!Field || Field->Kind != BTF_KIND_INT || Field->Flag || Field->Count ||
+        Field->Value != 8 || Field->word(0) != 64)
+      return std::nullopt;
+    return withParameters(P, {8, false});
+  }
+
+  std::optional<BTFScalarDefinition> withParameters(const Entry *P,
+                                                    BTFScalar Result) const {
     BTFScalarDefinition D;
-    if (P->Value) {
-      auto Result = scalar(P->Value);
-      if (!Result)
-        return std::nullopt;
-      D.Result = *Result;
-    }
+    D.Result = Result;
     D.Parameters.reserve(P->Count);
     for (unsigned I = 0; I != P->Count; ++I) {
       const auto At = I * BTFParamSize;
@@ -2019,6 +2049,10 @@ btfUnaryScalarDefinition(const BTFIntegerCallIndex &Index,
   return Index.unaryScalar(Function);
 }
 
+bool btfHasFunction(const BTFIntegerCallIndex &Index, llvm::StringRef Name) {
+  return Index.hasFunction(Name);
+}
+
 size_t btfTypeCount(const BTFIntegerCallIndex &Index) {
   return Index.typeCount();
 }
@@ -2043,6 +2077,12 @@ std::optional<BTFScalarDefinition>
 btfScalarDefinitionByID(const BTFIntegerCallIndex &Index, uint32_t ID,
                         unsigned RegisterCount, bool RequireStatic) {
   return Index.scalarDefinitionByID(ID, RegisterCount, RequireStatic);
+}
+
+std::optional<BTFScalarDefinition>
+btfUnsignedWordResultByID(const BTFIntegerCallIndex &Index, uint32_t ID,
+                          unsigned RegisterCount) {
+  return Index.unsignedWordResultByID(ID, RegisterCount);
 }
 
 bool btfEmptyStruct(const BTFIntegerCallIndex &Index, llvm::StringRef Tag) {

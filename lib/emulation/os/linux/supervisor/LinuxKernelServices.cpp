@@ -75,6 +75,11 @@ llvm::Expected<uint64_t> validateList(ExecutionBackend &CPU,
 llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                                   llvm::StringRef Name) {
   ++Calls[Name.str()];
+  if (Name == "__rcu_read_lock" || Name == "__rcu_read_unlock") {
+    if (!RCURead)
+      return failure(Name + " requires rcu_read");
+    return RCURead->update(*this, CPU, Name == "__rcu_read_lock");
+  }
   if (Name == "pv_ops.cpu.cpuid")
     return CPUID.call(*this, CPU, ABI);
   const auto &Info = ABI.info();
@@ -102,8 +107,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "rtc_tm_to_time64" || Name == "rtc_valid_tm" ||
       Name == "rtc_month_days" || Name == "rtc_year_days";
   const bool Delay = !Delays.empty() &&
-                     (Name == "msleep" || Name.starts_with("usleep_range") ||
-                      Name.ends_with("delay"));
+                     (Name == "msleep" || Name == "msleep_interruptible" ||
+                      Name.starts_with("usleep_range") ||
+                      Name.ends_with("delay") || KernelDelay::isTimeout(Name));
   const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
   const bool DeviceLog = Name.starts_with("_dev_") || netDeviceLog(Name) ||
                          Name == "__dynamic_pr_debug" ||
@@ -118,6 +124,19 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       (Name == "of_get_property" || Name.starts_with("of_property_") ||
        Name.starts_with("device_property_") ||
        Name.starts_with("fwnode_property_"));
+  const bool RegulatorAccess = !Regulators.Transactions.empty() &&
+                               (Name.starts_with("regulator_bulk_") ||
+                                Name.starts_with("devm_regulator_bulk_"));
+  const bool SupplyAccess =
+      !Supplies.Transactions.empty() && !Name.contains("regulator_bulk_") &&
+      (Name.starts_with("regulator_") || Name.starts_with("devm_regulator_"));
+  const bool RuntimePMAccess =
+      !RuntimePM.Transactions.empty() &&
+      (Name.starts_with("__pm_runtime_") || Name.starts_with("pm_runtime_"));
+  const bool ResetAccess =
+      !Resets.Transactions.empty() &&
+      (Name == "__reset_control_get" || Name == "__devm_reset_control_get" ||
+       Name.starts_with("reset_control_"));
   const bool ClockAccess =
       !Clocks.Transactions.empty() &&
       (Name.starts_with("clk_") || Name.starts_with("devm_clk_"));
@@ -158,8 +177,24 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                           Name == "completion_done" || isCompletionWait(Name);
   const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
                        Name == "__seq_puts" || Name == "seq_putc";
-  const bool Packet = Name == "skb_put" || Name == "skb_push" ||
-                      Name == "skb_pull" || Name == "skb_trim";
+  const bool DeviceIRQ =
+      Name == "__dev_kfree_skb_irq" || Name == "dev_kfree_skb_irq_reason";
+  const bool ReleasePacket = DeviceIRQ || isDevicePacketFreeAny(Name) ||
+                             Name == "consume_skb" || Name == "kfree_skb" ||
+                             Name == "kfree_skb_reason" ||
+                             Name == "sk_skb_reason_drop";
+  const bool Packet =
+      ReleasePacket ||
+      llvm::StringSwitch<bool>(Name)
+          .Cases({"skb_put", "skb_push", "skb_pull", "skb_trim",
+                  "skb_copy_bits", "__alloc_skb", "__netdev_alloc_skb"},
+                 true)
+          .Cases({"nla_put", "nla_put_64bit", "nla_put_nohdr", "nla_reserve",
+                  "nla_reserve_64bit", "nla_reserve_nohdr"},
+                 true)
+          .Default(false);
+  const bool Purge =
+      Name == "skb_queue_purge" || Name == "skb_queue_purge_reason";
   const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
   const bool Dequeue = Name == "skb_dequeue" || Name == "skb_dequeue_tail";
   const bool Queue =
@@ -172,19 +207,21 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "prepare_to_wait_event" || Name == "finish_wait" ||
       (Name == "schedule" && WaitEvent);
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
-      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
-      !KernelURBs::handles(Name) && Name != "seq_write" &&
-      Name != "skb_unlink" && !PropertyAccess && !ClockAccess && !GPIOAccess &&
-      !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !Purge &&
+      !SeqText && !KernelURBs::handles(Name) && Name != "seq_write" &&
+      Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
+      !SupplyAccess && !RuntimePMAccess && !ResetAccess && !ClockAccess &&
+      !GPIOAccess && !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
-           .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
-                   "__memmove",  "__memset", "strlen",         "strnlen",
-                   "strcpy",     "strncpy",  "strscpy",        "sized_strscpy",
-                   "strlcpy",    "strlcat",  "strnchr",        "strchr",
-                   "memcmp",     "strcmp",   "strncmp",        "memchr",
-                   "memchr_inv", "strrchr",  "check_signature"},
+           .Cases({"memcpy",     "memmove",  "memset",          "__memcpy",
+                   "__memmove",  "__memset", "strlen",          "strnlen",
+                   "strcpy",     "strncpy",  "strscpy",         "sized_strscpy",
+                   "strlcpy",    "strlcat",  "strnchr",         "strchr",
+                   "memcmp",     "strcmp",   "strncmp",         "memchr",
+                   "memchr_inv", "strrchr",  "check_signature", "bcmp"},
                   true)
+           .Cases({"nla_memcpy", "nla_strscpy", "nla_strlcpy"}, true)
            .Cases({"rcu_barrier", "mmu_notifier_synchronize",
                    "vga_switcheroo_unregister_handler"},
                   true)
@@ -646,31 +683,65 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (Name == "release_firmware")
     return Firmware.release(CPU, Args[0]);
   if (!Firmware.Requests.empty() && KernelFirmware::isRequest(Name))
-    return Return(requestFirmware(CPU, Name, Args[0], Args[1], Args[2]));
+    return Return(requestFirmware(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (PropertyAccess)
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (Delay)
-    return delayCall(CPU, Name, Args[0], Args[1], Args[2]);
+    return delayCall(CPU, Info, Name, Args[0], Args[1], Args[2]);
   if (Name == "__init_rwsem")
     return initRWSem(CPU, Info, Args[0]);
   if (RWSem)
     return rwsemCall(CPU, Info, Name, Args[0]);
   if (Name.starts_with("mutex_") || Name == "__mutex_init")
     return mutexCall(CPU, ABI, Name, Args[0]);
+  if (ReleasePacket) {
+    const bool Drop = Name == "sk_skb_reason_drop";
+    if (Drop && Args[0])
+      return failure("sk_skb_reason_drop requires a null socket");
+    const uint64_t Address = Drop ? Args[1] : Args[0];
+    if (!Address)
+      return llvm::Error::success();
+    if (!SKBAllocator)
+      return failure(Name + " requires skb_allocator");
+    std::optional<uint32_t> DeferredReason;
+    if (DeviceIRQ) {
+      DeferredReason = uint32_t(Args[1]);
+    } else if (isDevicePacketFreeAny(Name)) {
+      // Single process-context caller. The import prologue puts DAIF or
+      // EFLAGS in Args[2]. DAIF.I masks IRQs, while IF enables them.
+      const bool Masked = Info.Architecture == GuestArchitecture::AArch64
+                              ? (Args[2] & 0x80) != 0
+                              : (Args[2] & 0x200) == 0;
+      if (Masked)
+        DeferredReason = uint32_t(Args[1]);
+    }
+    return SKBAllocator->release(*this, CPU, Address, DeferredReason);
+  }
   if (Packet) {
-    auto Result = socketBufferCall(CPU, Name, Args[0], uint32_t(Args[1]));
+    auto Result = socketBufferCall(CPU, ABI, Name, Args);
     if (Name == "skb_trim")
       return Result.takeError();
     return Return(std::move(Result));
   }
-  if (Enqueue)
+  if (Enqueue || Purge)
     return socketQueueCall(CPU, Name, Args[0], Args[1]).takeError();
   if (Name == "skb_unlink")
     return socketQueueCall(CPU, Name, Args[1], Args[0]).takeError();
   if (Dequeue)
     return Return(socketQueueCall(CPU, Name, Args[0], 0));
-  if (Completion)
+  if (Completion) {
+    auto &P = Firmware.Pending;
+    if (P && !P->ready() && P->Completion == Args[0] &&
+        isCompletionWait(Name)) {
+      if (auto E = Firmware.publish(CPU, Firmware.Requests[P->Index]))
+        return E;
+      // Preserve the wait arguments across a two-argument guest callback.
+      P->Wait = Name.str();
+      P->Timeout = Args[1];
+      return llvm::Error::success();
+    }
     return completionCall(CPU, ABI, Name, Args[0], Args[1]);
+  }
   if (Queue) {
     auto Result = waitQueueCall(CPU, Name, Args[0], Args[1], uint32_t(Args[2]));
     if (Name == "prepare_to_wait_event" ||
@@ -714,6 +785,14 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   }
   if (BufferOp != KernelUserBuffer::Operation::None)
     return Return(bufferCall(CPU, ABI, BufferOp, Args));
+  if (SupplyAccess)
+    return supplyCall(CPU, ABI, Name, Args);
+  if (RegulatorAccess)
+    return regulatorCall(CPU, ABI, Name, Args);
+  if (RuntimePMAccess)
+    return runtimePMCall(CPU, ABI, Name, Args);
+  if (ResetAccess)
+    return resetCall(CPU, ABI, Name, Args);
   if (ClockAccess)
     return clockCall(CPU, ABI, Name, Args);
   if (GPIOAccess)

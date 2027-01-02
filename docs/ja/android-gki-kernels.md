@@ -108,6 +108,22 @@ GKI を明示的に選ぶと、`clock_gettime` は PROF、VIRT、SCHED の負の
 
 FD クロックの識別と CPU 分派は固定の [6.18 分派器](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c)と[クロック ID 定義](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)にも基づきます。FD クロックは未対応です。符号化されたスレッド別 CPU クロックはローカルスレッドの生存期間に従います。ID 3 は呼び出し元のスレッドを指します。一覧は固定のゲスト観測であり、権限、名前空間、プロセス寿命、CPU 計量の拡張には個別の契約が必要です。
 
+## 通常ファイル間のコピー
+
+Android 16 の 6.12 と Android 17 の 6.18 は `F_CREATED_QUERY`（1028）と `F_DUPFD_QUERY`（1027）を支えます。前者はそのオープンがファイルを作ったかを調べ、後者は二つの記述子が同じオープン対象を共有するかを比べます。より古い固定版は通常の記述子に `EINVAL`、`O_PATH` に `EBADF` を返します。閉じた記述子はどの版でも `EBADF` です。有効な記述子でこれらの問い合わせをするには GKI を明示選択する必要があります。
+
+匿名メモリファイルでは、八つの版すべてが `MFD_CLOEXEC` と `MFD_ALLOW_SEALING` を受け付けます。`MFD_EXEC`、`MFD_NOEXEC_SEAL`、`F_SEAL_EXEC` には GKI の選択が必要です。6.1 まではこれらのフラグが `EINVAL` を返します。6.6 から 6.18 までは `vm.memfd_noexec=0` として扱い、既定モードは `0777` です。`MFD_NOEXEC_SEAL` は `0666` を選び、最初は `F_SEAL_EXEC` だけを持ちます。`MFD_EXEC` との併用は `EINVAL` です。実行ビットのあるファイルへ `F_SEAL_EXEC` を足すと、縮小、拡大、書き込み、将来の書き込みも封じます。これらのビットはメタデータとデータ操作だけに効きます。
+
+通常のオープンで末尾のシンボリックリンクに `O_NOFOLLOW` を付けると `ELOOP` を返し、`O_DIRECTORY` を加えると `ENOTDIR`、排他作成は `EEXIST` です。メモリファイルとディレクトリは記述子の複製のあいだで `O_NONBLOCK` を共有し、オープン後に `O_NOCTTY` を外します。
+
+`openat2` は八つの版すべてで `RESOLVE_CACHED` を受け付けます。6.1 以降、`O_CREAT | O_DIRECTORY` は `EINVAL` を返します。それより古い版はこの作成モードを扱いません。6.12 まではフラグ検査が内部ビット 26 を消します。6.18 はそれを未知のフラグとして拒否します。
+
+`open` と `openat` が `O_PATH`（`0x200000`）を受けると、パス、ディレクトリ、リンク非追跡、実行時クローズのフラグだけを残します。`O_NOFOLLOW` は arm64 で `0x8000`、x86-64 で `0x20000` です。パス記述子は相対ディレクトリ探索や宣言済み末尾リンクの保持に使えます。`poll` は `POLLNVAL` を返します。固定した八つの版の `pselect6` は各結果集合にこのビットを含めます。
+
+LP64 ゲストでは、`fallocate` のシステムコール番号は x86-64 で 285、arm64 で 47 です。API 28 のネイティブプロファイルは `fallocate` または `fallocate64` で、追跡中のメモリファイルの範囲を予約または解放できます。
+
+LP64 ゲストでは、`sendfile` のシステムコール番号は x86-64 で 40、arm64 で 71 です。`copy_file_range` はそれぞれ 326 と 285 です。どちらも [Linux のファイルオフセットと書き込み予約](process-emulation.md#explicit-memory-files) を共有します。API 28 のネイティブプロファイルは名前で `sendfile` と `sendfile64` も受け付けます。`copy_file_range` には `syscall` または生のトラップを使います。
+
 ## 検証と今後の対象
 
 `LinuxPIDFDTests.cpp` は独立した x64/AArch64 O0/O2 ELF 呼び出し側を全八ブランチと利用可能なバックエンドで実行し、フラグ、表の共有、上限・再利用、エラー順序、メタデータ障害、長さ制限と元範囲、一覧の省略・閉包、非リーダー、FD 枯渇前の対象検索を検証します。`AndroidSyscallTests.cpp` は通常・Android packed・RELR の六種の O0/O2 構成で raw/Bionic の所有権・検索・errno を再検証します。ソースとモデル実行はこの部分契約の証拠であり、すべての固定 GKI イメージを起動するネイティブ検証は未実施です。ほかの Linux への拡張もサービスごとに版・構成・観測証拠を保持します。

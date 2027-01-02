@@ -10,7 +10,7 @@ Linux kernel variants. Select a branch explicitly in a process request:
 The Android native profile's API 28 contract describes Bionic imports and does
 not select a Linux kernel version. GKI selection controls the implemented
 process-descriptor, vectored I/O, encoded CPU clock, extended-attribute
-query, eventfd write, timerfd read, futex, `epoll_pwait2` and `F_DUPFD_QUERY` contracts. Descriptor polling uses
+query, eventfd write, timerfd read, futex, `epoll_pwait2`, `F_DUPFD_QUERY` and `F_CREATED_QUERY` contracts. Descriptor polling uses
 the shared Linux owner. The profile supplies no device, namespace, credentials
 or process inventory. See [kernel images and modules](linux-kernel.md) for
 the separate guest supervisor entry point.
@@ -187,8 +187,9 @@ The [`memscan` import](linux-kernel.md#parse-driver-strings) follows
 low byte of the argument. For example, searching for `0x161` in
 `"ab"` over two bytes returns the end on 5.10 and the start on 5.15.
 
-The same selection sets the minimum tick count for a [recorded
-`msleep`](linux-kernel.md#replay-driver-delays). Through 6.6 the timeout
+The same selection sets the initial timeout for [recorded `msleep` and
+`msleep_interruptible` calls](linux-kernel.md#replay-driver-delays).
+Omit `msleep_extra_tick` when selecting a GKI. Through 6.6 the timeout
 is `msecs_to_jiffies(msecs) + 1`. In 6.12 and 6.18 it is the converted
 value alone. Check `kernel/time/timer.c` through 6.12 and
 `kernel/time/sleep_timeout.c` in 6.18. The range helpers use the states
@@ -218,6 +219,14 @@ at each commit above.
 |---|---|---|
 | Android 12/13 on 5.10, Android 13/14 on 5.15, Android 14 on 6.1, Android 15 on 6.6 | Consume 8 bytes and return 8 | `EINVAL` |
 | Android 16 on 6.12, Android 17 on 6.18 | `EINVAL` before reading the value | Return 1 for the same open description, 0 for a different one, `EBADF` for an invalid descriptor |
+
+The pinned releases introduce [`F_CREATED_QUERY`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/fcntl.c)
+(1028) alongside `F_DUPFD_QUERY`. On Android 16 with 6.12 and Android 17 with
+6.18, the creation query tests the open description's `FMODE_CREATED` bit.
+A duplicate and its original agree. A fresh open of the same file returns 0.
+On the older pins, both queries return `EINVAL` on ordinary descriptors
+and `EBADF` on `O_PATH` handles. A closed descriptor returns `EBADF` on
+every pin. Both queries require explicit GKI selection for a live descriptor.
 
 A short eventfd write is invalid across the matrix. Outside the table an
 oversized write needs `linux_kernel.eventfd_exact_write` set to a Boolean.
@@ -289,6 +298,10 @@ access, and `lseek` returns `ESPIPE` after validating the seek origin.
 
 ### Copy between regular files
 
+For LP64 guests, `fallocate` uses syscall 285 on x86-64 and 47 on arm64.
+Use `fallocate` or `fallocate64` in API 28 native profiles to reserve or
+release ranges in [tracked memory files](process-emulation.md#explicit-memory-files).
+
 For LP64 guests, `sendfile` uses syscall 40 on x86-64 and 71 on arm64.
 `copy_file_range` uses 326 and 285 respectively. Both share the
 [Linux file offsets and write reservations](process-emulation.md#explicit-memory-files).
@@ -307,7 +320,9 @@ use these LP64 syscall numbers across all eight pins.
 | `preadv2` / `pwritev2` | 327 / 328 | 286 / 287 |
 
 With a valid regular file and offset, positioned vectors apply the same
-mode and import order below. Only zero v2 flags are supported. Offset
+mode and import order below. All listed branches admit `RWF_APPEND` on regular
+files. For a nonempty transfer [`RWF_NOAPPEND`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/fs.h)
+requires 6.12 or 6.18. Earlier branches return `EOPNOTSUPP`. Offset
 `-1` on v2 selects the shared cursor. Other negative offsets return
 `EINVAL` before looking up the descriptor.
 
@@ -455,6 +470,44 @@ see the [5.10 ARM64 header](https://android.googlesource.com/kernel/common/+/b14
 [6.18 ARM64 header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/arch/arm64/include/uapi/asm/fcntl.h)
 and [6.18 generic header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/asm-generic/fcntl.h).
 
+For [anonymous memory files](process-emulation.md#explicit-memory-files)
+all eight releases accept `MFD_CLOEXEC` and `MFD_ALLOW_SEALING`.
+Select a GKI for `MFD_EXEC`, `MFD_NOEXEC_SEAL` or `F_SEAL_EXEC`.
+Through [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/mm/memfd.c)
+these flags return `EINVAL`. From
+[6.6](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/mm/memfd.c)
+through [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/mm/memfd.c)
+the model uses `vm.memfd_noexec=0`. Mode defaults to `0777`.
+`MFD_NOEXEC_SEAL` selects `0666` and starts with just `F_SEAL_EXEC`.
+Combining it with `MFD_EXEC` returns `EINVAL`. Adding `F_SEAL_EXEC` to
+a file with execute bits also seals shrink, grow, write and future write.
+These bits affect metadata and data operations only.
+
+For ordinary opens `O_NOFOLLOW` on a final symbolic link reports `ELOOP`.
+Combining it with `O_DIRECTORY` gives `ENOTDIR`. Exclusive creation
+returns `EEXIST`. Memory files and directories preserve `O_NONBLOCK`
+across duplicates and discard `O_NOCTTY` on open.
+
+For [`openat2`](process-emulation.md#explicit-memory-files), all eight
+profiles accept `RESOLVE_CACHED`, including the
+[5.10 backport](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/open.c).
+Starting with [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/fs/open.c)
+the service rejects `O_CREAT | O_DIRECTORY` with `EINVAL`. Older profiles
+leave this creation mode unmodeled. Through
+[6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/open.c)
+the flag check clears internal bit 26.
+[6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/open.c)
+rejects it as an unknown flag.
+
+With `O_PATH` (`0x200000`), `open` and `openat` retain only the path,
+directory, no-follow and close-on-exec flags. `O_NOFOLLOW` is `0x8000` on
+arm64 and `0x20000` on x86-64. The [path descriptor](process-emulation.md#explicit-memory-files)
+can serve as a directory base or hold a declared final link. Polling it
+produces `POLLNVAL`. All eight released versions include that bit in each
+`pselect6` result mask, including the
+[5.10 backport](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/select.c)
+and [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/select.c).
+
 The shared descriptor owner imports the pathname, checks descriptor capacity,
 and then resolves the catalogue and any directory requirement. Known absent
 paths return ENOENT; a regular file used as a directory returns ENOTDIR.
@@ -463,7 +516,7 @@ An opened file's direct-I/O support follows pathname resolution in the pinned
 and [6.18 implementation](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/open.c).
 The catalogue does not declare a backing filesystem's direct-I/O capability,
 so existing regular files with that flag retain an explicit unsupported
-boundary. Existing directory opens remain unsupported. These stable rules
+boundary. Directory opens with `O_DIRECT` also remain unsupported. These rules
 also apply without a GKI selection; they do not infer procfs content or mounts.
 
 ## Extended-attribute query import and target errors

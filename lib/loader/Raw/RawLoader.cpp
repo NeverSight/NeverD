@@ -8,6 +8,7 @@
 
 #include "../AArch64LinuxEFI.h"
 #include "../AArch64LinuxKallsyms.h"
+#include "GameBoyAdvance.h"
 #include "M68KVectorTable.h"
 #include "MegaDrive.h"
 
@@ -229,9 +230,32 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
 llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
                                              llvm::ArrayRef<uint8_t> File) {
   auto Mapping = resolveRawExtent(Options, File.size());
-  if (!Mapping || Options.TheArch != Arch::M68K)
+  if (!Mapping)
     return Mapping;
   const auto Bytes = File.slice(Options.Offset, Mapping->Size);
+  if (Options.TheArch == Arch::ARM && Options.Mode == InstructionMode::ARM &&
+      Options.Base == gba::kBase && gba::resetTarget(Bytes)) {
+    const auto At = Mapping->Entry - Options.Base;
+    if (At != 0 &&
+        (At < gba::kHeaderBytes || At % branch::ArmInstructionBytes ||
+         !rangeInBounds(At, branch::ArmInstructionBytes, Bytes.size())))
+      return rawError(
+          "Game Boy Advance entry does not name a complete ARM instruction");
+    Mapping->Header = RawHeader::GameBoyAdvance;
+  }
+  if (Options.TheArch == Arch::ARM && Options.Mode == InstructionMode::ARM &&
+      Options.Base == gba::kEWRAMBase) {
+    const auto Entry = Options.Entry.value_or(Options.Base + gba::kHeaderBytes);
+    if (const auto Boot = gba::readMultiboot(Bytes, Entry - Options.Base)) {
+      if (!Boot->Diagnostic.empty())
+        return rawError(Boot->Diagnostic);
+      Mapping->Header = RawHeader::GameBoyAdvanceMultiboot;
+      Mapping->CodeOffset = Boot->CodeOffset;
+      Mapping->Entry = Entry;
+    }
+  }
+  if (Options.TheArch != Arch::M68K)
+    return Mapping;
   const auto ROM = Options.Base || Options.Mode != InstructionMode::Default
                        ? std::nullopt
                        : mega_drive::readHeader(Bytes);
@@ -264,6 +288,14 @@ std::unique_ptr<RawLoader> RawLoader::detect(llvm::ArrayRef<uint8_t> Bytes) {
   if (linux_arm64::flatBootEntry(Bytes)) {
     Options.TheArch = Arch::AArch64;
     Options.Platform = BinaryFormat::ELF;
+    return std::make_unique<RawLoader>(std::move(Options));
+  }
+  if (gba::resetTarget(Bytes)) {
+    Options.TheArch = Arch::ARM;
+    Options.Mode = InstructionMode::ARM;
+    Options.Base = gba::kBase;
+    Options.ProcessorDetected = true;
+    Options.ProcessorEvidence = kGBAEvidence.str();
     return std::make_unique<RawLoader>(std::move(Options));
   }
   if (mega_drive::readHeader(Bytes)) {
@@ -319,6 +351,8 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
 
   const llvm::ArrayRef<uint8_t> Bytes(Img.Raw.data() + Options.Offset, Size);
   Img.Entry = Entry;
+  Img.ARMGameBoyAdvance = Mapping->Header == RawHeader::GameBoyAdvance ||
+                          Mapping->Header == RawHeader::GameBoyAdvanceMultiboot;
   const auto map = [&](llvm::StringRef Name, uint64_t At, uint64_t Length,
                        uint64_t FileSize, SegmentFlags Flags) {
     auto &Seg = Img.Segments.emplace_back();
@@ -343,7 +377,18 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   const auto RX = SegmentFlags::Readable | SegmentFlags::Executable;
   const auto RW = SegmentFlags::Readable | SegmentFlags::Writable;
   const auto Layout = Whole ? bootSections(Img) : std::nullopt;
-  if (Mapping->Header != RawHeader::None) {
+  if (Mapping->Header == RawHeader::GameBoyAdvance) {
+    // The first word executes. The rest of the header cannot be code.
+    for (const auto &Region : gba::regions(Size))
+      map(Region.Name, Region.Offset, Region.Size, Region.Size,
+          Region.Executable ? RX : SegmentFlags::Readable);
+  } else if (Mapping->Header == RawHeader::GameBoyAdvanceMultiboot) {
+    // The BIOS writes boot parameters here. Program bytes also reside
+    // in writable memory, so a literal is not an immutable ROM value.
+    for (const auto &Region : gba::multibootRegions(Size, Mapping->CodeOffset))
+      map(Region.Name, Region.Offset, Region.Size, Region.Size,
+          Region.Executable ? RW | SegmentFlags::Executable : RW);
+  } else if (Mapping->Header != RawHeader::None) {
     const bool ROM = Mapping->Header == RawHeader::MegaDrive;
     const auto Program = Mapping->CodeOffset;
     map(ROM ? kMegaDriveHeaderName : kM68KVectorTableName, 0, Program, Program,
@@ -403,7 +448,8 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             kCortexMPlacementCode.str(),
             llvm::formatv(kCortexMPlacementText.data(), Img.Base).str());
   }
-  if (Mapping->Header != RawHeader::None)
+  if (Mapping->Header == RawHeader::MegaDrive ||
+      Mapping->Header == RawHeader::M68KVectors)
     Handlers = m68k::vectors::readHandlers(Bytes, Img.Base, Mapping->CodeOffset,
                                            Img.Mode);
   const auto HandlerName = [&](unsigned Vector) {
@@ -437,6 +483,14 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
         Candidate.IsBoundaryGuess = true;
         Img.Symbols.push_back(std::move(Candidate));
       }
+  if (Img.ARMGameBoyAdvance) {
+    // Only a cartridge executes the first word in the file.
+    Img.ARMCodeModeEntries.emplace(Img.Base + Mapping->CodeOffset,
+                                   InstructionMode::ARM);
+    Img.ARMCodeModeEntries.emplace(Img.Entry, InstructionMode::ARM);
+    if (llvm::Error E = discoverARMReachableModes(Img))
+      return std::move(E);
+  }
   if (Symbols)
     linux_arm64::populateKernelMetadata(Img, Bytes, &*Symbols);
   runPostLoadDiscovery(

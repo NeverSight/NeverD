@@ -8,6 +8,24 @@
 
 Der Objektinspektor liest die gespeicherte Struktur eines lokalen Artefakts vor der Programmanalyse. CLI, C-API in Version 1 und Qt-Workbench verwenden dieselben Abfragen, Feldkennungen, Koordinaten, Diagnosen und Validierungsregeln. (`neverd_object_inspector_json_v1`)
 
+## Unreal-Engine-Versionsnachweise
+
+Öffnen Sie ein Asset oder `Build.version` unter **Objektinspektor → Header**. Wählen Sie für ein Windows-Modul **Versionsinformationen**. Dieselben Zeilen stehen in der CLI und über die C-API des Objektinspektors bereit.
+
+```sh
+neverd objdump example.uasset --headers --json
+neverd objdump Build.version --headers
+neverd objdump Example.dll --table=version --json
+```
+
+- `summary.unreal_file` kennzeichnet eine genaue SHA-256-Dateientsprechung in der [Fingerabdruckdatenbank](../../signatures/engines/unreal/fingerprints.json). UE1- und UE2-Kontrollen sind als `out_of_scope` markiert. Eine Dateientsprechung identifiziert niemals andere Dateien in ihrem Verzeichnis.
+- `summary.unreal_serialization` listet Kandidatenserien für ein Little-Endian-Paketversionspräfix. Ein von mehreren Releases geteilter oder von Quelltabellen bestrittener Wert bleibt mehrdeutig. Ein Tag allein kann die UDK-Identität nicht festlegen. Dieser Leser prüft den Rest des Assets nicht.
+- `summary.unreal_build` zeichnet eine Manifest-Deklaration auf, einschließlich kompaktem JSON, das mit einem Objektschlüssel beginnt. Eine Änderungsliste von null erscheint als null. `summary.unreal_module` auf der PE-Versionsseite vergleicht die feste Dateiversion mit dem Release-Zweig in einer einzelnen Versionsressource. Eine Abweichung ist ein Konflikt. Numerische Produktzeichenfolgen allein können Unreal nicht identifizieren.
+
+- PE-Importzeilen können `evidence.unreal_symbol` tragen, Exportzeilen `evidence.unreal_symbols`, wenn ein dekorierter Name mit einem katalogisierten MSVC-Klassen- oder Namenspräfix aus der Unreal-Symboltabelle beginnt. Eine `import_prefix`-Entsprechung beweist nur, dass dieses Modul das Symbol über seine Importtabelle referenziert. Eine `export_prefix`-Entsprechung beweist nur, dass das Modul diesen Namen veröffentlicht. Keines der Ergebnisse lokalisiert eine Implementierung in einem gestrippten Binary, wählt eine ABI oder erzeugt ein Maschinencode-Muster.
+
+Initialisieren Sie das festgelegte Untermodul `signatures`, bevor Sie CMake konfigurieren, damit dessen Tabellen in den Inspektor eingebettet werden. Konfigurieren Sie nach dem Initialisieren eines fehlenden Untermoduls neu. Ohne sie zeigen Paket- und Manifestberichte `unreal_database: false` und behalten gespeicherte Felder, ohne eine Serie abzuleiten. Diese schreibgeschützten Ergebnisse wählen niemals eine ABI und wenden keine Funktionsnamen an.
+
 ## Artefakt prüfen
 
 ```sh

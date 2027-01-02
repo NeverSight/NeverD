@@ -76,6 +76,13 @@ llvm::Error validateFileOptions(const LinuxFileOptions &Options) {
       Creations += Reservation.Count;
     }
   }
+  if (Options.MemFD) {
+    const auto &M = *Options.MemFD;
+    if (!M.Count || M.Count > LinuxFileCreationOptions::MaxFiles - Creations ||
+        !M.WriteLimit)
+      return failure("memfd requires bounded object and write reservations");
+    Creations += M.Count;
+  }
   if (Options.WorkingDirectory &&
       !isDeclaredDirectory(Options, *Options.WorkingDirectory))
     return failure("Linux working directory requires a declared directory");
@@ -195,6 +202,15 @@ llvm::Error validateFileOptions(const LinuxFileOptions &Options) {
   uint64_t Total = 0;
   for (const auto &Path : Options.Directories)
     Total += Path.size() + 1;
+  if (Options.MemFD) {
+    // Include a leading slash and terminating NUL for the longest display name.
+    constexpr uint64_t NameCost = FileNameLimit + 2;
+    const auto &M = *Options.MemFD;
+    const uint64_t Available = (FileByteLimit - Total) / M.Count;
+    if (Available < NameCost || M.WriteLimit > Available - NameCost)
+      return failure("memfd write reservation exceeds file byte budget");
+    Total += (NameCost + M.WriteLimit) * M.Count;
+  }
   for (const auto &[Path, Limit] : Options.WriteLimits) {
     auto F = Options.Files.find(Path);
     if (F == Options.Files.end() || Limit < F->second.size() ||

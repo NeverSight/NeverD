@@ -9,6 +9,66 @@ section(".modinfo") static const
     char info[] = "vermagic=6.12.0-neverd\0name=guest_strings\0depends=";
 section(".gnu.linkonce.this_module") Word descriptor;
 
+struct Attribute {
+  unsigned short length, flags;
+  unsigned char payload[8];
+};
+extern int nla_memcpy(void *, const struct Attribute *, int);
+extern long nla_strscpy(void *, const struct Attribute *, Word);
+extern Word nla_strlcpy(void *, const struct Attribute *, Word);
+
+Word guest_read_attribute(Word op, void *dest, const struct Attribute *src,
+                          Word size) {
+  if (op == 0)
+    return nla_memcpy(dest, src, (int)size);
+  if (op == 1)
+    return nla_strscpy(dest, src, size);
+  return nla_strlcpy(dest, src, size);
+}
+
+Word guest_attribute_copies(Word mode) {
+  struct Attribute attr = {10, 0xc123, {'a', 0, 'b', 0xfe, 'x', 0, 0x99}};
+  unsigned char out[10];
+  switch (mode) {
+  case 1:
+    attr.length = 3;
+    return nla_memcpy(out, &attr, 4);
+  case 2:
+    return nla_memcpy(out, &attr, -1);
+  case 3:
+    return nla_strscpy(out, &attr, 65536);
+  case 4:
+    return nla_strlcpy(attr.payload + 1, &attr, 3);
+  case 5:
+    return nla_memcpy((void *)0, &attr, 1);
+  }
+  for (unsigned i = 0; i < sizeof(out); ++i)
+    out[i] = 0xa5;
+  if (nla_memcpy(out + 1, &attr, 8) != 6 || out[0] != 0xa5 || out[1] != 'a' ||
+      out[2] || out[3] != 'b' || out[4] != 0xfe || out[5] != 'x' || out[6] ||
+      out[7] || out[8] || out[9] != 0xa5)
+    return 1;
+  if (nla_strscpy(out + 1, &attr, 5) != -7 || out[5] || out[4] != 0xfe ||
+      nla_strlcpy(out + 1, &attr, 4) != 5 || out[4] || out[3] != 'b')
+    return 2;
+  if (nla_strscpy((void *)0, &attr, 0) != -7 ||
+      nla_strlcpy((void *)0, &attr, 0) != 5 || nla_memcpy((void *)0, &attr, 0))
+    return 3;
+  attr.length = 9;
+  out[7] = out[8] = 0x56;
+  if (nla_strscpy(out + 1, &attr, 8) != 5 || out[2] || out[3] != 'b' ||
+      out[5] != 'x' || out[6] || out[7] || out[8] || out[9] != 0xa5)
+    return 4;
+  attr.length = 6;
+  if (nla_memcpy(out + 1, &attr, 1) != 1 || out[1] != 'a' ||
+      nla_strlcpy(out + 1, &attr, 1) != 1 || out[1])
+    return 5;
+  attr.length = 4;
+  if (nla_strscpy(out + 1, &attr, 8) || out[5] || out[9] != 0xa5)
+    return 6;
+  return 42;
+}
+
 extern char *strchr(const char *, int);
 extern char *strchrnul(const char *, int);
 extern char *strrchr(const char *, int);
@@ -28,6 +88,7 @@ extern char *strncpy(char *, const char *, Word);
 extern Word strlcpy(char *, const char *, Word);
 extern Word strlcat(char *, const char *, Word);
 extern int memcmp(const void *, const void *, Word);
+extern int bcmp(const void *, const void *, Word);
 extern void *memchr_inv(const void *, int, Word);
 extern void *memscan(void *, int, Word);
 extern void *__memcpy(void *, const void *, Word);
@@ -36,6 +97,10 @@ extern void *__memset(void *, int, Word);
 extern char *kstrndup(const char *, Word, unsigned);
 extern char *kmemdup_nul(const char *, Word, unsigned);
 extern void kfree(const void *);
+
+Word guest_bcmp(const void *a, const void *b, Word size) {
+  return bcmp(a, b, size) != 0;
+}
 
 Word guest_strings(void) {
   char s[] = "aabaac\0bcd";

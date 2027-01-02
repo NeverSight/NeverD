@@ -16,17 +16,20 @@
 #include "../../lib/sdk/capi/FastSessionLoad.h"
 #include "../../lib/sdk/capi/StaticLibraryChoice.h"
 #include "NeverDCLI.h"
+#include "NeverDCLIHelp.h"
 #include "NeverDRunText.h"
 #include "NeverDSignatureFetch.h"
 #include "NeverDSkillHint.h"
 #include "NeverDSymbolDownload.h"
 
 #include "neverd/Common.h"
+#include "neverd/ReleaseIdentity.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
 #include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/COFF/HybridView.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
+#include "neverd/support/Checksum.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectWriteLock.h"
 #include "neverd/support/StackSizeMain.h"
@@ -37,12 +40,17 @@
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/SHA1.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
+#ifdef _WIN32
+#include <process.h>
+#endif
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <set>
 #include <string>
@@ -77,6 +85,65 @@ static bool hasStandaloneTextOutput() {
          (DiffCmd && !DiffStructural) || OptimizeIRCmd;
 }
 
+/// The copy of \p Input the GUI works on when the input's folder cannot be
+/// written: <user data>/databases/<sha1 of the absolute path, 16 hex>/name.
+/// Empty when the folder is writable or the copy cannot be made.
+static std::filesystem::path cliWorkingCopy(const std::filesystem::path &Input) {
+  namespace fs = std::filesystem;
+  std::error_code EC;
+  const fs::path Absolute = fs::absolute(Input, EC).lexically_normal();
+  if (EC)
+    return {};
+  const fs::path Folder = Absolute.parent_path();
+  // Try writing, as permission bits alone do not tell whether this user,
+  // a read-only mount or system protection lets the folder be written.
+  const fs::path Probe =
+      Folder / (".neverd-write-probe-" + std::to_string(
+#ifdef _WIN32
+                                             _getpid()
+#else
+                                             getpid()
+#endif
+                                             ));
+  {
+    std::ofstream Out(Probe);
+    if (Out) {
+      Out.close();
+      fs::remove(Probe, EC);
+      return {};
+    }
+  }
+  const fs::path Data = neverd::support::userNeverDDataDirectory();
+  if (Data.empty())
+    return {};
+  const std::string Key = neverd::pathToUTF8(Absolute);
+  llvm::SHA1 Hash;
+  Hash.update(llvm::StringRef(Key));
+  const std::string Hex = llvm::toHex(Hash.final(), /*LowerCase=*/true);
+  const fs::path Directory = Data / "databases" / Hex.substr(0, 16);
+  fs::create_directories(Directory, EC);
+  if (EC)
+    return {};
+  const fs::path Copy = Directory / Absolute.filename();
+  const auto Size = fs::file_size(Absolute, EC);
+  if (!EC && fs::exists(Copy, EC) && fs::file_size(Copy, EC) == Size &&
+      fs::last_write_time(Copy, EC) == fs::last_write_time(Absolute, EC))
+    return Copy;
+  const fs::path Partial = Copy.string() + ".copying";
+  fs::remove(Partial, EC);
+  fs::copy_file(Absolute, Partial, fs::copy_options::overwrite_existing, EC);
+  if (EC)
+    return {};
+  fs::last_write_time(Partial, fs::last_write_time(Absolute, EC), EC);
+  fs::remove(Copy, EC);
+  fs::rename(Partial, Copy, EC);
+  if (EC) {
+    fs::remove(Partial, EC);
+    return {};
+  }
+  return Copy;
+}
+
 static int realMain(int Argc, char *Argv[]) {
   // Honor ignored signals inherited from the caller. In particular, an
   // ignored SIGXFSZ lets a size-limited write report EFBIG and discard its
@@ -96,9 +163,11 @@ static int realMain(int Argc, char *Argv[]) {
   }
 
   cl::SetVersionPrinter([](raw_ostream &OS) {
-    OS << ProjectName << " v" << VersionString
+    // The release identity carries the nightly suffix, as 3389.0.1-nightly.20270101.
+    OS << ProjectName << " v" << neverd::ReleaseId
        << " (LLVM " LLVM_VERSION_STRING ")\n";
   });
+  configureTopLevelHelp(Argc, Argv, {&CheckUpdate, &UpdateChannel});
   cl::ParseCommandLineOptions(
       Argc, Argv,
       (Twine(ProjectName) + " Decompiler Engine v" + VersionString).str());
@@ -170,7 +239,7 @@ static int realMain(int Argc, char *Argv[]) {
   if (X87CapabilitiesCmd)
     return runX87Capabilities();
   if (SigsCmd && SigFetch)
-    return runSigFetch(Argv[0]);
+    return runSigFetch(Argv[0], SigFetchYes);
   if (SigsCmd) {
     if (SigsInput.empty()) {
       WithColor::error() << "sigs requires a binary, or --fetch to download "
@@ -223,6 +292,11 @@ static int realMain(int Argc, char *Argv[]) {
     WithColor::error() << "file not found: " << InputFile.getValue() << "\n";
     return 1;
   }
+  // A file in a folder this user cannot write keeps its project in the
+  // user's data directory, beside a copy of it, as the GUI does.
+  if (std::filesystem::is_regular_file(Path))
+    if (auto Copy = cliWorkingCopy(Path); !Copy.empty())
+      InputFile.setValue(neverd::pathToUTF8(Copy));
 
   // Manifest relinking validates the ELF and its original link inputs directly.
   if (PatchCmd) {

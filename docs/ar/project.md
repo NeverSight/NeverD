@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center" dir="rtl">
 
@@ -70,6 +70,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 | **SPARC** ELF | تجريبي. SPARC32 (V8 وV8+) وSPARC64 (V9) بالترتيب كبير النهاية: مجموعة جزئية من التعليمات الصحيحة مع فتحات التأخير ونوافذ السجلات والاستيراد عبر PLT والشيفرة المستقلة عن الموضع من GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF، صورة تطبيق ESP | تجريبي. شيفرة ESP32 وESP8266 بالترتيب صغير النهاية وفق واجهتي ABI ذات النوافذ وCALL0، وصور تطبيقات ESP32 وESP32-S2 وESP32-S3: نوافذ السجلات ومجمّعات الثوابت والحلقات العتادية بلا كلفة إضافية والفاصلة العائمة أحادية الدقة والعمليات الذرية وسجلات المعالج الخاصة. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | تجريبي. الملفات التنفيذية لمتحكمات AVR الدقيقة ذات 8 بتات لأنوية avr2 حتى avr6، كما يربطها avr-gcc وClang: عمليات 16 بت على أزواج المسجلات، وإطار المكدس، والأعلام، وتعليمات التخطي، وذاكرة البرنامج. | [AVR](../avr.md) |
+| خرطوشة **Game Boy Advance** | دعم تجريبي لاكتشاف الترويسة وتعيين ذاكرة ROM وتحليل شيفرة ARM/Thumb التي يمكن الوصول إليها. | [تحليل الخرطوشة](../game-boy-advance.md) |
 | **Motorola 68000** ملفات ELF والملفات الثنائية المسطحة | دعم تجريبي لرفع تعليمات الأعداد الصحيحة وتوليد شيفرة C للملفات الكائنية ذات ترتيب البايتات الكبير أولاً والبرامج المرتبطة ساكناً وخراطيش Mega Drive ذات التخطيط الخطي. عند تحميل ملف ثنائي مسطح، يمكن اختيار المعالج 68010 أو 68020. | [تحليل 68000](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | دعم تجريبي لصور ELF32 المرتبطة ثابتًا بترتيب البايت الأعلى أولًا في الذاكرة المحلية. يغطي خرج C عمليات الأعداد الصحيحة والفاصلة العائمة. يتطلب الوصول إلى الأجهزة دوال مساعدة خارجية. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | كل رموز العمليات (opcodes) المخصصة وعددها 150 حتى Fusaka → LLVM `i256` وC23 `_BitInt(256)` وSolidity. | [EVM](evm.md) |
@@ -160,6 +161,8 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 القناة الافتراضية هي nightly. ثبّت القناة أو وسمًا منشورًا عبر `NEVERD_CHANNEL=stable` أو `NEVERD_VERSION=v3389.0.1`. بعد التثبيت ينزّل `neverd update` أرشيف CLI المطابق لهذا التثبيت.
 
+تتضمن حزمة CLI أيضًا مساحة عمل Harness في الطرفية وبيئة التشغيل اللازمة لها. افتحها بتشغيل `neverd-harness-tui` أو اسمها المختصر `ndh-tui`.
+
 بدءًا من الإصدار الليلي `v3389.0.1-nightly.20270101`، أصبحت واجهة CLI المستقلة لنظام macOS موقّعة باستخدام Developer ID وموثّقة من Apple. يستخدم المثبّت `curl ... | sh` الحزمة `neverd-<version>-cli-macos-arm64.tar.xz`، ويمكن تنزيل `neverd-<version>-cli-macos-arm64.zip` يدويًا. تعمل عمليات التثبيت باستخدام `curl ... | sh` مباشرةً. إذا نزّلت ملف ZIP يدويًا عبر متصفح، فلم تعد بحاجة إلى تشغيل `xattr`، لأن macOS يتحقق من التوثيق عبر الإنترنت عند التشغيل الأول.
 
 لا تتضمن حزم CLI قاعدة بيانات التوقيعات على أي منصة؛ بل تُنزّل عند الحاجة.
@@ -223,6 +226,14 @@ cmake --build build --target check-neverd
 
 على Linux وWindows، لا تزال حزم سطح المكتب الكاملة تتضمن قاعدة بيانات التوقيعات.
 
+**التثبيت على Windows.** اختر `<arch>` بقيمة `x64` أو `arm64` وفقًا لجهاز الكمبيوتر لديك. تتضمن كلتا حزمتي سطح المكتب قاعدة بيانات التوقيعات.
+
+- **برنامج التثبيت (موصى به):** شغّل `neverd-<version>-windows-<arch>-setup.exe`. يطلب افتراضيًا أذونات المسؤول ويثبّت NeverD لجميع المستخدمين في `%ProgramFiles%\NeverD`. يمكنك بدلًا من ذلك تثبيته للمستخدم الحالي فقط في `%LOCALAPPDATA%\Programs\NeverD`. ينشئ اختصارات في قائمة ابدأ لكل من NeverD وNeverD Harness، وينشئ افتراضيًا اختصارات على سطح المكتب ويضيف أدوات سطر الأوامر إلى PATH. تستخدم أداة التحديث المدمجة حزمة التثبيت الأحدث لترقية النسخة المثبّتة تلقائيًا. ويمكنك أيضًا تشغيل برنامج التثبيت الأحدث يدويًا للترقية في المكان نفسه. لإلغاء التثبيت، استخدم إعدادات Windows ← التطبيقات؛ ويُحتفظ ببيانات المستخدم في AppData.
+- **حزمة ZIP المحمولة:** فك ضغط `neverd-<version>-windows-<arch>.zip` بالكامل في مجلد فارغ وشغّل `bin\neverd-gui.exe` أو `bin\neverd-harness-gui.exe`. لا تنشئ حزمة ZIP اختصارات.
+- **واجهة CLI عبر PowerShell:** ثبّت أدوات سطر الأوامر المستقلة فقط، بما فيها مساحة عمل الطرفية، باستخدام `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+حزم Windows غير موقّعة حاليًا. عند تشغيل برنامج تثبيت نُزّل من متصفح لأول مرة، قد يعرض Windows SmartScreen تحذيرًا بشأن ناشر غير معروف. اختر **مزيد من المعلومات ← تشغيل على أي حال** مرة واحدة. لن تعرض التطبيقات المثبّتة هذا التحذير مرة أخرى. لا يؤدي تثبيت CLI باستخدام أمر PowerShell إلى ظهور تحذير SmartScreen.
+
 <!-- i18n-section: cli -->
 
 ## CLI
@@ -249,8 +260,10 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | أعداد | معالجة كل دالة محمّلة بصيغة C الافتراضية؛ يُهمل متن كل دالة بعد فحصه |
 | `decompile --llvm` | `.c` | عبر LLVM IR والمحسِّن |
 | `decompile --stack-layout` | `.c` | عرض التخطيط الكامل للمكدس بدلاً من العرض المختصر للمتغيرات المحلية في نص C، ويعمل أيضاً مع `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | تسمية المتغيرات المحلية المستقلة بحسب [الإزاحة عن مؤشر المكدس (SP) عند دخول الدالة](../gui-stack-frame.md)، مثل `local_C` عند SP − 12 |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
+| `decompile --inline-asm` | text / JSON | قائمة للقراءة فقط داخل توقيع الدالة؛ على x86 استخدم `--asm-syntax=auto|intel|att`؛ و`--language=c` يفرض غلاف C |
 | `wasm` | `.c` / JSON | [وحدات WebAssembly الثنائية](../wasm.md) |
 | `cil` | `.c` / JSON | [تجميعات ‎.NET المُدارة](../cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [ملفات تعريف خارجية لفك الترميز وملاحظات محدودة النطاق](../bytecode-profiles.md) |
@@ -260,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | تجريبي: [Android](android.md) و[iOS](ios.md) |
 | `patch` | ثنائي | إعادة كتابة شيفرة الآلة |
+| `patch-bytes` | ثنائي | معاينة تصحيحات البايت في موضعها أو تطبيقها أو التراجع عنها أو تصديرها |
+| `ne` | قائمة / C | [وحدات NE ذات 16 بت](../ne.md) |
+| `unpack` | ثنائي | [فك حزم الملفات التنفيذية المحزومة](unpack.md) |
 
 لأغراض الفحص، يحتفظ `decompile --func` (خرج C الافتراضي) وصفحتا C والتحويل من LLVM إلى C في بيئة العمل بعرض جزئي إذا حالت تعليمة دون إتمام الرفع. يعرض الشيفرة الوصفية لكل تعليمة ويحدّد مواضع الرفض بتعليمات تجميع مضمّنة وعناوينها. إذا كان طول التعليمة مجهولًا يتوقف ذلك المسار وحده دون الكتل المعروفة الأخرى. لا يمكن إعادة ترجمة هذه القائمة بوصفها شيفرة C. يظل `--check-all` وإخراج الوحدة بأكملها والرفع الأصلي يبلّغون عن الرفض الأصلي.
 
@@ -274,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# تعليمات أصلية للقراءة فقط داخل توقيع الدالة
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # استعادة المفسّر
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -306,28 +325,51 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |-------|-------|
 | `info` / `dashboard` / `headers` | البيانات الوصفية ونظرة عامة |
 | `funcs` | الدوال المكتشفة |
+| `identify` | الطرق التي يستطيع NeverD بها تحميل ملف، كما في مربع التحميل |
 | `disasm` | تفكيك دالة بالاسم أو العنوان عبر `--func`؛ أضف `--instruction` وعنوانًا سداسيًا عشريًا لفحص LowIR المستعاد |
+| `objdump` / `objedit` | [فاحص الكائنات](object-inspector.md) |
+| `isa` | [شرح تعليمات الآلة بلغات الواجهة الإحدى عشرة](../instruction-reference.md) |
+| `ir` | [شرح عمليات LowIR وMedIR بلغات الواجهة الإحدى عشرة](../ir-reference.md) |
 | `sym-explore` | استكشاف محدود لمسارات LowIR الأصلية (`--func`؛ مخرجات JSON) |
+| `concolic` | بذور فروع LowIR الشرطية المتحققة بإعادة التشغيل |
+| `simplify` | [تبسيط تعبير متجه بتات](solver.md) |
+| `optimize-ir` | تحسين LLVM IR النصي بصورة معاملاتية |
 | `scan --gguf` | [فحص النماذج المحلية ومقارنة الموترات والتحقق من إعادة بناء GGUF منفصلة](model-scan.md) |
 | `scan` | [فحص عمر الكائنات والتهيئة والحدود وسلاسل التنسيق (JSON)](memory-safety-scan.md) |
 | `hex` | تفريغ سداسي عشري عند عنوان |
 | `cfg` / `callgraph` | CFG / مخطط الاستدعاءات (JSON؛ مع DOT أو SVG اختياريًا) |
+| `paths` | مسارات الاستدعاء بين الدوال عبر نقاط عبور |
+| `calltree` | مستدعو الدالة ومستدعاها حتى عمق مختار |
 | `xrefs` | المراجع المتقاطعة |
 | `switches` | جداول القفز لعبارات switch من تحليل البرنامج كاملًا |
+| `types` | الأنواع المحلية والتخطيط وعرض المصدر |
+| `items` | تعريف عناصر البيانات أو سردها |
+| `operands` | عرض المعاملات بأساس مختار أو سرد تلك الصيغ |
+| `function-edits` | إنشاء تعديلات الدوال أو حذفها أو سردها |
+| `analysis-sections` | [سرد أقسام صورة التحليل أو إضافتها أو إزالتها](analysis-sections.md) |
 | `strings` / `search` | السلاسل النصية / البحث عن بايتات أو نص |
 | `imports` / `exports` / `symbols` / `relocs` | الجداول |
 | `segments` / `sections` / `entrypoints` | التخطيط |
 | `diff` | مقارنة ثنائيين (`-a` / `-b`) |
+| `lineage` | [تتبع الدوال عبر مقارنات ثنائية محفوظة](../binary-diff-lineage.md) |
 | `bench` | أداة قياس الأداء (أزمنة بصيغة JSON) |
 | `sigmaker` / `sigmaker --verify` | مولّد `.pat` من المكتبات الثابتة |
 | `emulate` | [محاكاة عمليات الضيف](process-emulation.md) |
+| `emulate-driver` | [محاكاة برامج تشغيل Windows](driver-emulation.md) |
+| `execution` | [التحكم في حمل عمل دائم بأسطر JSON](runtime-modules.md) |
+| `cpu-capabilities` | [الاستعلام عن إعداد CPU وقدراته وخلفياته](cpu-execution.md) |
+| `x87-capabilities` | [الإبلاغ عن قدرات x87 الدلالية المحدودة](../x87-semantics.md) |
+| `translate-object` | [ترجمة مجموعة فرعية محدودة من x86-64 إلى كائن AArch64 مدقّق](architecture-details.md) |
+| `debug` | [التصحيح عن بُعد](../remote-debugging.md) |
 | `sigs` | أنماط التواقيع (`--auto`) |
+| `modules` | فحص موارد وحدات التشغيل الصريحة أو التحقق منها |
 | `rename` / `annotate` / `bookmarks` | تعليقات الجلسة وعلاماتها |
 | `export` | تصدير النتائج |
 | `arch` | [عرض التفكيك أو مخطط تدفق التحكم أو الشيفرة شبه البرمجية باستخدام إضافة معالج مكتوبة بلغة Python (مثالا Tiny8 وZenella)](architecture-plugins.md) |
 | `plugins` | عرض الإضافات أو تشغيلها |
+| `setup-git` / `merge-project` | إعداد مشاركة git والدمج ثلاثي الاتجاه لمشاريع NeverD |
 
-تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع](signature-selection.md)). يثبّت `sigs --fetch` المكتبة في `signature/` بجانب البرنامج أو حزمة `.app`. وحدها حزم macOS الموقّعة بشهادة تستخدم دليل Application Support للمستخدم. تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
+تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع](signature-selection.md)). يثبّت `sigs --fetch` المكتبة في `signature/` بجانب البرنامج أو حزمة `.app`. وحدها حزم macOS الموقّعة بشهادة تستخدم دليل Application Support للمستخدم. على الطرفية، يعرض `sigs --fetch` حجم التنزيل ويطلب التأكيد. استخدم `--yes` للتنزيل دون سؤال. هذا الخيار إلزامي إذا لم يكن الإدخال القياسي متصلاً بطرفية. تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
 
 <!-- i18n-section: sdk-and-plugins -->
 
@@ -360,7 +402,7 @@ neverd_session_destroy(s);
 
 ## المساهمة
 
-تُدمج جميع أعمال التطوير في الفرع **`dev`**. يغطي [CONTRIBUTING.md](CONTRIBUTING.md) الإعداد، والفرق بين بناءي Release وDebug، وأسلوب الكتابة، والاختبارات المستهدفة، ومتطلبات طلبات السحب (pull requests). وتربط [دليل العمارة](architecture.md) و[دليل الاختبارات](testing.md) التغييرات الشائعة بالشيفرة ومجموعات الاختبار المسؤولة عنها.
+تُدمج جميع أعمال التطوير في الفرع **`dev`**. يغطي [CONTRIBUTING.md](CONTRIBUTING.md) الإعداد، والفرق بين بناءي Release وDebug، وأسلوب الكتابة، والاختبارات المستهدفة، ومتطلبات طلبات السحب (pull requests). وتربط [دليل العمارة](architecture.md) و[تفاصيل البنية](architecture-details.md) و[مبادئ التنفيذ](../development-principles.md) و[دليل الاختبارات](testing.md) و[تفاصيل الاختبارات](testing-details.md) التغييرات الشائعة بالشيفرة ومجموعات الاختبار المسؤولة عنها.
 
 <!-- i18n-section: license -->
 

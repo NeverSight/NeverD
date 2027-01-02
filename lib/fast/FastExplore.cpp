@@ -21,11 +21,14 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ARMInterworking.h"
+#include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86HypercallEncoding.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
@@ -460,6 +463,7 @@ bool FunctionExplorer::followInferredEnds(ExploredFunction &Function) {
   bool Followed = false;
   if (!FollowsInferredEnds || !Function.Refusal.empty())
     InferredEnds.clear();
+  std::unique_ptr<InternalNoReturnIndex> GBAProofs;
   for (const InferredEnd &End : InferredEnds) {
     if (seen(End.Next) || startsAnotherFunction(End.Next) ||
         !enterCode(End.Next) ||
@@ -473,6 +477,16 @@ bool FunctionExplorer::followInferredEnds(ExploredFunction &Function) {
     if (!Call.Calls || !Call.CallNeverReturns ||
         neverReturnsByImage(Call.Target))
       continue;
+    // Cartridge code can leave instructions after a call to a BIOS reset
+    // wrapper. Keep that path closed when the shared CFG prover establishes
+    // that no path through the callee can return to those instructions.
+    if (Image.ARMGameBoyAdvance) {
+      if (!GBAProofs)
+        GBAProofs = std::make_unique<InternalNoReturnIndex>(
+            Image, &Image.ARMVeneerTargets, &NoReturn, nullptr, &Owners);
+      if (GBAProofs->neverReturns(Call.Target, 0))
+        continue;
+    }
     Call.CallNeverReturns = false;
     Function.FollowedCalls.push_back(End.Call);
     Pending.push_back({End.Next, End.Mode});
@@ -1480,6 +1494,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         Insn.StackIn = StackTop;
         Dec.liftUnitToLow(Unit, Ops, Relocations.Addresses,
                           Relocations.Scalars);
+        if (Image.Arch == Arch::ARM && Image.Format == BinaryFormat::Raw)
+          refineARMExchange(Image, Entry, Cur, Ops);
         if (UnfollowedBegin != UnfollowedEnd)
           StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
         Insn.StackOut = StackTop;
@@ -1818,7 +1834,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
             Part.Intrinsic = 1;
-            if (Image.Arch == Arch::SPU && isArchitecturalNoReturn(Op))
+            if ((Image.Arch == Arch::SPU || Image.ARMGameBoyAdvance) &&
+                isArchitecturalNoReturn(Op))
               Part.Leaves = Transfer::Stop;
             break;
           case NdOp::RETURN:
@@ -1848,8 +1865,21 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         Function.Floating |= Floating;
         Function.WritesVectors |= WritesVector && VectorBytes;
         if (Whole && Part.Leaves == Transfer::None && !Part.Calls &&
-            Dec.isFunctionTerminator(DI))
-          Part.Leaves = Transfer::Stop;
+            Dec.isFunctionTerminator(DI)) {
+          // BUG and WARN use the same instruction. Only the exact warning
+          // site can resume, and only with a complete successor before the
+          // next entry. Never cache that decision by instruction word.
+          const auto *Kernel = Image.AArch64LinuxKernel.get();
+          const bool Warning =
+              Kernel && Image.Arch == Arch::AArch64 && Size == 4 &&
+              Available >= 8 && Dec.isResumableTrap(DI) &&
+              llvm::support::endian::read32le(BytesHere) ==
+                  kAArch64LinuxBugWord &&
+              Kernel->isWarningAt(Cur, Image) &&
+              !Kernel->isReplacementStorage(Next) && Image.isCodeAddress(Next);
+          if (!Warning)
+            Part.Leaves = Transfer::Stop;
+        }
       };
       // Where the walk goes on from it; false when it does not run on.
       const auto Follow = [&](ExploredInstruction &Part) {
@@ -2231,7 +2261,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         break;
       AfterCall = Insn.Calls;
       if (Image.Arch == Arch::ARM && DI.Raw && DI.Raw->detail)
-        if (const auto Read = armLiteralRead(*DI.Raw, Dec.currentMode());
+        if (const auto Read = armLiteralRange(*DI.Raw, Dec.currentMode(),
+                                              Image.ARMGameBoyAdvance);
             Read && Literals.size() < limits::kMaxFunctionLiterals)
           Literals.push_back(*Read);
       Incoming = Dec.currentMode();

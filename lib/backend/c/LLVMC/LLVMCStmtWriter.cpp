@@ -2270,6 +2270,22 @@ void LLVMCWriter::writeInstructionImpl(
     OS << "}\n";
     return;
   }
+  auto NoteRegister = [&](const llvm::Value *Address, llvm::Type *Type,
+                          std::string &Text) {
+    if (!Opts.EmitComments || !Opts.Image || !Opts.Image->ARMGameBoyAdvance ||
+        !Type->isIntegerTy())
+      return;
+    const auto *Cast = llvm::dyn_cast<llvm::ConstantExpr>(Address);
+    if (!Cast || Cast->getOpcode() != llvm::Instruction::IntToPtr)
+      return;
+    const auto *At = llvm::dyn_cast<llvm::ConstantInt>(Cast->getOperand(0));
+    if (!At || At->getValue().getActiveBits() > 64)
+      return;
+    const auto Bytes = CurMod->getDataLayout().getTypeStoreSize(Type);
+    const auto Reg = Opts.Image->deviceRegisterName(At->getZExtValue(), Bytes);
+    if (!Reg.empty())
+      Text += " /* " + Reg.str() + " */";
+  };
   // A scalar store through a pointer can be a fault-observable touch or the
   // write half of a machine bit update. Dropping volatile on the latter lets
   // the compiler narrow the write even if the load remained volatile.
@@ -2305,6 +2321,7 @@ void LLVMCWriter::writeInstructionImpl(
         OS << "*(" << Type << " volatile*)(";
       else
         OS << "*(volatile " << Type << "*)(";
+      NoteRegister(Address, Stored->getType(), AddressText);
       OS << AddressText << ") = " << integerPointerOperandStr(Stored) << ";\n";
       return;
     }
@@ -2379,6 +2396,8 @@ void LLVMCWriter::writeInstructionImpl(
          << ";\n";
       return;
     }
+    if (!Load->isAtomic())
+      NoteRegister(Address, Load->getType(), AddressText);
     const std::string Pointer = "(" + Type +
                                 (Load->isVolatile() ? " volatile" : "") +
                                 "*)(" + AddressText + ")";
@@ -7800,6 +7819,28 @@ LLVMCWriter::printfArguments(const llvm::CallBase &Call, llvm::StringRef Name,
       });
 }
 
+/// The two stack words can be projections of one recorded i64 call
+/// result. Do not combine independent reads or remove the conditions
+/// imposed by an exact shift or a no-wrap truncation.
+static const llvm::CallInst *printfPairResult(const llvm::Value *Low,
+                                              const llvm::Value *High) {
+  const auto *Lo = llvm::dyn_cast<llvm::TruncInst>(Low);
+  const auto *Hi = llvm::dyn_cast<llvm::TruncInst>(High);
+  if (!Lo || !Hi || Lo->hasPoisonGeneratingFlags() ||
+      Hi->hasPoisonGeneratingFlags())
+    return nullptr;
+  const auto *Result = llvm::dyn_cast<llvm::CallInst>(Lo->getOperand(0));
+  const auto *Shift = llvm::dyn_cast<llvm::BinaryOperator>(Hi->getOperand(0));
+  if (!Result || !Result->getType()->isIntegerTy(64) ||
+      !Result->getCalledFunction() ||
+      Result->getCalledFunction()->isIntrinsic() || !Shift ||
+      Shift->getOpcode() != llvm::Instruction::LShr ||
+      Shift->hasPoisonGeneratingFlags() || Shift->getOperand(0) != Result)
+    return nullptr;
+  const auto *Amount = llvm::dyn_cast<llvm::ConstantInt>(Shift->getOperand(1));
+  return Amount && Amount->equalsInt(32) ? Result : nullptr;
+}
+
 static const llvm::Value *
 printfValue(const llvm::Value *Operand,
             const libc::WindowsPrintfArgument &Expected) {
@@ -8117,8 +8158,13 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       std::string Target = indirectCalleeStr(Call.getCalledOperand());
       if (Target.empty()) {
         const llvm::Value *Callee = Call.getCalledOperand();
+        // An integer of a different width needs the conversion even when
+        // the C call supplies its own function pointer type.
         if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Callee);
-            Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr)
+            Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr &&
+            llvm::CastInst::isNoopCast(
+                llvm::Instruction::IntToPtr, Cast->getOperand(0)->getType(),
+                Callee->getType(), CurMod->getDataLayout()))
           Callee = Cast->getOperand(0);
         Target = "(" + valueStr(Callee) + ")";
       }
@@ -8295,9 +8341,15 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     }
     if (const auto *Expected = Printf.argument(ArgIdx)) {
       if (Expected->Split) {
+        const auto *Upper = Call.getArgOperand(ArgIdx + 1);
+        if (const auto *Result = printfPairResult(Operand, Upper)) {
+          Expr += c_detail::printfArgument(*Expected, valueStr(Result), false);
+          ++ArgIdx;
+          continue;
+        }
         const auto Low = callArgStr(Operand, Call, ArgIdx);
         ++ArgIdx;
-        const auto High = callArgStr(Call.getArgOperand(ArgIdx), Call, ArgIdx);
+        const auto High = callArgStr(Upper, Call, ArgIdx);
         Expr += c_detail::printfWordPair(*Expected, Low, High);
         continue;
       }
@@ -8502,6 +8554,20 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       else
         Argument = objectAddressArgument(*Operand, std::move(Argument),
                                          DeclaredParameter);
+    } else if (PointerSpelling && !Library && !Synthetic && !SourceImport &&
+               !RecordCall && Source < VariadicFrom &&
+               Operand->getType()->isPointerTy() &&
+               Operand->getType()->getPointerAddressSpace() == 0 &&
+               llvm::StringRef(Argument).starts_with("&")) {
+      // A field inherits the qualifiers of its record. With source and
+      // header parameters handled above, a fixed LLVM pointer parameter
+      // takes void * at both direct and indirect calls. Convert only the
+      // address, leaving the view intact for reads.
+      const auto Base = peelPointerOffset(Operand);
+      if (TypeRef View = Base ? typeOfValue(Base->first) : nullptr;
+          View && View->Kind == NdTypeKind::Ptr &&
+          (View->DisplayPointeeConst || View->DisplayPointeeVolatile))
+        Argument = "(void *)" + Argument;
     }
     const bool PointerArgument =
         Prototype       ? libc::isPointerType(Param)

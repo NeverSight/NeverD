@@ -55,6 +55,12 @@ struct Symbol;
 /// callee signatures for either source of call arguments, identically in
 /// selected-function recovery and cache warmup.
 bool needsCallSignatureRecovery(const CallArgumentConvention *Convention);
+/// Visit complete signature conversions of direct tail targets, without
+/// adding roots or reading their callees.
+void visitOmittedReturnBodies(const BinaryImage &Img,
+                              const PipelineResult &Result,
+                              std::set<va_t> Targets,
+                              llvm::function_ref<void(const MedFunc &)> Visit);
 
 /// PrivateBL is only for direct BL targets from a verified arm64 Linux
 /// register-transfer candidate, not tail jumps or ordinary call summaries.

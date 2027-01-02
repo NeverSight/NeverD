@@ -28,6 +28,7 @@
 #include "llvm/ADT/ArrayRef.h"
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -193,6 +194,16 @@ bool x86UsesImplicitRegisterAsm(Intrinsic Id);
 /// Older Clang declares _m_prefetchw only there, not in <immintrin.h>.
 bool x86UsesGnuIntrinsicHeader(Intrinsic Id);
 
+/// Validate an x86 division precondition before choosing its helper or
+/// rendering the check as a statement.
+X86DivPreconditionIntrinsicShape x86DivisionCheckShape(Arch TheArch,
+                                                       const HighExpr &Call);
+
+/// Write one signed division check. Widths are divisor widths in bytes;
+/// quotient representability is tested in the double-width unsigned type.
+void writeX86SignedDivideCheck(llvm::raw_ostream &OS, llvm::StringRef Name,
+                               unsigned Bytes);
+
 /// Render an x86 intrinsic that needs full typed-statement context, including
 /// architectural preconditions and implicit memory relative to FS/GS. Returns
 /// an empty string for an unsupported intrinsic. Recognized intrinsics with
@@ -200,21 +211,24 @@ bool x86UsesGnuIntrinsicHeader(Intrinsic Id);
 /// of flat memory prints as memcpy or memset where those write exactly its
 /// bytes; MOVS needs \p Disjoint to prove its source and destination apart.
 /// A division that cannot complete calls \p DivideError with its divisor, or
-/// traps where that is empty.
+/// traps where that is empty. Optional \p SignedChecks names the shared
+/// precondition helpers by divisor width, in bytes.
 /// Shared memory requirements, then architecture-specific memory effects.
 std::string renderMemoryIntrinsicStatement(
     Arch TheArch, const HighExpr &Call, const HighExpr *PrimaryDst,
     std::function<std::string(const HighExpr &)> ExprFn,
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive = {},
     SameWidthUnsignedFn SameWidthUnsigned = {}, bool MsvcIntrinsics = false,
-    DisjointMemoryFn Disjoint = {}, llvm::StringRef DivideError = {});
+    DisjointMemoryFn Disjoint = {}, llvm::StringRef DivideError = {},
+    const std::map<unsigned, std::string> *SignedChecks = nullptr);
 
 std::string renderX86SegmentedIntrinsicStatement(
     Arch TheArch, const HighExpr &Call, const HighExpr *PrimaryDst,
     std::function<std::string(const HighExpr &)> ExprFn,
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive = {},
     SameWidthUnsignedFn SameWidthUnsigned = {}, bool MsvcIntrinsics = false,
-    DisjointMemoryFn Disjoint = {}, llvm::StringRef DivideError = {});
+    DisjointMemoryFn Disjoint = {}, llvm::StringRef DivideError = {},
+    const std::map<unsigned, std::string> *SignedChecks = nullptr);
 
 /// Windows `int 0x29` / `__fastfail`.  True when \p E is that intrinsic.
 bool isX86FastFailCall(const HighExpr &E);

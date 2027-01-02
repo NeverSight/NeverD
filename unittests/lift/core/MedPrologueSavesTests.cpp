@@ -1531,6 +1531,18 @@ TEST(MedSourceStackAccesses, APrivateCallConsumesEveryRecordedWord) {
     RegisterArgument,
     Reserved,
     MovedWord,
+    Restored,
+    SameRestore,
+    MissingValue,
+    MissingRestore,
+    AmbiguousRestore,
+    AmbiguousValue,
+    DeadValue,
+    DeadRestore,
+    NewStack,
+    ConflictingStack,
+    StaleAddress,
+    CallBetween,
     ExtraStore,
     AnotherCall,
     ShortAddress,
@@ -1567,6 +1579,7 @@ TEST(MedSourceStackAccesses, APrivateCallConsumesEveryRecordedWord) {
     const auto Format = MedVar::makeConst(0x2000, 4);
     const auto Value = MedVar::makeConst(17, 4);
     const auto Target = MedVar::makeConst(0x1800, 4);
+    const bool Inherited = Edit >= Restored && Edit <= CallBetween;
     auto &Block = F.Blocks.emplace_back();
     Block.Id = 0;
     Block.StartAddr = F.Entry;
@@ -1584,14 +1597,20 @@ TEST(MedSourceStackAccesses, APrivateCallConsumesEveryRecordedWord) {
            op(NdOp::INT_SUB, SP(2), {SP(1), Four}),
            op(NdOp::STORE, none(), {SP(2), Format}),
            op(NdOp::CALL, none(), {Target})};
-    if (Edit == Reserved || Edit == MovedWord) {
+    auto Base = temp(6);
+    Base.TheArch = Arch::X86;
+    Base.Size = 4;
+    if (Edit == Reserved || Edit == MovedWord || Inherited) {
       auto At = temp(4);
       At.TheArch = Arch::X86;
       At.Size = 4;
+      auto Start = Inherited ? Base : SP(0);
+      if (Edit == StaleAddress)
+        ++Start.SSAVer;
       Ops[0] = op(NdOp::INT_ADD, At,
-                  {SP(0), Edit == Reserved ? Four : MedVar::makeConst(8, 4)});
+                  {Start, Edit == MovedWord ? MedVar::makeConst(8, 4) : Four});
       Ops[1].Inputs[0] = At;
-      Ops[2] = op(NdOp::INT_ZEXT, temp(5), {SP(0)});
+      Ops[2] = op(NdOp::INT_ZEXT, temp(5), {Start});
       Ops[3].Inputs[0] = Ops[2].Output;
     }
     Ops[0].Addr = Ops[1].Addr = 0x101a;
@@ -1666,12 +1685,60 @@ TEST(MedSourceStackAccesses, APrivateCallConsumesEveryRecordedWord) {
       ++Call.OpIdx;
     if (Edit == DeadCall)
       Ops[4].Dead = true;
+    // A handler can restore ESP in a predecessor. The addresses in
+    // the call block then use the temporary that ESP was copied from.
+    if (Inherited) {
+      MedBlock Restore;
+      Restore.Id = 1;
+      Restore.StartAddr = F.Entry;
+      Restore.EndAddr = Block.StartAddr = 0x101a;
+      Restore.Succs = {Block.Id};
+      Block.Preds = {Restore.Id};
+      auto Frame = reg(7, x86reg::RBP, 0);
+      Frame.TheArch = Arch::X86;
+      Frame.Size = 4;
+      Restore.Ops = {op(NdOp::INT_SUB, Base, {Frame, MedVar::makeConst(76, 4)}),
+                     op(NdOp::COPY, SP(1), {Base})};
+      if (Edit == MissingValue)
+        Restore.Ops.erase(Restore.Ops.begin());
+      if (Edit == MissingRestore)
+        Restore.Ops.pop_back();
+      if (Edit == AmbiguousRestore)
+        Restore.Ops.push_back(op(NdOp::COPY, SP(1), {Frame}));
+      if (Edit == DeadRestore)
+        Restore.Ops.back().Dead = true;
+      if (Edit == DeadValue)
+        Restore.Ops.front().Dead = true;
+      if (Edit == AmbiguousValue)
+        Restore.Ops.push_back(op(NdOp::COPY, Base, {Frame}));
+      if (Edit == NewStack)
+        Restore.Ops.push_back(op(NdOp::INT_SUB, SP(2), {SP(1), Four}));
+      if (Edit == CallBetween) {
+        Ops.insert(Ops.begin(), op(NdOp::CALL, none(), {Target}));
+        ++Call.OpIdx;
+      }
+      if (Edit == ConflictingStack || Edit == SameRestore) {
+        MedBlock Other;
+        Other.EndAddr = Block.StartAddr;
+        Other.Succs = {Block.Id};
+        Other.Id = 2;
+        Other.StartAddr = Restore.EndAddr = 0x1018;
+        Other.Preds = {Restore.Id};
+        Restore.Succs.push_back(Other.Id);
+        if (Edit == ConflictingStack)
+          Other.Ops = {op(NdOp::INT_SUB, SP(2), {SP(1), Four})};
+        Block.Preds.push_back(Other.Id);
+        F.Blocks.insert(F.Blocks.begin(), std::move(Other));
+      }
+      F.Blocks.insert(F.Blocks.begin(), std::move(Restore));
+    }
 
     markKeptRegisterSpills(F, Arch::X86, BinaryFormat::COFF);
-    for (const auto &Op : Ops)
-      EXPECT_EQ(Op.PrologueSave,
-                Op.Opcode == NdOp::STORE &&
-                    (Edit == Match || Edit == EqualValues || Edit == Reserved));
+    const bool Omit = Edit == Match || Edit == EqualValues ||
+                      Edit == Reserved || Edit == Restored ||
+                      Edit == SameRestore;
+    for (const auto &Op : F.Blocks.back().Ops)
+      EXPECT_EQ(Op.PrologueSave, Op.Opcode == NdOp::STORE && Omit);
   }
 }
 

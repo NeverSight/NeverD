@@ -144,6 +144,9 @@ bool HarnessController::hasExperts() const {
 
 QVariantMap HarnessController::expertLimits() const {
   return {{"nameLength", kSubagentNameCharacters},
+          {"questionLength", model_limits::kMaxToolTextCharacters},
+          {"seconds", kDefaultExpertSeconds},
+          {"maxSeconds", std::numeric_limits<int>::max()},
           {"attempts", kDefaultExpertAttempts},
           {"maxAttempts", std::numeric_limits<int>::max()},
           {"tokens", kDefaultExpertTokens},
@@ -240,6 +243,27 @@ bool HarnessController::startExpert(bool side, const QVariantMap &settings) {
   return prepareExpert(side, settings, Assignment::Direct);
 }
 
+bool HarnessController::askExpert(bool side, const QVariantMap &settings) {
+  return prepareExpert(side, settings, Assignment::Question);
+}
+
+bool HarnessController::steerExpert(bool side, const QString &name,
+                                    const QString &job, const QString &text) {
+  auto *runtime = chatRuntime(side);
+  return runtime && runtime->steerExpert(name, job, text);
+}
+
+QJsonObject HarnessController::expertReceipt(const QString &name) const {
+  const auto *runtime = chatRuntime(false);
+  return runtime ? runtime->expertReceipt(name) : QJsonObject{};
+}
+
+QString HarnessController::expertAnswer(bool side, const QString &name,
+                                        const QString &job) {
+  const auto *runtime = chatRuntime(side);
+  return runtime ? runtime->expertAnswer(name, job) : QString{};
+}
+
 bool HarnessController::startBatch(bool side, const QVariantMap &settings) {
   return prepareExpert(side, settings, Assignment::Batch);
 }
@@ -283,7 +307,8 @@ bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
           return true;
       } else if (runtime->startExpert(*project, profile, key, resolveMcp(),
                                       resolveWorker(), spec,
-                                      completedHistory(side), error))
+                                      completedHistory(side),
+                                      mode == Assignment::Question, error))
         return true;
     }
   }

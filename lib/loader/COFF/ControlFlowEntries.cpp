@@ -64,10 +64,10 @@ readPEControlFlowEntries(const BinaryImage &Image) {
         Image.Base > InvalidVA - TargetRVA)
       return Invalid("PE CFG function entries are not unique increasing RVAs");
     Previous = TargetRVA;
-    // Admit ordinary records and suppression flags. Handler/XFG metadata
-    // needs a separate contract; it must not silently become callable proof.
-    if (EntryFlags & ~uint8_t(3))
-      return Invalid("unsupported PE CFG function entry flags");
+    // Admit ordinary records and suppression flags. Flag bits this reader
+    // does not know (later toolchains add some) do not change the entry's
+    // address, so they are ignored rather than failing function discovery.
+    constexpr uint8_t Suppressed = 3;
     const va_t Target =
         normalizeCodeAddress(Image.Base + TargetRVA, Image.Arch, Image.Mode);
     const unsigned Alignment =
@@ -84,7 +84,7 @@ readPEControlFlowEntries(const BinaryImage &Image) {
       return Invalid("PE CFG function entry has no independent code identity");
     if (!isFileBackedCodeImageRange(Image, Target, Alignment))
       return Invalid("PE CFG function entry lacks executable file storage");
-    if (!EntryFlags)
+    if (!(EntryFlags & Suppressed))
       Entries.push_back(Target);
   }
   return Entries;

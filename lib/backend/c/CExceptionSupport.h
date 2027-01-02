@@ -14,6 +14,8 @@
 #include "neverd/Common.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
+#include "neverd/loader/ExceptionCommon.h"
+#include "neverd/loader/ExceptionFunction.h"
 #include "neverd/loader/ExceptionPersonality.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -215,6 +217,13 @@ inline void noteAArch64ABISupport(const CEmitterOptions &Opts) {
     for (const std::string &File : aarch64ABISupportFiles())
       Opts.SupportFiles->insert(File);
 }
+
+/// The code range an exception annotation states for the function at
+/// \p Entry. A Mach-O compact-unwind row the linker coalesced covers several
+/// functions; LC_FUNCTION_STARTS narrows it to the one at \p Entry.
+ExceptionAddressRange exceptionAnnotationCodeRange(const BinaryImage *Image,
+                                                  va_t Entry,
+                                                  const ExceptionFunction &EH);
 
 } // namespace neverd
 

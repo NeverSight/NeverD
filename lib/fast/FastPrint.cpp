@@ -186,9 +186,11 @@ static constexpr uint16_t PartsNamedAfter = 16;
 FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
                                  const RegisterModel &Registers,
                                  const ValueGraph &Values,
-                                 const ImageNames &Names)
+                                 const ImageNames &Names,
+                                 const llvm::DenseSet<va_t> &NeverReturns)
     : ParameterReader(Image, Registers, Values), Image(Image),
-      Registers(Registers), Values(Values), Names(Names) {}
+      Registers(Registers), Values(Values), Names(Names),
+      NeverReturns(NeverReturns) {}
 
 std::string FunctionPrinter::spellRegister(uint32_t Cell) const {
   for (const auto &[Named, Name] : Registers.CellNames)
@@ -3793,6 +3795,13 @@ void FunctionPrinter::callee(const Statement &S, bool AsBits) {
   if (AsBits && Image.AArch64LinuxKernel && Flow->facts()) {
     const auto *Facts = Flow->facts()->find(S.Target, S.ThroughSlot);
     const auto *D = Facts ? Facts->Stated : nullptr;
+    // The expression still supplies x0 bits to the original instruction.
+    if (!D && !S.ThroughSlot &&
+        Flow->facts()->KernelPointerResults.contains(S.Target)) {
+      Out->push_back('(');
+      type(Registers.AddressBytes);
+      Out->push_back(')');
+    }
     unsigned Signed = 0;
     if (D && D->ResultSigned && D->Returns == StatedFunction::Result::Integer)
       Signed = D->ResultBytes;
@@ -4449,6 +4458,40 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     Others();
     break;
   }
+  case StatementKind::DeviceAccess: {
+    const bool Read = S.Opcode == NdOp::LOAD;
+    if (Read)
+      NameResults();
+    indent();
+    if (Read) {
+      if (AssignsPrimary())
+        Assign(S.Size);
+      else
+        Out->append("(void)");
+    }
+    Out->append("*(volatile ");
+    type(S.Size);
+    Out->append(" *)");
+    const auto Operands = Body->operands(S);
+    if (const auto At = Values.asConstant(Operands.front())) {
+      Out->append("0x");
+      Out->append(llvm::utohexstr(*At));
+      if (const auto Name = Image.deviceRegisterName(*At, S.Size);
+          !Name.empty()) {
+        Out->append(" /* ");
+        Out->append(Name.str());
+        Out->append(" */");
+      }
+    } else {
+      operand(Operands.front(), PrecUnary, Need::Number);
+    }
+    if (!Read) {
+      Out->append(" = ");
+      operand(Operands.back(), PrecLowest, Need::Number);
+    }
+    Out->append(";\n");
+    break;
+  }
   case StatementKind::Atomic: {
     NameResults();
     indent();
@@ -4480,6 +4523,13 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     break;
   case StatementKind::TailCall:
     indent();
+    // A jump to a known non-returning function has no result, even
+    // where a different path through this caller returns a value.
+    if (S.A == NoValue && !S.ThroughSlot && NeverReturns.contains(S.Target)) {
+      callExpression(S, /*AsBits=*/false);
+      Out->append(jumpNote(S.Target));
+      break;
+    }
     // A function that returns nothing hands back nothing of where it goes,
     // and the jump still ends the path.
     if (!Flow->returnsNothing()) {
@@ -6225,6 +6275,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       case StatementKind::Store:
       case StatementKind::Intrinsic:
       case StatementKind::Atomic:
+      case StatementKind::DeviceAccess:
         ++Written;
         break;
       default:
@@ -7754,6 +7805,10 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
 }
 
 bool FunctionPrinter::returnsPointer() const {
+  if (!Stated && Image.AArch64LinuxKernel && Flow->facts() &&
+      ResultBytes == Registers.AddressBytes &&
+      Flow->facts()->KernelPointerResults.contains(Function->Entry))
+    return true;
   return Stated && Stated->Returns == StatedFunction::Result::Integer &&
          Stated->ResultPointer && Stated->ResultBytes == Registers.AddressBytes;
 }
@@ -8411,10 +8466,16 @@ void FunctionPrinter::findPointers(
     if (Known)
       if (const RecordName Of = W.record(Known->Records); namesRecord(Of))
         return recordPointee(Of);
-    if (!(W.Seen & Other) && (W.Seen & (Byte | String)))
-      return Pointee::Byte;
-    if (const Pointee To = Numbers(W); To != Pointee::None)
+    const Pointee To = !(W.Seen & Other) && (W.Seen & (Byte | String))
+                           ? Pointee::Byte
+                           : Numbers(W);
+    if (To != Pointee::None) {
+      // A uniform access width can describe the first member alone.
+      // Keep the receiver opaque and cast only the memory access.
+      if (const auto *Arg = kernelParameter(W.Cell); Arg && Arg->RecordPointer)
+        return Pointee::Nothing;
       return To;
+    }
     return Record(W) || Taken(W) ? Pointee::Nothing : Pointee::None;
   };
   llvm::SmallVector<Pointee, 8> Points;

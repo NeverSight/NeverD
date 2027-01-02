@@ -1126,6 +1126,114 @@ TEST(X86_32_FunctionDiscovery, CallbackStoredByARelocatedImmediateIsAFunction) {
       << "a callback a relocated immediate names is a function of its own";
 }
 
+TEST(X86_32_FunctionDiscovery, AStoredFrameOwnsItsAlignedStackReload) {
+  enum class Use {
+    Stored,
+    Pushed,
+    Register,
+    Unrelocated,
+    Stale,
+    WrongOwner,
+    BadEncoding,
+    ComputedCaller,
+    AddressedReload,
+    DeadStore,
+    CalledReload,
+    NamedReload,
+    PastReturn,
+    TailJump
+  };
+  auto Detect = [](Use Kind) {
+    // The callback precedes every named function. An aligned mov inside
+    // its frame matches the same prologue as a stackless leaf.
+    std::vector<uint8_t> Text(0x60, 0x90);
+    const uint8_t Frame[] = {0x55, 0x89, 0xE5, 0x83, 0xEC, 0x20};
+    std::copy(std::begin(Frame), std::end(Frame), Text.begin());
+    const uint8_t Reload[] = {0x8B, 0x44, 0x24, 0x14, 0xC9, 0xC3};
+    std::copy(std::begin(Reload), std::end(Reload), Text.begin() + 0x10);
+    if (Kind == Use::PastReturn) {
+      Text[6] = 0xC9;
+      Text[7] = 0xC3;
+    }
+    if (Kind == Use::TailJump) {
+      Text[6] = 0xEB;
+      Text[7] = 0x08;
+    }
+
+    // Entry passes the address to a consumer through memory or the stack.
+    size_t At = 0x40;
+    if (Kind == Use::CalledReload) {
+      const uint8_t Call[] = {0xE8, 0xCB, 0xFF, 0xFF, 0xFF};
+      std::copy(std::begin(Call), std::end(Call), Text.begin() + At);
+      At += sizeof(Call);
+    }
+    if (Kind == Use::DeadStore)
+      Text[At++] = 0xC3;
+    if (Kind == Use::Pushed || Kind == Use::Register)
+      Text[At++] = Kind == Use::Pushed ? 0x68 : 0xB8;
+    else {
+      Text[At++] = 0xC7;
+      Text[At++] = 0x41;
+      Text[At++] = 0x20;
+    }
+    const va_t Operand = 0x401000 + At;
+    Text[At++] = Kind == Use::Stale ? 0x10 : 0x00;
+    Text[At++] = 0x10;
+    Text[At++] = 0x40;
+    Text[At++] = 0x00;
+    if (Kind == Use::Pushed)
+      Text[At++] = 0x58;
+    if (Kind == Use::ComputedCaller) {
+      Text[At++] = 0xFF;
+      Text[At++] = 0xE0; // jmp eax
+    }
+    const va_t Other = 0x401000 + At + 1;
+    if (Kind == Use::AddressedReload) {
+      const uint8_t Move[] = {0xB8, 0x10, 0x10, 0x40, 0};
+      std::copy(std::begin(Move), std::end(Move), Text.begin() + At);
+      At += sizeof(Move);
+    }
+    Text[At] = 0xC3;
+    BinaryImage Img = makePeText(std::move(Text));
+    Img.Entry = 0x401040;
+    if (Kind != Use::Unrelocated)
+      Img.CodeAddressRelocOperands.emplace(
+          Operand,
+          RelocatedAddressField{
+              .EncodedValue = 0x401000,
+              .TargetVA = 0x401000,
+              .Width = 4,
+              .TargetOwnerVA = Kind == Use::WrongOwner ? InvalidVA : 0x401000});
+    if (Kind == Use::BadEncoding)
+      Img.CodeAddressRelocOperands.at(Operand).EncodedValue++;
+    if (Kind == Use::AddressedReload)
+      Img.CodeAddressRelocOperands.emplace(
+          Other, RelocatedAddressField{.EncodedValue = 0x401010,
+                                       .TargetVA = 0x401010,
+                                       .Width = 4,
+                                       .TargetOwnerVA = 0x401000});
+    if (Kind == Use::NamedReload)
+      Img.Symbols.push_back(
+          Symbol{.Name = "another", .Addr = 0x401010, .IsFunc = true});
+    Decoder Dec;
+    EXPECT_TRUE(Dec.init(Arch::X86));
+    FuncDetector Detector;
+    const auto Functions = Detector.detect(Img, Dec);
+    EXPECT_TRUE(hasEntry(Functions, 0x401000));
+    EXPECT_TRUE(hasEntry(Functions, 0x401040));
+    return hasEntry(Functions, 0x401010);
+  };
+  EXPECT_FALSE(Detect(Use::Stored));
+  EXPECT_FALSE(Detect(Use::Pushed));
+  for (Use Kind : {Use::Register, Use::Unrelocated, Use::Stale, Use::WrongOwner,
+                   Use::BadEncoding, Use::ComputedCaller, Use::AddressedReload,
+                   Use::DeadStore, Use::CalledReload, Use::NamedReload,
+                   Use::PastReturn, Use::TailJump}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    EXPECT_TRUE(Detect(Kind));
+  }
+}
+
 TEST(X86_32_FunctionDiscovery, AVtableSlotConfirmsAPaddingGuess) {
   // A destructor follows its neighbour's return past int3 padding and
   // nothing calls it, so the loader only guesses its start.  A vtable in

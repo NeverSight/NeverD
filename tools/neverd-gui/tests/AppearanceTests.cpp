@@ -2066,10 +2066,12 @@ private slots:
     theme.setChoice(Theme::Choice(choice));
     theme.apply();
     QStringList history;
+    // The full name must overflow even with the narrower Windows font.
+    const auto scope =
+        QStringLiteral("module::document::selection_controller::").repeated(3);
     for (int i = 1; i <= 20; ++i)
-      history << QStringLiteral("module::document::selection_controller::"
-                                "restore_selection_at_cursor+0x%1")
-                     .arg(16 * i, 2, 16);
+      history << scope + QStringLiteral("restore_selection_at_cursor+0x%1")
+                             .arg(16 * i, 2, 16);
     QSettings().setValue("jump/history", history);
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
@@ -2163,6 +2165,99 @@ private slots:
                                  QTest::currentDataTag() + ".png"));
     QCOMPARE(paper.pixelColor(4, 4), paper.pixelColor(paper.width() - 5, 4));
     QVERIFY(hint->text().isEmpty());
+  }
+
+  void jumpHistoryKeepsTheWholeHintVisible_data() { addThemeChoices(); }
+
+  void jumpHistoryKeepsTheWholeHintVisible() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
+      QSettings().remove("jump/history");
+      theme.setChoice(previous);
+    });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QSettings().setValue("jump/history", QStringList{"main", "main+16"});
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    JumpDialog dialog(session, space, std::nullopt);
+    auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
+    auto *panes = dialog.findChild<QSplitter *>();
+    auto *input = dialog.findChild<QLineEdit *>("jumpInput");
+    QVERIFY(hint && panes && input);
+    auto large = hint->font();
+    large.setPixelSize(2 * QFontInfo(large).pixelSize());
+    hint->setFont(large);
+    dialog.resize(760, 340);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    panes->setSizes({520, 180});
+    dialog.resize(760, 1);
+    QCoreApplication::processEvents();
+    auto *viewport = hint->parentWidget();
+    const auto needed = [=] { return hint->heightForWidth(viewport->width()); };
+    QVERIFY(needed() > hint->fontMetrics().height());
+    QTRY_VERIFY(viewport->height() >= needed());
+    QTRY_VERIFY(hint->height() >= hint->heightForWidth(hint->width()));
+    // The viewport can grow before its splitter or the outer window.
+    // Check the visible lines, not just the child's requested geometry.
+    QTRY_VERIFY(hint->visibleRegion().boundingRect().height() >= needed());
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(dialog.grab().save(captures + "/jump-wrapped-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    const int narrow = dialog.minimumHeight();
+    panes->setSizes({250, 450});
+    QTRY_VERIFY(dialog.minimumHeight() < narrow);
+    QCOMPARE(dialog.focusWidget(), input);
+  }
+
+  void jumpHistoryReservesThePendingAddress_data() { addThemeChoices(); }
+
+  void jumpHistoryReservesThePendingAddress() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
+      QSettings().remove("jump/history");
+      theme.setChoice(previous);
+    });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QSettings().setValue("jump/history", QStringList{"main", "main+16"});
+    // No worker: inspect the interval after Down and before an address
+    // can be displayed. The resolved layout is checked by the workbench.
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    JumpDialog dialog(session, space, std::nullopt);
+    auto *input = dialog.findChild<QLineEdit *>("jumpInput");
+    auto *status = dialog.findChild<QLabel *>("jumpStatus");
+    auto *address = dialog.findChild<QLabel *>("jumpTarget");
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(input && status && address && buttons);
+    dialog.resize(340, 420);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTest::keyClick(input, Qt::Key_Down);
+    QCOMPARE(status->text(), "1 / 2");
+    QVERIFY(!address->isVisible() && address->text().isEmpty());
+    QTRY_VERIFY(status->geometry().bottom() < buttons->geometry().top());
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QCoreApplication::processEvents();
+      QVERIFY(dialog.grab().save(captures + "/jump-pending-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    const auto position = status->geometry();
+    QTest::keyClick(input, Qt::Key_Down);
+    QCOMPARE(status->text(), "2 / 2");
+    QCoreApplication::processEvents();
+    QCOMPARE(status->geometry(), position);
+    QCOMPARE(dialog.focusWidget(), input);
+    QVERIFY(input->text().isEmpty());
   }
 
   void clearJumpHistoryFromTheList() {
@@ -2548,6 +2643,161 @@ private slots:
             dialog.layout()->totalHeightForWidth(dialog.width()));
   }
 
+  void mapQuestionComparesBuilds_data() { addThemeChoices(); }
+
+  void mapQuestionComparesBuilds() {
+    QFETCH(int, choice);
+    const auto direction = QGuiApplication::layoutDirection();
+    const auto restoreDirection = qScopeGuard(
+        [direction] { QGuiApplication::setLayoutDirection(direction); });
+    QTranslator translation, qt;
+    const auto catalog = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+    if (!catalog.isEmpty()) {
+      QVERIFY(translation.load(catalog));
+      QVERIFY(QCoreApplication::installTranslator(&translation));
+      const QLocale locale(translation.language());
+      if (qt.load(locale, QStringLiteral("qtbase"), QStringLiteral("_"),
+                  QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
+        QVERIFY(QCoreApplication::installTranslator(&qt));
+      // As in applyLanguage, use the catalog's direction even if the
+      // platform does not provide Qt's own translation.
+      QGuiApplication::setLayoutDirection(locale.textDirection());
+    }
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    const auto path = QStringLiteral("/Canvas/build/release/Gallery.map");
+    QJsonObject reference{
+        {"path", path},
+        {"match", "mismatch"},
+        {"reason", "stamp"},
+        {"stamp", QJsonObject{{"map", "20261221"}, {"image", "20261225"}}},
+        {"dialect", "lld"},
+        {"functions", 12},
+        {"names", QJsonArray{"Canvas", "Gallery"}}};
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    // Capture the actual reading size. The separate single-label stress
+    // test below is not representative of an open dialog at startup.
+    const auto check = [&](MapPromptDialog &dialog, const QString &name) {
+      auto *yes = dialog.findChild<QPushButton *>("yes");
+      auto *no = dialog.findChild<QPushButton *>("no");
+      auto *summary = dialog.findChild<QLabel *>("description");
+      auto *title = dialog.findChild<QLabel *>("question");
+      QVERIFY(yes && no && summary && title);
+      QCOMPARE(no->text(), MapPromptDialog::tr("Skip MAP"));
+      QCOMPARE(QFontInfo(summary->font()).pixelSize(),
+               QFontInfo(title->font()).pixelSize());
+      QVERIFY(title->font().weight() > summary->font().weight());
+      QVERIFY(summary->text().contains("12"));
+      QCOMPARE(summary->toolTip(), QStringLiteral("Canvas\nGallery"));
+      for (const auto *button : {no, yes}) {
+        QVERIFY(button->accessibleDescription().contains(
+            QDir::toNativeSeparators(path)));
+        QVERIFY(button->accessibleDescription().contains(summary->toolTip()));
+        QVERIFY(button->width() >= button->sizeHint().width());
+        QVERIFY(dialog.rect().contains(
+            button->mapTo(&dialog, button->rect().bottomRight())));
+      }
+      for (auto *label : dialog.findChildren<QLabel *>())
+        if (label->isVisible() && label->wordWrap())
+          QVERIFY2(label->height() >= label->heightForWidth(label->width()),
+                   qPrintable(label->objectName()));
+      if (!folder.isEmpty()) {
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(dialog.grab().save(folder + "/map-" + name + "-" +
+                                   QTest::currentDataTag() + ".png"));
+      }
+    };
+    MapPromptDialog dialog(reference);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *no = dialog.findChild<QPushButton *>("no");
+    QVERIFY(no && no->isDefault());
+    auto *yes = dialog.findChild<QPushButton *>("yes");
+    auto *map = dialog.findChild<QLabel *>("mapStamp");
+    auto *input = dialog.findChild<QLabel *>("inputStamp");
+    QVERIFY(yes && map && input);
+    QCOMPARE(yes->text(), MapPromptDialog::tr("Load anyway"));
+    QVERIFY(map->text().contains("20261221"));
+    QVERIFY(input->text().contains("20261225"));
+    for (auto *answer : {no, yes}) {
+      QVERIFY(answer->accessibleDescription().contains(map->accessibleName()));
+      QVERIFY(
+          answer->accessibleDescription().contains(input->accessibleName()));
+    }
+    QCOMPARE(map->x(), input->x());
+    QCOMPARE(map->width(), input->width());
+    QVERIFY(map->width() >= map->fontMetrics().horizontalAdvance(map->text()));
+    auto *owner = dialog.findChild<QLabel *>("mapStampLabel");
+    QVERIFY(owner);
+    if (dialog.isRightToLeft())
+      QVERIFY(owner->x() > map->geometry().right());
+    else
+      QVERIFY(owner->geometry().right() < map->x());
+    QVERIFY(map->geometry().bottom() < input->y());
+    check(dialog, "stamp");
+    QTest::keyClick(no, Qt::Key_Return);
+    QVERIFY(!dialog.isVisible());
+    QCOMPARE(dialog.result(), int(QDialog::Rejected));
+
+    reference["reason"] = "section";
+    reference["section"] = QJsonObject{
+        {"name", ".text"},
+        {"map", QJsonObject{{"address", "0x4000"}, {"size", "128"}}},
+        {"image", QJsonObject{{"address", "0x4800"}, {"size", "512"}}}};
+    MapPromptDialog section(reference);
+    section.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&section));
+    check(section, "section");
+    auto *placement = section.findChild<QLabel *>("mapExtent");
+    auto *actual = section.findChild<QLabel *>("inputExtent");
+    QVERIFY(placement && actual);
+    QVERIFY(placement->text().contains("0x4000"));
+    QVERIFY(placement->text().contains("128"));
+    QVERIFY(actual->text().contains("0x4800"));
+    QVERIFY(actual->text().contains("512"));
+    section.hide();
+
+    const QString longName = QStringLiteral(".gallery_") + QString(128, u'x') +
+                             QStringLiteral("_end");
+    auto placements = reference.value("section").toObject();
+    placements["name"] = longName;
+    reference["section"] = placements;
+    MapPromptDialog named(reference);
+    named.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&named));
+    auto *name = named.findChild<QLabel *>("sectionName");
+    QVERIFY(name && name->text().contains(QChar(0x2026)));
+    QVERIFY(name->toolTip().contains(longName));
+    QCOMPARE(named.width(), section.width());
+    auto *skip = named.findChild<QPushButton *>("no");
+    QVERIFY(skip && skip->accessibleDescription().contains(longName));
+    named.hide();
+
+    reference["reason"] = "outside";
+    reference["outside"] = 3;
+    MapPromptDialog outside(reference);
+    outside.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&outside));
+    check(outside, "outside");
+    auto *count = outside.findChild<QLabel *>("outsideCode");
+    QVERIFY(count && count->text().contains("3") &&
+            count->text().contains("12"));
+    outside.hide();
+    reference["match"] = "verified";
+    MapPromptDialog verified(reference);
+    verified.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&verified));
+    check(verified, "verified");
+    auto *load = verified.findChild<QPushButton *>("yes");
+    QVERIFY(load && load->isDefault());
+    QCOMPARE(load->text(), MapPromptDialog::tr("Load MAP"));
+    QTest::keyClick(load, Qt::Key_Return);
+    QCOMPARE(verified.result(), int(QDialog::Accepted));
+  }
+
   void loadQuestionRefitsAnOpenWarning_data() { addThemeChoices(); }
   void loadQuestionRefitsAnOpenWarning() {
     QFETCH(int, choice);
@@ -2576,16 +2826,17 @@ private slots:
     auto large = original;
     large.setPixelSize(22);
     warning->setFont(large);
-    QCoreApplication::processEvents();
+    // On Cocoa the native resize can arrive after the layout request.
+    QTRY_COMPARE_GE(warning->height(),
+                    warning->heightForWidth(warning->width()));
+    QTRY_COMPARE_GE(dialog.height(),
+                    dialog.layout()->totalHeightForWidth(dialog.width()));
     const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     if (!folder.isEmpty()) {
       QVERIFY(QDir().mkpath(folder));
       QVERIFY(dialog.grab().save(folder + "/map-large-" +
                                  QTest::currentDataTag() + ".png"));
     }
-    QCOMPARE_GE(warning->height(), warning->heightForWidth(warning->width()));
-    QCOMPARE_GE(dialog.height(),
-                dialog.layout()->totalHeightForWidth(dialog.width()));
     QVERIFY(no->isDefault());
     warning->setFont(original);
     QTRY_COMPARE(dialog.height(), height);
@@ -5114,9 +5365,32 @@ private slots:
       format->hidePopup();
     }
     format->setCurrentIndex(format->count() - 1);
-    dialog.setLayoutDirection(Qt::RightToLeft);
+    // The title of a field and the status beside its glyph belong on the
+    // leading edge of the form, even when the text runs the other way.
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog.setLayoutDirection(direction);
+      const auto edge =
+          direction == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft;
+      for (auto *label : dialog.findChildren<QLabel *>()) {
+        if (label != status && label->buddy() != start &&
+            label->buddy() != end && label->buddy() != format)
+          continue;
+        for (const auto script : {Qt::LeftToRight, Qt::RightToLeft})
+          QVERIFY(QStyle::visualAlignment(script, label->alignment())
+                      .testFlag(edge));
+      }
+    }
+    QTRY_COMPARE(start->x(), preview->x());
+    if (!captures.isEmpty())
+      capture(&dialog, "mirrored");
+    const auto wide = dialog.size();
     dialog.resize(1, 1);
     preview->setFocus(Qt::TabFocusReason);
+    // Wrap the entire group instead of leaving one address beside its
+    // caption and the next below, with different available widths.
+    QTRY_COMPARE(start->width(), preview->width());
+    QCOMPARE(end->width(), start->width());
+    QCOMPARE(format->width(), start->width());
     QTRY_VERIFY(format->width() >= format->sizeHint().width());
     QTRY_VERIFY(status->height() >= status->heightForWidth(status->width()));
     if (!captures.isEmpty())
@@ -5138,6 +5412,11 @@ private slots:
     const QWidget *fields[] = {start, end, format};
     for (const auto *field : fields)
       QVERIFY(field->height() >= field->minimumSizeHint().height());
+    dialog.resize(wide);
+    QTRY_VERIFY(start->width() < preview->width());
+    QTRY_COMPARE(start->width(), end->width());
+    QTRY_COMPARE(end->width(), format->width());
+    QCOMPARE(dialog.focusWidget(), preview);
   }
 
   void exportRangeFeedbackFollowsTheInvalidBound() {
@@ -5492,13 +5771,16 @@ private slots:
     header->resizeSection(0, 164);
     header->setSortIndicatorShown(true);
     header->setSortIndicator(0, Qt::AscendingOrder);
+    // Deliver pointer events through the window. Moving the system cursor
+    // need not produce a hover event before the next section grab on Cocoa.
+    auto *window = view.windowHandle();
     const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
       view.setLayoutDirection(direction);
       const auto middle = [&](int column) {
-        return QPoint(header->sectionViewportPosition(column) +
-                          header->sectionSize(column) / 2,
-                      face->height() / 2);
+        const int x = header->sectionViewportPosition(column) +
+                      header->sectionSize(column) / 2;
+        return face->mapTo(&view, QPoint(x, face->height() / 2));
       };
       const auto section = [&] {
         return face
@@ -5507,26 +5789,26 @@ private slots:
             .toImage();
       };
       header->setSectionsClickable(false);
-      QTest::mouseMove(face, middle(0));
+      QTest::mouseMove(window, middle(0));
       const auto fixed = section();
-      QTest::mouseMove(face, middle(1));
+      QTest::mouseMove(window, middle(1));
       QCOMPARE(section(), fixed);
       header->setSectionsClickable(true);
-      QTest::mouseMove(face, middle(0));
+      QTest::mouseMove(window, middle(0));
       const auto idle = section();
-      QTest::mouseMove(face, middle(1));
+      QTest::mouseMove(window, middle(1));
       const auto hover = section();
       QVERIFY(hover != idle);
       QCOMPARE(header->sortIndicatorSection(), 0);
       if (!captures.isEmpty() && direction == Qt::LeftToRight)
         QVERIFY(view.grab().save(captures + "/headings-" +
                                  QTest::currentDataTag() + ".png"));
-      QTest::mousePress(face, Qt::LeftButton, {}, middle(1));
+      QTest::mousePress(window, Qt::LeftButton, {}, middle(1));
       const auto pressed = section();
-      QTest::mouseRelease(face, Qt::LeftButton, {}, middle(1));
+      QTest::mouseRelease(window, Qt::LeftButton, {}, middle(1));
       QVERIFY(pressed != hover);
       QCOMPARE(header->sortIndicatorSection(), 1);
-      QTest::mouseMove(face, middle(2));
+      QTest::mouseMove(window, middle(2));
       QVERIFY(section() != idle);
       header->setSortIndicator(0, Qt::AscendingOrder);
       QCOMPARE(section(), idle);

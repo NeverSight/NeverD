@@ -10,11 +10,11 @@
 //===----------------------------------------------------------------------===//
 
 #include "../NeverDCLI.h"
+#include "../NeverDObjectOutput.h"
 
 #include "neverd/object/Limits.h"
 #include "neverd/sdk/NeverDCAPIObjectInspector.h"
 
-#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/JSON.h"
@@ -29,17 +29,9 @@ using namespace llvm;
 namespace neverd::cli {
 namespace {
 
-cl::opt<bool> HeaderRows("headers", cl::desc("Show the file headers"),
-                         cl::sub(ObjdumpCmd));
-cl::opt<bool> SectionRows("sections", cl::desc("Show the section table"),
-                          cl::sub(ObjdumpCmd));
-cl::opt<bool> SymbolRows("symbols", cl::desc("Show the symbol tables"),
-                         cl::sub(ObjdumpCmd));
-cl::opt<bool> RelocationRows("relocations", cl::desc("Show relocation records"),
-                             cl::sub(ObjdumpCmd));
-cl::opt<bool> SegmentRows("segments",
-                          cl::desc("Show segments or program headers"),
-                          cl::sub(ObjdumpCmd));
+#define NEVERD_OBJECT_TABLE(Option, ID, Help)                                  \
+  cl::opt<bool> Option(ID, cl::desc(Help), cl::sub(ObjdumpCmd));
+#include "../NeverDObjectTables.def"
 cl::list<std::string> Tables("table",
                              cl::desc("Select a named structure table"),
                              cl::sub(ObjdumpCmd));
@@ -89,7 +81,8 @@ UnsignedNumericOption Offset("offset", cl::desc("First matching row"),
                              cl::sub(ObjdumpCmd));
 UnsignedNumericOption Limit("limit",
                             cl::desc("Number of rows per table (1-256)"),
-                            cl::init(100), cl::sub(ObjdumpCmd));
+                            cl::init(object::limits::kPageSize),
+                            cl::sub(ObjdumpCmd));
 cl::opt<bool> Extract("extract",
                       cl::desc("Extract the selected member to a new file"),
                       cl::sub(ObjdumpCmd));
@@ -104,16 +97,13 @@ cl::opt<bool> ApplyPlan("apply",
                         cl::desc("Validate the plan and save a new file"),
                         cl::sub(ObjeditCmd));
 
-volatile std::sig_atomic_t Interrupted = 0;
-void interrupt(int) { Interrupted = 1; }
-
 Expected<json::Object> inspect(const json::Object &Request) {
   const auto Settings =
       formatv("{0}", json::Value(json::Object(Request))).str();
   std::unique_ptr<const char, decltype(&neverd_free_string)> Raw(
       neverd_object_inspector_json_v1(
           InputFile.c_str(), Settings.c_str(),
-          [](void *) -> int { return Interrupted != 0; }, nullptr),
+          [](void *) -> int { return objectInspectionInterrupted(); }, nullptr),
       neverd_free_string);
   if (!Raw)
     return createStringError(inconvertibleErrorCode(),
@@ -125,86 +115,6 @@ Expected<json::Object> inspect(const json::Object &Request) {
     return std::move(*Object);
   return createStringError(inconvertibleErrorCode(),
                            "Invalid object inspector report");
-}
-
-bool succeeded(const json::Object &Report) {
-  return Report.getString("status") == "ok";
-}
-
-void printJSON(json::Object Report) {
-  outs() << formatv("{0:2}\n", json::Value(std::move(Report)));
-}
-
-void printTable(const json::Object &Page) {
-  const auto *Rows = Page.getArray("rows");
-  if (!Rows)
-    return;
-  if (const auto Table = Page.getString("table"); Table && !Table->empty())
-    outs() << *Table << " (" << Page.getInteger("total").value_or(0) << ")\n";
-  for (const auto &Value : *Rows) {
-    const auto *Row = Value.getAsObject();
-    outs() << "  " << Row->getString("name").value_or("") << "\t"
-           << Row->getString("value").value_or("") << "\t"
-           << Row->getString("id").value_or("");
-    for (const auto Key : {"encoding", "target"}) {
-      if (auto *Spans = Row->getArray(Key)) {
-        for (const auto &Loc : *Spans) {
-          const auto *Span = Loc.getAsObject();
-          outs() << "  " << Key << " " << Span->getString("kind").value_or("")
-                 << " " << Span->getString("start").value_or("") << "+"
-                 << Span->getString("size").value_or("");
-          if (const auto Source = Span->getString("source");
-              Source && !Source->empty())
-            outs() << " [" << *Source << "]";
-        }
-      }
-    }
-    if (const auto State = Row->getString("status"); State && *State != "ok")
-      outs() << "  (" << *State << ")";
-    outs() << '\n';
-  }
-  if (const auto *Diagnostics = Page.getArray("diagnostics"))
-    for (const auto &Item : *Diagnostics)
-      if (const auto *Diagnostic = Item.getAsObject())
-        outs() << "  " << Diagnostic->getString("code").value_or("") << ": "
-               << Diagnostic->getString("message").value_or("") << '\n';
-}
-
-int emitReport(Expected<json::Object> Result, bool AsJSON) {
-  if (!Result) {
-    logAllUnhandledErrors(Result.takeError(), errs());
-    return 1;
-  }
-  const bool OK = succeeded(*Result);
-  if (AsJSON) {
-    printJSON(std::move(*Result));
-  } else if (const auto *Diagnostic = Result->getObject("diagnostic")) {
-    errs() << Diagnostic->getString("code").value_or("error") << ": "
-           << Diagnostic->getString("message").value_or("") << '\n';
-  } else if (const auto Hex = Result->getString("bytes")) {
-    outs() << *Hex << '\n';
-  } else if (const auto *Summary = Result->getObject("summary")) {
-    outs() << Summary->getString("format").value_or("") << " "
-           << Summary->getString("profile").value_or("") << " "
-           << Summary->getString("architecture").value_or("") << " ("
-           << Summary->getString("file_size").value_or("") << " bytes)\n";
-    if (auto *Pages = Result->getArray("pages")) {
-      for (const auto &Page : *Pages)
-        printTable(*Page.getAsObject());
-    } else {
-      printTable(*Result);
-      if (Result->getString("table").value_or("").empty())
-        if (auto *Choices = Result->getArray("tables"))
-          for (const auto &Value : *Choices) {
-            const auto *Table = Value.getAsObject();
-            outs() << "  " << Table->getString("id").value_or("") << "\t"
-                   << Table->getString("name").value_or("") << '\n';
-          }
-    }
-  } else {
-    printJSON(std::move(*Result));
-  }
-  return OK ? 0 : 2;
 }
 
 bool configureInput(json::Object &Request) {
@@ -253,14 +163,14 @@ bool configureInput(json::Object &Request) {
 } // namespace
 
 int runObjdump() {
-  auto Previous = std::signal(SIGINT, interrupt);
+  auto Previous = std::signal(SIGINT, interruptObjectInspection);
   auto Restore = scope_exit([&] { std::signal(SIGINT, Previous); });
   json::Object Request;
   if (!configureInput(Request))
     return 1;
   if (Capabilities) {
     Request["action"] = "capabilities";
-    return emitReport(inspect(Request), /*AsJSON=*/true);
+    return emitObjectReport(inspect(Request), /*AsJSON=*/true);
   }
   if (InputFile.empty()) {
     errs() << "An input file is required for inspection\n";
@@ -277,7 +187,7 @@ int runObjdump() {
     // own members (the media table).
     if (!Tables.empty())
       Request["table"] = Tables.front();
-    return emitReport(inspect(Request), /*AsJSON=*/true);
+    return emitObjectReport(inspect(Request), /*AsJSON=*/true);
   }
   if (!OutputFile.empty()) {
     errs() << "Specify --extract to use -o\n";
@@ -288,7 +198,7 @@ int runObjdump() {
     Request["action"] = "bytes";
     Request["range"] =
         json::Object{{"kind", "file"}, {"start", Start}, {"size", Size}};
-    return emitReport(inspect(Request), JsonOutput);
+    return emitObjectReport(inspect(Request), JsonOutput);
   }
   if (!Range.empty()) {
     const auto [Kind, Bounds] = StringRef(Range).split(':');
@@ -306,48 +216,18 @@ int runObjdump() {
   if (!Sort.empty())
     Request["sort"] = Sort.getValue();
   Request["descending"] = Descending.getValue();
-  std::vector<std::string> Selected;
-  for (const auto [Enabled, Name] :
-       {std::pair{HeaderRows.getValue(), "headers"},
-        std::pair{SectionRows.getValue(), "sections"},
-        std::pair{SegmentRows.getValue(), "segments"},
-        std::pair{SymbolRows.getValue(), "symbols"},
-        std::pair{RelocationRows.getValue(), "relocations"}})
-    if (Enabled)
-      Selected.emplace_back(Name);
-  for (const auto &Table : Tables)
-    if (!llvm::is_contained(Selected, Table))
-      Selected.push_back(Table);
-  if (Selected.empty() && (!Section.empty() || !Segment.empty()))
-    Selected.push_back(!Section.empty() ? "sections" : "segments");
-  if (Selected.size() <= 1) {
-    if (!Selected.empty())
-      Request["table"] = Selected.front();
-    return emitReport(inspect(Request), JsonOutput);
-  }
-  json::Array Pages;
-  json::Object Combined;
-  for (const auto &Table : Selected) {
-    Request["table"] = Table;
-    auto Page = inspect(Request);
-    if (!Page || !succeeded(*Page))
-      return emitReport(std::move(Page), JsonOutput);
-    if (Combined.empty()) {
-      Combined = json::Object{{"schema_version", 1},
-                              {"status", "ok"},
-                              {"summary", *Page->get("summary")},
-                              {"tables", *Page->get("tables")}};
-    }
-    Page->erase("summary");
-    Page->erase("tables");
-    Pages.push_back(std::move(*Page));
-  }
-  Combined["pages"] = std::move(Pages);
-  return emitReport(std::move(Combined), JsonOutput);
+  ObjectTableSelection Selected;
+#define NEVERD_OBJECT_TABLE(Option, ID, Help)                                  \
+  Selected.Option = Option.getValue();
+#include "../NeverDObjectTables.def"
+  Selected.Named.assign(Tables.begin(), Tables.end());
+  Selected.apply(Request);
+  return emitObjectReport(inspect(Request), JsonOutput,
+                          Request.get("tables") != nullptr);
 }
 
 int runObjedit() {
-  auto Previous = std::signal(SIGINT, interrupt);
+  auto Previous = std::signal(SIGINT, interruptObjectInspection);
   auto Restore = scope_exit([&] { std::signal(SIGINT, Previous); });
   json::Object Request;
   if (!configureInput(Request))
@@ -390,7 +270,7 @@ int runObjedit() {
     if (ApplyPlan)
       Request["output"] = OutputFile.getValue();
   }
-  return emitReport(inspect(Request), /*AsJSON=*/true);
+  return emitObjectReport(inspect(Request), /*AsJSON=*/true);
 }
 
 } // namespace neverd::cli

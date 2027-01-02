@@ -322,6 +322,9 @@ struct BinaryImage {
   /// An AArch32 image of a system whose routines take floating arguments in
   /// the VFP registers (AAPCS-VFP), where no ELF header says so.
   bool ARMFloatsInVFPRegisters = false;
+  /// Set only for validated Game Boy Advance cartridges and downloads.
+  /// The platform can overlay ordinary file addresses with device registers.
+  bool ARMGameBoyAdvance = false;
   /// Entry, function-symbol, and validated instruction-relocation evidence
   /// identifies one exact instruction address. It does not authorize decoding
   /// the rest of a function in that mode when mapping symbols are absent.
@@ -1104,21 +1107,44 @@ struct BinaryImage {
       return Sym.IsBoundaryGuess && isSynthesizedFuncName(Sym.Name);
     };
     std::set<va_t> Guesses;
+    auto Hint = Guesses.end();
     for (const auto &Sym : Symbols)
       if (Guessed(Sym))
-        Guesses.insert(Sym.Addr);
+        Hint = std::next(Guesses.insert(Hint, Sym.Addr));
     // Most images have no guesses, and those that do have few: drop the
     // confirmed ones rather than collecting every confirmed address.
     if (Guesses.empty())
       return Guesses;
-    for (const auto &Sym : Symbols)
-      if (!Guessed(Sym))
-        Guesses.erase(Sym.Addr);
+    // Merge the guesses with the sorted code ranges and with any ordered
+    // part of the symbol table. An earlier address can only remove an
+    // element behind Next, so even an out-of-order alias keeps it valid.
+    const auto Confirm = [&](const auto &Items, auto Address, auto Proves) {
+      auto Next = Guesses.begin();
+      va_t Last = 0;
+      for (const auto &Item : Items) {
+        const va_t Addr = Address(Item);
+        if (Addr < Last) {
+          if (Proves(Item))
+            Guesses.erase(Addr);
+          continue;
+        }
+        Last = Addr;
+        while (Next != Guesses.end() && *Next < Addr)
+          ++Next;
+        if (Next != Guesses.end() && *Next == Addr && Proves(Item))
+          Next = Guesses.erase(Next);
+      }
+    };
+    Confirm(
+        Symbols, [](const Symbol &Sym) { return Sym.Addr; },
+        [&](const Symbol &Sym) { return !Guessed(Sym); });
     for (const auto &Exported : Exports)
       Guesses.erase(Exported.Addr);
-    for (const auto &[Start, End] : KnownCodeRanges)
-      if (Guesses.count(Start) && !isFunctionContinuationAt(Start))
-        Guesses.erase(Start);
+    Confirm(
+        KnownCodeRanges, [](const auto &Range) { return Range.first; },
+        [&](const auto &Range) {
+          return !isFunctionContinuationAt(Range.first);
+        });
     if (!CodeNamedFunctionStarts.empty())
       for (auto It = Guesses.begin(); It != Guesses.end();)
         It =
@@ -1334,6 +1360,14 @@ struct BinaryImage {
         return &Seg;
     return nullptr;
   }
+
+  /// True if any byte can be supplied by a device on this platform,
+  /// even when file bytes are also available at the same address.
+  bool mayAccessDeviceMemory(va_t Addr, uint64_t Width) const;
+
+  /// The register covered exactly by this access, or empty if the device,
+  /// width or register identity is unknown. This is a display name only.
+  llvm::StringRef deviceRegisterName(va_t Addr, uint64_t Width) const;
 
   /// Whether the \p Width bytes at \p Addr keep, once loading is done, what
   /// the loader left there: they lie in a read-only segment, in one the
@@ -1911,19 +1945,55 @@ struct BinaryImage {
                : StackEntryKind::Call;
   }
 
+private:
+  /// Test a nondecreasing sequence of addresses from this image. A merge
+  /// can rule out most continuations without two independent lookups per
+  /// entry. Leave every possible hit to the ordinary ownership checks.
+  auto orderedContinuationTest(size_t Count) const {
+    const auto &Ranges = ExceptionMetadata.PossibleContinuations;
+    // Use point queries for sparse reads, manually supplied indexes and
+    // instruction modes in which an address may have two spellings.
+    const bool Merge = Ranges && Ranges->size() <= Count &&
+                       ContinuationCodeStarts.size() <= Count &&
+                       normalizeCodeAddress(1, Arch, Mode) == 1;
+    return [this, Merge, Code = ContinuationCodeStarts.begin(),
+            Range = size_t{0}](va_t Addr) mutable {
+      if (Merge) {
+        const auto &Starts = *ExceptionMetadata.PossibleContinuations;
+        while (Code != ContinuationCodeStarts.end() && *Code < Addr)
+          ++Code;
+        while (Range < Starts.size() && Starts[Range].Begin < Addr)
+          ++Range;
+        if ((Code == ContinuationCodeStarts.end() || *Code != Addr) &&
+            (Range == Starts.size() || Starts[Range].Begin != Addr))
+          return false;
+      }
+      return isFunctionContinuationAt(Addr);
+    };
+  }
+
+public:
   /// The function symbols, sorted by address.  A symbol naming a fragment
   /// that continues another function (ContinuationCodeStarts, GCC's
   /// `foo.cold`) names no function.
   std::vector<const Symbol *> getFunctionSymbols() const {
     std::vector<const Symbol *> Result;
     for (const auto &Sym : Symbols)
-      if (Sym.IsFunc && !isFunctionContinuationAt(Sym.Addr))
+      if (Sym.IsFunc)
         Result.push_back(&Sym);
     // Aliases of one address keep their symbol table order, so the name a
     // function is listed under never depends on how many others exist.
-    std::stable_sort(
-        Result.begin(), Result.end(),
-        [](const Symbol *A, const Symbol *B) { return A->Addr < B->Addr; });
+    const auto Before = [](const Symbol *A, const Symbol *B) {
+      return A->Addr < B->Addr;
+    };
+    if (!std::is_sorted(Result.begin(), Result.end(), Before))
+      std::stable_sort(Result.begin(), Result.end(), Before);
+    auto Continues = orderedContinuationTest(Result.size());
+    size_t Kept = 0;
+    for (const Symbol *Sym : Result)
+      if (!Continues(Sym->Addr))
+        Result[Kept++] = Sym;
+    Result.resize(Kept);
     return Result;
   }
 
@@ -2263,13 +2333,13 @@ struct BinaryImage {
   getFunctionMetadataEnd(va_t Entry,
                          const ExecutableCodeOwnerIndex *Index = nullptr) const;
 
-  /// Shared structural admission for an independent entry. This supplies no
-  /// function identity, ABI or instruction semantics by itself.
-  bool isFunctionEntryCandidateAt(
-      va_t Addr, const ExecutableCodeOwnerIndex *Index = nullptr) const {
+private:
+  template <typename ContinuationTest>
+  bool admitsFunctionEntry(va_t Addr, const ExecutableCodeOwnerIndex *Index,
+                           ContinuationTest &&Continues) const {
     const va_t Normalized = normalizeCodeAddress(Addr, Arch, Mode);
     if (ppc64GlobalEntry(Normalized) != Normalized ||
-        DataInCode.count(Normalized) || isFunctionContinuationAt(Addr) ||
+        DataInCode.count(Normalized) || Continues(Addr) ||
         !hasExecutableCodeOwnerAt(Normalized, Index))
       return false;
     if (isMIPS(Arch)) {
@@ -2288,6 +2358,28 @@ struct BinaryImage {
       return Normalized % (IsARM ? 4 : 2) == 0;
     }
     return true;
+  }
+
+public:
+  /// Shared structural admission for an independent entry. This supplies no
+  /// function identity, ABI or instruction semantics by itself.
+  bool isFunctionEntryCandidateAt(
+      va_t Addr, const ExecutableCodeOwnerIndex *Index = nullptr) const {
+    return admitsFunctionEntry(
+        Addr, Index, [this](va_t A) { return isFunctionContinuationAt(A); });
+  }
+
+  /// Nonzero primary unwind entries that pass the same structural checks
+  /// as an individual candidate. The exception index orders these starts.
+  std::vector<va_t> getPrimaryFunctionEntryCandidates() const {
+    const auto &Entries = ExceptionMetadata.PrimaryFunctionEntries;
+    auto Continues = orderedContinuationTest(Entries.size());
+    std::vector<va_t> Result;
+    Result.reserve(Entries.size());
+    for (va_t Addr : Entries)
+      if (Addr && admitsFunctionEntry(Addr, nullptr, Continues))
+        Result.push_back(Addr);
+    return Result;
   }
 
   /// A mode-tagged address and its instruction VA have the same owner.

@@ -1,4 +1,5 @@
-# Standalone CLI archives omit Qt, Harness GUI and the signature tree.
+# Standalone CLI archives include the Harness terminal workspace and its runtime.
+# They omit the GUI applications and the signature tree.
 function(_neverd_cli_msvc_runtime_args output arch)
   # Use the same runtime libraries as the desktop installer, without adding
   # install rules or changing the desktop installation settings.
@@ -138,6 +139,12 @@ if(TARGET neverd)
     set(_neverd_cli_stage_commands COMMAND "${CMAKE_COMMAND}" -P "${_neverd_cli_stage_script}")
   endif()
 
+  set(_neverd_cli_terminal_targets)
+  set(_neverd_cli_terminal_args)
+  if(TARGET neverd-harness-tui)
+    set(_neverd_cli_terminal_targets neverd-harness-tui neverd-harness)
+    set(_neverd_cli_terminal_args --require-tui)
+  endif()
   add_custom_target(neverd-cli-archive
     ${_neverd_cli_stage_commands}
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/package_cli.py"
@@ -146,7 +153,8 @@ if(TARGET neverd)
       --platform "${_neverd_cli_platform}"
       --output "${CMAKE_BINARY_DIR}/dist"
       ${_neverd_cli_runtime_args}
-    DEPENDS neverd
+      ${_neverd_cli_terminal_args}
+    DEPENDS neverd ${_neverd_cli_terminal_targets}
     USES_TERMINAL
     VERBATIM)
 endif()
