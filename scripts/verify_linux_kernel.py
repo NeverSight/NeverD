@@ -390,6 +390,81 @@ def check_dma_masks(request, arch, records, explicit=None):
             "address_bits": layout["address_bits"], "sync_bit": sync, "entries": entries}
 
 
+def device_ref_layout(kernel, arch, records, offsets):
+    """Return a byte offset and a bit offset relative to struct device."""
+    if offsets is not None:
+        require(len(offsets) == 2, "expected refcount offset and state_initialized bit")
+        count, bit = offsets
+        size = 4096
+    else:
+        types = kernel.btf_records(records, kernel.DEVICE_REF_TYPES)
+        count = kernel.driver_layouts(records, kernel.DEVICE_REF_TYPES, i386=arch == "x86")["device_refs"]
+        dev, obj = types["device"], types["kobject"]
+        size = dev["size"]
+        base = next(m["offset"] for m in dev["members"] if m["name"] == "kobj")
+        flags = [m for m in obj["members"] if m["name"] == "state_initialized"]
+        require(len(flags) == 1, "expected one kobject state_initialized flag")
+        flag = flags[0]
+        pos, bit = flag.get("offset"), flag.get("bitOffset")
+        require(type(pos) is int and 0 <= pos <= obj["size"] - 4 and
+                flag.get("kind") == "bitfield" and flag.get("type") == "uint32_t" and
+                flag.get("size") == 4 and flag.get("bitWidth") == 1 and
+                flag.get("storageOffset") == pos and type(bit) is int and bit // 8 == pos,
+                "unsupported kobject state_initialized flag")
+        bit += 8 * base
+    require(type(count) is int and 0 <= count <= 65532 and count % 4 == 0 and
+            type(bit) is int and 0 <= bit < 65536 * 8 and not count <= bit // 8 < count + 4,
+            "invalid device reference offsets")
+    size = max(size, count + 4, bit // 8 + 1)
+    require(size <= 65536, "device exceeds guest probe storage")
+    return count, bit, size
+
+
+def check_device_refs(request, arch, records, offsets=None):
+    """Check get_device and put_device without releasing the last reference."""
+    if __package__:
+        from . import prepare_linux_kernel as kernel
+    else:
+        import prepare_linux_kernel as kernel
+
+    count, bit, size = device_ref_layout(kernel, arch, records, offsets)
+    entries = {}
+    for name in ("get_device", "put_device"):
+        found = request("lookup", instance_id="core", symbol=name)
+        require(found["found"], f"missing {name}")
+        entries[name] = found["address"]
+
+    limits = {"instructions": 100000, "timeout_microseconds": 10000000}
+    require(invoke_words(request, arch, entries["get_device"], 0, limits=limits) == 0,
+            "get_device(NULL) returned a non-null pointer")
+    invoke_words(request, arch, entries["put_device"], 0, limits=limits)
+    calls = 2
+    for initial in (1, 2, 3, 7, 15, 31, 127, 255, 256, 1023, 65535, 65536,
+                    0xffffff, 0x12345678, 0x3fffffff, 0x7ffffffe):
+        data = bytearray(size)
+        data[bit // 8] = 1 << (bit % 8)
+        data[count:count + 4] = initial.to_bytes(4, "little")
+        for name, expected in (("get_device", initial + 1), ("put_device", initial)):
+            request("invoke", invocation={
+                "entry": entries[name], "abi": KERNEL_ABI[arch], "limits": limits,
+                "arguments": [{"buffer": 0}],
+                "buffers": [{"size": size, "input_hex": data.hex(), "capture": True}],
+            })
+            event = request("run")
+            require(event.get("reason") == "invocation_complete", event)
+            result = event["invocation"]
+            captured, = result["buffers"]
+            if name == "get_device":
+                require(int(result["value"], 16) == int(captured["address"], 16),
+                        "get_device returned the wrong pointer")
+            data[count:count + 4] = expected.to_bytes(4, "little")
+            require(bytes.fromhex(captured["bytes_hex"]) == data,
+                    f"{name} disagrees for initial reference count {initial}")
+            calls += 1
+    return {"calls": calls, "layout": "explicit" if offsets is not None else "btf",
+            "refcount": count, "state_initialized_bit": bit, "entries": entries}
+
+
 def check_device_names(request, arch, records, offsets=None):
     """Compare dev_driver_string's result with the original guest name pointers."""
     if __package__:
@@ -1077,7 +1152,11 @@ def call(cli, directory, options, arch, kernel_config):
         config["run"]["limits"]["instructions"] += 2000000
     if options.dma_masks:
         config["run"]["limits"]["instructions"] += 3000000
-    if options.byte_search or options.snprintf or options.device_names or options.bitmap_logic or options.dma_masks:
+    if options.device_refs:
+        config["run"]["limits"]["instructions"] += 3400000
+    multiple_calls = (options.byte_search or options.snprintf or options.device_names or
+                      options.device_refs or options.bitmap_logic or options.dma_masks)
+    if multiple_calls:
         # Multiple calls share a run budget. Each invocation also has
         # its own timeout and instruction limit.
         config["run"]["limits"]["timeout_microseconds"] = options.timeout * 1000000
@@ -1085,39 +1164,44 @@ def call(cli, directory, options, arch, kernel_config):
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     if options.rcu_read:
         require(kernel_config.get("CONFIG_PREEMPT_RCU") != "n", "--rcu-read requires CONFIG_PREEMPT_RCU")
-    rcu_records = device_records = dma_records = None
+    rcu_records = device_records = dma_records = ref_records = None
+    owners = ("device", "device_driver", "bus_type", "class")
+    masks = ("device", "scatterlist")
     types = []
     if options.rcu_read and options.rcu_offsets is None:
         types.append("task_struct")
     if options.device_names and options.device_offsets is None:
-        types.extend(("device", "device_driver", "bus_type", "class"))
+        types.extend(owners)
     if options.dma_masks and options.dma_layout is None:
-        if "device" not in types:
-            types.append("device")
-        types.append("scatterlist")
-    if types:
+        types.extend(masks)
+    need_refs = options.device_refs and options.device_ref_offsets is None
+    if types or need_refs:
         if __package__:
-            from .prepare_linux_kernel import read_kernel_types
+            from .prepare_linux_kernel import DEVICE_REF_TYPES, read_kernel_types
         else:
-            from prepare_linux_kernel import read_kernel_types
+            from prepare_linux_kernel import DEVICE_REF_TYPES, read_kernel_types
+        if need_refs:
+            types.extend(DEVICE_REF_TYPES)
+        types = list(dict.fromkeys(types))
         records = read_kernel_types(cli, directory / "payload", options.timeout, types)
         if "task_struct" in types:
             rcu_records = [r for r in records if r["name"] == "task_struct"]
         if "device_driver" in types:
-            device_records = [r for r in records if r["name"] not in ("task_struct", "scatterlist")]
+            device_records = [r for r in records if r["name"] in owners]
         if "scatterlist" in types:
-            dma_records = [r for r in records if r["name"] in ("device", "scatterlist")]
+            dma_records = [r for r in records if r["name"] in masks]
+        if need_refs:
+            ref_records = [r for r in records if r["name"] in DEVICE_REF_TYPES]
     measure_ticks = options.ticks or options.interruptible_sleep
     paused = (options.parameters or measure_ticks or options.edge_cases or options.rcu_read or
-              options.bit_counts or options.mount_options or options.memory_ops or options.byte_search or
+              options.bit_counts or options.mount_options or options.memory_ops or
               options.seq_file or options.tty_baud or options.calendar or options.decimal or
-              options.snprintf or options.device_names or options.bitmap_logic or options.dma_masks)
+              multiple_calls)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or measure_ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
-                                  options.calendar or options.decimal or options.rcu_read or options.byte_search or
-                                  options.snprintf or options.device_names or options.bitmap_logic or options.dma_masks):
+                                  options.calendar or options.decimal or options.rcu_read or multiple_calls):
             task_size = 16384
             if options.rcu_read:
                 end = rcu_records[0]["size"] if rcu_records else max(options.rcu_offsets) + 4
@@ -1172,6 +1256,9 @@ def call(cli, directory, options, arch, kernel_config):
                     checks["memory_ops"] = check_memory_ops(request, arch)
                 if options.snprintf:
                     checks["formatted_output"] = check_snprintf(request, arch)
+                if options.device_refs:
+                    checks["device_refs"] = check_device_refs(request, arch, ref_records,
+                                                               options.device_ref_offsets)
                 if options.device_names:
                     checks["device_names"] = check_device_names(request, arch, device_records,
                                                                  options.device_offsets)
@@ -1383,6 +1470,11 @@ def main():
                         help="check streaming and coherent device masks, null pointers and direct DMA sync flags")
     parser.add_argument("--dma-layout", type=dma_layout_argument, metavar="JSON",
                         help="supply a dma_masks layout object for --dma-masks in place of BTF")
+    parser.add_argument("--device-refs", action="store_true",
+                        help="check get_device and non-final put_device reference changes")
+    parser.add_argument("--device-ref-offsets", nargs=2, type=lambda s: int(s, 0),
+                        metavar=("REFCOUNT", "INITIALIZED_BIT"),
+                        help="supply a byte and a bit offset relative to struct device for --device-refs")
     parser.add_argument("--device-names", action="store_true",
                         help="check driver, bus and class name selection by dev_driver_string")
     parser.add_argument("--device-offsets", nargs=3, type=lambda s: int(s, 0),
@@ -1432,6 +1524,10 @@ def main():
         parser.error("--dma-layout requires --dma-masks")
     if args.dma_masks and not args.backend:
         parser.error("--dma-masks requires --backend")
+    if args.device_ref_offsets is not None and not args.device_refs:
+        parser.error("--device-ref-offsets requires --device-refs")
+    if args.device_refs and not args.backend:
+        parser.error("--device-refs requires --backend")
     if args.device_offsets is not None and not args.device_names:
         parser.error("--device-offsets requires --device-names")
     if args.device_names and not args.backend:

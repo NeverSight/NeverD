@@ -5807,6 +5807,15 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 
 脚本默认从 BTF 读取 `device` 和 `scatterlist`。缺少这些信息时，给 `--dma-layout` 传入匹配的[掩码布局](#协商驱动-dma-掩码) JSON 对象。例如 `'{"dma_mask":348,"coherent_dma_mask":352,"address_bits":64}'` 适用于验证所用的 Debian 6.1 i386 PAE 构建。其他内核需要核实偏移。结果包含入口地址、地址宽度、布局来源、可选的同步位和调用次数。
 
+同时使用 `--device-refs` 和 `--backend`，可直接验证内核镜像中的 `get_device` 与 `put_device`。脚本先分别传入空指针，再验证 16 个正引用计数。每次获取都要返回原设备指针，释放后整个设备缓冲区必须恢复原值。所有测试都会保留最后一个引用。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --device-refs /images/kernel
+```
+
+脚本从 BTF 定位嵌套引用计数和[初始化标志](https://github.com/torvalds/linux/blob/v6.12/lib/kobject.c#L596-L698)。缺少 BTF 时可以提供 `--device-ref-offsets REFCOUNT INITIALIZED_BIT`。两项都以 `struct device` 起点为基准，第一项按字节计，第二项按位计。验证所用的 Debian 6.1 i386 PAE 内核采用 `--device-ref-offsets 28 256`。输出包含两个偏移、布局来源、入口地址和调用次数。
+
 对提供 `dev_driver_string` 的 i386、x86-64 或 arm64 内核，同时使用 `--device-names` 与 `--backend`。驱动、总线和设备类各有三种状态，分别为对象不存在、对象的名称指针为空、对象提供名称。脚本检查全部 27 种组合是否返回对应的来宾指针，或在三个对象都缺失时返回空字符串。每次调用后还会逐字节比较来宾缓冲区。
 
 ```sh

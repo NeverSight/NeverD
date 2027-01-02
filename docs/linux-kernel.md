@@ -9920,6 +9920,25 @@ matches the tested Debian 6.1 i386 PAE build. Check the offsets for
 your own kernel. The result records the entry addresses, address width,
 source of layout information, optional sync bit and number of calls.
 
+Use `--device-refs` with `--backend` to check `get_device` and `put_device`
+in the kernel image. The script checks both helpers with null arguments,
+then tests 16 positive reference counts. Each pair must return the original
+device pointer on acquisition and restore the complete device buffer on
+release. No call drops the last reference.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --device-refs /images/kernel
+```
+
+The script uses BTF to locate the nested reference count and the
+[initialization flag](https://github.com/torvalds/linux/blob/v6.12/lib/kobject.c#L596-L698).
+If BTF is unavailable, supply `--device-ref-offsets REFCOUNT INITIALIZED_BIT`.
+Both offsets start at `struct device`. The first counts bytes and the second
+counts bits. For example, the tested Debian 6.1 i386 PAE image uses
+`--device-ref-offsets 28 256`. The result records both offsets, the source
+of the layout, the entry addresses and the number of calls.
+
 Use `--device-names` with `--backend` on an i386, x86-64 or arm64
 kernel that provides `dev_driver_string`. For each of the driver, bus and
 class, the object can be absent, have a null name or supply a name.

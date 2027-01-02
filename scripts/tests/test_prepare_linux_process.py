@@ -373,6 +373,66 @@ class KernelDMAMaskTests(unittest.TestCase):
         self.assertIn("--dma-layout requires --dma-masks", err.getvalue())
 
 
+class KernelDeviceRefTests(unittest.TestCase):
+    def run_probe(self, arch, fault=None):
+        base = 0x123400 if arch == "x86" else 0xffff800012340000
+        seen = set()
+
+        def request(op, **kw):
+            if op == "lookup":
+                value = "0x40" if kw["symbol"] == "get_device" else "0x80"
+                return {"found": fault != "missing", "address": value}
+            if op == "run":
+                return {"reason": "invocation_complete", "invocation": self.result}
+            self.assertEqual(op, "invoke")
+            call = kw["invocation"]
+            self.assertEqual(call["abi"], verify_cli.KERNEL_ABI[arch])
+            get = call["entry"] == "0x40"
+            if "buffers" not in call:
+                self.assertEqual(call["arguments"], [{"value": "0x0"}])
+                self.result = {"value": "0x1" if fault == "null" else "0x0"}
+                return {}
+            self.assertEqual(call["arguments"], [{"buffer": 0}])
+            buf, = call["buffers"]
+            raw = bytearray.fromhex(buf["input_hex"])
+            self.assertTrue(buf["capture"])
+            self.assertEqual(raw[64], 4)
+            n = int.from_bytes(raw[60:64], "little")
+            seen.add((get, n))
+            if not get:
+                self.assertGreater(n, 1)
+            if fault != ("get" if get else "put"):
+                raw[60:64] = (n + (1 if get else -1)).to_bytes(4, "little")
+            if fault == "guard":
+                raw[59] ^= 1
+            self.result = {"value": hex(base + (fault == "ptr")) if get else "0x1",
+                           "buffers": [{"bytes_hex": raw.hex(), "address": hex(base)}]}
+            return {}
+
+        result = verify_cli.check_device_refs(request, arch, None, [60, 514])
+        self.assertEqual(result["calls"], 34)
+        self.assertEqual(result["layout"], "explicit")
+        self.assertEqual(len(seen), 32)
+        self.assertIn((False, 0x7fffffff), seen)
+
+    def test_nonfinal_device_references_and_null_arguments(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                self.run_probe(arch)
+
+    def test_rejects_bad_reference_changes_and_overlapping_offsets(self):
+        for fault in ("missing", "get", "put", "ptr", "guard", "null"):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                self.run_probe("x86_64", fault)
+        for offsets in ([60], [61, 520], [-4, 0], [60, -1], [60, 511], [0, 524288], [65536, 0]):
+            with self.subTest(offsets=offsets), self.assertRaises(ValueError):
+                verify_cli.check_device_refs(None, "aarch64", None, offsets)
+        with (mock.patch.object(sys, "argv", ["verify", "--device-ref-offsets", "28", "256", "kernel"]),
+              mock.patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit)):
+            verify_cli.main()
+        self.assertIn("--device-ref-offsets requires --device-refs", err.getvalue())
+
+
 class KernelDeviceNameTests(unittest.TestCase):
     def run_probe(self, arch, fault=None, explicit=False):
         width = 4 if arch == "x86" else 8
@@ -654,7 +714,7 @@ class KernelRCUReadTests(unittest.TestCase):
     def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
         options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
                                      shadow_call_stack=False, mount_options=False, byte_search=False, snprintf=False,
-                                     device_names=False, dma_masks=False, bitmap_logic=False)
+                                     device_names=False, device_refs=False, dma_masks=False, bitmap_logic=False)
         with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
             verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
 
@@ -679,7 +739,7 @@ class KernelRCUReadTests(unittest.TestCase):
 class KernelDecimalTests(unittest.TestCase):
     def test_requires_a_backend_and_the_kernel_formatter(self):
         for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read",
-                     "--byte-search", "--bitmap-logic", "--dma-masks"):
+                     "--byte-search", "--bitmap-logic", "--dma-masks", "--device-refs"):
             with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
                   mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
                   self.assertRaises(SystemExit) as exit_code):
@@ -5214,6 +5274,17 @@ class ModuleImageTests(unittest.TestCase):
             self.assertEqual(set(driver_btf_types(names, arch)), {r["name"] for r in types})
             selected = driver_layouts(types, names, i386=arch == "x86")
             self.assertEqual(selected["device_refs"], 60)
+            flag = dict(name="state_initialized", kind="bitfield", type="uint32_t", size=4,
+                        offset=56, storageOffset=56, bitWidth=1, bitOffset=450)
+            obj = types[1]
+            full = [types[0], dict(obj, members=obj["members"] + [flag]), *types[2:]]
+            self.assertEqual(verify_cli.device_ref_layout(kernel_cli, arch, full, None), (60, 514, 128))
+            for invalid in (types, full + [obj]):
+                with self.assertRaises(ValueError):
+                    verify_cli.device_ref_layout(kernel_cli, arch, invalid, None)
+            flag["bitWidth"] = 2
+            with self.assertRaisesRegex(ValueError, "state_initialized"):
+                verify_cli.device_ref_layout(kernel_cli, arch, full, None)
             query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
             ready = module_options(kernel, module, {"environment": env}, **query)
             self.assertEqual(ready["environment"]["device_refs"], dict(policy, refcount=60))
