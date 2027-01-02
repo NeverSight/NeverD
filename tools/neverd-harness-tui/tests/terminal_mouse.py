@@ -116,7 +116,11 @@ def exercise(tui, cli, root, server):
         assert point(view, "1 attached")[1] == status_row
 
         click(view, "1 attached")
-        view.expect("Draft attachments", evidence, "Enter Evidence")
+        view.expect("Draft attachments", evidence, "Enter Evidence", "R JSON")
+        click(view, "R JSON")
+        view.expect('"evidenceId"', evidence, "R Details", "Esc Back")
+        click(view, "Esc Back")
+        view.expect("Draft attachments", evidence, "Enter Evidence", absent=('"evidenceId"',))
         click(view, "Enter Evidence")
         view.expect(SAMPLE_INSTRUCTION, evidence, "Esc Back", absent=("A Attach",))
         click(view, "Esc Back")

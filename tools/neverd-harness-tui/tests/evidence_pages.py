@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import F4, prepare, run_fixture, stream, terminal
+from terminal_session import F4, Workspace, prepare, run_fixture, stream, terminal
 
 
 def full_page(label, crossing):
@@ -85,6 +85,39 @@ def exercise(tui, cli, root, server):
         view.expect("Draft attachments", evidence_id)
         view.write(b"\x1b")
         view.expect("1 attached", "COPPER noted.")
+        view.quit()
+
+    # A single saved record and an excerpt share one searchable summary.
+    # Reflow it while looking at the JSON and again inside the original.
+    ws = Workspace(cli, server, root)
+    excerpt = "\n".join(f"return-{i:03d}  界 " + "column " * 10 for i in range(90))
+    try:
+        ws.open()
+        ws.invoke("attachSelection", excerpt, "Reading notes", False)
+    finally:
+        ws.close()
+    with terminal(tui, root, columns=68, rows=23) as view:
+        view.expect("2 attached")
+        view.write(b"\x10/attachments\r")
+        view.expect("Enter Evidence", "R JSON", "return-000")
+        view.write(b"\x06return-042")
+        view.expect("1/1", "return-042")
+        view.write(b"\x1b")
+        view.expect("return-042", "Enter Evidence")
+        view.write(b"r")
+        view.expect('"evidenceId"', evidence_id, "R Details")
+        view.resize(126, 23)
+        view.expect('"evidenceId"', evidence_id, "R Details")
+        view.write(b"\x1b")
+        view.expect("return-042", "Enter Evidence", "R JSON")
+        view.write(b"\r")
+        view.expect("FIRST 0001", "Esc Back")
+        view.resize(68, 23)
+        view.expect("FIRST 0001", "Esc Back")
+        view.write(b"\x1b")
+        view.expect("return-042", "Enter Evidence", "R JSON")
+        view.write(b"\x1b")
+        view.expect("2 attached", "F4 Evidence")
         view.quit()
     assert len(server.requests) == 1, "Reading saved evidence started a model request"
 

@@ -57,6 +57,35 @@ QString sourceName(const QVariantMap &item) {
               : guiText("CompactSelection", "Protected")) +
          "  ·  " + field(item, "excerpt").simplified();
 }
+QString referenceSummary(const QVariantMap &row) {
+  const auto kind = field(row, "kind");
+  auto title = field(row, "title");
+  QStringList lines;
+  if (kind == "evidence") {
+    // The text of an evidence reference can be an instruction to the model.
+    // Identify the snapshot here. Its full reference remains available as JSON.
+    QStringList location{field(row, "address")};
+    const auto revision = field(row, "revision");
+    if (!revision.isEmpty())
+      location << TerminalText::tr("Revision %1").arg(revision);
+    location.removeAll({});
+    lines << TerminalText::tr("Evidence") + "  " + title
+          << location.join("  ·  ") << "ID  " + field(row, "evidenceId");
+  } else {
+    if (kind == "selection") {
+      const auto label =
+          guiText("neverd::harness::HarnessController", "Selected text");
+      if (title != label)
+        title = label + "  " + title;
+    }
+    lines << title;
+    if (const auto path = field(row, "path"); path != title)
+      lines << path;
+    lines << field(row, "text");
+  }
+  lines.removeAll({});
+  return lines.join("\n");
+}
 QString messageText(const QList<QJsonObject> &messages, const QString &id) {
   for (const auto &row : messages) {
     if (row["id"] == id)
@@ -146,31 +175,7 @@ void WorkspaceScreen::draftAttachments(Action back,
         return field(value.toMap(), "kind") == "evidence";
       });
   if (!imageCount(items) && records <= 1) {
-    QStringList entries;
-    QString evidence;
-    for (const auto &item : items) {
-      const auto row = item.toMap();
-      auto kind = field(row, "kind");
-      if (kind == "evidence") {
-        kind = TerminalText::tr("Evidence");
-        evidence = field(row, "evidenceId");
-      } else if (kind == "selection") {
-        kind = guiText("neverd::harness::HarnessController", "Selected text");
-      }
-      QStringList lines{kind + "  " + field(row, "title"), field(row, "path"),
-                        field(row, "evidenceId"), field(row, "text")};
-      lines.removeAll({});
-      entries << lines.join("\n");
-    }
-    const auto body = entries.join("\n\n");
-    if (evidence.isEmpty())
-      reader(title, body);
-    else
-      details(
-          title, body, TerminalText::tr("Evidence"), [this, evidence, back] {
-            readEvidence(evidence, 0, [this, back] { draftAttachments(back); });
-          });
-    Back = std::move(back);
+    referenceDetails(title, items, true, std::move(back));
     return;
   }
   picker(title);
@@ -197,6 +202,49 @@ void WorkspaceScreen::draftAttachments(Action back,
       choose(name, [this, row, restore] { reference(row, true, restore); });
     }
   }
+}
+
+void WorkspaceScreen::referenceDetails(QString title, QVariantList items,
+                                       bool draft, Action back) {
+  QStringList entries;
+  QString evidence;
+  for (const auto &item : items) {
+    const auto row = item.toMap();
+    entries << referenceSummary(row);
+    if (field(row, "kind") == "evidence")
+      evidence = field(row, "evidenceId");
+  }
+  // The caller has already split multiple records into a picker. Enter opens
+  // the original evidence. R inspects only the saved attachment metadata.
+  // Long excerpts wrap differently if the terminal changes size while
+  // reading the record. Keep the source offset of the first visible line.
+  auto bookmark = [this, title, items, draft, back] {
+    auto first = ReaderAnchor.value_or(0);
+    if (ReaderWidth && static_cast<size_t>(ReaderTop) < ReaderLines.size())
+      first = ReaderLines[ReaderTop].SourceOffset;
+    return [this, title, items, draft, back, first] {
+      referenceDetails(title, items, draft, back);
+      ReaderAnchor = first;
+    };
+  };
+  const auto body = entries.join("\n\n");
+  if (draft && !evidence.isEmpty())
+    details(
+        title, body, TerminalText::tr("Evidence"),
+        [this, evidence, bookmark] { readEvidence(evidence, 0, bookmark()); });
+  else
+    reader(title, body);
+  Back = std::move(back);
+  ReaderKeys.push_back(
+      {Event::r, "R JSON", [this, title, items, bookmark] {
+         auto restore = bookmark();
+         const auto raw = QJsonDocument::fromVariant(
+             items.size() == 1 ? items.front() : QVariant(items));
+         reader(title + "  ·  JSON", QString::fromUtf8(raw.toJson()));
+         Back = std::move(restore);
+         ReaderKeys.push_back(
+             {Event::r, "R " + guiText("ExecutionView", "Details"), Back});
+       }});
 }
 
 void WorkspaceScreen::attachQuote(const QVariantMap &message,
@@ -260,11 +308,8 @@ void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
   picker(title);
   Back = std::move(back);
   choose(guiText("ExecutionView", "Details"),
-         [this, path, evidence, text, title, reopen] {
-           QStringList content{path, evidence, text};
-           content.removeAll({});
-           reader(title, content.join("\n\n"));
-           Back = reopen;
+         [this, title, row, draft, reopen] {
+           referenceDetails(title, {row}, draft, reopen);
          });
   if (!evidence.isEmpty())
     choose(TerminalText::tr("Evidence"), [this, evidence, draft, reopen] {

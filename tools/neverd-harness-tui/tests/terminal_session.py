@@ -438,7 +438,13 @@ def exercise(tui, cli, root, server):
         reopened.write(b"\x1b")
         reopened.expect("Draft attachments", "Context timeline")
         reopened.write(b"\x1b[B\r")
-        reopened.expect("Draft attachments", evidence_id, "Enter Evidence")
+        summary = reopened.expect("Draft attachments", evidence_id, "Enter Evidence", "R JSON")
+        assert "Read this captured evidence" not in summary and 'ID  ' + evidence_id in summary, summary
+        reopened.write(b"r")
+        reopened.expect('"evidenceId"', evidence_id, '"objectId"', '"sha256"', '"text"', "R Details")
+        reopened.write(b"R")
+        reopened.expect("Draft attachments", evidence_id, "Enter Evidence", absent=('"evidenceId"',))
+        print("Reference details kept the evidence ID and separated its JSON from the draft.", flush=True)
         reopened.write(b"\r")
         reopened.expect(SAMPLE_INSTRUCTION, evidence_id, "Esc Back", absent=("A Attach",))
         # The page and its options must not offer a second copy of this reference.

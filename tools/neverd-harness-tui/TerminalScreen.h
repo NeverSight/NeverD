@@ -658,6 +658,8 @@ private:
   void contextMenu();
   void draftAttachments(Action back, const QVariantMap &selected = {});
   void reference(QVariantMap row, bool draft, Action back);
+  void referenceDetails(QString title, QVariantList items, bool draft,
+                        Action back);
   void addImages(const QString &initial, Action back, bool preview = false);
   void viewImage(const QVariantMap &row, bool draft, Action back,
                  bool queued = false);

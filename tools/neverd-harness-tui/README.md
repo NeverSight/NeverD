@@ -104,6 +104,15 @@ Subscriptions manage their own routing.
    composing there, Esc returns to the main chat. Each has its own draft,
    queue, attachments and model overrides.
 
+The attachment summary shows the saved evidence ID, address and revision
+when available. It keeps quoted text and file excerpts searchable. Press
+**R** to see the stored reference as JSON, including the fields sent with
+that attachment. Press R again or Esc to return to the summary. After
+reading the JSON or opening the original evidence, you can resume at the
+same passage even if the width changed. In a list of records you can also
+open a reference from `/context` and choose
+**Details** to inspect its fields.
+
 The context preview compares usage with the threshold for compaction,
 as in the Harness GUI. A new model profile can have a saved conversation
 without a matching measurement. The preview says when usage is unavailable
