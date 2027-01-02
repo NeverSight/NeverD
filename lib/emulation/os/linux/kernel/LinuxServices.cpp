@@ -196,11 +196,8 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::PWriteV2: {
     // On LP64 pos_from_hilo takes all 64 bits from pos_l. pos_h still
     // occupies argument 5. Only v2 uses -1 to select the shared cursor.
-    if (uint32_t(Event.Arguments[5])) {
-      Result.Stop = ProcessStopReason::UnsupportedService;
-      Result.Diagnostic = "Linux preadv2 and pwritev2 require zero flags";
-      return std::optional<uint64_t>();
-    }
+    if (uint32_t(Event.Arguments[5]))
+      return Files.handle(Kind, Event, Result, Thread, Options.LinuxKernel);
     const bool Store = Kind == ServiceKind::PWriteV2;
     if (Event.Arguments[3] == UINT64_MAX) {
       if (Store)

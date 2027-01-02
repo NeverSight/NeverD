@@ -134,7 +134,7 @@ LP64 客户程序在 x86-64 和 arm64 上调用 `sendfile` 的系统调用号分
 | `preadv` / `pwritev` | 295 / 296 | 69 / 70 |
 | `preadv2` / `pwritev2` | 327 / 328 | 286 / 287 |
 
-对有效的普通文件描述符和偏移，5.10 到 6.6 先读取向量，6.12 和 6.18 先检查读写权限。v2 支持零标志，偏移 `-1` 选择共享游标。其他负偏移在描述符查询前返回 `EINVAL`。详见[进程模型](process-emulation.md#显式内存文件)。
+对有效的普通文件描述符和偏移，5.10 到 6.6 先读取向量，6.12 和 6.18 先检查读写权限。v2 的偏移 `-1` 选择共享游标。普通文件在各分支均支持 `RWF_APPEND`。非空传输使用 [`RWF_NOAPPEND`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/fs.h) 需要 6.12 或 6.18，较早分支返回 `EOPNOTSUPP`。其他负偏移在描述符查询前返回 `EINVAL`。详见[进程模型](process-emulation.md#显式内存文件)。
 
 ## 已实现的进程描述符子集
 

@@ -127,6 +127,17 @@ U positioned_io(U Route) {
       Buf[8] != 'X' || Buf[9] != 'U' || Buf[1] != 'V' || Buf[2] != 'W' ||
       Buf[3] != 'V' || Buf[4] != 'W' || call6(Seek, FD, 0, 1, 0, 0, 0) != 11)
     return 9;
+  // RWF_APPEND affects one vector only. An explicit position leaves the
+  // shared cursor alone. A position of -1 publishes the new end via dup.
+  if (checkedCall(ViaLibc, WriteV2, FD, (U)Parts, 3, 1, 1, 0x10) != 3 ||
+      call6(Seek, Alias, 0, 1, 0, 0, 0) != 11 ||
+      checkedCall(ViaLibc, WriteV2, Alias, (U)Parts, 1, -1, 1, 0x10) != 2 ||
+      call6(Seek, FD, 0, 1, 0, 0, 0) != 16 ||
+      checkedCall(ViaLibc, ReadV2, FD, (U)Out, 2, 11, 1, 0x10) != 5 ||
+      Buf[8] != 'U' || Buf[9] != 'V' || Buf[1] != 'W' || Buf[2] != 'U' ||
+      Buf[3] != 'V' || transfer(Route, WriteV, Alias, Parts, 1, 0) != 2 ||
+      call6(Seek, FD, 0, 2, 0, 0, 0) != 16)
+    return 10;
   return 0;
 }
 
