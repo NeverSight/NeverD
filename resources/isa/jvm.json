@@ -510,6 +510,24 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc \"hello\"\nareturn",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [\"hello\"] → []; caller_stack = [\"hello\"].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [\"hello\"] → []; caller_stack = [\"hello\"]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [\"hello\"] → []; caller_stack = [\"hello\"]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [\"hello\"] → []; caller_stack = [\"hello\"]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [\"hello\"] → []; caller_stack = [\"hello\"].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [\"hello\"] → []; caller_stack = [\"hello\"].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [\"hello\"] → []; caller_stack = [\"hello\"].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [\"hello\"] → []; caller_stack = [\"hello\"].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [\"hello\"] → []; caller_stack = [\"hello\"].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [\"hello\"] → []; caller_stack = [\"hello\"].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [\"hello\"] → []; caller_stack = [\"hello\"]."
+          }
+        }
       ]
     },
     "arraylength": {
@@ -861,6 +879,25 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new java/lang/IllegalStateException\ndup\ninvokespecial java/lang/IllegalStateException.\"<init>\":()V\nathrow",
+          "before": [["stack[0]", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: catch_type = IllegalStateException; pc = handler; stack = [7, e: IllegalStateException] → [e]."
+          }
+        }
       ]
     },
     "baload": {
@@ -1158,6 +1195,24 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc \"hello\"\ncheckcast java/lang/CharSequence",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: String <: CharSequence; stack = [\"hello\"] → [\"hello\"].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：String <: CharSequence; stack = [\"hello\"] → [\"hello\"]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：String <: CharSequence; stack = [\"hello\"] → [\"hello\"]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: String <: CharSequence; stack = [\"hello\"] → [\"hello\"]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: String <: CharSequence; stack = [\"hello\"] → [\"hello\"].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : String <: CharSequence; stack = [\"hello\"] → [\"hello\"].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: String <: CharSequence; stack = [\"hello\"] → [\"hello\"].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: String <: CharSequence; stack = [\"hello\"] → [\"hello\"].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: String <: CharSequence; stack = [\"hello\"] → [\"hello\"].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: String <: CharSequence; stack = [\"hello\"] → [\"hello\"].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: String <: CharSequence; stack = [\"hello\"] → [\"hello\"]."
+          }
         }
       ]
     },
@@ -4332,6 +4387,24 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new java/awt/Point\ndup\nbipush 3\nbipush 8\ninvokespecial java/awt/Point.\"<init>\":(II)V\ngetfield java/awt/Point.y:I",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [Point(x=3, y=8)] → [8].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [Point(x=3, y=8)] → [8]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [Point(x=3, y=8)] → [8]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [Point(x=3, y=8)] → [8]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [Point(x=3, y=8)] → [8].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [Point(x=3, y=8)] → [8].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [Point(x=3, y=8)] → [8].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [Point(x=3, y=8)] → [8].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [Point(x=3, y=8)] → [8].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [Point(x=3, y=8)] → [8].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [Point(x=3, y=8)] → [8]."
+          }
+        }
       ]
     },
     "getstatic": {
@@ -4364,6 +4437,24 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getstatic java/lang/Integer.MAX_VALUE:I",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Integer.MAX_VALUE = 2^31 − 1; stack = [2147483647]."
+          }
         }
       ]
     },
@@ -6736,6 +6827,24 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc \"hello\"\ninstanceof java/lang/Number",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: String <: Number = false; stack = [\"hello\"] → [0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：String <: Number = false; stack = [\"hello\"] → [0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：String <: Number = false; stack = [\"hello\"] → [0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: String <: Number = false; stack = [\"hello\"] → [0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: String <: Number = false; stack = [\"hello\"] → [0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : String <: Number = false; stack = [\"hello\"] → [0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: String <: Number = false; stack = [\"hello\"] → [0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: String <: Number = false; stack = [\"hello\"] → [0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: String <: Number = false; stack = [\"hello\"] → [0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: String <: Number = false; stack = [\"hello\"] → [0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: String <: Number = false; stack = [\"hello\"] → [0]."
+          }
+        }
       ]
     },
     "invokedynamic": {
@@ -6768,6 +6877,25 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "invokedynamic #0:makeConcat:(II)Ljava/lang/String;",
+          "before": [["stack[0]", "34"], ["stack[1]", "12"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: bootstrap[0] = StringConcatFactory.makeConcat; stack = [12, 34] → [\"1234\"]."
+          }
         }
       ]
     },
@@ -6802,6 +6930,24 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc \"hello\"\nbipush 4\ninvokeinterface java/lang/CharSequence.charAt:(I)C",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: target = String.charAt; stack = [\"hello\", 4] → [111] ('o').",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：target = String.charAt; stack = [\"hello\", 4] → [111] ('o')。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：target = String.charAt; stack = [\"hello\", 4] → [111] ('o')。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: target = String.charAt; stack = [\"hello\", 4] → [111] ('o')。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: target = String.charAt; stack = [\"hello\", 4] → [111] ('o').",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : target = String.charAt; stack = [\"hello\", 4] → [111] ('o').",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: target = String.charAt; stack = [\"hello\", 4] → [111] ('o').",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: target = String.charAt; stack = [\"hello\", 4] → [111] ('o').",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: target = String.charAt; stack = [\"hello\", 4] → [111] ('o').",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: target = String.charAt; stack = [\"hello\", 4] → [111] ('o').",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: target = String.charAt; stack = [\"hello\", 4] → [111] ('o')."
+          }
+        }
       ]
     },
     "invokespecial": {
@@ -6834,6 +6980,25 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new java/util/concurrent/atomic/AtomicInteger\ndup\niload_0\ninvokespecial java/util/concurrent/atomic/AtomicInteger.\"<init>\":(I)V",
+          "before": [["local[0]", "25"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: AtomicInteger.<init>(25); stack = [obj: AtomicInteger(value=25)]."
+          }
         }
       ]
     },
@@ -6868,6 +7033,25 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "invokestatic java/lang/Math.max:(II)I",
+          "before": [["stack[0]", "8"], ["stack[1]", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Math.max(3, 8) = 8; stack = [3, 8] → [8].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Math.max(3, 8) = 8; stack = [3, 8] → [8]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Math.max(3, 8) = 8; stack = [3, 8] → [8]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Math.max(3, 8) = 8; stack = [3, 8] → [8]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Math.max(3, 8) = 8; stack = [3, 8] → [8].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Math.max(3, 8) = 8; stack = [3, 8] → [8].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Math.max(3, 8) = 8; stack = [3, 8] → [8].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Math.max(3, 8) = 8; stack = [3, 8] → [8].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Math.max(3, 8) = 8; stack = [3, 8] → [8].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Math.max(3, 8) = 8; stack = [3, 8] → [8].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Math.max(3, 8) = 8; stack = [3, 8] → [8]."
+          }
+        }
       ]
     },
     "invokevirtual": {
@@ -6900,6 +7084,24 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc \"abc\"\ninvokevirtual java/lang/Object.hashCode:()I",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: target = String.hashCode; stack = [\"abc\"] → [96354].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：target = String.hashCode; stack = [\"abc\"] → [96354]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：target = String.hashCode; stack = [\"abc\"] → [96354]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: target = String.hashCode; stack = [\"abc\"] → [96354]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: target = String.hashCode; stack = [\"abc\"] → [96354].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : target = String.hashCode; stack = [\"abc\"] → [96354].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: target = String.hashCode; stack = [\"abc\"] → [96354].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: target = String.hashCode; stack = [\"abc\"] → [96354].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: target = String.hashCode; stack = [\"abc\"] → [96354].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: target = String.hashCode; stack = [\"abc\"] → [96354].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: target = String.hashCode; stack = [\"abc\"] → [96354]."
+          }
         }
       ]
     },
@@ -7623,6 +7825,25 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jsr sub\nnop\nsub:\nnop",
+          "before": [["pc", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: sub = 4; jsr_size = 3; stack = [returnAddress(0 + 3 = 3)]; pc = 0 → 4."
+          }
+        }
       ]
     },
     "jsr_w": {
@@ -7655,6 +7876,25 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jsr_w sub",
+          "before": [["pc", "10"], ["sub", "40010"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: sub = 40010; jsr_w_size = 5; stack = [returnAddress(10 + 5 = 15)]; pc = 10 → 40010."
+          }
         }
       ],
       "see": ["jsr", "goto_w"]
@@ -9545,6 +9785,25 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new java/lang/Object\ndup\ninvokespecial java/lang/Object.\"<init>\":()V\nmonitorenter",
+          "before": [["monitor_count", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [obj] → []; monitor(obj).owner = none → current_thread; monitor(obj).count = 0 → 1."
+          }
+        }
       ]
     },
     "monitorexit": {
@@ -9577,6 +9836,24 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new java/lang/Object\ndup\ninvokespecial java/lang/Object.\"<init>\":()V\ndup\nmonitorenter\nmonitorexit",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [obj] → []; monitor(obj).owner = current_thread → none; monitor(obj).count = 1 → 0."
+          }
         }
       ]
     },
@@ -9611,6 +9888,25 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "multianewarray [[I 2",
+          "before": [["stack[0]", "3"], ["stack[1]", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [2, 3] → [a: int[2][3]]; a = [[0, 0, 0], [0, 0, 0]]."
+          }
+        }
       ]
     },
     "new": {
@@ -9643,6 +9939,24 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "new java/awt/Point",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [obj: Point(x=0, y=0, uninitialized)].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [obj: Point(x=0, y=0, uninitialized)]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [obj: Point(x=0, y=0, uninitialized)]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [obj: Point(x=0, y=0, uninitialized)]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [obj: Point(x=0, y=0, uninitialized)].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [obj: Point(x=0, y=0, uninitialized)].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [obj: Point(x=0, y=0, uninitialized)].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [obj: Point(x=0, y=0, uninitialized)].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [obj: Point(x=0, y=0, uninitialized)].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [obj: Point(x=0, y=0, uninitialized)].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [obj: Point(x=0, y=0, uninitialized)]."
+          }
         }
       ]
     },
@@ -9889,6 +10203,25 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "new java/awt/Point\ndup\nbipush 3\nbipush 8\ninvokespecial java/awt/Point.\"<init>\":(II)V\nastore_0\naload_0\niload_1\nputfield java/awt/Point.x:I",
+          "before": [["local[1]", "42"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: local[0].x = 3 → 42; local[0].y = 8; stack = [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：local[0].x = 3 → 42; local[0].y = 8; stack = []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：local[0].x = 3 → 42; local[0].y = 8; stack = []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: local[0].x = 3 → 42; local[0].y = 8; stack = []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: local[0].x = 3 → 42; local[0].y = 8; stack = [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : local[0].x = 3 → 42; local[0].y = 8; stack = [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: local[0].x = 3 → 42; local[0].y = 8; stack = [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: local[0].x = 3 → 42; local[0].y = 8; stack = [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: local[0].x = 3 → 42; local[0].y = 8; stack = [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: local[0].x = 3 → 42; local[0].y = 8; stack = [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: local[0].x = 3 → 42; local[0].y = 8; stack = []."
+          }
+        }
       ]
     },
     "putstatic": {
@@ -9922,6 +10255,25 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "putstatic Counter.total:I",
+          "before": [["stack[0]", "42"], ["Counter.total", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Counter.total = 5 → 42; stack = [42] → [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Counter.total = 5 → 42; stack = [42] → []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Counter.total = 5 → 42; stack = [42] → []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Counter.total = 5 → 42; stack = [42] → []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Counter.total = 5 → 42; stack = [42] → [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Counter.total = 5 → 42; stack = [42] → [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Counter.total = 5 → 42; stack = [42] → [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Counter.total = 5 → 42; stack = [42] → [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Counter.total = 5 → 42; stack = [42] → [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Counter.total = 5 → 42; stack = [42] → [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Counter.total = 5 → 42; stack = [42] → []."
+          }
+        }
       ]
     },
     "ret": {
@@ -9954,6 +10306,25 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ret 2",
+          "before": [["local[2]", "3"], ["pc", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: local[2] = returnAddress(3); pc = 5 → 3; stack = [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：local[2] = returnAddress(3); pc = 5 → 3; stack = []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：local[2] = returnAddress(3); pc = 5 → 3; stack = []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: local[2] = returnAddress(3); pc = 5 → 3; stack = []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: local[2] = returnAddress(3); pc = 5 → 3; stack = [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : local[2] = returnAddress(3); pc = 5 → 3; stack = [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: local[2] = returnAddress(3); pc = 5 → 3; stack = [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: local[2] = returnAddress(3); pc = 5 → 3; stack = [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: local[2] = returnAddress(3); pc = 5 → 3; stack = [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: local[2] = returnAddress(3); pc = 5 → 3; stack = [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: local[2] = returnAddress(3); pc = 5 → 3; stack = []."
+          }
         }
       ]
     },
@@ -10306,6 +10677,25 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "wide iinc 300, 1000",
+          "before": [["local[300]", "24"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: index16 = 300, const16 = 1000; local[300] = 24 + 1000 = 1024."
+          }
         }
       ]
     }

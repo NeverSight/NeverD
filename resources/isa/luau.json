@@ -247,6 +247,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "break r0, 9",
+          "before": [["r0", "0"], ["pc", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: debugbreak() → resume; saved_op = loadn → r0 = 9, pc = 4 + 1 = 5."
+          }
+        }
       ]
     },
     "call": {
@@ -279,6 +298,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "call r1, 3, 2",
+          "before": [["r2", "6"], ["r3", "13"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = max; r1 = max(6, 13) = 13.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = max; r1 = max(6, 13) = 13。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = max; r1 = max(6, 13) = 13。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = max; r1 = max(6, 13) = 13。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = max; r1 = max(6, 13) = 13.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = max; r1 = max(6, 13) = 13.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = max; r1 = max(6, 13) = 13.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = max; r1 = max(6, 13) = 13.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = max; r1 = max(6, 13) = 13.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = max; r1 = max(6, 13) = 13.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = max; r1 = max(6, 13) = 13."
+          }
         }
       ]
     },
@@ -313,6 +351,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "callfb r1, 2, 2, 0",
+          "before": [["r2", "21"], ["funid(r1)", "7"], ["feedback[0].proto", "7"], ["feedback[0].hits", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = twice, twice(x) = 2 × x; feedback[0].proto = 7, feedback[0].hits = 4 + 1 = 5; r1 = 2 × 21 = 42."
+          }
+        }
       ]
     },
     "capture": {
@@ -345,6 +402,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newclosure r2, 1\ncapture val, r0",
+          "before": [["r0", "25"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r2.upval[0] = copy(r0) = 25.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r2.upval[0] = copy(r0) = 25。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r2.upval[0] = copy(r0) = 25。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r2.upval[0] = copy(r0) = 25。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r2.upval[0] = copy(r0) = 25.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r2.upval[0] = copy(r0) = 25.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r2.upval[0] = copy(r0) = 25.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r2.upval[0] = copy(r0) = 25.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r2.upval[0] = copy(r0) = 25.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r2.upval[0] = copy(r0) = 25.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r2.upval[0] = copy(r0) = 25."
+          }
         }
       ]
     },
@@ -379,6 +455,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "closeupvals r2",
+          "before": [["r0", "1"], ["r2", "64"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: upval(r2) → heap(64), upval(r0) = open.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：upval(r2) → heap(64), upval(r0) = open。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：upval(r2) → heap(64), upval(r0) = open。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: upval(r2) → heap(64), upval(r0) = open。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: upval(r2) → heap(64), upval(r0) = open.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : upval(r2) → heap(64), upval(r0) = open.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: upval(r2) → heap(64), upval(r0) = open.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: upval(r2) → heap(64), upval(r0) = open.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: upval(r2) → heap(64), upval(r0) = open.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: upval(r2) → heap(64), upval(r0) = open.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: upval(r2) → heap(64), upval(r0) = open."
+          }
+        }
       ]
     },
     "cmpproto": {
@@ -411,6 +506,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cmpproto r0, 7, fallback",
+          "before": [["funid(r0)", "9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: funid(r0) = 9 ≠ 7 → pc = fallback.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：funid(r0) = 9 ≠ 7 → pc = fallback。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：funid(r0) = 9 ≠ 7 → pc = fallback。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: funid(r0) = 9 ≠ 7 → pc = fallback。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: funid(r0) = 9 ≠ 7 → pc = fallback.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : funid(r0) = 9 ≠ 7 → pc = fallback.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: funid(r0) = 9 ≠ 7 → pc = fallback.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: funid(r0) = 9 ≠ 7 → pc = fallback.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: funid(r0) = 9 ≠ 7 → pc = fallback.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: funid(r0) = 9 ≠ 7 → pc = fallback.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: funid(r0) = 9 ≠ 7 → pc = fallback."
+          }
         }
       ]
     },
@@ -445,6 +559,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "concat r0, r1, r3",
+          "before": [["r1", "19"], ["r2", "8"], ["r3", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 19 .. 8 .. 4 = \"1984\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 19 .. 8 .. 4 = \"1984\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 19 .. 8 .. 4 = \"1984\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 19 .. 8 .. 4 = \"1984\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 19 .. 8 .. 4 = \"1984\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 19 .. 8 .. 4 = \"1984\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 19 .. 8 .. 4 = \"1984\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 19 .. 8 .. 4 = \"1984\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 19 .. 8 .. 4 = \"1984\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 19 .. 8 .. 4 = \"1984\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 19 .. 8 .. 4 = \"1984\"."
+          }
+        }
       ]
     },
     "coverage": {
@@ -477,6 +610,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "coverage 41",
+          "before": [["pc", "3"], ["hits", "41"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: hits = 41 + 1 = 42, pc = 3 + 1 = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：hits = 41 + 1 = 42, pc = 3 + 1 = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：hits = 41 + 1 = 42, pc = 3 + 1 = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: hits = 41 + 1 = 42, pc = 3 + 1 = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: hits = 41 + 1 = 42, pc = 3 + 1 = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : hits = 41 + 1 = 42, pc = 3 + 1 = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: hits = 41 + 1 = 42, pc = 3 + 1 = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: hits = 41 + 1 = 42, pc = 3 + 1 = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: hits = 41 + 1 = 42, pc = 3 + 1 = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: hits = 41 + 1 = 42, pc = 3 + 1 = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: hits = 41 + 1 = 42, pc = 3 + 1 = 4."
+          }
         }
       ]
     },
@@ -672,6 +824,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dupclosure r1, k3\ncapture val, r0",
+          "before": [["r0", "25"], ["k3.upval[0]", "25"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k3.env = env, k3.upval[0] = 25 = r0 → r1 = k3."
+          }
+        }
       ]
     },
     "duptable": {
@@ -704,6 +875,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "duptable r0, k2",
+          "before": [["k2.hp", "100"], ["k2.mp", "30"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k2 = table(hp = 100, mp = 30); r0 = clone(k2), r0.hp = 100, r0.mp = 30."
+          }
         }
       ]
     },
@@ -738,6 +928,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fastcall 18, 2\ngetimport r0, k2\ncall r0, 5, 2",
+          "before": [["pc", "10"], ["r1", "3"], ["r2", "17"], ["r3", "8"], ["r4", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: builtin[18] = math.max; r0 = max(3, 17, 8, 5) = 17, pc = 10 + 1 + 2 + 1 = 14."
+          }
+        }
       ]
     },
     "fastcall1": {
@@ -770,6 +979,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fastcall1 2, r0, 3\nmove r2, r0\ngetimport r1, k2\ncall r1, 2, 2",
+          "before": [["pc", "10"], ["r0", "-14"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: builtin[2] = math.abs; r1 = abs(-14) = 14, pc = 10 + 1 + 3 + 1 = 15."
+          }
         }
       ]
     },
@@ -804,6 +1032,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fastcall2 19, r0, 5, r1\nmove r3, r0\nmove r4, r1\ngetimport r2, k2\ncall r2, 3, 2",
+          "before": [["pc", "10"], ["r0", "23"], ["r1", "11"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: builtin[19] = math.min; r2 = min(23, 11) = 11, pc = 10 + 1 + 5 + 1 = 17."
+          }
+        }
       ]
     },
     "fastcall2k": {
@@ -836,6 +1083,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fastcall2k 18, r0, 5, k3\nmove r2, r0\nloadn r3, 50\ngetimport r1, k2\ncall r1, 3, 2",
+          "before": [["pc", "10"], ["r0", "31"], ["k3", "50"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: builtin[18] = math.max; r1 = max(31, 50) = 50, pc = 10 + 1 + 5 + 1 = 17."
+          }
         }
       ]
     },
@@ -870,6 +1136,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fastcall3 46, r0, 6, r1, r2\nmove r4, r0\nmove r5, r1\nmove r6, r2\ngetimport r3, k2\ncall r3, 4, 2",
+          "before": [["pc", "10"], ["r0", "140"], ["r1", "0"], ["r2", "100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: builtin[46] = math.clamp; r3 = clamp(140, 0, 100) = 100, pc = 10 + 1 + 6 + 1 = 18."
+          }
+        }
       ]
     },
     "fastpcall": {
@@ -902,6 +1187,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fastpcall 0, 2, 2\ngetimport r0, k1\ncall r0, 3, 3",
+          "before": [["pc", "10"], ["r2", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: A = 0 → pcall; r1 = twice, twice(x) = 2 × x; r0, r1 = (true, 16), pc = 10 + 1 + 2 + 1 = 14."
+          }
         }
       ]
     },
@@ -936,6 +1240,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "forgloop r0, 2, body",
+          "before": [["r2", "2"], ["t[3]", "70"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = iter, r1 = t; r3, r4 = iter(t, 2) = (3, 70); r2 = 3, pc = body."
+          }
+        }
       ]
     },
     "forgloop_inext": {
@@ -968,6 +1291,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "forgloop_inext r0, body",
+          "before": [["iter_index", "4"], ["t[5]", "99"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = t, r2 = iter_index(4); r3 = 4 + 1 = 5, r4 = t[5] = 99, r2 = iter_index(5), pc = body."
+          }
         }
       ]
     },
@@ -1002,6 +1344,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "forgloop_next r0, body",
+          "before": [["iter_index", "1"], ["t[1]", "12"], ["t[3]", "34"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = t, t[2] = nil, r2 = iter_index(1); r3 = 3, r4 = t[3] = 34, r2 = iter_index(3), pc = body."
+          }
+        }
       ]
     },
     "forgprep": {
@@ -1034,6 +1395,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "forgprep r0, latch",
+          "before": [["t[1]", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = t, t.metatable = nil → r0 = nil, r1 = t, r2 = iter_index(0); pc = latch."
+          }
         }
       ]
     },
@@ -1068,6 +1448,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "forgprep_inext r0, latch",
+          "before": [["r2", "0"], ["t[1]", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3+: safeenv = 1, r0 = inext, r1 = t, r2 = 0 → r0 = nil, r2 = iter_index(0); pc = latch."
+          }
+        }
       ]
     },
     "forgprep_next": {
@@ -1100,6 +1499,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "forgprep_next r0, latch",
+          "before": [["t.x", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3+: safeenv = 1, r0 = next, r1 = t, r2 = nil → r0 = nil, r2 = iter_index(0); pc = latch."
+          }
         }
       ]
     },
@@ -1293,6 +1711,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "getimport r0, k2, math.pi",
+          "before": [["r0", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k2 = math.pi; r0 = 3.141592653589793.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k2 = math.pi; r0 = 3.141592653589793。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k2 = math.pi; r0 = 3.141592653589793。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k2 = math.pi; r0 = 3.141592653589793。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k2 = math.pi; r0 = 3.141592653589793.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k2 = math.pi; r0 = 3.141592653589793.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k2 = math.pi; r0 = 3.141592653589793.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k2 = math.pi; r0 = 3.141592653589793.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k2 = math.pi; r0 = 3.141592653589793.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k2 = math.pi; r0 = 3.141592653589793.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k2 = math.pi; r0 = 3.141592653589793."
+          }
+        }
       ]
     },
     "gettable": {
@@ -1485,6 +1922,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "getudataks r1, r0, Transparency",
+          "before": [["part.Transparency", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = part; r1 = part.Transparency = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = part; r1 = part.Transparency = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = part; r1 = part.Transparency = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = part; r1 = part.Transparency = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = part; r1 = part.Transparency = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = part; r1 = part.Transparency = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = part; r1 = part.Transparency = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = part; r1 = part.Transparency = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = part; r1 = part.Transparency = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = part; r1 = part.Transparency = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = part; r1 = part.Transparency = 1."
+          }
+        }
       ]
     },
     "getupval": {
@@ -1570,6 +2026,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getvarargs r2, 0",
+          "before": [["varargs[1]", "8"], ["varargs[2]", "9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: varargs = [8, 9]; r2 = 8, r3 = 9, top = 2 + 2 = 4."
+          }
         }
       ]
     },
@@ -2402,6 +2877,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jumpxeqkb r0, true, taken",
+          "before": [["pc", "6"], ["r0", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：(1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：(1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: (1 == true) = 0 (number ≠ boolean) → pc = 6 + 2 = 8."
+          }
+        }
       ]
     },
     "jumpxeqkn": {
@@ -2489,6 +2983,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jumpxeqknil r0, not nil, taken",
+          "before": [["r0", "7"], ["pc", "6"], ["offset", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：(7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：(7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: (7 == nil) = 0 ≠ NOT = 1 → pc = 6 + 1 + 10 = 17."
+          }
+        }
       ]
     },
     "jumpxeqks": {
@@ -2521,6 +3034,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jumpxeqks r0, k1, taken",
+          "before": [["pc", "6"], ["offset", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = \"ready\"; (r0 = \"ready\") == \"ready\" → pc = 6 + 1 + 8 = 15."
+          }
         }
       ]
     },
@@ -3195,6 +3727,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "namecall r2, r0, jump",
+          "before": [["r0.hp", "100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = player; r3 = player, r2 = player[\"jump\"] = jump_fn."
+          }
+        }
       ]
     },
     "namecalludata": {
@@ -3227,6 +3778,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "namecalludata r2, r0, Destroy",
+          "before": [["part.Transparency", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = part; r3 = part, r2 = part[\"Destroy\"] = destroy_fn."
+          }
         }
       ]
     },
@@ -3261,6 +3831,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "nativecall",
+          "before": [["ci.flags", "0"], ["r0", "100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: proto = sum_loop, proto.execdata ≠ null → ci.flags |= NATIVE, ci.savedpc = 0, enter(sum_loop.native)."
+          }
+        }
       ]
     },
     "newclassmember": {
@@ -3294,6 +3883,25 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newclassmember r0, 0, r1, speak",
+          "before": [["pc", "9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: B = 0 → public; r0 = class(Dog), r1 = speak_fn; Dog.speak = speak_fn, pc = 9 + 2 = 11."
+          }
+        }
       ]
     },
     "newclosure": {
@@ -3326,6 +3934,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newclosure r1, 0\ncapture ref, r0",
+          "before": [["r0", "18"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = closure(proto[0]), r1.upval[0] = &r0 = 18.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = closure(proto[0]), r1.upval[0] = &r0 = 18。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = closure(proto[0]), r1.upval[0] = &r0 = 18。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = closure(proto[0]), r1.upval[0] = &r0 = 18。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = closure(proto[0]), r1.upval[0] = &r0 = 18.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = closure(proto[0]), r1.upval[0] = &r0 = 18.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = closure(proto[0]), r1.upval[0] = &r0 = 18.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = closure(proto[0]), r1.upval[0] = &r0 = 18.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = closure(proto[0]), r1.upval[0] = &r0 = 18.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = closure(proto[0]), r1.upval[0] = &r0 = 18.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = closure(proto[0]), r1.upval[0] = &r0 = 18."
+          }
         }
       ]
     },
@@ -3412,6 +4039,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "nop",
+          "before": [["pc", "5"], ["r0", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 7, pc = 5 + 1 = 6.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 7, pc = 5 + 1 = 6。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 7, pc = 5 + 1 = 6。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 7, pc = 5 + 1 = 6。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 7, pc = 5 + 1 = 6.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 7, pc = 5 + 1 = 6.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 7, pc = 5 + 1 = 6.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 7, pc = 5 + 1 = 6.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 7, pc = 5 + 1 = 6.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 7, pc = 5 + 1 = 6.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 7, pc = 5 + 1 = 6."
+          }
         }
       ]
     },
@@ -3712,6 +4358,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "prepvarargs 1",
+          "before": [["args[1]", "3"], ["args[2]", "4"], ["args[3]", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: args = [3, 4, 5]; r0 = 3, nvarargs = 3 - 1 = 2, varargs = [4, 5]."
+          }
         }
       ]
     },
@@ -4063,6 +4728,25 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "setudataks r1, r0, Brightness",
+          "before": [["r1", "5"], ["light.Brightness", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = light; light.Brightness = 5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = light; light.Brightness = 5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = light; light.Brightness = 5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = light; light.Brightness = 5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = light; light.Brightness = 5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = light; light.Brightness = 5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = light; light.Brightness = 5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = light; light.Brightness = 5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = light; light.Brightness = 5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = light; light.Brightness = 5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = light; light.Brightness = 5."
+          }
         }
       ]
     },

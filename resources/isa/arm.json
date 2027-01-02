@@ -596,6 +596,26 @@
       },
       "operation": "check r12 = PAC(lr, sp); fault if not",
       "forms": ["aut r12, lr, sp"],
+      "examples": [
+        {
+          "asm": "pac r12, lr, sp\naut r12, lr, sp",
+          "mode": "thumb",
+          "before": [["lr", "0x402011"], ["sp", "0x8000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0."
+          }
+        }
+      ],
       "see": ["pac", "bxaut"]
     },
     "autg": {
@@ -615,6 +635,26 @@
       },
       "operation": "check a stored code = PACG(two register values); fault if not",
       "forms": ["autg Rd, Rn, Rm"],
+      "examples": [
+        {
+          "asm": "pacg r0, r1, r2\nautg r0, r1, r2",
+          "mode": "thumb",
+          "before": [["r1", "0x1234"], ["r2", "0x5678"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 == PACG(0x1234, 0x5678, PAC_KEY) → pc = pc + 4, UFSR.INVSTATE = 0."
+          }
+        }
+      ],
       "see": ["pacg", "aut"]
     },
     "b": {
@@ -760,6 +800,26 @@
       },
       "operation": "when execution reaches label (the branch point): PC ← label2",
       "forms": ["bf label, label2"],
+      "examples": [
+        {
+          "asm": "bf bp, target\nadds r0, #1\nbp:\nb target\ntarget:",
+          "mode": "thumb",
+          "before": [["r0", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 1 = 6; pc @ bp → target."
+          }
+        }
+      ],
       "see": ["bfl", "bfx", "b"]
     },
     "bfc": {
@@ -822,6 +882,26 @@
       "flags": {
         "reads": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "bfcsel bp, target, next, eq\nadds r0, #1\nbp:\nbeq target\nnext:\nadds r2, #1\ntarget:",
+          "mode": "thumb",
+          "before": [["Z", "0"], ["r0", "5"], ["r2", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Z = 0 @ bfcsel → pc @ bp → next; r0 = 5 + 1 = 6; r2 = 0 + 1 = 1."
+          }
+        }
+      ],
       "see": ["bf", "b"]
     },
     "bfi": {
@@ -881,6 +961,26 @@
       },
       "operation": "at the branch point: lr ← return address; PC ← label2",
       "forms": ["bfl label, label2"],
+      "examples": [
+        {
+          "asm": "bfl bp, func\nadds r0, #1\nbp:\nbl func",
+          "mode": "thumb",
+          "before": [["r0", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 4 + 1 = 0x40100b; pc → func."
+          }
+        }
+      ],
       "see": ["bf", "bl", "bflx"]
     },
     "bflx": {
@@ -900,6 +1000,26 @@
       },
       "operation": "at the branch point: lr ← return address; PC ← Rn",
       "forms": ["bflx label, Rn"],
+      "examples": [
+        {
+          "asm": "bflx bp, r1\nadds r0, #1\nbp:\nblx r1",
+          "mode": "thumb",
+          "before": [["r0", "5"], ["r1", "0x402001"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: pc0 = 0x401000, bp = 0x401006; r0 = 5 + 1 = 6; lr = 0x401006 + 2 + 1 = 0x401009; pc → 0x402000."
+          }
+        }
+      ],
       "see": ["bfl", "blx", "bfx"]
     },
     "bfx": {
@@ -919,6 +1039,26 @@
       },
       "operation": "at the branch point: PC ← Rn",
       "forms": ["bfx label, Rn"],
+      "examples": [
+        {
+          "asm": "bfx bp, r1\nadds r0, #2\nbp:\nbx r1",
+          "mode": "thumb",
+          "before": [["r0", "5"], ["r1", "0x402001"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: LO_BRANCH_INFO.VALID = 1; r0 = 5 + 2 = 7; pc @ bp → 0x402000."
+          }
+        }
+      ],
       "see": ["bf", "bx", "bflx"]
     },
     "bic": {
@@ -1152,6 +1292,26 @@
       },
       "operation": "push return state on the Secure stack; lr ← FNC_RETURN; PC ← Rm with bit 0 cleared; enter Non-secure state if bit 0 of Rm is 0",
       "forms": ["blxns Rm"],
+      "examples": [
+        {
+          "asm": "blxns r0",
+          "mode": "thumb",
+          "before": [["r0", "0x2000"], ["sp", "0x8000"], ["IPSR", "0"], ["CONTROL_S.SFPA", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: pc0 = 0x401000; sp = 0x8000 − 8 = 0x7ff8; [0x7ff8] = 0x401003; [0x7ffc] = 0; lr = 0xfeffffff; state = NonSecure; pc = 0x2000."
+          }
+        }
+      ],
       "see": ["bxns", "sg", "blx"]
     },
     "bti": {
@@ -1171,6 +1331,26 @@
       },
       "operation": "mark a valid indirect-branch target",
       "forms": ["bti"],
+      "examples": [
+        {
+          "asm": "bti",
+          "mode": "thumb",
+          "before": [["EPSR.B", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: EPSR.B = 1 → 0; pc = pc + 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：EPSR.B = 1 → 0; pc = pc + 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：EPSR.B = 1 → 0; pc = pc + 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: EPSR.B = 1 → 0; pc = pc + 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: EPSR.B = 1 → 0; pc = pc + 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : EPSR.B = 1 → 0; pc = pc + 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: EPSR.B = 1 → 0; pc = pc + 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: EPSR.B = 1 → 0; pc = pc + 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: EPSR.B = 1 → 0; pc = pc + 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: EPSR.B = 1 → 0; pc = pc + 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: EPSR.B = 1 → 0; pc = pc + 4."
+          }
+        }
+      ],
       "see": ["pacbti", "pac"]
     },
     "bx": {
@@ -1283,6 +1463,26 @@
       },
       "operation": "check r12 = PAC(lr, sp), then PC ← lr; fault if the check fails",
       "forms": ["bxaut r12, lr, sp"],
+      "examples": [
+        {
+          "asm": "pac r12, lr, sp\nbxaut r12, lr, sp",
+          "mode": "thumb",
+          "before": [["lr", "0x402011"], ["sp", "0x8000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r12 == PAC(0x402011, 0x8000, PAC_KEY) → pc = 0x402010."
+          }
+        }
+      ],
       "see": ["aut", "pac", "bx"]
     },
     "bxj": {
@@ -1342,6 +1542,26 @@
       },
       "operation": "PC ← Rm with bit 0 cleared; enter Non-secure state if bit 0 of Rm is 0",
       "forms": ["bxns Rm"],
+      "examples": [
+        {
+          "asm": "bxns lr",
+          "mode": "thumb",
+          "before": [["lr", "0x2000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lr[0] = 0 → state = Secure → NonSecure; pc = 0x2000."
+          }
+        }
+      ],
       "see": ["blxns", "sg", "bx"]
     },
     "cbnz": {
@@ -1513,6 +1733,25 @@
           "ar": "cdp2 هي التعليمة نفسها في ترميزها غير الشرطي."
         }
       ],
+      "examples": [
+        {
+          "asm": "cdp p1, #2, c3, c4, c5, #1",
+          "before": [["pc", "0x401000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: coproc_p1 = absent → exception = Undefined, mode = UND, lr_und = pc + 4, pc = 0x4."
+          }
+        }
+      ],
       "see": ["mcr", "mrc", "ldc", "stc"]
     },
     "cdp2": {
@@ -1619,6 +1858,25 @@
       },
       "operation": "discard the branch history used for predictions",
       "forms": ["clrbhb{cond}"],
+      "examples": [
+        {
+          "asm": "clrbhb",
+          "before": [["r0", "7"], ["pc", "0x401000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: branch_history = cleared; r0 = 7; pc = 0x401000 + 4 = 0x401004."
+          }
+        }
+      ],
       "see": ["csdb", "sb"]
     },
     "clrex": {
@@ -1696,6 +1954,36 @@
       "flags": {
         "writes": ["N", "Z", "C", "V"]
       },
+      "examples": [
+        {
+          "asm": "clrm {r0, r1, apsr}",
+          "mode": "thumb",
+          "before": [
+            ["r0", "5"],
+            ["r1", "6"],
+            ["r2", "7"],
+            ["N", "1"],
+            ["Z", "0"],
+            ["C", "1"],
+            ["V", "0"],
+            ["Q", "1"],
+            ["ge", "15"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 0, r1 = 0, r2 = 7; N = 0, Z = 0, C = 0, V = 0, Q = 0, ge = 0."
+          }
+        }
+      ],
       "see": ["vscclrm", "pop"]
     },
     "clz": {
@@ -1966,6 +2254,25 @@
       },
       "operation": "update the CPSR interrupt masks and/or mode",
       "forms": ["cps #mode", "cpsie iflags{, #mode}", "cpsid iflags{, #mode}"],
+      "examples": [
+        {
+          "asm": "cpsid i, #0x13",
+          "before": [["cpsr", "0x12"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: CPSR.I = 1, CPSR.M = 0x13; CPSR = 0x93."
+          }
+        }
+      ],
       "see": ["cpsie", "cpsid", "msr", "mrs"]
     },
     "cpsid": {
@@ -2802,6 +3109,26 @@
       },
       "operation": "in debug state, enter EL1 (dcps2: EL2, dcps3: EL3)",
       "forms": ["dcps1", "dcps2", "dcps3"],
+      "examples": [
+        {
+          "asm": "dcps1",
+          "mode": "thumb",
+          "before": [["cpsr", "0x10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: debug_state = 1; EL = 0 → 1; CPSR.M = 0x10 → 0x13; SPSR_svc = unknown32, lr_svc = unknown32, DSPSR = unknown32."
+          }
+        }
+      ],
       "see": ["svc", "hvc"]
     },
     "dcps2": {
@@ -2827,6 +3154,26 @@
       },
       "operation": "lr ← Rn",
       "forms": ["dls lr, Rn"],
+      "examples": [
+        {
+          "asm": "dls lr, r0\nloop:\nadds r1, #1\nle lr, loop",
+          "mode": "thumb",
+          "before": [["r0", "3"], ["r1", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lr ← 3; r1 = 0 + 3 × 1 = 3; lr = 1."
+          }
+        }
+      ],
       "see": ["wls", "le"]
     },
     "dmb": {
@@ -3061,6 +3408,25 @@
       },
       "operation": "make pending asynchronous errors visible or record them in DISR",
       "forms": ["esb"],
+      "examples": [
+        {
+          "asm": "esb",
+          "before": [["CPSR.A", "1"], ["DISR", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: CPSR.A = 1, SError_pending = 1 → DISR.A = 1, DISR[15:0] = SError_syndrome, ISR.A = 0."
+          }
+        }
+      ],
       "see": ["dsb", "isb", "sb"]
     },
     "fldmdbx": {
@@ -3080,6 +3446,25 @@
       },
       "operation": "Rn ← Rn - size; the d registers ← mem[Rn ...]; one extra word is skipped",
       "forms": ["fldmdbx{cond} Rn!, {Dd-Dd+n}"],
+      "examples": [
+        {
+          "asm": "fldmdbx r0!, {d0-d1}",
+          "before": [["r0", "0x1014"], ["[0x1000]", "0xc0020000000000003ff8000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 0x1014 − (2 × 2 + 1) × 4 = 0x1000; d0 = 1.5, d1 = -2.25."
+          }
+        }
+      ],
       "see": ["fldmiax", "vldmdb"]
     },
     "fldmiax": {
@@ -3099,6 +3484,25 @@
       },
       "operation": "the d registers ← mem[Rn ...]; one extra word is skipped",
       "forms": ["fldmiax{cond} Rn{!}, {Dd-Dd+n}"],
+      "examples": [
+        {
+          "asm": "fldmiax r0!, {d0-d1}",
+          "before": [["r0", "0x1000"], ["[0x1000]", "0xc0020000000000003ff8000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = 1.5, d1 = -2.25; r0 = 0x1000 + (2 × 2 + 1) × 4 = 0x1014."
+          }
+        }
+      ],
       "see": ["fstmiax", "fldmdbx", "vldm"]
     },
     "fstmdbx": {
@@ -3118,6 +3522,25 @@
       },
       "operation": "Rn ← Rn - size; mem[Rn ...] ← the d registers, then one extra word",
       "forms": ["fstmdbx{cond} Rn!, {Dd-Dd+n}"],
+      "examples": [
+        {
+          "asm": "fstmdbx r0!, {d0-d1}",
+          "before": [["r0", "0x1014"], ["d0", "0x3ff8000000000000"], ["d1", "0xc002000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 0x1014 − 20 = 0x1000; [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32."
+          }
+        }
+      ],
       "see": ["fstmiax", "vstmdb"]
     },
     "fstmiax": {
@@ -3137,6 +3560,25 @@
       },
       "operation": "mem[Rn ...] ← the d registers, then one extra word",
       "forms": ["fstmiax{cond} Rn{!}, {Dd-Dd+n}"],
+      "examples": [
+        {
+          "asm": "fstmiax r0!, {d0-d1}",
+          "before": [["r0", "0x1000"], ["d0", "0x3ff8000000000000"], ["d1", "0xc002000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [0x1000] = 1.5, [0x1008] = -2.25, [0x1010] = unknown32; r0 = 0x1000 + 20 = 0x1014."
+          }
+        }
+      ],
       "see": ["fldmiax", "fstmdbx", "vstm"]
     },
     "hint": {
@@ -3156,6 +3598,25 @@
       },
       "operation": "hint #imm",
       "forms": ["hint{cond} #imm"],
+      "examples": [
+        {
+          "asm": "hint #6",
+          "before": [["r0", "9"], ["pc", "0x401000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: hint #6 = unallocated → nop; r0 = 9; pc = 0x401000 + 4 = 0x401004."
+          }
+        }
+      ],
       "see": ["nop", "yield", "wfe"]
     },
     "hlt": {
@@ -3993,6 +4454,25 @@
           "it": "ldc2 e ldc2l sono le stesse istruzioni nella loro codifica incondizionata.",
           "ru": "ldc2 и ldc2l — те же инструкции в безусловной кодировке.",
           "ar": "ldc2 وldc2l هما التعليمتان نفسهما في ترميزهما غير الشرطي."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc p14, c5, [r0]",
+          "before": [["r0", "0x1000"], ["[0x1000]", "0x00000041"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: DBGDTRTXint = [0x1000] = 0x41.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：DBGDTRTXint = [0x1000] = 0x41。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：DBGDTRTXint = [0x1000] = 0x41。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: DBGDTRTXint = [0x1000] = 0x41。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: DBGDTRTXint = [0x1000] = 0x41.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : DBGDTRTXint = [0x1000] = 0x41.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: DBGDTRTXint = [0x1000] = 0x41.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: DBGDTRTXint = [0x1000] = 0x41.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: DBGDTRTXint = [0x1000] = 0x41.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: DBGDTRTXint = [0x1000] = 0x41.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: DBGDTRTXint = [0x1000] = 0x41."
+          }
         }
       ],
       "see": ["stc", "mcr", "vldr"]
@@ -5290,6 +5770,26 @@
       },
       "operation": "if iterations remain: lr ← lr - 1; PC ← label",
       "forms": ["le lr, label"],
+      "examples": [
+        {
+          "asm": "loop:\nadds r1, #1\nle lr, loop",
+          "mode": "thumb",
+          "before": [["lr", "5"], ["r1", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lr = 5 > 1 → lr = 5 − 1 = 4, pc = loop; r1 = 1."
+          }
+        }
+      ],
       "see": ["wls", "dls"]
     },
     "lsl": {
@@ -5498,6 +5998,25 @@
           "it": "mcrr2 è la stessa istruzione nella sua codifica incondizionata.",
           "ru": "mcrr2 — та же инструкция в безусловной кодировке.",
           "ar": "mcrr2 هي التعليمة نفسها في ترميزها غير الشرطي."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "mcrr p15, #0, r0, r1, c2",
+          "before": [["r0", "0x4000"], ["r1", "0x12"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: TTBR0 = r1:r0 = 0x1200004000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：TTBR0 = r1:r0 = 0x1200004000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：TTBR0 = r1:r0 = 0x1200004000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: TTBR0 = r1:r0 = 0x1200004000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: TTBR0 = r1:r0 = 0x1200004000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : TTBR0 = r1:r0 = 0x1200004000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: TTBR0 = r1:r0 = 0x1200004000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: TTBR0 = r1:r0 = 0x1200004000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: TTBR0 = r1:r0 = 0x1200004000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: TTBR0 = r1:r0 = 0x1200004000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: TTBR0 = r1:r0 = 0x1200004000."
+          }
         }
       ],
       "see": ["mrrc", "mcr", "mrc"]
@@ -5866,6 +6385,25 @@
           "it": "mrrc2 è la stessa istruzione nella sua codifica incondizionata.",
           "ru": "mrrc2 — та же инструкция в безусловной кодировке.",
           "ar": "mrrc2 هي التعليمة نفسها في ترميزها غير الشرطي."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "mrrc p15, #1, r0, r1, c14",
+          "before": [["CNTVCT", "0x300000064"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = CNTVCT[31:0] = 0x64; r1 = CNTVCT[63:32] = 0x3."
+          }
         }
       ],
       "see": ["mcrr", "mrc", "mcr"]
@@ -6261,6 +6799,26 @@
       },
       "operation": "r12 ← PAC(lr, sp)",
       "forms": ["pac r12, lr, sp"],
+      "examples": [
+        {
+          "asm": "pac r12, lr, sp",
+          "mode": "thumb",
+          "before": [["lr", "0x402011"], ["sp", "0x8000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r12 = PAC(0x402011, 0x8000, PAC_KEY)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r12 = PAC(0x402011, 0x8000, PAC_KEY)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r12 = PAC(0x402011, 0x8000, PAC_KEY)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r12 = PAC(0x402011, 0x8000, PAC_KEY)."
+          }
+        }
+      ],
       "see": ["pacbti", "aut", "bxaut"]
     },
     "pacbti": {
@@ -6280,6 +6838,26 @@
       },
       "operation": "r12 ← PAC(lr, sp); also a valid indirect-branch target",
       "forms": ["pacbti r12, lr, sp"],
+      "examples": [
+        {
+          "asm": "pacbti r12, lr, sp",
+          "mode": "thumb",
+          "before": [["lr", "0x402011"], ["sp", "0x8000"], ["EPSR.B", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: EPSR.B = 1 → 0; r12 = PAC(0x402011, 0x8000, PAC_KEY)."
+          }
+        }
+      ],
       "see": ["pac", "bti", "aut"]
     },
     "pacg": {
@@ -6299,6 +6877,26 @@
       },
       "operation": "Rd ← PACG(Rn, Rm)",
       "forms": ["pacg Rd, Rn, Rm"],
+      "examples": [
+        {
+          "asm": "pacg r0, r1, r2",
+          "mode": "thumb",
+          "before": [["r1", "0x1234"], ["r2", "0x5678"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = PACG(0x1234, 0x5678, PAC_KEY).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = PACG(0x1234, 0x5678, PAC_KEY)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = PACG(0x1234, 0x5678, PAC_KEY)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = PACG(0x1234, 0x5678, PAC_KEY)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = PACG(0x1234, 0x5678, PAC_KEY).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = PACG(0x1234, 0x5678, PAC_KEY).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = PACG(0x1234, 0x5678, PAC_KEY).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = PACG(0x1234, 0x5678, PAC_KEY).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = PACG(0x1234, 0x5678, PAC_KEY).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = PACG(0x1234, 0x5678, PAC_KEY).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = PACG(0x1234, 0x5678, PAC_KEY)."
+          }
+        }
+      ],
       "see": ["autg", "pac"]
     },
     "pkhbt": {
@@ -7598,6 +8196,25 @@
           "ar": "يحفظ المعالج عادةً حالة العودة بالتعليمة srsdb sp!, #mode عند بدايته، ويعود بالتعليمة rfeia sp! عند نهايته."
         }
       ],
+      "examples": [
+        {
+          "asm": "rfeda r0!",
+          "before": [["r0", "0x8000"], ["[0x7ffc]", "0x00402000"], ["[0x8000]", "0x00000010"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: pc = [0x7ffc] = 0x402000; CPSR = [0x8000] = 0x10; r0 = 0x8000 − 8 = 0x7ff8."
+          }
+        }
+      ],
       "see": ["rfeia", "rfeib", "eret", "srsda"]
     },
     "rfedb": {
@@ -7630,6 +8247,25 @@
           "it": "Un gestore di solito salva il proprio stato di ritorno con srsdb sp!, #mode all'inizio e ritorna con rfeia sp! alla fine.",
           "ru": "Обработчик обычно сохраняет состояние возврата командой srsdb sp!, #mode в начале и возвращается командой rfeia sp! в конце.",
           "ar": "يحفظ المعالج عادةً حالة العودة بالتعليمة srsdb sp!, #mode عند بدايته، ويعود بالتعليمة rfeia sp! عند نهايته."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "rfedb r0!",
+          "before": [["r0", "0x8000"], ["[0x7ff8]", "0x00402000"], ["[0x7ffc]", "0x00000010"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: pc = [0x7ff8] = 0x402000; CPSR = [0x7ffc] = 0x10; r0 = 0x8000 − 8 = 0x7ff8."
+          }
         }
       ],
       "see": ["rfeia", "rfeib", "eret", "srsdb"]
@@ -7666,6 +8302,25 @@
           "ar": "يحفظ المعالج عادةً حالة العودة بالتعليمة srsdb sp!, #mode عند بدايته، ويعود بالتعليمة rfeia sp! عند نهايته."
         }
       ],
+      "examples": [
+        {
+          "asm": "rfeia r0!",
+          "before": [["r0", "0x8000"], ["[0x8000]", "0x00402000"], ["[0x8004]", "0x00000010"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: pc = [0x8000] = 0x402000; CPSR = [0x8004] = 0x10; r0 = 0x8000 + 8 = 0x8008."
+          }
+        }
+      ],
       "see": ["rfeib", "rfeda", "eret", "srsia"]
     },
     "rfeib": {
@@ -7698,6 +8353,25 @@
           "it": "Un gestore di solito salva il proprio stato di ritorno con srsdb sp!, #mode all'inizio e ritorna con rfeia sp! alla fine.",
           "ru": "Обработчик обычно сохраняет состояние возврата командой srsdb sp!, #mode в начале и возвращается командой rfeia sp! в конце.",
           "ar": "يحفظ المعالج عادةً حالة العودة بالتعليمة srsdb sp!, #mode عند بدايته، ويعود بالتعليمة rfeia sp! عند نهايته."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "rfeib r0!",
+          "before": [["r0", "0x8000"], ["[0x8004]", "0x00402000"], ["[0x8008]", "0x00000010"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: pc = [0x8004] = 0x402000; CPSR = [0x8008] = 0x10; r0 = 0x8000 + 8 = 0x8008."
+          }
         }
       ],
       "see": ["rfeia", "rfeda", "eret", "srsib"]
@@ -8567,6 +9241,25 @@
       },
       "operation": "PSTATE.PAN ← imm (0 or 1)",
       "forms": ["setpan #imm"],
+      "examples": [
+        {
+          "asm": "setpan #1",
+          "before": [["cpsr", "0x13"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: CPSR.PAN = 1; CPSR = 0x13 | (1 << 22) = 0x400013."
+          }
+        }
+      ],
       "see": ["msr", "mrs"]
     },
     "sev": {
@@ -8666,6 +9359,26 @@
       },
       "operation": "enter Secure state; clear bit 0 of lr",
       "forms": ["sg"],
+      "examples": [
+        {
+          "asm": "sg",
+          "mode": "thumb",
+          "before": [["lr", "0x2005"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: state = NonSecure → Secure; lr = 0x2005 & ~1 = 0x2004."
+          }
+        }
+      ],
       "see": ["blxns", "bxns", "tt"]
     },
     "sha1c": {
@@ -12321,6 +13034,25 @@
           "ar": "يحفظ المعالج عادةً حالة العودة بالتعليمة srsdb sp!, #mode عند بدايته، ويعود بالتعليمة rfeia sp! عند نهايته."
         }
       ],
+      "examples": [
+        {
+          "asm": "srsda sp!, #0x13",
+          "before": [["sp_svc", "0x8000"], ["lr", "0x402000"], ["spsr", "0x10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [0x7ffc] = 0x402000; [0x8000] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8."
+          }
+        }
+      ],
       "see": ["srsia", "srsib", "rfeia", "rfeda"]
     },
     "srsdb": {
@@ -12353,6 +13085,25 @@
           "it": "Un gestore di solito salva il proprio stato di ritorno con srsdb sp!, #mode all'inizio e ritorna con rfeia sp! alla fine.",
           "ru": "Обработчик обычно сохраняет состояние возврата командой srsdb sp!, #mode в начале и возвращается командой rfeia sp! в конце.",
           "ar": "يحفظ المعالج عادةً حالة العودة بالتعليمة srsdb sp!, #mode عند بدايته، ويعود بالتعليمة rfeia sp! عند نهايته."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "srsdb sp!, #0x13",
+          "before": [["sp_svc", "0x8000"], ["lr", "0x402000"], ["spsr", "0x10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [0x7ff8] = 0x402000; [0x7ffc] = 0x10; sp_svc = 0x8000 − 8 = 0x7ff8."
+          }
         }
       ],
       "see": ["srsia", "srsib", "rfeia", "rfedb"]
@@ -12389,6 +13140,25 @@
           "ar": "يحفظ المعالج عادةً حالة العودة بالتعليمة srsdb sp!, #mode عند بدايته، ويعود بالتعليمة rfeia sp! عند نهايته."
         }
       ],
+      "examples": [
+        {
+          "asm": "srsia sp!, #0x13",
+          "before": [["sp_svc", "0x8000"], ["lr", "0x402000"], ["spsr", "0x10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [0x8000] = 0x402000; [0x8004] = 0x10; sp_svc = 0x8000 + 8 = 0x8008."
+          }
+        }
+      ],
       "see": ["srsib", "srsda", "rfeia"]
     },
     "srsib": {
@@ -12421,6 +13191,25 @@
           "it": "Un gestore di solito salva il proprio stato di ritorno con srsdb sp!, #mode all'inizio e ritorna con rfeia sp! alla fine.",
           "ru": "Обработчик обычно сохраняет состояние возврата командой srsdb sp!, #mode в начале и возвращается командой rfeia sp! в конце.",
           "ar": "يحفظ المعالج عادةً حالة العودة بالتعليمة srsdb sp!, #mode عند بدايته، ويعود بالتعليمة rfeia sp! عند نهايته."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "srsib sp!, #0x13",
+          "before": [["sp_svc", "0x8000"], ["lr", "0x402000"], ["spsr", "0x10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [0x8004] = 0x402000; [0x8008] = 0x10; sp_svc = 0x8000 + 8 = 0x8008."
+          }
         }
       ],
       "see": ["srsia", "srsda", "rfeia", "rfeib"]
@@ -12866,6 +13655,25 @@
           "it": "stc2 e stc2l sono le stesse istruzioni nella loro codifica incondizionata.",
           "ru": "stc2 и stc2l — те же инструкции в безусловной кодировке.",
           "ar": "stc2 وstc2l هما التعليمتان نفسهما في ترميزهما غير الشرطي."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "stc p14, c5, [r0]",
+          "before": [["r0", "0x1000"], ["DBGDTRRXint", "0x42"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [0x1000] = DBGDTRRXint = 0x42.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[0x1000] = DBGDTRRXint = 0x42。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[0x1000] = DBGDTRRXint = 0x42。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [0x1000] = DBGDTRRXint = 0x42。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [0x1000] = DBGDTRRXint = 0x42.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [0x1000] = DBGDTRRXint = 0x42.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [0x1000] = DBGDTRRXint = 0x42.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [0x1000] = DBGDTRRXint = 0x42.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [0x1000] = DBGDTRRXint = 0x42.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [0x1000] = DBGDTRRXint = 0x42.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [0x1000] = DBGDTRRXint = 0x42."
+          }
         }
       ],
       "see": ["ldc", "mcr", "vstr"]
@@ -15178,6 +15986,25 @@
       },
       "operation": "wait until earlier instructions are traced",
       "forms": ["tsb csync"],
+      "examples": [
+        {
+          "asm": "add r0, r0, #1\ntsb csync",
+          "before": [["r0", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 3 + 1 = 4; trace(add) → trace_unit before pc = pc + 4."
+          }
+        }
+      ],
       "see": ["isb", "dsb", "esb"]
     },
     "tst": {
@@ -15255,6 +16082,26 @@
       },
       "operation": "Rd ← security and protection attributes of the address in Rn",
       "forms": ["tt Rd, Rn", "tta Rd, Rn", "ttt Rd, Rn", "ttat Rd, Rn"],
+      "examples": [
+        {
+          "asm": "tt r0, r1",
+          "mode": "thumb",
+          "before": [["r1", "0x1000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: state = Secure, privileged; SAU_region = 3, MPU_region = 2, RW = 1 → r0 = 0x4f0302 (S = 1, RW = 1, R = 1, SRVALID = 1, MRVALID = 1)."
+          }
+        }
+      ],
       "see": ["sg", "blxns"]
     },
     "tta": {
@@ -18486,6 +19333,25 @@
       "flags": {
         "writes": ["IOC", "OFC", "UFC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vcadd.f32 d0, d1, d2, #90",
+          "before": [["d1", "0x400000003f800000"], ["d2", "0x40c0000040a00000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = [1.0 − 6.0, 2.0 + 5.0] = [-5.0, 7.0]."
+          }
+        }
+      ],
       "see": ["vcmla", "vadd"]
     },
     "vceq": {
@@ -18898,6 +19764,25 @@
       "flags": {
         "writes": ["IOC", "OFC", "UFC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vcmla.f32 d0, d1, d2, #90",
+          "before": [["d0", "0x41a0000041200000"], ["d1", "0x400000003f800000"], ["d2", "0x40c0000040a00000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = [10.0 − 2.0 × 6.0, 20.0 + 2.0 × 5.0] = [-2.0, 30.0]."
+          }
+        }
+      ],
       "see": ["vcadd", "vfma"]
     },
     "vcmp": {
@@ -19722,6 +20607,25 @@
         "vdot.bf16 Dd, Dn, Dm[x]",
         "vdot.bf16 Qd, Qn, Dm[x]"
       ],
+      "examples": [
+        {
+          "asm": "vdot.bf16 d0, d1, d2",
+          "before": [["d0", "0x41a0000041200000"], ["d1", "0xc080404040003f80"], ["d2", "0x40003f0040404000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = [10.0 + 1.0 × 2.0 + 2.0 × 3.0, 20.0 + 3.0 × 0.5 + (-4.0) × 2.0] = [18.0, 13.5]."
+          }
+        }
+      ],
       "see": ["vfmab", "vsdot"]
     },
     "vdup": {
@@ -19972,6 +20876,29 @@
         "vfmab.bf16 Qd, Qn, Dm[x]",
         "vfmat.bf16 Qd, Qn, Dm[x]"
       ],
+      "examples": [
+        {
+          "asm": "vfmab.bf16 q0, q1, q2",
+          "before": [
+            ["q0", "0x4220000041f0000041a0000041200000"],
+            ["q1", "0x4110c080411040404110400041103f80"],
+            ["q2", "0x40e0400040e03f0040e0404040e04000"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: q0[i] = q0[i] + q1[2i] × q2[2i] = [12.0, 26.0, 31.5, 32.0]."
+          }
+        }
+      ],
       "see": ["vdot", "vmmla"]
     },
     "vfmal": {
@@ -19994,6 +20921,25 @@
       "flags": {
         "writes": ["IOC", "OFC", "UFC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vfmal.f16 d0, s2, s3",
+          "before": [["d0", "0x41a0000041200000"], ["s2", "0xc2003e00"], ["s3", "0x38004400"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: d0 = [10.0 + 1.5 × 4.0, 20.0 + (-3.0) × 0.5] = [16.0, 18.5]."
+          }
+        }
+      ],
       "see": ["vfma", "vcvt"]
     },
     "vfmat": {
@@ -20347,6 +21293,25 @@
       },
       "operation": "Sd[31:16] ← Sm[15:0]",
       "forms": ["vins.f16 Sd, Sm"],
+      "examples": [
+        {
+          "asm": "vins.f16 s0, s1",
+          "before": [["s0", "0x00003c00"], ["s1", "0x00004100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: s0 = (0x4100 << 16) | 0x3c00 = 0x41003c00 = [1.0, 2.5]."
+          }
+        }
+      ],
       "see": ["vmovx", "vcvtb"]
     },
     "vjcvt": {
@@ -20369,6 +21334,25 @@
       "flags": {
         "writes": ["IOC", "IXC"]
       },
+      "examples": [
+        {
+          "asm": "vjcvt.s32.f64 s0, d1",
+          "before": [["d1", "0x41f00000005c0000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: s0 = trunc(4294967301.75) mod 2^32 = 5; FPSCR.IOC = 1."
+          }
+        }
+      ],
       "see": ["vcvt", "vcvtr"]
     },
     "vld1": {
@@ -20824,6 +21808,31 @@
       },
       "operation": "s0-s31, FPSCR, VPR ← mem[Rn ...] (or cancel a pending lazy save)",
       "forms": ["vlldm{cond} Rn"],
+      "examples": [
+        {
+          "asm": "vlldm r0",
+          "mode": "thumb",
+          "before": [
+            ["r0", "0x1000"],
+            ["[0x1000]", "0x3f800000"],
+            ["[0x1040]", "0x00040010"],
+            ["[0x1048]", "0x40000000"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: FPCCR.LSPACT = 0, FPCCR.TS = 1; s0 = [0x1000] = 0x3f800000; FPSCR = [0x1040] = 0x00040010; s16 = [0x1048] = 0x40000000; CONTROL.FPCA = 1."
+          }
+        }
+      ],
       "see": ["vlstm", "vldm"]
     },
     "vlstm": {
@@ -20843,6 +21852,26 @@
       },
       "operation": "mem[Rn ...] ← s0-s31, FPSCR, VPR; the registers are cleared",
       "forms": ["vlstm{cond} Rn"],
+      "examples": [
+        {
+          "asm": "vlstm r0",
+          "mode": "thumb",
+          "before": [["r0", "0x1000"], ["s0", "0x3f800000"], ["s16", "0x40000000"], ["FPSCR", "0x00040010"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: FPCCR.LSPEN = 0, FPCCR.TS = 1; [0x1000] = s0 = 0x3f800000; [0x1040] = FPSCR = 0x00040010; [0x1048] = s16 = 0x40000000; s0..s31 = 0, FPSCR = 0, VPR = 0; CONTROL.FPCA = 0."
+          }
+        }
+      ],
       "see": ["vlldm", "vscclrm", "vstm"]
     },
     "vmax": {
@@ -21371,6 +22400,29 @@
       },
       "operation": "Qd.2x2 += Qn.2x4 × Qm.4x2 (bfloat16)",
       "forms": ["vmmla.bf16 Qd, Qn, Qm"],
+      "examples": [
+        {
+          "asm": "vmmla.bf16 q0, q1, q2",
+          "before": [
+            ["q0", "0x4220000041f0000041a0000041200000"],
+            ["q1", "0x400000003f8000004080404040003f80"],
+            ["q2", "0x4040bf80000040003f803f803f803f80"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: q0[2i + j] = q0[2i + j] + sum_k(q1[4i + k] × q2[4j + k]) = [20.0, 31.0, 33.0, 46.0]."
+          }
+        }
+      ],
       "see": ["vdot", "vfmab", "vsmmla"]
     },
     "vmov": {
@@ -21610,6 +22662,25 @@
       },
       "operation": "Sd ← Sm[31:16] (zero-extended)",
       "forms": ["vmovx.f16 Sd, Sm"],
+      "examples": [
+        {
+          "asm": "vmovx.f16 s0, s1",
+          "before": [["s1", "0xc2003c00"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: s0 = 0xc2003c00 >> 16 = 0x0000c200 = -3.0."
+          }
+        }
+      ],
       "see": ["vins", "vcvtt"]
     },
     "vmrs": {
@@ -24859,6 +25930,26 @@
       },
       "operation": "the listed floating-point registers (and vpr) ← 0",
       "forms": ["vscclrm{cond} {s0-s15, vpr}", "vscclrm{cond} {d0-d7, vpr}"],
+      "examples": [
+        {
+          "asm": "vscclrm {s0-s1, vpr}",
+          "mode": "thumb",
+          "before": [["s0", "0x3f800000"], ["s1", "0x40000000"], ["s2", "0x40400000"], ["VPR", "0xff"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: s0 = 0, s1 = 0, VPR = 0; s2 = 0x40400000."
+          }
+        }
+      ],
       "see": ["clrm", "vlstm"]
     },
     "vsdot": {
@@ -26727,6 +27818,26 @@
       },
       "operation": "lr ← Rn; if Rn = 0: PC ← label",
       "forms": ["wls lr, Rn, label"],
+      "examples": [
+        {
+          "asm": "wls lr, r0, end\nloop:\nadds r1, #1\nle lr, loop\nend:",
+          "mode": "thumb",
+          "before": [["r0", "0"], ["r1", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lr = 0; r0 == 0 → pc = end; r1 = 10.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lr = 0; r0 == 0 → pc = end; r1 = 10。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lr = 0; r0 == 0 → pc = end; r1 = 10。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lr = 0; r0 == 0 → pc = end; r1 = 10。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lr = 0; r0 == 0 → pc = end; r1 = 10.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lr = 0; r0 == 0 → pc = end; r1 = 10.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lr = 0; r0 == 0 → pc = end; r1 = 10.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lr = 0; r0 == 0 → pc = end; r1 = 10.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lr = 0; r0 == 0 → pc = end; r1 = 10.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lr = 0; r0 == 0 → pc = end; r1 = 10.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lr = 0; r0 == 0 → pc = end; r1 = 10."
+          }
+        }
+      ],
       "see": ["dls", "le"]
     },
     "yield": {

@@ -563,6 +563,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "call r1, 2, 3",
+          "before": [["r2", "8"], ["r3", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: FR2 = 0, r1 = max; r1 = max(8, 3) = 8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：FR2 = 0, r1 = max; r1 = max(8, 3) = 8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：FR2 = 0, r1 = max; r1 = max(8, 3) = 8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: FR2 = 0, r1 = max; r1 = max(8, 3) = 8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: FR2 = 0, r1 = max; r1 = max(8, 3) = 8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : FR2 = 0, r1 = max; r1 = max(8, 3) = 8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: FR2 = 0, r1 = max; r1 = max(8, 3) = 8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: FR2 = 0, r1 = max; r1 = max(8, 3) = 8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: FR2 = 0, r1 = max; r1 = max(8, 3) = 8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: FR2 = 0, r1 = max; r1 = max(8, 3) = 8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: FR2 = 0, r1 = max; r1 = max(8, 3) = 8."
+          }
+        }
       ]
     },
     "callm": {
@@ -595,6 +614,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "callm r1, 2, 1",
+          "before": [["r2", "4"], ["r3", "11"], ["r4", "6"], ["multres", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: FR2 = 0, r1 = max, nargs = 1 + (3 - 1) = 3; r1 = max(4, 11, 6) = 11."
+          }
         }
       ]
     },
@@ -629,6 +667,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "callmt r1, 1",
+          "before": [["r2", "7"], ["r3", "2"], ["r4", "5"], ["multres", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: FR2 = 0, r1 = min, nargs = 1 + (3 - 1) = 3; return(min(7, 2, 5) = 2)."
+          }
+        }
       ]
     },
     "callt": {
@@ -662,6 +719,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "callt r1, 2",
+          "before": [["r2", "-9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: FR2 = 0, r1 = abs; return(abs(-9) = 9).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：FR2 = 0, r1 = abs; return(abs(-9) = 9)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：FR2 = 0, r1 = abs; return(abs(-9) = 9)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: FR2 = 0, r1 = abs; return(abs(-9) = 9)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: FR2 = 0, r1 = abs; return(abs(-9) = 9).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : FR2 = 0, r1 = abs; return(abs(-9) = 9).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: FR2 = 0, r1 = abs; return(abs(-9) = 9).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: FR2 = 0, r1 = abs; return(abs(-9) = 9).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: FR2 = 0, r1 = abs; return(abs(-9) = 9).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: FR2 = 0, r1 = abs; return(abs(-9) = 9).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: FR2 = 0, r1 = abs; return(abs(-9) = 9)."
+          }
+        }
       ]
     },
     "cat": {
@@ -694,6 +770,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cat r0, r2, r4",
+          "before": [["r2", "20"], ["r3", "0"], ["r4", "27"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 20 .. 0 .. 27 = \"20027\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 20 .. 0 .. 27 = \"20027\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 20 .. 0 .. 27 = \"20027\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 20 .. 0 .. 27 = \"20027\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 20 .. 0 .. 27 = \"20027\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 20 .. 0 .. 27 = \"20027\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 20 .. 0 .. 27 = \"20027\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 20 .. 0 .. 27 = \"20027\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 20 .. 0 .. 27 = \"20027\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 20 .. 0 .. 27 = \"20027\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 20 .. 0 .. 27 = \"20027\"."
+          }
         }
       ]
     },
@@ -886,6 +981,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fnew r1, 0",
+          "before": [["r0", "21"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: kgc[0] = proto(upval[0] ← r0); r1 = closure(kgc[0], upval[0] = &r0 = 21)."
+          }
         }
       ]
     },
@@ -1132,6 +1246,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iforl r0, body",
+          "before": [["r0", "10"], ["r1", "1"], ["r2", "-3"], ["r3", "10"], ["hotcount", "60"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 10 - 3 = 7 ≥ 1 → r3 = 7, pc = body, hotcount = 60."
+          }
+        }
       ]
     },
     "iiterl": {
@@ -1165,6 +1298,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iiterl r3, body",
+          "before": [["r2", "5"], ["r3", "6"], ["hotcount", "100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = 6 ≠ nil → r2 = 6, pc = body, hotcount = 100."
+          }
+        }
       ]
     },
     "iloop": {
@@ -1197,6 +1349,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iloop r2, done",
+          "before": [["pc", "8"], ["r0", "3"], ["hotcount", "112"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: hotcount = 112, r0 = 3, pc = 8 + 1 = 9.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：hotcount = 112, r0 = 3, pc = 8 + 1 = 9。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：hotcount = 112, r0 = 3, pc = 8 + 1 = 9。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: hotcount = 112, r0 = 3, pc = 8 + 1 = 9。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: hotcount = 112, r0 = 3, pc = 8 + 1 = 9.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : hotcount = 112, r0 = 3, pc = 8 + 1 = 9.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: hotcount = 112, r0 = 3, pc = 8 + 1 = 9.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: hotcount = 112, r0 = 3, pc = 8 + 1 = 9.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: hotcount = 112, r0 = 3, pc = 8 + 1 = 9.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: hotcount = 112, r0 = 3, pc = 8 + 1 = 9.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: hotcount = 112, r0 = 3, pc = 8 + 1 = 9."
+          }
         }
       ]
     },
@@ -1284,6 +1455,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iseqp r0, 2\njmp taken",
+          "before": [["pc", "8"], ["jmp.offset", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: P(2) = true; (r0 = true) == true → pc = 8 + 2 + 5 = 15."
+          }
+        }
       ]
     },
     "iseqs": {
@@ -1316,6 +1506,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iseqs r0, \"red\"\njmp taken",
+          "before": [["pc", "12"], ["jmp.offset", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：(r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：(r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: (r0 = \"red\") == \"red\" → pc = 12 + 2 + 3 = 17."
+          }
         }
       ]
     },
@@ -1774,6 +1983,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "isnep r0, 0\njmp taken",
+          "before": [["r0", "5"], ["pc", "3"], ["jmp.offset", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: P(0) = nil; 5 ≠ nil → pc = 3 + 2 + 4 = 9."
+          }
+        }
       ]
     },
     "isnes": {
@@ -1806,6 +2034,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "isnes r0, \"red\"\njmp taken",
+          "before": [["pc", "8"], ["jmp.offset", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：(r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：(r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: (r0 = \"red\") ≠ \"red\" → false, skip jmp; pc = 8 + 2 = 10."
+          }
         }
       ]
     },
@@ -1893,6 +2140,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "isnext r3, latch",
+          "before": [["pc", "4"], ["offset", "6"], ["t[1]", "90"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = next, r1 = t, r2 = nil → r2 = keyindex(0), pc = 4 + 1 + 6 = 11."
+          }
+        }
       ]
     },
     "isnum": {
@@ -1925,6 +2191,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "isnum r1, 15",
+          "before": [["pc", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = \"35\" ≠ number → r1 = 35, pc = 2 + 1 = 3."
+          }
         }
       ]
     },
@@ -2065,6 +2350,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "istype r0, 5",
+          "before": [["r0", "42"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：-5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：-5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: -5 = LJ_TSTR; r0 = 42 ≠ string → r0 = \"42\"."
+          }
+        }
       ]
     },
     "iterc": {
@@ -2097,6 +2401,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iterc r3, 3, 3",
+          "before": [["r2", "1"], ["t[2]", "45"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = iter, r1 = t; r3, r4 = iter(t, 1) = (2, 45)."
+          }
         }
       ]
     },
@@ -2131,6 +2454,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iterl r3, body",
+          "before": [["r2", "1"], ["r3", "2"], ["hotcount", "100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: hotcount = 100 - 2 = 98; r3 = 2 ≠ nil → r2 = 2, pc = body."
+          }
+        }
       ]
     },
     "itern": {
@@ -2163,6 +2505,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "itern r3, 3, 3\niterl r3, body",
+          "before": [["keyindex", "1"], ["t[1]", "90"], ["t[2]", "80"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = t, r2 = keyindex(1); r3 = 1, r4 = t[1] = 90, r2 = keyindex(1 + 1 = 2), pc = body."
+          }
         }
       ]
     },
@@ -2197,6 +2558,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jfori r0, done",
+          "before": [["r0", "1"], ["r1", "100"], ["r2", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: code[done - 1] = jforl r0, 7; r3 = 1, 1 ≤ 100 → pc = trace[7].mcode."
+          }
+        }
       ]
     },
     "jforl": {
@@ -2229,6 +2609,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jforl r0, 7",
+          "before": [["r0", "56"], ["r1", "100"], ["r2", "1"], ["r3", "56"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = 56 + 1 = 57 ≤ 100 → r3 = 57, pc = trace[7].mcode."
+          }
         }
       ]
     },
@@ -2263,6 +2662,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jiterl r3, 12",
+          "before": [["r2", "3"], ["r3", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = 4 ≠ nil → r2 = 4, pc = trace[12].mcode."
+          }
+        }
       ]
     },
     "jloop": {
@@ -2295,6 +2713,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jloop r2, 5",
+          "before": [["pc", "8"], ["r0", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: pc = trace[5].mcode.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：pc = trace[5].mcode。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：pc = trace[5].mcode。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: pc = trace[5].mcode。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: pc = trace[5].mcode.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : pc = trace[5].mcode.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: pc = trace[5].mcode.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: pc = trace[5].mcode.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: pc = trace[5].mcode.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: pc = trace[5].mcode.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: pc = trace[5].mcode."
+          }
         }
       ]
     },
@@ -2381,6 +2818,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "kcdata r1, 5000000000LL",
+          "before": [["r1", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r1 = cdata<int64_t>(5000000000).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r1 = cdata<int64_t>(5000000000)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r1 = cdata<int64_t>(5000000000)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r1 = cdata<int64_t>(5000000000)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r1 = cdata<int64_t>(5000000000).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r1 = cdata<int64_t>(5000000000).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r1 = cdata<int64_t>(5000000000).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r1 = cdata<int64_t>(5000000000).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r1 = cdata<int64_t>(5000000000).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r1 = cdata<int64_t>(5000000000).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r1 = cdata<int64_t>(5000000000)."
+          }
         }
       ]
     },
@@ -2627,6 +3083,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "kstr r0, \"hello\"",
+          "before": [["r0", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r0 = \"hello\", #r0 = 5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r0 = \"hello\", #r0 = 5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r0 = \"hello\", #r0 = 5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r0 = \"hello\", #r0 = 5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r0 = \"hello\", #r0 = 5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r0 = \"hello\", #r0 = 5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r0 = \"hello\", #r0 = 5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r0 = \"hello\", #r0 = 5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r0 = \"hello\", #r0 = 5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r0 = \"hello\", #r0 = 5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r0 = \"hello\", #r0 = 5."
+          }
+        }
       ]
     },
     "len": {
@@ -2712,6 +3187,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loop r2, done",
+          "before": [["pc", "8"], ["hotcount", "112"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: hotcount = 112 - 2 = 110 ≥ 0 → pc = 8 + 1 = 9."
+          }
         }
       ]
     },
@@ -3382,6 +3876,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "retm r2, 1",
+          "before": [["r2", "10"], ["r3", "20"], ["r4", "30"], ["multres", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: nres = 1 + (3 - 1) = 3; return(10, 20, 30).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：nres = 1 + (3 - 1) = 3; return(10, 20, 30)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：nres = 1 + (3 - 1) = 3; return(10, 20, 30)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: nres = 1 + (3 - 1) = 3; return(10, 20, 30)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: nres = 1 + (3 - 1) = 3; return(10, 20, 30).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : nres = 1 + (3 - 1) = 3; return(10, 20, 30).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: nres = 1 + (3 - 1) = 3; return(10, 20, 30).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: nres = 1 + (3 - 1) = 3; return(10, 20, 30).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: nres = 1 + (3 - 1) = 3; return(10, 20, 30).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: nres = 1 + (3 - 1) = 3; return(10, 20, 30).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: nres = 1 + (3 - 1) = 3; return(10, 20, 30)."
+          }
+        }
       ]
     },
     "subnv": {
@@ -3573,6 +4086,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "tdup r0, 1",
+          "before": [["kgc[1].x", "3"], ["kgc[1].y", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: kgc[1] = table(x = 3, y = 4); r0 = copy(kgc[1]), r0.x = 3, r0.y = 4."
+          }
         }
       ]
     },
@@ -3925,6 +4457,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "tsetm r2, k0",
+          "before": [["k0", "4"], ["r2", "50"], ["r3", "60"], ["multres", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: n = 3 - 1 = 2; r1[4] = 50, r1[5] = 60."
+          }
+        }
       ]
     },
     "tsetr": {
@@ -4116,6 +4667,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "uclo r1, done",
+          "before": [["r0", "1"], ["r1", "33"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: upval(r1) → closed(33), upval(r0) = open; pc = done.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：upval(r1) → closed(33), upval(r0) = open; pc = done。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：upval(r1) → closed(33), upval(r0) = open; pc = done。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: upval(r1) → closed(33), upval(r0) = open; pc = done。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: upval(r1) → closed(33), upval(r0) = open; pc = done.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : upval(r1) → closed(33), upval(r0) = open; pc = done.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: upval(r1) → closed(33), upval(r0) = open; pc = done.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: upval(r1) → closed(33), upval(r0) = open; pc = done.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: upval(r1) → closed(33), upval(r0) = open; pc = done.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: upval(r1) → closed(33), upval(r0) = open; pc = done.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: upval(r1) → closed(33), upval(r0) = open; pc = done."
+          }
         }
       ]
     },
@@ -4309,6 +4879,25 @@
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
         }
+      ],
+      "examples": [
+        {
+          "asm": "usetp 0, 2",
+          "before": [["upval[0]", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: P(2) = true; upval[0] = true.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：P(2) = true; upval[0] = true。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：P(2) = true; upval[0] = true。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: P(2) = true; upval[0] = true。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: P(2) = true; upval[0] = true.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : P(2) = true; upval[0] = true.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: P(2) = true; upval[0] = true.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: P(2) = true; upval[0] = true.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: P(2) = true; upval[0] = true.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: P(2) = true; upval[0] = true.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: P(2) = true; upval[0] = true."
+          }
+        }
       ]
     },
     "usets": {
@@ -4341,6 +4930,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "usets 1, \"idle\"",
+          "before": [["upval[1]", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: upval[1] = \"idle\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：upval[1] = \"idle\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：upval[1] = \"idle\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: upval[1] = \"idle\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: upval[1] = \"idle\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : upval[1] = \"idle\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: upval[1] = \"idle\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: upval[1] = \"idle\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: upval[1] = \"idle\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: upval[1] = \"idle\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: upval[1] = \"idle\"."
+          }
         }
       ]
     },
@@ -4427,6 +5035,25 @@
           "it": "Il bytecode LuaJIT è una macchina a registri. VN, NV e VV dicono se ciascun operando è una variabile o una costante numerica.",
           "ru": "Байт-код LuaJIT — регистровая машина. VN, NV и VV указывают, является ли каждый операнд переменной или числовой константой.",
           "ar": "بايتكود LuaJIT آلة سجلات. تشير VN وNV وVV إلى ما إذا كان كل معامل متغيرًا أو ثابتًا عدديًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "varg r2, 4, 1",
+          "before": [["r0", "13"], ["vararg[1]", "14"], ["vararg[2]", "15"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: C = 1 fixed param, B - 1 = 3; vararg = [14, 15]; r2 = 14, r3 = 15, r4 = nil."
+          }
         }
       ]
     }
