@@ -3460,17 +3460,17 @@
             ["y", "0x0"]
           ],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: TNPC ← TPC.",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：TNPC ← TPC。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：TNPC ← TPC。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: TNPC ← TPC。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: TNPC ← TPC.",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : TNPC ← TPC.",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: TNPC ← TPC.",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: TNPC ← TPC.",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: TNPC ← TPC.",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: TNPC ← TPC.",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: TNPC ← TPC."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: PC ← TNPC, nPC ← TNPC + 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：PC ← TNPC, nPC ← TNPC + 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：PC ← TNPC, nPC ← TNPC + 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: PC ← TNPC, nPC ← TNPC + 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: PC ← TNPC, nPC ← TNPC + 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : PC ← TNPC, nPC ← TNPC + 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: PC ← TNPC, nPC ← TNPC + 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: PC ← TNPC, nPC ← TNPC + 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: PC ← TNPC, nPC ← TNPC + 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: PC ← TNPC, nPC ← TNPC + 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: PC ← TNPC, nPC ← TNPC + 4."
           }
         }
       ]
@@ -18496,17 +18496,17 @@
             ["y", "0x0"]
           ],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: CWP ← CWP + 1.",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：CWP ← CWP + 1。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：CWP ← CWP + 1。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: CWP ← CWP + 1。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: CWP ← CWP + 1.",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : CWP ← CWP + 1.",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: CWP ← CWP + 1.",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: CWP ← CWP + 1.",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: CWP ← CWP + 1.",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: CWP ← CWP + 1.",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: CWP ← CWP + 1."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: CANRESTORE ← CANRESTORE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANSAVE ← CANSAVE - 1."
           }
         }
       ]
@@ -18644,17 +18644,17 @@
             ["y", "0x0"]
           ],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: PC ← TPC.",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：PC ← TPC。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：PC ← TPC。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: PC ← TPC。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: PC ← TPC.",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : PC ← TPC.",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: PC ← TPC.",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: PC ← TPC.",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: PC ← TPC.",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: PC ← TPC.",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: PC ← TPC."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: PC ← TPC, nPC ← TNPC.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：PC ← TPC, nPC ← TNPC。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：PC ← TPC, nPC ← TNPC。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: PC ← TPC, nPC ← TNPC。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: PC ← TPC, nPC ← TNPC.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : PC ← TPC, nPC ← TNPC.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: PC ← TPC, nPC ← TNPC.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: PC ← TPC, nPC ← TNPC.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: PC ← TPC, nPC ← TNPC.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: PC ← TPC, nPC ← TNPC.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: PC ← TPC, nPC ← TNPC."
           }
         }
       ]
@@ -18790,17 +18790,17 @@
             ["y", "0x0"]
           ],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: CWP ← CWP - 1.",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：CWP ← CWP - 1。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：CWP ← CWP - 1。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: CWP ← CWP - 1。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: CWP ← CWP - 1.",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : CWP ← CWP - 1.",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: CWP ← CWP - 1.",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: CWP ← CWP - 1.",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: CWP ← CWP - 1.",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: CWP ← CWP - 1.",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: CWP ← CWP - 1."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: CANSAVE ← CANSAVE + 1; if OTHERWIN ≠ 0 then OTHERWIN ← OTHERWIN - 1 else CANRESTORE ← CANRESTORE - 1."
           }
         }
       ]
