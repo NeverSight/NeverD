@@ -40022,6 +40022,12 @@ loader's external transfers at the installed PCs. A current replacement
 BL can supply a direct target, but neither an internal label, the original
 continuation nor another storage slot is a new callee. A forward
 conditional branch can instead make a PAC marker an internal target.
+Preserve a sole local label after a return when a stable, straight-line
+leaf signs LR, leaves SP and LR intact and authenticates with the same
+key immediately before returning. After unbounded filler, a signed entry
+with an aligned, pre-indexed save of a callee-saved register and LR on
+SP can retain a unique global name. This pair alone supplies neither
+an extent nor a calling convention.
 Edits to the site, storage or table invalidate this evidence. In a flat
 Image where code shares a page with kallsyms, the original arm is also
 instruction evidence, but only within the validated patch interval.

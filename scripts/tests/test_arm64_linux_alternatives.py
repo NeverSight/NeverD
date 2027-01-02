@@ -1555,6 +1555,34 @@ def check_btf_markers(neverd, folder):
         assert (marker in entries) == (case != "valid"), (case, entries)
 
 
+def check_signed_entry_names(neverd, folder):
+    # No closed text ahead of the marker and no FDE. A stable signed
+    # callee-save pair can corroborate the global name, not a size or ABI.
+    start, entry = 0x1800, 0x500
+    path = folder / "signed.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", "--json"]
+    for case, save, stated in (("frame", PUSH_LR, True), ("x21", 0xA9BE7BF5, True),
+                               ("no-lr", 0xA9BF53F3, False), ("caller", 0xA9BF7BE1, False),
+                               ("misaligned", 0xA9BFFBF3, False), ("patch", 0xA9BF7BF3, False),
+                               ("alias", 0xA9BF7BF3, False), ("local", 0xA9BF7BF3, False)):
+        name = "tsave_state" if case == "local" else "Tsave_state"
+        labels = [(entry, name), (entry + 64, "Tnext_state")]
+        if case == "alias":
+            labels.append((entry, "Tother_state"))
+        data = make_image(start, extra_symbols=labels)
+        struct.pack_into("<3I", data, entry, 0xD503237F, save, NOP)
+        if case == "patch":
+            slot, dest = start + TABLE_OFFSET, start + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", data, slot, entry + 4 - slot, dest - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", data, dest, NOP)
+        path.write_bytes(data)
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *opts]))
+        named = [r for r in rows if int(r["addr"], 16) == entry and r["name_origin"] == "stated"]
+        assert bool(named) == stated, (case, named)
+        if named:
+            assert [(r["name"], r["size"]) for r in named] == [("save_state", 0)], (case, named)
+
+
 def check_local_markers(neverd, folder):
     """A local PAC and a link-stack push are not independent entry evidence."""
     start, wrap, link, tramp, caller = 0x2200, 0x1010, 0x1040, 0x1080, 0x10C0
@@ -1634,6 +1662,17 @@ def check_local_markers(neverd, folder):
     # releases the otherwise identical anonymous PAC after a return.
     write(stub + 20, cbz_w1(stub + 20, target))
     assert {target, unnamed} <= entries()
+    # Neither a label alone nor an unmatched signing instruction is
+    # enough to override an incoming conditional edge.
+    for before, sign, auth, present in ((RET, 0xD503237F, 0xD50323FF, True),
+                                        (NOP, PACIASP, AUTIASP, False),
+                                        (RET, PACIASP, 0xD50323FF, False)):
+        write(target - 4, before, sign, ADD, auth, RET)
+        assert (target in entries()) == present, (before, sign, auth)
+    for clobber in (0xAA0003FE, 0x2A0003FE, 0xD10043FF):  # MOV X30/W30, arg0; SUB SP, SP, #16
+        write(target - 4, RET, PACIASP, clobber, AUTIASP, RET)
+        assert target not in entries(), hex(clobber)
+    write(target - 4, RET, PACIASP, ADD, AUTIASP, RET)
     # Without kernel metadata, identical bytes retain generic detection.
     struct.pack_into("<I", data, 0x38, 0)
     assert {wrap + 4, link + 12, tramp + 12, stray} <= entries()
@@ -14763,6 +14802,7 @@ def main():
             check_typed_leaf_chain(args.neverd, Path(directory))
             check_jump_return_markers(args.neverd, Path(directory))
             check_static_key_join(args.neverd, Path(directory))
+            check_signed_entry_names(args.neverd, Path(directory))
             check_local_markers(args.neverd, Path(directory))
             check_replacement_entries(args.neverd, Path(directory))
             check_btf_markers(args.neverd, Path(directory))
