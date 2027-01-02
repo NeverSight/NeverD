@@ -27292,6 +27292,11 @@ case's final assignment. When a private decision merely joins two
 ways to leave a loop, put the unconditional exit in its own arm and
 test the original branch once on the remaining path. Only constant
 writes to other private flags can be copied with the exit.
+An unconditional outer loop may only test whether to restart the inner
+loop or leave both. If every break from the inner loop sets that private
+flag to a literal immediately beforehand, express the choice there as
+a break or continue. Keep the preceding edge transfers on their paths.
+A switch, another loop, or any further flag use prevents this fold.
 If the flag has more readers, a literal that takes a following break
 or continue can expose that exit without removing the flag. Keep its
 write and retain the test on the other path. Adjacent pairs of arms
@@ -27405,6 +27410,10 @@ call and the second comparison in order on the right of `&&`. A visible
 integer capture stays an assignment there, with its own source span.
 An intervening store, a nonlocal entry or a protected call keeps the
 nested branches. HighIR never evaluates the guarded operand eagerly.
+A simple rejection followed by an AND test can also share one
+short-circuit condition if the second return is an unanchored copy of
+the first literal return. Keep both tests in order and retain the
+original exit. Do not merge independently anchored returns.
 When a failed operation instead calls a status accessor and tests the
 pointed-to value before returning, keep the call and dereference in
 that order on the guarded side. Preserve the captured address for

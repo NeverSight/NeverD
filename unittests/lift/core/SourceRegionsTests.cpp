@@ -1396,6 +1396,38 @@ TEST(SourceRegions, FailedChecksSkipToTheLatchButAnExitLeavesTheLoop) {
   }
 }
 
+TEST(SourceRegions, ABypassWithNoWorkIsJustAnotherRestart) {
+  // Block 2 can retry via 1. Block 3 can retry 2 directly. They
+  // restart at the same test only if the bypass carries no transfers
+  // or effects. Also exercise copies on the direct retry and exit.
+  for (auto Scope : {LocalScope::Function, LocalScope::Block})
+    for (bool Empty : {false, true})
+      for (bool Copy : {false, true})
+        for (bool Flip : {false, true}) {
+          SCOPED_TRACE(Empty);
+          SCOPED_TRACE(Copy);
+          SCOPED_TRACE(Flip);
+          std::vector<Block> G(5);
+          G[0].Edges = {{1}, {4}};
+          G[1].Empty = Empty;
+          G[1].Edges = {{2, Copy}};
+          G[2].Edges = {{3}, {1}};
+          G[3].Empty = true;
+          G[3].Edges = {{4, Flip}, {2, Flip}};
+          if (Flip)
+            std::swap(G[2].Edges[0], G[2].Edges[1]);
+          auto P = build(G, 0, Scope);
+          ASSERT_TRUE(P);
+          if (Empty && !Copy && !Flip && Scope == LocalScope::Function)
+            EXPECT_EQ(P->Flags, 0u);
+          for (unsigned Seed = 1; Seed <= 512; ++Seed) {
+            SCOPED_TRACE(Seed);
+            Execution Structured(G, *P, Seed);
+            ASSERT_EQ(direct(G, Seed), Structured.trace());
+          }
+        }
+}
+
 TEST(SourceRegions, CompletePlansMatchOriginalControlTraces) {
   // Generate small reachable graphs, including retries, multi-way switches,
   // terminal phi transfers, self-edges and cycles with multiple entrances.
