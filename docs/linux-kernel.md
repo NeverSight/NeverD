@@ -8854,6 +8854,64 @@ The `pci_config` report includes `transactions`, `consumed`, `reads`,
 execution before consuming the row. Each read uses its own observation.
 Writes do not change future rows. The model performs no host PCI access.
 
+### Negotiate driver DMA masks
+
+Use `dma_masks` with a standalone i386, x86-64 or arm64 module. Bind
+`I386-pci_config-O2.ko`, `X64-pci_config-O2.ko` or `AArch64-pci_config-O2.ko`
+as `demo` for this example. It returns 42 after checking both masks,
+including two rejected requests and a null streaming pointer.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_dma_masks",
+    "heap": {"size": 4096, "fill": 0},
+    "arguments": ["0x60000100", 64, 0],
+    "dma_masks": {
+      "layout": {"dma_mask": 8, "coherent_dma_mask": 16, "address_bits": 64},
+      "transactions": [
+        {"op":"dma_set_mask","device":"0x60000100","mask":"0xffffffffffffffff","supported":true},
+        {"op":"dma_set_coherent_mask","device":"0x60000100","mask":"0x1ffffffff","supported":true},
+        {"op":"dma_set_mask","device":"0x60000100","mask":"0x7fffffff","supported":false},
+        {"op":"dma_set_coherent_mask","device":"0x60000100","mask":"0x7fffffff","supported":false},
+        {"op":"dma_set_mask","device":"0x60000100","mask":65535,"supported":true},
+        {"op":"dma_set_mask","device":"0x60000100","mask":"0x10000ffff","supported":true}
+      ]
+    }
+  }
+}
+```
+
+Supply 1 to 4,096 ordered `transactions`. Each `op` matches an exact
+`device` pointer and the original 64-bit `mask`. `supported` records whether
+the device accepts the mask after conversion to `dma_addr_t`. Following the
+[Linux helpers](https://github.com/torvalds/linux/blob/v6.12/kernel/dma/mapping.c#L800-L832),
+`dma_set_mask` writes through the `dma_mask` pointer and `dma_set_coherent_mask`
+updates the inline `coherent_dma_mask`. Both destinations hold eight bytes,
+even with 32-bit DMA addresses. The fields can share a destination.
+Rejection or a null streaming pointer gives `-EIO` and preserves both values.
+An unexpected call stops before consuming a row.
+
+For a real driver, give the two byte offsets in `struct device` and
+`address_bits` (64, or 32 on i386). With `--driver-layouts`, omit `layout`
+to use matching BTF. `scatterlist.dma_address` supplies the width.
+
+For direct DMA on [kernels that track synchronization](https://github.com/torvalds/linux/blob/v6.12/kernel/dma/mapping.c#L409-L428),
+give `dma_skip_sync_bit` and, if present, `dma_coherent_bit` as absolute
+bit offsets in `struct device`. A successful streaming call copies the
+coherency flag into the skip bit or sets the bit when the architecture
+[assumes coherence](https://github.com/torvalds/linux/blob/v6.12/include/linux/dma-map-ops.h#L213-L228).
+When the device has an operations pointer, supply `dma_ops` as a byte
+offset. A non-null operations table stops the update. BTF can provide
+these fields too. Without a skip bit, only the mask changes.
+
+The report gives `transactions`, `consumed` and `errors`. This models mask
+negotiation only. DMA transfers, IOMMU mappings, cache synchronization
+and host hardware are outside this model.
+
 ### Reserve PCI BARs
 
 Use `pci_regions` with a standalone module on i386, x86-64 or arm64.

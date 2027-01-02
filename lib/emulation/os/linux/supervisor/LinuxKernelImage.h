@@ -544,6 +544,23 @@ struct KernelClocks {
 llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
                                           bool I386);
 
+/// Observed driver negotiation. No DMA mappings or transfers are implied.
+struct KernelDMAMasks {
+  struct Transaction {
+    std::string Function;
+    uint64_t Device, Mask;
+    bool Supported;
+  };
+  static bool handles(llvm::StringRef Name);
+  uint32_t Pointer = 0, Coherent = 0;
+  bool Narrow = false;
+  std::optional<uint32_t> SkipSyncBit, CoherentBit, Ops;
+  std::vector<Transaction> Transactions;
+  size_t Next = 0, Errors = 0;
+};
+llvm::Expected<KernelDMAMasks> decodeDMAMasks(const llvm::json::Value &Input,
+                                              bool I386);
+
 /// Reservations of the six standard BARs on declared guest PCI devices.
 class KernelPCIRegions {
 public:
@@ -911,6 +928,7 @@ struct KernelServices {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelDMAMasks DMAMasks;
   KernelPCIRegions PCIRegions;
   KernelPCIDevice PCIDevice;
   std::vector<PCIConfigTransaction> PCIConfig;
@@ -1022,6 +1040,9 @@ struct KernelServices {
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Expected<uint64_t> dmaMaskCall(ExecutionBackend &CPU,
+                                       llvm::StringRef Name,
+                                       llvm::ArrayRef<uint64_t> Args);
   llvm::Error pciDeviceCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                             llvm::StringRef Name, uint64_t Device);
   llvm::Expected<uint64_t> pciConfigCall(ExecutionBackend &CPU,

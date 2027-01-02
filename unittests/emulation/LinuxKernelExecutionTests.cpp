@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkDMAMasks();
   void checkPCIRegions();
   void checkPCIEnable();
   void checkPCICapabilities();
@@ -6842,6 +6843,106 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, DMAMasksWriteOnlyTheSelectedGuestField) {
+  checkDMAMasks();
+}
+TEST_P(LinuxI386Execution, DMAMasksWriteOnlyTheSelectedGuestField) {
+  checkDMAMasks();
+}
+
+void LinuxKernelExecution::checkDMAMasks() {
+  auto Fields = [](unsigned Bits, unsigned Bad, const std::string &Rows,
+                   const std::string &Sync = "") {
+    return R"(,"symbol":"guest_dma_masks","heap":{"size":4096,"fill":165},"arguments":["0x60000100",)" +
+           std::to_string(Bits) + "," + std::to_string(Bad) +
+           R"(],"dma_masks":{"layout":{"dma_mask":8,"coherent_dma_mask":16,"address_bits":)" +
+           std::to_string(Bits) + Sync + R"(},"transactions":[)" + Rows + "]}";
+  };
+  const std::string Rows = R"(
+    {"op":"dma_set_mask","device":"0x60000100","mask":"0xffffffffffffffff","supported":true},
+    {"op":"dma_set_coherent_mask","device":"0x60000100","mask":"0x1ffffffff","supported":true},
+    {"op":"dma_set_mask","device":"0x60000100","mask":"0x7fffffff","supported":false},
+    {"op":"dma_set_coherent_mask","device":"0x60000100","mask":"0x7fffffff","supported":false},
+    {"op":"dma_set_mask","device":"0x60000100","mask":65535,"supported":true},
+    {"op":"dma_set_mask","device":"0x60000100","mask":"0x10000ffff","supported":true})";
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+    for (unsigned Bits : {32u, 64u}) {
+      auto Scene = create(File, Fields(Bits, 0, Rows));
+      if (!I386 && Bits == 32) {
+        ASSERT_FALSE(bool(Scene));
+        llvm::consumeError(Scene.takeError());
+        continue;
+      }
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      auto *State = Root.getObject("dma_masks");
+      ASSERT_TRUE(State);
+      EXPECT_EQ(State->getString("consumed"), "0x6");
+      EXPECT_EQ(State->getString("errors"), "0x3");
+    }
+  }
+  auto Flags = [&](const std::string &Sync, uint8_t Expected) {
+    auto Scene = create("pci_config-O2.ko", Fields(64, 0, Rows, Sync));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000130, 2));
+    EXPECT_EQ(Bytes[0], Expected);
+    EXPECT_EQ(Bytes[1], 0xa5);
+  };
+  Flags(R"(,"dma_skip_sync_bit":385)", 0xa7);
+  Flags(R"(,"dma_skip_sync_bit":385,"dma_coherent_bit":384)", 0xa7);
+  Flags(R"(,"dma_skip_sync_bit":386,"dma_coherent_bit":393)", 0xa1);
+  auto Reject = [&](unsigned Bad, const std::string &Input, const char *Reason,
+                    const std::string &Sync = "") {
+    auto Scene = create("pci_config-O2.ko", Fields(64, Bad, Input, Sync));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Reason), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(
+        Snapshot.getAsObject()->getObject("dma_masks")->getString("consumed"),
+        "0x0");
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000110, 24));
+    for (auto Offset : {0, 16})
+      EXPECT_EQ(llvm::support::endian::read64le(Bytes.data() + Offset),
+                0xa5f80716bac3d294ULL);
+  };
+  Reject(3, Rows, "DMA mask destination");
+  Reject(0, Rows, "direct DMA", R"(,"dma_skip_sync_bit":385,"dma_ops":40)");
+  Reject(0, Rows, "overlaps sync flag", R"(,"dma_skip_sync_bit":256)");
+  for (const char *Sync :
+       {R"(,"dma_skip_sync_bit":64)", R"(,"dma_coherent_bit":384)",
+        R"(,"dma_skip_sync_bit":384,"dma_coherent_bit":384)",
+        R"(,"dma_skip_sync_bit":385,"dma_ops":48)"}) {
+    auto Wrong = create("pci_config-O2.ko", Fields(64, 0, Rows, Sync));
+    ASSERT_FALSE(bool(Wrong));
+    llvm::consumeError(Wrong.takeError());
+  }
+  Reject(
+      0,
+      R"({"op":"dma_set_mask","device":"0x60000100","mask":"0xffffffff","supported":true})",
+      "mismatch");
+  for (const auto *Bad :
+       {R"({"op":"dma_set_mask","device":8,"mask":0})",
+        R"({"op":"dma_set_mask","device":8,"mask":0,"supported":0})",
+        R"({"op":"dma_set_mask","device":3,"mask":0,"supported":false})",
+        R"({"op":"dma_map_single","device":8,"mask":0,"supported":true})"}) {
+    auto Scene = create("pci_config-O2.ko", Fields(64, 0, Bad));
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
   }
 }
 

@@ -44,6 +44,7 @@ add_neverd_component_library(NeverDEmulationLinuxSupervisor
   LinuxKernelSupplies.cpp
   LinuxKernelGPIO.cpp
   LinuxKernelPCIConfig.cpp
+  LinuxKernelDMAMasks.cpp
   LinuxKernelPCIDevice.cpp
   LinuxKernelPCIRegions.cpp
   LinuxKernelRegmap.cpp

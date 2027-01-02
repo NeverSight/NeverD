@@ -5126,6 +5126,65 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "pci_regions"):
                     module_options(kernel, module, {"environment": {"pci_regions": bad}})
 
+    def test_dma_masks_use_a_pointer_and_a_separate_guest_address_width(self):
+        def field(name, spelling, size, offset):
+            return dict(kind="field", name=name, type=spelling, size=size, offset=offset, bitOffset=8 * offset)
+
+        first = dict(op="dma_set_mask", device="0x60000100", mask="0xffffffffffffffff", supported=True)
+        rows = [first, dict(first, op="dma_set_coherent_mask", supported=False)]
+        for arch, bits in (("x86", 32), ("x86", 64), ("x86_64", 64), ("aarch64", 64)):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            word = 4 if arch == "x86" else 8
+            layout = dict(dma_mask=8, coherent_dma_mask=16, address_bits=bits)
+            dma = field("dma_mask", "u64 *", word, 8)
+            coherent = field("coherent_dma_mask", "u64", 8, 16)
+            addr = field("dma_address", "dma_addr_t", bits // 8, 16)
+            types = [dict(name="device", size=32, kind="struct", defined=True, origin="btf", members=[dma, coherent]),
+                     dict(name="scatterlist", size=32, kind="struct", defined=True, origin="btf", members=[addr])]
+            env = dict(dma_masks=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=r["op"], kind="function", branches=1) for r in rows])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(names), {"device", "scatterlist"})
+            self.assertEqual(set(driver_btf_types(names, arch)), set(names))
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=table["imports"][:-1]))
+            with self.assertRaisesRegex(ValueError, "layout"):
+                module_options(kernel, module, {"environment": env})
+            selected = driver_layouts(types, names, i386=arch == "x86")
+            self.assertEqual(selected["dma_masks"], layout)
+            query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
+            ready = module_options(kernel, module, {"environment": env}, **query)
+            self.assertEqual(ready["environment"]["dma_masks"], dict(layout=layout, transactions=rows))
+            flag = dict(kind="bitfield", name="dma_skip_sync", type="bool", size=1, offset=24,
+                        bitOffset=196, storageOffset=24, bitWidth=1)
+            source = dict(flag, name="dma_coherent", bitOffset=197)
+            ops = field("dma_ops", "const struct dma_map_ops *", word, 0)
+            sync = dict(types[0], members=[dma, coherent, flag, source, ops])
+            observed = driver_layouts([sync, types[1]], names, i386=arch == "x86")
+            self.assertEqual(observed["dma_masks"], dict(layout, dma_skip_sync_bit=196, dma_coherent_bit=197, dma_ops=0))
+            for bad in (dict(flag, bitOffset=197), dict(flag, bitWidth=2), dict(flag, storageOffset=27)):
+                with self.assertRaises(ValueError):
+                    driver_layouts([dict(sync, members=[dma, coherent, bad, source, ops]), types[1]], names,
+                                   i386=arch == "x86")
+            for bad in (dict(layout, dma_skip_sync_bit=67), dict(layout, dma_coherent_bit=193),
+                        dict(layout, dma_ops=24, dma_skip_sync_bit=196)):
+                with self.assertRaisesRegex(ValueError, "dma_masks"):
+                    module_options(kernel, module, {"environment": dict(dma_masks=dict(layout=bad, transactions=rows))})
+            wrong = dict(dma_masks=dict(layout=dict(layout, dma_mask=0), transactions=rows))
+            with self.assertRaisesRegex(ValueError, "conflicts"):
+                module_options(kernel, module, {"environment": wrong}, **query)
+            for bad in (dict(addr, size=3), dict(addr, type="long"), dict(addr, bitOffset=0)):
+                with self.assertRaises(ValueError):
+                    driver_layouts([types[0], dict(types[1], members=[bad])], names, i386=arch == "x86")
+            for bad in (dict(first, mask=True), dict(first, supported=1), dict(first, op="dma_map_single"),
+                        dict(first, mask=1 << 64), dict(first, device=1), dict(first, extra="x")):
+                with self.assertRaisesRegex(ValueError, "dma_masks"):
+                    module_options(kernel, module, {"environment": dict(dma_masks=dict(layout=layout, transactions=[bad]))})
+            for bad in (dict(layout, address_bits=16), dict(layout, dma_mask=16), dict(layout, coherent_dma_mask=65536)):
+                with self.assertRaisesRegex(ValueError, "dma_masks"):
+                    module_options(kernel, module, {"environment": dict(dma_masks=dict(layout=bad, transactions=rows))})
+
     def test_pci_enable_count_and_bus_master_bit_share_guest_state(self):
         flag = dict(kind="bitfield", name="is_busmaster", type="uint32_t", size=4,
                     offset=8, storageOffset=8, bitOffset=77, bitWidth=1)

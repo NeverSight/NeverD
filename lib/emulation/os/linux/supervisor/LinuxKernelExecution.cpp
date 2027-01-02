@@ -119,6 +119,7 @@ struct Configuration {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelDMAMasks DMAMasks;
   KernelPCIRegions PCIRegions;
   KernelPCIDevice PCIDevice;
   std::vector<PCIConfigTransaction> PCIConfig;
@@ -276,6 +277,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "runtime_pm",
                          "reset_controls",
                          "clocks",
+                         "dma_masks",
                          "pci_regions",
                          "pci_device",
                          "pci_config",
@@ -662,6 +664,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "runtime_pm",
                            "reset_controls",
                            "clocks",
+                           "dma_masks",
                            "pci_regions",
                            "pci_device",
                            "pci_config",
@@ -753,6 +756,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     if (!Clocks)
       return Clocks.takeError();
     C.Clocks = std::move(*Clocks);
+  }
+  if (const auto *Records = O->get("dma_masks")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("dma_masks requires a module without kernel_id");
+    auto Masks = decodeDMAMasks(*Records, I386);
+    if (!Masks)
+      return Masks.takeError();
+    C.DMAMasks = std::move(*Masks);
   }
   if (const auto *Records = O->get("pci_regions")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -1611,6 +1622,11 @@ struct Observation {
                               {"prepared", hex(C.Current.Prepared)},
                               {"enabled", hex(C.Current.Enabled)}};
     }
+    if (!Services.DMAMasks.Transactions.empty())
+      O["dma_masks"] = j::Object{
+          {"transactions", hex(Services.DMAMasks.Transactions.size())},
+          {"consumed", hex(Services.DMAMasks.Next)},
+          {"errors", hex(Services.DMAMasks.Errors)}};
     if (!Services.PCIRegions.empty())
       O["pci_regions"] = Services.PCIRegions.report();
     if (!Services.PCIDevice.Transactions.empty())
@@ -1936,6 +1952,7 @@ public:
     State->Services.RuntimePM = std::move(Config.RuntimePM);
     State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
+    State->Services.DMAMasks = std::move(Config.DMAMasks);
     State->Services.PCIRegions = std::move(Config.PCIRegions);
     State->Services.PCIDevice = std::move(Config.PCIDevice);
     State->Services.PCIConfig = std::move(Config.PCIConfig);

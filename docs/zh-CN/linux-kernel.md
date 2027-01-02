@@ -5053,6 +5053,42 @@ python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
 
 报告 `pci_config` 包含 `transactions`、`consumed`、`reads`、`writes` 和 `errors`。调用不匹配或目标不可写时，在消费该行前停止。每次读取以对应的记录为准，写入不会修改后续记录。整个过程不访问宿主 PCI 设备。
 
+### 协商驱动 DMA 掩码
+
+独立的 i386、x86-64 或 arm64 模块可使用 `dma_masks`。将 `I386-pci_config-O2.ko`、`X64-pci_config-O2.ko` 或 `AArch64-pci_config-O2.ko` 绑定为 `demo`。示例会检查两个掩码，包括两次被拒绝的请求和一个空的流式掩码指针，成功返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_dma_masks",
+    "heap": {"size": 4096, "fill": 0},
+    "arguments": ["0x60000100", 64, 0],
+    "dma_masks": {
+      "layout": {"dma_mask": 8, "coherent_dma_mask": 16, "address_bits": 64},
+      "transactions": [
+        {"op":"dma_set_mask","device":"0x60000100","mask":"0xffffffffffffffff","supported":true},
+        {"op":"dma_set_coherent_mask","device":"0x60000100","mask":"0x1ffffffff","supported":true},
+        {"op":"dma_set_mask","device":"0x60000100","mask":"0x7fffffff","supported":false},
+        {"op":"dma_set_coherent_mask","device":"0x60000100","mask":"0x7fffffff","supported":false},
+        {"op":"dma_set_mask","device":"0x60000100","mask":65535,"supported":true},
+        {"op":"dma_set_mask","device":"0x60000100","mask":"0x10000ffff","supported":true}
+      ]
+    }
+  }
+}
+```
+
+`transactions` 按调用顺序提供 1 至 4,096 项。每项 `op` 核对 `device` 指针和原始 64 位 `mask`。`supported` 表示设备能否接受转换为 `dma_addr_t` 后的值。按 [Linux 辅助函数](https://github.com/torvalds/linux/blob/v6.12/kernel/dma/mapping.c#L800-L832) 的行为，`dma_set_mask` 通过 `dma_mask` 指针写入，`dma_set_coherent_mask` 直接更新 `coherent_dma_mask`。即使 DMA 地址宽度为 32 位，两个目标仍各占八字节，也可以指向同一位置。设备拒绝请求或流式掩码指针为空时，调用返回 `-EIO` 并保留原值。调用不匹配时停止，不消耗该条记录。
+
+真实驱动需要给出两字段在 `struct device` 中的字节偏移及 `address_bits`。地址宽度为 64 位，i386 还允许 32 位。使用 `--driver-layouts` 时可省略 `layout`，从匹配的 BTF 读取字段，并通过 `scatterlist.dma_address` 确定地址宽度。
+
+对于[跟踪同步状态的内核](https://github.com/torvalds/linux/blob/v6.12/kernel/dma/mapping.c#L409-L428)，直接 DMA 模式可提供 `dma_skip_sync_bit` 和可选的 `dma_coherent_bit`，均为相对于 `struct device` 起点的位偏移。流式掩码设置成功后，前者取一致性标志的值。架构[默认保持一致性](https://github.com/torvalds/linux/blob/v6.12/include/linux/dma-map-ops.h#L213-L228)时置位。如果设备包含操作表指针，另给出 `dma_ops` 的字节偏移，指针非空时停止本次更新。这些字段也能从 BTF 推导。省略同步标志时只更新掩码。
+
+报告给出 `transactions`、`consumed` 和 `errors`。该模型只处理掩码协商，不执行 DMA 传输、IOMMU 映射、缓存同步或宿主硬件操作。
+
 ### 预留 PCI BAR
 
 独立的 i386、x86-64、arm64 模块可用 `pci_regions` 声明 1 至 64 个互不相同的非零来宾设备指针。每项描述该设备的六个标准 BAR。`memory` 和 `io` 是互不重叠的位掩码，至少提供一个，显式填零表示没有这类资源。`busy` 可标出其中在本次执行期间一直由其他使用者占用的资源。

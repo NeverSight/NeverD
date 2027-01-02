@@ -232,3 +232,41 @@ Word guest_pci_regions(void *a, void *b, Word mode) {
   pci_release_regions(b);
   return pci_request_selected_regions_exclusive(a, 5, name) ? 9 : 42;
 }
+
+typedef unsigned long long Mask;
+extern int dma_set_mask(void *, Mask);
+extern int dma_set_coherent_mask(void *, Mask);
+
+int guest_dma_set(void *dev, Mask mask) { return dma_set_mask(dev, mask); }
+
+int guest_dma_coherent(void *dev, Mask mask) {
+  return dma_set_coherent_mask(dev, mask);
+}
+
+Word guest_dma_masks(unsigned char *dev, Word bits, Word bad) {
+  Mask **ptr = (Mask **)(dev + 8);
+  Mask *coherent = (Mask *)(dev + 16);
+  Mask *stream = (Mask *)(dev + 32);
+  const Mask before = 0xa5f80716bac3d294ULL;
+  const Mask limit = bits == 32 ? 0xffffffffULL : ~0ULL;
+  *ptr = bad ? (Mask *)bad : stream;
+  *coherent = before;
+  *stream = before;
+  if (dma_set_mask(dev, ~0ULL) || *stream != limit || *coherent != before)
+    return 1;
+  if (dma_set_coherent_mask(dev, 0x1ffffffffULL) ||
+      *coherent != (0x1ffffffffULL & limit) || *stream != limit)
+    return 2;
+  if (dma_set_mask(dev, 0x7fffffffULL) != -5 ||
+      dma_set_coherent_mask(dev, 0x7fffffffULL) != -5 ||
+      *coherent != (0x1ffffffffULL & limit) || *stream != limit)
+    return 3;
+  *ptr = 0;
+  if (dma_set_mask(dev, 0xffff) != -5 || *stream != limit)
+    return 4;
+  *ptr = coherent;
+  if (dma_set_mask(dev, 0x10000ffffULL) ||
+      *coherent != (0x10000ffffULL & limit) || *stream != limit)
+    return 5;
+  return 42;
+}
