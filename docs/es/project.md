@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6cd32ba08918ea8ee0f90418d93415d810f0ce945844da643bb297c1b13b1547 -->
+<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
 
 <div align="center">
 
@@ -339,7 +339,7 @@ Una declaración que contradiga los metadatos verificados del binario hace que l
 | `arch` | [Mostrar el desensamblado, el grafo de flujo de control o el pseudocódigo con un plugin de procesador en Python (ejemplos de Tiny8 y Zenella)](architecture-plugins.md) |
 | `plugins` | Listar o ejecutar plugins |
 
-La mayoría de los comandos de análisis aceptan `--json`. `sigs --auto` elige el conjunto de firmas incluido que coincide con el formato, la arquitectura y el ancho en bits (consulta la [selección de firmas](signature-selection.md)). `sigs --fetch` instala la biblioteca en `signature/` junto al programa o la `.app`. Solo los paquetes de macOS firmados con certificado usan Application Support del usuario. Las bibliotecas grandes ya analizadas se almacenan en el directorio de caché del usuario; `NEVERD_SIGNATURE_CACHE` indica otro directorio y `off` desactiva la caché.
+La mayoría de los comandos de análisis aceptan `--json`. `sigs --auto` elige el conjunto de firmas incluido que coincide con el formato, la arquitectura y el ancho en bits (consulta la [selección de firmas](signature-selection.md)). `sigs --fetch` instala la biblioteca en `signature/` junto al programa o la `.app`. Solo los paquetes de macOS firmados con certificado usan Application Support del usuario. En una terminal, `sigs --fetch` muestra el tamaño de la descarga y pide confirmación. Use `--yes` para descargar sin preguntar. Esta opción es obligatoria si la entrada estándar no es una terminal. Las bibliotecas grandes ya analizadas se almacenan en el directorio de caché del usuario; `NEVERD_SIGNATURE_CACHE` indica otro directorio y `off` desactiva la caché.
 
 <!-- i18n-section: sdk-and-plugins -->
 

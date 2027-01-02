@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6cd32ba08918ea8ee0f90418d93415d810f0ce945844da643bb297c1b13b1547 -->
+<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
 
 <div align="center">
 
@@ -339,7 +339,7 @@ Eine Angabe, die den verifizierten Metadaten der Binärdatei widerspricht, läss
 | `arch` | [Mit einem Prozessor-Plugin in Python Disassemblierung, Kontrollflussgraph oder Pseudocode anzeigen (Beispiele: Tiny8 und Zenella)](architecture-plugins.md) |
 | `plugins` | Plugins auflisten oder ausführen |
 
-Die meisten Analysebefehle akzeptieren `--json`. `sigs --auto` wählt den mitgelieferten Signatursatz, der zu Format, Architektur und Bitbreite passt (siehe [Signaturauswahl](signature-selection.md)). `sigs --fetch` installiert die Bibliothek in `signature/` neben dem Programm bzw. der `.app`. Nur mit einem Zertifikat signierte macOS-Pakete verwenden den Benutzerordner Application Support. Große geparste Bibliotheken werden im Cache-Verzeichnis des Benutzers zwischengespeichert; `NEVERD_SIGNATURE_CACHE` benennt ein anderes Verzeichnis, und `off` deaktiviert den Cache.
+Die meisten Analysebefehle akzeptieren `--json`. `sigs --auto` wählt den mitgelieferten Signatursatz, der zu Format, Architektur und Bitbreite passt (siehe [Signaturauswahl](signature-selection.md)). `sigs --fetch` installiert die Bibliothek in `signature/` neben dem Programm bzw. der `.app`. Nur mit einem Zertifikat signierte macOS-Pakete verwenden den Benutzerordner Application Support. Im Terminal zeigt `sigs --fetch` die Downloadgröße an und fragt nach einer Bestätigung. Mit `--yes` startet der Download ohne Rückfrage. Diese Option ist erforderlich, wenn die Standardeingabe kein Terminal ist. Große geparste Bibliotheken werden im Cache-Verzeichnis des Benutzers zwischengespeichert; `NEVERD_SIGNATURE_CACHE` benennt ein anderes Verzeichnis, und `off` deaktiviert den Cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 

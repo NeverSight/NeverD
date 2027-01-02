@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 6cd32ba08918ea8ee0f90418d93415d810f0ce945844da643bb297c1b13b1547 -->
+<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
 
 <div align="center" dir="rtl">
 
@@ -339,7 +339,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `arch` | [عرض التفكيك أو مخطط تدفق التحكم أو الشيفرة شبه البرمجية باستخدام إضافة معالج مكتوبة بلغة Python (مثالا Tiny8 وZenella)](architecture-plugins.md) |
 | `plugins` | عرض الإضافات أو تشغيلها |
 
-تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع](signature-selection.md)). يثبّت `sigs --fetch` المكتبة في `signature/` بجانب البرنامج أو حزمة `.app`. وحدها حزم macOS الموقّعة بشهادة تستخدم دليل Application Support للمستخدم. تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
+تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع](signature-selection.md)). يثبّت `sigs --fetch` المكتبة في `signature/` بجانب البرنامج أو حزمة `.app`. وحدها حزم macOS الموقّعة بشهادة تستخدم دليل Application Support للمستخدم. على الطرفية، يعرض `sigs --fetch` حجم التنزيل ويطلب التأكيد. استخدم `--yes` للتنزيل دون سؤال. هذا الخيار إلزامي إذا لم يكن الإدخال القياسي متصلاً بطرفية. تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
 
 <!-- i18n-section: sdk-and-plugins -->
 
