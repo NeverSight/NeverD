@@ -1588,12 +1588,13 @@ class XtensaRunner(CpuRunner):
             right = cpu.a[self.reg(ops[2])]
             if wide == "add":
                 result = left + right
-            elif wide.startswith("addx"):
-                result = (left << int(wide[-1])) + right
+            elif wide.startswith("addx") or wide.startswith("subx"):
+                # addx2/4/8 and subx2/4/8: the digit is the multiplier, a shift of 1, 2 or 3.
+                shift = {2: 1, 4: 2, 8: 3}[int(wide[-1])]
+                scaled = left << shift
+                result = scaled + right if wide.startswith("addx") else scaled - right
             elif wide == "sub":
                 result = left - right
-            elif wide.startswith("subx"):
-                result = (left << int(wide[-1])) - right
             elif wide == "and":
                 result = left & right
             elif wide == "or":
