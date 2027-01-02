@@ -241,7 +241,9 @@ uint64_t Session::listedFunctionDisplaySize(va_t Entry) {
   // is the loader's verdict: filling it with the distance to the next
   // entry would resurrect an extent the proofs rejected.
   if (Listed->Size == 0)
-    return Img.isMachO() ? Extent : 0;
+    // Mach-O entries and PE leaves without .pdata have no stated size.
+    // ELF zero is the loader's verdict after a rejected extent proof.
+    return (Img.isMachO() || Img.isCOFF()) ? Extent : 0;
   // The clamp to the nearest following entry is a Mach-O display
   // heuristic: nlist aliases there routinely overlap. Everywhere else the
   // loader proves or states each size, and legitimate extents do span
