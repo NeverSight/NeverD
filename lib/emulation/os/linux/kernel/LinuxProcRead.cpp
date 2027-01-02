@@ -81,6 +81,9 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
       else
         OS << C;
     }
+    // exit_fs() detaches the finished task before it becomes a zombie.
+    if (State != 'Z' && Options->DirectoryCreation)
+      OS << "\nUmask:\t" << llvm::format("%04o", creationMask());
     OS << "\nState:\t" << State
        << (State == 'R'   ? " (running)"
            : State == 'S' ? " (sleeping)"

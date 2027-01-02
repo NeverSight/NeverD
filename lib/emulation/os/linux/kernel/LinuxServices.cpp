@@ -240,6 +240,7 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::FaccessAt2:
   case ServiceKind::Mkdir:
   case ServiceKind::MkdirAt:
+  case ServiceKind::Umask:
   case ServiceKind::Read:
   case ServiceKind::ReadV:
   case ServiceKind::PRead:

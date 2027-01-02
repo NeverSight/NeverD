@@ -203,6 +203,22 @@ TEST_P(AndroidPoll, PositionedFileIOUsesRawLibcAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, UmaskSharesOneCreationMaskAcrossCallABIs) {
+  selectFixture("files");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.Android->ThreadLimit = 1;
+  Options.Android->Libraries["libfiles.so"] = {"umask"};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("files_umask", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    EXPECT_EQ(Options.LinuxFiles->DirectoryCreation->Umask, 0022u);
+  }
+}
+
 TEST_P(AndroidPoll, SyncModesSurviveBionicOpenAndVectorIO) {
   selectFixture("truncate");
   Options.LinuxFiles->DescriptorLimit = 16;

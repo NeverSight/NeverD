@@ -91,7 +91,7 @@ LinuxFiles::createFile(const std::string &Path, uint32_t Flags, uint32_t Mode,
   LinuxFileMetadata Metadata;
   Metadata.Device = Previous->Device;
   Metadata.Inode = *Number;
-  Metadata.Mode = FileRegularMode | (Mode & ~Options->DirectoryCreation->Umask);
+  Metadata.Mode = FileRegularMode | (Mode & ~creationMask());
   Metadata.UID = UserID;
   Metadata.GID = (Previous->Mode & 02000) ? Previous->GID : GroupID;
   Metadata.LinkCount = 1;
@@ -180,7 +180,7 @@ LinuxFiles::makeDirectory(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
   LinuxFileMetadata Child;
   Child.Device = Previous->Device;
   Child.Inode = *Number;
-  Child.Mode = 0040000 | ((Mode & 01777) & ~Options->DirectoryCreation->Umask);
+  Child.Mode = 0040000 | ((Mode & 01777) & ~creationMask());
   Child.UID = UserID;
   Child.GID = (Previous->Mode & 02000) ? Previous->GID : GroupID;
   Child.Mode |= Previous->Mode & 02000;

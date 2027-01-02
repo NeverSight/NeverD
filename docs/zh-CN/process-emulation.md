@@ -295,6 +295,8 @@ x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述�
 
 内存文件和目录接受 `O_NONBLOCK` 和 `O_NOCTTY`。[打开文件描述](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)在 `F_GETFL` 中保留 `O_NOFOLLOW` 和 `O_NONBLOCK`，去掉 `O_NOCTTY`。[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77) 改动的非阻塞位由所有副本共享。`FD_CLOEXEC` 仍按描述符分别保存。设备非阻塞打开仍限于 Binder。
 
+`linux_files.directory_creation.umask` 指定初始创建掩码。配置该提供方后，[Linux 的 `umask`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807)（x86-64 为 95，arm64 为 166）返回旧值，并将参数低 9 位设为同一来宾进程所有线程共享的新值。Android 也支持 [Bionic API 28 的 `umask`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT#L274) 和 `syscall`。例如，`umask(0027)` 会将后续新文件请求的 `0666` 权限收窄为 `0640`，新目录请求的 `0777` 收窄为 `0750`。已有对象保留原权限。创建新进程时恢复初始掩码。启用动态 `/proc` 后，存活任务的 `status` 会在重新读取记录时显示当前掩码。缺少目录创建配置时，调用 `umask` 会以 `unsupported_service` 停止。
+
 内存文件和目录也接受 `O_DSYNC` 和 `O_SYNC`。原始调用只传 `__O_SYNC` 位时，[内核会补上 `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216)。`dup` 和 `F_SETFL` 不改变 `F_GETFL` 与动态 `fdinfo` 反映的同步模式。设备和动态 proc 文件仍不支持带同步标志打开。
 
 在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 获取目录描述符，再用 `openat(dir, "data", O_RDONLY)` 打开目录下的 `data`。路径查找仍检查各级目录的搜索权限。

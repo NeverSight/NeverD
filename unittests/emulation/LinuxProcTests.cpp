@@ -473,6 +473,39 @@ TEST_P(LinuxProc, RenameKeepsFDInfoInodeAcrossAReusedOriginalPath) {
             42u);
 }
 
+TEST_P(LinuxProc, UmaskIsSharedByTasksAndVisibleOnStatusRefill) {
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxFiles->DynamicProc = LinuxProcOptions{"fixture", 12};
+  Options.LinuxFiles->DirectoryCreation->Umask = 0002;
+  reset();
+  std::vector<linux_model::ProcTask> Tasks{{1000, 'R'}, {1001, 'S'}};
+  Kernel->setTaskProvider([&] { return Tasks; });
+  auto Status = open("/proc/self/status");
+  auto Prefix = read(Status, 1);
+  EXPECT_EQ(call(ServiceKind::Umask, UINT64_MAX), 0002u);
+  EXPECT_NE((Prefix + read(Status)).find("\nUmask:\t0002\nState:"),
+            std::string::npos);
+  EXPECT_EQ(call(ServiceKind::Lseek, Status, 0), 0u);
+  EXPECT_NE(read(Status).find("\nUmask:\t0777\n"), std::string::npos);
+  EXPECT_EQ(call(ServiceKind::Umask, 010027), 0777u);
+  EXPECT_NE(read(open("/proc/self/task/1001/status")).find("\nUmask:\t0027\n"),
+            std::string::npos);
+  Tasks[0].State = 'Z';
+  EXPECT_EQ(read(open("/proc/self/status")).find("Umask:"), std::string::npos);
+  EXPECT_NE(read(open("/proc/self/task/1001/status")).find("\nUmask:\t0027\n"),
+            std::string::npos);
+  EXPECT_EQ(Options.LinuxFiles->DirectoryCreation->Umask, 0002u);
+  reset();
+  EXPECT_EQ(call(ServiceKind::Umask, 0), 0002u);
+}
+
+TEST_P(LinuxProc, UmaskRequiresAnExplicitInitialMask) {
+  EXPECT_EQ(read(open("/proc/self/status")).find("Umask:"), std::string::npos);
+  EXPECT_FALSE(call(ServiceKind::Umask, 0));
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_NE(Report.Diagnostic.find("directory_creation"), std::string::npos);
+}
+
 TEST_P(LinuxProc, RenameAt2TracksOpenObjectsAcrossExchangeAndReplacement) {
   Options.LinuxFiles = fileReplacementTestInput();
   Options.LinuxFiles->DynamicProc = LinuxProcOptions{"fixture", 12};

@@ -1553,6 +1553,17 @@ file budget. A failed operation consumes no grant. A successful creation does
 not regain its reservation after unlink or rename, and the original file's
 write grant never becomes a grant for a replacement.
 
+Set `linux_files.directory_creation.umask` to the initial creation mask.
+With this provider the [Linux `umask` call](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807)
+(95 on x86-64, 166 on arm64) returns the previous mask and keeps the low
+nine bits of its argument. Android also accepts the
+[Bionic API 28 import](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT#L274)
+and `syscall`. All guest threads in one process share the new value.
+For example, `umask(0027)` turns a later `0666` file creation into `0640`
+and a `0777` directory creation into `0750`. Existing objects keep their
+modes. Starting a new process restores the supplied initial mask.
+Calling `umask` without the provider stops with `unsupported_service`.
+
 Names bind to stable objects. Rename retains open descriptions, bytes, cursors,
 write limits and inode identity. Recreating a retired name assigns a fresh
 object and inode. Status, directory enumeration, proc FD links and fdinfo use

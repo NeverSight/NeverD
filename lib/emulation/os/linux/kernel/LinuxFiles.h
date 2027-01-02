@@ -330,6 +330,12 @@ private:
   LinuxMemory *Memory;
   LinuxClock *Clock;
   LinuxSignals *Signals;
+  // All tasks share a file system context. Keep the caller's initial
+  // options immutable across process runs.
+  std::optional<uint32_t> CreationMask;
+  uint32_t creationMask() const {
+    return CreationMask.value_or(Options->DirectoryCreation->Umask);
+  }
   // Descriptor numbers refer to shared open descriptions. dup preserves the
   // cursor, device transaction position and context ownership; another open
   // creates a distinct description. VMAs also retain a device's lifetime.
