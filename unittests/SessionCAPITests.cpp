@@ -17262,10 +17262,18 @@ TEST_F(SessionCAPITest, FunctionsThatShareANameAreNumberedAsIDANumbersThem) {
   ASSERT_GE(Second, 0);
   EXPECT_LT(neverd_func_entry(Session, First),
             neverd_func_entry(Session, Second));
-  // Each caller's pseudocode calls its own file's helper, by the name the
-  // listing gives it.
-  for (const auto &[Caller, Callee] :
-       {std::pair{"use_a", "helper("}, std::pair{"use_b", "helper_0("}}) {
+  const neverd_va_t FirstEntry = neverd_func_entry(Session, First);
+  const neverd_va_t SecondEntry = neverd_func_entry(Session, Second);
+  const std::string FirstQualified =
+      "helper_" + llvm::utohexstr(FirstEntry) + "(";
+  const std::string SecondQualified =
+      "helper_" + llvm::utohexstr(SecondEntry) + "(";
+  // Single-function decompilation omits the file-local ELF callees, so both
+  // C backends qualify their link names by entry address rather than sharing
+  // the ambiguous static spelling or using a listing ordinal.
+  for (const auto &[Caller, Expected, Forbidden] :
+       {std::tuple{"use_a", FirstQualified, SecondQualified},
+        std::tuple{"use_b", SecondQualified, FirstQualified}}) {
     SCOPED_TRACE(Caller);
     const int Index = neverd_func_find_by_name(Session, Caller);
     ASSERT_GE(Index, 0);
@@ -17274,11 +17282,25 @@ TEST_F(SessionCAPITest, FunctionsThatShareANameAreNumberedAsIDANumbersThem) {
          {takeString(neverd_decompile(Session, Entry)),
           takeString(neverd_decompile_llvm(Session, Entry))}) {
       ASSERT_FALSE(Source.empty()) << takeString(neverd_last_error(Session));
-      EXPECT_NE(Source.find(Callee), std::string::npos) << Source;
-      if (llvm::StringRef(Callee) == "helper_0(")
-        EXPECT_EQ(Source.find("helper("), std::string::npos) << Source;
+      EXPECT_NE(Source.find(Expected), std::string::npos) << Source;
+      EXPECT_EQ(Source.find(Forbidden), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("helper("), std::string::npos) << Source;
     }
   }
+  // When both definitions are emitted in the same unit, each caller calls its
+  // own file's helper by the numbered name the listing gives it.
+  const int UseA = neverd_func_find_by_name(Session, "use_a");
+  const int UseB = neverd_func_find_by_name(Session, "use_b");
+  ASSERT_GE(UseA, 0);
+  ASSERT_GE(UseB, 0);
+  const neverd_va_t Selected[] = {
+      FirstEntry, SecondEntry, neverd_func_entry(Session, UseA),
+      neverd_func_entry(Session, UseB)};
+  const std::string Unit = takeString(neverd_decompile_functions(
+      Session, Binary.c_str(), NEVERD_OUTPUT_C, Selected, 4));
+  ASSERT_FALSE(Unit.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_NE(Unit.find("helper("), std::string::npos) << Unit;
+  EXPECT_NE(Unit.find("helper_0("), std::string::npos) << Unit;
 #endif
 }
 
