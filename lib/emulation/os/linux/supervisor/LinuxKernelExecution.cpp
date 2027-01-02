@@ -131,6 +131,7 @@ struct Configuration {
   bool QSpinlocks = false;
   bool QRWLocks = false;
   std::optional<RateLimitABI> RateLimit;
+  std::optional<DeviceNameLayout> DeviceNames;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
@@ -163,7 +164,7 @@ struct Configuration {
            CurrentTask.size() + PerCPU.size() + UserPages.size() +
            (Caches.empty() ? 0 : PageSize) + (Time.Jiffies ? PageSize : 0) +
            Timers.reservedBytes() + DeferredWork.reservedBytes() +
-           (ShadowCallStack ? 2 * PageSize : 0) +
+           (DeviceNames ? PageSize : 0) + (ShadowCallStack ? 2 * PageSize : 0) +
            (Thread ? Thread->reserved(ShadowCallStack) : 0);
   }
   KernelProviders initialProviders() const {
@@ -295,6 +296,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "mutex_owner",
                          "mutex_layout",
                          "ratelimit_layout",
+                         "device_name_layout",
                          "spinlock_layout",
                          "rwlock_layout",
                          "xarray_mark_shift",
@@ -638,6 +640,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "sk_buff_layout",
                            "skb_allocator",
                            "ratelimit_layout",
+                           "device_name_layout",
                            "spinlock_layout",
                            "rwlock_layout",
                            "waitqueue_abi",
@@ -908,6 +911,33 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       (C.Dependencies.empty() || C.Imports.Declarations.empty()))
     return failure(
         "share_imports requires module dependencies and import declarations");
+  if (const auto *V = O->get("device_name_layout")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("device_name_layout requires a standalone module");
+    const auto *Fields = V->getAsObject();
+    if (!Fields || Fields->size() != 3)
+      return failure("device_name_layout requires driver, bus and class");
+    auto Offset = [&](llvm::StringRef Key) -> llvm::Expected<uint32_t> {
+      auto N = number(Fields->get(Key), Key);
+      if (!N)
+        return N.takeError();
+      if (*N > UINT32_MAX || *N % (I386 ? 4 : 8))
+        return failure("invalid device_name_layout offset");
+      return uint32_t(*N);
+    };
+    auto Driver = Offset("driver");
+    if (!Driver)
+      return Driver.takeError();
+    auto Bus = Offset("bus");
+    if (!Bus)
+      return Bus.takeError();
+    auto Class = Offset("class");
+    if (!Class)
+      return Class.takeError();
+    if (*Driver == *Class || *Driver == *Bus || *Bus == *Class)
+      return failure("overlapping device_name_layout pointers");
+    C.DeviceNames = DeviceNameLayout{*Driver, *Bus, *Class};
+  }
   if (const auto *Layout = O->get("ratelimit_layout")) {
     if (!C.Time.Jiffies)
       return failure("ratelimit_layout requires jiffies");
@@ -1541,6 +1571,9 @@ struct Observation {
                     {"consumed", hex(Services.NextUSBControl)}};
     if (Services.MutexOwner)
       O["mutex_owner"] = hex(*Services.MutexOwner);
+    if (const auto &L = Services.DeviceNames)
+      O["device_name_layout"] = j::Object{
+          {"driver", L->Driver}, {"bus", L->Bus}, {"class", L->Class}};
     if (const auto &L = Services.RateLimit)
       O["ratelimit_layout"] =
           j::Object{{"lock_size", L->LockSize},
@@ -1833,6 +1866,7 @@ public:
     State->Services.RWSemLayout = Config.RWSemLayout;
     State->Services.ClearRWSemReader = Config.ClearRWSemReader;
     State->Services.RateLimit = Config.RateLimit;
+    State->Services.DeviceNames = Config.DeviceNames;
     State->Services.QSpinlocks = Config.QSpinlocks;
     State->Services.QRWLocks = Config.QRWLocks;
     State->Services.XArrayMarkShift = Config.XArrayMarkShift;
@@ -2072,6 +2106,11 @@ public:
       Private.push_back({KernelDeviceTree::Base, Read, Tree.Data});
     if (const auto &DMI = State->Services.DMI; DMI && !DMI->bytes().empty())
       Private.push_back({KernelDMI::Base, Read, DMI->bytes()});
+    std::vector<uint8_t> EmptyName;
+    if (Config.DeviceNames) {
+      EmptyName.resize(PageSize);
+      Private.push_back({DeviceNameLayout::Empty, Read, EmptyName});
+    }
     std::vector<uint8_t> Ticks;
     if (Config.Time.Jiffies) {
       Ticks.resize(PageSize);

@@ -4392,6 +4392,41 @@ disable and an enable. Counters in the report cover modeled calls only.
 Use the guest counter for inline operations. Pending softirqs, rescheduling
 and RT layouts are unsupported.
 
+### Read a device's driver, bus or class name
+
+Bind `X64-device_names-O2.ko` as `demo`. This standalone module checks
+which name the helper selects and returns 42.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_driver_name",
+    "arguments": [0],
+    "device_name_layout": {"driver": 16, "bus": 8, "class": 24}
+  }
+}
+```
+
+The offsets are byte positions of three distinct, pointer-aligned
+members of `struct device`. These example values match the fixture.
+For `I386-device_names-O2.ko` use 8, 4 and 12 respectively. For a real
+module set `device_name_layout` to `"btf"` in the options file and
+run `prepare_linux_kernel.py` with `--driver-layouts`. It checks for a
+direct import and verifies each pointer type and the initial
+`const char *name` field in each owner. If BTF is unavailable, supply
+the three offsets from the matching build and omit `--driver-layouts`.
+
+[Linux's `dev_driver_string`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L2249-L2267)
+selects the first present owner in driver, bus, class order. The service
+returns that owner's guest name pointer, even if null. When all three
+owners are absent, it returns a stable pointer to a read-only empty
+string. It reads only the selected path. Keep the device, owners and
+names in guest memory while using the result. No registration or
+driver binding takes place.
+
 ### Allocate and reuse small IDs
 
 Bind `I386-ida-O2.ko`, `X64-ida-O2.ko` or `AArch64-ida-O2.ko` as `demo`.

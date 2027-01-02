@@ -295,6 +295,7 @@ protected:
   void checkDelayMismatch();
   void checkCalendar();
   void checkFixedTime();
+  void checkDeviceNames();
   void checkRateLimit();
   void checkTimeErrors();
   void checkRoundedJiffies();
@@ -3296,6 +3297,63 @@ void LinuxKernelExecution::checkBottomHalves() {
       }
     }
   }
+}
+
+void LinuxKernelExecution::checkDeviceNames() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small ? R"(,"device_name_layout":{"driver":8,"bus":4,"class":12})"
+            : R"(,"device_name_layout":{"driver":16,"bus":8,"class":24})";
+  for (auto File : {"device_names-O0.ko", "device_names-O2.ko"}) {
+    for (unsigned Mode = 0; Mode <= 6; ++Mode) {
+      SCOPED_TRACE(File);
+      SCOPED_TRACE(Mode);
+      std::string Fields = R"(,"symbol":"guest_driver_name","arguments":[)";
+      Fields += std::to_string(Mode) + "]";
+      if (Mode != 6)
+        Fields += Layout;
+      auto Scene = create(File, Fields);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      if (Mode) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed) << Stop.Diagnostic;
+        if (Mode == 6)
+          EXPECT_NE(Stop.Diagnostic.find("device_name_layout"),
+                    std::string::npos);
+        continue;
+      }
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      EXPECT_EQ(Root.getObject("kernel_calls")->getString("dev_driver_string"),
+                "0x6");
+      auto *Offsets = Root.getObject("device_name_layout");
+      ASSERT_NE(Offsets, nullptr);
+      EXPECT_EQ(Offsets->getInteger("driver"), Small ? 8 : 16);
+      EXPECT_EQ(Offsets->getInteger("bus"), Small ? 4 : 8);
+      EXPECT_EQ(Offsets->getInteger("class"), Small ? 12 : 24);
+    }
+  }
+  for (auto Fields :
+       {R"({"driver":0,"bus":8})", R"({"driver":0,"bus":0,"class":16})",
+        R"({"driver":1,"bus":8,"class":16})",
+        R"({"driver":4294967296,"bus":8,"class":16})"}) {
+    auto Invalid = create(
+        "device_names-O2.ko",
+        std::string(R"(,"symbol":"guest_driver_name","device_name_layout":)") +
+            Fields);
+    ASSERT_FALSE(bool(Invalid));
+    EXPECT_NE(llvm::toString(Invalid.takeError()).find("device_name_layout"),
+              std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, DeviceNamesFollowTheFirstPresentOwner) {
+  checkDeviceNames();
+}
+TEST_P(LinuxI386Execution, DeviceNamesFollowTheFirstPresentOwner) {
+  checkDeviceNames();
 }
 
 void LinuxKernelExecution::checkBottomHalfLocks() {
