@@ -296,15 +296,6 @@ class Allowance:
 
 ALLOWED: tuple[Allowance, ...] = (
     Allowance(
-        path="install.sh",
-        rule="private-path",
-        reason=(
-            "The macOS login-shell lookup interpolates the current account "
-            "into the system /Users root. It records no developer identity "
-            "or machine-specific path."
-        ),
-    ),
-    Allowance(
         path="tools/neverd-harness/tests/MemoryTests.cpp",
         rule="private-path",
         reason=(

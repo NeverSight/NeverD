@@ -235,6 +235,13 @@ class ProvenanceScanTests(unittest.TestCase):
         self.assertEqual(self.scan("a.sh", 'dscl . -read "/Users/$login_user"\n'), [])
         self.assertEqual(self.scan("a.bat", "echo C:\\Users\\%USERNAME%\n"), [])
 
+    def test_installer_lookup_does_not_exempt_literal_home_paths(self) -> None:
+        lookup = 'dscl . -read "/Users/$login_user" UserShell\n'
+        self.assertEqual(self.scan("install.sh", lookup), [])
+        findings = self.scan("install.sh", lookup + "cd /Users/someone/project\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("private-path", findings[0])
+
     def test_catches_a_directory_kept_out_of_the_repository(self) -> None:
         rule = self.term_rule("private-path", "private_workspace")
         findings = self.scan("a.md", "read private_workspace/design.md\n", (rule,))
