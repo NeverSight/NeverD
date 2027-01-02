@@ -130,6 +130,9 @@ QPlainTextEdit[readPanel="true"] { padding: 6px 7px; }
 /* Catalogs and diagnostics use lighter paper than docked lists. */
 QListWidget[readPanel="true"] { padding: 3px; }
 QListWidget[readPanel="true"]::item { padding: 3px 5px; margin: 1px 0; border-radius: 3px; }
+/* Leave the current face, style and size clear of the rounded panel edge. */
+QFontDialog QListView[readPanel="true"] { padding: 3px; }
+QFontDialog QListView[readPanel="true"]::item { padding: 1px 4px; border-radius: 3px; }
 QListView[readPanel="true"]::item:hover:!selected,
 QTreeView[readPanel="true"]::item:hover:!selected { background: ${ReadPanelHover}; }
 QListView[readPanel="true"]::item:selected,
@@ -223,6 +226,10 @@ QGroupBox { border: 1px native; margin-top: 8px; padding-top: 6px; }
    an empty title as no title property at all. */
 QGroupBox[untitled="true"] { margin-top: 0; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
+/* A pair of short sections reads as columns, not nested frames. Keep
+   the group title and its native association with the controls. */
+QGroupBox[optionSection="true"] { border: none; margin-top: 1em; padding-top: 6px; font-weight: 600; }
+QGroupBox[optionSection="true"]::title { left: 0; padding: 0; }
 QScrollBar:vertical { background: transparent; width: 12px; margin: 0; border: none; }
 QScrollBar:horizontal { background: transparent; height: 12px; margin: 0; border: none; }
 /* Inset the resting thumb across the track, never along the drag axis.

@@ -124,6 +124,9 @@ Open the theme list in Colors, General and Harness. Can you read the
 sample while browsing options with the mouse or arrow keys? Press Esc,
 then try a different option and cancel the dialog. Check the sample, the
 field and the saved value separately. Repeat with the largest code size.
+Shorten General until its scrollbar appears, then grow it again. Do both
+edges of the preview stay put? In Code font, check the first and last
+highlight in each column against the rounded corners.
 Search for a documented English command in a translated workbench. Can
 you see why it matched? Clear a filter that isolated a late shortcut and
 check where the selection is. Do both dividers stay put when a filter
@@ -152,7 +155,10 @@ In the editor, close a workspace with same-name files in different folders.
 Reach the last pending file by keyboard in a short window, then cancel and
 check that the edits are still there.
 Load a library with several long, similar member paths. Check the fifth
-row and the final keyboard selection. In Harness, pick a multi-line reply
+row and the final keyboard selection. In a format with editable fields,
+type a bad value and correct it. Does a one-line message move the buttons?
+Switch back to a format without fields and check for leftover space.
+In Harness, pick a multi-line reply
 and a question in reverse order. Check the row positions, the preview's
 literal text and the scrollbar gutter in both reading directions.
 For a paired view, read both sides without color. Check the baseline before,

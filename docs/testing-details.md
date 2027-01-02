@@ -8481,8 +8481,12 @@ unknown total and after the total becomes available.
 
 Resize General with `generalOptionsKeepCommandsOnShortScreens` in
 `neverd-gui-tests`. Keep the opening width. Scroll the last field into
-view without moving the footer or adding horizontal scrolling. Restore
-the height and check both ends of the form after the bar disappears.
+view without moving the footer or adding horizontal scrolling. The
+scroll bar should use the outer margin: neither edge of the preview
+should move when the bar appears or disappears. Check this in both
+layout directions. In Code font, `appearancePreviewKeepsTheInstructionAtLargeType`
+also checks the spacing below the Effects and Sample headings. Compare
+the open and enlarged views with `NEVERD_GUI_TEST_CAPTURES` set.
 In `neverd-gui-appearance-tests`,
 `declarationActionsStayPutAtMinimumSize` opens a diagnostic at the resize
 limit. In `neverd-gui-plugin-tests`, compare two long names with the same
@@ -8552,7 +8556,9 @@ location and type labels in a non-English Open and Save As window too:
 `NeverDGuiLanguages` covers both catalog keys even without Qt language packs.
 `loadFileKeepsItsChoicesAndFeedbackTogether` checks the format list, the
 position of an error relative to its field and the options, and a round
-trip between a header and raw bytes without losing a draft.
+trip between a header and raw bytes without losing a draft. A single
+line of feedback should leave both columns and the confirmation button
+in place. Longer translations must wrap without covering the options.
 `loadListKeepsFiveCompleteRows` puts a taller font in a middle row, checks
 the fifth row and reaches the next one by keyboard. Run
 `loadGroupsFitTranslatedOptions` for the enlarged captions and checkboxes.

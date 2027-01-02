@@ -2,6 +2,7 @@
 
 #include "../Config.h"
 #include "Address.h"
+#include "DesktopFonts.h"
 #include "ElidedLabel.h"
 #include "IconLabel.h"
 #include "Icons.h"
@@ -140,6 +141,7 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
 
   // The loaders that read the file, as the engine lists them.
   auto *heading = new QLabel(tr("Load &as"), this);
+  heading->setFont(fonts::emphasized(heading->font()));
   loaders_ = new FormatList(this);
   loaders_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   loaders_->setObjectName(QStringLiteral("loaders"));
@@ -186,11 +188,13 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
       ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing / 2);
   formats->addWidget(heading);
   formats->addWidget(loaders_);
+  layout->addSpacing(formats->spacing());
   layout->addLayout(formats);
 
   // The processor the chosen loader reads the file as.
   processorHeading_ =
       new QLabel(tr("Processor t&ype (double-click to set)"), this);
+  processorHeading_->setFont(fonts::emphasized(processorHeading_->font()));
   processors_ = new QTreeWidget(this);
   processors_->setObjectName(QStringLiteral("processors"));
   processors_->setProperty("readPanel", true);
@@ -251,6 +255,7 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   processorSummary_->setAlignment(QStyle::visualAlignment(
       layoutDirection(), Qt::AlignLeading | Qt::AlignVCenter));
   placement_->addRow(tr("Processor t&ype"), processorSummary_);
+  placement_->labelForField(processorSummary_)->setProperty("statusLine", true);
 
   // Where a binary file's bytes map.
   const auto field = [this](const char *name, const QString &text,
@@ -326,8 +331,12 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
                             "the input"));
   optionsLayout->addWidget(debugInfo_);
   optionsLayout->addStretch();
-  groups->addWidget(analysisGroup);
-  groups->addWidget(optionsGroup);
+  groups->setSpacing(::neverd::limits::gui_config::kWorkbenchStyleDialogMargin);
+  for (auto *group : {analysisGroup, optionsGroup}) {
+    group->setProperty("optionSection", true);
+    group->layout()->setContentsMargins(0, 0, 0, 0);
+    groups->addWidget(group, 1);
+  }
 
   // Explain the format or a rejected field here, before unrelated options.
   auto *feedback = new QHBoxLayout;
@@ -342,10 +351,10 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   feedback->addWidget(note_, 1);
   layout->addLayout(feedback);
   layout->addLayout(groups);
+  layout->addSpacing(formats->spacing());
 
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-  buttons->setCenterButtons(true);
   ok_ = buttons->button(QDialogButtonBox::Ok);
   ok_->setObjectName(QStringLiteral("ok"));
   connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
@@ -601,6 +610,16 @@ void LoadFileDialog::select() {
                  : QString());
   const bool armImage = !raw && !registered && wanted == QLatin1String("arm");
   placement_->setRowVisible(armModes_, armImage);
+  // Reserve one line only for formats with live validation. Measure
+  // the translated caption: a fallback face can be taller than the
+  // empty label's font, enough to move OK as the user types.
+  const bool editable = armImage || raw || registered;
+  const auto *caption =
+      placement_->labelForField(armImage ? armModes_ : offset_);
+  note_->setMinimumHeight(editable ? caption->sizeHint().height() : 0);
+  auto feedback = note_->sizePolicy();
+  feedback.setRetainSizeWhenHidden(editable);
+  note_->setSizePolicy(feedback);
   // Rewriting the tree moves its current item; the OK state follows once,
   // from the finished tree.
   const QSignalBlocker quiet(processors_);
