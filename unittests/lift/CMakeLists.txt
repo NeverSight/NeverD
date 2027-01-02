@@ -2110,6 +2110,18 @@ target_include_directories(NeverDHighControlFlowTests PRIVATE
   ${LLVM_INCLUDE_DIRS}
 )
 
+add_neverd_unittest(NeverDSourceRegionProjectionTests
+  NO_PRETTY_VALUES
+  core/SourceRegionProjectionTests.cpp
+  LINK_COMPONENTS BackendC BackendLLVM Loader Pipeline
+)
+target_include_directories(NeverDSourceRegionProjectionTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS})
+if(NEVERD_TEST_CLANG_EXECUTABLE)
+  target_compile_definitions(NeverDSourceRegionProjectionTests PRIVATE
+    NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+endif()
+
 # Keeps ARM64 Mach-O object relocation arithmetic and pair validation focused
 # without relinking the aggregate lift suite during local iterations.
 add_neverd_unittest(NeverDMachOARM64RelocationTests
