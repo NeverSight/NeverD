@@ -34711,7 +34711,10 @@ on 6.18 take the flag; Android 13 on 5.10 and 5.15 declares only the
 two-argument restore. An unknown pairing leaves the guest interface
 unconfirmed. To establish a guest restore declaration, verify that the
 body loads FFR through P0 before restoring the full predicate bank,
-then restores FPSR and FPCR from consecutive words through X1.
+then restores FPSR and FPCR from consecutive words through X1. A complete
+physical restore that loads P0 but executes WRFFR from another predicate
+reads its incoming value. Preserve that register in the assembly without
+assigning the scalar guest declaration.
 
 Linux vector-state declarations describe scalar inputs and results, not
 a scalable C calling convention. The loader checks the transfer sequence

@@ -876,6 +876,7 @@ vectorStateEntry(const BinaryImage &Image, llvm::StringRef Name, va_t Entry,
     return std::nullopt;
   if (Quads)
     return matched(Kind::SVELoadQuads);
+  bool PassFFR = Guarded;
   if (Hyp && Release.Android) {
     // The two common-kernel declarations have the same MOV X2, #1.
     // Use the common release even for an ELF or an unnamed nVHE copy.
@@ -885,15 +886,15 @@ vectorStateEntry(const BinaryImage &Image, llvm::StringRef Name, va_t Entry,
         (Save && Convention == Guest::RestoreOnly) || Guarded != FixedFFR ||
         (Convention == Guest::WithFFR && !FixedFFR))
       return std::nullopt;
-    if (Convention != Guest::WithFFR)
-      return matched(Kind::SVEStatePair);
+    PassFFR = Convention == Guest::WithFFR;
+  } else if (FixedFFR) {
+    // Upstream KVM added an int argument in 6.10 even on builds where
+    // the assembly overwrites X2. No release means no declaration.
+    if (!Release.Major)
+      return std::nullopt;
+    PassFFR = Release.atLeast(6, 10);
   }
-  // Since 6.10 KVM callers pass an int even in the assembly variant
-  // that replaces it with one. This source ABI change has identical bytes.
-  if (FixedFFR && !Release.Major)
-    return std::nullopt;
-  if (!Guarded ||
-      (FixedFFR && Release.guestSVE() != linux_arm64::GuestSVE::WithFFR))
+  if (!PassFFR)
     return matched(Kind::SVEStatePair);
   return matched(Save ? Kind::SVESaveFFR : Kind::SVELoadFFR);
 }

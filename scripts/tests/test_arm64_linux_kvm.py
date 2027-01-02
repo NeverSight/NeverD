@@ -1002,7 +1002,8 @@ def check_vector_state_variants(neverd, folder):
     new.append(("sme_load_state", restore_za, ("void*", "int32_t")))
     unrelated = [("sve_flush_live", [0x52800540, RET], None)]  # MOV W0, #42
     variants = [("5.15.0", group) for group in (original, old, new, unrelated)]
-    variants.extend([("5.10.0", original_hyp), ("6.6.0", hyp), ("6.12.0", hyp_ffr),
+    variants.extend([("5.10.0", original_hyp), ("6.6.0", hyp), ("6.9.0", hyp),
+                     ("6.10.0", hyp_ffr), ("6.12.0", hyp_ffr),
                      ("6.6.0-android15-test", hyp), ("6.18.0-android17-test", hyp_ffr)])
     for index, (version, entries) in enumerate(variants):
         cases = vector_state_sources(neverd, folder, f"vector-{index}", version, entries,
@@ -1021,6 +1022,7 @@ def check_vector_state_variants(neverd, folder):
     # for the opposite direction, or for an unknown common-kernel ABI.
     swapped = [(hyp[1 - i][0], words, None) for i, (_, words, _) in enumerate(hyp)]
     for version, entries in (("6.12.0-android16-test", swapped),
+                             ("6.10.0-android16-test", hyp),
                              ("6.12.0-android15-test", hyp)):
         cases = vector_state_sources(neverd, folder, "unconfirmed-" + version, version, entries)
         for name, _, text in cases:

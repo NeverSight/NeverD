@@ -569,7 +569,8 @@ struct KernelBank {
 };
 
 std::optional<KernelBank> kernelBank(const uint8_t *Code, va_t Entry,
-                                     size_t Count) {
+                                     size_t Count,
+                                     bool AllowLiveInFFR = false) {
   constexpr size_t Vectors = aarch64_sve::kVectorRegisterCount;
   constexpr size_t Predicates = aarch64_sve::kPredicateRegisterCount;
   const auto Word = [&](size_t N) {
@@ -609,16 +610,18 @@ std::optional<KernelBank> kernelBank(const uint8_t *Code, va_t Entry,
   }
   size_t At = Stop;
   if (Kind == BankTransfer::ZLoad) {
-    // Optional restoration of FFR through P0. The subsequent full P
-    // bank must overwrite the temporary on both paths.
+    // Only P0 establishes a restore from the loaded slot. A fully lifted
+    // physical leaf can instead keep an incoming predicate verbatim.
+    // Both paths must still overwrite the entire P bank.
     if (branch::A64CompareBranch.matches(Word(At))) {
       if (branch::a64ConditionalBranchDisplacement(Word(At)) != 3 * Width)
         return {};
       ++At;
     }
-    if (aarch64_sve::wrffrPredicate(Word(At + 1)) == 0) {
+    if (const auto Source = aarch64_sve::wrffrPredicate(Word(At + 1))) {
       const auto W = Word(At);
-      if (!isAArch64SveRegisterTransferWord(W) ||
+      if ((!AllowLiveInFFR && *Source != 0) ||
+          !isAArch64SveRegisterTransferWord(W) ||
           aarch64SveTransferIsVector(W) || !aarch64SveTransferIsLoad(W) ||
           (W & 15) != 0 || ((W >> 5) & 31) != Base)
         return {};
@@ -834,11 +837,10 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
                              CheckLeaf);
 }
 
-} // namespace
-
-std::shared_ptr<const std::string>
-recoverAArch64LinuxSVEBank(const BinaryImage &Image, va_t Entry,
-                           size_t InstructionCount) {
+std::shared_ptr<const std::string> linuxBankAssembly(const BinaryImage &Image,
+                                                     va_t Entry,
+                                                     size_t InstructionCount,
+                                                     bool AllowLiveInFFR) {
   constexpr auto Minimum = aarch64_sve::kVectorRegisterCount / 2 +
                            aarch64_sve::kPredicateRegisterCount + 1;
   if (!Image.AArch64LinuxKernel || Image.Arch != Arch::AArch64 ||
@@ -849,7 +851,7 @@ recoverAArch64LinuxSVEBank(const BinaryImage &Image, va_t Entry,
   const auto *Body = Image.readVA(Entry, Size);
   if (!Body || readLE<uint32_t>(Body + Size - Width) != kAArch64ContextReturnLR)
     return {};
-  const auto Bank = kernelBank(Body, Entry, InstructionCount);
+  const auto Bank = kernelBank(Body, Entry, InstructionCount, AllowLiveInFFR);
   if (!Bank || !Image.hasExecutableCodeOwnerRange(Entry, Size) ||
       Image.hasBytePatchIn(Entry, Size) ||
       Image.hasUnappliedCodeRelocation(Entry, Size))
@@ -866,6 +868,15 @@ recoverAArch64LinuxSVEBank(const BinaryImage &Image, va_t Entry,
     return {};
   return emitContextAssembly(Entry, Image, Body, End, Bank->Begin, Bank->End,
                              /*CheckLeaf=*/false, &*Bank);
+}
+
+} // namespace
+
+std::shared_ptr<const std::string>
+recoverAArch64LinuxSVEBank(const BinaryImage &Image, va_t Entry,
+                           size_t InstructionCount) {
+  return linuxBankAssembly(Image, Entry, InstructionCount,
+                           /*AllowLiveInFFR=*/false);
 }
 
 // These helpers have a scalar interface in addition to the implicit physical
@@ -1103,8 +1114,9 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
   if (!Body || readLE<uint32_t>(Body + Size - Width) != kAArch64ContextReturnLR)
     return {};
   if (Image.AArch64LinuxKernel && contextCoverage(Low, End, true))
-    if (auto Asm = recoverAArch64LinuxSVEBank(Image, Low.Entry,
-                                              Low.DecodedInstructionCount))
+    if (auto Asm =
+            linuxBankAssembly(Image, Low.Entry, Low.DecodedInstructionCount,
+                              /*AllowLiveInFFR=*/true))
       return Asm;
   if (IsolatedUpperClears)
     return contextAssembly(Low, Image, Body, End, *IsolatedUpperClears,

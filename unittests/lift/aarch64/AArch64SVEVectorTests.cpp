@@ -1431,9 +1431,26 @@ TEST(AArch64PhysicalContext, KernelFFRPathsKeepBothBanksAndRebaseBranches) {
     Reject(10, Words[10] ^ 0x20);     // different context base
     Reject(Predicates + 6, Words[Predicates + 5]);
     Reject(Words.size() - 1, 0xd65f0020); // ret x1
-    if (Load)
-      Reject(33, 0xb4000082); // skip the final P0 load
-    else {
+    if (Load) {
+      Reject(33, 0xb4000082);             // skip the final P0 load
+      Reject(Predicates - 2, 0x85800061); // not the P0 scratch load
+      Reject(Predicates - 1, 0x25289001); // not a WRFFR encoding
+      // A physical leaf may sample an incoming predicate before it
+      // reloads the full bank. It must not substitute the loaded P0.
+      const auto Original = Words[Predicates - 1];
+      Words[Predicates - 1] = 0x252891e0; // wrffr p15.b
+      writeLE<uint32_t>(Data + 4 * (Predicates - 1), Words[Predicates - 1]);
+      EXPECT_FALSE(Accepted()); // not the canonical restore from memory
+      const auto LiveIn = liftSVELeaf(Image);
+      ASSERT_TRUE(LiveIn.AArch64SVEContextRestore);
+      for (const auto &Source :
+           {highSource(LiveIn), llvmLeafSource(LiveIn, Words)}) {
+        EXPECT_NE(Source.find("wrffr p15.b"), std::string::npos) << Source;
+        compileSource(Source, Words, /*ExactText=*/true);
+      }
+      Words[Predicates - 1] = Original;
+      writeLE<uint32_t>(Data + 4 * (Predicates - 1), Original);
+    } else {
       Reject(49, 0x58000008); // literal load
       Reject(49, 0xf940001e); // overwrite LR
       Reject(49, 0xf84087e0); // change SP
