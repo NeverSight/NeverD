@@ -7141,6 +7141,74 @@ llvm::Error run(const BinaryImage &Image,
         Image.Arch == Arch::AArch64 && Image.BytePatchRanges.empty() &&
         !IndependentOnly) {
       CheckedKernelInputs = true;
+      // A typed public entry and its single-transfer stub must agree
+      // before an implicit pass to a callback can be reconsidered.
+      std::optional<llvm::DenseSet<va_t>> Confirmed;
+      const auto HasTypedStub = [&](va_t Entry) {
+        if (!Confirmed) {
+          Confirmed.emplace();
+          for (const auto &[From, To] :
+               Image.AArch64LinuxKernel->ScalarForwarders) {
+            const auto It = IndexOf.find(From);
+            if (It == IndexOf.end())
+              continue;
+            const auto &Stub = Summaries[It->second];
+            const auto *Alias = Facts.stated(From);
+            const auto *Body = Prepared->kernelDeclaration(Facts, To);
+            if (From != To && Alias && Body && Body->ArgumentsKnown &&
+                !Body->Arguments.Skipped && !Body->Arguments.IntegerPairs &&
+                Alias->Stated == Body->Stated && Stub.CheckVoidExit &&
+                !Stub.Contradicts && !Stub.CallsUnknown &&
+                Stub.Callees.size() == 1 && Stub.Callees.front() == To &&
+                Stub.ResultFrom.size() == 1 && Stub.ResultFrom.front() == To)
+              Confirmed->insert(To);
+          }
+        }
+        return Confirmed->contains(Entry);
+      };
+      // With a call through a pointer we cannot prove an argument
+      // unused. An unassigned register between actual arguments does
+      // not by itself establish an extra parameter of the caller.
+      const auto IsCallbackGap = [&](size_t I, va_t Target,
+                                     const Summary &Callee, unsigned Extra) {
+        if (Only || Prepared->HasOverrides || (Extra & 3) ||
+            !llvm::has_single_bit(Extra) || !Summaries[I].CheckVoidExit ||
+            Summaries[I].UnknownTail || !Callee.CheckVoidExit ||
+            !Callee.CallsPointer || Callee.UnknownTail ||
+            !Callee.SlotCallees.empty() || Callee.Contradicts ||
+            (Callee.IntegerReads & Extra))
+          return false;
+        const auto *Callback = Prepared->kernelDeclaration(Facts, Target);
+        if (!Callback || !Callback->ArgumentsKnown ||
+            Callback->Arguments.Skipped || Callback->Arguments.IntegerPairs ||
+            (Callee.IntegerReads & lowWords(Callback->Arguments.Integers)) <=
+                Extra ||
+            !HasTypedStub(Entries[I]))
+          return false;
+        // Preserve any direct or delayed pass. An independently typed
+        // destination may exclude the register if its body agrees.
+        for (const auto &F : Callee.Forwards) {
+          if (!(F.Positions & Extra))
+            continue;
+          const auto *Next = Prepared->kernelDeclaration(Facts, F.Target);
+          const auto At = IndexOf.find(F.Target);
+          if (F.ThroughSlot || !Next || !Next->ArgumentsKnown ||
+              At == IndexOf.end() ||
+              (lowWords(Next->Arguments.Integers) & Extra))
+            return false;
+          const auto &Out = Summaries[At->second];
+          if (!Out.CheckVoidExit || Out.Contradicts || Out.UnknownTail ||
+              (Out.IntegerReads & Extra) ||
+              llvm::any_of(
+                  Out.Forwards,
+                  [&](const auto &G) { return G.Positions & Extra; }) ||
+              llvm::any_of(Out.LaterPasses,
+                           [&](const auto &L) { return L.From & Extra; }))
+            return false;
+        }
+        return llvm::none_of(Callee.LaterPasses,
+                             [&](const auto &L) { return L.From & Extra; });
+      };
       // A build may compile out the only uses of a helper's trailing
       // parameters. A caller then need not supply them. Recheck just the
       // conflicting callers, leaving out only those positions still holding
@@ -7162,10 +7230,12 @@ llvm::Error run(const BinaryImage &Image,
           // A single-function read has no callee summary. It may still
           // have a build-dependent declaration from the image itself.
           // A body in the analysis always takes precedence.
-          unsigned Unread = 0;
+          unsigned Unread = 0, Unspecified = 0;
           if (It != IndexOf.end()) {
             const auto &Callee = Summaries[It->second];
             Unread = Callee.UnreadKernelInputs & Extra;
+            if (!Unread && IsCallbackGap(I, Target, Callee, Extra))
+              Unspecified = Extra;
             if (Unread && !Callee.Callees.empty()) {
               // A register can reach a second call without an instruction
               // explicitly reading it. Keep it unless the destination has
@@ -7224,10 +7294,12 @@ llvm::Error run(const BinaryImage &Image,
             }
           }
           const unsigned Unused = Extra & Unread;
-          if (Unused && Prepared->kernelDeclaration(Facts, Target)) {
-            Facts.UnusedKernelArguments.try_emplace(
+          if ((Unused || Unspecified) &&
+              Prepared->kernelDeclaration(Facts, Target)) {
+            Facts.KernelGaps.try_emplace(
                 std::make_pair(Entries[I], Target),
-                static_cast<uint8_t>(Unused));
+                KernelArgumentGaps{static_cast<uint8_t>(Unused),
+                                   static_cast<uint8_t>(Unspecified)});
             Check = true;
           }
         }
@@ -8767,7 +8839,7 @@ llvm::Error run(const BinaryImage &Image,
             (P.Position < Callee->Arguments.Integers &&
              !((Callee->Arguments.Skipped >> P.Position) & 1))) {
           if (Callee && Callee->ArgumentsKnown && UnreadSecond(P)) {
-            Facts.UnusedKernelArguments[{Entries[I], P.To}] |= 1u << 1;
+            Facts.KernelGaps[{Entries[I], P.To}].Unused |= 1u << 1;
             continue;
           }
           if (P.FromSlot)

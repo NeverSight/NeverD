@@ -33779,6 +33779,16 @@ declared void exit through several wrappers. Follow the return edges
 back from an image declaration, stopping at a conflicting write, read,
 unknown exit or external override. A cycle alone supplies no evidence.
 
+A typed arm64 kernel callback can receive a later argument while an
+earlier register still holds its incoming bits. In a whole-image pass,
+Fast checks the caller's declaration against a typed forwarding stub.
+For a single gap at x2 or later it also checks that the callback reads
+a subsequent argument and has no direct read or established transfer
+of the skipped value. An indirect call can leave the use unresolved.
+Fast labels that argument `/* unspecified */` and keeps the caller's
+declared arity. A write at the call site still supplies a real argument.
+The separate `/* unused */` label requires evidence of non-use.
+
 A direct call that returns nothing can still leave bits in x0. If the
 machine code carries those bits into another expression, Fast prints
 `(callee(...), __left_by_call(x0))`. The call runs once. The second

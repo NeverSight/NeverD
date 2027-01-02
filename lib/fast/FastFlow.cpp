@@ -330,14 +330,13 @@ bool FunctionFlow::moved(Value V, uint32_t Cell, uint32_t Id,
   return false;
 }
 
-uint8_t FunctionFlow::unusedKernelArguments(const Statement &S) const {
-  if (!Facts || Facts->UnusedKernelArguments.empty() || S.A != NoValue ||
-      S.ThroughSlot || CallerEntry == InvalidVA)
-    return 0;
-  const auto Unused =
-      Facts->UnusedKernelArguments.lookup({CallerEntry, S.Target});
-  if (!Unused)
-    return 0;
+KernelArgumentGaps FunctionFlow::kernelGaps(const Statement &S) const {
+  if (!Facts || Facts->KernelGaps.empty() || S.A != NoValue || S.ThroughSlot ||
+      CallerEntry == InvalidVA)
+    return {};
+  auto Gaps = Facts->KernelGaps.lookup({CallerEntry, S.Target});
+  if (!Gaps.mask())
+    return {};
   // A call can clobber x1 before a later call whose second argument
   // is unused. Keep an explicit assignment, even at such a call.
   const unsigned Inherited = SetOut.empty()
@@ -346,7 +345,10 @@ uint8_t FunctionFlow::unusedKernelArguments(const Statement &S) const {
   const unsigned Lost = (1u << 1) & ~(S.ArgumentsWritten | Inherited);
   // The caller's prototype can exclude precisely the incoming register
   // being checked. Test whether the bits survived, before that filter.
-  return static_cast<uint8_t>(Unused & (leftAlone(S) | Lost));
+  const unsigned Unset = leftAlone(S);
+  Gaps.Unused &= Unset | Lost;
+  Gaps.Unspecified &= Unset;
+  return Gaps;
 }
 
 uint16_t FunctionFlow::listed(const Statement &S) const {
@@ -358,7 +360,7 @@ uint16_t FunctionFlow::listed(const Statement &S,
   const ArgumentShape Shape = arguments(S, Callee);
   return static_cast<uint16_t>(
       (((1u << Shape.Integers) - 1) &
-       ~unsigned(Shape.Skipped | unusedKernelArguments(S))) |
+       ~unsigned(Shape.Skipped | kernelGaps(S).mask())) |
       ((((1u << Shape.Floats) - 1) & ~unsigned(Shape.FloatSkipped))
        << Registers.IntegerArguments.size()));
 }
@@ -3427,12 +3429,11 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // keep that argument, even if only one path wrote it. A call may
   // preserve a value it received once we know more about its body.
   SetOut.clear();
-  if (Facts && !Facts->UnusedKernelArguments.empty() &&
+  if (Facts && !Facts->KernelGaps.empty() &&
       llvm::any_of(Body.Statements, [&](const Statement &S) {
         return S.A == NoValue && !S.ThroughSlot &&
                (S.ArgumentsInherited & 2u) && isAddressKey(S.Target) &&
-               (Facts->UnusedKernelArguments.lookup({CallerEntry, S.Target}) &
-                2u);
+               (Facts->KernelGaps.lookup({CallerEntry, S.Target}).Unused & 2u);
       })) {
     // The intersection above is complete. Reuse its scratch to track
     // whether any path can carry an explicit assignment to x1. Compute

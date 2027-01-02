@@ -408,8 +408,8 @@ public:
   /// The argument positions the text of \p S lists.
   uint16_t listed(const Statement &S) const;
 
-  /// Ignored arguments left unspecified on entry or clobbered by a call.
-  uint8_t unusedKernelArguments(const Statement &S) const;
+  /// Which arguments this call actually leaves unspecified.
+  KernelArgumentGaps kernelGaps(const Statement &S) const;
 
   /// Calls \p Visit with each value \p S reads; with \p Written set, with
   /// each value its text names, which for a call are the arguments it

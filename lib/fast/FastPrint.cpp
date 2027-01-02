@@ -3975,7 +3975,7 @@ void FunctionPrinter::arguments(const Statement &S) {
     }
   }
   unsigned Expected = 0;
-  const uint8_t Unused = Flow->unusedKernelArguments(S);
+  const auto Gaps = Flow->kernelGaps(S);
   forEachRegisterArgument(Registers, Shape, [&](bool Floating, unsigned I) {
     if (!Floating && Shape.IntegerPairs) {
       if (I && ((Shape.IntegerPairs >> (I - 1)) & 1))
@@ -3996,11 +3996,12 @@ void FunctionPrinter::arguments(const Statement &S) {
     const bool Counted = !Floating || Registers.SharesArgumentPositions;
     const uint32_t Cell =
         Floating ? Registers.FloatArguments[I] : Registers.IntegerArguments[I];
-    if (!Floating && I < 8 && ((Unused >> I) & 1)) {
+    if (!Floating && I < 8 && ((Gaps.mask() >> I) & 1)) {
       if (!First)
         Out->append(", ");
       First = false;
-      Out->append("/* unused */ ");
+      Out->append((Gaps.Unused >> I) & 1 ? "/* unused */ "
+                                         : "/* unspecified */ ");
       cellName(Cell);
     } else if (!Floating && !I && !Format.empty()) {
       if (!First)

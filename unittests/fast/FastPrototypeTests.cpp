@@ -1989,6 +1989,74 @@ TEST(FastPrototype, UnusedKernelSecondArgumentDoesNotReadThePreviousResult) {
   }
 }
 
+TEST(FastPrototype, KernelCallbackGapDoesNotChangeATypedEntry) {
+  constexpr va_t Entry = 0x401000, Receiver = Entry + 24, Stub = Entry + 48;
+  const std::vector<std::pair<va_t, std::string>> Functions{
+      {Entry, "invoke"}, {Receiver, "callback"}, {Stub, "invoke_slot"}};
+  constexpr uint32_t Nop = 0xd503201f, Read = 0x8b020000;
+  const auto Render = [&](uint32_t CallerOp, uint32_t CalleeOp, bool Linked,
+                          bool Patch = false, uint32_t Next = 0xd63f0000u) {
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Entry;
+    Image.Format = BinaryFormat::Raw;
+    std::vector<uint8_t> Code;
+    for (uint32_t Word : {
+             // invoke: save; ...; mov w3, #9; bl callback; restore; ret
+             0xa9bf7bfdu,
+             CallerOp,
+             0x52800123u,
+             0x94000003u,
+             0xa8c17bfdu,
+             0xd65f03c0u,
+             // callback: save; ...; add x1, x1, x3; blr x0; restore; ret
+             0xa9bf7bfdu,
+             CalleeOp,
+             0x8b030021u,
+             Next,
+             0xa8c17bfdu,
+             0xd65f03c0u,
+             0x17fffff4u, // invoke_slot: b invoke
+         }) {
+      Code.resize(Code.size() + 4);
+      writeLE<uint32_t>(&Code[Code.size() - 4], Word);
+    }
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    types::BTFScalarDefinition D;
+    D.Result = {4, true, false};
+    D.Parameters = {{{8, false, false}, "one"}, {{8, false, false}, "two"}};
+    Kernel->ScalarDefinitions.emplace_back(Entry, D);
+    D.Parameters.push_back({{8, false, false}, "gap"});
+    D.Parameters.push_back({{8, false, false}, "flag"});
+    Kernel->ScalarDefinitions.emplace_back(Receiver, std::move(D));
+    if (Linked)
+      Kernel->ScalarForwarders.emplace_back(Stub, Entry);
+    Image.AArch64LinuxKernel = std::move(Kernel);
+    if (Patch)
+      Image.BytePatchRanges.emplace_back(Receiver, 4);
+    return fasttest::decompile(Image, Functions);
+  };
+  const auto Whole = Render(Nop, Nop, true);
+  expectHas(Whole, "invoke", {"int32_t invoke(", "/* two */)", "callback("});
+  expectHas(Whole, "invoke", {"/* unspecified */"});
+  EXPECT_EQ(Whole.find("/* unused */"), std::string::npos) << Whole;
+  for (auto Text :
+       {Render(Nop, Read, true), Render(Read, Nop, true),
+        Render(Nop, Nop, true, true),
+        Render(Nop, Nop, true, false, 0xd61f0000u), Render(Nop, Nop, false)})
+    EXPECT_EQ(functionText(Text, "invoke").find("/* two */)"),
+              std::string::npos)
+        << Text;
+  // An explicit argument must survive even when no known reader needs it.
+  const auto Set = Render(0x52800222u, Nop, true);
+  expectHas(Set, "invoke", {"/* two */)", "0x11"});
+  EXPECT_EQ(Set.find("/* unspecified */"), std::string::npos) << Set;
+}
+
 TEST(FastPrototype, LocalKernelWrapperOnlyForwardsAVoidCall) {
   constexpr va_t Entry = 0x401000, Wrapper = Entry + 8, Used = Entry + 24;
   const uint8_t Code[]{

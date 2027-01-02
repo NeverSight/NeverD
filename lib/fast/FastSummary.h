@@ -309,6 +309,15 @@ struct FunctionDependencies {
   llvm::DenseSet<va_t> Slots;
 };
 
+/// Positions a caller can leave unset. Only the first mask proves
+/// that the receiving body does not need the argument.
+struct KernelArgumentGaps {
+  uint8_t Unused = 0;
+  uint8_t Unspecified = 0;
+
+  uint8_t mask() const { return Unused | Unspecified; }
+};
+
 /// Built between the two passes over the functions; read by every worker.
 struct CallFacts {
   /// What the headers of the libraries the image joins say.
@@ -333,9 +342,9 @@ struct CallFacts {
   /// A whole native kernel listing with an unmodified argument inventory
   /// can check inputs against all direct callers.
   bool CheckKernelCalls = false;
-  /// Kernel argument positions the receiving body neither reads nor passes
-  /// on. Only unspecified inputs or a clobbered x1 can be left out.
-  llvm::DenseMap<std::pair<va_t, va_t>, uint8_t> UnusedKernelArguments;
+  /// By caller and direct destination. A write at a particular site
+  /// takes precedence over either mask.
+  llvm::DenseMap<std::pair<va_t, va_t>, KernelArgumentGaps> KernelGaps;
   /// The entries, import stubs and import slots of the routines that read
   /// or set the floating environment (isFloatingEnvironmentRoutine). A
   /// function that calls one keeps its floating operations as they are.
