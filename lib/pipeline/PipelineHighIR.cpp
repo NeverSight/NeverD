@@ -9,6 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "ARM/ThumbByteArguments.h"
 #include "MIPS/MIPS16EntryAdapter.h"
 #include "PipelineCallAbiDetail.h"
 #include "PipelineDebugReceivers.h"
@@ -2282,6 +2283,7 @@ void Pipeline::rebuildHighIR(const BinaryImage &Img,
     }
   });
   Result.HighFuncs = std::move(Pending);
+  pipeline_detail::refineThumbByteInputs(Img, Result, Dbg);
   refineObservedSourceInputs(Img, Result, Dbg);
   Result.HighSources.clear();
   for (auto &Source : Sources)

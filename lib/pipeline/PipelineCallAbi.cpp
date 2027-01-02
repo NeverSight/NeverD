@@ -1564,12 +1564,49 @@ thumbArgumentQueries(const MedFunc &F, const IntegerArgumentLayout &Layout) {
            Load.Inputs[0].isConst() && Load.Output == Word &&
            Load.Output.Size == Layout.SlotBytes;
   };
+  // Two literal arguments do not consume arbitrary values left in r2,
+  // r3 or the caller's private frame. A literal pool access keeps its
+  // load. The setup only requests the same exact leaf check as a copy.
+  auto LiteralPair = [&](llvm::ArrayRef<MedOp> Before) {
+    if (Before.size() < 2)
+      return false;
+    auto Word = [&](const MedOp &Op, size_t I) {
+      return Op.Opcode == NdOp::COPY && Op.Output.Kind == MedVar::Reg &&
+             Op.Output.RegOff == Layout.Registers[I] &&
+             Op.Output.Size == Layout.SlotBytes;
+    };
+    const auto &Set = Before.back();
+    if (!Word(Set, 0))
+      return false;
+    Before = Before.drop_back();
+    if (!Set.Inputs[0].isConst()) {
+      const auto &Load = Before.back();
+      if (Before.size() < 2 || Load.Opcode != NdOp::LOAD ||
+          Load.Addr != Set.Addr || !Load.Inputs[0].isConst() ||
+          Load.Output.Kind != MedVar::Temp || Load.Output != Set.Inputs[0] ||
+          Load.Output.Size != Layout.SlotBytes)
+        return false;
+      Before = Before.drop_back();
+    }
+    return Word(Before.back(), 1) && Before.back().Inputs[0].isConst();
+  };
   llvm::SmallVector<int, 8> Pending, Clobbered;
   for (const auto &B : F.Blocks) {
-    for (const auto &[I, Op] : llvm::enumerate(B.Ops))
-      if (Op.Opcode == NdOp::CALL &&
-          copiedFrameArgument(llvm::ArrayRef(B.Ops).take_front(I), Layout))
-        Calls.try_emplace(&Op, 2);
+    // A store in this setup may be a private save or an outgoing
+    // stack word. Literal arguments alone are common; do not probe
+    // every Thumb call in the image.
+    bool Stored = false;
+    for (const auto &[I, Op] : llvm::enumerate(B.Ops)) {
+      if (Op.Opcode == NdOp::STORE)
+        Stored = true;
+      else if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        const auto Before = llvm::ArrayRef(B.Ops).take_front(I);
+        if (Op.Opcode == NdOp::CALL && ((Stored && LiteralPair(Before)) ||
+                                        copiedFrameArgument(Before, Layout)))
+          Calls.try_emplace(&Op, 2);
+        Stored = false;
+      }
+    }
     if (B.Phis.empty())
       continue;
     // A join followed immediately by "set r0 to a literal; bl" can
@@ -1932,7 +1969,7 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           Reader.conversion(Target, Read, &Read != &Local, Low, Ahead);
       if (!Conversion.Body)
         continue;
-      // A join queries zero or one argument. A copied address queries
+      // A join queries zero or one argument. A prepared pair queries
       // exactly two contiguous words. In the latter case decline any
       // callee which could itself forward an unobserved register.
       if (auto Request = ThumbArgumentReads.find(Target);
@@ -1949,12 +1986,23 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           continue;
         if (Required == 2 &&
             (Callee.Params[1].RegOff != Layout.Registers[1] ||
-             Callee.Params[0].Size != TRI.integerRegisterWordBytes() ||
-             Callee.Params[1].Size != TRI.integerRegisterWordBytes() ||
+             // A narrow read still occupies one AAPCS register slot.
+             // Bound the count, not the width of the caller's value.
+             llvm::any_of(Callee.Params,
+                          [&](const MedVar &V) {
+                            return V.Size != 1 && V.Size != 2 &&
+                                   V.Size != Layout.SlotBytes;
+                          }) ||
              Callee.AnalysisOnly || !Callee.TruncatedPathAddresses.empty() ||
              llvm::any_of(Callee.Blocks, [](const MedBlock &B) {
+               if (B.isRuntimeEntry() || !B.ExceptionalSuccs.empty() ||
+                   (B.Succs.empty() &&
+                    (B.Ops.empty() || B.Ops.back().Opcode != NdOp::RETURN)))
+                 return true;
                return llvm::any_of(B.Ops, [](const MedOp &Op) {
-                 return Op.Opcode == NdOp::CALL ||
+                 return Op.Opcode == NdOp::INTRINSIC ||
+                        Op.Opcode == NdOp::INDIR_BR ||
+                        Op.Opcode == NdOp::CALL ||
                         Op.Opcode == NdOp::INDIR_CALL;
                });
              })))

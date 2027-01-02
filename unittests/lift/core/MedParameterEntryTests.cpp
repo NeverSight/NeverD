@@ -601,6 +601,176 @@ TEST(MedParameterEntry, AnIndexedByteScanCanStartAtASpilledParameter) {
   }
 }
 
+TEST(MedParameterEntry, ACountedLoopCanReadBytesThroughAWordSpill) {
+  enum Case {
+    Plain,
+    Bridge,
+    Reversed,
+    ChangedBase,
+    OtherIndex,
+    OtherSeed,
+    StepTwo,
+    Wide,
+    BadPredicate,
+    NoAdvance,
+    Escaped,
+    UnknownWrite,
+    ReloadBase,
+    SplitLatch,
+    OtherEntry,
+    Exceptional,
+    Redefined,
+    Volatile,
+    Aliased,
+    NoInfo,
+    StackArg,
+    Foreign,
+    Copied,
+    Alternate,
+    Overlaid,
+    Indirect,
+    TestBase,
+    DeadRead,
+    DisplacedCall,
+    WrongTarget,
+    OnStack
+  };
+  for (auto Mode :
+       {Plain,       Bridge,       Reversed,   ChangedBase,   OtherIndex,
+        OtherSeed,   StepTwo,      Wide,       BadPredicate,  NoAdvance,
+        Escaped,     UnknownWrite, ReloadBase, SplitLatch,    OtherEntry,
+        Exceptional, Redefined,    Volatile,   Aliased,       NoInfo,
+        StackArg,    Foreign,      Copied,     Alternate,     Overlaid,
+        Indirect,    TestBase,     DeadRead,   DisplacedCall, WrongTarget,
+        OnStack}) {
+    SCOPED_TRACE(Mode);
+    constexpr auto A = Arch::ARM;
+    const auto &TRI = getTargetRegInfo(A);
+    MedVar P;
+    P.Kind = MedVar::Param;
+    P.Size = 4;
+    P.TheArch = A;
+    P.Id = 0;
+    P.RegOff = TRI.IntParamRegs.front();
+    auto SP = P, V = P;
+    SP.Kind = V.Kind = MedVar::Reg;
+    SP.RegOff = TRI.StackPointer;
+    SP.Id = 1;
+    V.Id = 2;
+    V.SSAVer = Mode == Redefined;
+    MedFunc F;
+    F.Params = {P};
+    F.Blocks.resize(Mode == Bridge ? 6 : 5);
+    for (unsigned J = 0; J < F.Blocks.size(); ++J)
+      F.Blocks[J].Id = J;
+    auto Edge = [&](int I, int J) {
+      F.Blocks[I].Succs.push_back(J);
+      F.Blocks[J].Preds.push_back(I);
+    };
+    Edge(0, 1);
+    Edge(0, 4);
+    Edge(1, 2);
+    Edge(2, 4);
+    if (Mode == Bridge) {
+      Edge(2, 5);
+      Edge(5, 3);
+    } else
+      Edge(2, 3);
+    Edge(3, 2);
+    if (Mode == SplitLatch)
+      Edge(3, 4);
+    if (Mode == OtherEntry)
+      Edge(0, 3);
+    if (Mode == Exceptional)
+      F.Blocks[3].ExceptionalPreds.emplace_back();
+    int I = 0, Next = 10;
+    auto Op = [&](NdOp Code, std::initializer_list<MedVar> Args,
+                  uint16_t Bytes = 4) {
+      auto &O = F.Blocks[I].Ops.emplace_back();
+      O.Opcode = Code;
+      if (Bytes) {
+        O.Output.Id = Next++;
+        O.Output.Size = Bytes;
+        O.Output.Kind = MedVar::Temp;
+        O.Output.TheArch = A;
+      }
+      for (const auto &Arg : Args)
+        O.addInput(Arg);
+      return O.Output;
+    };
+    auto K = [](int N) { return MedVar::makeConst(N, 4); };
+    auto Slot = [&](int Off) { return Op(NdOp::INT_ADD, {SP, K(Off)}); };
+    auto Read = [&](int Off) { return Op(NdOp::LOAD, {Slot(Off)}); };
+    auto Call = [&](MedVar Param) {
+      auto &C = F.CallInfos.emplace_back();
+      C.BlockId = I;
+      C.OpIdx = F.Blocks[I].Ops.size();
+      C.Args = {Param};
+      C.TargetAddr = 0x3000;
+      Op(NdOp::CALL, {K(C.TargetAddr)});
+    };
+    Op(NdOp::STORE, {Slot(-32), V}, 0);
+    auto Argument = Mode == Escaped ? Slot(-32) : K(9);
+    if (Mode == Copied)
+      Argument = Op(NdOp::COPY, {Argument});
+    if (Mode == Foreign)
+      Argument = Op(NdOp::LOAD, {Slot(-8)});
+    if (Mode == Alternate)
+      Argument = Op(NdOp::INT_OR, {Slot(-32), K(1)});
+    Call(Argument);
+    if (Mode == StackArg)
+      F.CallInfos.front().Args.resize(5);
+    if (Mode == Indirect)
+      F.CallInfos.front().IsIndirect = true;
+    if (Mode == DisplacedCall)
+      --F.CallInfos.front().OpIdx;
+    if (Mode == WrongTarget)
+      ++F.CallInfos.front().TargetAddr;
+    if (Mode == OnStack)
+      F.CallInfos.front().StackArgumentOffsets.push_back(0);
+    if (Mode == NoInfo)
+      F.CallInfos.clear();
+    if (Mode == Overlaid)
+      Op(NdOp::STORE, {Slot(-30), MedVar::makeConst(0, 1)}, 0);
+    I = 1;
+    if (Mode == ChangedBase)
+      Op(NdOp::STORE, {Slot(-32), K(0)}, 0);
+    if (Mode == UnknownWrite)
+      Op(NdOp::STORE, {V, K(0)}, 0);
+    const int Counter = Mode == Aliased ? -32 : -12;
+    Op(NdOp::STORE, {Slot(Counter), K(Mode == OtherSeed)}, 0);
+    I = 2;
+    auto Index = Read(Mode == BadPredicate ? -16 : Counter);
+    auto Less =
+        Op(NdOp::INT_LESS, {Index, Mode == TestBase ? Read(-32) : K(128)}, 1);
+    Op(NdOp::COND_BR, {K(0x2000), Less}, 0);
+    I = 3;
+    auto Base = Read(-32), Offset = Read(Mode == OtherIndex ? -16 : Counter);
+    if (Mode == Reversed)
+      std::swap(Base, Offset);
+    auto Addr = Op(NdOp::INT_ADD, {Base, Offset});
+    auto Byte = Op(NdOp::LOAD, {Addr}, Mode == Wide ? 2 : 1);
+    F.Blocks[I].Ops.back().SourceObserved = Mode == Volatile;
+    F.Blocks[I].Ops.back().Dead = Mode == DeadRead;
+    Call(Op(NdOp::INT_ZEXT, {Byte}));
+    if (Mode == ReloadBase)
+      Read(-32);
+    auto NextIndex =
+        Op(NdOp::INT_ADD, {Read(Counter), K(Mode == StepTwo ? 2 : 1)});
+    if (Mode != NoAdvance)
+      Op(NdOp::STORE, {Slot(Counter), NextIndex}, 0);
+    refreshInferredMedParameters(F, A);
+    ASSERT_EQ(F.TypedParams.size(), 1u);
+    const auto &T = F.TypedParams.front().Type;
+    ASSERT_TRUE(T);
+    EXPECT_EQ(T->Kind == NdTypeKind::Ptr && T->Pointee &&
+                  T->Pointee->Kind == NdTypeKind::Int && T->Pointee->Size == 1,
+              Mode == Plain || Mode == Copied || Mode == Bridge ||
+                  Mode == Reversed);
+    EXPECT_EQ(F.Params.front(), P);
+  }
+}
+
 TEST(MedParameterEntry, AWordReadBackThroughAnIntegerUpdateHasOneElementType) {
   for (auto A : {Arch::X86, Arch::X64})
     for (uint16_t Width : {1, 2, 4, 8})
