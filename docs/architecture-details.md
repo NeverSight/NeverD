@@ -33646,9 +33646,13 @@ reads in the listing and supplies no new facts to callers.
 
 For an untyped function with a settled four-byte result, Fast can also
 recognize an integer status. One return must supply a Linux error value
-between -4095 and -2 in w0. A separate return must supply zero or a
-different error in that range. The all-ones sentinel alone says nothing
-about signedness. A conflicting constant, an unresolved exit, a wider
+between -4095 and -2 in w0. Require either another return of zero or
+a different error in that range, or a direct caller that branches on
+the sign of the returned word. A caller can test bit 31 or compare the
+word with zero using a signed condition. Testing another bit, checking
+for equality with zero or testing a result from a recursive call cannot
+establish signedness. The all-ones sentinel alone says nothing about
+signedness. A conflicting constant, an unresolved exit, a wider
 result or an explicit declaration rules out the inference. Print the
 errors as signed literals. Callers using the register bits still read
 the low 32 bits before a wider operation.

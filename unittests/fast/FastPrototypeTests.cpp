@@ -1588,6 +1588,54 @@ TEST(FastPrototype, KernelCheckedAndDirectExitsShareOneProducer) {
     expectHas(Skip, "verify", {"void verify("});
 }
 
+TEST(FastPrototype, KernelErrorNeedsACallerTestingTheReturnedWord) {
+  constexpr va_t Entry = 0x401000, Reader = Entry + 20;
+  const auto Decode = [&](uint32_t Test, uint32_t Error = 0x128002a0,
+                          bool Kernel = true, bool Declared = false) {
+    uint8_t Code[40]{};
+    size_t Offset = 0;
+    for (uint32_t Word :
+         {// check: cbz w0,fail; mov w0,#1; ret; fail: mov w0,#-22; ret
+          0x34000060u, 0x52800020u, 0xd65f03c0u, Error, 0xd65f03c0u,
+          // use: bl check; tbnz w0,#31,bad; mov w0,#1; ret; bad: ret
+          0x97fffffbu, Test, 0x52800020u, 0xd65f03c0u, 0xd65f03c0u}) {
+      writeLE<uint32_t>(Code + Offset, Word);
+      Offset += 4;
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Reader;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    if (Kernel) {
+      auto Metadata = std::make_shared<AArch64LinuxKernelMetadata>();
+      if (Declared) {
+        types::BTFScalarDefinition D;
+        D.Result = {4, false, false};
+        D.Parameters = {{{4, false, false}, "selector"}};
+        Metadata->ScalarDefinitions.emplace_back(Entry, std::move(D));
+      }
+      Image.AArch64LinuxKernel = std::move(Metadata);
+    }
+    return fasttest::decompile(Image, {{Entry, "check"}, {Reader, "use"}});
+  };
+  constexpr uint32_t Negative = 0x37f80060;
+  const auto Text = Decode(Negative);
+  EXPECT_TRUE(functionText(Text, "check").starts_with("int32_t check("))
+      << Text;
+  expectHas(Text, "check", {"return -22;", "return 1;"});
+  expectHas(Decode(0x36f80060), "check", {"int32_t check(", "return -22;"});
+  for (const auto &No :
+       {Decode(0x37f00060), Decode(0x35000060), Decode(0xb7f80060),
+        Decode(Negative, 0x12800000), Decode(Negative, 0x1281ffe0),
+        Decode(Negative, 0x128002a0, false),
+        Decode(Negative, 0x128002a0, true, true)})
+    EXPECT_FALSE(functionText(No, "check").starts_with("int32_t check(")) << No;
+}
+
 TEST(FastPrototype, KernelStatusNeedsIndependentResultsAndFourBytes) {
   constexpr va_t Entry = 0x401000, Reader = Entry + 20;
   constexpr uint32_t Zero = 0x52800000, Invalid = 0x128002a0;

@@ -235,6 +235,8 @@ struct Summary {
     /// The most bytes of it an instruction reads (Statement::ResultBytes).
     uint8_t Bytes;
     bool AsAddress = false;
+    /// A direct branch tests the sign of the low word of this result.
+    bool TestsSign = false;
   };
   llvm::SmallVector<ResultRead, 0> ResultReads;
   AddressList SlotResultReads;
@@ -268,6 +270,8 @@ struct Summary {
   bool ResultConstant = false;
   /// Different exits supply a Linux error and zero or another error.
   bool KernelStatus = false;
+  /// A non-sentinel, in-range errno with no incompatible constant exit.
+  bool ReturnsKernelError = false;
   /// Every value it wrote to return also forms an address on a sibling
   /// edge. A void call on that edge can explain the write on both paths.
   bool SharedAddressesOnly = true;
@@ -4153,6 +4157,7 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
   Out.KernelStatus = false;
+  Out.ReturnsKernelError = false;
   Out.WarningExit = false;
   Out.SharedAddressesOnly = true;
   Out.Shape = {};
@@ -4233,6 +4238,70 @@ void Worker::resultEvidence(Summary &Out) {
   // or the bits of another register used to build the address.
   if (Flow.facts() && Flow.facts()->CheckKernelCalls &&
       !Out.ResultReads.empty()) {
+    const auto ReadOf = [&](fast::Value V) -> Summary::ResultRead * {
+      const ValueNode &R = Values.node(V);
+      if (R.Kind != ValueKind::Result || R.B != 0)
+        return nullptr;
+      const Statement &Call = Body.Statements[R.A];
+      if (Call.Kind != StatementKind::Call || Call.A != NoValue ||
+          Call.ThroughSlot)
+        return nullptr;
+      auto It = llvm::lower_bound(Out.ResultReads, Call.Target,
+                                  [](const Summary::ResultRead &Use, va_t At) {
+                                    return Use.From < At;
+                                  });
+      return It != Out.ResultReads.end() && It->From == Call.Target ? &*It
+                                                                    : nullptr;
+    };
+    // Test the actual branch, not every temporary produced while decoding
+    // flags. A word compared with zero as signed, or its isolated sign bit,
+    // can corroborate an error returned on only one path of the callee.
+    const auto SignTest = [&](fast::Value V) {
+      if (V == NoValue)
+        return;
+      const ValueNode *Test = &Values.node(V);
+      if (Test->Kind == ValueKind::Operation && Test->Opcode == NdOp::BOOL_NOT)
+        Test = &Values.node(Test->A);
+      if (Test->Kind != ValueKind::Operation)
+        return;
+      const auto Equal = [&](fast::Value X, uint64_t Bits) {
+        return X != NoValue && Values.isConstant(X) &&
+               Values.constantBits(X) == Bits;
+      };
+      if (Test->Opcode == NdOp::INT_SLESS && Equal(Test->B, 0)) {
+        V = Test->A;
+      } else if (Test->Opcode == NdOp::INT_SLESSEQUAL && Equal(Test->A, 0)) {
+        V = Test->B;
+      } else {
+        // TBZ/TBNZ of bit 31 compares (result >> 31) & 1 against zero.
+        if ((Test->Opcode == NdOp::INT_EQUAL ||
+             Test->Opcode == NdOp::INT_NOTEQUAL) &&
+            Equal(Test->B, 0))
+          Test = &Values.node(Test->A);
+        if (Test->Kind == ValueKind::Operation &&
+            Test->Opcode == NdOp::INT_AND && Equal(Test->B, 1))
+          Test = &Values.node(Test->A);
+        // The bit test can take the low byte of the shifted word
+        // before applying its mask. A different byte is not bit 31.
+        if (Test->Kind == ValueKind::Operation && Test->Size == 1 &&
+            Test->Opcode == NdOp::SUBBYTES && Equal(Test->B, 0))
+          Test = &Values.node(Test->A);
+        if (Test->Kind != ValueKind::Operation ||
+            (Test->Opcode != NdOp::INT_RIGHT &&
+             Test->Opcode != NdOp::INT_ASHR) ||
+            !Equal(Test->B, 31))
+          return;
+        V = Test->A;
+      }
+      const auto &Word = Values.node(V);
+      if (Word.Size != 4)
+        return;
+      if (Word.Kind == ValueKind::Operation && Word.Opcode == NdOp::SUBBYTES &&
+          Equal(Word.B, 0))
+        V = Word.A;
+      if (auto *Read = ReadOf(V); Read && Read->Bytes >= 4)
+        Read->TestsSign = true;
+    };
     const auto Address = [&](fast::Value V) {
       if (V == NoValue)
         return;
@@ -4242,21 +4311,10 @@ void Worker::resultEvidence(Summary &Out) {
       if (X.Kind == ValueKind::Operation && X.Opcode == NdOp::INT_ADD &&
           Values.isConstant(X.B) && llvm::isInt<13>(Values.signedConstant(X.B)))
         V = X.A;
-      const ValueNode &R = Values.node(V);
-      if (R.Kind != ValueKind::Result || R.B != 0 ||
-          R.Size != Registers.AddressBytes)
-        return;
-      const Statement &Call = Body.Statements[R.A];
-      if (Call.Kind != StatementKind::Call || Call.A != NoValue ||
-          Call.ThroughSlot)
-        return;
-      auto It = llvm::lower_bound(Out.ResultReads, Call.Target,
-                                  [](const Summary::ResultRead &Use, va_t At) {
-                                    return Use.From < At;
-                                  });
-      if (It != Out.ResultReads.end() && It->From == Call.Target &&
-          It->Bytes == Registers.AddressBytes)
-        It->AsAddress = true;
+      if (Values.node(V).Size == Registers.AddressBytes)
+        if (auto *Read = ReadOf(V);
+            Read && Read->Bytes == Registers.AddressBytes)
+          Read->AsAddress = true;
     };
     for (auto V : Values.loads())
       if (const ValueNode &L = Values.node(V); !L.Aux)
@@ -4264,6 +4322,8 @@ void Worker::resultEvidence(Summary &Out) {
     for (const Statement &S : Body.Statements)
       if (S.Kind == StatementKind::Store && !S.Space)
         Address(S.A);
+      else if (S.Kind == StatementKind::Branch)
+        SignTest(S.A);
   }
   Unique(Out.SlotResultReads);
   Unique(Out.SecondReads);
@@ -4543,7 +4603,8 @@ void Worker::resultEvidence(Summary &Out) {
   Unique(Out.ResultFrom);
   Unique(Out.SlotResultFrom);
   Unique(Out.ResultAgain);
-  Out.KernelStatus = Error && Alternative && !Conflict;
+  Out.ReturnsKernelError = Error && !Conflict;
+  Out.KernelStatus = Out.ReturnsKernelError && Alternative;
 }
 
 uint16_t Worker::highArguments() const {
@@ -8553,6 +8614,8 @@ llvm::Error run(const BinaryImage &Image,
         if (const size_t From = Defined(Read.From); From != NoFunction) {
           KeepCell(From, /*Second=*/false, SeenRead);
           ReadBytes[From] = std::max(ReadBytes[From], Read.Bytes);
+          if (Read.TestsSign && From != I && Summaries[From].ReturnsKernelError)
+            Summaries[From].KernelStatus = true;
           if (Read.AsAddress && From != I && !Declared[From] &&
               !StatesResult(From))
             Dereferenced.push_back(From);
