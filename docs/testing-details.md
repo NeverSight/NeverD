@@ -3202,9 +3202,17 @@ parameters separately. Test guest restore with and without the FFR flag,
 a missing landing pad and the nVHE prefix. Change the flag setup, branch,
 predicate, status address, release or symbol binding. None of these
 counterexamples should acquire a guest declaration. When WRFFR uses
-P1 after loading P0, ordinary C must report the unverified physical
-return and leave no output. Fast must not mark that listing for
-physical replay.
+P1 after loading P0, the general physical context path must replay the
+actual load, branch and P1 operand in both C outputs. Fast must retain
+P1 without claiming a verified bank restore. Check both transfer
+directions and an unsupported Android pairing in raw and ELF fixtures
+in `check_vector_state_variants`. In `check_kernel_termination`, local
+and weak homonyms must keep the return after the call; a global stop
+must not decode the following type word.
+In `check_sve_state_abi`, run the same FPSIMD load bank with and without
+BTI in a flat Image. Only the sole strong definition may declare the
+`user_fpsimd_state` pointer. Local, weak and aliased definitions must
+still retain the register transfers in all three C outputs.
 `FixedAndScalableBankTransfersKeepTheirPhysicalRegisters` compares native
 LLVM and both recompiled C bodies to the complete Q/Z save and restore
 instructions. Its counterexamples change one transfer direction, enter the
@@ -19608,6 +19616,24 @@ roots, and every relocated alternative. Check both the fallback and
 patched barrier after ERET. An interior BL must not introduce a new C
 call or an edge to an unreachable parking loop.
 
+In `NeverDArm64LinuxKallsyms`, `check_embedded_scalar_calls` varies the
+second callee between a void parameter list and one integer parameter.
+Check both calls in HighC, LLVMC and LLVMC at O0. The first must still
+execute when the second does not consume its result in X0.
+
+In the same group, `check_replacement_entries` swaps two direct calls
+in each direction in a flat Image and a linked ELF. The applied edge
+must reach the replacement block, the default arm must call its own
+callee, and both arms must reach the same continuation. Check the X1
+argument only on the two-input call. Run
+`HighControlFlowSemantics.GuardEffectPrecedesAnEarlierSkipTarget` to
+catch a jump back into the guard when the skip target precedes it.
+
+In `NeverDArm64LinuxKVM`, `check_debug_switches` compares the two named
+VHE extents with their anonymous nVHE counterparts. Break authentication
+or the caller proof to rule out name-only matches. A bad result slot
+can invalidate the caller's signature without invalidating either pair.
+
 For accesses covered by exception tables, compare HighC, LLVMC and
 LLVMC at O0 on both the success and forced-fault paths. Verify the
 destination register, the fault-code register, memory updates and the
@@ -20109,7 +20135,11 @@ for paired Image/ELF and three-backend checks.
 
 The same guard suite checks repeated field extraction, a W copy reached
 through two unsigned guards, conditional compare fallback flags and a
-private dispatch bounded by its callers. Run
+private dispatch bounded by its callers. For `RepeatedField*`, compare
+an actual source overwrite with a data-only alternative on a join arm,
+before a register copy and in an out-of-line block. Neither may justify
+the four-slot table. Check the ordered targets with a dead write after
+the extract or an update confined to a case. Run
 `JumpTableJoinedGuard.RotatedLoopAndFallthroughCasesNeedAllInputs` as well.
 Exercise the shifted X reload and scaled-store cases with a final slot that
 just fits, then one that intersects the high word. Compare a branch to the
@@ -33676,6 +33706,13 @@ The kernel fixture checks a directly called CBZ or TBNZ before a frame
 save. Give the save an independent call or label, remove the first call
 or move the test target out of executable code to retain the save as a candidate.
 Also check a labelled prefix with a fallthrough predecessor.
+`KernelCalledOutputClearGuardsTheFrameSave` varies the output store,
+tested register and branch destination independently. Compare flat EFI
+entries against the corresponding ELF function extents: a PAC after the
+output clear and early exit test is not another callable entry.
+`KernelCalledLoadBeforeAnIncomingArgumentTest` covers a byte load followed
+by a test of a different argument. Vary the bypass destination, the load
+offset and writes to LR. Keep a separate entry for a called or labelled save.
 `MedVariadic.IntegerOnlyVaListMustNameItsOwnSpillChain` rejects a va_list whose
 x7 copy is separate from its claimed contiguous argument save area.
 

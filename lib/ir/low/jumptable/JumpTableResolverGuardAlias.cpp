@@ -714,6 +714,34 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
       return std::nullopt;
     return static_cast<uint32_t>(*Effective + 1);
   };
+  // Visit every way a block can reach another, including conditional
+  // returns and indirect dispatches with known targets.
+  auto visitSuccessors = [&](const InsnRecord &Term, auto &Spend, auto Visit) {
+    const bool Sized = Term.Size != 0 && Term.Addr <= InvalidVA - Term.Size;
+    const va_t Fall = Sized ? Term.Addr + Term.Size : InvalidVA;
+    bool Falls = false;
+    if (Term.IsRet && Term.IsCond && Term.IsBranch) {
+      Visit(Term.BranchTarget, false);
+    } else if (Term.IsRet) {
+      return true;
+    } else if (Term.IsBranch && Term.IsIndirect) {
+      Falls = Term.IsCond && Sized;
+      for (va_t Successor : Term.JumpTableTargets) {
+        if (!Spend())
+          return false;
+        Visit(Successor, false);
+      }
+    } else if (Term.IsBranch && !Term.IsIndirect && !Term.IsCall) {
+      Falls = Term.IsCond && Sized;
+      Visit(Term.BranchTarget, false);
+    } else if ((!Term.IsBranch || Term.IsCall) &&
+               (!Term.IsNoReturnCall || Term.IsCond)) {
+      Falls = Sized;
+    }
+    if (Falls)
+      Visit(Fall, true);
+    return true;
+  };
   std::optional<NdVar> IncomingCopyLane;
   // `ubfx`/`and` with a dense low-bit mask bounds the index no matter what
   // the other operand is. Resolving that operand walks a chain longer than
@@ -820,6 +848,52 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
         break;
     }
 
+    // A data-only alternative can change the source on either arm of
+    // a join or in an out-of-line predecessor. Check the paths up to the
+    // final extraction. stableMaskedDispatch follows its result from there.
+    auto fixedFieldInputs = [&](va_t Extract) {
+      if (fixedA64Guard(Insns.begin()->first, Insns.rbegin()->first))
+        return true;
+      // The local predecessor walk only knows the recorded edges.
+      if ((CertifiedEdgeOverrides && !CertifiedEdgeOverrides->empty()) ||
+          !fixedA64Guard(*IndexBlock, Extract))
+        return false;
+
+      // Build the reverse edges only for a potentially mutable field.
+      // A backedge through the dispatch block must check its tail too.
+      using Span = std::pair<va_t, va_t>;
+      std::map<va_t, std::vector<Span>> Incoming;
+      for (auto It = Insns.begin(); It != Insns.end();) {
+        const auto Block = blockOf(It->first);
+        if (!Block || !consumeCandidateEvidence())
+          return false;
+        auto Next = BlockStarts.upper_bound(It->first);
+        It = Next == BlockStarts.end() ? Insns.end() : Insns.lower_bound(*Next);
+        const auto &Term = std::prev(It)->second;
+        if (!visitSuccessors(Term, consumeCandidateEvidence,
+                             [&](va_t Dest, bool) {
+                               Incoming[Dest].emplace_back(*Block, Term.Addr);
+                             }))
+          return false;
+      }
+      std::set<va_t> Seen;
+      std::vector<va_t> Work{*IndexBlock};
+      while (!Work.empty()) {
+        const va_t Block = Work.back();
+        Work.pop_back();
+        const auto Found = Incoming.find(Block);
+        if (Found == Incoming.end())
+          continue;
+        for (const auto &[Start, End] : Found->second) {
+          if (!Seen.insert(Start).second)
+            continue;
+          if (!fixedA64Guard(Start, End))
+            return false;
+          Work.push_back(Start);
+        }
+      }
+      return true;
+    };
     auto guardReadsIndex = [&](const NdVar &Lane) {
       for (size_t I = 0; I < GuardBranchAddrs.size(); ++I) {
         if (!TableConditions[I])
@@ -998,7 +1072,8 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
               const auto Killed = parseAnd(*IndependentKill, findBeforeKill);
               if (BudgetMiss)
                 return true;
-              return Killed && isLowWordField(*Killed);
+              return Killed && isLowWordField(*Killed) &&
+                     fixedFieldInputs(Killed->AndAddr);
             }
             const LowOp &Op = Ops[At];
             if (Op.NumInputs < 1 || Op.NumInputs > std::size(Op.Inputs))
@@ -1039,7 +1114,7 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
           // coordinates warrant the same CFG query even when the two
           // destinations differ. This does not establish value identity.
           if (isLowWordField(*Killed))
-            return true;
+            return fixedFieldInputs(Killed->AndAddr);
           const NdVar &Left = *Compared->Source;
           const NdVar &Right = *Killed->Source;
           if (!Left.isReg() || !Right.isReg() || Left.Space != Right.Space)
@@ -1546,33 +1621,11 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
         auto consider = [&](const InsnRecord &Term, va_t Block) {
           if (PredFailed)
             return;
-          const bool Sized =
-              Term.Size != 0 && Term.Addr <= InvalidVA - Term.Size;
-          const va_t Fall = Sized ? Term.Addr + Term.Size : InvalidVA;
-          bool Hits = false;
-          bool Falls = false;
-          if (Term.IsRet && Term.IsCond && Term.IsBranch) {
-            Hits = Term.BranchTarget == IndexBlockStart;
-          } else if (Term.IsRet) {
-            return;
-          } else if (Term.IsBranch && Term.IsIndirect) {
-            Falls = Term.IsCond && Sized;
-            for (va_t Target : Term.JumpTableTargets) {
-              if (!tryCandidateEvidence()) {
-                PredFailed = true;
-                return;
-              }
-              Hits = Hits || Target == IndexBlockStart;
-            }
-          } else if (Term.IsBranch && !Term.IsIndirect && !Term.IsCall) {
-            Falls = Term.IsCond && Sized;
-            Hits = Term.BranchTarget == IndexBlockStart;
-          } else if ((!Term.IsBranch || Term.IsCall) &&
-                     (!Term.IsNoReturnCall || Term.IsCond)) {
-            Falls = Sized;
-          }
-          if ((Falls && Fall == IndexBlockStart) || Hits)
-            Preds.insert(Block);
+          PredFailed = !visitSuccessors(Term, tryCandidateEvidence,
+                                        [&](va_t Dest, bool) {
+                                          if (Dest == IndexBlockStart)
+                                            Preds.insert(Block);
+                                        });
         };
         for (const auto &[Addr, Insn] : Insns) {
           if (!tryCandidateEvidence())
@@ -2216,30 +2269,17 @@ alias_done:
   };
   auto entersBlock = [&](const InsnRecord &Term,
                          va_t Target) -> std::optional<BlockEntry> {
-    const bool Sized = Term.Size != 0 && Term.Addr <= InvalidVA - Term.Size;
-    const va_t Fall = Sized ? Term.Addr + Term.Size : InvalidVA;
     BlockEntry Entry;
-    bool Falls = false;
-    if (Term.IsRet && Term.IsCond && Term.IsBranch) {
-      Entry.Named = Term.BranchTarget == Target;
-    } else if (Term.IsRet) {
-      return Entry;
-    } else if (Term.IsBranch && Term.IsIndirect) {
-      Falls = Term.IsCond && Sized;
-      for (va_t Successor : Term.JumpTableTargets) {
-        if (!consumeCandidateEvidence())
-          return std::nullopt;
-        if (Successor == Target)
-          Entry.Named = true;
-      }
-    } else if (Term.IsBranch && !Term.IsIndirect && !Term.IsCall) {
-      Falls = Term.IsCond && Sized;
-      Entry.Named = Term.BranchTarget == Target;
-    } else if ((!Term.IsBranch || Term.IsCall) &&
-               (!Term.IsNoReturnCall || Term.IsCond)) {
-      Falls = Sized;
-    }
-    Entry.Falls = Falls && Fall == Target;
+    if (!visitSuccessors(Term, consumeCandidateEvidence,
+                         [&](va_t Dest, bool Fall) {
+                           if (Dest != Target)
+                             return;
+                           if (Fall)
+                             Entry.Falls = true;
+                           else
+                             Entry.Named = true;
+                         }))
+      return std::nullopt;
     return Entry;
   };
   // The blocks whose terminators enter \p Target.  Empty when the account

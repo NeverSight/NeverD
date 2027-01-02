@@ -8,7 +8,9 @@
 
 #include "PipelineCallAbiDetail.h"
 
+#include "neverd/decode/AArch64/AArch64FastClassify.h"
 #include "neverd/ir/SourceCallABI.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
@@ -35,6 +37,36 @@
 #include <utility>
 
 namespace neverd::pipeline_detail {
+
+bool canProbeKernelCall(const BinaryImage &Image, va_t At, va_t Target) {
+  const auto &Kernel = *Image.AArch64LinuxKernel;
+  if (Kernel.isReplacementStorage(Target) || Image.functionHasBytePatch(Target))
+    return false;
+  // LowIR keeps the physical address for a selected replacement, but
+  // the decoded call runs at the patch site. Only a current external
+  // transfer can witness the target. Never decode stored words as code.
+  if (Kernel.isReplacementStorage(At)) {
+    for (const auto &Edge : Kernel.ReplacementTransfers) {
+      if (!Edge.IsCall || Edge.Target != Target)
+        continue;
+      const auto Alts = aarch64LinuxAlternativesFrom(Image, Edge.Site);
+      if (Alts.empty() || Alts.front().Site != Edge.Site)
+        continue;
+      const auto &Alt = Alts.front();
+      if (At - Alt.Replacement == Edge.Instruction - Alt.Site &&
+          Target != Alt.continuation() &&
+          aarch64LinuxAlternativeIsCurrent(Image, Alt))
+        return true;
+    }
+    return false;
+  }
+  if (Image.DataInCode.contains(At) || Image.hasBytePatchIn(At, 4) ||
+      !Image.hasExecutableCodeOwnerRange(At, 4))
+    return false;
+  const auto *Bytes = Image.readVA(At, 4);
+  return Bytes &&
+         a64fast::directCallTarget(readLE<uint32_t>(Bytes), At) == Target;
+}
 
 std::optional<AArch64LinuxRoutineABI>
 kernelInputVariant(const LocalRegisterEffect &Effect,
@@ -1720,7 +1752,11 @@ void KernelCallEvidence::visitReceiverSignatures(
     return;
   // A BTF FUNC has a name but no PC. Reject folded aliases and homonyms,
   // and never authenticate a synthesized name. Keep only candidate keys.
-  llvm::DenseMap<va_t, llvm::StringRef> Names;
+  struct CandidateName {
+    llvm::StringRef Text;
+    bool HasExtent = false;
+  };
+  llvm::DenseMap<va_t, CandidateName> Names;
   for (const auto &Candidate : Entries)
     if (Eligible(Candidate))
       Names.try_emplace(Candidate.Entry);
@@ -1728,16 +1764,18 @@ void KernelCallEvidence::visitReceiverSignatures(
     for (const auto &S : Image.Symbols)
       if (S.IsFunc && !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated &&
           !S.Name.empty())
-        Visit(S.Addr, S.Name);
+        Visit(S.Addr, S.Name, S.Size != 0);
     for (const auto &E : Image.Exports)
       if (!E.Name.empty())
-        Visit(E.Addr, E.Name);
+        Visit(E.Addr, E.Name, false);
   };
-  VisitNames([&](va_t Entry, llvm::StringRef Name) {
+  VisitNames([&](va_t Entry, llvm::StringRef Name, bool HasExtent) {
     if (auto It = Names.find(Entry); It != Names.end()) {
-      if (It->second.empty())
-        It->second = Name;
-      else if (It->second != Name)
+      auto &Known = It->second;
+      if (Known.Text.empty() || Known.Text == Name) {
+        Known.Text = Name;
+        Known.HasExtent |= HasExtent;
+      } else
         Names.erase(It);
     }
   });
@@ -1760,16 +1798,16 @@ void KernelCallEvidence::visitReceiverSignatures(
     if (Binding == Names.end())
       continue;
     const bool Storage = Mode == KernelReceiver::Kind::ResultStorage;
-    if (Binding->second.empty() && Body && !Image.isELF() &&
-        !Image.findSymbolAt(Entry) && (Storage || hasSignedExits(*Body))) {
+    auto &Name = Binding->second.Text;
+    if (Name.empty() && Body && !Image.isELF() && !Image.findSymbolAt(Entry) &&
+        (Storage || hasSignedExits(*Body))) {
       auto Label = linux_arm64::boundedTextLabel(
           *Image.AArch64LinuxKernel, Entry, Body->computedSize(),
           /*AllowLocal=*/Storage ||
               Mode == KernelReceiver::Kind::RecordCleanup);
       if (!Label.empty())
-        Binding->second = Labels.emplace(Entry, std::move(Label)).first->second;
+        Name = Labels.emplace(Entry, std::move(Label)).first->second;
     }
-    const auto Name = Binding->second;
     if (Name.empty())
       continue;
     SourceCallTypeHint Call;
@@ -1825,10 +1863,22 @@ void KernelCallEvidence::visitReceiverSignatures(
         };
         inputLoad(*Body, Observe);
       }
-      Bind = (Mode == KernelReceiver::Kind::Signature ||
-              Mode == KernelReceiver::Kind::RecordCleanup) &&
-             joinedVoidSignature(*Args, Candidate, NullaryCalls,
-                                 Match.RequireUnary, Call.Signature);
+      Bind = Mode == KernelReceiver::Kind::Signature ||
+             Mode == KernelReceiver::Kind::RecordCleanup;
+      // Discovery can publish a name from a landing pad alone. Without
+      // an extent it is still a label, not proof that the caller owns
+      // both arms of the join. Keep independent load evidence above.
+      const auto &Kernel = *Image.AArch64LinuxKernel;
+      if (Bind && !Image.isELF() && !Binding->second.HasExtent &&
+          Kernel.hasEmbeddedFunctionStart(Entry))
+        Bind = hasSignedExits(*Body) &&
+               linux_arm64::boundedTextLabel(
+                   Kernel, Entry, Body->computedSize(),
+                   /*AllowLocal=*/Mode ==
+                       KernelReceiver::Kind::RecordCleanup) == Name;
+      if (Bind)
+        Bind = joinedVoidSignature(*Args, Candidate, NullaryCalls,
+                                   Match.RequireUnary, Call.Signature);
     } else {
       const auto Decl = types::btfReceiverDefinition(*Index, Name, {}, 1);
       if (!Decl || Decl->Widths.front() != 8 || Decl->ResultBytes)
@@ -1857,7 +1907,7 @@ void KernelCallEvidence::visitReceiverSignatures(
   const auto TargetName = [&](va_t Target) -> llvm::StringRef {
     if (Image.functionHasBytePatch(Target) || !Image.isCodeRange(Target, 4))
       return {};
-    if (auto Name = Names.lookup(Target); !Name.empty())
+    if (auto Name = Names.lookup(Target).Text; !Name.empty())
       return Name;
     if (const auto *S = Image.findSymbolAt(Target);
         S && S->IsFunc && !S->IsBoundaryGuess &&
@@ -1883,7 +1933,7 @@ void KernelCallEvidence::visitReceiverSignatures(
     Call.Signature.ReturnType = NdType::makeVoid();
     std::string Error;
     if (assignAnalystCallABI(Call, Arch::AArch64, BinaryFormat::ELF, Error)) {
-      Names[Target] = Name;
+      Names[Target].Text = Name;
       Matches.try_emplace(
           Name, Definition{Target, std::move(Call.Signature), {}, {}});
     }
@@ -1896,7 +1946,7 @@ void KernelCallEvidence::visitReceiverSignatures(
       const auto Name = TargetName(Target);
       if (Name.empty() || !types::btfReceiverDefinition(*Index, Name, {}, 1))
         continue;
-      Names[Target] = Name;
+      Names[Target].Text = Name;
       Unary.try_emplace(Name, Target);
     }
   }
@@ -1906,12 +1956,15 @@ void KernelCallEvidence::visitReceiverSignatures(
       Matches.erase(It);
     if (auto It = Unary.find(Name); It != Unary.end() && It->second != Entry)
       Unary.erase(It);
-    if (auto Owner = Names.lookup(Entry); !Owner.empty() && Owner != Name) {
+    if (auto Owner = Names.lookup(Entry).Text;
+        !Owner.empty() && Owner != Name) {
       Matches.erase(Owner);
       Unary.erase(Owner);
     }
   };
-  VisitNames(RejectAlias);
+  VisitNames([&](va_t Entry, llvm::StringRef Name, bool) {
+    RejectAlias(Entry, Name);
+  });
   // Check every spelling for aliases and homonyms, including those not
   // displayed by the loader. Stream the table only once per selection.
   linux_arm64::visitTextLabels(*Image.AArch64LinuxKernel, RejectAlias);
@@ -1921,7 +1974,7 @@ void KernelCallEvidence::visitReceiverSignatures(
     if (!Match.Loads.empty())
       Evidence.ObservedLoads.emplace(Match.Entry, std::move(Match.Loads));
     if (Match.Signature && llvm::all_of(Match.RequireUnary, [&](va_t Target) {
-          auto It = Unary.find(Names.lookup(Target));
+          auto It = Unary.find(Names.lookup(Target).Text);
           return It != Unary.end() && It->second == Target;
         })) {
       Evidence.CallTargets.insert(Match.Entry);

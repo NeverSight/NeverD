@@ -680,7 +680,8 @@ struct LinuxRelease {
   // establish the source declaration. Limit this to known common ABIs.
   linux_arm64::GuestSVE guestSVE() const {
     using ABI = linux_arm64::GuestSVE;
-    if (Android == 16 && Major == 6 && Minor == 12)
+    if (Major == 6 &&
+        ((Android == 16 && Minor == 12) || (Android == 17 && Minor == 18)))
       return ABI::WithFFR;
     if (Android == 13 && Major == 5 && (Minor == 10 || Minor == 15))
       return ABI::RestoreOnly;
@@ -741,9 +742,15 @@ struct LinuxRelease {
   }
 };
 
+llvm::StringRef nvheSymbolName(llvm::StringRef Name) {
+  Name.consume_front("__kvm_nvhe_");
+  return linux_arm64::unhashedName(Name, '$');
+}
+
 std::optional<linux_arm64::KernelEntryMatch>
-vectorStateEntry(const BinaryImage &Image, va_t Entry, uint64_t Size,
-                 AArch64LinuxRoutineABI ABI, const LinuxRelease &Release) {
+vectorStateEntry(const BinaryImage &Image, llvm::StringRef Name, va_t Entry,
+                 uint64_t Size, AArch64LinuxRoutineABI ABI,
+                 const LinuxRelease &Release) {
   using Kind = AArch64LinuxRoutineABI;
   if (Size < 4 || Size % 4)
     return std::nullopt;
@@ -840,6 +847,9 @@ vectorStateEntry(const BinaryImage &Image, va_t Entry, uint64_t Size,
   const bool Save =
       ABI == Kind::SVESaveFFR ||
       (Hyp && Pos < Size / 4 && readLE<uint32_t>(Code + 4 * Pos) == 0xe5bb5800);
+  if (Hyp && nvheSymbolName(Name) !=
+                 (Save ? "__sve_save_state" : "__sve_restore_state"))
+    return std::nullopt;
   if (!bank(Save, true) || (Save && !bank(true, false)))
     return std::nullopt;
   const bool Guarded = take({0xb4000062}); // CBZ X2
@@ -866,12 +876,25 @@ vectorStateEntry(const BinaryImage &Image, va_t Entry, uint64_t Size,
     return std::nullopt;
   if (Quads)
     return matched(Kind::SVELoadQuads);
-  // Since 6.10 KVM callers pass an int even in the assembly variant
-  // that replaces it with one. This source ABI change has identical bytes.
-  if (FixedFFR && !Release.Major)
-    return std::nullopt;
-  if (!Guarded ||
-      (FixedFFR && Release.guestSVE() != linux_arm64::GuestSVE::WithFFR))
+  bool PassFFR = Guarded;
+  if (Hyp && Release.Android) {
+    // The two common-kernel declarations have the same MOV X2, #1.
+    // Use the common release even for an ELF or an unnamed nVHE copy.
+    using Guest = linux_arm64::GuestSVE;
+    const auto Convention = Release.guestSVE();
+    if (Convention == Guest::Unknown ||
+        (Save && Convention == Guest::RestoreOnly) || Guarded != FixedFFR ||
+        (Convention == Guest::WithFFR && !FixedFFR))
+      return std::nullopt;
+    PassFFR = Convention == Guest::WithFFR;
+  } else if (FixedFFR) {
+    // Upstream KVM added an int argument in 6.10 even on builds where
+    // the assembly overwrites X2. No release means no declaration.
+    if (!Release.Major)
+      return std::nullopt;
+    PassFFR = Release.atLeast(6, 10);
+  }
+  if (!PassFFR)
     return matched(Hyp ? Kind::SVEHypStatePair : Kind::SVEStatePair);
   if (Hyp)
     return matched(Save ? Kind::SVEHypSaveFFR : Kind::SVEHypRestoreFFR);
@@ -912,7 +935,8 @@ void publishGuestStateCopies(BinaryImage &Image,
   for (; R != Routines.end() && R->Entry == From; ++R) {
     if (R->ABI != Kind::FPSIMDContext && R->ABI != Kind::SVEStatePair)
       break;
-    const auto Match = vectorStateEntry(Image, From, R->Size, *R->ABI, Release);
+    const auto Match =
+        vectorStateEntry(Image, R->Name, From, R->Size, *R->ABI, Release);
     if (!Match || Match->Size > Limit - To)
       break;
     const auto Size = Match->Size;
@@ -1162,11 +1186,6 @@ constexpr KVMHostService KVMHostServices[] = {
 
 constexpr uint64_t KVMHostCallBase = 0xc6000000;
 constexpr uint64_t KVMHostCallSlots = 1 << 16;
-
-llvm::StringRef nvheSymbolName(llvm::StringRef Name) {
-  Name.consume_front("__kvm_nvhe_");
-  return linux_arm64::unhashedName(Name, '$');
-}
 
 constexpr unsigned RelaSize = 24;
 
@@ -3016,6 +3035,7 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
   PatchRanges Rejected;
   PendingPatches Excluded;
   AlternativeSymbolRange AlternativeSymbols;
+  FrameRanges Frames;
   LinuxRelease Release;
   struct Bounds {
     va_t Begin = 0, End = 0;
@@ -3224,16 +3244,22 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
           return true;
         if (hasVectorABIVariants(*Signature)) {
           const auto Match =
-              vectorStateEntry(Image, Entry, Size, *Signature, Release);
+              vectorStateEntry(Image, Name, Entry, Size, *Signature, Release);
           if (!Match)
             return true;
-          Signature = Match->ABI;
           // The next kallsyms label can start on another page. The matched
           // macro accounts for each path through RET, not the gap after it.
           // Keep explicit ELF extents and any additional possible paths.
           if (Image.Format != BinaryFormat::ELF && Match->Size < Size &&
               fixedVectorState(Metadata, Rejected, Entry, Match->Size))
             Size = Match->Size;
+          // The embedded label pass verifies the name and the direction
+          // together. Do not preempt its GKI declaration with a generic
+          // signature before the symbol index has been built.
+          if (*Signature == AArch64LinuxRoutineABI::SVEStatePair &&
+              Release.Android && !Image.isELF())
+            return true;
+          Signature = Match->ABI;
         }
         const auto ABI = *Signature;
         if (!knownABI(ABI))
@@ -3942,7 +3968,7 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
     EL1.indexDispatch(Image, Metadata);
     const auto VHE = Vectors.handlers(Image, Metadata, PatchWords, false);
     const auto NVHE = Vectors.handlers(Image, Metadata, PatchWords, true);
-    const auto Frames = readKernelFrames(Image, *Symbols);
+    Frames = readKernelFrames(Image, *Symbols);
     struct AssemblyOwner {
       va_t Start = 0, End = 0;
       bool inner(va_t At) const { return Start < At && At < End; }
@@ -4590,9 +4616,9 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
   // The general pass preserves these specialized entries. Resolve their
   // shared spellings before appending the rest of the kernel symbol table.
   if (Symbols && Metadata.EmbeddedTextNames)
-    linux_arm64::publishEmbeddedFunctions(Image, *Symbols, Metadata,
-                                          Excluded.finish(), Release.guestSVE(),
-                                          Release.Name, AlternativeSymbols);
+    linux_arm64::publishEmbeddedFunctions(
+        Image, *Symbols, Metadata, Excluded.finish(), Release.guestSVE(),
+        Release.Name, AlternativeSymbols, Frames);
   // The stored bytes become code only when copied to a selected patch site.
   // An executable output section alone does not give them function entries.
   for (const auto &[Start, End] : Metadata.ReplacementRanges) {

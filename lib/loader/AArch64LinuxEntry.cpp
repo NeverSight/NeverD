@@ -380,7 +380,12 @@ static va_t primaryTransferEnd(const BinaryImage &Image,
       if (hasControlTransfer(word(At)))
         Valid = false;
     }
-    if (Valid && Guard && !hasPatch(PatchWords, Routine.Entry, PC + 4))
+    // Without a remapping path the frame reset immediately follows BTI C.
+    // Do not treat an arbitrary prefix as a missing conditional return.
+    const bool Direct =
+        PC == Routine.Entry + 12 && word(Routine.Entry) == aarch64::kBTI_C;
+    if (Valid && (Guard || Direct) &&
+        !hasPatch(PatchWords, Routine.Entry, PC + 4))
       return PC + 4;
   }
   return End;

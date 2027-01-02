@@ -1340,6 +1340,62 @@ def check_framed_type_suffix(neverd, folder):
         assert extent(**bad) == 20, bad
 
 
+def check_framed_traps(neverd, folder):
+    # A bounds failure can be outlined after RET. The callee signs LR only
+    # on the other arm. An inner PAC is not a separate entry in this FDE.
+    entry, table, base = 0x400, 0xC00, 0x650000
+    path = folder / "trap.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    words = [0x7100801F, 0x540000E2, PACIASP, PUSH_LR, add_w0(1),
+             POP_LR, AUTIASP, RET, 0xD42AA240]  # cmp w0,#32; b.hs; ...; brk #0x5512
+    size = 4 * len(words)
+    for case in ("valid", "anonymous", "selector", "storage", "nested", "missing", "truncated"):
+        spans = [(entry, size), (entry + size, 8)]
+        labels = [(entry, "Tchecked_value"), (entry + size, "Tnext_value")]
+        if case == "anonymous":
+            # A weak body with an attested KCFI prefix and no surviving name.
+            left, pair = entry - 12, 0x680
+            spans.extend([(left, 8), (pair, 8), (pair + 12, 8)])
+            labels[0] = (left, "Tprevious")
+            labels.extend([(pair, "Tproof_first"), (pair + 12, "Tproof_second"),
+                           (pair + 64, "Treport_cfi_failure")])
+        if case == "nested":
+            spans.append((entry + 8, size - 12))
+        elif case == "missing":
+            spans.pop(0)
+        frames = kernel_frame_table(table, spans)
+        if case == "truncated":
+            del frames[-4:]
+        labels.extend([(table, "R__eh_frame_start"), (table + len(frames), "R__eh_frame_end")])
+        data = make_image(0x1800, extra_symbols=labels)
+        if case == "anonymous":
+            tag = 0xA540670C
+            struct.pack_into("<3I", data, left, BTI, RET, tag)
+            struct.pack_into("<5I", data, pair, BTI, RET, tag, BTI, RET)
+        data[table:table + len(frames)] = frames
+        struct.pack_into(f"<{len(words) + 2}I", data, entry, *words, BTI, RET)
+        if case in ("selector", "storage"):
+            # An unmodelled conditional -> NOP invalidates a walk, but not a
+            # matching FDE. Replacement storage inside the FDE contradicts it.
+            slot, site = 0x1800 + TABLE_OFFSET, entry + 4
+            struct.pack_into("<II", data, entry, BTI, cbz_w1(site, entry + size - 4))
+            dest = entry + 16 if case == "storage" else 0x1800 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", data, slot, site - slot, dest - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", data, dest, NOP)
+        path.write_bytes(data)
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
+        found = {int(r["addr"], 16) - base: r["size"] for r in rows}
+        if case not in ("valid", "anonymous", "selector"):
+            assert found.get(entry) != size, (case, found)
+            continue
+        assert found.get(entry) == size and entry + 8 not in found, found
+        if case == "selector":
+            continue  # Only the ownership, not the installed code, is established.
+        for source in kernel_sources(neverd, opts, base + entry, folder / "trap.c"):
+            assert source.count("brk #0x5512") == 1 and "return " in source, source
+            assert f"sub_{base + entry + 8:X}" not in source, source
+
+
 def check_typed_leaf_chain(neverd, folder):
     # Linked weak implementations may keep disjoint FDEs but lose all
     # names to strong definitions elsewhere. The hash is not an entry.
@@ -1499,6 +1555,34 @@ def check_btf_markers(neverd, folder):
         assert (marker in entries) == (case != "valid"), (case, entries)
 
 
+def check_signed_entry_names(neverd, folder):
+    # No closed text ahead of the marker and no FDE. A stable signed
+    # callee-save pair can corroborate the global name, not a size or ABI.
+    start, entry = 0x1800, 0x500
+    path = folder / "signed.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", "--json"]
+    for case, save, stated in (("frame", PUSH_LR, True), ("x21", 0xA9BE7BF5, True),
+                               ("no-lr", 0xA9BF53F3, False), ("caller", 0xA9BF7BE1, False),
+                               ("misaligned", 0xA9BFFBF3, False), ("patch", 0xA9BF7BF3, False),
+                               ("alias", 0xA9BF7BF3, False), ("local", 0xA9BF7BF3, False)):
+        name = "tsave_state" if case == "local" else "Tsave_state"
+        labels = [(entry, name), (entry + 64, "Tnext_state")]
+        if case == "alias":
+            labels.append((entry, "Tother_state"))
+        data = make_image(start, extra_symbols=labels)
+        struct.pack_into("<3I", data, entry, 0xD503237F, save, NOP)
+        if case == "patch":
+            slot, dest = start + TABLE_OFFSET, start + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", data, slot, entry + 4 - slot, dest - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", data, dest, NOP)
+        path.write_bytes(data)
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *opts]))
+        named = [r for r in rows if int(r["addr"], 16) == entry and r["name_origin"] == "stated"]
+        assert bool(named) == stated, (case, named)
+        if named:
+            assert [(r["name"], r["size"]) for r in named] == [("save_state", 0)], (case, named)
+
+
 def check_local_markers(neverd, folder):
     """A local PAC and a link-stack push are not independent entry evidence."""
     start, wrap, link, tramp, caller = 0x2200, 0x1010, 0x1040, 0x1080, 0x10C0
@@ -1506,13 +1590,13 @@ def check_local_markers(neverd, folder):
     real, tail, leaf, storage = 0x1200, 0x1240, 0x1280, start + REPLACEMENT_OFFSET
     table, stub, stray, helper = 0x1300, 0x1340, 0x1440, 0x1450
     hyp, plain, private, target = 0x1380, 0x14A0, 0x14C0, 0x14E0
+    unnamed = target + 32
     symbols = [(wrap, "Tshrink"), (link, "Tflush"), (tramp, "Ttrampoline"),
                (caller, "Tcaller"), (called, "Tcalled"), (other, "Tother"),
                (join, "Tjoin"), (landing, "Tlanding"), (real, "Treal"), (tail, "Ttail"),
                (table, "R__start_rodata"), (table + 8, "dlookup"), (stub, "Tstub"),
                (stub + 24, "R__end_rodata"), (hyp, "D__hyp_rodata_start"),
-               (hyp + 16, "D__hyp_rodata_end"), (plain, "tplain"), (private, "tprivate"),
-               (target, "ttarget")]
+               (hyp + 16, "D__hyp_rodata_end"), (target, "ttarget")]
     path = folder / "markers.Image"
     data = make_image(start, extra_symbols=symbols)
 
@@ -1542,6 +1626,9 @@ def check_local_markers(neverd, folder):
     write(storage + 16, PACIASP, RET)
     field = start + TABLE_OFFSET + 7 * 12 + 4
     replacement = leaf + 0x40
+    # The default record replaces a BL with a NOP. A replacement BL
+    # instead needs a fallthrough original, not two competing calls.
+    write(start + 0x12C, NOP)
     struct.pack_into("<i", data, field, replacement - field)
     write(replacement, branch(replacement, leaf) | 1 << 31)
     write(leaf, ADD, RET)
@@ -1555,8 +1642,8 @@ def check_local_markers(neverd, folder):
     # genuine conditional edge in mixed text must still constrain a PAC.
     write(table + 16, cbz_w1(table + 16, plain))
     write(hyp + 4, cbz_w1(hyp + 4, private))
-    write(stub + 20, cbz_w1(stub + 20, target))
-    for at in (plain, private, target):
+    write(stub + 20, cbz_w1(stub + 20, unnamed))
+    for at in (plain, private, target, unnamed):
         write(at - 4, RET, PACIASP, ADD, AUTIASP, RET)
 
     def entries():
@@ -1565,15 +1652,105 @@ def check_local_markers(neverd, folder):
             [neverd, "funcs", str(path), "--loader=binary", "--processor=aarch64", "--json"]))}
 
     expected = {link, tramp, caller, called + 4, other, other + 16, other + 32,
-                other + 48, real + 12, tail + 12, leaf, helper, plain, private}
-    local = {wrap + 4, join + 20, landing + 8, tramp + 12, storage + 16, stray, target,
+                other + 48, real + 12, tail + 12, leaf, helper, plain, private, target}
+    local = {wrap + 4, join + 20, landing + 8, tramp + 12, storage + 16, stray, unnamed,
              *range(link + 12, link + 28, 4)}
     active = entries()
     assert expected <= active, sorted(expected - active)
+    assert not active.intersection(local), sorted(active.intersection(local))
+    # A named entry has independent evidence. Retargeting the CBZ also
+    # releases the otherwise identical anonymous PAC after a return.
+    write(stub + 20, cbz_w1(stub + 20, target))
+    assert {target, unnamed} <= entries()
+    # Neither a label alone nor an unmatched signing instruction is
+    # enough to override an incoming conditional edge.
+    for before, sign, auth, present in ((RET, 0xD503237F, 0xD50323FF, True),
+                                        (NOP, PACIASP, AUTIASP, False),
+                                        (RET, PACIASP, 0xD50323FF, False)):
+        write(target - 4, before, sign, ADD, auth, RET)
+        assert (target in entries()) == present, (before, sign, auth)
+    for clobber in (0xAA0003FE, 0x2A0003FE, 0xD10043FF):  # MOV X30/W30, arg0; SUB SP, SP, #16
+        write(target - 4, RET, PACIASP, clobber, AUTIASP, RET)
+        assert target not in entries(), hex(clobber)
+    write(target - 4, RET, PACIASP, ADD, AUTIASP, RET)
     # Without kernel metadata, identical bytes retain generic detection.
     struct.pack_into("<I", data, 0x38, 0)
     assert {wrap + 4, link + 12, tramp + 12, stray} <= entries()
-    assert not active.intersection(local), sorted(active.intersection(local))
+
+
+def check_replacement_entries(neverd, folder):
+    """Use relocated calls and forward tests, never a BL-shaped data word."""
+    start, leaf, stored = 0x2200, 0x1280, 0x12C0
+    caller, marker = start + 0x120, start + 0x320
+    site, field = caller + 12, start + TABLE_OFFSET + 7 * 12 + 4
+    other = start + REPLACEMENT_OFFSET + 16
+    for case in ("call", "unary", "original", "swap", "reverse", "jump", "end",
+                 "data", "rejected", "forward", "nop"):
+        data = make_image(start)
+        struct.pack_into("<i", data, field, stored - field)
+        struct.pack_into("<2I", data, leaf, add_w0(11) if case == "unary" else ADD, RET)
+        struct.pack_into("<5I", data, marker - 4, RET, PACIASP, ADD, AUTIASP, RET)
+        if case in ("original", "reverse"):
+            struct.pack_into("<I", data, site, branch(site, leaf) | 1 << 31)
+        elif case == "rejected":
+            # This default transfer needs another edge. Its unmodelled
+            # replacement must not promote a BL-shaped data word.
+            struct.pack_into("<I", data, site, cbz_w1(site, site + 8))
+        elif case != "swap":
+            struct.pack_into("<I", data, site, NOP)
+        target = {"end": stored + 4, "data": other, "reverse": start + 0x180}.get(case, leaf)
+        word = {"jump": branch(stored, leaf), "forward": cbz_w1(stored, marker),
+                "nop": NOP, "original": NOP}.get(case, branch(stored, target) | 1 << 31)
+        struct.pack_into("<I", data, stored, word)
+        for elf, base in ((False, 0x570000), (True, 0xFFFFFFC008000000)):
+            path = folder / ("replacement.elf" if elf else "replacement.Image")
+            image = linked_elf(data, start, base) if elf else data.copy()
+            # The raw page also contains kallsyms. Only the original
+            # alternative site, not the word past RET, is known code.
+            unused = leaf + 0x20
+            if not elf and case == "original":
+                struct.pack_into("<2I", image, unused, ADD, RET)
+                struct.pack_into("<I", image, site + 12, branch(site + 12, unused) | 1 << 31)
+            path.write_bytes(image)
+            opts = [str(path)]
+            if not elf:
+                opts.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
+            rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
+            entries = {int(r["addr"], 16) - base for r in rows}
+            swap = case in ("swap", "reverse")
+            calls = swap or case in ("call", "unary", "original")
+            assert (leaf in entries) == calls, (case, elf, entries)
+            assert (marker in entries) == (case != "forward"), (case, elf, entries)
+            assert not {site + 4, stored, stored + 4, other, unused} & entries, (case, elf, entries)
+            if swap:
+                # The original BL and its replacement have distinct callees
+                # but return to the same installed continuation.
+                graph = json.loads(subprocess.check_output(
+                    [neverd, "cfg", *opts, f"--func={base + caller:#x}", "--json"]))
+                starts = {n["id"]: int(n["start"], 16) - base for n in graph["nodes"]}
+                edges = {(starts[e["from"]], starts[e["to"]], e["type"]) for e in graph["edges"]}
+                assert edges == {(caller, stored, "true"), (caller, site + 4, "false"),
+                                 (stored, site + 4, "unconditional")}, graph
+            if calls:
+                # Selecting only the caller must not drop the leaf's incoming
+                # x1, or forward it to an otherwise identical one-input leaf.
+                extra = "" if case == "unary" else ", arg1"
+                name = f"sub_{base + leaf:X}"
+                for src in kernel_sources(neverd, opts, base + caller, folder / "replace.c"):
+                    assert "__alternative_applied" in src and "__builtin_trap" not in src, src
+                    assert src.count(name + "(") == 2, src
+                    assert ("arg1" in src) == bool(extra), src
+                    arg = r"(?:\(u?int64_t\))?(?:17|0x11)"
+                    if swap:
+                        # HighC can materialize the shared argument once.
+                        saved = re.search(r"\b(\w+) = (?:17|0x11);", src)
+                        if saved:
+                            arg = saved[1]
+                        assert re.search(rf"return_added\({arg}\)", src), src
+                        assert not re.search(r"\b(?:while|continue|return 0)\b", src), src
+                    else:
+                        assert re.search(r"\breturn (?:17|0x11);", src), src
+                    assert re.search(rf"{name}\({arg}{extra}\)", src), src
 
 
 def check_nvhe_branch_entries(neverd, folder):
@@ -4614,7 +4791,9 @@ def check_cfi_scalar_groups(neverd, folder):
             assert types == [str(width)] * 2, text
             assert "no recovered semantics at 0x540230" not in text, text
             if op == mov and bit == 13:
-                assert "finish_local(0x2001," in text, text
+                # The full-width argument may have an explicit ABI cast.
+                # A byte or halfword cast is not the same call.
+                assert re.search(r"\bfinish_local\((?:0x2001|\(uint32_t\)\(0x2001\)),", text), text
         # No BTF, a public slot and a checker saving LR only on failure.
         public = build(8, "vP4item", public=True)
         for at in (0x200, jt + 8):
@@ -4898,7 +5077,7 @@ def check_split_extents(sizes):
 def check_table_extents(sizes):
     # cmp w8,#1 / b.hi default, followed by a compact two-case table.
     # Signed word offsets use the second block as their origin.
-    def dispatch(width=1, *, change=None, end=0x820, offsets=None, patch=0,
+    def dispatch(width=1, *, change=None, end=0x820, offsets=None, patch=0, framed=False,
                  second=False, third=None, back=False, alt=None, suffix=None, hole=0):
         after = 0x288 if second else 0x244
         if suffix is not None:
@@ -4907,7 +5086,12 @@ def check_table_extents(sizes):
                   (0x800, "D__start_rodata"), (end, "D__end_rodata")]
         if patch:
             labels += [(0x700, "D__start___jump_table"), (0x710, "D__stop___jump_table")]
+        if framed:
+            unwind = kernel_frame_table(0xA00, [(0x200, after - 0x200), (after, 8)])
+            labels += [(0xA00, "R__eh_frame_start"), (0xA00 + len(unwind), "R__eh_frame_end")]
         image = make_image(0x1000, extra_symbols=labels, modern_kallsyms=True)
+        if framed:
+            image[0xA00:0xA00 + len(unwind)] = unwind
         load = {1: 0x3868692B, 2: 0x7868792B, 4: 0xB8A8792B}[width]
         words = [BTI, NOP, 0x51000408, 0x7100051F, 0x54000168,
                  0x90000009, 0x91200129, 0x100000CA if width == 4 else 0x1000008A,
@@ -4948,6 +5132,8 @@ def check_table_extents(sizes):
     for width in (1, 2, 4):
         assert dispatch(width) == 0x44, width
         assert dispatch(width, patch=0x21C) == 0, width
+        # The selector still defeats the dispatch proof, not the independent extent.
+        assert dispatch(width, patch=0x21C, framed=True) == 0x44, width
         assert dispatch(width, end=0x800 + width) == 0, width
         assert dispatch(width, offsets=(0, 0)) == 0, width
         # The replacement is stored immediately after the last return.
@@ -7025,16 +7211,53 @@ def check_mmio_trace_calls(neverd, folder):
                     assert re.search(r"\breturn (?:0x7|7);", src), src
 
 
+def check_embedded_scalar_calls(neverd, folder):
+    # The first call leaves its result in X0. Only the second declaration
+    # says whether it consumes that value. Keep the first call either way.
+    caller, query, done, btf = 0x800, 0x900, 0xa00, 0xc00
+    base = 0x640000
+    path = folder / "scalar-calls.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}",
+            "--no-debug"]
+    for uses_value in (False, True):
+        table = scalar_btf([
+            ("int", 1 << 24, 4, 0x01000020),
+            (0, 13 << 24, 0), (0, 13 << 24, 1),
+            (0, 13 << 24 | 1, 0, "value", 1),
+            ("poll_once", 12 << 24 | 1, 2),
+            ("get_status", 12 << 24 | 1, 3),
+            ("signal_done", 12 << 24 | 1, 4 if uses_value else 2),
+        ])
+        symbols = [(caller, "Tpoll_once"), (query, "Tget_status"), (done, "Tsignal_done"),
+                   (0xb00, "Tnext_func"), (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+                   (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+        data = make_image(0x1800, extra_symbols=symbols, modern_kallsyms=True)
+        data[btf:btf + len(table)] = table
+        struct.pack_into("<5I", data, caller, PUSH_LR, branch(caller + 4, query) | 1 << 31,
+                         branch(caller + 8, done) | 1 << 31, POP_LR, RET)
+        struct.pack_into("<2I", data, query, 0x528000e0, RET)  # mov w0, #7
+        struct.pack_into("<2I", data, done, 0x2a0003e8 if uses_value else BTI, RET)
+        path.write_bytes(data)
+        for src in kernel_sources(neverd, opts, base + caller, folder / "scalar-calls.c"):
+            arg = "int32_t" if uses_value else "void"
+            assert "int32_t get_status(void);" in src, src
+            assert f"void signal_done({arg});" in src, src
+            body = src.split("poll_once(", 1)[1]
+            assert body.count("get_status()") == body.count("signal_done(") == 1, src
+            assert ("signal_done();" in body) != uses_value, src
+            assert "__builtin_trap" not in body, src
+
+
 def check_btf_call_joins(neverd, folder):
     # A successful status and an optional cleanup both leave a physical
     # X0 in the epilogue. Only the caller's own declaration says it is void.
     entry, query, release, unwind = 0x800, 0xa00, 0xb00, 0x1000
     name = "finish_request"
-    anonymous = ("signed", "unsigned", "wrong-key", "alias", "homonym", "crossing")
+    unframed = ("signed", "unsigned", "landing", "wrong-key", "alias", "homonym", "crossing")
     for case in ("void", "integer", "rewrite", "indirect", "wide", "duplicate", "absent",
-                 *anonymous):
-        signed = case in anonymous and case != "unsigned"
-        pc = entry + (4 if signed else 0)
+                 *unframed):
+        marked = case in unframed and case != "unsigned"
+        pc = entry + (4 if marked else 0)
         words = [0xA9BF7BF3, 0xAA0003F3, 0xB9000401,  # save X19/LR; X19=X0; [X0+4]=W1
                  branch(pc + 12, query) | 1 << 31, 0x34000060,  # BL; CBZ W0,done
                  0xAA1303E0, branch(pc + 24, release) | 1 << 31]
@@ -7044,7 +7267,9 @@ def check_btf_call_joins(neverd, folder):
             words[4] = 0x34000080  # CBZ W0,done
             words[6:] = [0xF9400669, 0xD63F0120]  # LDR X9,[X19,#8]; BLR X9
         words.append(0xA8C17BF3)
-        if signed:
+        if case == "landing":
+            words.insert(0, BTI)
+        elif marked:
             words = [PACIASP, *words, 0xD50323FF if case == "wrong-key" else AUTIASP]
         words.append(RET)
         bodies = [(entry, name, words), (query, "read_request", [0xB9400000, RET]),
@@ -7061,9 +7286,9 @@ def check_btf_call_joins(neverd, folder):
                            len(payload), len(strings)) + payload + strings)
         if case == "absent":
             btf = b""
-        # No FDE in the second group. A retained definition can name a
-        # single explicit query, but cannot supply a range or a prototype.
-        labels = [] if case in anonymous else [
+        # Without an FDE, an entry marker may establish the display name,
+        # but it does not establish a range or a caller prototype.
+        labels = [] if case in unframed else [
             (unwind, "R__eh_frame_start"), (unwind + len(frames), "R__eh_frame_end")]
         if case == "alias":
             labels.append((entry, "Tother_request"))
@@ -7074,13 +7299,17 @@ def check_btf_call_joins(neverd, folder):
         for opts, base in kernel_body_pairs(folder, "join-" + case, bodies,
                                             btf=btf, data_symbols=labels):
             raw = "--loader=binary" in opts
-            if case in anonymous and not raw:
+            if case in unframed and not raw:
                 continue
-            if case in anonymous:
+            if case in unframed:
                 rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
-                auto = [(r["name"], r["size"]) for r in rows if int(r["addr"], 16) == base + entry]
-                assert auto == [(f"sub_{base + entry:X}", 0)], (case, auto)
-            if raw and case not in anonymous:
+                auto = [(r["name"], r["size"], r["name_origin"]) for r in rows
+                        if int(r["addr"], 16) == base + entry]
+                if marked and case != "alias":
+                    assert auto == [(name, 0, "stated")], (case, auto)
+                else:
+                    assert auto == [(f"sub_{base + entry:X}", 0, "synthesized")], (case, auto)
+            if raw and case not in unframed:
                 path = Path(opts[0])
                 data = bytearray(path.read_bytes())
                 data[unwind:unwind + len(frames)] = frames
@@ -7089,13 +7318,12 @@ def check_btf_call_joins(neverd, folder):
                 # Only the homonym has two locations for the BTF name.
                 # A different spelling with no BTF record is not a second
                 # definition, but must still veto signature recovery.
-                owner = rf"sub_{base + entry:X}" if case == "homonym" else name
-                decl = re.search(rf"^(\w+) {owner}\((.*)\) \{{", src, re.M)
+                decl = re.search(rf"^(\w+) {name}\((.*)\) \{{", src, re.M)
                 expect_void = case in ("void", "signed")
                 assert decl and (decl[1] == "void") == expect_void, (case, src)
                 assert "__builtin_trap" not in src and "no recovered machine state" not in src, src
-                read = rf"sub_{base + query:X}" if case in anonymous else "read_request"
-                drop = rf"sub_{base + release:X}" if case in anonymous else "drop_request"
+                read = rf"sub_{base + query:X}" if case in unframed else "read_request"
+                drop = rf"sub_{base + release:X}" if case in unframed else "drop_request"
                 assert re.search(rf"^ +.*\b{read}\(", src, re.M), src
                 if case != "indirect":
                     assert re.search(rf"^ +.*\b{drop}\(", src, re.M), src
@@ -7103,6 +7331,8 @@ def check_btf_call_joins(neverd, folder):
                     assert re.fullmatch(r"void\* \w+, int32_t \w+", decl[2]), src
                     assert not re.search(r"\breturn [^;]+;", src), src
                     assert re.search(r"\+ 4\).* = arg1;", src), src
+                elif case in unframed:
+                    assert re.search(r"\breturn [^;]+;", src), (case, src)
                 if case == "rewrite":
                     assert re.search(r"\breturn (?:0x27|39);", src), src
 
@@ -12323,6 +12553,7 @@ def check_kernel_termination(neverd, folder, *, elf):
         # address so its embedded label can be published independently.
         cases.extend([("rest_init", False, "t"), ("do_exit", False, "t")])
         cases.extend((name, False, "t") for name in stops)
+        cases.append(("__kvm_nvhe_hyp_panic", False, "W"))
     for name, terminal, binding in cases:
         target = start + (0x120 if binding == "T" else 0x300)
         symbols = [(entry, "Ttest_terminal_call"), (target, binding + name)]
@@ -12331,7 +12562,8 @@ def check_kernel_termination(neverd, folder, *, elf):
         tail = [0xFFFFFFFF] if terminal else [0xD28005E0, POP_LR, RET]  # mov x0, #47
         struct.pack_into(f"<{len(body + tail)}I", data, entry, *body, *tail)
         struct.pack_into("<II", data, target, BTI, 0xD61F0200 if terminal else RET)
-        path = folder / (binding + name + (".vmlinux" if elf else ".Image"))
+        kind = {"T": "global", "t": "local", "W": "weak"}[binding]
+        path = folder / (kind + name + (".vmlinux" if elf else ".Image"))
         if elf:
             entries = [("test_terminal_call", 0x12, 1, entry,
                         4 * (len(body) if terminal else len(body + tail))),
@@ -12517,7 +12749,7 @@ def check_kernel_sve_context(neverd, folder):
     base, start = 0x540000, 0x240
 
     def listing(name, words, *, version="6.12.0-android16-test", binding="T",
-                alias=False, llvm=False, unverified_return=False):
+                alias=False, llvm=False):
         labels = [(start, binding + name), (start + len(words) * 4, "Tafter_bank")]
         if alias:
             labels.append((start, "tother"))
@@ -12530,12 +12762,6 @@ def check_kernel_sve_context(neverd, folder):
             cmd = [neverd, mode, *opts, "--no-debug", f"--func={base + start:#x}",
                    "-o", str(output)]
             output.unlink(missing_ok=True)
-            if unverified_return and mode == "decompile":
-                result = subprocess.run(cmd, capture_output=True, text=True)
-                assert result.returncode == 1, result
-                assert "physical write to Z8-Z15 requires a verified return ABI" in result.stderr, result
-                assert not output.exists(), output
-                continue
             subprocess.run(cmd, check=True)
             yield output.read_text()
         if llvm:
@@ -12551,7 +12777,9 @@ def check_kernel_sve_context(neverd, folder):
     for text in listing("sve_flush_live", [BTI, *banks, 0x25289000, RET]):
         assert "void sve_flush_live(void)" in text, text
     for options in ({"binding": "t"}, {"binding": "W"}, {"alias": True}):
-        for text in listing("sve_flush_live", flush, **options):
+        for text in listing("sve_flush_live", flush, llvm=True, **options):
+            assert "naked" in text and "wrffr" in text and "pfalse p15" in text, text
+            assert not re.search(r"\bvoid sve_flush_live\(uint8_t \w+, uint64_t \w+\)", text), text
             assert "flush_ffr" not in text and "vq_minus_1" not in text, text
     bad = flush.copy()
     bad[1] = 0xB4000423  # CBZ X3, same target
@@ -12578,14 +12806,27 @@ def check_kernel_sve_context(neverd, folder):
         for text in listing("sve_save_state", bad):
             assert "save_ffr" not in text and "pfpsr" not in text, text
 
-    # Identical code sets X2 internally. Only a supported Android release
-    # can establish whether its guest wrapper takes the unused argument.
+    def check_guest(name, text, route, count):
+        # Fast tracks pointer arguments but not their pointee types.
+        pair = r"void \*\w+, void \*\w+" if route == 1 else r"void\* \w+, uint32_t\* \w+"
+        if count:
+            flag = r", int32_t \w+" if count == 3 else ""
+            assert re.search(rf"\bvoid {name}\({pair}{flag}\)", text), text
+        else:
+            assert not re.search(rf"\bvoid {name}\({pair}", text), text
+
+    # Identical code sets X2 internally. For Android, the common branch
+    # must establish whether its guest wrapper takes the unused argument.
     guest = [BTI, 0xD2800022, *save[1:]]
-    for version, count in (("6.12.0-android16-test", 3), ("6.6.0-android15-test", 2),
-                           ("6.6.0-android16-test", 0), ("6.12.0", 0)):
-        for text in listing("__sve_save_state", guest, version=version):
-            assert ("sve_pffr" in text) == bool(count), text
-            assert ("save_ffr" in text) == (count == 3), text
+    for version, count in (("6.12.0-android16-test", 3), ("6.18.0-android17-test", 3),
+                           ("6.6.0-android15-test", 2), ("6.6.0-android16-test", 0),
+                           ("5.10.0-android13-test", 0), ("unknown", 0)):
+        for route, text in enumerate(listing("__sve_save_state", guest, version=version, llvm=True)):
+            assert "naked" in text and "rdffr" in text, text
+            if route < 2:
+                assert ("sve_pffr" in text) == bool(count), text
+                assert ("save_ffr" in text) == (count == 3), text
+            check_guest("__sve_save_state", text, route, count)
 
     # Restore FFR through P0 before loading the predicates. Guest code
     # on the newer releases sets X2 even in a two-argument wrapper.
@@ -12603,7 +12844,14 @@ def check_kernel_sve_context(neverd, folder):
                            ("5.15.0-android14-test", restore[1:])):
         for text in listing("__kvm_nvhe___sve_restore_state", words, version=version):
             assert "sve_pffr" in text and "fpsr" in text and "restore_ffr" not in text, text
-    for options in ({"alias": True}, {"binding": "W"}, {"version": "6.12.0"}):
+    # In contrast, the upstream caller acquired its third argument in
+    # 6.10. Neither declaration should depend on the presence of BTI.
+    for name, words in (("__sve_save_state", guest), ("__sve_restore_state", restore)):
+        for version, count in (("6.6.0", 2), ("6.12.0", 3)):
+            for route, text in enumerate(listing(name, words, version=version, llvm=True)):
+                check_guest(name, text, route, count)
+    for options in ({"alias": True}, {"binding": "W"}, {"version": "unknown"},
+                    {"version": "6.12.0-android15-test"}):
         for text in listing("__sve_restore_state", restore, **options):
             assert "sve_pffr" not in text and "restore_ffr" not in text, text
     for index, mask in ((1, 32), (34, 1), (-5, 32)):
@@ -12611,12 +12859,19 @@ def check_kernel_sve_context(neverd, folder):
         bad[index] ^= mask  # X2 setup, branch or status pointer
         for text in listing("__sve_restore_state", bad):
             assert "sve_pffr" not in text and "restore_ffr" not in text, text
-    # Loading P0 cannot establish a WRFFR from P1. Ordinary C would
-    # need a verified physical return. Fast can still show a listing.
+    # Loading P0 cannot justify a guest declaration for WRFFR P1. The
+    # general physical context path can still preserve the exact assembly.
     bad = restore.copy()
     bad[36] ^= 32
-    for text in listing("__sve_restore_state", bad, unverified_return=True):
-        assert "naked" not in text and "sve_pffr" not in text and "restore_ffr" not in text, text
+    for route, text in enumerate(listing("__sve_restore_state", bad, llvm=True)):
+        assert "sve_pffr" not in text and "restore_ffr" not in text, text
+        check_guest("__sve_restore_state", text, route, 0)
+        if route == 1:
+            assert "naked" not in text and "__wrffr(1)" in text, text
+        else:
+            assert "naked" in text and "wrffr p0" not in text, text
+            assert "ldr p0, [x0]" in text and "wrffr p1.b" in text, text
+            assert "cbz x2, .+12" in text and "ldr p15," in text, text
 
 
 def check_register_alternatives(neverd, folder):
@@ -14705,10 +14960,13 @@ def main():
             check_nvhe_type_words(args.neverd, Path(directory))
             check_pi_local_entries(args.neverd, Path(directory))
             check_framed_type_suffix(args.neverd, Path(directory))
+            check_framed_traps(args.neverd, Path(directory))
             check_typed_leaf_chain(args.neverd, Path(directory))
             check_jump_return_markers(args.neverd, Path(directory))
             check_static_key_join(args.neverd, Path(directory))
+            check_signed_entry_names(args.neverd, Path(directory))
             check_local_markers(args.neverd, Path(directory))
+            check_replacement_entries(args.neverd, Path(directory))
             check_btf_markers(args.neverd, Path(directory))
             check_replacement_end(args.neverd, Path(directory))
             check_signature_replacement_bound(args.neverd, Path(directory))
@@ -14734,6 +14992,7 @@ def main():
             check_btf_word_result(args.neverd, Path(directory))
             check_kcfi_definitions(args.neverd, Path(directory))
             check_receiver_call(args.neverd, Path(directory))
+            check_embedded_scalar_calls(args.neverd, Path(directory))
             check_kernel_entry_prototypes(args.neverd, Path(directory))
             check_initcall_links(args.neverd, Path(directory))
             check_cfi_scalar_groups(args.neverd, Path(directory))

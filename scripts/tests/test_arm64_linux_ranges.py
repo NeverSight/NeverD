@@ -127,11 +127,12 @@ def check_assembly_extents(neverd, folder):
     copy = start + 0x40
     labels = [(switch, "T__primary_switch"), (switched, "T__primary_switched"),
               (callee, "Tstart_kernel"), (copy, "T__memcpy"), (copy + 32, "Tafter_copy")]
-    for case in ("valid", "wrong-target", "interior", "patch", "patched-edge", "patched-away"):
+    for case in ("valid", "wrong-target", "interior", "patch", "patched-edge", "patched-away",
+                 "missing-pad", "wrong-lr", "call", "patched-tail"):
         # Only the installed single-word branch can reach the padding.
         # It lives in DirectTarget, not the multi-word transfer list.
         replacement = start + REPLACEMENT_OFFSET + 72
-        records = [(copy, replacement, 8, 4)] if case.startswith("patched-") else []
+        records = [(copy, replacement, 8, 4)] if case in ("patched-edge", "patched-away") else []
         data = make_image(start, contexts=True, extra_symbols=labels, extra_records=records)
         # ldr x8, =__primary_switched; adrp x0, ...; br x8
         struct.pack_into("<4I", data, switch, BTI, 0x580000E8, 0x90000000, 0xD61F0100)
@@ -140,6 +141,12 @@ def check_assembly_extents(neverd, folder):
         dest = callee + 4 if case == "wrong-target" else callee
         struct.pack_into("<6I", data, switched, BTI, 0xD280001D, 0xD280001E,
                          branch(switched + 12, dest), 0x180003E2, RET)
+        if case == "missing-pad":
+            struct.pack_into("<I", data, switched, NOP)
+        elif case == "wrong-lr":
+            struct.pack_into("<I", data, switched + 8, 0xD280003E)
+        elif case == "call":
+            struct.pack_into("<I", data, switched + 12, branch(switched + 12, dest) | 1 << 31)
         struct.pack_into("<2I", data, callee, BTI, branch(callee + 4, callee + 4))
         first = cbz_w1(copy, copy + 8) if case == "interior" else BTI
         if records:
@@ -147,16 +154,18 @@ def check_assembly_extents(neverd, folder):
             to = copy + 12 if case == "patched-edge" else callee
             struct.pack_into("<I", data, replacement, branch(replacement, to))
         struct.pack_into("<8I", data, copy, first, RET, NOP, 0, 0, 0, 0, 0)
-        if case == "patch":
+        if case in ("patch", "patched-tail"):
             record = start + CONTEXT_TABLE_OFFSET
-            struct.pack_into("<i", data, record, copy + 8 - record)
+            site = switched + 8 if case == "patched-tail" else copy + 8
+            struct.pack_into("<i", data, record, site - record)
         path = folder / "extents.Image"
         path.write_bytes(data)
         opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
         rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
         sizes = {int(row["addr"], 16) - base: row["size"] for row in rows}
-        for entry in (switch, switched):
-            assert sizes[entry] == (64 if case == "wrong-target" else 16), (case, sizes)
+        assert sizes[switch] == (64 if case == "wrong-target" else 16), (case, sizes)
+        unproved = case in ("wrong-target", "missing-pad", "wrong-lr", "call", "patched-tail")
+        assert sizes[switched] == (64 if unproved else 16), (case, sizes)
         full = case in ("interior", "patch", "patched-edge")
         assert sizes[copy] == (32 if full else 8), (case, sizes)
         assert pool not in sizes and switched + 16 not in sizes, sizes

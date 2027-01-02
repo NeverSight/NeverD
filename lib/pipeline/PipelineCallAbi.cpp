@@ -12,6 +12,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "AArch64LinuxCallProbes.h"
 #include "PipelineCallAbiDetail.h"
 #include "PipelineIncomingStack.h"
 #include "PipelineReturnModelingDetail.h"
@@ -1848,21 +1849,35 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   // Source LLVM also needs the typed declarations of these direct callees.
   // Share the existing read budget and memo; descendants still follow only
   // the signature demands above, never this extra source-type demand.
-  if (SourceDeclarations &&
-      (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64))
+  const bool ReadDeclarations =
+      SourceDeclarations &&
+      (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64);
+  if (ReadDeclarations || Kernel)
     for (const MedFunc &F : Result.MedFuncs)
       for (const MedBlock &Block : F.Blocks)
-        for (const MedOp &Op : Block.Ops)
-          if (Op.Opcode == NdOp::CALL && Op.NumInputs &&
-              Op.Inputs[0].isConst() && !Op.SourceCallHint &&
-              !Result.CallPrototypeArguments.count(Op.Inputs[0].ConstVal) &&
-              !Result.CallUserPrototypes.count(Op.Inputs[0].ConstVal) &&
-              // scalarCalleeDeclaration cannot publish an exception-bearing
-              // body. Its indexed metadata already proves that rejection;
-              // do not lift it solely to rediscover the same fact. Ordinary
-              // signature demands above still read it when needed.
-              !Img.ExceptionMetadata.findFunction(Op.Inputs[0].ConstVal))
-            enqueue(Op.Inputs[0].ConstVal);
+        for (const MedOp &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+              !Op.Inputs[0].isConst() || Op.SourceCallHint)
+            continue;
+          const va_t Target = Op.Inputs[0].ConstVal;
+          if (Present.count(Target) || Queued.count(Target) ||
+              Result.CallPrototypeArguments.count(Target) ||
+              Result.CallUserPrototypes.count(Target))
+            continue;
+          // scalarCalleeDeclaration cannot publish an exception-bearing
+          // body. Do not lift one solely to rediscover that fact.
+          if (ReadDeclarations && !Img.ExceptionMetadata.findFunction(Target))
+            enqueue(Target);
+          // A caller-only kernel selection can omit an assembly leaf
+          // entirely. A direct BL admits a bounded read, not a prototype:
+          // only the complete body can prove forwarded register inputs.
+          if (Kernel && !Queued.count(Target) && !Op.IsTailCall &&
+              !Op.ExactArguments && Reader.entersOwnCode(Target) &&
+              pipeline_detail::canProbeKernelCall(Img, Op.Addr, Target)) {
+            Queued.insert(Target);
+            Pending.push_back(Target);
+          }
+        }
   for (const va_t Target : Floating)
     if (!Present.count(Target) && Reader.entersOwnCode(Target) &&
         Queued.insert(Target).second)

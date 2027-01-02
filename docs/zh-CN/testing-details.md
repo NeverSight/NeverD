@@ -1760,6 +1760,46 @@ MainActor 测试数据检查完整的固定元数据与静态表流程，拒绝�
 `BinaryLowIRRefinement.NativeTargetDomainsKeepIndependentProjections` / `FrameOffsets.FrameAndJointTargetProjectionsKeepIndependentSearches` 检查带分支变化和符号帧写入的重复原生目标链、固定逻辑开销、精确及少一次查询预算、无效目标限额、门预算耗尽和错误终点观察。交错的帧与相关目标投影还在谓词替换前后保持完整元组、观察顺序及不完整结果拒绝。
 `FrameOffsets.Cached*` 覆盖根高位保持任意的地址平移、无符号回绕、和式形状变化、两种缓存模式、谓词隔离、零容量、查询／节点预算拒绝，以及空域与非唯一域的区别。首次请求保留完整求解证明；后续平移可在没有剩余查询预算时使用已经完成的证明。
 
+## ARM64 Linux 内核入口测试
+
+`NeverDArm64LinuxRanges` 的 `check_mutable_offsets` 区分同一函数内的写入和
+位于另一个具名 BTI 入口之前的写入。单独导出分派函数时，仍须按加载到的
+可写表项而非初始索引跳转，并为未证明的偏移保留默认 trap。
+`NeverDJumpTableTests` 的 `ModuleJumpTableBudget.OmittedWritersCanChangeEmbeddedKernelOffsets`
+对照只读映射、相邻数据与已确认的内嵌数据。
+
+`NeverDArm64LinuxKallsyms` 的 `check_embedded_scalar_calls` 分别将第二个函数声明为
+无参或接受一个整数。对照 HighC 和 LLVMC（含 O0）的两处调用：即便后者不使用
+X0 中的结果，前一次调用也必须执行。
+
+同组的 `check_replacement_entries` 在扁平 Image 和 ELF 中对调两条 BL。
+核对条件边、替换块和共同的续行，并检查只有双参数调用才接收 X1。
+`HighControlFlowSemantics.GuardEffectPrecedesAnEarlierSkipTarget`
+执行地址较低的跳转目标，检查默认路径不会跳回条件本身。
+
+`NeverDArm64LinuxKVM` 的 `check_debug_switches` 同时核对有名 VHE 和匿名
+nVHE 函数范围。改变认证密钥或去掉调用方的签名指令，排除仅凭名称保留范围的情况。
+若只是读取了错误的结果槽，应撤销调用方的返回类型推断，不应丢掉已验证的两对函数。
+
+`check_kernel_termination` 用同名的强全局、局部和弱符号检查调用后继。
+`check_kernel_sve_context` 与 `check_vector_state_variants` 分别核对寄存器回放、
+参数个数、传输方向和版本。加载 P0 后若实际执行 `WRFFR P1`，不得赋予来宾恢复
+接口；HighC 和 LLVMC（含 O0）须保留原分支和 P1 操作数，Fast 也不能改用 P0。
+`check_sve_state_abi` 在平坦 Image 中对比同一组 FPSIMD 加载指令带和不带 BTI
+的情况。只有唯一的强全局定义才能声明 `user_fpsimd_state` 指针。局部、弱绑定
+或另有别名的定义在三种 C 输出中仍须保留寄存器传输。
+
+`AArch64FunctionDiscovery.KernelCalledOutputClearGuardsTheFrameSave`
+分别改变写入输出参数的指令、被测寄存器和分支目标。用配套 ELF 的函数范围
+核对扁平 EFI 入口：清零输出并检查提前返回条件之后的 PAC 不是第二个入口。
+`KernelCalledLoadBeforeAnIncomingArgumentTest` 覆盖加载字节后检查另一传入参数的
+情况。分别改变旁路目标、加载偏移及对 LR 的写入，保留另有调用或标签的保存指令入口。
+
+`NeverDAArch64DecodeValidityTests` 的 `AArch64GuardCoverage.RepeatedField*`
+对照直接改写和只改数据的替换指令。在汇合前的一条路径、寄存器复制前或
+绕行块中改写来源时，不能沿用原比较推出四项跳转表。只改写已不使用的寄存器
+或只改动不会回到分派处的分支时，四个目标及其顺序应保持不变。
+
 ## 已发布 Android GKI 内核契约
 
 `AndroidTestExecution.def` 为 `FiniteRegistryRejectsBeforeSuccessAndCanBeReused` 设置 120 秒的整项 CTest 预算与 `RUN_SERIAL`。其中两次工作负载各自保留 30 秒的有限运行预算，串行约束避免容量压力用例相互争抢资源。六种 O0/O2 与重定位配置均采用此规则。

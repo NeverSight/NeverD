@@ -539,6 +539,10 @@ def check_debug_switches(neverd, folder, data, table, known, guest, symbols):
             words.extend([0xA9424FF4, 0xF9400BF5, 0xA8C37BFD] if returning else
                          [0xA9414FF4, 0xA8C27BFD])
             words.extend([*pop, AUTIASP, RET])
+            if named and not returning:
+                # A valid pair of names and an unchanged local mask
+                # callback cannot corroborate mismatched authentication.
+                changes["unmatched-key"] = [(at + (len(words) - 2) * 4, 0xD50323FF)]
             name = symbols[returning][1][1:] if named else None
             expect[at] = (name, len(words) * 4, put, get)
             emit(at, words)
@@ -570,6 +574,8 @@ def check_debug_switches(neverd, folder, data, table, known, guest, symbols):
             if edits:
                 # A direct BL can still discover the address; the pair no
                 # longer proves its extent or a single-vCPU prototype.
+                if at == vhe and case in ("unmatched-key", "unsigned-caller"):
+                    assert at not in entries or entries[at]["size"] != size, (case, entries[at])
                 if not name:
                     assert at not in entries or entries[at]["size"] != size, (case, entries[at])
                     if at in entries:
@@ -909,15 +915,38 @@ def check_sve_state_abi(neverd, folder):
         0xD53B4400, 0xEB08001F, 0x54000040, 0xD51B4408,  # MRS X0, FPCR; CMP; B.EQ; MSR
         *clear_p, 0x25289000, RET,
     ]
-    functions = [("sve_load_from_fpsimd_state", restore, ("user_fpsimd_state*", "uint64_t")),
+    restore_name = "sve_load_from_fpsimd_state"
+    declaration = re.compile(rf"void {restore_name}\(user_fpsimd_state\* \w+, uint64_t \w+\) \{{")
+    functions = [(restore_name, restore, ("user_fpsimd_state*", "uint64_t")),
                  ("sve_get_vl", [0x04BF5020, RET], ()),
                  ("sme_get_vl", [0x04BF5820, RET], ())]
     for name, types, text in vector_state_sources(neverd, folder, "sve-state", "5.10.0", functions):
         if types:
-            assert re.search(rf"void {name}\(user_fpsimd_state\* \w+, uint64_t \w+\) \{{", text), text
+            assert declaration.search(text), text
             assert "naked" in text and "mrs x0, FPCR" in text and "wrffr p0.b" in text, text
         else:
             assert re.search(rf"uint32_t {name}\((?:void)?\) \{{", text), text
+
+    # A landing pad also exposes this name to the embedded bank pass.
+    # Only the sole strong definition proves the public record type.
+    at, base = 0x400, 0x510000
+    path = folder / "binding-fpsimd.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    for body in (restore, [BTI, *restore]):
+        for binding, alias in (("T", False), ("t", False), ("W", False), ("T", True)):
+            labels = [(at, binding + restore_name), (at + len(body) * 4, "Tnext_state")]
+            if alias:
+                labels.append((at, "tsecond_name"))
+            data = make_image(0x2000, version="5.10.0", extra_symbols=labels)
+            struct.pack_into(f"<{len(body) + 1}I", data, at, *body, RET)
+            path.write_bytes(data)
+            for text in kernel_sources(neverd, opts, base + at, folder / "binding-fpsimd.c"):
+                if binding == "T" and not alias:
+                    assert declaration.search(text), text
+                else:
+                    assert "user_fpsimd_state*" not in text, text
+                assert "__builtin_trap" not in text and "naked" in text, text
+                assert "mrs x0, FPCR" in text and "wrffr p0.b" in text, text
 
 
 def check_vector_extent(neverd, folder, words):
@@ -991,7 +1020,9 @@ def check_vector_state_variants(neverd, folder):
     new.append(("sme_load_state", restore_za, ("void*", "int32_t")))
     unrelated = [("sve_flush_live", [0x52800540, RET], None)]  # MOV W0, #42
     variants = [("5.15.0", group) for group in (original, old, new, unrelated)]
-    variants.extend([("5.10.0", original_hyp), ("6.6.0", hyp), ("6.12.0", hyp_ffr)])
+    variants.extend([("5.10.0", original_hyp), ("6.6.0", hyp), ("6.9.0", hyp),
+                     ("6.10.0", hyp_ffr), ("6.12.0", hyp_ffr),
+                     ("6.6.0-android15-test", hyp), ("6.18.0-android17-test", hyp_ffr)])
     for index, (version, entries) in enumerate(variants):
         cases = vector_state_sources(neverd, folder, f"vector-{index}", version, entries,
                                      check_extents=True)
@@ -1004,6 +1035,17 @@ def check_vector_state_variants(neverd, folder):
             expected = ", ".join(re.escape(t) + r" \w+" for t in types) or r"(?:void)?"
             assert re.search(rf"void {name}\({expected}\) \{{", text), text
             assert "naked" in text, text
+
+    # Matching the physical registers does not authorize a declaration
+    # for the opposite direction, or for an unknown common-kernel ABI.
+    swapped = [(hyp[1 - i][0], words, None) for i, (_, words, _) in enumerate(hyp)]
+    for version, entries in (("6.12.0-android16-test", swapped),
+                             ("6.10.0-android16-test", hyp),
+                             ("6.12.0-android15-test", hyp)):
+        cases = vector_state_sources(neverd, folder, "unconfirmed-" + version, version, entries)
+        for name, _, text in cases:
+            assert "naked" in text, text
+            assert not re.search(rf"\bvoid {name}\(void\* \w+, uint32_t\* \w+", text), text
 
 
 def check_nullary_kernel_calls(neverd, folder):
@@ -1135,7 +1177,11 @@ def check_vgic_phys_state(neverd, folder):
                                      text), text
                     assert text.count("irq_set_irqchip_state(") == 2, text
                     assert text.count("brk #0x800") == 1 and "__builtin_unreachable" not in text, text
-                    assert "return;" in text and not re.search(r"\breturn [^;]+;", text), text
+                    # HighC can fall off the end of the void setter after
+                    # the conditional WARN. No path may return the status.
+                    assert not re.search(r"\breturn\b(?!\s*;)", text), text
+                    assert "return;" in text or re.search(
+                        r'brk #0x800"[^;]*;\s*\}\s*\}\s*\Z', text), text
                 elif addr == getter:
                     assert re.search(r"\buint8_t vgic_get_phys_line_level\([^,)]*\*[^,)]*\)\s*\{",
                                      text), text

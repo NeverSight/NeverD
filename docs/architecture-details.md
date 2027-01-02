@@ -15315,6 +15315,12 @@ defined before a join. The X register holding the index can also differ
 from the comparison register, for either a mask or an extract. Keep the
 guard for the control-flow proof in these cases. Matching bit positions
 alone cannot establish that the values agree on every incoming path.
+On arm64 Linux, a data-only alternative can change the source without
+adding a control-flow edge. Before reusing a W comparison for a repeated
+X extract, check the instructions through the extract and the blocks
+that can reach it, including out-of-line predecessors. A change confined
+to a case that cannot return to the selector does not invalidate it.
+After extraction the masked-dispatch check tracks the live index.
 The extract is not the whole source register.
 A different field, a signed extract, or a write of the source between the
 extracts is a different value. A logical right shift of a proved mask is that
@@ -33430,8 +33436,13 @@ after other bindings, without using it to type additional bodies.
 An unused parameter alone gives no such evidence. The complete byte type
 `signed char` keeps its explicit sign in older tables without encoding
 flags. Pointers carry no inferred record layout. MedIR expands these
-declarations for requested entries and their direct calls. Fast keeps
-the register widths, signed results, pointer results and incoming names.
+declarations for requested entries and their direct calls. A checked
+fixed signature also governs the call when the callee body is selected.
+For example, a preceding call can leave a status in X0. Keep the call
+that produced the status, but pass it on only if the next declaration
+takes an argument. A callee-specific override still takes precedence.
+
+Fast keeps register widths, signed results, pointer results and incoming names.
 It preserves an integer parameter's sign when the same register keeps
 that value at its declared width. Logical shifts and callers reading the
 bits of a narrower signed result use unsigned casts where needed. Pointer
@@ -34196,6 +34207,14 @@ independent path to every later word. Such a BRK can end the extent
 before a checked type word or an independent BTF definition.
 The decoder's resume rules apply here as well. An unverified BUG site,
 debug break or malformed KCFI check still stops the proof.
+
+For an already published entry, distinguish a label span from an extent
+that exactly matches a complete, non-overlapping unwind frame (FDE).
+An unresolved selector, an unproved indirect transfer or a final BRK
+can defeat the walk without erasing that independent boundary. Do not
+use the FDE to certify the transfer, hide the trap or create a new entry.
+Replacement storage inside the proposed extent still contradicts it.
+
 For an otherwise untyped boundary, a conditional branch can establish
 that the last BRK belongs to the function. It must skip at least one
 instruction and land on the trap. Require a unique local or strong text
@@ -34219,7 +34238,9 @@ The early boot functions can have very long kallsyms ranges. Shorten
 `__primary_switched` address, page calculation for the image base and
 indirect jump. Check that the literal lies in the excluded suffix.
 The continuation can end by clearing FP and LR and jumping to the
-strong, non-returning `start_kernel` entry. Verify both prefixes with
+strong, non-returning `start_kernel` entry. In the short form the two
+clears immediately follow BTI C. In the guarded form keep the early
+return to the remapping path. Verify both prefixes with
 the same reachability walk. Every word must be reachable, no path may
 skip part of a handoff and no call may target the excluded suffix.
 Apply these lengths after binding declarations and checking callers.
@@ -34710,7 +34731,9 @@ and exact defined functions for kernel-only termination names; they are not
 general C library names. Flat images expose those global text names and
 the Rust runtime functions recognized by the shared no-return catalog. This stops a terminal call before a following type word, without
 assigning a C prototype to a Rust function or treating every final BL as
-non-returning.
+non-returning. If a stop contract requires a global definition, the
+routine-signature table must enforce the same binding. A local or weak
+`__kvm_nvhe_hyp_panic` cannot remove the caller's continuation.
 
 The kernel bug table distinguishes terminal BUG entries from resumable WARN
 entries using a flag even though both encode BRK with the same immediate.
@@ -34791,26 +34814,40 @@ physical instructions as naked assembly. A partial lift, a live patch
 or an unresolved relocation prevents this proof. The fast source map
 retains one address per instruction.
 
-The scalar declaration requires separate evidence. A unique global text
-name selects a candidate. Without a landing pad, require the initial
+The scalar declaration requires separate evidence. In kallsyms a sole
+strong text label selects a candidate. A local, weak or aliased label
+cannot supply the interface, even if the physical bank can be replayed.
+Without a landing pad, require the initial
 pair of Z transfers through X0, optionally after the guest's flag setup,
 or the branch over the upper clears followed by the first vector move.
 The body must match the bank layout, state and
 status pointers, and any length update or conditional FFR transfer. Some
-guest save and restore wrappers set X2 internally even when the caller supplies a third
-argument. For those entries the Android common release in the image must
-also establish the declaration in `asm/kvm_hyp.h`. An unknown
-release leaves the guest interface unconfirmed. Restore must load FFR
-through P0 before restoring the full predicate bank, then restore FPSR
-and FPCR from consecutive words through X1.
+guest save and restore wrappers set X2 internally even when the caller
+supplies a third argument. Check the direction against the guest name,
+including the nVHE copy. On Android the common branch must establish
+the declaration in `asm/kvm_hyp.h`: Android 16 on 6.12 and Android 17
+on 6.18 take the flag; Android 13 on 5.10 and 5.15 declares only the
+two-argument restore. An unknown pairing leaves the guest interface
+unconfirmed. To establish a guest restore declaration, verify that the
+body loads FFR through P0 before restoring the full predicate bank,
+then restores FPSR and FPCR from consecutive words through X1. A complete
+physical restore that loads P0 but executes WRFFR from another predicate
+reads its incoming value. Preserve that register in the assembly without
+assigning the scalar guest declaration.
 
 Linux vector-state declarations describe scalar inputs and results, not
 a scalable C calling convention. The loader checks the transfer sequence
 inside each named symbol before selecting among the VQ, FFR and optional
 ZT0 interfaces. Backports can use different sequences with the same release.
-The KVM form that writes one to X2 is exceptional: the macro stayed the
-same when the caller acquired a third argument in 6.10. Only this form
-needs the independent release evidence to distinguish those declarations.
+For upstream KVM the form that writes one to X2 is exceptional: the
+macro stayed the same when the caller acquired a third argument in 6.10.
+Do not use that upstream version boundary for Android backports.
+For a verified KVM SVE state transfer, keep the pointer names
+`sve_pffr` and `fpsr` distinct from the host pair `state` and `pfpsr`.
+The register bank alone does not establish the argument count.
+For `sve_load_from_fpsimd_state`, the sole strong public definition
+establishes a `user_fpsimd_state` pointer. Rediscovering that entry via
+BTI must not replace its type with the bank's generic pointer.
 The pipeline shares the selected signature between HighC and LLVMC. Neither
 an FPCR scratch value nor the final ZA cursor is a result. The VL queries
 still return an unsigned 32-bit length. A declaration never substitutes for
@@ -34884,7 +34921,11 @@ the enclosing run routine returns an int. Neither ERET nor a debug switch
 is proof that the enclosing routine cannot return. In a stripped nVHE
 region, identify the two debug switches as a pair using the same vCPU
 fields, per-CPU addressing and actual calls. A matching prologue or a
-nearby return is insufficient. The VGIC save/restore and trap-control
+nearby return is insufficient. The complete paired proof also preserves
+the two exact named VHE spans when a local mask callback blocks generic
+control-flow recovery. This does not validate the callback for other
+routines, establish an argument or claim any replacement storage.
+The VGIC save/restore and trap-control
 helpers take the embedded CPU interface, not the enclosing vCPU.
 The physical IRQ setters take a VGIC IRQ and a boolean state. They test
 the interrupt controller's status for `WARN_ON` but return void, including
@@ -35052,10 +35093,13 @@ of a cleanup call. Two different direct calls are a reason to consult the
 image's BTF, not proof of a void result. Require a unique void definition
 and a pointer receiver with matching, fully observed scalar inputs before
 the first call. Do not override an independent W0/X0 write, a user prototype
-or an indirect call result. For a flat Image without an unwind name, only a
-separately lifted body with matching LR/SP signing and authentication may
-use a single bounded global text label as a BTF key. This neither creates
-a function nor renames one. Reject aliases, homonyms and label crossings.
+or an indirect call result. In a flat Image, a BTI or PAC entry can have
+a stated name but no known extent. That name alone cannot prove a void
+join. As for an unnamed entry, require a separately lifted body with
+matching LR/SP signing and authentication on every normal return and a
+single text label covering the body. The label must be global except
+for the separately checked record cleanup. This check neither creates nor
+renames a function. Reject aliases, homonyms and label crossings.
 Share the type index and stream compressed labels once per selection.
 
 A status guard may return before the controller pointer is saved. Trace
@@ -35177,7 +35221,12 @@ instructions' identities as out-of-line blocks. Their ordinary exits rejoin
 the original code after the patch range. The stored bytes do not extend the
 function's contiguous size. MedIR materializes the default instruction's
 guarded effects before SSA so a removed call or write does not clobber the
-patched path. The call tree also includes replacement transfers across
+patched path. When one BL replaces another, the guard has a separate
+edge to the replacement block, not to either callee. Both calls return
+to the installed continuation. Emit the default effect immediately
+after its guard even when the replacement is at a lower address: a
+jump to the shared instruction address would repeat the test.
+The call tree also includes replacement transfers across
 function boundaries and separately named adjacent BTI entries. Both C routes
 emit the capability selector as a Linux alternative. Native in-place rewriting
 requires the linked table to be relocated along with the function.
@@ -40092,6 +40141,39 @@ no-return proof succeeds. Direct calls can name overlapping entries and
 trap-only functions; a preceding fall-through instruction or UDF word alone
 cannot invalidate that evidence. Raw/PE data-window classification remains a
 heuristic for sweeping unidentified bytes, not a CFG or ABI proof.
+
+An arm64 Linux alternative can be the only caller of a private helper.
+Keep the stored bytes out of the scan, including when the file maps them
+as executable. Before deciding which markers begin functions, merge the
+loader's external transfers at the installed PCs. A current replacement
+BL can supply a direct target, but neither an internal label, the original
+continuation nor another storage slot is a new callee. A forward
+conditional branch can instead make a PAC marker an internal target.
+Preserve a sole local label after a return when a stable, straight-line
+leaf signs LR, leaves SP and LR intact and authenticates with the same
+key immediately before returning. After unbounded filler, a signed entry
+with an aligned, pre-indexed save of a callee-saved register and LR on
+SP can retain a unique global name. This pair alone supplies neither
+an extent nor a calling convention.
+Edits to the site, storage or table invalidate this evidence. In a flat
+Image where code shares a page with kallsyms, the original arm is also
+instruction evidence, but only within the validated patch interval.
+
+An unlabelled direct callee can test an argument before saving LR.
+Proximity to the call target is not proof that the save belongs to it.
+A byte load through an argument can supply the tested W register.
+If the load or an output clear leaves the tested register untouched,
+require a test of an incoming argument and a branch straight to a plain
+link-register return. A load into LR cannot support this proof.
+Keep independently called or labelled saves and BTI call landing pads.
+
+When a source selection omits an unnamed callee, a verified direct BL
+can request the same bounded body read as a named call. For a replacement
+instruction, match its physical offset and relocated target to the current
+record, rather than interpreting the storage address as a PC. The call
+alone proves no arity: the callee's incoming reads determine whether, for
+example, X1 must be forwarded even when the caller sets only W0. Explicit
+prototypes take precedence.
 
 SDK function extents inferred from blocks stop before another known entry,
 including an entry exactly at the next block. Recovered instruction pages

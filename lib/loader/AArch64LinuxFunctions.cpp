@@ -1711,11 +1711,14 @@ struct ExtentEvidence {
   llvm::DenseSet<va_t> RuntimeTargets;
 
   llvm::ArrayRef<std::pair<va_t, va_t>> Unresolved, GapData, ArgumentData;
+  llvm::ArrayRef<std::pair<va_t, va_t>> Frames;
   ExtentEvidence(const BinaryImage &Image,
                  const AArch64LinuxKernelMetadata &Kernel,
-                 const AlternativeExclusions &Excluded)
+                 const AlternativeExclusions &Excluded,
+                 llvm::ArrayRef<std::pair<va_t, va_t>> Frames)
       : Image(Image), Kernel(Kernel), Unresolved(Excluded.Control),
-        GapData(Excluded.GapData), ArgumentData(Excluded.ArgumentData) {
+        GapData(Excluded.GapData), ArgumentData(Excluded.ArgumentData),
+        Frames(Frames) {
     for (const auto &[Entry, ABI] : Kernel.RoutineABIs)
       if (aarch64LinuxNoReturnRoutine(ABI))
         NoReturn.insert(Entry);
@@ -1779,6 +1782,17 @@ struct ExtentEvidence {
       append(Jump.Site, Jump.Target);
     for (const auto &Transfer : Kernel.ReplacementTransfers)
       RuntimeTargets.insert(Transfer.Target);
+  }
+
+  // A failed walk can disprove a label span without invalidating an
+  // independently bounded function. Never create an entry or extend a
+  // symbol from unwind data here. Replacement storage contradicts even
+  // a matching FDE; a selector or an unresolved edge does not.
+  void discardLabelSpan(Symbol &S) const {
+    const va_t End = S.Addr + S.Size;
+    if (!llvm::binary_search(Frames, std::pair{S.Addr, End}) ||
+        hasPatch(Kernel.ReplacementRanges, S.Addr, End))
+      S.Size = 0;
   }
 
   bool reserved(va_t PC, const Interval &Region) const {
@@ -2439,7 +2453,7 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
     return;
   if (dataPatchIn(E.Unresolved, S.Addr, Limit)) {
     if (PreviouslyPublished)
-      S.Size = 0;
+      E.discardLabelSpan(S);
     return;
   }
   const bool HasPreamble = Boundary == ExtentEnd::Preamble;
@@ -2529,7 +2543,7 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
           Probe.Size != OwnedSpan && ProbeTable.Size != OwnedSpan;
     }
     if (!LooseSpan)
-      S.Size = 0;
+      E.discardLabelSpan(S);
   }
   // Zero filler after a closed body is linker padding, not an instruction
   // that must be reachable. Only an alternative owner needs this proof:
@@ -2699,7 +2713,7 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
             !localDispatch(E, *Table, Sites, Body, Start, Size, Offset,
                            queue)) {
           if (PreviouslyPublished)
-            S.Size = 0;
+            E.discardLabelSpan(S);
           return;
         }
         DispatchSeen = true;
@@ -6755,13 +6769,82 @@ std::string markedEntryName(const KernelTextNames &Names, size_t Index) {
   return Found;
 }
 
+// Even after an unterminated run of filler, a unique global PAC entry
+// followed by a negative, aligned STP of a callee-saved register and LR
+// on SP can carry its own name. Neither the size nor the ABI follows.
+bool signedFrameName(const ExtentEvidence &E, size_t Index, uint32_t First,
+                     llvm::StringRef Name,
+                     llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches) {
+  const auto Entry = E.Kernel.EmbeddedTextStarts[Index];
+  const auto &Labels = *E.Kernel.EmbeddedTextNames;
+  if (!AArch64SignLR.matches(First) || !Labels.fits(Index, Entry, 8))
+    return false;
+  const auto *Code = fileBytes(E.Image, Entry, 8, true);
+  if (!Code)
+    return false;
+  const auto Save = readLE<uint32_t>(Code + 4);
+  const unsigned Reg = Save & 31;
+  return (Save & 0xffe0ffe0u) == 0xa9a07be0u && Reg >= 19 && Reg <= 29 &&
+         stableInstructions(E, Entry, 8, DataPatches) &&
+         Labels.anyName(
+             Index,
+             [&](llvm::StringRef N, bool Global) {
+               return Global && N == Name;
+             },
+             /*RequireUniqueGlobal=*/true);
+}
+
+// A sole local label after a return can be a complete signed leaf,
+// even if a conditional transfer in mixed text targets its first word.
+// Do not use a label alone, an interior PAC or an unmatched AUT as proof.
+bool signedLeafAfterReturn(const ExtentEvidence &E, va_t Entry,
+                           llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches,
+                           RegisterDecoder &Decoder) {
+  const auto &Starts = E.Kernel.EmbeddedTextStarts;
+  const size_t Index = llvm::lower_bound(Starts, Entry) - Starts.begin();
+  const auto &Labels = *E.Kernel.EmbeddedTextNames;
+  if (Entry < 4 || !Labels.fits(Index, Entry, 12) ||
+      !Labels.soleLocal(Index, markedEntryName(Labels, Index)))
+    return false;
+  const va_t Begin = Entry - 4, Limit = Labels.limit(Index);
+  const auto *Code = fileBytes(E.Image, Begin, Limit - Begin, true);
+  if (!Code || readLE<uint32_t>(Code) != 0xd65f03c0)
+    return false;
+  const auto PreservesSignature = [](uint32_t, const cs_insn *, auto,
+                                     auto Writes) {
+    return llvm::none_of(Writes, [](unsigned R) {
+      return R == AARCH64_REG_LR || R == AARCH64_REG_W30 ||
+             R == AARCH64_REG_SP || R == AARCH64_REG_WSP;
+    });
+  };
+  const auto Auth = readLE<uint32_t>(Code + 4) | 0x80u;
+  for (va_t PC = Entry + 4; PC <= Limit - 8; PC += 4) {
+    const auto *At = Code + (PC - Begin);
+    const auto Word = readLE<uint32_t>(At);
+    if (Word == Auth) {
+      const va_t End = PC + 8;
+      return readLE<uint32_t>(At + 4) == 0xd65f03c0 &&
+             Labels.fits(Index, Entry, End - Entry) &&
+             stableInstructions(E, Begin, End - Begin, DataPatches) &&
+             Decoder.visit(Code + 8, Entry + 4, PC - (Entry + 4),
+                           PreservesSignature);
+    }
+    if (hasControlTransfer(Word) || isAArch64UnallocatedWord(Word) ||
+        isFunctionEntryMarkerWordAArch64(Word))
+      return false;
+  }
+  return false;
+}
+
 // In a flat Image, read-only data and code share one executable mapping.
 // Once linker data, replacement storage and authenticated type words are
 // excluded, a remaining conditional edge to a PAC prologue is control flow
 // inside mixed text. It contradicts independent entry evidence for that
 // local label; an unconditional branch or direct call remains entry evidence.
-void markConditionalPACContinuations(BinaryImage &Image,
-                                     const AArch64LinuxKernelMetadata &Kernel) {
+void markConditionalPACContinuations(
+    BinaryImage &Image, const ExtentEvidence &E,
+    llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches) {
+  const auto &Kernel = E.Kernel;
   const auto &Starts = Kernel.EmbeddedTextStarts;
   if (Starts.empty() || Starts.size() != Kernel.LocalTextStarts.size())
     return;
@@ -6806,8 +6889,10 @@ void markConditionalPACContinuations(BinaryImage &Image,
             Conditional.insert(Target);
         });
   }
+  RegisterDecoder Decoder;
   for (va_t Target : Conditional)
-    if (!Independent.contains(Target))
+    if (!Independent.contains(Target) &&
+        !signedLeafAfterReturn(E, Target, DataPatches, Decoder))
       Image.ContinuationCodeStarts.insert(Target);
 }
 
@@ -6818,7 +6903,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                               const AlternativeExclusions &Excluded,
                               GuestSVE GuestABI,
                               [[maybe_unused]] llvm::StringRef ReleaseName,
-                              AlternativeSymbolRange AlternativeSymbols) {
+                              AlternativeSymbolRange AlternativeSymbols,
+                              llvm::ArrayRef<std::pair<va_t, va_t>> Frames) {
   const auto &DataPatches = Excluded.Data;
   const auto &Starts = Kernel.EmbeddedTextStarts;
   // An EFI stub can send the same Linux Image through the PE loader.
@@ -6859,9 +6945,9 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   llvm::DenseMap<va_t, va_t> ModuleSlots;
 #endif
   std::vector<std::pair<va_t, llvm::StringRef>> CFIBodies;
+  ExtentEvidence Evidence(Image, Kernel, Excluded, Frames);
   if (FlatImage)
-    markConditionalPACContinuations(Image, Kernel);
-  ExtentEvidence Evidence(Image, Kernel, Excluded);
+    markConditionalPACContinuations(Image, Evidence, DataPatches);
   if (CFI.first == CFI.second)
     Evidence.IDs = checkedTypeIDs(Image);
   if (Definitions.Types && !Evidence.IDs.empty())
@@ -6884,15 +6970,16 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       Evidence.NoReturn.insert(Sym.Addr);
   }
   Evidence.indexCalls(Copies, Definitions);
-  // A trap terminator needs the guarded-entry proof below. The raw
-  // kallsyms span alone does not establish ownership of that terminal.
+  // A raw kallsyms span ending in a trap needs the guarded-entry proof
+  // below. Preserve an already published extent corroborated exactly by
+  // a non-overlapping FDE, including anonymous typed leaves.
   for (size_t I = 0; I != OriginalCount; ++I) {
     auto &S = Image.Symbols[I];
     if (!S.IsFunc || S.Size < 4 || S.Size % 4)
       continue;
     const auto *End = fileBytes(Image, S.Addr + S.Size - 4, 4, true);
     if (End && endsBeforeDefinition(readLE<uint32_t>(End)))
-      S.Size = 0;
+      Evidence.discardLabelSpan(S);
   }
   // The walk can only add type words *before* the current entry.
   // Only previously marked data can cover this or a later entry.
@@ -6938,7 +7025,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
           First == aarch64::kBTI_C || First == aarch64::kBTI_JC;
       if (MarkerOnly && !LandingPad && !CFITargets.contains(Entry) &&
           !Kernel.RoutineABIs.contains(Entry) && !S.Name.empty() &&
-          unterminatedEntryFiller(Image, Kernel, Entry))
+          unterminatedEntryFiller(Image, Kernel, Entry) &&
+          !signedFrameName(Evidence, I, First, S.Name, DataPatches))
         WithheldMarker = true;
       S.Addr = Entry;
       S.IsFunc = true;
@@ -6962,10 +7050,14 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                 [&](llvm::StringRef N, bool Global) {
                   return Global && N == S.Name;
                 },
-                /*RequireUniqueGlobal=*/true))
-          // A supported guest release is stronger evidence than the
-          // byte-identical vector macro's generic scalar guess.
-          Kernel.RoutineABIs.insert_or_assign(Entry, *ABI);
+                /*RequireUniqueGlobal=*/true)) {
+          // A guest release can refine a generic macro signature. A BTI
+          // landing pad also brings the fixed FPSIMD restore here; the
+          // bank alone knows less than its verified public declaration.
+          auto [It, Added] = Kernel.RoutineABIs.try_emplace(Entry, *ABI);
+          if (!Added && It->second != AArch64LinuxRoutineABI::SVELoadFromFPSIMD)
+            It->second = *ABI;
+        }
       }
     }
     // Never cross a filtered text label, a data symbol or a CFI slot.

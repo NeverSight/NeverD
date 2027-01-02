@@ -2696,7 +2696,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
           AddAttempted(Rec.BranchTarget);
         continue;
       }
-      if (Rec.IsBranch && !Rec.IsCall) {
+      if (Rec.hasBranchSuccessor()) {
         if (Rec.IsIndirect)
           for (va_t Target : Rec.JumpTableTargets)
             AddAttempted(Target);
@@ -3686,7 +3686,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         }
       }
 
-      if (Saved.IsBranch && !Saved.IsCall) {
+      if (Saved.hasBranchSuccessor()) {
         if (Saved.IsIndirect && !Saved.IsCond) {
           if (!CandidateFiniteProofDecodeOnly) {
             auto Targets = resolveJumpTable(Img, Saved);

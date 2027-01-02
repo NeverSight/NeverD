@@ -177,11 +177,13 @@ TEST(AArch64GuardCoverage, CheckedBreakKeepsOnlyAPrivateDispatchSpill) {
 TEST(AArch64GuardCoverage, RepeatedFieldAcrossCompareJoinUsesItsGuard) {
   // UBFX W8,W1,#24,#5; CBZ X2,cmp; NOP; cmp: CMP W8,#3; B.HI done;
   // UBFX X8,X1,#24,#5; four-slot byte table. No other slots exist.
-  const auto Lift = [](uint32_t Arm, uint32_t Field) {
+  const auto Lift = [](uint32_t Arm, uint32_t Field,
+                       std::optional<DataPatch> Patch = {}) {
     return liftGuard({0x53187028, 0xb4000042, Arm, 0x71000d1f, 0x54000168,
                       Field, 0x1000014a, 0x1000008b, 0x38686949, 0x8b09096b,
-                      0xd61f0160, 0xd65f03c0, 0xd65f03c0, 0xd65f03c0,
-                      0xd65f03c0, 0xd65f03c0, 0x03020100});
+                      0xd61f0160, 0xd503201f, 0xd65f03c0, 0xd65f03c0,
+                      0xd65f03c0, 0xd65f03c0, 0x03020100},
+                     false, 0, {}, true, {}, {}, {}, Patch);
   };
   const auto F = Lift(0xd503201f, 0xd3587028);
   ASSERT_EQ(F.JumpTables.size(), 1u);
@@ -190,6 +192,13 @@ TEST(AArch64GuardCoverage, RepeatedFieldAcrossCompareJoinUsesItsGuard) {
   // MOV X1,X5 on one arm, or a different field: the CMP is no proof.
   EXPECT_TRUE(Lift(0xaa0503e1, 0xd3587028).JumpTables.empty());
   EXPECT_TRUE(Lift(0xd503201f, 0xd3597428).JumpTables.empty());
+  // Installing MOV W1,W5 on the fallthrough arm separates the two
+  // extracts. The same update in the first case cannot reach either one.
+  EXPECT_TRUE(Lift(0xd503201f, 0xd3587028, DataPatch{2, 0x2a0503e1})
+                  .JumpTables.empty());
+  const auto Case = Lift(0xd503201f, 0xd3587028, DataPatch{11, 0x2a0503e1});
+  ASSERT_EQ(Case.JumpTables.size(), 1u);
+  EXPECT_EQ(Case.JumpTables.front().Targets, F.JumpTables.front().Targets);
 }
 
 TEST(AArch64GuardCoverage, RepeatedFieldThroughPostGuardWordCopy) {
@@ -212,6 +221,13 @@ TEST(AArch64GuardCoverage, RepeatedFieldThroughPostGuardWordCopy) {
     ASSERT_EQ(F.JumpTables.size(), 1u);
     EXPECT_EQ(F.JumpTables.front().Targets,
               (std::vector<va_t>{0x1030, 0x1034, 0x1038, 0x103c}));
+    // A patch before the copy can change its source without changing the
+    // branch. Once X9 holds the final field, a write to W8 is harmless.
+    EXPECT_TRUE(Lift(Copy, Field, 0xd503201f, DataPatch{3, 0x2a0503e1})
+                    .JumpTables.empty());
+    auto Dead = Lift(Copy, Field, 0xd503201f, DataPatch{7, 0x2a0503e8});
+    ASSERT_EQ(Dead.JumpTables.size(), 1u);
+    EXPECT_EQ(Dead.JumpTables.front().Targets, F.JumpTables.front().Targets);
   }
   // Different register, different field, or a write to the source.
   EXPECT_TRUE(Lift(0x2a0503e8, 0xd3505d09).JumpTables.empty());
@@ -219,6 +235,28 @@ TEST(AArch64GuardCoverage, RepeatedFieldThroughPostGuardWordCopy) {
   EXPECT_TRUE(Lift(0x2a0103e8, 0xd3505d09, 0x2a0203e1).JumpTables.empty());
   EXPECT_TRUE(Lift(0x2a0103e8, 0xd3505d09, 0xd503201f, DataPatch{4, 0x2a0503e8})
                   .JumpTables.empty());
+}
+
+TEST(AArch64GuardCoverage, RepeatedFieldWithOutOfLineSourceUpdate) {
+  // The successful compare reaches the copy through an out-of-line block
+  // after all four cases. Neither a scan between the two UBFX instructions
+  // nor a check of just their own blocks sees the update.
+  const auto Lift = [](uint32_t Update, std::optional<DataPatch> Patch = {}) {
+    return liftGuard(
+        {0x53105c28, 0x71000d1f, 0x540001c8, 0x1400000e, // B to Update
+         0x2a0103e8, 0x100001ca, 0xd3505d09, 0x52800088, 0x1000008b, 0x3869694c,
+         0x8b0c096b, 0xd61f0160, 0xd65f03c0, 0xd65f03c0, 0xd65f03c0, 0xd65f03c0,
+         0xd65f03c0, Update,     0x17fffff2, // B back to MOV W8,W1
+         0x03020100},
+        false, 0, {}, true, {}, {}, {}, Patch);
+  };
+  constexpr uint32_t Nop = 0xd503201f, Move = 0x2a0503e1; // MOV W1,W5
+  const auto F = Lift(Nop);
+  ASSERT_EQ(F.JumpTables.size(), 1u);
+  EXPECT_EQ(F.JumpTables.front().Targets,
+            (std::vector<va_t>{0x1030, 0x1034, 0x1038, 0x103c}));
+  EXPECT_TRUE(Lift(Move).JumpTables.empty());
+  EXPECT_TRUE(Lift(Nop, DataPatch{17, Move}).JumpTables.empty());
 }
 
 TEST(AArch64GuardCoverage, EqualWBoundsOnBothIncomingCopyEdges) {

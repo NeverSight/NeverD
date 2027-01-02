@@ -647,7 +647,7 @@ void CFGBuilder::rebuildBlocks(LowFunc &Func) {
                 runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size));
           for (va_t Target : Rec.JumpTableTargets)
             QueueControlTarget(Target);
-        } else if (Rec.IsBranch && !Rec.IsIndirect && !Rec.IsCall) {
+        } else if (Rec.hasBranchSuccessor()) {
           if (Rec.IsCond)
             QueueControlTarget(
                 runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size));
@@ -924,7 +924,7 @@ void CFGBuilder::linkSuccessors(LowFunc &Func,
         if (TIt != AddrToBlock.end())
           Blk.Succs.push_back(TIt->second);
       }
-    } else if (Rec.IsBranch && !Rec.IsIndirect && !Rec.IsCall) {
+    } else if (Rec.hasBranchSuccessor()) {
       if (Rec.IsCond) {
         va_t Fall = runtimeFallthrough(CurrentImg, Rec.Addr + Rec.Size);
         auto FIt = AddrToBlock.find(Fall);

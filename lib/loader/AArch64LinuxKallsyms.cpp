@@ -2374,9 +2374,11 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   Symbols.Routines.reserve(Routines.size());
   for (auto &Routine : Routines) {
     if (const auto [Entry, Size] = bounds(Routine.Index); Entry != InvalidVA) {
-      // A versioned routine ABI is part of the kernel's external interface.
-      // Do not let a local, weak or aliased spelling claim that contract.
-      if (Routine.ABI && hasVectorABIVariants(*Routine.ABI) &&
+      // The fixed FPSIMD restore has the same binding requirement as the
+      // versioned vector macros, but needs no optional-argument matching.
+      if (Routine.ABI &&
+          (hasVectorABIVariants(*Routine.ABI) ||
+           *Routine.ABI == AArch64LinuxRoutineABI::SVELoadFromFPSIMD) &&
           !Symbols.soleTextLabel(Entry, Routine.Name, /*RequireGlobal=*/true))
         continue;
       Symbols.Routines.push_back(

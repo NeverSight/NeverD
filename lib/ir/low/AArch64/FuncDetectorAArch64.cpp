@@ -161,25 +161,13 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
     if (!followsLinkReturn(Img, Marker))
       Standalone = InvalidVA;
   }
-  va_t Begin = Next == Starts.begin() ? InvalidVA : *std::prev(Next);
-  // EFI stub functions may be absent from kallsyms. A direct callee
-  // can start with a guard (optionally after loading the tested value)
-  // and branch over the frame setup to a frame-free return.
-  bool CalledGuard = false;
-  if (Scan && Marker >= 4 && Begin != Marker - 4) {
-    for (unsigned Offset : {4u, 8u}) {
-      if (Offset > Marker || Begin == Marker - Offset)
-        break;
-      if (Scan->DirectTargets.contains(Marker - Offset)) {
-        Begin = Marker - Offset;
-        CalledGuard = true;
-        break;
-      }
-    }
-  }
+  // Unlabelled callees have a separate instruction proof
+  // (FollowsCalledTest). A nearby BL target is not a text label: even
+  // a test of an unrelated register could otherwise hide a real entry.
+  const va_t Begin = Next == Starts.begin() ? InvalidVA : *std::prev(Next);
   if (Begin == InvalidVA)
     return Standalone;
-  if (Scan && !CalledGuard && Next != Starts.end() &&
+  if (Scan && Next != Starts.end() &&
       switchLookupPAC(Img, Begin, Marker, *Next, MarkerWord))
     return InvalidVA;
   const auto Size = Marker - Begin;
@@ -193,26 +181,6 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
   if (const auto Data = Img.DataInCode.lower_bound(Begin);
       Data != Img.DataInCode.end() && *Data < Marker)
     return Standalone;
-  if (CalledGuard) {
-    if (MarkerWord == aarch64::kBTI_C)
-      return Standalone;
-    const uint32_t Test = readLE<uint32_t>(Bytes + Size - 4);
-    const auto Delta = branch::a64ConditionalBranchDisplacement(Test);
-    if (!Delta || *Delta <= 4 ||
-        (Next != Starts.end() && uint64_t(*Delta) >= *Next - (Marker - 4)))
-      return Standalone;
-    const va_t Target = (Marker - 4) + static_cast<uint64_t>(*Delta);
-    if (!Img.hasExecutableCodeOwnerRange(Target, 4))
-      return Standalone;
-    if (Size == 8) {
-      // Match `ldrb wT, [x0]` followed by `cbz/cbnz wT, target`.
-      const uint32_t Load = readLE<uint32_t>(Bytes);
-      const unsigned Reg = Load & 31u;
-      if ((Load & 0xFFFFFFE0u) != 0x39400000u ||
-          (Test & 0xFE00001Fu) != (0x34000000u | Reg))
-        return Standalone;
-    }
-  }
   // BTI j is an indirect jump landing pad, not a separate call entry.
   if (readLE<uint32_t>(Bytes + Size - 4) == JumpLanding)
     return InvalidVA;
@@ -245,7 +213,7 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
       RecoverPrefix = false;
     }
   }
-  if (RecoverPrefix && !CalledGuard && MarkerWord != aarch64::kBTI_C)
+  if (RecoverPrefix && MarkerWord != aarch64::kBTI_C)
     return Begin;
   return Conditional ? InvalidVA : Standalone;
 }
@@ -253,7 +221,7 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
 // An EFI mapping can put constants and real trampolines in executable
 // .text. A data word can look like BL, or like a forward CBZ into a real
 // prologue. Require a data object covering the word within proved bounds.
-// A replacement still contributes live control flow at its patch site.
+// Replacement storage is data. Its live edges are recorded at the patch site.
 bool kernelTransferSite(const AArch64LinuxKernelMetadata &Kernel, va_t At,
                         bool Data) {
   const auto within = [At](const auto &Range) {
@@ -262,7 +230,7 @@ bool kernelTransferSite(const AArch64LinuxKernelMetadata &Kernel, va_t At,
   if (!Data && (within(Kernel.ReadOnlyData) || within(Kernel.UnnamedHypROData)))
     if (const auto Object = Kernel.embeddedDataAt(At))
       Data = Object->second - (At - Object->first) >= 4;
-  return !Data || Kernel.isReplacementStorage(At);
+  return !Data;
 }
 
 // An enum value inside BTF can itself encode PACIASP or BTI. In a
@@ -283,6 +251,21 @@ bool embeddedBTFMarker(const BinaryImage &Img, va_t At) {
   if (!Bytes)
     return false;
   return btf::isPackedTable({Bytes, Span->second});
+}
+
+// Flat Images can put the last instructions and kallsyms on the same
+// page. A live patch record witnesses the original instruction range,
+// not adjacent BL-shaped constants, local labels or the continuation.
+bool originalAlternativeCall(const BinaryImage &Img, va_t At, va_t Target) {
+  const auto &Alts = Img.AArch64LinuxKernel->Alternatives;
+  const auto Next = llvm::upper_bound(
+      Alts, At, [](va_t PC, const auto &Alt) { return PC < Alt.Site; });
+  if (Next == Alts.begin())
+    return false;
+  const auto &Alt = *std::prev(Next);
+  return At < Alt.continuation() && Target - Alt.Site > Alt.Size &&
+         !Img.DataInCode.contains(Target) &&
+         aarch64LinuxAlternativeIsCurrent(Img, Alt);
 }
 
 // Linux uses BL for return-stack maintenance without calling a function.
@@ -311,6 +294,33 @@ void AArch64EntryScan::recordConditionalTarget(va_t Target) {
   const va_t Word = Target / branch::A64InstructionBytes;
   ConditionalTargets[Word / TargetGroupWords] |= uint64_t{1}
                                                  << (Word % TargetGroupWords);
+}
+
+// The loader has already relocated the branch and excluded internal labels.
+// Merge this evidence once, before classifying markers across scan chunks.
+void AArch64EntryScan::recordReplacementTargets(const BinaryImage &Img) {
+  const auto &Kernel = *Img.AArch64LinuxKernel;
+  for (const auto &Edge : Kernel.ReplacementTransfers) {
+    const auto Alts = aarch64LinuxAlternativesFrom(Img, Edge.Site);
+    if (Alts.empty() || Alts.front().Site != Edge.Site ||
+        !aarch64LinuxAlternativeIsCurrent(Img, Alts.front()))
+      continue;
+    const auto &Alt = Alts.front();
+    if (Edge.IsCall) {
+      // The replacement's end label names the original continuation,
+      // not a separately called function.
+      if (Edge.Target != Alt.continuation() &&
+          !Img.DataInCode.contains(Edge.Target) &&
+          Img.hasExecutableCodeOwnerRange(Edge.Target, 4) &&
+          kernelCallEvidence(Img, Edge.Instruction, Edge.Target))
+        DirectTargets.insert(Edge.Target);
+    } else if (Edge.Target > Edge.Instruction) {
+      const auto *Code = Kernel.replacementBytes(Alt).data();
+      const auto Word = readLE<uint32_t>(Code + (Edge.Instruction - Edge.Site));
+      if (branch::a64ConditionalBranchDisplacement(Word))
+        recordConditionalTarget(Edge.Target);
+    }
+  }
 }
 
 va_t AArch64EntryScan::lastConditionalTarget(va_t Marker) const {
@@ -545,8 +555,9 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
         Owned(At) &&
         (Ownership.contains(Target, 1) ||
          Img.hasExecutableCodeOwnerAt(Target)) &&
-        !(MayHoldData && InDataPage(At)) && TransferSite(At) &&
-        (!Kernel || kernelCallEvidence(Img, At, Target)))
+        (!MayHoldData || !InDataPage(At) ||
+         (Kernel && originalAlternativeCall(Img, At, Target))) &&
+        TransferSite(At) && (!Kernel || kernelCallEvidence(Img, At, Target)))
       Entries.DirectTargets.insert(Target);
   };
   const auto Forward = [&](va_t At, int64_t Disp) {
