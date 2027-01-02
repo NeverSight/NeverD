@@ -5406,6 +5406,10 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 
 检查要求 `thread_info` 位于任务结构开头。arm64 使用通过 `SP_EL0` 指定的来宾任务，x86 要求 `current_task` 或 `pcpu_hot` 的首个字指向镜像中的 `init_task`。结果中的 `task_source` 记录所用来源。脚本临时设置来宾 `thread_info.flags` 的一位，让函数立即返回，并在恢复 `int_sqrt` 执行前还原原字节。这项检查核对立即中断时的取整行为，不推进调度器，也不向宿主发送信号。
 
+用 `--backend unicorn --rcu-read` 检查启用抢占式 RCU 的内核。脚本按睡眠检查相同的方式定位当前任务，要求初始嵌套计数和 `rcu_read_unlock_special` 都为零，然后调用镜像内的 `__rcu_read_lock` 和 `__rcu_read_unlock`，分别嵌套至 1、2、3、6 层再退出。每次调用后检查深度和待处理标记。结果中的 `rcu_read` 给出两个函数地址、24 次调用的计数、任务来源、布局来源和字段偏移。检查只覆盖单任务的快速路径。
+
+脚本默认从所选镜像的 `task_struct` BTF 取偏移。镜像无 BTF 时，可用 `--rcu-read --rcu-offsets NESTING SPECIAL` 显式指定同一构建中 `rcu_read_lock_nesting` 和 `rcu_read_unlock_special` 的字节偏移。这会跳过 BTF 查询，批量指定镜像时请确保所有镜像的偏移一致。
+
 对导出 `int_sqrt` 的镜像，可一次指定多个文件。脚本把每个文件单独复制到空目录，核对头信息和导出表，每个文件输出一行 JSON。任一文件验证失败时返回非零退出码。
 
 ```sh

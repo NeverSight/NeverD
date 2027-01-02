@@ -584,12 +584,12 @@ def check_ticks(request, arch, configured):
     return result
 
 
-def sleep_task(request, arch):
-    """Locate the task used by this isolated guest's signal_pending(current)."""
+def current_task(request, arch):
+    """Locate the current task of this isolated kernel guest."""
     report = request("inspect")["environment_report"]
     if arch == "aarch64":
         require(int(report.get("current_task_size", "0"), 16) >= 8,
-                "interruptible sleep needs an arm64 current_task")
+                "missing arm64 current_task")
         return int(report["current_task_base"], 16), "sp_el0"
 
     def symbol(name):
@@ -620,6 +620,52 @@ def sleep_task(request, arch):
     raise ValueError("cannot confirm that the x86 current task is init_task")
 
 
+def check_rcu_read(request, arch, records, offsets=None):
+    """Observe a complete nested read section on the image's own current task."""
+    if __package__:
+        from .prepare_linux_kernel import prepare_rcu_read
+    else:
+        from prepare_linux_kernel import prepare_rcu_read
+
+    task, source = current_task(request, arch)
+    reader = {"task": task}
+    if offsets is not None:
+        reader["nesting_offset"], reader["special_offset"] = offsets
+    prepare_rcu_read({"rcu_read": reader}, arch, records)
+    nesting, special = reader["nesting_offset"], reader["special_offset"]
+    report = request("inspect")["environment_report"]
+    if arch == "aarch64":
+        end = task + int(report["current_task_size"], 16)
+    else:
+        end = int(report["base"], 16) + int(report["size"], 16)
+    require(task + max(nesting, special) + 4 <= end, "RCU fields exceed guest task storage")
+    entries = {}
+    for name in ("__rcu_read_lock", "__rcu_read_unlock"):
+        found = request("lookup", instance_id="core", symbol=name)
+        require(found["found"], f"missing {name}")
+        entries[name] = found["address"]
+
+    def check(depth):
+        for offset, expected in ((nesting, depth), (special, 0)):
+            data = request("read", address=hex(task + offset), size=4)
+            require(bytes.fromhex(data["bytes_hex"]) == expected.to_bytes(4, "little"),
+                    f"RCU task offset {offset} expected {expected}, got {data['bytes_hex']}")
+
+    # Do not enter a busy task or run the slow path for pending callbacks.
+    check(0)
+    calls = 0
+    for count in (1, 2, 3, 6):
+        for lock, depths in ((True, range(1, count + 1)), (False, range(count - 1, -1, -1))):
+            entry = entries["__rcu_read_lock" if lock else "__rcu_read_unlock"]
+            for depth in depths:
+                invoke_words(request, arch, entry, limits={"instructions": 5000, "events": 2000})
+                calls += 1
+                check(depth)
+    return {"entries": entries, "calls": calls, "task_source": source,
+            "layout": "btf" if records is not None else "explicit",
+            "nesting_offset": nesting, "special_offset": special}
+
+
 def check_interruptible_sleep(request, arch, ticks):
     """Measure the image's msleep_interruptible rounding with no actual wait."""
     found = request("lookup", instance_id="core", symbol="msleep_interruptible")
@@ -635,7 +681,7 @@ def check_interruptible_sleep(request, arch, ticks):
             return invoke_words(request, arch, convert["address"], count) & 0xffffffff
         return count * (1000 // hz) & 0xffffffff
 
-    task, source = sleep_task(request, arch)
+    task, source = current_task(request, arch)
     address = hex(task)
 
     def flags():
@@ -694,16 +740,30 @@ def call(cli, directory, options, arch, kernel_config):
         config["environment"]["shadow_call_stack"] = True
     if options.mount_options:
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
+    if options.rcu_read:
+        require(kernel_config.get("CONFIG_PREEMPT_RCU") != "n", "--rcu-read requires CONFIG_PREEMPT_RCU")
+    rcu_records = None
+    if options.rcu_read and options.rcu_offsets is None:
+        if __package__:
+            from .prepare_linux_kernel import read_kernel_types
+        else:
+            from prepare_linux_kernel import read_kernel_types
+        rcu_records = read_kernel_types(cli, directory / "payload", options.timeout, ["task_struct"])
     measure_ticks = options.ticks or options.interruptible_sleep
-    paused = (options.parameters or measure_ticks or options.edge_cases or
+    paused = (options.parameters or measure_ticks or options.edge_cases or options.rcu_read or
               options.bit_counts or options.mount_options or options.memory_ops or
               options.seq_file or options.tty_baud or options.calendar or options.decimal)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or measure_ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
-                                  options.calendar or options.decimal):
-            config["environment"]["current_task"] = {"size": 16384}
+                                  options.calendar or options.decimal or options.rcu_read):
+            task_size = 16384
+            if options.rcu_read:
+                end = rcu_records[0]["size"] if rcu_records else max(options.rcu_offsets) + 4
+                require(0 < end <= 65536, "invalid arm64 task size for --rcu-read")
+                task_size = max(task_size, (end + 4095) & ~4095)
+            config["environment"]["current_task"] = {"size": task_size}
     for name, value in (("modules", modules), ("call", config)):
         (directory / (name + ".json")).write_text(json.dumps(value), encoding="utf-8")
     command = [cli, "execution", "call.json", "--modules=modules.json"]
@@ -764,6 +824,8 @@ def call(cli, directory, options, arch, kernel_config):
                     checks["mount_options"] = check_mount_options(request, arch)
                 if measure_ticks:
                     checks["ticks"] = check_ticks(request, arch, kernel_config.get("CONFIG_HZ"))
+                if options.rcu_read:
+                    checks["rcu_read"] = check_rcu_read(request, arch, rcu_records, options.rcu_offsets)
                 if options.interruptible_sleep:
                     require(kernel_config.get("CONFIG_THREAD_INFO_IN_TASK") != "n",
                             "interruptible sleep requires thread_info in task_struct")
@@ -960,6 +1022,11 @@ def main():
                              "On arm64 supply a 16 KiB zero task")
     parser.add_argument("--mount-options", action="store_true",
                         help="check guest match_token captures and match_int substring bounds")
+    parser.add_argument("--rcu-read", action="store_true",
+                        help="check preemptible RCU nesting and unlock flags in the current task")
+    parser.add_argument("--rcu-offsets", nargs=2, type=lambda s: int(s, 0),
+                        metavar=("NESTING", "SPECIAL"),
+                        help="supply both task_struct offsets for --rcu-read and skip the BTF query")
     parser.add_argument("--interruptible-sleep", action="store_true",
                         help="include --ticks and measure msleep_interruptible with a "
                              "pending guest task flag")
@@ -989,6 +1056,10 @@ def main():
         parser.error("--parameters requires --backend")
     if args.mount_options and not args.backend:
         parser.error("--mount-options requires --backend")
+    if args.rcu_offsets is not None and not args.rcu_read:
+        parser.error("--rcu-offsets requires --rcu-read")
+    if args.rcu_read and not args.backend:
+        parser.error("--rcu-read requires --backend")
     if args.interruptible_sleep and not args.backend:
         parser.error("--interruptible-sleep requires --backend")
     if args.ticks and not args.backend:

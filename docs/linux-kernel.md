@@ -9233,3 +9233,17 @@ it requires `current_task` or the first word of `pcpu_hot` to point to
 `init_task` in the image. The result records the source in `task_source`.
 This checks rounding for an immediate interruption. It does not advance
 a scheduler or send a host signal.
+
+Use `--backend unicorn --rcu-read` to check a kernel built with
+preemptible RCU. The verifier calls the image's `__rcu_read_lock` and
+`__rcu_read_unlock` at depths 1, 2, 3 and 6, using the same current task
+lookup as the sleep check. It starts with an idle reader and checks the
+nesting count and zero `rcu_read_unlock_special` after every call. The
+`rcu_read` result includes both entry addresses, the 24 calls, task source,
+layout source and byte offsets. This exercises the fast path on one task.
+
+The default layout comes from `task_struct` BTF in the selected kernel.
+For an image without BTF, pass `--rcu-read --rcu-offsets NESTING SPECIAL`
+with the byte offsets of `rcu_read_lock_nesting` and
+`rcu_read_unlock_special` from the matching build. Explicit offsets bypass
+the BTF query. The supplied pair applies to every image on that command line.

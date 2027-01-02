@@ -239,9 +239,90 @@ class KernelSleepTests(unittest.TestCase):
             self.assertEqual(self.flags, [b"\x80"])
 
 
+class KernelRCUReadTests(unittest.TestCase):
+    def guest(self, arch, *, depth=0, special=0, broken=None):
+        task, slot = 0x3200, 0x3100
+        width = 4 if arch == "x86" else 8
+        report = dict(base="0x3000", size="0x1000")
+        if arch == "aarch64":
+            report.update(current_task_base=hex(task), current_task_size="0x4000")
+        symbols = dict(init_task=task, current_task=slot, __rcu_read_lock=0x800, __rcu_read_unlock=0x880)
+        self.calls = []
+
+        def request(op, **kw):
+            nonlocal depth, special
+            if op == "inspect":
+                return {"environment_report": report}
+            if op == "lookup":
+                name = kw["symbol"]
+                return {"found": name != broken, "address": hex(symbols[name])}
+            if op == "read":
+                address = int(kw["address"], 16)
+                if address == slot:
+                    self.assertEqual(kw["size"], width)
+                    return {"bytes_hex": task.to_bytes(width, "little").hex()}
+                self.assertEqual(kw["size"], 4)
+                value = {task + 16: depth, task + 20: special}[address]
+                return {"bytes_hex": value.to_bytes(4, "little").hex()}
+            if op == "invoke":
+                call = kw["invocation"]
+                self.assertEqual(call["abi"], verify_cli.KERNEL_ABI[arch])
+                self.assertEqual(call["arguments"], [])
+                self.calls.append(call["entry"])
+                return {}
+            self.assertEqual(op, "run")
+            if not (broken == "stuck" and len(self.calls) == 3):
+                depth += {"0x800": 1, "0x880": -1}[self.calls[-1]]
+            if broken == "pending" and depth == 2:
+                special = 1
+            return {"reason": "invocation_complete", "invocation": {"value": "0xdeadbeef"}}
+
+        return request
+
+    def test_verifies_each_change_of_the_real_task_not_the_return_register(self):
+        members = [dict(name="rcu_read_lock_nesting", type="int32_t", offset=16, bitOffset=128,
+                        size=4, kind="field"),
+                   dict(name="rcu_read_unlock_special", type="union rcu_special", offset=20,
+                        bitOffset=160, size=4, kind="field")]
+        records = [dict(name="task_struct", origin="btf", size=512, kind="struct", defined=True,
+                        members=members)]
+        for arch in ("x86", "x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                explicit = arch == "x86"
+                result = verify_cli.check_rcu_read(self.guest(arch), arch, None if explicit else records,
+                                                   [16, 20] if explicit else None)
+                self.assertEqual(result["layout"], "explicit" if explicit else "btf")
+                self.assertEqual(result["calls"], 24)
+                self.assertEqual(result["task_source"], "sp_el0" if arch == "aarch64" else "current_task")
+                self.assertEqual(self.calls, sum((["0x800"] * n + ["0x880"] * n for n in (1, 2, 3, 6)), []))
+
+    def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
+        options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
+                                     shadow_call_stack=False, mount_options=False)
+        with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
+            verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
+
+    def test_stops_before_unlock_with_pending_work_and_rejects_inconsistent_layouts(self):
+        for config, count in (({"depth": 1}, 0), ({"special": 1}, 0), ({"broken": "stuck"}, 3),
+                              ({"broken": "pending"}, 4), ({"broken": "__rcu_read_unlock"}, 0)):
+            with self.subTest(config=config):
+                with self.assertRaises(ValueError):
+                    verify_cli.check_rcu_read(self.guest("x86", **config), "x86", None, [16, 20])
+                self.assertEqual(len(self.calls), count)
+        for offsets in ([16, 16], [15, 20], [16, 0xe00]):
+            with self.assertRaises(ValueError):
+                verify_cli.check_rcu_read(self.guest("x86_64"), "x86_64", None, offsets)
+            self.assertEqual(self.calls, [])
+        with (mock.patch.object(sys, "argv", ["verify", "--rcu-offsets", "16", "20", "kernel"]),
+              mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
+              self.assertRaises(SystemExit)):
+            verify_cli.main()
+        self.assertIn("--rcu-offsets requires --rcu-read", errors.getvalue())
+
+
 class KernelDecimalTests(unittest.TestCase):
     def test_requires_a_backend_and_the_kernel_formatter(self):
-        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep"):
+        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read"):
             with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
                   mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
                   self.assertRaises(SystemExit) as exit_code):
