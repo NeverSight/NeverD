@@ -5364,6 +5364,10 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 同时指定 `--backend` 和 `--memory-ops`，脚本会调用镜像中的 `memset`、`memcpy`、`memmove` 和 `memcmp`。四个符号都必须能解析。检查覆盖零长度、未对齐地址、大块清零、两个方向的重叠移动和无符号字节比较。脚本核对整个缓冲区及两端未写入区域，检查返回指针和比较结果的符号。`memory_ops` 按函数给出调用次数。
 
+同时指定 `--backend` 和 `--byte-search`，脚本会调用镜像中的 `memchr`、`memchr_inv` 和 `memscan`，能解析 `bcmp` 时还会验证二进制相等性。检查覆盖首个匹配或不同字节、零长度、未命中时的指针、未对齐缓冲区和内嵌零字节之后的差异。每次调用都核对整个输入区保持不变。
+
+`byte_search.entries` 和 `byte_search.calls` 分别给出地址和调用次数。`byte_search.memscan_low_byte` 表示 `memscan` 比较前是否把第二个参数缩为一个字节。脚本先用大于 255 的正值探测，再用 32 位负值交叉核对，无须提前指定 GKI 版本。
+
 同时指定 `--backend` 和 `--seq-file`，脚本会调用镜像中的 [`seq_file` 写入函数](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c)。镜像必须能解析 `seq_putc` 和 `seq_write`，还需能解析 `seq_puts` 或 [`__seq_puts`](https://github.com/torvalds/linux/blob/v6.12/include/linux/seq_file.h#L110-L121) 中的至少一个。两个字符串入口都存在时会分别测试。脚本逐字节比对结构前缀、输入、输出和两侧的保护字节，覆盖空缓冲区、已满、恰好写满以及空间不足的情况。字符可占用最后一个字节。二进制写入必须多留一个字节，否则返回 −1 并标记溢出，不复制数据。`seq_file` 结果按函数列出调用次数。同一组输入也用于 i386、x86-64、arm64 模块导入测试。
 
 ```sh

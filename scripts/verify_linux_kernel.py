@@ -248,6 +248,67 @@ def check_memory_ops(request, arch):
     return counts
 
 
+def check_byte_search(request, arch):
+    """Check guest pointers, bounded binary comparisons and memscan's int conversion."""
+    entries = {}
+    for name in ("memchr", "memchr_inv", "memscan", "bcmp"):
+        found = request("lookup", instance_id="core", symbol=name)
+        if found["found"]:
+            entries[name] = found["address"]
+    for name in ("memchr", "memchr_inv", "memscan"):
+        require(name in entries, f"missing {name}")
+    counts = dict.fromkeys(entries, 0)
+
+    def invoke(name, data, start, arg, size):
+        other = {"buffer": 0, "offset": arg} if name == "bcmp" else {"value": arg}
+        request("invoke", invocation={
+            "entry": entries[name], "abi": KERNEL_ABI[arch],
+            "limits": {"instructions": 100000, "timeout_microseconds": 10000000},
+            "arguments": [{"buffer": 0, "offset": start}, other, {"value": size}],
+            "buffers": [{"size": len(data), "input_hex": data.hex(), "capture": True}],
+        })
+        event = request("run")
+        require(event.get("reason") == "invocation_complete", event)
+        result = event["invocation"]
+        buffer, = result["buffers"]
+        require(bytes.fromhex(buffer["bytes_hex"]) == data, f"{name} changed its input")
+        counts[name] += 1
+        return int(result["value"], 16), int(buffer["address"], 16)
+
+    def search(name, data, start, byte, size, offset):
+        value, base = invoke(name, data, start, byte, size)
+        expected = 0 if offset is None else base + start + offset
+        require(value == expected, f"{name}({start}, {byte}, {size}) returned {value:#x}, "
+                f"expected {expected:#x}")
+
+    # Some kernels compare a full int. Others first convert it to u8.
+    value, base = invoke("memscan", b"\x00\xa5\x00", 1, 0x1a5, 1)
+    require(value in (base + 1, base + 2), "invalid memscan int probe")
+    low_byte = value == base + 1
+    for size in (0, 1, 3, 7, 8, 15, 16, 31, 32, 63, 64, 65, 257, 1025):
+        start = 1 + size % 17
+        cases = [(None, 0, 0xa5)]
+        if size:
+            cases.extend(((0, 0xff, 0), (size - 1, 0, 0xa5)))
+        for pos, fill, target in cases:
+            payload = bytearray([fill]) * size
+            if pos is not None:
+                payload[pos] = target
+                payload[-1] = target
+            data = bytes([target]) * start + payload + bytes([target])
+            search("memchr", data, start, 0xffffff00 | target, size, pos)
+            search("memchr_inv", data, start, 0x100 | fill, size, pos)
+            end = size if pos is None else pos
+            search("memscan", data, start, target, size, end)
+            search("memscan", data, start, 0xffffff00 | target, size, end if low_byte else size)
+            if "bcmp" in entries:
+                other = bytes([fill]) * (size + 1)
+                value, _ = invoke("bcmp", data + other, start, len(data), size)
+                require(((value & 0xffffffff) == 0) == (pos is None),
+                        f"bcmp returned the wrong equality result for {size} bytes")
+    return {"entries": entries, "calls": counts, "memscan_low_byte": low_byte}
+
+
 def check_seq_file(request, arch):
     """Check seq_file writers against the raw, in-memory guest layout."""
     entries = {}
@@ -738,6 +799,10 @@ def call(cli, directory, options, arch, kernel_config):
     shadow = use_shadow_call_stack(arch, kernel_config, options.shadow_call_stack)
     if shadow:
         config["environment"]["shadow_call_stack"] = True
+    if options.byte_search:
+        # Up to 201 calls share a run budget. Each invocation also has
+        # its own timeout and instruction limit.
+        config["run"]["limits"]["timeout_microseconds"] = options.timeout * 1000000
     if options.mount_options:
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     if options.rcu_read:
@@ -751,13 +816,13 @@ def call(cli, directory, options, arch, kernel_config):
         rcu_records = read_kernel_types(cli, directory / "payload", options.timeout, ["task_struct"])
     measure_ticks = options.ticks or options.interruptible_sleep
     paused = (options.parameters or measure_ticks or options.edge_cases or options.rcu_read or
-              options.bit_counts or options.mount_options or options.memory_ops or
+              options.bit_counts or options.mount_options or options.memory_ops or options.byte_search or
               options.seq_file or options.tty_baud or options.calendar or options.decimal)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or measure_ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
-                                  options.calendar or options.decimal or options.rcu_read):
+                                  options.calendar or options.decimal or options.rcu_read or options.byte_search):
             task_size = 16384
             if options.rcu_read:
                 end = rcu_records[0]["size"] if rcu_records else max(options.rcu_offsets) + 4
@@ -810,6 +875,8 @@ def call(cli, directory, options, arch, kernel_config):
                     checks["bit_counts"] = check_bit_counts(request, arch)
                 if options.memory_ops:
                     checks["memory_ops"] = check_memory_ops(request, arch)
+                if options.byte_search:
+                    checks["byte_search"] = check_byte_search(request, arch)
                 if options.seq_file:
                     checks["seq_file"] = check_seq_file(request, arch)
                 if options.decimal:
@@ -1006,6 +1073,8 @@ def main():
                         help="check guest word boundaries for int_sqrt against Python math.isqrt")
     parser.add_argument("--memory-ops", action="store_true",
                         help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
+    parser.add_argument("--byte-search", action="store_true",
+                        help="check memchr, memchr_inv and memscan, plus bcmp when available")
     parser.add_argument("--decimal", action="store_true",
                         help="check num_to_str with 64-bit inputs, field widths and short buffers")
     parser.add_argument("--tty-baud", action="store_true",
@@ -1040,6 +1109,8 @@ def main():
         parser.error("--shadow-call-stack requires --backend")
     if args.edge_cases and not args.backend:
         parser.error("--edge-cases requires --backend")
+    if args.byte_search and not args.backend:
+        parser.error("--byte-search requires --backend")
     if args.memory_ops and not args.backend:
         parser.error("--memory-ops requires --backend")
     if args.decimal and not args.backend:
