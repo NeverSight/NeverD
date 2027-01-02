@@ -806,6 +806,74 @@ int main(void) {
   }
 }
 
+TEST(HighValueForward, KeepTheByteIndexAfterStructuringTheLoopHeader) {
+  enum Case {
+    Scan,
+    Reversed,
+    OtherTest,
+    Observed,
+    NotAnIndex,
+    OtherUse,
+    OtherStep
+  };
+  for (auto Mode :
+       {Scan, Reversed, OtherTest, Observed, NotAnIndex, OtherUse, OtherStep}) {
+    SCOPED_TRACE(Mode);
+    auto Word = NdType::makeInt(8, false);
+    auto Read = [&] { return HighExpr::makeLoad(frameSlot(16), Word); };
+    auto Index = local(6, Word);
+    Index->Var.SSAVer = 2;
+    auto Test =
+        Mode == OtherTest ? HighExpr::makeLoad(frameSlot(24), Word) : Read();
+    if (Mode == Observed)
+      Test->SourceObservedLoad = true;
+    auto Table = typedParameter(1, Word);
+    auto Offset = Mode == OtherUse ? input() : Index;
+    auto Address = Mode == Reversed ? op(NdOp::INT_ADD, Table, Offset)
+                                    : op(NdOp::INT_ADD, Offset, Table);
+    auto Byte = HighExpr::makeLoad(Address, NdType::makeInt(1, false));
+    HighStmt Visit;
+    Visit.Kind = StmtKind::Call;
+    Visit.CallExpr = HighExpr::makeCall("visit_byte", 0x2100,
+                                        {Mode == NotAnIndex ? Index : Byte});
+    Visit.CallExpr->Type = NdType::makeVoid();
+    auto Next = store(frameSlot(Mode == OtherStep ? 24 : 16),
+                      op(NdOp::INT_ADD, Read(), constant(1)));
+    auto Loop = loop(op(NdOp::INT_LESS, Test, input(), true),
+                     {assign(Index, Read()), Visit, Next});
+    auto F = function("scan_bytes", {store(frameSlot(16), constant(0)), Loop,
+                                     result(Read())});
+    F.FrameSize = 32;
+    F.Params.push_back({"table", Word});
+    CSourceMap Map;
+    auto Source = emit({F}, Arch::X64, &Map);
+    bool Named = Mode == Scan || Mode == Reversed;
+    EXPECT_EQ(!declarationOf(Source, "i").empty(), Named) << Source;
+    if (!Named)
+      continue;
+    auto At = Map.Variables.find({F.Entry, highSourceVariableId(Index->Var)});
+    ASSERT_NE(At, Map.Variables.end());
+    EXPECT_EQ(At->second.Name, "i");
+    EXPECT_FALSE(At->second.Ambiguous);
+    if (Mode != Scan)
+      continue;
+    auto Start = Source.find("/* neverd.entry:");
+    ASSERT_NE(Start, std::string::npos);
+    compileAndRun(R"(
+#include <stdint.h>
+static unsigned seen;
+static void visit_byte(uint8_t v) { seen = 10 * seen + v; }
+)" + Source.substr(Start) +
+                  R"(
+int main(void) {
+  uint8_t bytes[] = { 2, 5, 1 };
+  if (scan_bytes(0, 0) || seen) return 1;
+  return scan_bytes(3, (uintptr_t)bytes) != 3 || seen != 251;
+}
+)");
+  }
+}
+
 TEST(HighValueForward, OutParameterPointersKeepTheirFieldsAcrossSlotUpdates) {
   auto Record = NdType::makeNamedRecord("OUT_RECORD", 12);
   Record->FieldDisplayNames = {"first", "middle", "last"};
