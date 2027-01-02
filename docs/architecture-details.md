@@ -2390,6 +2390,16 @@ dependent view. The writer does not re-lift the callee, print its body, import
 a hidden enum declaration or change argument recovery. An open prototype
 may still need a cast to retain the original integer carrier.
 
+When a selected Win64 caller has a single direct call, the callee can be
+an unsized leaf with no declaration. `bindWin64LoadResult` verifies the
+call target and a complete zero-extending byte or word load through RCX
+into EAX followed by a plain return. The result fits a nonnegative
+`int32_t` even when the caller consumes RAX. This gives the source view a
+pointer argument and a 32-bit return. Parameter inference propagates the
+pointer through an unchanged entry argument, subject to the same index
+and raw-address exclusions as a local load. A caller's byte store alone
+does not establish the callee's result width.
+
 An argument can also name values assigned earlier. Both C writers follow
 a call's parameter back through local copies and joins. For example, when
 `v2` reaches the first parameter of `ExAllocatePool2`, an assignment of
@@ -13700,6 +13710,13 @@ no import prerequisites. Prefix, storage and callee work consume the same
 outer allowance. The resolver keeps the result only in its current query and
 still treats the call as a memory barrier. No dispatcher-wide bound, new CFG
 root, callable ABI, memory effect or native EH result follows from this fact.
+
+Several unsized Win64 leaves can precede the next unwind record. For a
+complete straight-line frameless leaf with no local code references,
+`exploreAddressTakenRoots` ends its ordinary relocation query at the
+decoded return. A global pointer to the next function cannot donate a
+disconnected exit to the current one. A known extent, local reference,
+call, branch or incomplete walk retains the original discovery rules.
 
 Absolute relocation root discovery uses the loader's checked PE32 runtime
 pointer roles across the image. A FuncInfo callback field belongs to its

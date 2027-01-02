@@ -4198,6 +4198,77 @@ void runIntegerReturnSources(Arch Target, std::vector<uint8_t> Bytes,
   }
 }
 
+TEST(ReturnContract, AnOmittedWin64LoadProvesItsResultAndReceiver) {
+  const auto Check = [](std::vector<uint8_t> Leaf, unsigned Width) {
+    SCOPED_TRACE(testing::PrintToString(Leaf));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Base = Image.Entry = CallerEntry;
+    Segment Code;
+    Code.VA = CallerEntry;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    // Keep the same byte store for every callee. Only the callee can tell
+    // whether the full result also fits a nonnegative signed 32-bit value.
+    Code.Data = {0x53, 0x48, 0x83, 0xec, 0x20, // push rbx; sub rsp,32
+                 0x48, 0x89, 0xd3,             // mov rbx,rdx
+                 0xe8, 0x33, 0,    0,    0,    // call entry+64
+                 0x88, 0x03,                   // mov [rbx],al
+                 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xc3};
+    Code.Data.resize(64, 0xcc);
+    Code.Data.insert(Code.Data.end(), Leaf.begin(), Leaf.end());
+    Code.Size = Code.FileSz = Code.Data.size();
+    Image.Segments.push_back(std::move(Code));
+    auto Caller = Symbol::makeFunc(CallerEntry);
+    Caller.Name = "read_field";
+    Image.Symbols.push_back(std::move(Caller));
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {CallerEntry};
+    llvm::LLVMContext Context;
+    auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.HighFuncs.size(), 1u);
+    CEmitterOptions COptions;
+    COptions.Format = Image.Format;
+    COptions.TheArch = Image.Arch;
+    COptions.Image = &Image;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+    OS.flush();
+    ASSERT_EQ(C.find("extern int32_t sub_2040(void*)") != std::string::npos,
+              Width != 0)
+        << C;
+    if (!Width)
+      return;
+    EXPECT_NE(C.find("read_field(void* arg0"), std::string::npos) << C;
+    // Both values have the high bit of the loaded field set. Check the
+    // full returned word independently of the caller's low-byte store.
+    C += R"(
+int32_t sub_2040(void *p) {
+  const uint8_t *b = (const uint8_t *)p;
+  return b[4] + (WIDTH == 2 ? 256 * b[5] : 0);
+}
+int main(void) {
+  uint8_t bytes[6] = {0, 0, 0, 0, 0x81, 0xfe};
+  uint8_t out = 0;
+  uint64_t value = read_field(bytes, &out);
+  return value != (WIDTH == 2 ? 0xfe81 : 0x81) || out != 0x81;
+}
+)";
+    source_call_execution_test::compileAndRun(
+        C, {Width == 2 ? "-DWIDTH=2" : "-DWIDTH=1"});
+  };
+  Check({0x0f, 0xb6, 0x41, 4, 0xc3}, 1);    // movzx eax,byte [rcx+4]
+  Check({0x0f, 0xb7, 0x41, 4, 0xc3}, 2);    // movzx eax,word [rcx+4]
+  Check({0x48, 0x8b, 0x41, 4, 0xc3}, 0);    // mov rax,[rcx+4]
+  Check({0x0f, 0xb6, 0x42, 4, 0xc3}, 0);    // other base
+  Check({0x0f, 0xb6, 0x04, 0x11, 0xc3}, 0); // indexed load
+  Check({0x0f, 0xb6, 0x41, 4, 0x48, 0xf7, 0xd8, 0xc3}, 0); // neg rax
+}
+
 TEST(ReturnContract, BareAArch64ReturnKeepsTheIncomingIntegerArgument) {
   // cbnz w2,bare; cbz w1,ten; mov w0,#15; ret; ten: mov w0,#10; ret; bare: ret
   runIntegerReturnSources(Arch::AArch64,

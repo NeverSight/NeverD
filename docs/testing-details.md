@@ -7938,6 +7938,15 @@ metadata, stack/nonvolatile writes, conditional control flow, no-return calls,
 missing home space, local/interior/continuation targets, non-executable ranges,
 truncation, relocatable input and targets with no callable exit. These run in
 `NeverDImageAnalysisBoundaryTests` and the aggregate lift suite.
+`X64FunctionAddresses.RelocatedNeighbourDoesNotExtendAnUnsizedLeaf` in
+`NeverDImageAnalysisBoundaryTests` separates neighbouring integer and
+floating-point leaves in a compact Win64 unwind index. It also checks
+an explicit extent, a branch and a local address reference.
+`ReturnContract.AnOmittedWin64LoadProvesItsResultAndReceiver` in
+`NeverDReturnContractTests` compiles and runs the selected caller's HighC
+with high-bit-set byte and word inputs. A pointer load, another base, an
+index or a further operation must not acquire the same declaration.
+
 `X64FunctionAddresses.TakingADeclaredDispatchAddressPreservesItsEntry`
 checks that taking a PE64 function's address leaves its existing entry
 evidence intact. The same indirect jump with only a padding guess and
