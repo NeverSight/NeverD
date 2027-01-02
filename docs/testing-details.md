@@ -8346,7 +8346,10 @@ run of `install.sh`.
 
 `NeverDHarness.Handoff` uses a local test conversation to check that
 preview and explicit open are separate, session-scoped operations, including
-records from another run and stale locations. `NeverDGuiNativeUi` clicks a
+records from another run and stale locations. The rename round trip declines
+an extra save after a lost reply, reopens to check the journal receipt, and
+confirms that undo returns its receipt without clearing the Save prompt.
+A staged note still prevents the reviewed undo. `NeverDGuiNativeUi` clicks a
 rendered citation in the compact chat, checks the inline preview and follows
 a verified address back to the workbench, then returns to the draft.
 
