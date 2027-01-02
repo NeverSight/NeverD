@@ -3217,7 +3217,9 @@ Element WorkspaceScreen::render() {
              << TerminalText::tr("R First");
       if (EvidenceNext >= 0)
         keys << TerminalText::tr("N Next");
-      keys << TerminalText::tr("A Attach");
+      // Only an evidence page opened from a draft attachment has a Back action.
+      if (!Back)
+        keys << TerminalText::tr("A Attach");
       for (const auto &key : ReaderKeys) {
         if (!key.enabled())
           continue;
@@ -3235,7 +3237,8 @@ Element WorkspaceScreen::render() {
       }
       // Keep a visible path back to the draft. Long translations of raw
       // data and copy must not displace document navigation or search.
-      auto back = TerminalText::tr("Esc Chat");
+      auto back = Back ? "Esc " + guiText("PathDialog", "Back")
+                       : TerminalText::tr("Esc Chat");
       const int needed = columns(keys.join("  ") + "  " + back);
       const int gap = width < 64 || needed + keys.size() > width ? 2 : 3;
       if (needed > width)
@@ -3749,14 +3752,15 @@ bool WorkspaceScreen::handle(Event event) {
       ReaderTop += PageRows;
     else if (!EvidenceId.isEmpty() && EvidenceNext >= 0 &&
              (event == Event::n || event == Event::N))
-      readEvidence(EvidenceId, EvidenceNext);
+      readEvidence(EvidenceId, EvidenceNext, Back);
     else if (!EvidenceId.isEmpty() && EvidenceOffsets.size() > 1 &&
              (event == Event::p || event == Event::P))
-      readEvidence(EvidenceId, EvidenceOffsets.at(EvidenceOffsets.size() - 2));
+      readEvidence(EvidenceId, EvidenceOffsets.at(EvidenceOffsets.size() - 2),
+                   Back);
     else if (!EvidenceId.isEmpty() && EvidenceOffsets.size() > 1 &&
              (event == Event::r || event == Event::R))
-      readEvidence(EvidenceId);
-    else if (!EvidenceId.isEmpty() &&
+      readEvidence(EvidenceId, 0, Back);
+    else if (!EvidenceId.isEmpty() && !Back &&
              (event == Event::a || event == Event::A)) {
       Client.attachEvidence(EvidenceId, isSide());
       chat();

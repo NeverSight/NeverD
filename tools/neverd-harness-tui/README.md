@@ -94,8 +94,10 @@ Subscriptions manage their own routing.
    one. Esc closes search. Use **A** to attach the displayed evidence to the
    current draft, or Esc to keep reading the chat.
 4. Press **Ctrl-P**, type `/preview` and press Enter. Choose **Draft
-   attachments** to check the evidence ID. Esc returns to the preview,
-   then to the draft. You can also open `/attachments` directly from
+   attachments** to check the evidence ID. Press Enter to read the saved
+   evidence. If several records are attached, select one by ID first.
+   Esc goes back one step at a time, through the attachments and preview
+   to the draft. You can also open `/attachments` directly from
    Ctrl-P. Both commands leave the draft intact. Ask the follow-up and
    press **F5**.
 5. To explore independently, use **Ctrl-B** to open a side chat. While

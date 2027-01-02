@@ -379,9 +379,13 @@ void WorkspaceScreen::evidence(const QString &run) {
   });
 }
 
-void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
-  if (Client.openEvidence(id, offset))
-    showEvidencePage();
+void WorkspaceScreen::readEvidence(const QString &id, qint64 offset,
+                                   Action draftBack) {
+  if (!Client.openEvidence(id, offset))
+    return;
+  EvidencePosition position;
+  position.DraftBack = std::move(draftBack);
+  showEvidencePage(false, std::move(position));
 }
 
 // Inspection has already loaded the record by the time evidenceOpened fires.
@@ -504,6 +508,7 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
           [this, raw, bookmark, preview] {
             evidenceOptions(raw, bookmark(), preview());
           });
+  Back = position.DraftBack;
   EvidenceId = opened;
   // Line::Number counts original lines, independent of pane width and wraps.
   EvidenceHeaderLines = prefix.count('\n');
@@ -648,10 +653,11 @@ void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position,
       record, Client.activeProject().value("objects").toList(), DocumentHeader);
   if (document)
     documentActions(*document, position.Choice);
-  choose(guiText("EvidenceView", "Attach as reference"), [this, id] {
-    Client.attachEvidence(id, isSide());
-    chat();
-  });
+  if (!position.DraftBack)
+    choose(guiText("EvidenceView", "Attach as reference"), [this, id] {
+      Client.attachEvidence(id, isSide());
+      chat();
+    });
   if (!preview.isEmpty())
     choose(guiText("ChatTranscript", "Copy"),
            [this, preview = std::move(preview), back = Back] {
@@ -661,7 +667,7 @@ void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position,
                       !field(record, "representation").startsWith("script-");
   if (native || (document && !document->list() &&
                  record.value("hasDocumentLocation").toBool())) {
-    auto open = [this, id](int choice) {
+    auto open = [this, id, restore = Back](int choice) {
       Client.openEvidenceInGui(id, choice);
       const auto options =
           Client.evidence().value("workbenches").toStringList();
@@ -677,7 +683,7 @@ void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position,
           Client.openEvidenceInGui(id, i);
           chat();
         });
-      Back = [this, id] { readEvidence(id); };
+      Back = restore;
     };
     const auto label =
         field(record, "representation") == "xrefs"

@@ -139,17 +139,37 @@ void WorkspaceScreen::draftAttachments(Action back,
     return;
   }
   const auto title = TerminalText::tr("Draft attachments");
-  if (!imageCount(items)) {
+  // Keep notes searchable as one document. Several evidence records, like
+  // images, need individual rows so the user can choose a specific snapshot.
+  const auto records =
+      std::count_if(items.cbegin(), items.cend(), [](const auto &value) {
+        return field(value.toMap(), "kind") == "evidence";
+      });
+  if (!imageCount(items) && records <= 1) {
     QStringList entries;
+    QString evidence;
     for (const auto &item : items) {
       const auto row = item.toMap();
-      QStringList lines{field(row, "kind") + "  " + field(row, "title"),
-                        field(row, "path"), field(row, "evidenceId"),
-                        field(row, "text")};
+      auto kind = field(row, "kind");
+      if (kind == "evidence") {
+        kind = TerminalText::tr("Evidence");
+        evidence = field(row, "evidenceId");
+      } else if (kind == "selection") {
+        kind = guiText("neverd::harness::HarnessController", "Selected text");
+      }
+      QStringList lines{kind + "  " + field(row, "title"), field(row, "path"),
+                        field(row, "evidenceId"), field(row, "text")};
       lines.removeAll({});
       entries << lines.join("\n");
     }
-    reader(title, entries.join("\n\n"));
+    const auto body = entries.join("\n\n");
+    if (evidence.isEmpty())
+      reader(title, body);
+    else
+      details(
+          title, body, TerminalText::tr("Evidence"), [this, evidence, back] {
+            readEvidence(evidence, 0, [this, back] { draftAttachments(back); });
+          });
     Back = std::move(back);
     return;
   }
@@ -168,9 +188,14 @@ void WorkspaceScreen::draftAttachments(Action back,
              field(row, "width") + "×" + field(row, "height");
     if (row == selected)
       Selected = static_cast<int>(Choices.size());
-    choose(name, [this, row, back] {
-      reference(row, true, [this, row, back] { draftAttachments(back, row); });
-    });
+    auto restore = [this, row, back] { draftAttachments(back, row); };
+    if (kind == "evidence") {
+      const auto id = field(row, "evidenceId");
+      choose(id + "  ·  " + field(row, "title"),
+             [this, id, restore] { readEvidence(id, 0, restore); });
+    } else {
+      choose(name, [this, row, restore] { reference(row, true, restore); });
+    }
   }
 }
 
@@ -242,8 +267,9 @@ void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
            Back = reopen;
          });
   if (!evidence.isEmpty())
-    choose(TerminalText::tr("Evidence"),
-           [this, evidence] { readEvidence(evidence); });
+    choose(TerminalText::tr("Evidence"), [this, evidence, draft, reopen] {
+      readEvidence(evidence, 0, draft ? Action(reopen) : Action{});
+    });
   if (field(row, "kind") == "file" && !path.isEmpty())
     choose(guiText("EditorWorkspace", "Open file"),
            [this, path] { openLocation(path, false); });
@@ -389,7 +415,12 @@ void WorkspaceScreen::previewReport(QVariantMap snapshot) {
   rows << usageSummary(data.value("sessionTotals").toMap()) << "";
   for (const auto &item : snapshot.value("entries").toList()) {
     const auto row = item.toMap();
-    rows << "#" + field(row, "number") + "  ·  " + field(row, "kind") + "\n" +
+    const auto kind = field(row, "kind");
+    const auto label =
+        kind == "request" ? guiText("ContextMeter", "Earlier request")
+        : kind == "edit"  ? guiText("ContextMeter", "Active edit")
+                          : guiText("ContextMeter", "Transcript only");
+    rows << "#" + field(row, "number") + "  ·  " + label + "\n" +
                 field(row, "excerpt");
   }
   details(guiText("ContextMeter", "Next message context"), rows.join("\n"),

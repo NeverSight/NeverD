@@ -131,6 +131,8 @@ struct EvidencePosition {
   qsizetype Raw = 0, Formatted = 0;
   size_t Row = 0;
   int Choice = -1;
+  // Reopening a page or switching its presentation keeps the originating row.
+  std::function<void()> DraftBack;
 };
 
 struct LocatedPassage {
@@ -442,7 +444,8 @@ private:
   void activity();
   void evidence(const QString &run = {});
   void evidenceTurns();
-  void readEvidence(const QString &id, qint64 offset = 0);
+  void readEvidence(const QString &id, qint64 offset = 0,
+                    Action draftBack = {});
   void showEvidencePage(bool raw = false, EvidencePosition position = {});
   void wrapReader(int width);
   void approvals();

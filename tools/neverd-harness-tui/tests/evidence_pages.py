@@ -65,6 +65,26 @@ def exercise(tui, cli, root, server):
         view.expect("Last page", "LAST page payload")
         view.write(b"r")
         view.expect(f"Bytes 1–{len(first)}", "FIRST 0001")
+        # The same saved record is already attached to this draft. Byte navigation
+        # must preserve the route back to its attachment, not reattach the record.
+        view.write(b"\x1b")
+        view.expect("1 attached", "F4 Evidence")
+        view.write(b"\x10/attachments\r")
+        view.expect("Draft attachments", evidence_id, "Enter Evidence")
+        view.write(b"\r")
+        view.expect("FIRST 0001", "Esc Back", absent=("A Attach",))
+        view.write(b"n")
+        view.expect(middle_range, "MIDDLE 0001", "Esc Back")
+        view.write(b"n")
+        view.expect("LAST page payload", "Esc Back")
+        view.write(b"p")
+        view.expect(middle_range, "MIDDLE 0001", "Esc Back")
+        view.write(b"r")
+        view.expect("FIRST 0001", "Esc Back", absent=("A Attach",))
+        view.write(b"\x1b")
+        view.expect("Draft attachments", evidence_id)
+        view.write(b"\x1b")
+        view.expect("1 attached", "COPPER noted.")
         view.quit()
     assert len(server.requests) == 1, "Reading saved evidence started a model request"
 

@@ -433,12 +433,21 @@ def exercise(tui, cli, root, server):
         reopened.expect("Next message context", "Measured after the first request",
                         "Draft attachments", "Context timeline")
         reopened.write(b"\r")
-        report = reopened.expect("Context · Not measured yet", "Verified outputs")
+        report = reopened.expect("Context · Not measured yet", "Verified outputs", "Earlier request")
         assert "Next input estimate" not in report and "Compactions:" not in report, report
         reopened.write(b"\x1b")
         reopened.expect("Draft attachments", "Context timeline")
         reopened.write(b"\x1b[B\r")
-        reopened.expect("Draft attachments", evidence_id)
+        reopened.expect("Draft attachments", evidence_id, "Enter Evidence")
+        reopened.write(b"\r")
+        reopened.expect(SAMPLE_INSTRUCTION, evidence_id, "Esc Back", absent=("A Attach",))
+        # The page and its options must not offer a second copy of this reference.
+        reopened.write(b"a\r")
+        reopened.expect("Function evidence", "Change review", absent=("Attach as reference",))
+        reopened.write(b"\x1b")
+        reopened.expect(SAMPLE_INSTRUCTION, evidence_id, "Esc Back", absent=("A Attach",))
+        reopened.write(b"\x1b")
+        reopened.expect("Draft attachments", evidence_id, "Enter Evidence")
         reopened.write(b"\x1b")
         reopened.expect("Context timeline", "Draft attachments", absent=(evidence_id,))
         # Escape returned to the same row. Enter should reopen its evidence.
@@ -457,6 +466,8 @@ def exercise(tui, cli, root, server):
         assert workspace.state["draft"] == "Saved\nline two."
         assert [row["evidenceId"] for row in workspace.state["draftContext"]] == [evidence_id]
         assert len(server.requests) == 4
+        print("Opened the attached evidence from the preview and returned to the same draft "
+              "without duplicating it.", flush=True)
     finally:
         workspace.close()
     print("Unconfigured profile reopened evidence and kept the unsent draft at provider setup.", flush=True)
