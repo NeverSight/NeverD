@@ -5386,7 +5386,9 @@ void HighCWriter::collectValueForward(
       if (SourceNamed)
         continue;
     }
-    if (Stmt->IsPhiCopy || Stmt->KeepsName)
+    if (Stmt->IsPhiCopy || Stmt->KeepsName ||
+        (Stmt->Dst->Var.Kind == MedVar::Temp &&
+         LoopIndexNames.count({Stmt->Dst->Var.Id, Stmt->Dst->Var.SSAVer})))
       continue;
     if (LocalOnly) {
       // Large functions keep the bounded case of a direct call followed by
@@ -7694,30 +7696,15 @@ static llvm::ArrayRef<HighStmt> callRegisterScrub(HighCWriter &W,
 
 // Name the scalar snapshot used by a loop test, not the backing
 // storage. The slot can change between reads; keep every memory access.
-static const MedVar *testedIndex(const HighStmt &Loop) {
-  if (Loop.Kind != StmtKind::While ||
-      (Loop.Cond &&
-       (Loop.Cond->Kind != ExprKind::Const || !Loop.Cond->ConstVal)) ||
-      Loop.Body.size() < 3 || Loop.Body.back().Kind != StmtKind::Break)
-    return nullptr;
-  const auto &Test = Loop.Body[Loop.Body.size() - 2];
-  if (Test.Kind != StmtKind::IfElse || !Test.Cond ||
-      Test.Cond->Kind != ExprKind::BinOp ||
-      (Test.Cond->Op != NdOp::INT_SLESSEQUAL &&
-       Test.Cond->Op != NdOp::INT_LESSEQUAL) ||
-      Test.ElseBody.size() < 2 ||
-      Test.ElseBody.back().Kind != StmtKind::Continue)
-    return nullptr;
-  const auto &Value = Test.Cond->Operands[1];
+static const MedVar *counterSnapshot(const ExprPtr &Value, const HighStmt &Step,
+                                     llvm::ArrayRef<HighStmt> Prefix,
+                                     const ExprPtr &Head) {
   if (Value->Kind != ExprKind::Var || Value->Var.Kind != MedVar::Temp ||
       Value->Var.RenameTag >= 0 || !Value->Type ||
       Value->Type->Kind != NdTypeKind::Int ||
       (Value->Var.Size != 4 && Value->Var.Size != 8) ||
       Value->Type->Size != Value->Var.Size)
     return nullptr;
-  // Only the continuing arm advances the counter. Its load need not
-  // have the same value as the one at the head.
-  const auto &Step = Test.ElseBody[Test.ElseBody.size() - 2];
   if (Step.Kind != StmtKind::Store || Step.ObservedStore ||
       Step.MemoryOrdering != NdMemoryOrdering::None ||
       Step.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -7752,9 +7739,10 @@ static const MedVar *testedIndex(const HighStmt &Loop) {
            A->Var.Size == Base->Var.Size && D->Kind == ExprKind::Const &&
            D->ConstVal == At->ConstVal;
   };
-  if (!ReadsIndex(Step.StoreVal->Operands.front()))
+  if (!ReadsIndex(Step.StoreVal->Operands.front()) ||
+      (Head && !ReadsIndex(Head)))
     return nullptr;
-  for (const auto &S : llvm::ArrayRef(Loop.Body).drop_back(2)) {
+  for (const auto &S : Prefix) {
     if (S.Kind == StmtKind::Block && S.Body.empty())
       continue;
     if (S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var)
@@ -7766,6 +7754,63 @@ static const MedVar *testedIndex(const HighStmt &Loop) {
                  : nullptr;
   }
   return nullptr;
+}
+
+static const MedVar *testedIndex(const HighCWriter &W, const HighStmt &Loop) {
+  // A structured loop can already put the test in its header.
+  // Give the body snapshot a name only if the test, the copy and
+  // the increment all read the same word. Never substitute the
+  // test for a reload after the call.
+  if (Loop.Kind == StmtKind::While && Loop.Cond &&
+      Loop.Cond->Kind == ExprKind::BinOp &&
+      (Loop.Cond->Op == NdOp::INT_SLESS || Loop.Cond->Op == NdOp::INT_LESS) &&
+      Loop.Body.size() >= 3) {
+    auto Work = llvm::ArrayRef(Loop.Body).drop_back();
+    while (!Work.empty() && Work.front().Kind == StmtKind::Block &&
+           Work.front().Body.empty())
+      Work = Work.drop_front();
+    if (Work.size() != 2 || Work.front().Kind != StmtKind::Assign ||
+        !Work.front().Dst)
+      return nullptr;
+    const auto *Call = stmtCallExpr(Work.back());
+    if (!Call)
+      return nullptr;
+    const auto *Index =
+        counterSnapshot(Work.front().Dst, Loop.Body.back(), Work.take_front(),
+                        Loop.Cond->Operands[0]);
+    if (!Index)
+      return nullptr;
+    auto IndexedLoad = [&](const ExprPtr &Arg) {
+      const auto *E = W.unwrapIntegerView(Arg.get());
+      if (!E || E->Kind != ExprKind::Load)
+        return false;
+      const auto &Addr = E->Operands.front();
+      if (Addr->Kind != ExprKind::BinOp || Addr->Op != NdOp::INT_ADD)
+        return false;
+      return llvm::any_of(Addr->Operands, [&](const ExprPtr &Term) {
+        return Term->Kind == ExprKind::Var && Term->Var.Size == Index->Size &&
+               highSourceLocalIdentity(Term->Var) ==
+                   highSourceLocalIdentity(*Index);
+      });
+    };
+    return llvm::any_of(Call->Operands, IndexedLoad) ? Index : nullptr;
+  }
+  if (Loop.Kind != StmtKind::While ||
+      (Loop.Cond &&
+       (Loop.Cond->Kind != ExprKind::Const || !Loop.Cond->ConstVal)) ||
+      Loop.Body.size() < 3 || Loop.Body.back().Kind != StmtKind::Break)
+    return nullptr;
+  const auto &Test = Loop.Body[Loop.Body.size() - 2];
+  if (Test.Kind != StmtKind::IfElse || !Test.Cond ||
+      Test.Cond->Kind != ExprKind::BinOp ||
+      (Test.Cond->Op != NdOp::INT_SLESSEQUAL &&
+       Test.Cond->Op != NdOp::INT_LESSEQUAL) ||
+      Test.ElseBody.size() < 2 ||
+      Test.ElseBody.back().Kind != StmtKind::Continue)
+    return nullptr;
+  return counterSnapshot(Test.Cond->Operands[1],
+                         Test.ElseBody[Test.ElseBody.size() - 2],
+                         llvm::ArrayRef(Loop.Body).drop_back(2), nullptr);
 }
 
 void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
@@ -7875,7 +7920,7 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   // Settle the spelling before collecting any source-map uses.
   if (!Opts.FrameVariables || Opts.FrameVariables->empty())
     walkStmts(Func.Body, [&](const HighStmt &S) {
-      if (auto *Index = testedIndex(S); Index && !debugFunction(Func)) {
+      if (auto *Index = testedIndex(*this, S); Index && !debugFunction(Func)) {
         auto [It, Inserted] =
             LoopIndexNames.try_emplace(std::pair{Index->Id, Index->SSAVer});
         if (Inserted)
