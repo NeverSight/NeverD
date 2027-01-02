@@ -31,6 +31,20 @@ llvm::Error decode(const j::Object &O, GPIOTransaction &T, Owners &Live,
     return Function.takeError();
   T.Function = std::move(*Function);
   llvm::StringRef Op = T.Function;
+  if (Op == "gpiochip_get_data") {
+    if (auto E = keys(O, {"op", "chip", "data"}))
+      return E;
+    if (auto E = positive(O, "chip", T.Chip, MaxHandle))
+      return E;
+    auto Data = number(O.get("data"), "data");
+    if (!Data)
+      return Data.takeError();
+    if (*Data > MaxHandle)
+      return failure("invalid GPIO chip data");
+    T.Data = *Data;
+    T.Operation = Kind::ChipData;
+    return llvm::Error::success();
+  }
   const bool Managed = Op.consume_front("devm_");
   if (Managed && !Op.starts_with("gpiod_get") && Op != "gpiod_put")
     return failure("unsupported managed GPIO operation");
@@ -176,7 +190,11 @@ llvm::Error KernelServices::gpioCall(ExecutionBackend &CPU,
     return failure("unexpected GPIO operation: " + Name);
   uint64_t Result = uint64_t(0) - T.Error;
   bool Returns = true;
-  if (T.Operation == Kind::Get) {
+  if (T.Operation == Kind::ChipData) {
+    if (Args[0] != T.Chip)
+      return failure("GPIO chip mismatch");
+    Result = T.Data;
+  } else if (T.Operation == Kind::Get) {
     if (Args[0] != T.Device || (!Args[1]) != T.Connection.empty())
       return failure("GPIO device or connection mismatch");
     if (Args[1]) {

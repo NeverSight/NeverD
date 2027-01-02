@@ -6845,6 +6845,51 @@ TEST_P(LinuxKernelExecution, GPIOTransactionsCheckLifetimeAndABI) {
 TEST_P(LinuxI386Execution, GPIOTransactionsCheckLifetimeAndABI) { checkGPIO(); }
 
 void LinuxKernelExecution::checkGPIO() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Chip = I386 ? "0xABCDEF00" : "0x123456ABCDEF00";
+  const std::string Data = I386 ? "0x87654321" : "0x12345687654321";
+  const std::string ChipOp =
+      R"({"op":"gpiochip_get_data","chip":")" + Chip + R"(","data":)";
+  auto ChipFields = [&](const std::string &Rows) {
+    return R"(,"symbol":"guest_gpio_data","arguments":[")" + Chip +
+           R"("],"gpio":[)" + Rows + "]";
+  };
+  for (auto File : {"gpio-O0.ko", "gpio-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene =
+        create(File, ChipFields(ChipOp + "0}," + ChipOp + "\"" + Data + "\"}"));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), Data);
+    auto *State = Root.getObject("gpio");
+    ASSERT_TRUE(State);
+    EXPECT_EQ(State->getString("consumed"), "0x2");
+    EXPECT_EQ(State->getString("live"), "0x0");
+
+    auto Wrong = create(
+        File, ChipFields(R"({"op":"gpiochip_get_data","chip":7,"data":0})"));
+    ASSERT_TRUE(bool(Wrong)) << llvm::toString(Wrong.takeError());
+    auto Failed = llvm::cantFail(Wrong->Run->run());
+    EXPECT_EQ(Failed.State, ExecutionRunState::Failed);
+    EXPECT_NE(Failed.Diagnostic.find("GPIO chip mismatch"), std::string::npos);
+    auto After = report(*Wrong);
+    EXPECT_EQ(After.getAsObject()->getObject("gpio")->getString("consumed"),
+              "0x0");
+  }
+  for (auto Row :
+       {R"({"op":"gpiochip_get_data","chip":0,"data":0})",
+        R"({"op":"gpiochip_get_data","chip":7})",
+        R"({"op":"gpiochip_get_data","chip":7,"data":true})",
+        R"({"op":"gpiochip_get_data","chip":7,"data":"0xFFFFFFFFFFFFFFFF"})",
+        R"({"op":"gpiochip_get_data","chip":7,"data":0,"descriptor":5})"}) {
+    auto Bad = create("gpio-O0.ko", ChipFields(Row));
+    ASSERT_FALSE(bool(Bad)) << Row;
+    llvm::consumeError(Bad.takeError());
+  }
+
   auto Create = [&](const char *File, const std::string &Rows) {
     return create(File,
                   R"(,"symbol":"guest_gpio","arguments":["0x1230"],"gpio":[)" +

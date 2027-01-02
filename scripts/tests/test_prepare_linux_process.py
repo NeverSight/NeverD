@@ -5054,6 +5054,24 @@ class ModuleImageTests(unittest.TestCase):
                     module_options(kernel, module, {"environment": {
                         "clocks": dict(clocks, initial=invalid)}})
 
+    def test_gpio_chip_data_does_not_change_consumer_ownership(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+            chip = dict(op="gpiochip_get_data", chip=hex(maximum), data=0)
+            get = dict(op="gpiod_get", device=7, flags=1, descriptor=8)
+            put = dict(op="gpiod_put", descriptor=8)
+            rows = [chip, get, dict(chip, data=hex(maximum)), put]
+            ready = module_options(kernel, module, {"environment": {"gpio": rows}})
+            self.assertEqual(ready["environment"]["gpio"], rows)
+            for bad in (dict(chip, chip=0), dict(chip, data=True),
+                        dict(chip, data=maximum + 1), dict(chip, chip=maximum + 1),
+                        dict(chip, errno=0), dict(chip, op="devm_gpiochip_get_data"),
+                        dict(op="gpiochip_get_data", chip=1)):
+                with self.assertRaisesRegex(ValueError, "gpio"):
+                    module_options(kernel, module, {"environment": {"gpio": [bad]}})
+
     def test_module_gpio_validates_operation_and_descriptor_lifetime(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

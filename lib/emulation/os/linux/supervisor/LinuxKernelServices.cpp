@@ -143,7 +143,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       !Clocks.Transactions.empty() &&
       (Name.starts_with("clk_") || Name.starts_with("devm_clk_"));
   const bool GPIOAccess = !GPIO.empty() && (Name.starts_with("gpiod_") ||
-                                            Name.starts_with("devm_gpiod_"));
+                                            Name.starts_with("devm_gpiod_") ||
+                                            Name == "gpiochip_get_data");
   const bool RegisterAccess = !Regmap.empty() && Name.starts_with("regmap_");
   const bool I2CAccess =
       !I2C.empty() && (Name == "i2c_transfer" || Name == "__i2c_transfer" ||

@@ -541,10 +541,11 @@ llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
 /// One GPIO consumer call. Descriptor values are opaque guest identities,
 /// scoped to the acquisition and release operations in this stream.
 struct GPIOTransaction {
-  enum class Kind { Get, Put, Read, Write, Input, Output, IRQ };
+  enum class Kind { Get, Put, Read, Write, Input, Output, IRQ, ChipData };
   Kind Operation = Kind::Get;
   std::string Function, Connection;
   uint64_t Device = 0, Descriptor = 0;
+  uint64_t Chip = 0, Data = 0;
   uint32_t Index = 0, Flags = 0, Value = 0, Error = 0;
   bool ReturnsStatus = false;
 };

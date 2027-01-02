@@ -2968,6 +2968,8 @@ i386、x86-64 和 arm64 上的独立模块可以按顺序核对 1 至 4096 次 G
 
 除 [`gpiod_put(NULL)`](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib.c) 外，后续操作必须指定仍然有效的 `descriptor`。空指针清理写成 `{"op":"gpiod_put","descriptor":0}`，消耗一次调用，存活计数不变。`gpiod_direction_input` 和 `gpiod_direction_output` 要求填写 `errno`，成功时为 0。输出方向还要填写 `value`。`gpiod_get_value`、`gpiod_set_value` 及其 `_cansleep` 变体使用逻辑值 0 或 1。读取失败时省略 `value`。写入时按函数原型决定是否填写 `errno`，[返回 void](https://github.com/torvalds/linux/blob/v6.1/include/linux/gpio/consumer.h#L87-L114) 时省略，[返回 int](https://github.com/torvalds/linux/blob/v6.18/include/linux/gpio/consumer.h#L90-L115) 时填写。`gpiod_to_irq` 成功时填写有符号 32 位正整数 `value`，失败时填写正数 `errno`。普通描述符用 `gpiod_put` 释放，托管描述符用 `devm_gpiod_put` 并核对原 `device`。
 
+驱动还可以读取 [GPIO 控制器的私有数据](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib.c#L787-L791)。在 `gpio` 中加入 `{"op":"gpiochip_get_data","chip":"0x1230","data":"0x8010"}`。非零的 `chip` 必须匹配调用参数。显式填写 `data`，空指针填 0。两者都必须符合来宾指针宽度并避开错误指针区间。该调用返回记录的数据指针，不会获取或释放线路描述符。若驱动要解引用此指针，应在对应地址提供可读的来宾内存。
+
 报告中的 `gpio` 给出记录总数 `transactions`、已消费数 `consumed` 和仍然有效的描述符数 `live`。调用不符时停止，保留未匹配的记录。该模型不自动拆除设备，不模拟电气状态，也不访问宿主 GPIO 线路。
 
 ### 核对中断注册与释放

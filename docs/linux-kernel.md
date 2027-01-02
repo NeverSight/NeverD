@@ -2000,7 +2000,7 @@ functions never service a call.
 | `__pm_runtime_*` and `pm_runtime_*` | [Replay runtime PM calls](#replay-runtime-pm-calls) |
 | `reset_control_*`, `__reset_control_get` and `__devm_reset_control_get` | [Replay reset control calls](#replay-reset-control-calls) |
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
-| `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
+| `gpiochip_get_data`, `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | [GPIO chip data and consumer descriptors](#replay-a-gpio-consumer) |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
 | `i2c_transfer`, `__i2c_transfer` and `i2c_transfer_buffer_flags` | [Combined I²C messages, partial completions and single-buffer transfers](#replay-i2c-message-transfers) |
@@ -5496,6 +5496,15 @@ and supply it for the [int interface](https://github.com/torvalds/linux/blob/v6.
 `gpiod_to_irq` takes a positive signed 32-bit `value` on success or a
 positive `errno` on failure. Use `gpiod_put` for an unmanaged descriptor
 and `devm_gpiod_put` with the original `device` for a managed one.
+
+A controller may also look up its
+[private data](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib.c#L787-L791).
+Record `{"op":"gpiochip_get_data","chip":"0x1230","data":"0x8010"}`
+as one `gpio` row. The nonzero `chip` must match the argument. Supply
+`data` explicitly, using zero for null. Both must fit the guest pointer
+width and stay outside the error range. The call returns the recorded
+value without acquiring or releasing a descriptor. If the driver
+dereferences it, supply readable guest storage at that address.
 
 The `gpio` report counts `transactions`, `consumed` and `live` descriptors.
 Mismatches stop before consumption. There is no automatic device teardown,

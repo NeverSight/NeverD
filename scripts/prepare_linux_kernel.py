@@ -1541,6 +1541,11 @@ def check_gpio(arch, rows):
             return n
 
         require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        if row["op"] == "gpiochip_get_data":
+            require(row.keys() == {"op", "chip", "data"})
+            number("chip")
+            number("data", low=0)
+            continue
         managed = row["op"].startswith("devm_")
         op = row["op"].removeprefix("devm_")
         error = number("errno", 4095, 0) if "errno" in row else 0

@@ -9,6 +9,15 @@ section(".modinfo") static const
     char info[] = "vermagic=6.12.0-neverd\0name=guest_gpio\0depends=";
 section(".gnu.linkonce.this_module") Word descriptor;
 
+struct Chip;
+extern void *gpiochip_get_data(struct Chip *);
+
+Word guest_gpio_data(struct Chip *chip) {
+  if (gpiochip_get_data(chip))
+    return 1;
+  return (Word)gpiochip_get_data(chip);
+}
+
 struct Device;
 struct Line;
 extern struct Line *devm_gpiod_get_index_optional(struct Device *, const char *,
