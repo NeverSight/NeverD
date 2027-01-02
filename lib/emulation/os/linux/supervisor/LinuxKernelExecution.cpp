@@ -119,6 +119,7 @@ struct Configuration {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelDMABuffers DMABuffers;
   KernelDMAMasks DMAMasks;
   KernelPCIRegions PCIRegions;
   KernelPCIDevice PCIDevice;
@@ -277,6 +278,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "runtime_pm",
                          "reset_controls",
                          "clocks",
+                         "dma_buffers",
                          "dma_masks",
                          "pci_regions",
                          "pci_device",
@@ -664,6 +666,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "runtime_pm",
                            "reset_controls",
                            "clocks",
+                           "dma_buffers",
                            "dma_masks",
                            "pci_regions",
                            "pci_device",
@@ -1258,6 +1261,19 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return Ports.takeError();
     C.Ports = std::move(*Ports);
   }
+  if (const auto *V = O->get("dma_buffers")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty() || !C.HeapSize)
+      return failure("dma_buffers requires a standalone module and heap");
+    if (!C.KernelPageSize)
+      return failure("dma_buffers requires kernel_page_size on arm64");
+    auto Buffers = KernelDMABuffers::decode(*V, I386, *C.KernelPageSize);
+    if (!Buffers)
+      return Buffers.takeError();
+    if (!C.DMAMasks.Transactions.empty() &&
+        C.DMAMasks.Narrow != Buffers->Narrow)
+      return failure("dma_buffers and dma_masks disagree on address_bits");
+    C.DMABuffers = std::move(*Buffers);
+  }
   if (const auto *V = O->get("io_mappings")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("io_mappings requires a module without kernel_id");
@@ -1622,6 +1638,12 @@ struct Observation {
                               {"prepared", hex(C.Current.Prepared)},
                               {"enabled", hex(C.Current.Enabled)}};
     }
+    if (const auto &B = Services.DMABuffers; !B.Requests.empty())
+      O["dma_buffers"] = j::Object{{"allocations", hex(B.Requests.size())},
+                                   {"consumed", hex(B.Next)},
+                                   {"failed", hex(B.Failures)},
+                                   {"freed", hex(B.Freed)},
+                                   {"live", hex(B.Live.size())}};
     if (!Services.DMAMasks.Transactions.empty())
       O["dma_masks"] = j::Object{
           {"transactions", hex(Services.DMAMasks.Transactions.size())},
@@ -1952,6 +1974,7 @@ public:
     State->Services.RuntimePM = std::move(Config.RuntimePM);
     State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
+    State->Services.DMABuffers = std::move(Config.DMABuffers);
     State->Services.DMAMasks = std::move(Config.DMAMasks);
     State->Services.PCIRegions = std::move(Config.PCIRegions);
     State->Services.PCIDevice = std::move(Config.PCIDevice);

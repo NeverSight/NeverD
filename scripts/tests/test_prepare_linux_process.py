@@ -5192,6 +5192,39 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "pci_regions"):
                     module_options(kernel, module, {"environment": {"pci_regions": bad}})
 
+    def test_dma_buffers_check_page_alignment_and_preserve_a_zero_handle(self):
+        for arch, bits in (("x86", 32), ("x86", 64), ("x86_64", 64), ("aarch64", 64)):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            row = dict(device="0x20010000", size=4097, gfp="0xcc0", handle=0)
+            heap = dict(size=131072, fill=165)
+            env = dict(heap=heap, dma_buffers=dict(allocations=[row, dict(row, handle=None)]))
+            if arch == "aarch64":
+                with self.assertRaisesRegex(ValueError, "kernel_page_size"):
+                    module_options(kernel, module, {"environment": dict(env, dma_buffers=dict(env["dma_buffers"], address_bits=bits))})
+                kernel["linux_arm64_image"] = {"page_size": 16384}
+            table = dict(arch=arch, imports=[dict(name="dma_alloc_attrs", kind="function", branches=1)])
+            self.assertEqual(set(driver_types(env, arch, lambda: table)), {"device", "scatterlist"})
+            query = dict(driver_reader=lambda: dict(dma_masks=dict(address_bits=bits)),
+                         driver_objects=lambda _: None)
+            ready = module_options(kernel, module, {"environment": env}, **query)
+            self.assertEqual(ready["environment"]["dma_buffers"], dict(env["dma_buffers"], address_bits=bits))
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(table, imports=[]))
+            policy = dict(env["dma_buffers"], address_bits=bits)
+            with self.assertRaisesRegex(ValueError, "heap"):
+                module_options(kernel, module, {"environment": dict(dma_buffers=policy)})
+            wrong = dict(env, dma_buffers=dict(policy, address_bits=32 if bits == 64 else 64))
+            with self.assertRaisesRegex(ValueError, "dma_buffers"):
+                module_options(kernel, module, {"environment": wrong}, **query)
+            for invalid in (dict(row, device=0), dict(row, size=0), dict(row, device=3),
+                            dict(row, gfp=1 << 32), dict(row, handle=4096), dict(row, handle=1 << bits),
+                            dict(row, handle=False), dict(row, extra=1), dict(size=1, device=8, gfp=0)):
+                with self.assertRaisesRegex(ValueError, "dma_buffers"):
+                    module_options(kernel, module, {"environment": dict(env, dma_buffers=dict(policy, allocations=[invalid]))})
+            with self.assertRaisesRegex(ValueError, "dma_buffers"):
+                module_options(kernel, module, {"environment": dict(env, dma_buffers=policy)}, kernel_id="base")
+
     def test_dma_masks_use_a_pointer_and_a_separate_guest_address_width(self):
         def field(name, spelling, size, offset):
             return dict(kind="field", name=name, type=spelling, size=size, offset=offset, bitOffset=8 * offset)

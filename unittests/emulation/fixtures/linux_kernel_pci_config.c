@@ -270,3 +270,62 @@ Word guest_dma_masks(unsigned char *dev, Word bits, Word bad) {
     return 5;
   return 42;
 }
+
+extern void *dma_alloc_attrs(void *, Word, void *, unsigned, Word);
+extern void dma_free_attrs(void *, Word, void *, Mask, Word);
+#if defined(__i386__)
+extern void free32(void *, Word, void *, unsigned,
+                   Word) __asm__("dma_free_attrs");
+#endif
+extern void kfree(void *);
+
+static void release_dma(void *dev, Word size, void *p, Mask handle, Word bits,
+                        Word attrs) {
+#if defined(__i386__)
+  if (bits == 32) {
+    free32(dev, size, p, (unsigned)handle, attrs);
+    return;
+  }
+#endif
+  dma_free_attrs(dev, size, p, handle, attrs);
+}
+
+Word guest_dma_buffers(void *dev, Word bits, Word bad) {
+  const Mask marker = 0xa5a5a5a5a5a5a5a5ULL;
+  Mask slot[3] = {marker, marker, marker};
+  unsigned char *p = dma_alloc_attrs(dev, 71, bad == 1 ? (void *)8 : slot + 1,
+                                     0xcc0, bad == 2);
+  Mask h = bits == 32 ? (unsigned)slot[1] : slot[1];
+  if (!p || ((Word)p & 4095) || slot[0] != marker || slot[2] != marker ||
+      (bits == 32 && (slot[1] >> 32) != 0xa5a5a5a5U))
+    return 1;
+  for (unsigned i = 0; i < 71; i++)
+    if (p[i])
+      return 2;
+  p[0] = 0x5a;
+  slot[1] = marker;
+  if (dma_alloc_attrs(dev, 39, slot + 1, 0xcc0, 0) || slot[1] != marker ||
+      p[0] != 0x5a)
+    return 3;
+  if (bad == 3) {
+    kfree(p);
+    return 4;
+  }
+  if (bad == 4) {
+    dma_alloc_attrs(dev, 4097, slot + 1, 0xcc0, 0);
+    return 5;
+  }
+  release_dma(bad == 5 ? (void *)((Word)dev + 8) : dev, bad == 6 ? 72 : 71,
+              bad == 7 ? p + 1 : p, bad == 8 ? h + 1 : h, bits, bad == 9);
+  if (bad == 10) {
+    release_dma(dev, 71, p, h, bits, 0);
+    return 6;
+  }
+  unsigned char *again = dma_alloc_attrs(dev, 4097, slot + 1, 0xcc0, 0);
+  Mask next = bits == 32 ? (unsigned)slot[1] : slot[1];
+  if (again != p || next != h || again[0] || again[4096])
+    return 7;
+  again[4096] = 0x5a;
+  release_dma(dev, 4097, again, next, bits, 0);
+  return 42;
+}

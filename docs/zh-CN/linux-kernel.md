@@ -5089,6 +5089,38 @@ python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
 
 报告给出 `transactions`、`consumed` 和 `errors`。该模型只处理掩码协商，不执行 DMA 传输、IOMMU 映射、缓存同步或宿主硬件操作。
 
+### 分配和释放一致性 DMA 缓冲区
+
+i386、x86-64 和 arm64 独立模块可以同时使用 `dma_buffers` 和 `heap`。将上面的任一 PCI 测试模块绑定为 `demo`。示例检查缓冲区清零、申请失败、释放后复用和总线地址宽度，成功时返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_dma_buffers",
+    "heap": {"size": 131072, "fill": 165},
+    "kernel_page_size": 4096,
+    "arguments": ["0x20010000", 64, 0],
+    "dma_buffers": {
+      "address_bits": 64,
+      "allocations": [
+        {"device":"0x20010000","size":71,"gfp":"0xcc0","handle":"0x123400000000"},
+        {"device":"0x20010000","size":39,"gfp":"0xcc0","handle":null},
+        {"device":"0x20010000","size":4097,"gfp":"0xcc0","handle":"0x123400000000"}
+      ]
+    }
+  }
+}
+```
+
+为 [`dma_alloc_attrs` 和 `dma_free_attrs`](https://github.com/torvalds/linux/blob/v6.12/kernel/dma/mapping.c#L545-L601) 提供 1 至 4,096 条顺序排列的 `allocations`。每次分配核对客户机 `device`、请求字节数 `size` 和 32 位 `gfp` 标志。两种调用的属性参数都必须为零。句柄为 `null` 时返回空指针，并保留输出槽原值。数值为零的 `handle` 是有效总线地址。
+
+将 `address_bits` 设为 64。i386 内核若使用窄 `dma_addr_t`，则设为 32。同时提供 `dma_masks` 时两者的宽度必须一致。`--driver-layouts` 可从内核 BTF 推断宽度。总线地址按覆盖请求的最小二次幂对齐，最小为一个客户机页。arm64 需要提供 `kernel_page_size`。同一设备上尚未释放的区间不能重叠。成功记录需要足够的客户机堆和服务字节预算来清零分配块并写入句柄。
+
+[释放](https://github.com/torvalds/linux/blob/v6.12/Documentation/core-api/dma-api.rst#L27-L66)时必须匹配原设备、字节数、客户机指针和总线地址。报告列出已消费请求数 `consumed`、预期失败数 `failed`、已释放缓冲区数 `freed` 和仍在使用的分配数 `live`。模型不向设备传输数据，不配置 IOMMU，不映射物理内存，也不模拟缓存行为。
+
 ### 预留 PCI BAR
 
 独立的 i386、x86-64、arm64 模块可用 `pci_regions` 声明 1 至 64 个互不相同的非零来宾设备指针。每项描述该设备的六个标准 BAR。`memory` 和 `io` 是互不重叠的位掩码，至少提供一个，显式填零表示没有这类资源。`busy` 可标出其中在本次执行期间一直由其他使用者占用的资源。
