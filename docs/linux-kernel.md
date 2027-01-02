@@ -79,6 +79,10 @@ by `__sw_hweight64`. The output shows the low and high words separately.
   must have an `ANDROID!` header version 0–4 and a complete, nonempty kernel.
   The loader ignores ramdisk contents and does not verify AVB, unpack
   `vendor_boot` or interpret `init_boot` as a kernel.
+  Android v0 and v1 may carry an arm64 [`Image.gz` followed by DTBs](https://source.android.com/docs/core/architecture/bootloader/dtb-images).
+  The loader also accepts such a file on its own. The end of the verified
+  gzip member separates the payload from the trees. `linux_boot.payload_size`
+  excludes the trees, while the input digest covers the complete file.
 * An [x86 bzImage](https://docs.kernel.org/arch/x86/boot.html) needs a
   Linux setup header, high-load flag and boot protocol 2.08 or later. The
   protected payload's own offset and length select the ELF stream. Physical
@@ -724,12 +728,20 @@ to the next block boundary (a power of two from 512 bytes to 64 KiB).
 The listed size excludes this padding. Trees in the list remain contiguous,
 and declared DTB extents in boot images still require an exact fit.
 A container holds up to 256 trees. Supply a zero-based `--dtb-index` for
-multiple entries. The vendor ramdisk index is independent. The reader
-does not search the kernel for appended trees.
+multiple entries. The vendor ramdisk index is independent.
+
+For a standalone arm64 `Image.gz-dtb` or the kernel field of Android boot
+v0/v1, the first DTB must begin exactly at the end of one gzip member.
+The list must fill the rest of that field or file. Padding, another gzip
+member, unrelated suffixes and a tree in the ramdisk cannot supply a DTB.
+Both the input field and expanded kernel are limited to 512 MiB.
+`--list-dtbs` reports offsets in the original file. Reuse the same path
+with `--dtb` and select a tree with `--dtb-index`.
 
 To see the available indexes without applying any overlays, run
 
 ```sh
+python3 scripts/linux_device_tree.py /images/Image.gz-dtb --list-dtbs
 python3 scripts/linux_device_tree.py /images/vendor_boot.img --list-dtbs
 python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
 ```

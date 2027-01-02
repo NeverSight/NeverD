@@ -25,7 +25,9 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <bit>
 #include <memory>
@@ -95,6 +97,98 @@ llvm::Expected<Bytes> x86Kernel(Bytes Input, LinuxKernelContainer &Info) {
   return Input.slice(Setup + Offset, Length);
 }
 
+// Older Android boot images store one or more complete FDTs immediately
+// after the gzip member. Only a decoder-supplied boundary is eligible.
+// https://source.android.com/docs/core/architecture/bootloader/dtb-images
+// https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html
+bool framedTree(Bytes Tree) {
+  using llvm::support::endian::read32be;
+  auto Get = [&](size_t At) { return read32be(Tree.data() + At); };
+  const size_t Struct = Get(8), Strings = Get(12), Reserved = Get(16);
+  const size_t Names = Get(32), Size = Get(36);
+  if (Get(20) != 17 || Get(24) != 16 || Reserved < 40 || Reserved % 8 ||
+      Struct % 4 || Size % 4 || !Size || Reserved >= Struct ||
+      !rangeInBounds(Struct, Size, Strings) ||
+      !rangeInBounds(Strings, Names, Tree.size()))
+    return false;
+
+  // Require the terminating zero address/size pair before the first token.
+  size_t At = Reserved;
+  for (unsigned I = 0;; ++I, At += 16) {
+    if (I == 4096 || !rangeInBounds(At, 16, Struct))
+      return false;
+    if (!llvm::support::endian::read64be(Tree.data() + At) &&
+        !llvm::support::endian::read64be(Tree.data() + At + 8))
+      break;
+  }
+
+  const size_t End = Struct + Size;
+  unsigned Depth = 0, Entries = 0, Tokens = 0;
+  bool Root = false, Properties = false;
+  At = Struct;
+  while (At < End) {
+    if (++Tokens > 3 * 262144)
+      return false;
+    const auto Token = Get(At);
+    At += 4;
+    if (Token == 4) // FDT_NOP
+      continue;
+    if (Token == 9) // FDT_END
+      return Root && !Depth && At == End;
+    if (Token == 2) { // FDT_END_NODE
+      if (!Depth)
+        return false;
+      --Depth;
+      Properties = false;
+      continue;
+    }
+    if (++Entries > 262144)
+      return false;
+    if (Token == 1) { // FDT_BEGIN_NODE
+      if (Depth == 128 || (!Depth && Root))
+        return false;
+      const auto Name =
+          llvm::toStringRef(Tree.slice(At, End - At)).take_front(256);
+      const auto Length = Name.find('\0');
+      if (Length == llvm::StringRef::npos || (Depth == 0) != (Length == 0))
+        return false;
+      ++Depth;
+      Root = true;
+      Properties = true;
+      At += llvm::alignTo(Length + 1, 4);
+      continue;
+    }
+    if (Token != 3 || !Properties || End - At < 8) // FDT_PROP
+      return false;
+    const auto Length = Get(At), Name = Get(At + 4);
+    At += 8;
+    if (Length > End - At || Name >= Names)
+      return false;
+    auto Key = llvm::toStringRef(Tree.slice(Strings + Name, Names - Name))
+                   .take_front(256);
+    if (Key.front() == '\0' || !Key.contains('\0'))
+      return false;
+    At += llvm::alignTo(Length, 4);
+  }
+  return false;
+}
+
+bool appendedTrees(Bytes Tail) {
+  using llvm::support::endian::read32be;
+  unsigned Count = 0;
+  while (!Tail.empty()) {
+    if (++Count > 256 || Tail.size() < 40 ||
+        read32be(Tail.data()) != 0xd00dfeed)
+      return false;
+    const size_t Size = read32be(Tail.data() + 4);
+    if (Size < 40 || Size > (16u << 20) || Size > Tail.size() ||
+        !framedTree(Tail.take_front(Size)))
+      return false;
+    Tail = Tail.drop_front(Size);
+  }
+  return Count != 0;
+}
+
 struct Kernel {
   LinuxKernelContainer Info;
   Arch Processor = Arch::Unknown;
@@ -141,11 +235,22 @@ llvm::Expected<Kernel> readKernel(Bytes Input, const LoadProgress &Progress) {
   const auto Compression = linux_boot::codec(Payload);
   Info.Compression = linux_boot::codecName(Compression);
   if (Compression != Codec::None) {
+    const bool MayHaveTrees = Compression == Codec::Gzip && !Info.X86Protocol &&
+                              !EFIMachine &&
+                              Info.AndroidHeaderVersion.value_or(0) <= 1;
+    size_t Member = Payload.size();
     auto Out = linux_boot::expand(Payload, Compression,
                                   Info.X86Protocol.has_value() || Info.EFIZboot,
-                                  Progress);
+                                  Progress, MayHaveTrees ? &Member : nullptr);
     if (!Out)
       return Out.takeError();
+    if (Member != Payload.size()) {
+      if (!linux_arm64::hasImageHeader(*Out) ||
+          !appendedTrees(Payload.drop_front(Member)))
+        return llvm::createStringError(
+            "Linux boot: invalid appended DTBs after gzip kernel");
+      Info.PayloadSize = Member;
+    }
     Result.Decoded = std::move(*Out);
     Payload = Result.Decoded;
   }

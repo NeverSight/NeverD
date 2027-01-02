@@ -380,7 +380,8 @@ bool hasCompressedImageHeader(Bytes Input) {
 }
 
 llvm::Expected<Output> expand(Bytes Input, Codec Compression, bool KbuildSize,
-                              const LoadProgress &Progress) {
+                              const LoadProgress &Progress,
+                              size_t *GzipMemberSize) {
   Output Out;
   std::optional<size_t> Expected;
   if (KbuildSize && Compression != Codec::Gzip) {
@@ -395,7 +396,8 @@ llvm::Expected<Output> expand(Bytes Input, Codec Compression, bool KbuildSize,
   bool Valid = false;
   switch (Compression) {
   case Codec::Gzip:
-    Valid = inflateGzip(Input, Out, false, Progress);
+    Valid = inflateGzip(Input, Out, false, Progress, kMaxLinuxBootKernelBytes,
+                        GzipMemberSize);
     break;
   case Codec::Bzip2:
 #ifdef NEVERD_BOOT_BZIP2

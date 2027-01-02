@@ -112,9 +112,40 @@ def android_extent(source, length):
     return start, ramdisk
 
 
+def appended_dtb_extent(source, start, length):
+    """Android through 9 can package an arm64 Image.gz followed by DTBs."""
+    # Keep the arm64 header, not a second in-memory copy of the kernel.
+    class Header:
+        def __init__(self):
+            self.data = bytearray()
+
+        def write(self, data):
+            self.data.extend(data[:64 - len(self.data)])
+
+    limit = 512 << 20
+    if not 0 < length <= limit:
+        raise ValueError("invalid compressed kernel size")
+    end = start + length
+    source.seek(start)
+    if _read(source, 2, end) != GZIP:
+        raise ValueError("expected a gzip kernel before appended DTBs")
+    source.seek(start)
+    header = Header()
+    expand_member(source, end, GZIP, header, limit, label="arm64 kernel")
+    if len(header.data) != 64 or header.data[56:60] != b"ARM\x64":
+        raise ValueError("expected an arm64 Image before appended DTBs")
+    offset = source.tell()
+    if end - offset < 4 or _read(source, 4, end) != b"\xd0\x0d\xfe\xed":
+        raise ValueError("expected a DTB immediately after the gzip member")
+    return offset, end - offset
+
+
 def android_dtb_extent(source, length):
-    """Header v2 places the DTB after the optional recovery DTBO."""
+    """Headers v0/v1 may have appended trees. Header v2 has a separate DTB."""
     version, header, page, start, ramdisk = _android_layout(source, length)
+    if version <= 1:
+        kernel, = struct.unpack_from("<I", header, 8)
+        return appended_dtb_extent(source, page, kernel)
     if version != 2:
         raise ValueError("a separate boot DTB requires Android header v2")
 

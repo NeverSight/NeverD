@@ -29,9 +29,12 @@ bool hasCompressedImageHeader(llvm::ArrayRef<uint8_t> Bytes);
 /// checks the end marker immediately following the consumed member.
 llvm::Expected<std::vector<uint8_t>>
 expandKernelConfig(llvm::ArrayRef<uint8_t> Input, size_t &Consumed);
+/// Supplying GzipMemberSize leaves validation of the remaining bytes to the
+/// caller. Otherwise the decoder must consume the entire payload.
 llvm::Expected<std::vector<uint8_t>> expand(llvm::ArrayRef<uint8_t> Bytes,
                                             Codec Compression, bool KbuildSize,
-                                            const LoadProgress &Progress);
+                                            const LoadProgress &Progress,
+                                            size_t *GzipMemberSize = nullptr);
 
 } // namespace neverd::linux_boot
 

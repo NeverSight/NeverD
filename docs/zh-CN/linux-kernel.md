@@ -45,6 +45,7 @@ i386 的内核导出表可能没有函数长度。对[软件位计数函数](htt
 普通 `headers --json` 在 `linux_config.features` 中摘要列出架构、内存页、模块和调试相关选项。没有记录时省略 `linux_config`，损坏时返回 `linux_config.error`，不影响其他头信息。提取器验证标记、gzip 完整性、架构和存储方式，支持平坦的 arm64 镜像、ELF 的只读 `.rodata` 节，以及自报名称为 `configs` 且 `CONFIG_IKCONFIG=m` 的模块。压缩前后各限 2 MiB，选项上限为 65,536。该查询独立于装载和解码，也不会自动切换进程模型。
 
 - Android 启动镜像需包含 `ANDROID!` 标记、版本 0 到 4 的头和完整的非空内核。装载器忽略 ramdisk，不验证 AVB，不拆分 `vendor_boot`，也不把缺少内核的 `init_boot` 作为内核。
+- 旧版 Android v0、v1 还可装载 [arm64 Image.gz 后紧跟 DTB](https://source.android.com/docs/core/architecture/bootloader/dtb-images) 的内核，独立的 `Image.gz-dtb` 文件也可直接装载。`linux_boot.payload_size` 只计算通过校验的 gzip 成员，输入摘要仍覆盖整个文件。
 - x86 的 bzImage 需有 Linux setup 头、加载到高地址的标志，以及 2.08 或更新的启动协议。装载器按协议提取内部 ELF，并根据装载段和可执行节把物理入口换算为虚拟地址。一个可执行段可能同时映射只读数据。i386 和 x86-64 的填充边界与数据指针扫描会核对代码节，跳过已有函数符号、导入桩或展开记录覆盖的范围。
 - [统一内核镜像 UKI](https://uapi-group.org/specifications/specs/unified_kernel_image/) 需要唯一的、由文件提供的 `.linux` 节。装载器检查节范围和内核架构，支持独立或嵌套的 [arm64 EFI zboot](https://github.com/torvalds/linux/blob/v7.0/drivers/firmware/efi/libstub/zboot-header.S)。`linux_boot` 按实际层次给出 `unified_kernel_image` 和 `efi_zboot`。载荷偏移从原文件开头计算。装载器不运行固件、不验证签名、不挂载 initrd。
 - arm64 支持平坦的 Image 和带 EFI 入口的 Image。原始镜像地址、从 kallsyms 恢复的链接地址与设备启动后的实际地址需分开看。`headers --json` 在验证 Image 头后给出 `linux_arm64_image`，包括整数形式的 `text_offset`、`image_size`、`flags` 和解读后的 `endianness`、`near_dram_base`。仅在明确声明页大小时返回 `page_size`，值为 4096、16384 或 65536 字节。Android 启动头里的对齐值只描述外层容器。
@@ -329,11 +330,14 @@ python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
   --dt-property /sys/firmware/devicetree/base/compatible libcheck.so > options.json
 ```
 
-输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。独立 DTB 镜像可在最后一棵树之后补零到下一个块边界，块大小为 512 字节至 64 KiB 之间的 2 的幂。列表中的大小不计这段补零。树之间仍须紧密相连，启动镜像中声明的 DTB 区域仍须精确匹配。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。工具不会扫描内核尾部。
+输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。独立 DTB 镜像可在最后一棵树之后补零到下一个块边界，块大小为 512 字节至 64 KiB 之间的 2 的幂。列表中的大小不计这段补零。树之间仍须紧密相连，启动镜像中声明的 DTB 区域仍须精确匹配。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。
+
+对于独立的 arm64 `Image.gz-dtb` 或 Android boot v0、v1 的内核字段，第一棵树必须紧跟单个 gzip 成员的末尾，整个列表必须恰好占满该文件或内核字段的剩余部分。工具不跳过填充、第二个 gzip 成员或其他尾随字节，也不会到内存盘中搜索设备树。输入字段和解压后的内核各限 512 MiB。`--list-dtbs` 返回原始文件中的偏移，可将同一路径传给 `--dtb` 并用 `--dtb-index` 选择。
 
 不应用覆盖层时，可以先查看可选索引。
 
 ```sh
+python3 scripts/linux_device_tree.py /images/Image.gz-dtb --list-dtbs
 python3 scripts/linux_device_tree.py /images/vendor_boot.img --list-dtbs
 python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
 ```

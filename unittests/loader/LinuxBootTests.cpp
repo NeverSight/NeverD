@@ -468,6 +468,60 @@ TEST(LinuxBoot, ConfigModuleRequiresDeclaredNameAndAllocatedReadOnlyData) {
   EXPECT_FALSE(llvm::cantFail(readLinuxKernelConfig(Other)));
 }
 
+// Root node with one four-byte model property and the string "model".
+static std::string appendedTree() {
+  return llvm::fromHex("d00dfeed0000005e000000380000005800000028"
+                       "0000001100000010000000000000000600000020"
+                       "00000000000000000000000000000000"
+                       "00000001000000000000000300000004000000006f6e6500"
+                       "00000002000000096d6f64656c00");
+}
+
+TEST(LinuxBoot, LegacyGzipDeviceTreesAreOutsideTheKernel) {
+  auto Compressed = gzipImage();
+  auto Tree = appendedTree();
+  for (const auto &Payload : {Compressed + Tree, Compressed + Tree + Tree}) {
+    for (const auto &File :
+         {Payload, android(0, Payload), android(1, Payload)}) {
+      auto Image = captured(File);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->LinuxContainer);
+      const auto &Info = *Image->LinuxContainer;
+      EXPECT_EQ(Info.PayloadSize, Compressed.size());
+      EXPECT_EQ(Info.KernelSize, armImage().size());
+      EXPECT_EQ(llvm::toStringRef(Image->Raw), armImage());
+      EXPECT_EQ(Info.KernelSHA256,
+                llvm::SHA256::hash(llvm::arrayRefFromStringRef(armImage())));
+      EXPECT_EQ(Image->InputFileSHA256,
+                llvm::SHA256::hash(llvm::arrayRefFromStringRef(File)));
+    }
+    for (unsigned Version : {2u, 3u, 4u})
+      refuses(android(Version, Payload), "gzip");
+  }
+}
+
+TEST(LinuxBoot, AppendedDeviceTreesRequireCompleteFraming) {
+  const auto Tree = appendedTree();
+  auto Reject = [&](const std::string &Suffix) {
+    refuses(android(1, gzipImage() + Suffix), "gzip");
+  };
+  Reject("x" + Tree);
+  Reject(Tree + "x");
+  Reject(Tree + Tree.substr(0, Tree.size() - 1));
+  Reject(gzipImage() + Tree);
+  for (auto At :
+       {0, 7, 11, 15, 19, 23, 27, 35, 39, 47, 59, 60, 67, 71, 75, 83, 87, 93}) {
+    auto Bad = Tree;
+    Bad[At] = char(0xff);
+    SCOPED_TRACE(At);
+    Reject(Bad);
+  }
+  std::string TooMany;
+  for (unsigned I = 0; I != 257; ++I)
+    TooMany += Tree;
+  Reject(TooMany);
+}
+
 TEST(LinuxBoot, AndroidVersionsUseOnlyTheirDeclaredKernel) {
   for (unsigned Version = 0; Version <= 4; ++Version) {
     SCOPED_TRACE(Version);

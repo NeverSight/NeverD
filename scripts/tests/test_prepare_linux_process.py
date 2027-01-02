@@ -488,6 +488,46 @@ class DeviceTreeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown"):
             device_tree_node(tree, "/sensor", device=1)
 
+    def test_arm64_appended_trees_follow_the_complete_gzip_member(self):
+        image = bytearray(1 << 17)
+        struct.pack_into("<I", image, 0, 0x14000010)
+        image[56:60] = b"ARM\x64"
+        first, second = device_tree(), device_tree(b"other\0")
+        image[128:128 + len(first)] = first
+        kernel = gzip.compress(image, compresslevel=0, mtime=0)
+
+        def boot(payload, version):
+            if version is None:
+                return payload
+            header = bytearray(2048)
+            struct.pack_into("<8s5I", header, 0, b"ANDROID!", len(payload), 0, len(first), 0, 0)
+            struct.pack_into("<II", header, 36, 2048, version)
+            if version:
+                struct.pack_into("<I", header, 1644, 1648 if version == 1 else 1660)
+            return header + payload + bytes(-len(payload) % 2048) + first
+
+        for version in (None, 0, 1):
+            payload = kernel + first + second
+            with self.subTest(version=version):
+                stream = io.BytesIO(boot(payload, version))
+                rows = tree_manifest(stream)["entries"]
+                start = len(kernel) + (2048 if version is not None else 0)
+                self.assertEqual([(r["offset"], r["size"], r["model"]) for r in rows],
+                                 [(start, len(first), "demo"), (start + len(first), len(second), "other")])
+                self.assertEqual(read_tree(stream, 1)["/"]["model"], b"other\0")
+                with self.assertRaises(ValueError):
+                    read_tree(stream)
+            corrupt = bytearray(kernel)
+            corrupt[-8] ^= 1
+            for bad in (kernel, kernel + b"x" + first, kernel + first[:-1],
+                        kernel + first + b"\0", kernel + kernel + first,
+                        corrupt + first, gzip.compress(bytes(image[:56])) + first,
+                        gzip.compress(bytes(128)) + first):
+                with self.assertRaises(ValueError):
+                    tree_manifest(io.BytesIO(boot(bad, version)))
+        with self.assertRaises(ValueError):
+            tree_manifest(io.BytesIO(boot(kernel + first, 2)))
+
     def test_android_v2_skips_second_stage_and_recovery_overlay(self):
         raw = device_tree()
         header = bytearray(2048)

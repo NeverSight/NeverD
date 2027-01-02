@@ -16,10 +16,12 @@ import zlib
 
 if __package__:
     from .linux_image_zip import selected_images
-    from .linux_initramfs import ANDROID_BOOT, VENDOR_BOOT, android_dtb_extent, vendor_dtb_extent
+    from .linux_initramfs import (ANDROID_BOOT, GZIP, VENDOR_BOOT, android_dtb_extent,
+                                  appended_dtb_extent, vendor_dtb_extent)
 else:
     from linux_image_zip import selected_images
-    from linux_initramfs import ANDROID_BOOT, VENDOR_BOOT, android_dtb_extent, vendor_dtb_extent
+    from linux_initramfs import (ANDROID_BOOT, GZIP, VENDOR_BOOT, android_dtb_extent,
+                                 appended_dtb_extent, vendor_dtb_extent)
 
 MAGIC = 0xD00DFEED
 TABLE_MAGIC = b"\xd7\xb7\xab\x1e"
@@ -207,6 +209,9 @@ def _tree_images(source):
     if prefix in (ANDROID_BOOT, VENDOR_BOOT):
         extent = vendor_dtb_extent if prefix == VENDOR_BOOT else android_dtb_extent
         start, length = extent(source, end)
+        end = start + length
+    elif prefix.startswith(GZIP):
+        start, length = appended_dtb_extent(source, 0, end)
         end = start + length
     source.seek(start)
     if source.read(min(4, end - start)) == TABLE_MAGIC:
@@ -512,7 +517,7 @@ def selected_node(args, tree):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dtb", type=Path, help="DTBs, Android DT table, boot v2 or vendor_boot v3/v4")
+    parser.add_argument("dtb", type=Path, help="DTBs, Android DT table, arm64 Image.gz-dtb, boot v0-v2 or vendor_boot v3/v4")
     parser.add_argument("--list-dtbs", action="store_true", help="list base trees and overlays without merging")
     add_node_arguments(parser)
     args = parser.parse_args()
