@@ -57,7 +57,9 @@ public:
   }
 
   /// Notes that \p Value, made of the one next() gave last, leads to \p Disp.
-  void leadsTo(const ValueT &Value, int64_t Disp) {
+  /// Returns true only for a back edge that moves the address. Two fixed
+  /// arms reaching the same value at different places are not a loop.
+  bool leadsTo(const ValueT &Value, int64_t Disp) {
     llvm::SmallVector<int64_t, 2> &Places = Seen[Value];
     const size_t From = Next - 1;
     if (!Places.empty())
@@ -65,19 +67,20 @@ public:
         if (InfoT::isEqual(Steps[I].At.Value, Value)) {
           Ahead |= Disp > Steps[I].At.Disp;
           Back |= Disp < Steps[I].At.Disp;
-          return;
+          return Disp != Steps[I].At.Disp;
         }
         if (!I)
           break;
       }
     if (llvm::is_contained(Places, Disp))
-      return;
+      return false;
     if (Places.size() == limits::ir::kMaxFrameAddressPlaces) {
       Complete = false;
-      return;
+      return false;
     }
     Places.push_back(Disp);
     Steps.push_back({{Value, Disp}, From});
+    return false;
   }
 
   /// Notes that the function reaches \p Bytes at \p Disp, or with none hands on

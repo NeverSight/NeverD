@@ -198,10 +198,15 @@ std::optional<Field> readField(Text Line, size_t Row, size_t Indent) {
       return std::nullopt;
     const unsigned N = number(Tail.substr(0, End));
     Tail.remove_prefix(End + 1);
-    if (Tail.empty() && Type == "uint8_t" && Head[Space] == ' ' &&
+    if (Tail.empty() && N && Head[Space] == ' ' &&
         Decl.substr(Left).find('[', 1) == Text::npos) {
-      F.Bytes = N;
-      F.Gap = N && generatedName(Name, "gap");
+      if (Type == "uint8_t") {
+        F.Bytes = N;
+        F.Gap = generatedName(Name, "gap");
+      } else {
+        F.Elements = N;
+        F.ElementBytes = scalarBytes(Type);
+      }
     }
   }
   if (!Tail.empty())
@@ -1290,16 +1295,29 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     }
     if (!Offset)
       continue;
+    // A typed array contributes to the record extent, but is not a byte
+    // run. Do not extend the prefix used for views or transfer proofs.
+    if (AtPlace && F.ElementBytes && *Offset % F.ElementBytes == 0) {
+      *Offset += uint64_t(F.Elements) * F.ElementBytes;
+      continue;
+    }
     if (!F.Bytes || (F.Array ? !AtPlace : *Offset % F.Bytes != 0)) {
       Offset.reset();
       continue;
     }
-    ++Known;
+    if (Known + 1 == Fields.size())
+      ++Known;
     F.Offset = *Offset;
     *Offset += F.Bytes;
   }
   if (!Generated)
     return std::nullopt;
+
+  // A known extent can prove a member alignment even when the record
+  // contains an array that the scalar and byte-view rules cannot split.
+  const auto Extent = Offset;
+  if (Known != Fields.size())
+    Offset.reset();
 
   StackViews Views;
   if (Automatic && Offset)
@@ -1529,20 +1547,22 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
       if (Use.ZeroEnd)
         expandZero(Code, Use, Fields, Indent, Frame);
 
-  // Aligning the object does not round its size. Aligning a member
-  // rounds the whole record, so use only an alignment that divides
-  // the known extent. A smaller one leaves the object qualifier in place.
-  unsigned MemberAlignment =
-      Frame.KeepStorage && Offset && !Unbounded ? Align.Bytes : 0;
-  while (MemberAlignment && *Offset % MemberAlignment)
-    MemberAlignment /= 2;
-  const auto ReplacesGap = [&](size_t I) {
-    if (!MemberAlignment || I + 1 == Fields.size() ||
-        Fields[I].Bytes >= MemberAlignment)
-      return false;
+  // A member rounds the size of the record and sets a minimum alignment
+  // for the object. Match each gap without exceeding the projected bound.
+  const unsigned ObjectAlignment =
+      Aligned ? unsigned(Proof.Alignment) : Align.Bytes;
+  const auto GapAlignment = [&](size_t I) -> unsigned {
+    if (!Extent || Unbounded || I + 1 == Fields.size())
+      return 0;
     const auto &Next = Fields[I + 1];
-    return !Next.Array && Next.Bytes <= MemberAlignment &&
-           Next.Offset % MemberAlignment == 0 && !Buffers.contains(Next.Name);
+    if (Next.Array || Buffers.contains(Next.Name))
+      return 0;
+    // Only the first A-byte boundary after the preceding field can fit.
+    for (unsigned A = ObjectAlignment; A > Fields[I].Bytes && A >= Next.Bytes;
+         A /= 2)
+      if (Next.Offset % A == 0 && *Extent % A == 0)
+        return A;
+    return 0;
   };
   bool HasMember = Frame.KeepStorage, MovedAlignment = false;
   Text RunType;
@@ -1601,16 +1621,16 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
                              "[" + std::to_string(Buffer->second) + "];"});
       removeLine(Fields[++I].Row);
     } else if (Frame.KeepStorage) {
-      if (Gap && ReplacesGap(I)) {
-        MovedAlignment = MemberAlignment == Align.Bytes;
+      if (const auto A = Gap ? GapAlignment(I) : 0) {
+        MovedAlignment |= A == ObjectAlignment;
         removeLine(Row);
         const auto Next = Fields[++I].Row;
         const auto Spaces = Code[Next].substr(
             0, Code[Next].size() - leftTrim(Code[Next]).size());
         const size_t At = Code.Starts[Next];
-        Frame.Edits.push_back({At, At + Spaces.size(),
-                               std::string(Spaces) + Align.with(std::to_string(
-                                                         MemberAlignment))});
+        Frame.Edits.push_back(
+            {At, At + Spaces.size(),
+             std::string(Spaces) + Align.with(std::to_string(A))});
         continue;
       }
       if (Gap && I) {

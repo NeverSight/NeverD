@@ -406,6 +406,10 @@ struct OmittedCalleeBodies {
   /// the bytes of the scalar float it returns by its body and those calls, 0
   /// where it returns none.
   std::map<va_t, uint16_t> FloatResults;
+  /// Direct borrowers admitted by the native call summary but absent from
+  /// the function inventory. Only the frame use proof may read these bodies;
+  /// they supply no signatures, declarations or further callees.
+  std::vector<std::shared_ptr<const MedFunc>> FrameBorrowers;
 };
 
 struct PipelineResult {

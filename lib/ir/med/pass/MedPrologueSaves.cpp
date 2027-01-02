@@ -11,7 +11,9 @@
 #include "../abi/MedABIPassDetail.h"
 #include "MedArgumentReach.h"
 #include "MedEntryStackOffsets.h"
+#include "MedFrameBorrow.h"
 #include "MedFrameBorrowReads.h"
+#include "MedScalarBounds.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
@@ -27,6 +29,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
@@ -378,10 +381,10 @@ bool formsFrameAddress(const MedOp &Op, unsigned Input) {
 /// proofs, without assigning an exact offset to a dynamic address. With
 /// \p AddressesOnly, only address computations (formsFrameAddress) carry the
 /// derivation, not every value computed from a frame address.
-bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
-                           const FrameAccessMap &Accesses,
-                           FrameAddressSet &FrameAddresses, size_t &Budget,
-                           bool AddressesOnly = false) {
+template <typename Lookup>
+bool traceFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
+                         Lookup Locate, FrameAddressSet &FrameAddresses,
+                         size_t &Budget, bool AddressesOnly) {
   const auto Derived = [&](const MedVar &V) {
     return isFrameAddress(V, TRI, FrameAddresses);
   };
@@ -411,21 +414,18 @@ bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
           continue;
         if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
             Derived(Op.Inputs[1])) {
-          const auto At = Accesses.find(&Op);
-          if (At != Accesses.end() &&
-              llvm::none_of(AddressSlots, [&](const auto &Slot) {
-                return Slot.first == At->second->Offset &&
-                       Slot.second == At->second->Offset + At->second->Size;
+          if (const auto At = Locate(Op);
+              At && llvm::none_of(AddressSlots, [&](const auto &Slot) {
+                return Slot.first == At->Offset &&
+                       Slot.second == At->Offset + At->Size;
               })) {
-            AddressSlots.emplace_back(At->second->Offset,
-                                      At->second->Offset + At->second->Size);
+            AddressSlots.emplace_back(At->Offset, At->Offset + At->Size);
             Changed = true;
           }
           continue;
         }
         if (Op.Opcode == NdOp::LOAD) {
-          const auto At = Accesses.find(&Op);
-          if (At != Accesses.end() && HoldsAddress(*At->second))
+          if (const auto At = Locate(Op); At && HoldsAddress(*At))
             Add(Op.Output);
           continue;
         }
@@ -442,6 +442,19 @@ bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
   }
 
   return true;
+}
+
+bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
+                           const FrameAccessMap &Accesses,
+                           FrameAddressSet &FrameAddresses, size_t &Budget,
+                           bool AddressesOnly = false) {
+  return traceFrameAddresses(
+      Func, TRI,
+      [&](const MedOp &Op) {
+        const auto At = Accesses.find(&Op);
+        return At == Accesses.end() ? nullptr : At->second;
+      },
+      FrameAddresses, Budget, AddressesOnly);
 }
 
 /// Whether \p Address is a filter or a termination handler of \p Func's own
@@ -537,8 +550,9 @@ std::optional<std::vector<FrameObserver>> calleeSaveObservers(
         Addresses.push_back(Other);
     const auto [At, New] = Reaches.try_emplace({Target, Position, Addresses});
     if (New)
-      At->second =
-          argumentReach(*Body->second, TRI, Position, Addresses, Budget);
+      if (const auto Access =
+              argumentReach(*Body->second, TRI, Position, Addresses, Budget))
+        At->second = Access->Bytes;
     return At->second;
   };
   for (const MedCallInfo &Call : Func.CallInfos)
@@ -3417,6 +3431,188 @@ private:
   }
 };
 
+/// A partial register write can leave the high bytes of an address above
+/// a narrow result. They are not a returned pointer if no reader at this
+/// specific call can see those bytes.
+bool readsLowResultOnly(const MedOp &Site, const ValueReads &Reads,
+                        uint16_t Bytes) {
+  const auto Key = keyOf(Site.Output);
+  if (!Bytes || !Site.Output.Size || Site.Output.Id < 0 ||
+      Reads.Others.count(Key))
+    return false;
+  const auto Uses = Reads.Ops.find(Key);
+  return Uses == Reads.Ops.end() ||
+         llvm::all_of(Uses->second, [&](const MedOp *Op) {
+           return Op->Opcode == NdOp::SUBBYTES && Op->NumInputs == 2 &&
+                  Op->Inputs[1].isConst() && !Op->Inputs[1].ConstVal &&
+                  Op->Output.Size && Op->Output.Size <= Bytes;
+         });
+}
+
+std::optional<FrameAccess> privateAccess(const MedFunc &Func,
+                                         const IntegerArgumentLayout &Layout,
+                                         EntryStackOffsetProof &Proof,
+                                         const MedOp &Op) {
+  const auto At = Proof.offset(Op.Inputs[0]);
+  const uint16_t Size =
+      Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size : Op.Output.Size;
+  if (!At || !isPrivateFrameAccess(Func, Layout, *At, Size))
+    return std::nullopt;
+  return FrameAccess{*At, Size};
+}
+
+/// A stack word also passed as a C argument must remain addressable when
+/// another argument can reach back into it. Follow actual parameter uses,
+/// including *stack* parameters. This proof only needs a lower bound, not
+/// the callee's read extent or a claim that it never writes the record.
+bool forwardFrameBorrows(const MedFunc &Caller, const MedOp &Site,
+                         const MedFunc &Body, const BinaryImage &Image,
+                         const IntegerArgumentLayout &Layout,
+                         llvm::ArrayRef<unsigned> Positions, size_t &Work,
+                         std::optional<ValueReads> &CallerReads) {
+  if (Body.Blocks.empty() || Body.SkippedSSA || Body.AnalystStackFrame ||
+      Body.SourceParametersBound || Body.CC != CallingConv::Win64 ||
+      Body.StackArgumentsOnly || Body.EntryMachineFrameBytes ||
+      !Body.EntryFrameWords.empty() || Body.IsVariadic ||
+      Body.EntryKind != StackEntryKind::Call ||
+      !Body.Blocks.front().Preds.empty() ||
+      Body.Blocks.front().StartAddr != Body.Entry ||
+      !Body.FPParamScalarBytes.empty() || !Body.MutableStackParamHomes.empty())
+    return false;
+  // A Param use list is complete only when the original incoming words
+  // are no longer read independently through SP. Reject unresolved or
+  // overlapping stack accesses, including addresses recovered from spills.
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  EntryStackOffsetProof Offsets(Body, Image.Arch, Image.abiFormat(),
+                                Body.EntryKind);
+  FrameAddressSet Derived;
+  const auto Locate = [&](const MedOp &Op) {
+    return privateAccess(Body, Layout, Offsets, Op);
+  };
+  if (!traceFrameAddresses(Body, TRI, Locate, Derived, Work,
+                           /*AddressesOnly=*/true))
+    return false;
+  for (const auto &Block : Body.Blocks) {
+    if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty() ||
+        Block.Ops.size() >= Work)
+      return false;
+    Work -= Block.Ops.size() + 1;
+    for (const auto &Op : Block.Ops) {
+      if (Op.IsTailCall || Op.Opcode == NdOp::INDIR_BR ||
+          ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+           (Op.CalleeRegisterArgs < 0 || Op.CalleeStackArgs < 0)))
+        return false;
+      if (!Op.Dead && (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
+          isFrameAddress(Op.Inputs[0], TRI, Derived) && !Locate(Op))
+        return false;
+    }
+  }
+  const ValueReads Reads(Body);
+  llvm::SmallVector<MedVar, 8> Pending, Indices;
+  for (unsigned I : Positions) {
+    if (I >= Body.Params.size())
+      return false;
+    const MedVar &Param = Body.Params[I];
+    if (Param.Kind != MedVar::Param || Param.Id < 0 || Param.SSAVer ||
+        Param.Size != Layout.SlotBytes)
+      return false;
+    if (I < Layout.Registers.size()) {
+      if (Param.RegOff != Layout.Registers[I])
+        return false;
+      // Before source binding the incoming register keeps its register
+      // id. The same number in the Param namespace can be a stack word.
+      auto Reg = Param;
+      Reg.Kind = MedVar::Reg;
+      if (!isEntryLiveInValue(Body, Reg, Param.RegOff))
+        return false;
+      Pending.push_back(Reg);
+    } else {
+      if (Param.RegOff != kNoParamReg || unsigned(Param.Id) != I ||
+          Reads.unread(Param))
+        return false;
+      Pending.push_back(Param);
+    }
+  }
+  const auto DirectAccess = [&](const MedOp &Op, const MedVar &Address) {
+    return (Op.Opcode == NdOp::LOAD ||
+            (Op.Opcode == NdOp::STORE && Op.Inputs[1] != Address)) &&
+           Op.Inputs[0] == Address && Op.Inputs[0].Size == Layout.SlotBytes;
+  };
+  llvm::DenseSet<ValueKey, ValueKeyInfo> Seen;
+  while (!Pending.empty()) {
+    const MedVar V = Pending.pop_back_val();
+    const auto Key = keyOf(V);
+    if (!Seen.insert(Key).second)
+      continue;
+    if (Reads.Others.count(Key))
+      return false; // A join, clobber, or argument to another call.
+    const auto At = Reads.Ops.find(Key);
+    if (At == Reads.Ops.end())
+      continue;
+    for (const MedOp *Use : At->second) {
+      if (!Work)
+        return false;
+      --Work;
+      const auto &Op = *Use;
+      if (DirectAccess(Op, V))
+        continue;
+      const unsigned Base = Op.Inputs[0] == V ? 0 : 1;
+      if (Base >= Op.NumInputs || Op.Inputs[Base] != V ||
+          Op.Inputs[Base].Size != Layout.SlotBytes)
+        return false;
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Output.Size == V.Size && Op.Output.Id >= 0) {
+        Pending.push_back(Op.Output);
+        continue;
+      }
+      // Allow a single nonnegative index. Prove its sign after scaling
+      // at machine width. A second addition could wrap and is not covered.
+      if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+          Op.Output.Size == Layout.SlotBytes && Op.Output.Id >= 0 &&
+          Op.Inputs[1 - Base].Size == Layout.SlotBytes &&
+          Op.Inputs[1 - Base] != V) {
+        Indices.push_back(Op.Inputs[1 - Base]);
+        const auto Readers = Reads.Ops.find(keyOf(Op.Output));
+        if (Reads.Others.count(keyOf(Op.Output)) ||
+            Readers == Reads.Ops.end() ||
+            !llvm::all_of(Readers->second, [&](const MedOp *Access) {
+              return DirectAccess(*Access, Op.Output);
+            }))
+          return false;
+        continue;
+      }
+      if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
+          !Op.Inputs[1].isConst() || !Op.Inputs[1].ConstVal ||
+          Op.Output.Id < 0 || Reads.Others.count(keyOf(Op.Output)))
+        return false;
+      // A partial write preserves a high slice. Do not ignore a single
+      // byte of that slice in a live result, address or outgoing argument.
+      const auto Joins = Reads.Ops.find(keyOf(Op.Output));
+      if (Joins == Reads.Ops.end())
+        continue;
+      for (const MedOp *Join : Joins->second) {
+        if (Join->Opcode != NdOp::CONCAT || Join->NumInputs != 2 ||
+            Join->Inputs[0] != Op.Output || Join->Inputs[1] == Op.Output)
+          return false;
+        if (Reads.onlyDeadCopiesAndExtensions(Join->Output, Work))
+          continue;
+        const auto *Return = Reads.singleReader(Join->Output);
+        if (!Return || Return->Opcode != NdOp::RETURN)
+          return false;
+        if (!CallerReads)
+          CallerReads.emplace(Caller);
+        if (!readsLowResultOnly(Site, *CallerReads, Join->Inputs[1].Size))
+          return false;
+      }
+    }
+  }
+  if (!Indices.empty())
+    for (const auto &Max : unsignedScalarUpperBounds(Body, Image, Indices))
+      if (!Max || *Max > INT64_MAX)
+        return false;
+  return true;
+}
+
 } // namespace
 
 bool isSourcePrivateFrameAccess(const MedFunc &Func, Arch Architecture,
@@ -5041,6 +5237,142 @@ void markUnobservedBorrowedFrameStores(
         Proof.unreadAfter(Func, *Store.Op, Store.Offset, Store.Size, Writes))
       Store.Op->PrologueSave = true;
   }
+}
+
+va_t frameBorrowImport(
+    const MedFunc &Func, const BinaryImage &Image, const MedOp &Site,
+    llvm::function_ref<const MedOp *(const MedVar &)> Lookup) {
+  if (!Site.NumInputs || Image.Imports.empty())
+    return 0;
+  va_t Target = 0;
+  const Import *External = nullptr;
+  if (Site.Opcode == NdOp::CALL && Site.Inputs[0].isConst()) {
+    Target = Site.Inputs[0].ConstVal;
+    External = Image.findImportStubAt(Target);
+  } else if (Site.Opcode == NdOp::INDIR_CALL) {
+    // A loaded target and the slot address can each reach the call
+    // through copies. A partial load or a narrow copy proves neither.
+    const unsigned Width = Image.getPointerSize();
+    const auto Word = [&](const MedVar &V) -> const MedOp * {
+      const auto *Def = Lookup(V);
+      if (!Def || Def->Dead || V.Size != Width || Def->Output.Size != Width ||
+          !Def->NumInputs || Def->Inputs[0].Size != Width)
+        return nullptr;
+      return Def;
+    };
+    if (Site.Inputs[0].Size != Width)
+      return 0;
+    Target = indirectCallSlot(Func, Site, Word).value_or(0);
+    if (!Target)
+      return 0;
+    External = Image.findImportAt(Target);
+    if (External && External->IATAddr != Target)
+      return 0;
+  }
+  if (!External || External->Name.empty() ||
+      importCalleeName(Image, Target) != External->Name)
+    return 0;
+  return Target;
+}
+
+std::vector<FrameBorrow>
+collectFrameBorrows(const MedFunc &Func, const BinaryImage &Image,
+                    const std::map<va_t, const MedFunc *> &Callees) {
+  if (Image.Arch != Arch::X64 || Image.abiFormat() != BinaryFormat::COFF ||
+      Func.CC != CallingConv::Win64 || Func.SkippedSSA ||
+      Func.AnalystStackFrame || Func.EntryKind != StackEntryKind::Call ||
+      Func.FrameSize <= 0)
+    return {};
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Layout = TRI.integerArgumentLayout(Image.abiFormat());
+  const auto Candidate = [](const MedCallInfo &Call) {
+    return llvm::any_of(Call.Args,
+                        [](const MedVar &V) { return !V.isConst(); });
+  };
+  if (llvm::none_of(Func.CallInfos, Candidate))
+    return {};
+  size_t Work = limits::ir::kSourceFrameBorrowWork;
+  EntryStackOffsetProof Offsets(Func, Image.Arch, Image.abiFormat(),
+                                Func.EntryKind);
+  // A recovered argument can still be a reload of a pointer put in a
+  // stack slot. Do not treat an unresolved displacement as a non-pointer.
+  FrameAddressSet Derived;
+  const auto Locate = [&](const MedOp &Op) {
+    return privateAccess(Func, Layout, Offsets, Op);
+  };
+  const bool Complete = traceFrameAddresses(Func, TRI, Locate, Derived, Work,
+                                            /*AddressesOnly=*/true);
+  llvm::DenseMap<int, const MedBlock *> Blocks;
+  for (const MedBlock &Block : Func.Blocks)
+    Blocks.try_emplace(Block.Id, &Block);
+  std::optional<ValueReads> Reads;
+  MedDefinitionIndex Definitions(Func);
+  const auto Lookup = [&](const MedVar &V) { return Definitions.find(V); };
+  std::vector<FrameBorrow> Borrows(Func.CallInfos.size(), FrameBorrow::None);
+  for (const auto &[Index, Call] : llvm::enumerate(Func.CallInfos)) {
+    if (!Candidate(Call))
+      continue;
+    llvm::SmallVector<unsigned, 4> Positions;
+    bool Fixed = Complete;
+    for (const auto &[I, Arg] : llvm::enumerate(Call.Args)) {
+      if (!isFrameAddress(Arg, TRI, Derived))
+        continue;
+      // The region pass checks where each fixed address starts. A
+      // forward-only access from a moving base proves no lower bound.
+      Fixed &= Arg.Size == Layout.SlotBytes && Offsets.offset(Arg).has_value();
+      Positions.push_back(I);
+    }
+    if (Fixed && Positions.empty())
+      continue;
+    const MedBlock *Block = Blocks.lookup(Call.BlockId);
+    if (!Fixed || !Block || size_t(Call.OpIdx) >= Block->Ops.size() ||
+        Call.ArgumentsInCalleeRegisterOrder || Call.SourceCallHint) {
+      Borrows[Index] = FrameBorrow::Unknown;
+      continue;
+    }
+    const MedOp &Site = Block->Ops[Call.OpIdx];
+    if (Site.Dead ||
+        Site.Opcode != (Call.IsIndirect ? NdOp::INDIR_CALL : NdOp::CALL) ||
+        !Site.NumInputs || !Call.TargetAddr ||
+        (!Call.IsIndirect && (!Site.Inputs[0].isConst() ||
+                              Site.Inputs[0].ConstVal != Call.TargetAddr))) {
+      Borrows[Index] = FrameBorrow::Unknown;
+      continue;
+    }
+    // In a whole unit a veneer can itself be listed among the bodies.
+    // Its jump forwards the arguments. It isn't another reader of them.
+    if (frameBorrowImport(Func, Image, Site, Lookup) == Call.TargetAddr) {
+      Borrows[Index] = FrameBorrow::Import;
+      continue;
+    }
+    const auto Body = Callees.find(Call.TargetAddr);
+    if (Call.IsIndirect || Body == Callees.end() ||
+        Body->second->Entry != Call.TargetAddr) {
+      Borrows[Index] = FrameBorrow::Unknown;
+      continue;
+    }
+    if (forwardFrameBorrows(Func, Site, *Body->second, Image, Layout, Positions,
+                            Work, Reads)) {
+      Borrows[Index] = FrameBorrow::Forward;
+      continue;
+    }
+    // A load before the pointer rules out a forward borrow. It does not
+    // in itself observe the low bits of that pointer.
+    const auto OnlyMemory = [&](unsigned I) {
+      if (Body->second->CC != CallingConv::Win64)
+        return false;
+      const auto Access = argumentReach(*Body->second, TRI, I, Positions, Work);
+      return Access && !Access->ReadsNumber;
+    };
+    // A pointer that reaches another call normally escapes. The fixed
+    // access proof also understands verified void byte transfers.
+    const bool Memory =
+        llvm::all_of(Positions, OnlyMemory) ||
+        detail::fixedTransferBorrow(Func, Call, *Body->second, Image, Positions,
+                                    Offsets, Work);
+    Borrows[Index] = Memory ? FrameBorrow::Memory : FrameBorrow::Unknown;
+  }
+  return Borrows;
 }
 
 void markUnreadStackArgumentStores(MedFunc &Func, const BinaryImage &Image,

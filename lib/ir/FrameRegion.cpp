@@ -53,7 +53,9 @@ uint64_t frameRegionAlignment(const FrameRegion &Region, uint64_t EntryOffset,
   uint64_t Alignment = AsStack ? kSyntheticStackAlignment : sizeof(uint64_t);
   while (Alignment > 1 && (0 - Begin) % Alignment + Alignment > Size)
     Alignment /= 2;
-  return Alignment;
+  // An observed address may need more low bits than the object itself.
+  // Conversely a known aligned access can require more than the entry ABI.
+  return std::max(Alignment, Region.BorrowAlignment);
 }
 
 uint64_t frameBitsAlignment(uint64_t Bits) {

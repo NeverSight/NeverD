@@ -98,15 +98,13 @@ public:
   /// Whether the compiler leaves out the bytes up to \p Offset where a member
   /// of type \p Type, or a byte when null, comes next.
   bool pads(uint64_t Offset, const TypeRef &Type) const {
-    return llvm::alignTo(End, alignmentOf(Type)) == Offset;
+    return roundsTo(Offset, leastAlignmentOf(Type), largestAlignmentOf(Type));
   }
   /// Whether it rounds the record's size up to \p Size.
-  bool rounds(uint64_t Size) const {
-    return llvm::alignTo(End, Alignment) == Size;
-  }
+  bool rounds(uint64_t Size) const { return roundsTo(Size, Least, Largest); }
   /// Notes a member of type \p Type that fills the bytes up to \p Next.
   void add(const TypeRef &Type, uint64_t Next) {
-    Alignment = std::max(Alignment, alignmentOf(Type));
+    Least = std::max(Least, leastAlignmentOf(Type));
     Largest = std::max(Largest, largestAlignmentOf(Type));
     End = Next;
   }
@@ -115,23 +113,28 @@ public:
   /// Asks the compiler to align an object of the record to \p Wanted bytes. It
   /// refuses to be asked for less than the record has by itself.
   std::string alignedTo(uint64_t Wanted) const {
-    if (Wanted <= Alignment)
+    if (Wanted <= Least)
       return {};
     return "_Alignas(" + std::to_string(std::max(Wanted, Largest)) + ") ";
   }
 
 private:
-  /// The alignment of a member of type \p Type, or 1 where that depends on the
-  /// compiler or on a definition its reader brings.
-  uint64_t alignmentOf(const TypeRef &Type) const {
+  // C alignments are powers of two. If both bounds round to the same
+  // position, so does every alignment between them.
+  bool roundsTo(uint64_t Next, uint64_t Min, uint64_t Max) const {
+    return llvm::alignTo(End, Min) == Next && llvm::alignTo(End, Max) == Next;
+  }
+
+  /// The alignment every compiler guarantees, or 1 where none is known.
+  uint64_t leastAlignmentOf(const TypeRef &Type) const {
     if (Type && Type->Kind == NdTypeKind::Array)
-      return alignmentOf(Type->ElemType);
+      return leastAlignmentOf(Type->ElemType);
     if (!Type || !llvm::isPowerOf2_64(Type->Size) ||
         (Type->Kind != NdTypeKind::Int && Type->Kind != NdTypeKind::Float &&
          Type->Kind != NdTypeKind::Ptr))
       return 1;
-    // GCC and Clang agree on the 68000's 32-bit integers and pointers.
-    // They disagree on float, double and 64-bit integer alignment.
+    // The 68000 ABI guarantees two bytes for 32-bit integers and pointers.
+    // Some C compilers align those members to four.
     if (TheArch == Arch::M68K && Type->Size == sizeof(uint32_t) &&
         Type->Kind != NdTypeKind::Float)
       return kM68KABIAlignment;
@@ -156,7 +159,7 @@ private:
   Arch TheArch;
   uint32_t Limit;
   uint64_t End = 0;
-  uint64_t Alignment = 1;
+  uint64_t Least = 1;
   uint64_t Largest = 1;
 };
 

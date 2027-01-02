@@ -26,6 +26,14 @@ namespace neverd {
 
 struct TargetRegInfo;
 
+struct ArgumentAccess {
+  std::pair<int64_t, int64_t> Bytes;
+  /// Comparing an address or counting elements can observe its value
+  /// without reaching another byte. A bounded extent alone does not let
+  /// the caller change the address's low bits.
+  bool ReadsNumber;
+};
+
 /// The extent, relative to the address the Win64 argument register at
 /// \p Position holds at \p Callee's entry, of the loads and stores that add a
 /// constant to it: an empty one where there are none.
@@ -44,10 +52,11 @@ struct TargetRegInfo;
 /// its callee reads. A register calls preserve is not a callee's to read.
 /// Operations that source elimination marked dead ran in the original, so they
 /// count. \p Budget bounds the work and is shared by all queries.
-std::optional<std::pair<int64_t, int64_t>>
-argumentReach(const MedFunc &Callee, const TargetRegInfo &TRI,
-              unsigned Position, llvm::ArrayRef<unsigned> Addresses,
-              size_t &Budget);
+std::optional<ArgumentAccess> argumentReach(const MedFunc &Callee,
+                                            const TargetRegInfo &TRI,
+                                            unsigned Position,
+                                            llvm::ArrayRef<unsigned> Addresses,
+                                            size_t &Budget);
 
 } // namespace neverd
 
