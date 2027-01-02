@@ -3164,6 +3164,21 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
     }
   }
 
+  // An omitted callee has no node in the forwarding graph. Propagate a
+  // proven pointer slot only through an unchanged entry value, subject to
+  // the same raw-address and index exclusions as a local load.
+  for (const MedCallInfo &Call : Func.CallInfos) {
+    const auto &Type = Call.SourceCalleeType;
+    if (Call.IsIndirect || !Type || Type->ParamTypes.size() != Call.Args.size())
+      continue;
+    for (size_t I = 0; I != Call.Args.size(); ++I)
+      if (const auto &Param = Type->ParamTypes[I];
+          Param && Param->Kind == NdTypeKind::Ptr &&
+          Param->Size == TRI.PointerSize)
+        if (auto Index = EntryValues.parameterIndex(Call.Args[I]))
+          PtrParameters.insert(*Index);
+  }
+
   Func.TypedParams.clear();
   for (size_t PI = 0; PI < Func.Params.size(); ++PI) {
     const auto &MP = Func.Params[PI];

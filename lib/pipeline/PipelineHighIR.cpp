@@ -17,6 +17,7 @@
 #include "PipelineLowIRDetail.h"
 #include "PipelineReturnModelingDetail.h"
 #include "PipelineSourceStackAccesses.h"
+#include "X86/X64LoadReturn.h"
 
 #include "neverd/Common.h"
 #include "neverd/debug/DebugContext.h"
@@ -1533,6 +1534,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     recoverModuleCallAbi(Img, Result, AllFuncNames,
                          /*SourceDeclarations=*/false,
                          /*SourceParameterReads=*/true, Dbg, PairTails);
+    bindWin64LoadResult(Img, Result, Dbg);
     propagateForwardedPointerParams(Result.MedFuncs, Img.Arch,
                                     FrameLocalLeaves);
   } else if (KernelSetup) {
