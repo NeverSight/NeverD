@@ -140,10 +140,17 @@ struct X86LinuxPatchSites {
                                      va_t CursorBase = InvalidVA,
                                      bool RequireNamedCode = false) const;
 
-  /// Two retained AMD64 fields name the first and one-past bytes of the
-  /// same data section. The limit need not belong to any mapped section.
-  bool isSectionExtent(const BinaryImage &Image, va_t Lea, unsigned LeaSize,
-                       va_t Start, va_t Cmp, unsigned CmpSize, va_t End) const;
+  /// Two retained AMD64 fields name the first and one-past bytes of a
+  /// data section. For executable text, the index subtraction must also
+  /// name the very same first byte. The limit itself need not be mapped.
+  struct ExtentField {
+    va_t At;
+    unsigned Size;
+    va_t Target;
+  };
+  bool isSectionExtent(const BinaryImage &Image, ExtentField First,
+                       ExtentField Last,
+                       std::optional<ExtentField> TextSub = std::nullopt) const;
 
   /// Match the absolute destination of an i386 store to an initialized
   /// assembly pointer. The source immediate still needs its own relocation.

@@ -23705,6 +23705,14 @@ a member, require at least one flat access and check every use against
 the remaining bytes of that same object. Reject escapes, merged member
 addresses and segmented uses, even if an earlier load fits.
 
+For a current-CPU write on i386, adding `FS:[this_cpu_off]` to the
+linked template already yields the flat address. Do not relocate that
+sum as if it used the indexed table. Require the unique four-byte offset
+object and an exact template object start. Track that register version
+within the block and retain the width and order of each plain store
+whose entire field fits. This does not publish later uses of a reassigned
+register or imply atomicity.
+
 When a caller supplies an array and its one-past end, check both retained
 fields and the exact named object before reading the callee. Require an
 unsigned guard, a cursor PHI, a load within the stride and an unsigned
@@ -23719,6 +23727,16 @@ relocation fields to name the exact start and end of one non-executable
 section in the same symbol table. Recompute only the comparison operand
 as a word-sized sum in the linked address space. Comparing just the
 offset with the section size would change the result on wraparound.
+
+An amd64 instruction lookup may retry at a different position in the
+linked text. Two unsigned tests must reject the same loop-carried
+position below the section start and at or above its end. On the
+in-range path, subtracting that start and shifting right gives the
+index. Require all three relocation fields, including the same start
+symbol in the lower test and subtraction. When the retry adds a
+selected callback minus a loaded base to the position, use the linked
+values of the two in-section callbacks only for the subtraction.
+Storing the selected callback still stores a relocatable address.
 
 A different i386 loop uses only segment-relative offsets. Its first
 and one-past values stay numeric if a real FS/GS load, the induction
@@ -24118,6 +24136,11 @@ both linked fields and the terminating byte. On i386 the second field
 can name the byte after that terminator; move the count difference to
 the index in MedIR so a neighboring string cannot own the subtraction.
 On amd64 keep the sign extension of the 32-bit difference.
+For a local i386 call with only the target present during lowering, wait
+for ABI recovery to establish the three register operands. Apply the same
+field and value checks to those operands before recording any operation
+pointers. Inserting the count difference shifts the call's operation
+index, not its arguments or any call in another block.
 
 A pooled one-character string may end just before another literal. Its
 first two bytes alone do not decide between a byte string and a wide
@@ -24445,6 +24468,14 @@ displacement or a stored size to one of its offsets does not make it an
 address. This does not override explicit relocations.
 A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
 RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
+
+A local table can hold both an ordinary pointer and a per-CPU offset.
+For a data relocation into a writable, zero-based ELF `.data..percpu`
+template, the relocated word identifies a member relative to the CPU
+base. HighC preserves that word in the initializer. Substituting the
+address of a C global would add a second base when the consumer uses
+GS, even if it first copies the table. Other fields still name their
+own targets; a template linked at a nonzero address is not this case.
 
 When a shared tail is duplicated into sibling arms, its expressions may
 still be shared. A copy proved in one arm or loop can only rewrite uses

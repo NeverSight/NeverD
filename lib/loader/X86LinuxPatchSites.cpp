@@ -2532,19 +2532,24 @@ retainedImmediate(const BinaryImage &Image, const X86LinuxPatchSites &Sites,
   return Fields.drop_front(It - Fields.begin());
 }
 
-bool X86LinuxPatchSites::isSectionExtent(const BinaryImage &Image, va_t Lea,
-                                         unsigned LeaSize, va_t Start, va_t Cmp,
-                                         unsigned CmpSize, va_t End) const {
+bool X86LinuxPatchSites::isSectionExtent(
+    const BinaryImage &Image, ExtentField Lower, ExtentField Upper,
+    std::optional<ExtentField> TextSub) const {
+  const auto Start = Lower.Target, End = Upper.Target;
   if (Image.Arch != Arch::X64 || Image.IsRelocatable ||
       !Image.LoadsAtLinkAddress || End <= Start)
     return false;
-  const auto *Data = Image.getSectionFor(Start);
-  if (!Data || !Data->isReadable() || Data->isExecutable() ||
-      Data->VA != Start || Data->Size != End - Start ||
-      Image.hasBytePatchIn(Start, Data->Size))
+  const auto *Section = Image.getSectionFor(Start);
+  if (!Section || !Section->isReadable() ||
+      Section->isExecutable() != TextSub.has_value() || Section->VA != Start ||
+      Section->Size != End - Start ||
+      Image.hasBytePatchIn(Start, Section->Size))
     return false;
-  const auto First = retainedImmediate(Image, *this, Lea, LeaSize, 4, Start);
-  const auto Last = retainedImmediate(Image, *this, Cmp, CmpSize, 4, End);
+  const auto Field = [&](ExtentField F) {
+    return retainedImmediate(Image, *this, F.At, F.Size, 4, F.Target);
+  };
+  const auto First = Field(Lower);
+  const auto Last = Field(Upper);
   if (First.empty() || Last.empty())
     return false;
   const auto Label = [](const RelocationEntry &R, va_t Target) {
@@ -2558,9 +2563,18 @@ bool X86LinuxPatchSites::isSectionExtent(const BinaryImage &Image, va_t Lea,
   };
   const auto &A = *First.front().ELF->Symbol;
   const auto &B = *Last.front().ELF->Symbol;
-  return Label(First.front(), Start) && Label(Last.front(), End) &&
-         A.TableSectionIndex == B.TableSectionIndex &&
-         A.SectionIndex == B.SectionIndex;
+  if (!Label(First.front(), Start) || !Label(Last.front(), End) ||
+      A.TableSectionIndex != B.TableSectionIndex ||
+      A.SectionIndex != B.SectionIndex)
+    return false;
+  if (!TextSub)
+    return true;
+  const auto Base = Field(*TextSub);
+  return TextSub->Target == Start && !Base.empty() &&
+         Label(Base.front(), Start) &&
+         Base.front().SymbolIndex == First.front().SymbolIndex &&
+         Base.front().ELF->Symbol->TableSectionIndex == A.TableSectionIndex &&
+         Base.front().ELF->Symbol->SectionIndex == A.SectionIndex;
 }
 
 std::optional<X86LinuxPatchSites::DataLabel>

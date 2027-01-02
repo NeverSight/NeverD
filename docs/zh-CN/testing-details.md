@@ -495,6 +495,8 @@ ctest --test-dir build-cpu/unittests/emulation -L '^NeverD(ParallelExecution|MMI
 
 `LinuxI386Execution` 在 32 位 Unicorn 上执行 `-O0` 和 `-O2` 编译的链接镜像和 ELF32 模块，检查寄存器和栈参数、暂停后的缓冲区调用、代码与数据的 REL 重定位、版本和拒绝路径。`IntegerCallLayout.KernelI386*` 核对字长越界与失败后栈内容不变。`UnicornI386` 在来宾地址上限区分 DEC 与 REX 前缀。
 
+验证字符串短拷贝时，在原字符串末尾紧接另一串，分别选中和省略读取函数。减去的寄存器与实参不一致，或者读取函数只接收两个参数时，不应把减法改成对原串的索引。插入长度差后，每条调用记录仍应指向原来的 CALL。分段计数器则只统计函数体内交替出现的两次读写，不计编译器条件分支中的辅助函数定义。
+
 ## Linux 进程配置测试
 
 独立的[进程测试套件](process-emulation.md#验证)编译真实 x64/AArch64 ELF fixture。`NeverDLinuxProcessTests` 检查启动、program-header 策略、服务续接、二进制输出、来宾故障和资源停止。`NeverDProcessPublicTests` 通过 C API/CLI 验证且不修改分析映像。`NeverDExecutionSessionTests` 检查两个 CPU 共享内存／预算以及请求／故障恰好消费一次。`NeverDX64MemoryUpdateTests` 检查内存算术、SETcc、BT、XMM/MXCSR、写入观察器、REP 边界和预备设备读取。`DriverBackendParityTests.cpp` 运行原始与重定位 WDK fixture，并将完整可观察报告与 Unicorn 比较；缺失镜像／后端会明确跳过。
