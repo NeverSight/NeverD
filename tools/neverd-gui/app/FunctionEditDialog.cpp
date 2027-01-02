@@ -12,6 +12,7 @@
 #include "FunctionEditDialog.h"
 
 #include "../Config.h"
+#include "DesktopFonts.h"
 #include "DevicePixels.h"
 #include "IconLabel.h"
 #include "Icons.h"
@@ -21,7 +22,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
-#include <QFont>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -34,7 +35,6 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QVBoxLayout>
-#include <utility>
 
 namespace neverd::gui {
 namespace {
@@ -97,13 +97,21 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   setWindowIcon(icon(QStringLiteral("function_edit")));
   const QString frameWhy = tr("NeverD does not keep this frame size");
 
+  // One form keeps the facts under the name when captions grow or the
+  // leading edge moves to the right. The frame heading spans both columns.
   auto *fields = new QFormLayout;
-  fields->setVerticalSpacing(
+  fields->setSpacing(
       ::neverd::limits::gui_config::kFunctionEditDialogRowSpacing);
+  fields->setFormAlignment(Qt::AlignLeading | Qt::AlignTop);
   fields->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   name_ = new QLineEdit(attributes.value("name").toString(), this);
   name_->setObjectName(QStringLiteral("name"));
-  name_->setMinimumWidth(fontMetrics().averageCharWidth() * FieldCharacters);
+  // The bounds use the field's code face, not the dialog's interface font.
+  // Keep the editor's own insets and cursor room beside the address.
+  name_->ensurePolished();
+  name_->setMinimumWidth(name_->minimumSizeHint().width() +
+                         name_->fontMetrics().horizontalAdvance(
+                             QString(FieldCharacters, QLatin1Char('0'))));
   fields->addRow(tr("&Name of function"), name_);
   // A function's bounds are what analysis decodes; NeverD takes no end from
   // the user yet.
@@ -144,22 +152,18 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   fields->addRow(tr("&Color"), color_);
 
   // IDA's frame sizes: NeverD knows the arguments x86's `ret imm` pops.
-  auto *sizes = new QFormLayout;
-  sizes->setVerticalSpacing(
-      ::neverd::limits::gui_config::kFunctionEditDialogRowSpacing);
   auto *heading = new QHBoxLayout;
+  heading->setContentsMargins(0, fields->verticalSpacing(), 0, 0);
   heading->setSpacing(
       ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing);
   heading->addWidget(new IconLabel(icon(QStringLiteral("bytes")), this));
   auto *title = new QLabel(tr("Frame sizes (bytes)"), this);
-  auto font = title->font();
-  font.setWeight(QFont::DemiBold);
-  title->setFont(font);
+  title->setFont(fonts::emphasized(title->font()));
   heading->addWidget(title);
   heading->addStretch();
-  sizes->addRow(heading);
-  addFact(*sizes, tr("Local &variables area"), shownField(this, {}, frameWhy));
-  addFact(*sizes, tr("Saved &registers"), shownField(this, {}, frameWhy));
+  fields->addRow(heading);
+  addFact(*fields, tr("Local &variables area"), shownField(this, {}, frameWhy));
+  addFact(*fields, tr("Saved &registers"), shownField(this, {}, frameWhy));
   const QJsonValue purged = attributes.value("purged_bytes");
   auto *purgedField =
       purged.isDouble()
@@ -168,35 +172,15 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
                            QString::number(purged.toInteger(), 16).toUpper())
           : shownField(this, {}, tr("Only x86 functions pop their arguments"));
   purgedField->setObjectName(QStringLiteral("purged"));
-  addFact(*sizes, tr("&Purged bytes"), purgedField);
-  addFact(*sizes, tr("Frame pointer &delta"), shownField(this, {}, frameWhy));
-
-  // Two forms, each with a label column of its own width, started the frame
-  // sizes' fields to the right of the name's: both take the wider column.
-  int labelWidth = 0;
-  QList<QWidget *> labels;
-  for (const QFormLayout *form : {fields, sizes})
-    for (int row = 0; row < form->rowCount(); ++row)
-      if (const QLayoutItem *item = form->itemAt(row, QFormLayout::LabelRole);
-          item && item->widget()) {
-        labels.append(item->widget());
-        labelWidth = qMax(labelWidth, item->widget()->sizeHint().width());
-      }
-  for (QWidget *label : std::as_const(labels))
-    label->setMinimumWidth(labelWidth);
-
-  auto *left = new QVBoxLayout;
-  left->setSpacing(::neverd::limits::gui_config::kFunctionEditDialogRowSpacing *
-                   2);
-  left->addLayout(fields);
-  left->addLayout(sizes);
-  left->addStretch();
+  addFact(*fields, tr("&Purged bytes"), purgedField);
+  addFact(*fields, tr("Frame pointer &delta"), shownField(this, {}, frameWhy));
 
   // What the user states, and the flags IDA keeps of a frame NeverD
   // recovers instead.
   auto *flags = new QGroupBox(this);
   // No title, so no room for one above the frame (theme.qss).
   flags->setProperty("untitled", true);
+  flags->setContentsMargins(0, 0, 0, 0);
   auto *flagRows = new QVBoxLayout(flags);
   flagRows->setSpacing(
       ::neverd::limits::gui_config::kFunctionEditDialogRowSpacing);
@@ -225,7 +209,7 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   auto *columns = new QHBoxLayout;
   columns->setSpacing(
       ::neverd::limits::gui_config::kFunctionEditDialogColumnSpacing);
-  columns->addLayout(left, 1);
+  columns->addLayout(fields, 1);
   columns->addWidget(flags, 0, Qt::AlignTop);
 
   auto *buttons =

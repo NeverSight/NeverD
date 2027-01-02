@@ -5783,6 +5783,57 @@ private slots:
     QVERIFY(status->height() >= status->heightForWidth(status->width()));
   }
 
+  void functionBoundsFitBesideTranslatedCaptions_data() { addThemeChoices(); }
+
+  void functionBoundsFitBesideTranslatedCaptions() {
+    QFETCH(int, choice);
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    auto &theme = Theme::instance();
+    const auto saved = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(saved); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    FunctionEditDialog dialog(
+        QJsonObject{{"name", "read_record"}, {"purged_bytes", 16}},
+        QStringLiteral(".text.start:0000000000401000"),
+        QStringLiteral(".text.start:0000000000401040"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *name = dialog.findChild<QLineEdit *>("name");
+    auto *start = dialog.findChild<QLineEdit *>("start");
+    auto *end = dialog.findChild<QLineEdit *>("end");
+    auto *purged = dialog.findChild<QLineEdit *>("purged");
+    QVERIFY(name && start && end && purged);
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!folder.isEmpty()) {
+      QVERIFY(QDir().mkpath(folder));
+      QVERIFY(dialog.grab().save(folder + "/function-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    dialog.resize(1, 1);
+    dialog.layout()->activate();
+    // Even at minimum width, the segment and low digits must both fit.
+    const int inset =
+        ::neverd::limits::gui_config::kWorkbenchStyleFieldTextInset;
+    for (const auto *bound : {start, end}) {
+      QCOMPARE(bound->layoutDirection(), Qt::LeftToRight);
+      const int text = bound->fontMetrics().horizontalAdvance(bound->text());
+      QVERIFY(bound->width() >= text + 2 * inset);
+    }
+    // A wider caption in the lower group must also move the upper fields.
+    QLabel *caption = nullptr;
+    for (auto *label : dialog.findChildren<QLabel *>())
+      if (label->buddy() == purged)
+        caption = label;
+    QVERIFY(caption);
+    caption->setText(QStringLiteral("Stack space released by the callee"));
+    dialog.adjustSize();
+    dialog.layout()->activate();
+    QCOMPARE(name->geometry().left(), purged->geometry().left());
+    QCOMPARE(name->geometry().right(), purged->geometry().right());
+  }
+
   void editFunctionStartsItsFieldsAndItsFlagsLevel() {
     // Two forms stood one above the other, each with a label column of its
     // own width, so the frame sizes' fields started 17 pixels to the right

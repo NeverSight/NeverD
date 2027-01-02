@@ -97,16 +97,17 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
 
   auto *layout = new QVBoxLayout(this);
   layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
-  auto *scope = new QHBoxLayout;
-  scope->addWidget(ScopeIcon, 0, Qt::AlignTop);
-  scope->addWidget(Scope, 1, Qt::AlignLeading);
-  layout->addLayout(scope);
-  auto *row = new QHBoxLayout;
+  // Give the query the full width. Keep its buddy on the first line
+  // opposite the pane glyph and scope, even when the scope wraps.
+  auto *heading = new QHBoxLayout;
   auto *label = new QLabel(this);
   label->setBuddy(Input);
-  row->addWidget(label);
-  row->addWidget(Input, 1);
-  layout->addLayout(row);
+  heading->addWidget(label, 0, Qt::AlignTop);
+  heading->addStretch();
+  heading->addWidget(ScopeIcon, 0, Qt::AlignTop);
+  heading->addWidget(Scope, 0, Qt::AlignTop);
+  layout->addLayout(heading);
+  layout->addWidget(Input);
   // Keep each option intact, not the width of all three translations.
   auto *options = new FlowLayout;
   options->setHorizontalSpacing(2 * layout->spacing());

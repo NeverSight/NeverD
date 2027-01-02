@@ -1621,11 +1621,12 @@ Commands and forms:
   Explain the existing size limit when exceeded and restore the hint and
   OK together when the size fits. Test both inputs, the limit, a larger
   product and a narrow translated form.
-- Two `QFormLayout`s in one column size two label columns: Edit function's
-  frame sizes started 17 pixels right of its name. Give every label of both
-  the wider width. When the sections share a parent, as in General
-  options, use one form with headings spanning both columns. Compare
-  leading edges, not left edges, in mirrored windows.
+- Use a single `QFormLayout` with headings spanning both columns in
+  Edit function and General options. Change a lower caption after opening
+  the dialog: its field and the name above should still line up. Measure
+  a full address in the polished field's code font, with its own insets,
+  not the dialog's average character width. At minimum width the segment
+  prefix and the last digit must both be visible. Repeat in a mirrored window.
 - Give the vertical scrollbar its space in the outer trailing margin of
   General, not in the form. At a fixed width compare both edges of the
   sample before and after overflow, including in a mirrored window.
@@ -1960,7 +1961,8 @@ action for both replacement and deletion.
 ### Find and string settings
 
 - In Find in view, pair the scope with the originating tab's glyph, not
-  the active tab of another pane. Narrow it with a long translation:
+  the active tab of another pane. Keep the query label and scope above
+  the full-width input. Narrow it with a long translation:
   wrap the scope beside its icon and move whole options to the next row.
   Widen it again without losing the match, focus or keyboard order.
   Keep the result on a line of its own:
@@ -2115,6 +2117,14 @@ action for both replacement and deletion.
 
 ### Filtered lists and previews
 
+- In Shortcuts and Plugin manager, compare the same column edges with
+  a full list, one match, no matches and the original list restored.
+  Reserve scrollbar space without drawing a full-height idle thumb. In
+  a mirrored header drag the left edge of a column, not its neighbour.
+- In the type chooser, search for `LIST` in `_LIST_ENTRY`. Shape the
+  identifier once and mark the matched range with the filter ink.
+  Underline it when selected or in high contrast. Changing the font
+  weight mid-word can move or truncate the suffix.
 - In a report with a filter and a detail pane, let Up, Down and page keys
   browse without leaving the filter. Show matches out of the total while
   narrowing. Clear stale details on no matches; restore a real selection

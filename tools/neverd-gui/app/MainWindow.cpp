@@ -6402,6 +6402,7 @@ void MainWindow::showShortcuts() {
   layout->addLayout(filters);
   auto *tree = new ShortcutList(dialog);
   tree->setObjectName(QStringLiteral("shortcutsList"));
+  tree->setProperty("readPanel", true);
   tree->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
   tree->setHeaderLabels({tr("Action"), tr("Shortcut"), tr("Scope")});
   tree->setRootIsDecorated(false);

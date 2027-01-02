@@ -15,7 +15,7 @@ QDialog#commandPalette QListWidget { background: ${Window}; }
 /* Give native shortcut glyphs headroom, including at larger UI fonts. */
 QListWidget#jumpMatches { padding: 4px; }
 QDialog#commandPalette QListWidget::item, QListWidget#jumpMatches::item { border-radius: 5px; padding: 5px 6px; }
-QTreeWidget#shortcutsList::item { padding: 3px 0; }
+QTreeWidget#shortcutsList::item, QTreeWidget#pluginManagerList::item { padding: 3px 0; }
 QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter, QLineEdit#jumpInput { padding: 6px 7px; }
 QFrame#patchEditor { background: transparent; border: 1px solid transparent; }
 QMenuBar { background: ${MenuBar}; color: ${MenuBarText}; border: none; padding: 0 2px; }
@@ -224,7 +224,7 @@ QGroupBox { border: 1px native; margin-top: 8px; padding-top: 6px; }
 /* A box without a title keeps no room for one above its frame, which then
    starts level with the fields beside it.  It says so itself: the sheet reads
    an empty title as no title property at all. */
-QGroupBox[untitled="true"] { margin-top: 0; }
+QGroupBox[untitled="true"] { margin-top: 0; padding-top: 0; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
 /* A pair of short sections reads as columns, not nested frames. Keep
    the group title and its native association with the controls. */
