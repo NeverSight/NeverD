@@ -4161,10 +4161,10 @@ def prepare_softirqs(arch, env, task_types):
         data, block = env.get("import_data"), env.get("per_cpu")
         slot = data.get("__preempt_count") if isinstance(data, dict) else None
         offset = guest_unsigned(slot.get("per_cpu_offset")) if isinstance(slot, dict) else None
-        if (arch != "x86_64" or "preempt_count_offset" in irq or offset is None or offset % 4 or
+        if (arch not in ("x86", "x86_64") or "preempt_count_offset" in irq or offset is None or offset % 4 or
                 guest_unsigned(slot.get("size")) != 4 or not isinstance(block, dict) or
                 (guest_unsigned(block.get("size")) or 0) < offset + 4):
-            raise ValueError("x86-64 softirqs requires a four-byte per-CPU __preempt_count")
+            raise ValueError("x86 softirqs requires a four-byte per-CPU __preempt_count")
 
 
 def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_from_image=False,
@@ -4376,7 +4376,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                         continue
                     if key in boolean_queries or key in ("idle_timers", "sysfs_links", "wmi_guids", "acpi_backlight",
                                                          "idle_workqueues", "cxl_bus_wq", "missing_symbols", "lockdown",
-                                                         "taint"):
+                                                         "taint", "softirqs"):
                         continue
                     if (key not in required or type(value) is not type(required[key]) or
                             value != required[key]):

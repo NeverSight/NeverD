@@ -4322,9 +4322,10 @@ underflow, overflow, other preemption state or task switch stops the
 call. Only calls through the helper gates contribute to `enables` and
 `disables`. These counters do not count inline instructions.
 
-### Track bottom halves on x86-64
+### Track bottom halves on i386 and x86-64
 
-Load `X64-softirq-O2.ko` as `demo`. This runs the same nesting check and returns 42.
+Bind `I386-softirq-O2.ko` or `X64-softirq-O2.ko` as `demo`. Each runs the
+same nesting check and returns 42.
 
 ```json
 {
@@ -4341,8 +4342,9 @@ Load `X64-softirq-O2.ko` as `demo`. This runs the same nesting check and returns
 }
 ```
 
-The [x86-64 counter](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)
-is a four-byte, GS-relative `__preempt_count` in `per_cpu`. This
+The [x86 counter](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)
+is a four-byte `__preempt_count` in `per_cpu`. The guest reads this slot
+relative to FS on i386 or GS on x86-64. This
 fixture places it at offset 8 with bit 31 set. The report includes
 the effective guest address and the two helper call counts.
 

@@ -2192,9 +2192,9 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 
 真实模块可通过 `--current-task` 推导 [arm64 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/include/asm/thread_info.h#L21-L38)偏移（8 或 16）并设置空闲的重新调度标志。这里和下一个示例都要求非 RT 的进程上下文，没有待处理软中断和重新调度请求。[恢复助手](https://github.com/torvalds/linux/blob/v6.1/kernel/softirq.c#L347-L379)和 `__local_bh_disable_ip` 只接受步长 `0x200`。下溢、上溢、其他抢占状态或切换任务会停止调用。`enables` 和 `disables` 只统计实际进入助手的次数，内联指令不计入。
 
-### 跟踪 x86-64 的软中断禁用计数
+### 跟踪 i386 和 x86-64 的软中断禁用计数
 
-将 `X64-softirq-O2.ko` 绑定为 `demo`。来宾进行相同的嵌套计数检查，成功时返回 42。
+将 `I386-softirq-O2.ko` 或 `X64-softirq-O2.ko` 绑定为 `demo`。来宾进行相同的嵌套计数检查，成功时返回 42。
 
 ```json
 {
@@ -2211,7 +2211,7 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 }
 ```
 
-[x86-64 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)位于 `per_cpu` 中 GS 相对寻址的 4 字节 `__preempt_count`。测试模块使用偏移 8，并将第 31 位置 1。报告包含实际来宾地址和两种助手的调用次数。
+[x86 计数器](https://github.com/torvalds/linux/blob/v6.1/arch/x86/include/asm/preempt.h#L8-L25)是 `per_cpu` 中的 4 字节 `__preempt_count`。i386 相对 FS 寻址，x86-64 相对 GS 寻址。测试模块使用偏移 8，并将第 31 位置 1。报告包含实际来宾地址和两种助手的调用次数。
 
 ### 分配并复用小整数 ID
 

@@ -354,6 +354,7 @@ protected:
   void checkEmptyIDR();
   void checkISCSITransport();
   void checkTransportHandles(bool SAS);
+  void checkBottomHalves();
   void checkNetlinkNotifier();
   void checkInlineIDs();
   void checkEmptyXArrays();
@@ -3235,6 +3236,13 @@ TEST_P(LinuxKernelExecution, PerNetOwnsItsFilesAndTimer) {
 }
 
 TEST_P(LinuxKernelExecution, BottomHalvesPreserveTheIdleRescheduleBit) {
+  checkBottomHalves();
+}
+TEST_P(LinuxI386Execution, BottomHalvesPreserveTheIdleRescheduleBit) {
+  checkBottomHalves();
+}
+
+void LinuxKernelExecution::checkBottomHalves() {
   const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
   for (auto File : {"softirq-O0.ko", "softirq-O2.ko"}) {
     for (unsigned Offset : {0u, 8u, 16u}) {

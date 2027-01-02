@@ -250,6 +250,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
            .Cases({"get_random_u8", "get_random_u16", "get_random_u32",
                    "get_random_u64", "get_random_bytes"},
                   true)
+           .Cases({"__local_bh_enable_ip", "__local_bh_disable_ip"}, true)
            .Cases({"einj_cxl_is_initialized", "debugfs_create_bool"}, true)
            .Cases({"acpi_get_table", "acpi_get_table_header",
                    "acpi_get_table_by_index", "acpi_put_table",

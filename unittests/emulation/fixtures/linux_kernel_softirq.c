@@ -12,16 +12,20 @@ section(".gnu.linkonce.this_module") Word __this_module;
 extern void __local_bh_enable_ip(Word, unsigned);
 extern void __local_bh_disable_ip(Word, unsigned);
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__i386__)
 #define Idle 0x80000000u
+#if defined(__i386__)
+#define Counter "%%fs:__preempt_count"
+#else
+#define Counter "%%gs:__preempt_count(%%rip)"
+#endif
 static unsigned count(unsigned offset) {
   unsigned value;
-  __asm__ volatile("movl %%gs:__preempt_count(%%rip), %0" : "=r"(value));
+  __asm__ volatile("movl " Counter ", %0" : "=r"(value));
   return value;
 }
 static void set_count(unsigned offset, unsigned value) {
-  __asm__ volatile("movl %0, %%gs:__preempt_count(%%rip)" ::"r"(value)
-                   : "memory");
+  __asm__ volatile("movl %0, " Counter ::"r"(value) : "memory");
 }
 #else
 #define Idle 0u

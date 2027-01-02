@@ -1893,13 +1893,12 @@ public:
       } else {
         const auto &Imports = State->Layout->DeclaredImports;
         auto Count = Imports.find("__preempt_count");
-        if (Config.CPU.Architecture != GuestArchitecture::X64 || B.Offset ||
-            Count == Imports.end() ||
+        if (B.Offset || Count == Imports.end() ||
             Count->second.Kind != ImportKind::PerCPU ||
             Count->second.Size != 4 || Count->second.Address % 4)
           return failure(
-              "x86-64 softirqs requires a four-byte per-CPU __preempt_count");
-        // Per-CPU imports store a GS-relative offset for relocation.
+              "x86 softirqs requires a four-byte per-CPU __preempt_count");
+        // Relocations use an FS offset on i386 and a GS offset on x86-64.
         B.Counter = ContextBase + Count->second.Address;
       }
     }

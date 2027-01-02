@@ -6486,6 +6486,23 @@ class ModuleImageTests(unittest.TestCase):
                 module_options(kernel, module, {"environment": dict(env, waitqueue_abi=bad)},
                                queue_reader=read_small)
 
+    def test_i386_bottom_halves_share_the_fs_preemption_slot(self):
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        policy = dict(need_resched=False, softirqs=dict(pending=0))
+        for offset in (0, 8, 4092):
+            env = dict(driver_policy=policy, per_cpu=dict(size=4096),
+                       import_data=dict(__preempt_count=dict(per_cpu_offset=offset, size=4)))
+            ready = module_options(kernel, module, {"environment": env})["environment"]
+            self.assertEqual(ready["driver_policy"], policy)
+            self.assertEqual(ready["import_data"], env["import_data"])
+        for slot in (dict(per_cpu_offset=1, size=4), dict(per_cpu_offset=4096, size=4),
+                     dict(per_cpu_offset=0, size=8), dict(size=4)):
+            with self.assertRaisesRegex(ValueError, "__preempt_count"):
+                module_options(kernel, module, {"environment": dict(env, import_data=dict(__preempt_count=slot))})
+        with self.assertRaisesRegex(ValueError, "softirqs"):
+            module_options(kernel, module, {"environment": dict(env, driver_policy=dict(softirqs=dict(pending=0)))})
+
     def test_softirqs_require_an_aligned_x64_preemption_counter(self):
         kernel, _ = images("x86_64")
         module = dict(self.module, arch="x86_64")
