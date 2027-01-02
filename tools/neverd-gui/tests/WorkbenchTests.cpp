@@ -10802,6 +10802,12 @@ private slots:
   }
 
   void annotationEditorsKeepTheTargetWhileTyping() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    auto &theme = Theme::instance();
+    const auto previous = theme.codeFont();
+    const auto restoreFont = qScopeGuard([&] { theme.setCodeFont(previous); });
+    theme.zoomCodeFont(4);
     QTemporaryDir directory;
     Workbench bench;
     bench.window->openFile(
@@ -10832,6 +10838,9 @@ private slots:
             dialog->findChild<QLabel *>(QStringLiteral("annotationTarget"));
         QVERIFY(target);
         QCOMPARE(target->text(), displayAddress(address));
+        QCOMPARE(target->font().family(), codeColumnFont().family());
+        QCOMPARE(QFontInfo(target->font()).pixelSize(),
+                 QFontInfo(codeColumnFont()).pixelSize());
         if (action == ActionId::EditRename) {
           auto *original =
               dialog->findChild<QLabel *>(QStringLiteral("renameOriginal"));
@@ -10845,7 +10854,14 @@ private slots:
           QVERIFY(!restore->isEnabled());
           field->setText(QStringLiteral("different_name"));
           QCOMPARE(original->accessibleName(), name);
+          QCOMPARE(original->font().family(), target->font().family());
+          QCOMPARE(
+              original->alignment(),
+              QStyle::visualAlignment(dialog->layoutDirection(),
+                                      Qt::AlignLeading | Qt::AlignVCenter));
           QVERIFY(restore->isEnabled());
+          if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+            checkOpenTypeView(*dialog, "rename", [](const Theme &) {});
           restore->setFocus();
           QTest::keyClick(restore, Qt::Key_Space);
           QCOMPARE(field->selectedText(), name);
@@ -10856,14 +10872,22 @@ private slots:
           auto *lines =
               dialog->findChild<QLabel *>(QStringLiteral("commentLines"));
           QVERIFY(field && lines);
-          QCOMPARE(lines->text(), QStringLiteral("Lines: 0"));
+          const auto count = [](int n) {
+            return MainWindow::tr("Lines: %1").arg(n);
+          };
+          QCOMPARE(lines->text(), count(0));
           field->setPlainText(QString(350, QLatin1Char('x')));
-          QCOMPARE(lines->text(), QStringLiteral("Lines: 1"));
+          QCOMPARE(lines->text(), count(1));
           QTest::keyClick(field, Qt::Key_Return);
           QVERIFY(dialog->isVisible());
-          QCOMPARE(lines->text(), QStringLiteral("Lines: 2"));
+          QCOMPARE(lines->text(), count(2));
+          if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES")) {
+            field->setPlainText(QStringLiteral(
+                "Render the gallery.\nKeep the previous selection."));
+            checkOpenTypeView(*dialog, "comment", [](const Theme &) {});
+          }
           field->clear();
-          QCOMPARE(lines->text(), QStringLiteral("Lines: 0"));
+          QCOMPARE(lines->text(), count(0));
         }
         QCOMPARE(target->text(), displayAddress(address));
       });
@@ -26177,6 +26201,40 @@ private slots:
     return comment;
   }
 
+  void calculatorKeepsItsExampleWhileTyping() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    Theme::instance().apply();
+    Workbench bench;
+    bench.action(ActionId::ViewCalculator)->trigger();
+    auto *input = visibleDialog("calculatorDialog");
+    QVERIFY(input);
+    auto *edit = input->findChild<QLineEdit *>("calculatorInput");
+    auto *hint = input->findChild<QLabel *>("commandInputHint");
+    auto *box = input->findChild<QDialogButtonBox *>();
+    QVERIFY(edit && hint && box);
+    auto *calculate = box->button(QDialogButtonBox::Ok);
+    QVERIFY(calculate && !calculate->isEnabled());
+    QVERIFY(edit->text().isEmpty());
+    QVERIFY(hint->isVisible() && hint->text().contains("0x1000 + 0x20"));
+    QCOMPARE(edit->accessibleDescription(), hint->text());
+    const auto example = hint->text();
+    edit->setText("  ");
+    QVERIFY(!calculate->isEnabled());
+    if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+      checkOpenTypeView(*input, "calculator-empty", [](const Theme &) {});
+    edit->setText("0x120 + 16");
+    QVERIFY(calculate->isEnabled());
+    checkOpenTypeView(*input, "calculator-input", [&](const Theme &) {
+      QCOMPARE(edit->text(), QStringLiteral("0x120 + 16"));
+      QCOMPARE(hint->text(), example);
+      QVERIFY(hint->isVisible() && hint->width() >= hint->sizeHint().width());
+    });
+    edit->clear();
+    QVERIFY(!calculate->isEnabled());
+    input->reject();
+  }
+
   void calculatorKeepsTheExpressionAndCopiesOneValue() {
     Theme::instance().apply();
     Workbench bench;
@@ -26285,6 +26343,8 @@ private slots:
   }
 
   void emptyBookmarksOfferTheMarkCommandAndKeepTheName() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
@@ -26315,8 +26375,18 @@ private slots:
         auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
         QVERIFY(label && field);
         QCOMPARE(label->text(), here);
+        QCOMPARE(label->font().family(), codeColumnFont().family());
+        QCOMPARE(field->accessibleDescription(), here);
+        auto *box = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(box && box->button(QDialogButtonBox::Ok));
+        QCOMPARE(box->button(QDialogButtonBox::Ok)->text(),
+                 rename ? MainWindow::tr("Rename")
+                        : MainWindow::tr("Mark position"));
         QVERIFY(field->height() > QLineEdit().sizeHint().height());
         QCOMPARE(field->selectedText(), rename ? description : here);
+        if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+          checkOpenTypeView(*dialog, rename ? "bookmark-rename" : "bookmark",
+                            [](const Theme &) {});
         field->setText(rename ? QStringLiteral("Discarded") : description);
         inspected = true;
         if (!rename) {

@@ -63,6 +63,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QTextCharFormat>
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QTimer>
 #include <QToolButton>
@@ -79,6 +81,9 @@ bool write(const QString &Path, const QByteArray &Bytes) {
   QFile F(Path);
   return F.open(QIODevice::WriteOnly) && F.write(Bytes) == Bytes.size();
 }
+constexpr Theme::Choice ReviewThemes[] = {
+    Theme::Choice::Dark, Theme::Choice::Light, Theme::Choice::HighContrastDark,
+    Theme::Choice::HighContrastLight, Theme::Choice::System};
 void layoutDirections() {
   QTest::addColumn<bool>("RightToLeft");
   QTest::newRow("left-to-right") << false;
@@ -1156,6 +1161,11 @@ private slots:
     auto *Inspect = View->findChild<QPushButton *>("changesInspect");
     QVERIFY(Change && !Change->isWindow() && Calls && Inspect);
     QTRY_VERIFY_WITH_TIMEOUT(Calls->isEnabled(), Timeout);
+    auto *Evidence = Change->findChild<QPlainTextEdit *>("changesEvidence");
+    QVERIFY(Evidence);
+    QTRY_VERIFY_WITH_TIMEOUT(Evidence->toPlainText().contains("SECONDARY"),
+                             Timeout);
+    QVERIFY(!Evidence->toPlainText().contains("Context: \n"));
     Calls->setFocus();
     Capture("changes");
     Calls->click();
@@ -4395,6 +4405,19 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(
         Evidence->toPlainText().contains("Synthetic operation"), Timeout);
     QVERIFY(Evidence->toPlainText().contains("constant 0x11"));
+    // Both sections still copy as one plain report, with only the captions
+    // emphasized. In particular the next instruction must not inherit it.
+    const auto Report = Evidence->toPlainText();
+    QVERIFY(Report.contains("\n\nPRIMARY\n0x1003"));
+    QVERIFY(Report.contains("\n\nSECONDARY\n0x8003"));
+    QVERIFY(Report.contains("Context: predicate dependency"));
+    QVERIFY(!Report.contains("Operation gaps: \n"));
+    auto *Document = Evidence->document();
+    const auto Heading = Document->find("SECONDARY");
+    const auto Instruction = Document->find("0x8003", Heading);
+    QVERIFY(!Heading.isNull() && !Instruction.isNull());
+    QVERIFY(Heading.charFormat().font().weight() >
+            Instruction.charFormat().font().weight());
     auto *Context = Dialog->findChild<QComboBox *>("changesContext");
     QTRY_VERIFY_WITH_TIMEOUT(Context->isEnabled(), Timeout);
     Context->setCurrentIndex(1);
@@ -4418,14 +4441,16 @@ private slots:
     Details->setCurrentIndex(0);
     const auto Captures = qEnvironmentVariable("NEVERD_DIFF_SCREENSHOTS");
     if (!Captures.isEmpty()) {
-      QDir().mkpath(Captures);
-      for (const auto Mode : {Theme::Mode::Dark, Theme::Mode::Light}) {
-        Theme::instance().setMode(Mode);
+      QVERIFY(QDir().mkpath(Captures));
+      auto &Colors = Theme::instance();
+      const auto Original = Colors.choice();
+      const auto Restore = qScopeGuard([&] { Colors.setChoice(Original); });
+      for (const auto Choice : ReviewThemes) {
+        Colors.setChoice(Choice);
         Dialog->resize(1180, 820);
         QTest::qWait(100);
         const auto Prefix =
-            Captures +
-            (Mode == Theme::Mode::Dark ? "/dark-changes" : "/light-changes");
+            Captures + "/" + Theme::choiceName(Choice) + "-changes";
         QVERIFY(Dialog->grab().save(Prefix + ".png"));
         Dialog->resize(Dialog->minimumSize());
         QTest::qWait(50);
@@ -4507,6 +4532,22 @@ private slots:
     auto *Note = Dialog->findChild<QPlainTextEdit *>("reviewNote");
     auto *Assessment = Dialog->findChild<QComboBox *>("reviewAssessment");
     auto *Append = Dialog->findChild<QPushButton *>("reviewAppend");
+    // At the narrow size the second label used to be as close to the
+    // previous editor as to its own. Check both reading directions.
+    const auto OriginalSize = Dialog->size();
+    Dialog->resize(Dialog->minimumSize());
+    auto *Reference = Dialog->findChild<QLineEdit *>("reviewReference");
+    const QLabel *Caption = nullptr;
+    for (auto *Label : Dialog->findChildren<QLabel *>())
+      if (Label->buddy() == Reference)
+        Caption = Label;
+    QVERIFY(Caption && Reference);
+    const auto Gap = [](const QWidget *A, const QWidget *B) {
+      return qMax(A->x(), B->x()) -
+             qMin(A->x() + A->width(), B->x() + B->width());
+    };
+    QTRY_VERIFY(Gap(Assessment, Caption) > Gap(Caption, Reference));
+    Dialog->resize(OriginalSize);
     Case->setText("owned-gui-case");
     Author->setText("GUI fixture analyst");
     Note->setPlainText(
@@ -4590,14 +4631,16 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(Append->isEnabled(), Timeout);
     const auto Captures = qEnvironmentVariable("NEVERD_DIFF_SCREENSHOTS");
     if (!Captures.isEmpty()) {
-      QDir().mkpath(Captures);
-      for (const auto Mode : {Theme::Mode::Dark, Theme::Mode::Light}) {
-        Theme::instance().setMode(Mode);
+      QVERIFY(QDir().mkpath(Captures));
+      auto &Colors = Theme::instance();
+      const auto Original = Colors.choice();
+      const auto Restore = qScopeGuard([&] { Colors.setChoice(Original); });
+      for (const auto Choice : ReviewThemes) {
+        Colors.setChoice(Choice);
         Dialog->resize(1100, 800);
         QTest::qWait(100);
         const auto Prefix =
-            Captures +
-            (Mode == Theme::Mode::Dark ? "/dark-reviews" : "/light-reviews");
+            Captures + "/" + Theme::choiceName(Choice) + "-reviews";
         QVERIFY(Dialog->grab().save(Prefix + ".png"));
         Dialog->resize(Dialog->minimumSize());
         QTest::qWait(50);

@@ -16,6 +16,7 @@
 #include "Session.h"
 #include "SymbolDownload.h"
 
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -244,6 +245,13 @@ private slots:
              PdbPromptDialog::tr("Download PDB"));
     QCOMPARE(button(dialog, "no")->text(), PdbPromptDialog::tr("Skip PDB"));
     QVERIFY(network.requests.isEmpty());
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    auto *question = dialog.findChild<QLabel *>("question");
+    QVERIFY(buttons && question && question->isVisible());
+    const auto footerGap = [buttons](const QLabel *lastLine) {
+      return buttons->geometry().top() - lastLine->geometry().bottom() - 1;
+    };
+    const int gap = footerGap(question);
     button(dialog, "yes")->click();
     auto *cancel = button(dialog, "cancel");
     auto *reply = network.findChild<QNetworkReply *>();
@@ -276,9 +284,13 @@ private slots:
     QCOMPARE(target(), initial);
     QCOMPARE(counting, initial);
     QCOMPARE(dialog.size(), size);
+    // The question disappears during transfer, including its paragraph gap.
+    QCOMPARE(footerGap(detail), gap);
     cancel->click();
     QCOMPARE(network.aborted, 1);
     QVERIFY(shows(dialog, "retry"));
+    QTRY_COMPARE(footerGap(question), gap);
+    capture("retry");
   }
 
   void promptDownloadsIntoTheStoreItNames() {

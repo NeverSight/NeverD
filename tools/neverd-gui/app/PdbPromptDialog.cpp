@@ -86,13 +86,15 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
       ::neverd::limits::gui_config::kPdbPromptDialogMargin,
       ::neverd::limits::gui_config::kPdbPromptDialogMargin,
       ::neverd::limits::gui_config::kPdbPromptDialogMargin);
-  layout->setSpacing(::neverd::limits::gui_config::kPdbPromptDialogLineSpacing);
+  const int groupSpacing =
+      ::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing;
+  layout->setSpacing(groupSpacing);
 
   // What the input names, where a copy is, and what to do: each a group of
   // lines, apart from the next.
-  auto *lines = layout;
-  // The two paths are peers. Keep their reading size and line them up
-  // under the heading even when a Latin path is shown in an RTL window.
+  QVBoxLayout *lines;
+  // Match the type and alignment of both paths, even in an RTL window.
+  // Give the copy that will actually load full body contrast.
   QFont code;
   code.setFamily(Theme::instance().codeFont().family());
   const auto recorded = reference_.value("recorded").toString();
@@ -116,8 +118,12 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
       sourceDescription_ = heading->text() + u'\n' + recorded;
       lines->addWidget(source);
     }
-    lines->addSpacing(
-        ::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
+    lines->addSpacing(groupSpacing);
+  } else {
+    lines = new QVBoxLayout;
+    lines->setSpacing(
+        ::neverd::limits::gui_config::kPdbPromptDialogLineSpacing);
+    layout->addLayout(lines);
   }
 
   where_ = line(this, "where");
@@ -126,7 +132,6 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
   path_->setObjectName(QStringLiteral("path"));
   path_->setFont(code);
   path_->setAlignment(where_->alignment());
-  path_->setProperty("statusLine", true);
   lines->addWidget(path_);
   progress_ = new QProgressBar(this);
   progress_->setObjectName(QStringLiteral("progress"));
@@ -137,10 +142,12 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
   detail_ = line(this, "detail");
   detail_->setProperty("statusLine", true);
   lines->addWidget(detail_);
-  lines->addSpacing(::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
+  // Hide the paragraph gap with the question. The footer always keeps
+  // the same space as in the other load dialogs.
   question_ = line(this, "question");
+  question_->setContentsMargins(0, groupSpacing, 0, 0);
   lines->addWidget(question_);
-  lines->addSpacing(::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
+  layout->addSpacing(groupSpacing);
 
   buttons_ = new QDialogButtonBox(this);
   yes_ = buttons_->addButton(QDialogButtonBox::Yes);

@@ -15,13 +15,17 @@
 
 class QHBoxLayout;
 class QInputDialog;
+class QLabel;
 class QWidget;
 
 namespace neverd::gui {
 
 /// Keep Qt's label and buddy. The caller can add context after the label.
 QHBoxLayout *inputHeading(QInputDialog &dialog, const QString &caption,
-                          const QString &glyph);
+                          const QString &glyph = {});
+
+/// A trailing example, separate from the text the user submits.
+QLabel *inputHint(QHBoxLayout &heading);
 
 struct CommandPrompt {
   QString Title, Label, Glyph, Action;
