@@ -831,13 +831,95 @@ static bool replacesResult(const LowFunc &F, const LowBlock &B,
   return false;
 }
 
+// A simple epilogue hands the entire register on without inspecting it. Do
+// not step over another call, a conditional edge, or unknown effects.
+static bool handsBackResult(const LowFunc &F, const LowBlock &B,
+                            const LowOp &Call) {
+  const LowBlock *Block = &B;
+  auto Rest = llvm::ArrayRef(B.Ops).drop_front(&Call - B.Ops.data() + 1);
+  if (!B.ExceptionalSuccs.empty())
+    return false;
+  if (Rest.empty() && B.Succs.size() == 1) {
+    if (static_cast<unsigned>(B.Succs.front()) >= F.Blocks.size())
+      return false;
+    Block = &F.Blocks[B.Succs.front()];
+    if (Block->StartAddr != B.EndAddr)
+      return false;
+    Rest = Block->Ops;
+  }
+  if (!Block->Succs.empty() || !Block->ExceptionalSuccs.empty() ||
+      Rest.empty() || Rest.back().Opcode != NdOp::RETURN ||
+      Rest.back().NumInputs != 1 || !Rest.back().Inputs[0].isReg() ||
+      Rest.back().Inputs[0].Offset != x86reg::RAX ||
+      Rest.back().Inputs[0].Size != 8)
+    return false;
+  for (const auto &Op : Rest.drop_back()) {
+    if (Op.Addr <= Call.Addr)
+      return false;
+    switch (Op.Opcode) {
+    case NdOp::NOP:
+    case NdOp::COPY:
+    case NdOp::INT_ADD:
+    case NdOp::LOAD:
+      break;
+    default:
+      return false;
+    }
+    const auto Frame = [](const NdVar &V) {
+      return !V.isReg() || (V.Size == 8 && (V.Offset == x86reg::RSP ||
+                                            V.Offset == x86reg::RBP));
+    };
+    if (!Frame(Op.Output))
+      return false;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (!Frame(Op.Inputs[I]))
+        return false;
+  }
+  return true;
+}
+
 std::set<va_t> overwrittenDirectResults(const BinaryImage &Img,
-                                        const std::vector<LowFunc> &Bodies,
-                                        const std::set<va_t> &Targets) {
-  return observeDirectCalls(
+                                        const PipelineResult &Result,
+                                        const std::set<va_t> &Targets,
+                                        const std::set<va_t> &LoopBounds) {
+  const auto &Bodies = Result.LowFuncs;
+  std::map<va_t, std::set<va_t>> Forwarded;
+  std::set<va_t> Parents;
+  auto Dropped = observeDirectCalls(
       Img, Bodies, Targets,
-      [](const LowFunc &F, const LowBlock &B, const LowOp &Op,
-         const FamilyConstants &) { return replacesResult(F, B, Op); });
+      [&](const LowFunc &F, const LowBlock &B, const LowOp &Op,
+          const FamilyConstants &) {
+        if (replacesResult(F, B, Op))
+          return true;
+        if (!LoopBounds.contains(Op.Inputs[0].Offset) || F.Entry == Img.Entry ||
+            Img.findExportAt(F.Entry) || Img.functionHasBytePatch(F.Entry) ||
+            Result.CallUserPrototypes.count(F.Entry) ||
+            Result.CallPrototypeArguments.count(F.Entry) ||
+            !handsBackResult(F, B, Op))
+          return false;
+        Parents.insert(F.Entry);
+        Forwarded[Op.Inputs[0].Offset].insert(F.Entry);
+        return true;
+      });
+  if (!Parents.empty()) {
+    // An observed address use of the wrapper invalidates the same
+    // inference as one of the callee. Do not infer through a second wrapper.
+    for (const auto &F : Result.MedFuncs)
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          for (unsigned I = Op.Opcode == NdOp::CALL; I < Op.NumInputs; ++I)
+            if (Op.Inputs[I].isConst())
+              Parents.erase(Op.Inputs[I].ConstVal);
+    auto Dead = observeDirectCalls(
+        Img, Bodies, Parents,
+        [](const LowFunc &F, const LowBlock &B, const LowOp &Op,
+           const FamilyConstants &) { return replacesResult(F, B, Op); });
+    for (const auto &[Entry, Via] : Forwarded)
+      if (!llvm::all_of(Via,
+                        [&](va_t Wrapper) { return Dead.contains(Wrapper); }))
+        Dropped.erase(Entry);
+  }
+  return Dropped;
 }
 
 ObservedArguments observeDirectArguments(const BinaryImage &Img,

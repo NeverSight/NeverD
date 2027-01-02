@@ -7811,6 +7811,15 @@ register before reading it. An export, evidence of a read, a typed
 result or an unresolved site prevents that inference. This does not
 prove a private ABI or change the native result.
 
+A counted loop may instead leave its upper bound in EAX. Require a
+single return carrying the exact zero-extended image load used by the
+relational test, a distinct initialized frame counter and a reachable
+update of that counter on the returning edge. Do not treat a reload,
+a narrower comparison or the value of the counter as the bound. For
+this source hint, the full result can pass through one unobserved
+epilogue before all observed callers overwrite it. Another read, an
+incomplete caller or a second forwarding step keeps the result.
+
 On that same route, a function returning the result of a single imported
 routine on every path can inherit its declared 32-bit integer result.
 The return register is wider than the value it carries. Require direct
