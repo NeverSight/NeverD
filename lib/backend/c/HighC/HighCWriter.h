@@ -2336,6 +2336,9 @@ public:
   std::set<X87CHelper> X87Helpers;
   std::map<std::tuple<Intrinsic, uint32_t, NdMemoryAddressSpace>, std::string>
       X87ContextHelperNames;
+  // Signed IDIV guards by divisor width in bytes. The first use
+  // leaves an empty name so a lone check stays inline.
+  std::map<unsigned, std::string> X86SignedDivideChecks;
   std::map<std::pair<Intrinsic, unsigned>, std::string> X86FPStateHelpers;
   /// Raises a Windows program's divide error; empty where no division needs it.
   std::string X86DivideErrorHelper;

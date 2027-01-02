@@ -13643,6 +13643,14 @@ checks with `UseUnalignedPointers`. `HighCIntegerWidths.*`,
 `HighCPointerAddresses.*`, `HighCStoreForwarding.*`, `LLVMCValues.*`, and the
 frame-memory, atomic and segmented-memory suites cover the surrounding paths.
 
+`HighCIntegerWidths.RepeatedSignedDivisionChecksShareBoundsNotOperands`
+executes two signed division checks at `-O0` and `-O2`. Each check must
+use its own operands, preserve their evaluation order and catch a zero
+divisor or an out-of-range quotient before division. HighC shares the
+unsigned magnitude calculation by divisor width, not its result. A
+single use keeps the calculation at the instruction. On Windows, both
+checks still raise the native error directly from the original frame.
+
 `HighCPointerAddresses.PreparedFunctionNamesKeepTheFirstOfEqualRank`
 compares the first and highest-ranked function names when an address
 has several labels. The prepared image test also checks that an import

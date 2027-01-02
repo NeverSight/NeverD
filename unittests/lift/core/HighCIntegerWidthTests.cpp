@@ -1357,6 +1357,81 @@ TEST(HighCIntegerWidths, SignedComparisonsFollowOpcodeAtRuntime) {
   compileAndExecute(emitFunctions(Functions) + executionHarness(Checks), false);
 }
 
+TEST(HighCIntegerWidths, RepeatedSignedDivisionChecksShareBoundsNotOperands) {
+  HighFunc F;
+  F.Name = "check_both";
+  F.ReturnType = NdType::makeVoid();
+  F.Params = {{"first", NdType::makeInt(8, true)},
+              {"second", NdType::makeInt(8, false)},
+              {"divisor", NdType::makeInt(4, true)}};
+  for (unsigned I : {0, 1}) {
+    HighStmt Guard;
+    Guard.Kind = StmtKind::Call;
+    auto E = std::make_shared<HighExpr>();
+    E->Kind = ExprKind::Call;
+    E->IntrinsicId = Intrinsic::X86RequireDivPrecondition;
+    E->Operands = {
+        parameter(I, F.Params[I].Type), parameter(2, F.Params[2].Type),
+        HighExpr::makeConst(static_cast<uint64_t>(X86DivKind::Signed), 1)};
+    if (I == 1) {
+      auto Value = HighExpr::makeBinop(NdOp::INT_ADD, E->Operands[0],
+                                       HighExpr::makeConst(1, 8));
+      Value->Type = F.Params[I].Type;
+      E->Operands[0] = std::move(Value);
+    }
+    Guard.CallExpr = std::move(E);
+    F.Body.push_back(std::move(Guard));
+  }
+  const std::string Source = emitFunctions({F});
+  const size_t Guard = Source.find("static inline void neverd_check_idiv32(");
+  ASSERT_NE(Guard, std::string::npos) << Source;
+  const size_t Body = Source.find("void check_both(", Guard);
+  ASSERT_NE(Body, std::string::npos) << Source;
+  EXPECT_EQ(Source.find("neverd_quotient_limit", Body), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("neverd_check_idiv32(neverd_dividend, neverd_divisor);",
+                        Body),
+            std::string::npos)
+      << Source;
+  const std::string Program =
+      "static int faults;\n#define __builtin_trap() (++faults)\n" + Source +
+      R"c(
+static void both(int64_t a, uint64_t b, int32_t d) {
+    check_both(a, b - 1, d);
+}
+int main(void) {
+    both(INT32_MAX, INT32_MIN, 1);
+    both(INT64_C(4294967295), -UINT64_C(4294967297), 2);
+    both(INT32_MIN, INT32_MAX, -2);
+    if (faults != 0) return 1;
+    both(INT32_MIN, INT32_MAX, -1);
+    if (faults != 1) return 2;
+    both(INT64_C(4294967296), -UINT64_C(4294967298), 2);
+    if (faults != 3) return 3;
+    both(INT64_MIN, 0, 0);
+    if (faults != 5) return 4;
+    both(INT64_MIN, UINT64_C(4611686018427387904), INT32_MIN);
+    return faults != 6;
+}
+)c";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndExecute(Program, true, true, Level);
+  std::string Windows;
+  llvm::raw_string_ostream OS(Windows);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  EXPECT_EQ(Windows.find("neverd_check_idiv32"), std::string::npos) << Windows;
+  EXPECT_NE(Windows.find("neverd_divide_error(neverd_divisor);"),
+            std::string::npos)
+      << Windows;
+  F.Body.pop_back();
+  const auto Single = emitFunctions({F});
+  EXPECT_EQ(Single.find("neverd_check_idiv32"), std::string::npos) << Single;
+  EXPECT_NE(Single.find("neverd_quotient_limit"), std::string::npos) << Single;
+}
+
 TEST(HighCIntegerWidths, DivisionAndRemainderFollowOpcodeAtRuntime) {
   std::vector<HighFunc> Functions;
   std::string Checks;
