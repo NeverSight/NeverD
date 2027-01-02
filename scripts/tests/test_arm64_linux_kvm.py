@@ -916,31 +916,37 @@ def check_sve_state_abi(neverd, folder):
         *clear_p, 0x25289000, RET,
     ]
     restore_name = "sve_load_from_fpsimd_state"
+    declaration = re.compile(rf"void {restore_name}\(user_fpsimd_state\* \w+, uint64_t \w+\) \{{")
     functions = [(restore_name, restore, ("user_fpsimd_state*", "uint64_t")),
                  ("sve_get_vl", [0x04BF5020, RET], ()),
                  ("sme_get_vl", [0x04BF5820, RET], ())]
     for name, types, text in vector_state_sources(neverd, folder, "sve-state", "5.10.0", functions):
         if types:
-            assert re.search(rf"void {name}\(user_fpsimd_state\* \w+, uint64_t \w+\) \{{", text), text
+            assert declaration.search(text), text
             assert "naked" in text and "mrs x0, FPCR" in text and "wrffr p0.b" in text, text
         else:
             assert re.search(rf"uint32_t {name}\((?:void)?\) \{{", text), text
 
-    # The register transfers alone do not prove the public record type.
-    # Keep the same body and change only the binding or add a second name.
+    # A landing pad also exposes this name to the embedded bank pass.
+    # Only the sole strong definition proves the public record type.
     at, base = 0x400, 0x510000
-    path = folder / "private-fpsimd.Image"
+    path = folder / "binding-fpsimd.Image"
     opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
-    for binding, alias in (("t", False), ("W", False), ("T", True)):
-        labels = [(at, binding + restore_name), (at + len(restore) * 4, "Tnext_state")]
-        if alias:
-            labels.append((at, "tsecond_name"))
-        data = make_image(0x2000, version="5.10.0", extra_symbols=labels)
-        struct.pack_into(f"<{len(restore) + 1}I", data, at, *restore, RET)
-        path.write_bytes(data)
-        for text in kernel_sources(neverd, opts, base + at, folder / "private-fpsimd.c"):
-            assert "user_fpsimd_state*" not in text and "__builtin_trap" not in text, text
-            assert "naked" in text and "mrs x0, FPCR" in text and "wrffr p0.b" in text, text
+    for body in (restore, [BTI, *restore]):
+        for binding, alias in (("T", False), ("t", False), ("W", False), ("T", True)):
+            labels = [(at, binding + restore_name), (at + len(body) * 4, "Tnext_state")]
+            if alias:
+                labels.append((at, "tsecond_name"))
+            data = make_image(0x2000, version="5.10.0", extra_symbols=labels)
+            struct.pack_into(f"<{len(body) + 1}I", data, at, *body, RET)
+            path.write_bytes(data)
+            for text in kernel_sources(neverd, opts, base + at, folder / "binding-fpsimd.c"):
+                if binding == "T" and not alias:
+                    assert declaration.search(text), text
+                else:
+                    assert "user_fpsimd_state*" not in text, text
+                assert "__builtin_trap" not in text and "naked" in text, text
+                assert "mrs x0, FPCR" in text and "wrffr p0.b" in text, text
 
 
 def check_vector_extent(neverd, folder, words):

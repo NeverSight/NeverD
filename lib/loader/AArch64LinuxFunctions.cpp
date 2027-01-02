@@ -7050,10 +7050,14 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                 [&](llvm::StringRef N, bool Global) {
                   return Global && N == S.Name;
                 },
-                /*RequireUniqueGlobal=*/true))
-          // A supported guest release is stronger evidence than the
-          // byte-identical vector macro's generic scalar guess.
-          Kernel.RoutineABIs.insert_or_assign(Entry, *ABI);
+                /*RequireUniqueGlobal=*/true)) {
+          // A guest release can refine a generic macro signature. A BTI
+          // landing pad also brings the fixed FPSIMD restore here; the
+          // bank alone knows less than its verified public declaration.
+          auto [It, Added] = Kernel.RoutineABIs.try_emplace(Entry, *ABI);
+          if (!Added && It->second != AArch64LinuxRoutineABI::SVELoadFromFPSIMD)
+            It->second = *ABI;
+        }
       }
     }
     // Never cross a filtered text label, a data symbol or a CFI slot.

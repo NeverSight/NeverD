@@ -34835,6 +34835,9 @@ Do not use that upstream version boundary for Android backports.
 For a verified KVM SVE state transfer, keep the pointer names
 `sve_pffr` and `fpsr` distinct from the host pair `state` and `pfpsr`.
 The register bank alone does not establish the argument count.
+For `sve_load_from_fpsimd_state`, the sole strong public definition
+establishes a `user_fpsimd_state` pointer. Rediscovering that entry via
+BTI must not replace its type with the bank's generic pointer.
 The pipeline shares the selected signature between HighC and LLVMC. Neither
 an FPCR scratch value nor the final ZA cursor is a result. The VL queries
 still return an unsigned 32-bit length. A declaration never substitutes for
