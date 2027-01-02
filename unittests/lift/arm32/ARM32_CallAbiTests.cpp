@@ -881,6 +881,69 @@ TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
   }
 }
 
+TEST(ARM32_DirectCalls, AStackAddressCanLeaveAScratchCopyAfterTheArguments) {
+  constexpr va_t Caller = 0x401000, Callee = 0x401030;
+  // A temporary spelling of &out stays in r3 after r1 gets the same
+  // address. The untouched r2 need not be an incoming argument at all.
+  enum class Use { Pair, Third, Fourth, Forward, OtherSource };
+  auto Check = [&](Use Reads, bool MProfile, va_t Patch, size_t Expected) {
+    SCOPED_TRACE(::testing::Message()
+                 << int(Reads) << ":" << MProfile << ":" << Patch);
+    std::vector<uint8_t> Code = {
+        0x00, 0xB5, 0x85, 0xB0, // push {lr}; sub sp,#20
+        0x01, 0x90, 0x03, 0xAB, // str r0,[sp,#4]; add r3,sp,#12
+        0x19, 0x46, 0x01, 0x98, // mov r1,r3; ldr r0,[sp,#4]
+    };
+    if (Reads == Use::OtherSource)
+      Code[8] = 0x11; // mov r1,r2
+    for (uint8_t Byte : thumbBL(Caller + Code.size(), Callee))
+      Code.push_back(Byte);
+    Code.insert(Code.end(), {0x05, 0xB0, 0x00, 0xBD}); // add sp,#20; pop {pc}
+    Code.resize(Callee - Caller);
+    if (Reads == Use::Forward) {
+      Code.insert(Code.end(),
+                  {0x00, 0xB5, 0x08, 0x60}); // push {lr}; str r0,[r1]
+      for (uint8_t Byte : thumbBL(Caller + Code.size(), Callee + 10))
+        Code.push_back(Byte);
+      Code.insert(Code.end(), {0x00, 0xBD, 0x18, 0x46, 0x70,
+                               0x47}); // pop {pc}; mov r0,r3; bx lr
+    } else if (Reads == Use::Third || Reads == Use::Fourth)
+      Code.insert(Code.end(),
+                  {static_cast<uint8_t>(Reads == Use::Third ? 0x80 : 0xC0),
+                   0x18}); // adds r0,r0,r2/r3
+    Code.insert(Code.end(), {0x08, 0x60, 0x00, 0x20, 0x70,
+                             0x47}); // str r0,[r1]; movs r0,#0; bx lr
+    auto Img = thumbImage(std::move(Code), {{Caller, "copy_address"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = MProfile;
+    if (Patch)
+      Img.BytePatchRanges.emplace_back(Patch, 2);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OnlyFunctionEntries = {Caller};
+    const auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    auto Call = llvm::find_if(Calls, [](const MedCallInfo &C) {
+      return !C.IsIndirect && C.TargetAddr == Callee;
+    });
+    ASSERT_NE(Call, Calls.end());
+    EXPECT_EQ(Call->Args.size(), Expected);
+    EXPECT_FALSE(Img.hasFunctionSymbolAt(Callee));
+  };
+  Check(Use::Pair, true, 0, 2);
+  Check(Use::Third, true, 0, 4);
+  Check(Use::Fourth, true, 0, 4);
+  Check(Use::Forward, true, 0, 4);
+  Check(Use::OtherSource, true, 0, 4);
+  Check(Use::Pair, false, 0, 4);
+  Check(Use::Pair, true, Callee, 4);
+  Check(Use::Pair, true, Caller + 8, 4);
+}
+
 TEST(ARM32_DirectCalls, ALoopTestCarriesThePreviousCallsClobber) {
   constexpr va_t Caller = 0x401000, Callee = 0x401020;
   // Compare the remaining count and limit in r2 and r3. At the loop
