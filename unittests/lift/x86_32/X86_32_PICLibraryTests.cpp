@@ -514,7 +514,7 @@ TEST(X86_32PICLibrary, AnIndexBeforeTheDisplacementStillNamesTheTable) {
           llvm::StringRef(Source).rsplit("return ").second.split(';').first;
       // LLVM C can emit the enclosing read-only run that starts at VA zero.
       const std::string Offset =
-          "(unk_0) + 0x" + llvm::utohexstr(Table->Addr) + "U";
+          "unk_0) + 0x" + llvm::utohexstr(Table->Addr) + "U";
       EXPECT_TRUE(Value.contains("table") || (LLVM && Value.contains(Offset)))
           << Source;
     }

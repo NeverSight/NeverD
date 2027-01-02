@@ -5753,6 +5753,38 @@ TEST(SourceCallReturnReads, MaterializationNeverTurnsTailsIntoPushes) {
   EXPECT_EQ(Func.Blocks[0].Ops.size(), 7u);
 }
 
+TEST(SourceCallReturnReads, MaterializesDynamicLocalFrameCallReturnWrite) {
+  // A function with a dynamic/branching local stack allocation (e.g. MSVC CRT
+  // stack realignment or conditional sub rsp) has no single constant entry
+  // stack offset at the CALL, but its stack pointer is proven <= entry RSP.
+  // Materialize the CALL's return-address store instead of refusing the whole
+  // function.
+  auto Func = observedCallSlot();
+  // Keep the local slot at fixed offset sp(1) - 8 (e.g. via frame pointer),
+  // and dynamically realign RSP right before CALL: sp(3) = sp(1) & -16
+  // (proven <= -32 <= 0, non-constant offset).
+  auto &Ops = Func.Blocks[0].Ops;
+  // Place the fixed-offset local slot at sp(1) - 16 ([-48, -40)) and subtract
+  // a runtime-bounded non-negative local allocation (arg0 & 0x30) from RSP
+  // before CALL so entryStackOffsets is unknown while the upper bound is -32.
+  MedVar Arg0;
+  Arg0.Kind = MedVar::Param;
+  Arg0.Id = 0;
+  Arg0.Size = 8;
+  Arg0.TheArch = Arch::X64;
+  Ops[2].Inputs[1] = MedVar::makeConst(16, 8);
+  Ops.insert(Ops.begin() + 4,
+             op(NdOp::INT_AND, temp(30), {Arg0, MedVar::makeConst(0x30, 8)}));
+  Ops.insert(Ops.begin() + 5, op(NdOp::INT_SUB, sp(3), {sp(1), temp(30)}));
+  auto Image = callSlotImage();
+  Image.Bits = Bitness::Bits64;
+  std::string Error;
+  ASSERT_TRUE(preserveSourceCallReturnWrites(Func, Image, Error)) << Error;
+  EXPECT_GE(Func.FrameSize, 40);
+  EXPECT_GE(Func.FrameHeadroom, 8);
+  EXPECT_TRUE(validateSourceCallReturnReads(Func, Image, Error)) << Error;
+}
+
 TEST(SourceCallReturnReads, MaterializationIsTransactionalForUnknownStacks) {
   for (bool MissingStack : {false, true}) {
     auto Func = observedCallSlot();
