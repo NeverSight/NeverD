@@ -9875,11 +9875,22 @@ TEST(SysVCallContract, AFunctionThatOnlyStoresItsRegistersSavesAContext) {
   const BinaryImage Img = makeImportImage(Code, {{Text, "save_all"}}, {});
   const std::string Source = liftEntries(Img, {Text});
   EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
-  for (const char *Read :
-       {"%%rax, %0", "%%r10, %0", "%%r11, %0", "%%rbx, %0", "%%r12, %0",
-        "movdqu {%%xmm8, %0", "__builtin_frame_address(1)"})
-    EXPECT_NE(Source.find(Read), std::string::npos) << Read << "\n" << Source;
   SCOPED_TRACE(Source);
+  // A C prologue could overwrite the interrupted state. The naked entry
+  // saves each register before the call and the body reads that snapshot.
+  const auto Entry = Source.find("__attribute__((naked)) void save_all(");
+  ASSERT_NE(Entry, std::string::npos);
+  const auto Invoke = Source.find("call __neverd_interrupted_save_all", Entry);
+  ASSERT_NE(Invoke, std::string::npos);
+  for (const std::string Reg :
+       {"rax", "r10", "r11", "rbx", "r12", "xmm8"}) {
+    SCOPED_TRACE(Reg);
+    const auto Save = (Reg == "xmm8" ? "movdqu {%%" : "mov{q %%") + Reg + ", ";
+    EXPECT_LT(Source.find(Save, Entry), Invoke);
+    EXPECT_NE(Source.find("__neverd_entry->" + Reg, Invoke), std::string::npos);
+  }
+  EXPECT_NE(Source.find("__builtin_frame_address(1)", Invoke),
+            std::string::npos);
   // What the scratch registers hold is the machine's; the parameters and
   // the caller's frame are what the caller gave.
   compileAndRun(Source + R"(
