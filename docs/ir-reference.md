@@ -285,6 +285,30 @@ on the host. Each route checks all byte values at 22 counts with undefined
 behavior checks at `-O0` and `-O2`. This checks projections of those
 operations, not the lifting of any particular machine instruction.
 
+### Checking a MedIR byte projection
+
+For `SUBBYTES(CONCAT(high, low), offset)`, offset zero names the least
+significant byte of `low`. If both parts are four bytes, reading four bytes
+at offset two needs two bytes from **each** part. A copy of the join must
+still read its original SSA definition after a later write.
+
+[`NeverDMedProjectionTests`](../unittests/lift/core/MedProjectionTests.cpp)
+checks more than the shape of the simplified expression. It snapshots a
+synthetic block before and after MedIR propagation and also checks the
+return from ordinary LowIR conversion. Each SSA definition gets a fresh
+bitvector, so the symbolic expression builder cannot simplify the join and
+the slice together before they are compared. The reference indexes bytes
+individually. The byte cases replay all 65,536 input pairs at each offset;
+the wider cases use the built-in solver over both 64-bit input words.
+
+Only a feasible entry and no counterexample in **either** direction count
+as equality. For example, replacing `1` by partial integer `x / x` loses the
+input zero even though both give one wherever the division is defined.
+A visible fault is an observation. An unsupported body, timeout or unknown
+answer does not establish equality. This is a test of straight-line scalar
+operations, not a check run during decompilation or a proof about memory,
+calls, arbitrary control flow or the original instruction stream.
+
 ## Reading the test results
 
 The reference evaluator runs **154** examples. The engine test uses a
