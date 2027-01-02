@@ -860,6 +860,8 @@ public:
   std::map<int, std::string> SubstitutedVarNames;
   /// Names for unique, materialized record views, scoped to this function.
   std::map<int, std::string> RecordViewNames;
+  /// The temporary read by a counting loop, by id and SSA version.
+  std::map<std::pair<int, int>, std::string> LoopIndexNames;
   /// Catch continuations no try falls into: their labels say the runtime
   /// resumes there, since nothing in the C jumps there either.
   std::set<va_t> CatchContinuationLabels;

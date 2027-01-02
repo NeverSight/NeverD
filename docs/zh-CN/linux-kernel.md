@@ -725,6 +725,8 @@ i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF �
 - `strpbrk`、`strspn`、`strcspn` 用字符集合查找。`strsep` 接收来宾指针的地址，在分隔符处写零，更新游标，并保留空字段。最后一个字段取出后游标为空。`skip_spaces` 跳过前导空白，[`strim`](https://github.com/torvalds/linux/blob/v6.12/lib/string_helpers.c) 原地截去尾部空白，返回正文起点。
 - [位图计数](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L305-L335)支持 `__bitmap_weight`、`__bitmap_weight_and` 和 `__bitmap_weight_andnot`，分别统计原位图、交集和差集的置位数。位数参数为 32 位无符号数，为零时不读内存。每份输入须覆盖完整的来宾字，i386 每字 4 字节，x86-64 和 arm64 每字 8 字节。最后一个字中未使用的高位不计入结果。
 - [位图查找](https://github.com/torvalds/linux/blob/v6.12/lib/find_bit.c#L93-L200)使用来宾 `unsigned long` 位数。首位和下一位查找未命中时返回位数。起点参与搜索，起点达到或超过上限时跳过读取。每个输入按完整来宾字计费，读到命中字或末字为止。命中后不要求下一页已映射。`_find_next_bit` 和部分按序号查找的未命中结果需要[选择位图查找 ABI](#选择位图查找-abi)。
+- [位图运算](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L215-L275)使用 32 位无符号位数。`__bitmap_and` 和 `__bitmap_andnot` 清除末字中的填充位，并返回结果是否非空。`__bitmap_or`、`__bitmap_xor`、`__bitmap_complement` 和 `__bitmap_replace` 写入完整机器字，包含填充位。`__bitmap_replace` 的掩码位为 1 时选用新值。目标可以与任一输入同址，不支持起址不同的部分重叠。写入前检查完整区间和字节预算。
+- [位图比较](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L33-L65)包括 `__bitmap_equal`、`__bitmap_or_equal`、`__bitmap_subset` 和 `__bitmap_intersects`。比较忽略填充位，每个输入只计到足以判定结果的机器字为止。零位时不读写内存，两图相等，子集判断成立，交集为空。
 - [`__bitmap_set` 和 `__bitmap_clear`](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L340-L399)接收 32 位无符号起点和有符号长度，保留区间外的位，长度为零时跳过读写。长度为负、位下标超过 `UINT32_MAX`、地址溢出、涉及的字不可读写或预算不足时，均在修改前停止。读取和写回分别计费。
 - [`strlcpy`](https://github.com/torvalds/linux/blob/v6.1/lib/string.c#L127-L137) 返回完整源串长度，容量为零时仍读源串。[`strlcat`](https://github.com/torvalds/linux/blob/v6.1/lib/string.c#L302-L318) 返回原目标串和源串的长度之和，目标串在容量内没有终止符时停止执行。容量非零时会为终止符保留一个字节，不填充剩余空间。源和目标重叠时在写入前停止执行。
 - `strcpy` 复制到终止符。`strncpy` 在源串较短时补零，达到长度时不额外写终止符。[`kstrndup` 和 `kmemdup_nul`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c) 使用来宾堆，末尾都补一个零字节。前者复制限定长度的字符串，后者保留指定范围内的所有字节。
@@ -897,7 +899,13 @@ i386、x86-64 和 arm64 可用 `device-O2.ko` 的 `guest_probe`。下面的配�
 | `__kmalloc_node_noprof` | `slab_buckets` |
 | `__kvmalloc_node_noprof` | `slab_buckets` 和 `kvmalloc_align_arg` |
 
-这两个布尔值分别表示 `size` 后是否有桶指针和对齐参数，两者都存在时桶指针在前。参数不存在时填写 `false`。只支持空桶指针、`NUMA_NO_NODE`（−1）和不含 `__GFP_THISNODE` 的标志。显式对齐值必须是 2 的幂，最多为 `max(size, 16)`。内存来自来宾私有堆，不模拟 NUMA 放置或 vmalloc 回退。
+这两个布尔值分别表示 `size` 后是否有桶指针和对齐参数，两者都存在时桶指针在前。参数不存在时填写 `false`。只支持空桶指针、`NUMA_NO_NODE`（−1）和不含 `__GFP_THISNODE` 的标志。显式对齐值必须是 2 的幂，最多为 `max(size, 16)`。内存来自来宾私有堆，不模拟 NUMA 放置。
+
+为 `kvmalloc_node` 及其支持的变体设置 `heap.vmalloc_size` 后，普通堆无法满足的大于一页的请求可以尝试使用[内核虚拟页](#分配内核虚拟页)。虚拟区保留原始对齐要求，堆统计每次请求只计一个结果。`__kmalloc_node` 始终使用普通堆。
+
+指定 [GKI 分支](android-gki-kernels.md) 或为自定义内核设置 `heap.kvmalloc_requires_gfp_kernel`。设为真时需要[全部 `GFP_KERNEL` 位](https://github.com/torvalds/linux/blob/v5.15/mm/util.c#L530-L567)，设为假时只检查 [`__GFP_DIRECT_RECLAIM`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L611-L642)。两种规则结果不一致且未选择规则时，调用会给出诊断并停止。两者都允许 `GFP_KERNEL`，也都拒绝非阻塞请求回退。
+
+例如用 `memory-O2.ko` 调用 `guest_kvmalloc`，设置 `arguments` 为 `[4096, 0]`、`kernel_page_size` 为 4096、`heap` 为 `{"size":4096,"fill":165,"vmalloc_size":20480}`。样例使用 `__GFP_ZERO | __GFP_DIRECT_RECLAIM` 请求 4097 字节。`android13-5.15` 检查清零、释放后返回 42，`android14-5.15` 得到空指针并返回 17。
 
 i386、x86-64 和 arm64 的 `memory-O2.ko` 在模式 6 下传入五个参数，再用 [`kvfree_sensitive`](https://github.com/torvalds/linux/blob/v7.0/mm/slub.c#L6405) 清零前 7 字节并释放。清零长度不能超过原始申请值。`kvfree` 直接释放。示例返回 `0x2A`，报告显示释放一次，存活分配为零。
 
@@ -959,7 +967,7 @@ python3 scripts/prepare_linux_kernel.py --kernel "$fixtures/X64-linked-heap.elf"
 
 依赖读取填充值 165 和清零字节，主模块仍从内核读取 5 和 3。`init_status` 应为 42248（`0xA508`）。来宾堆分配和释放各两次，没有在用块。可在主模块或 `dependencies` 对应条目的 `declared_imports` 中查看 `heap_function` 和 `heap_caches`。
 
-- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kfree`、`kfree_sensitive` 和[内核虚拟页辅助函数](#分配内核虚拟页)。
+- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kfree`、`kfree_sensitive` 和[内核虚拟页辅助函数](#分配内核虚拟页)。还可以按实际的参数布局指定[带 NUMA 节点参数的分配接口](#选择带-numa-节点参数的分配接口)。
 - 选择 `kmem_cache_alloc_trace`、`kmalloc_trace` 或 `__kmalloc_cache_noprof` 时同时选中该模块的 `kmalloc_caches` 引用。按上节填写准确的槽位。选用缓存的模块共享这张表，内核的代码和数据保持原样。
 
 ### 绑定内核并重放总线驱动注册

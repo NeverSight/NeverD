@@ -192,6 +192,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "adjust 3",
+          "before": [["stack[0]", "8"], ["stack[1]", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [4, 8] → stack = [4, 8, nil].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[4, 8] → stack = [4, 8, nil]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[4, 8] → stack = [4, 8, nil]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [4, 8] → stack = [4, 8, nil]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [4, 8] → stack = [4, 8, nil].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [4, 8] → stack = [4, 8, nil].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [4, 8] → stack = [4, 8, nil].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [4, 8] → stack = [4, 8, nil].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [4, 8] → stack = [4, 8, nil].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [4, 8] → stack = [4, 8, nil].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [4, 8] → stack = [4, 8, nil]."
+          }
+        }
       ]
     },
     "adjust0": {
@@ -224,6 +243,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "adjust0",
+          "before": [["stack[0]", "8"], ["stack[1]", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [4, 8] → stack = [], top = base.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[4, 8] → stack = [], top = base。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[4, 8] → stack = [], top = base。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [4, 8] → stack = [], top = base。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [4, 8] → stack = [], top = base.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [4, 8] → stack = [], top = base.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [4, 8] → stack = [], top = base.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [4, 8] → stack = [], top = base.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [4, 8] → stack = [], top = base.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [4, 8] → stack = [], top = base.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [4, 8] → stack = [], top = base."
+          }
         }
       ]
     },
@@ -258,6 +296,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "call 1, 2",
+          "before": [["stack[0]", "5"], ["stack[1]", "3"], ["stack[3]", "9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua4.0: [9, swap, 3, 5], swap(a, b) = (b, a); stack = [9, 5, 3]."
+          }
+        }
       ]
     },
     "callfunc": {
@@ -290,6 +347,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "callfunc 2, 3",
+          "before": [["stack[0]", "4"], ["stack[1]", "2"], ["stack[2]", "1"], ["stack[4]", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua3.1: nres = 2, nargs = 3; [7, f, 1, 2, 4], f(a, b, c) = (a + b, c); stack = [7, 3, 4]."
+          }
         }
       ]
     },
@@ -324,6 +400,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "callfunc0 2",
+          "before": [["stack[0]", "20"], ["stack[1]", "10"], ["stack[3]", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [7, print, 10, 20] → print(10, 20); stack = [7].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[7, print, 10, 20] → print(10, 20); stack = [7]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[7, print, 10, 20] → print(10, 20); stack = [7]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [7, print, 10, 20] → print(10, 20); stack = [7]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [7, print, 10, 20] → print(10, 20); stack = [7].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [7, print, 10, 20] → print(10, 20); stack = [7].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [7, print, 10, 20] → print(10, 20); stack = [7].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [7, print, 10, 20] → print(10, 20); stack = [7].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [7, print, 10, 20] → print(10, 20); stack = [7].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [7, print, 10, 20] → print(10, 20); stack = [7].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [7, print, 10, 20] → print(10, 20); stack = [7]."
+          }
+        }
       ]
     },
     "callfunc1": {
@@ -356,6 +451,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "callfunc1 2",
+          "before": [["stack[0]", "31"], ["stack[1]", "12"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[larger, 12, 31], larger(a, b) = max(a, b) → stack = [31]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[larger, 12, 31], larger(a, b) = max(a, b) → stack = [31]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [larger, 12, 31], larger(a, b) = max(a, b) → stack = [31]."
+          }
         }
       ]
     },
@@ -390,6 +504,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "checkstack 2",
+          "before": [["stack[0]", "1"], ["stack[1]", "6"], ["pc", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: assert(top - base = 2 == 2) → ok; stack = [6, 1], pc = 7 + 2 = 9."
+          }
+        }
       ]
     },
     "closure": {
@@ -422,6 +555,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "closure 0, 2",
+          "before": [["stack[0]", "20"], ["stack[1]", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua4.0: [10, 20] → stack = [closure(proto[0], upval = [10, 20])]."
+          }
         }
       ]
     },
@@ -456,6 +608,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "closurew 300, 1",
+          "before": [["stack[0]", "42"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [42] → stack = [closure(k300, upval = [42])].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[42] → stack = [closure(k300, upval = [42])]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[42] → stack = [closure(k300, upval = [42])]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [42] → stack = [closure(k300, upval = [42])]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [42] → stack = [closure(k300, upval = [42])].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [42] → stack = [closure(k300, upval = [42])].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [42] → stack = [closure(k300, upval = [42])].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [42] → stack = [closure(k300, upval = [42])].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [42] → stack = [closure(k300, upval = [42])].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [42] → stack = [closure(k300, upval = [42])].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [42] → stack = [closure(k300, upval = [42])]."
+          }
+        }
       ]
     },
     "concat": {
@@ -489,6 +660,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "concat 3",
+          "before": [["stack[0]", "300"], ["stack[1]", "20"], ["stack[2]", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [1, 20, 300] → stack = [\"120300\"].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[1, 20, 300] → stack = [\"120300\"]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[1, 20, 300] → stack = [\"120300\"]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [1, 20, 300] → stack = [\"120300\"]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [1, 20, 300] → stack = [\"120300\"].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [1, 20, 300] → stack = [\"120300\"].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [1, 20, 300] → stack = [\"120300\"].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [1, 20, 300] → stack = [\"120300\"].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [1, 20, 300] → stack = [\"120300\"].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [1, 20, 300] → stack = [\"120300\"].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [1, 20, 300] → stack = [\"120300\"]."
+          }
+        }
       ]
     },
     "concop": {
@@ -521,6 +711,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "concop",
+          "before": [["stack[0]", "6"], ["stack[1]", "45"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [45, 6] → stack = [\"456\"].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[45, 6] → stack = [\"456\"]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[45, 6] → stack = [\"456\"]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [45, 6] → stack = [\"456\"]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [45, 6] → stack = [\"456\"].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [45, 6] → stack = [\"456\"].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [45, 6] → stack = [\"456\"].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [45, 6] → stack = [\"456\"].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [45, 6] → stack = [\"456\"].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [45, 6] → stack = [\"456\"].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [45, 6] → stack = [\"456\"]."
+          }
         }
       ]
     },
@@ -926,6 +1135,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "end",
+          "before": [["stack[0]", "4"], ["stack[1]", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [3, 4] → return(), nres = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[3, 4] → return(), nres = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[3, 4] → return(), nres = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [3, 4] → return(), nres = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [3, 4] → return(), nres = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [3, 4] → return(), nres = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [3, 4] → return(), nres = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [3, 4] → return(), nres = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [3, 4] → return(), nres = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [3, 4] → return(), nres = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [3, 4] → return(), nres = 0."
+          }
+        }
       ]
     },
     "endcode": {
@@ -958,6 +1186,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "endcode",
+          "before": [["stack[0]", "11"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [11] → top = base, return(), nres = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[11] → top = base, return(), nres = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[11] → top = base, return(), nres = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [11] → top = base, return(), nres = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [11] → top = base, return(), nres = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [11] → top = base, return(), nres = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [11] → top = base, return(), nres = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [11] → top = base, return(), nres = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [11] → top = base, return(), nres = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [11] → top = base, return(), nres = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [11] → top = base, return(), nres = 0."
+          }
         }
       ]
     },
@@ -1045,6 +1292,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "forloop body",
+          "before": [["stack[0]", "3"], ["stack[1]", "9"], ["stack[2]", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [2, 9, 3]: 2 + 3 = 5 ≤ 9 → stack = [5, 9, 3], pc = body."
+          }
+        }
       ]
     },
     "forprep": {
@@ -1077,6 +1343,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "forprep done",
+          "before": [["stack[0]", "1"], ["stack[1]", "5"], ["stack[2]", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [10, 5, 1]: 10 > 5 → stack = [], pc = done.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[10, 5, 1]: 10 > 5 → stack = [], pc = done。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[10, 5, 1]: 10 > 5 → stack = [], pc = done。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [10, 5, 1]: 10 > 5 → stack = [], pc = done。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [10, 5, 1]: 10 > 5 → stack = [], pc = done.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [10, 5, 1]: 10 > 5 → stack = [], pc = done.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [10, 5, 1]: 10 > 5 → stack = [], pc = done.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [10, 5, 1]: 10 > 5 → stack = [], pc = done.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [10, 5, 1]: 10 > 5 → stack = [], pc = done.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [10, 5, 1]: 10 > 5 → stack = [], pc = done.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [10, 5, 1]: 10 > 5 → stack = [], pc = done."
+          }
         }
       ]
     },
@@ -1164,6 +1449,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted 12",
+          "before": [["stack[1]", "1"], ["t.speed", "60"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k12 = \"speed\"; [1, t] → stack = [1, 60].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k12 = \"speed\"; [1, t] → stack = [1, 60]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k12 = \"speed\"; [1, t] → stack = [1, 60]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k12 = \"speed\"; [1, t] → stack = [1, 60]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k12 = \"speed\"; [1, t] → stack = [1, 60].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k12 = \"speed\"; [1, t] → stack = [1, 60].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k12 = \"speed\"; [1, t] → stack = [1, 60].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k12 = \"speed\"; [1, t] → stack = [1, 60].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k12 = \"speed\"; [1, t] → stack = [1, 60].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k12 = \"speed\"; [1, t] → stack = [1, 60].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k12 = \"speed\"; [1, t] → stack = [1, 60]."
+          }
+        }
       ]
     },
     "getdotted0": {
@@ -1196,6 +1500,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted0",
+          "before": [["t.x", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k0 = \"x\"; [t] → stack = [10].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k0 = \"x\"; [t] → stack = [10]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k0 = \"x\"; [t] → stack = [10]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k0 = \"x\"; [t] → stack = [10]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k0 = \"x\"; [t] → stack = [10].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k0 = \"x\"; [t] → stack = [10].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k0 = \"x\"; [t] → stack = [10].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k0 = \"x\"; [t] → stack = [10].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k0 = \"x\"; [t] → stack = [10].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k0 = \"x\"; [t] → stack = [10].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k0 = \"x\"; [t] → stack = [10]."
+          }
         }
       ]
     },
@@ -1230,6 +1553,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted1",
+          "before": [["t.y", "25"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = \"y\"; [t] → stack = [25].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = \"y\"; [t] → stack = [25]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = \"y\"; [t] → stack = [25]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = \"y\"; [t] → stack = [25]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = \"y\"; [t] → stack = [25].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = \"y\"; [t] → stack = [25].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = \"y\"; [t] → stack = [25].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = \"y\"; [t] → stack = [25].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = \"y\"; [t] → stack = [25].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = \"y\"; [t] → stack = [25].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = \"y\"; [t] → stack = [25]."
+          }
+        }
       ]
     },
     "getdotted2": {
@@ -1262,6 +1604,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted2",
+          "before": [["t.width", "320"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k2 = \"width\"; [t] → stack = [320].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k2 = \"width\"; [t] → stack = [320]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k2 = \"width\"; [t] → stack = [320]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k2 = \"width\"; [t] → stack = [320]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k2 = \"width\"; [t] → stack = [320].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k2 = \"width\"; [t] → stack = [320].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k2 = \"width\"; [t] → stack = [320].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k2 = \"width\"; [t] → stack = [320].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k2 = \"width\"; [t] → stack = [320].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k2 = \"width\"; [t] → stack = [320].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k2 = \"width\"; [t] → stack = [320]."
+          }
         }
       ]
     },
@@ -1296,6 +1657,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted3",
+          "before": [["t.height", "200"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k3 = \"height\"; [t] → stack = [200].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k3 = \"height\"; [t] → stack = [200]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k3 = \"height\"; [t] → stack = [200]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k3 = \"height\"; [t] → stack = [200]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k3 = \"height\"; [t] → stack = [200].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k3 = \"height\"; [t] → stack = [200].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k3 = \"height\"; [t] → stack = [200].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k3 = \"height\"; [t] → stack = [200].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k3 = \"height\"; [t] → stack = [200].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k3 = \"height\"; [t] → stack = [200].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k3 = \"height\"; [t] → stack = [200]."
+          }
+        }
       ]
     },
     "getdotted4": {
@@ -1328,6 +1708,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted4",
+          "before": [["t.hp", "85"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k4 = \"hp\"; [t] → stack = [85].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k4 = \"hp\"; [t] → stack = [85]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k4 = \"hp\"; [t] → stack = [85]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k4 = \"hp\"; [t] → stack = [85]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k4 = \"hp\"; [t] → stack = [85].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k4 = \"hp\"; [t] → stack = [85].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k4 = \"hp\"; [t] → stack = [85].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k4 = \"hp\"; [t] → stack = [85].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k4 = \"hp\"; [t] → stack = [85].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k4 = \"hp\"; [t] → stack = [85].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k4 = \"hp\"; [t] → stack = [85]."
+          }
         }
       ]
     },
@@ -1362,6 +1761,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted5",
+          "before": [["t.mp", "40"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k5 = \"mp\"; [t] → stack = [40].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k5 = \"mp\"; [t] → stack = [40]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k5 = \"mp\"; [t] → stack = [40]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k5 = \"mp\"; [t] → stack = [40]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k5 = \"mp\"; [t] → stack = [40].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k5 = \"mp\"; [t] → stack = [40].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k5 = \"mp\"; [t] → stack = [40].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k5 = \"mp\"; [t] → stack = [40].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k5 = \"mp\"; [t] → stack = [40].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k5 = \"mp\"; [t] → stack = [40].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k5 = \"mp\"; [t] → stack = [40]."
+          }
+        }
       ]
     },
     "getdotted6": {
@@ -1394,6 +1812,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted6",
+          "before": [["t.level", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k6 = \"level\"; [t] → stack = [7].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k6 = \"level\"; [t] → stack = [7]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k6 = \"level\"; [t] → stack = [7]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k6 = \"level\"; [t] → stack = [7]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k6 = \"level\"; [t] → stack = [7].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k6 = \"level\"; [t] → stack = [7].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k6 = \"level\"; [t] → stack = [7].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k6 = \"level\"; [t] → stack = [7].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k6 = \"level\"; [t] → stack = [7].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k6 = \"level\"; [t] → stack = [7].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k6 = \"level\"; [t] → stack = [7]."
+          }
         }
       ]
     },
@@ -1428,6 +1865,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "getdotted7",
+          "before": [["t.gold", "1500"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k7 = \"gold\"; [t] → stack = [1500].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k7 = \"gold\"; [t] → stack = [1500]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k7 = \"gold\"; [t] → stack = [1500]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k7 = \"gold\"; [t] → stack = [1500]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k7 = \"gold\"; [t] → stack = [1500].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k7 = \"gold\"; [t] → stack = [1500].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k7 = \"gold\"; [t] → stack = [1500].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k7 = \"gold\"; [t] → stack = [1500].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k7 = \"gold\"; [t] → stack = [1500].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k7 = \"gold\"; [t] → stack = [1500].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k7 = \"gold\"; [t] → stack = [1500]."
+          }
+        }
       ]
     },
     "getdottedw": {
@@ -1460,6 +1916,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getdottedw 400",
+          "before": [["t.score", "990"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k400 = \"score\"; [t] → stack = [990].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k400 = \"score\"; [t] → stack = [990]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k400 = \"score\"; [t] → stack = [990]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k400 = \"score\"; [t] → stack = [990]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k400 = \"score\"; [t] → stack = [990].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k400 = \"score\"; [t] → stack = [990].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k400 = \"score\"; [t] → stack = [990].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k400 = \"score\"; [t] → stack = [990].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k400 = \"score\"; [t] → stack = [990].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k400 = \"score\"; [t] → stack = [990].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k400 = \"score\"; [t] → stack = [990]."
+          }
         }
       ]
     },
@@ -3244,6 +3719,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "lforloop body",
+          "before": [["stack[0]", "8"], ["t.y", "16"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: next(t, \"x\") = (\"y\", 16); [t, \"x\", 8] → stack = [t, \"y\", 16], pc = body."
+          }
+        }
       ]
     },
     "lforprep": {
@@ -3276,6 +3770,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "lforprep done",
+          "before": [["t.x", "8"], ["pc", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: t = (x = 8); [t] → stack = [t, \"x\", 8], pc = 4 + 1 = 5."
+          }
         }
       ]
     },
@@ -3311,6 +3824,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "longarg 2\npushnumberw 1000",
+          "before": [["stack[0]", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: arg = (2 << 16) + 1000 = 132072; [0] → stack = [0, 132072]."
+          }
+        }
       ]
     },
     "longargw": {
@@ -3344,6 +3876,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "longargw 256\npushnumberw 5",
+          "before": [["stack[0]", "9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: arg = (256 << 16) + 5 = 16777221; [9] → stack = [9, 16777221]."
+          }
         }
       ]
     },
@@ -5031,6 +5582,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushfloat 2.75",
+          "before": [["stack[0]", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [1] → stack = [1, 2.75].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[1] → stack = [1, 2.75]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[1] → stack = [1, 2.75]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [1] → stack = [1, 2.75]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [1] → stack = [1, 2.75].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [1] → stack = [1, 2.75].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [1] → stack = [1, 2.75].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [1] → stack = [1, 2.75].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [1] → stack = [1, 2.75].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [1] → stack = [1, 2.75].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [1] → stack = [1, 2.75]."
+          }
+        }
       ]
     },
     "pushfunction": {
@@ -5063,6 +5633,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushfunction 1",
+          "before": [["stack[0]", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: func[1] = nested_fn; [5] → stack = [5, nested_fn].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：func[1] = nested_fn; [5] → stack = [5, nested_fn]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：func[1] = nested_fn; [5] → stack = [5, nested_fn]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: func[1] = nested_fn; [5] → stack = [5, nested_fn]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: func[1] = nested_fn; [5] → stack = [5, nested_fn].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : func[1] = nested_fn; [5] → stack = [5, nested_fn].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: func[1] = nested_fn; [5] → stack = [5, nested_fn].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: func[1] = nested_fn; [5] → stack = [5, nested_fn].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: func[1] = nested_fn; [5] → stack = [5, nested_fn].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: func[1] = nested_fn; [5] → stack = [5, nested_fn].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: func[1] = nested_fn; [5] → stack = [5, nested_fn]."
+          }
         }
       ]
     },
@@ -6486,6 +7075,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushself 9",
+          "before": [["game.round", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k9 = \"reset\", game.reset = reset_fn; [game] → stack = [reset_fn, game]."
+          }
+        }
       ]
     },
     "pushself0": {
@@ -6518,6 +7126,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushself0",
+          "before": [["obj.id", "100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k0 = \"draw\", obj.draw = draw_fn; [obj] → stack = [draw_fn, obj]."
+          }
         }
       ]
     },
@@ -6552,6 +7179,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushself1",
+          "before": [["stack[1]", "3"], ["player.id", "101"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = \"jump\", player.jump = jump_fn; [3, player] → stack = [3, jump_fn, player]."
+          }
+        }
       ]
     },
     "pushself2": {
@@ -6584,6 +7230,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushself2",
+          "before": [["door.id", "102"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k2 = \"open\", door.open = open_fn; [door] → stack = [open_fn, door]."
+          }
         }
       ]
     },
@@ -6618,6 +7283,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushself3",
+          "before": [["stack[1]", "5"], ["enemy.id", "103"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k3 = \"attack\", enemy.attack = attack_fn; [5, enemy] → stack = [5, attack_fn, enemy]."
+          }
+        }
       ]
     },
     "pushself4": {
@@ -6650,6 +7334,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushself4",
+          "before": [["list.id", "104"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k4 = \"insert\", list.insert = insert_fn; [list] → stack = [insert_fn, list]."
+          }
         }
       ]
     },
@@ -6684,6 +7387,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushself5",
+          "before": [["stack[1]", "7"], ["file.id", "105"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k5 = \"read\", file.read = read_fn; [7, file] → stack = [7, read_fn, file]."
+          }
+        }
       ]
     },
     "pushself6": {
@@ -6716,6 +7438,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushself6",
+          "before": [["timer.id", "106"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k6 = \"stop\", timer.stop = stop_fn; [timer] → stack = [stop_fn, timer]."
+          }
         }
       ]
     },
@@ -6750,6 +7491,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushself7",
+          "before": [["stack[1]", "9"], ["node.id", "107"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k7 = \"visit\", node.visit = visit_fn; [9, node] → stack = [9, visit_fn, node]."
+          }
+        }
       ]
     },
     "pushselfw": {
@@ -6782,6 +7542,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushselfw 512",
+          "before": [["slot.id", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k512 = \"save\", slot.save = save_fn; [slot] → stack = [save_fn, slot]."
+          }
         }
       ]
     },
@@ -6816,6 +7595,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushstring 1",
+          "before": [["stack[0]", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k1 = \"hello\"; [2] → stack = [2, \"hello\"].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k1 = \"hello\"; [2] → stack = [2, \"hello\"]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k1 = \"hello\"; [2] → stack = [2, \"hello\"]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k1 = \"hello\"; [2] → stack = [2, \"hello\"]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k1 = \"hello\"; [2] → stack = [2, \"hello\"].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k1 = \"hello\"; [2] → stack = [2, \"hello\"].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k1 = \"hello\"; [2] → stack = [2, \"hello\"].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k1 = \"hello\"; [2] → stack = [2, \"hello\"].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k1 = \"hello\"; [2] → stack = [2, \"hello\"].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k1 = \"hello\"; [2] → stack = [2, \"hello\"].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k1 = \"hello\"; [2] → stack = [2, \"hello\"]."
+          }
+        }
       ]
     },
     "pushupvalue": {
@@ -6848,6 +7646,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushupvalue 2",
+          "before": [["upval[2]", "77"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [] → stack = [77].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[] → stack = [77]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[] → stack = [77]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [] → stack = [77]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [] → stack = [77].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [] → stack = [77].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [] → stack = [77].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [] → stack = [77].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [] → stack = [77].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [] → stack = [77].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [] → stack = [77]."
+          }
         }
       ]
     },
@@ -6882,6 +7699,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushupvalue0",
+          "before": [["stack[0]", "3"], ["upval[0]", "15"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [3] → stack = [3, 15].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[3] → stack = [3, 15]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[3] → stack = [3, 15]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [3] → stack = [3, 15]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [3] → stack = [3, 15].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [3] → stack = [3, 15].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [3] → stack = [3, 15].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [3] → stack = [3, 15].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [3] → stack = [3, 15].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [3] → stack = [3, 15].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [3] → stack = [3, 15]."
+          }
+        }
       ]
     },
     "pushupvalue1": {
@@ -6914,6 +7750,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushupvalue1",
+          "before": [["upval[1]", "64"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [] → stack = [64].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[] → stack = [64]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[] → stack = [64]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [] → stack = [64]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [] → stack = [64].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [] → stack = [64].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [] → stack = [64].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [] → stack = [64].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [] → stack = [64].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [] → stack = [64].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [] → stack = [64]."
+          }
         }
       ]
     },
@@ -7690,6 +8545,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "setline 42",
+          "before": [["stack[0]", "3"], ["line", "41"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: line = 41 → 42; stack = [3].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：line = 41 → 42; stack = [3]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：line = 41 → 42; stack = [3]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: line = 41 → 42; stack = [3]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: line = 41 → 42; stack = [3].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : line = 41 → 42; stack = [3].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: line = 41 → 42; stack = [3].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: line = 41 → 42; stack = [3].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: line = 41 → 42; stack = [3].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: line = 41 → 42; stack = [3].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: line = 41 → 42; stack = [3]."
+          }
+        }
       ]
     },
     "setlinew": {
@@ -7722,6 +8596,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "setlinew 1200",
+          "before": [["stack[0]", "9"], ["stack[1]", "8"], ["line", "1198"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: line = 1198 → 1200; stack = [8, 9].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：line = 1198 → 1200; stack = [8, 9]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：line = 1198 → 1200; stack = [8, 9]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: line = 1198 → 1200; stack = [8, 9]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: line = 1198 → 1200; stack = [8, 9].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : line = 1198 → 1200; stack = [8, 9].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: line = 1198 → 1200; stack = [8, 9].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: line = 1198 → 1200; stack = [8, 9].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: line = 1198 → 1200; stack = [8, 9].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: line = 1198 → 1200; stack = [8, 9].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: line = 1198 → 1200; stack = [8, 9]."
+          }
         }
       ]
     },
@@ -8391,6 +9284,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "setmap 2",
+          "before": [["stack[0]", "60"], ["stack[1]", "2"], ["stack[2]", "50"], ["stack[3]", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua4.0: [t, 1, 50, 2, 60] → t[1] = 50, t[2] = 60; stack = [t]."
+          }
         }
       ]
     },
@@ -9538,6 +10450,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "storerecord 2, 5, 4",
+          "before": [["stack[0]", "20"], ["stack[1]", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: k5 = \"y\", k4 = \"x\"; [t, 10, 20] → t[k5] = t.y = 20, t[k4] = t.x = 10; stack = [t]."
+          }
+        }
       ]
     },
     "sub": {
@@ -9677,6 +10608,25 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "tailcall 2, 1",
+          "before": [["stack[0]", "9"], ["stack[2]", "6"], ["stack[3]", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: lua4.0: [5, 6, sq, 9], sq(x) = x × x; return(6, 81)."
+          }
+        }
       ]
     },
     "upjmp": {
@@ -9762,6 +10712,25 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "varargs 1",
+          "before": [["stack[0]", "40"], ["stack[1]", "30"], ["stack[2]", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [7, 30, 40] → arg[1] = 30, arg[2] = 40, arg.n = 3 - 1 = 2; stack = [7, arg]."
+          }
         }
       ]
     }

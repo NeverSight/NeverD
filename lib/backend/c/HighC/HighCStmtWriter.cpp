@@ -6412,6 +6412,53 @@ static bool endsWithAlternativeCalls(HighCWriter &W, const HighStmt &Check,
          Capture.Dst->structuralEq(*Ret.RetVal);
 }
 
+// Two short-circuit tests guard the last loop of a void function. Keep
+// their order, and map the immediate exit to the test that still skips
+// the loop. A later statement or an exit doing any work would require
+// the actual return.
+static bool writeGuardedFinalLoop(HighCWriter &W, const HighStmt &Outer,
+                                  const HighStmt &End, int Indent) {
+  if (Outer.Kind != StmtKind::If || !Outer.Cond || !Outer.ElseBody.empty() ||
+      Outer.Body.size() < 2 || Outer.Body.back().Kind != StmtKind::While ||
+      !W.DeferredUnknownFlags.empty() || W.FinallyTest ||
+      !W.SEHLandingsBehind.empty() || !W.LeaveTargets.empty())
+    return false;
+  auto Plain = [&](const HighStmt &S) {
+    return !S.AbnormalExit && !S.LeavesTry && !S.KeepsName &&
+           !W.isLabelAddress(S.Addr) &&
+           S.CxxContinuationReturnTargets.empty() && !W.stmtHiddenFromC(S);
+  };
+  const auto &Guard = Outer.Body.front();
+  if (Guard.Kind != StmtKind::If || !Guard.Cond || Guard.Body.size() != 1 ||
+      !Guard.ElseBody.empty() || !Plain(Outer) || !Plain(Guard))
+    return false;
+  const auto &Early = Guard.Body.front();
+  for (const auto *S : {&End, &Early})
+    if (S->Kind != StmtKind::Return || S->RetVal || !Plain(*S))
+      return false;
+  W.writeMappedStmt(Outer, [&] {
+    W.emitIndent(Indent);
+    W.OS << "if ((" << W.exprStr(*Outer.Cond) << ") && (";
+    W.writeMappedStmt(Guard, [&] {
+      W.writeMappedStmt(Early, [&] {
+        // Show both comparisons on data words, not two apparent flags.
+        if (Guard.Cond->Kind == ExprKind::BinOp &&
+            Guard.Cond->Op == NdOp::INT_EQUAL) {
+          HighExpr Passed = *Guard.Cond;
+          Passed.Op = NdOp::INT_NOTEQUAL;
+          W.OS << W.exprStr(Passed);
+        } else
+          W.OS << W.invertCondStr(*Guard.Cond);
+      });
+    });
+    W.OS << ")) {\n";
+    W.writeStmts(Outer.Body, Indent + 1, Outer.Body.size(), 1);
+    W.emitIndent(Indent);
+    W.OS << "}\n";
+  });
+  return true;
+}
+
 const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
                                         int Indent, size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
@@ -7149,6 +7196,9 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       return nullptr;
     }
     if (FinalJoin && !EmittedLabel) {
+      if (&S == FinalJoin && InferredVoid &&
+          writeGuardedFinalLoop(*this, S, Stmts.back(), Indent))
+        continue;
       if (&S == FinalJoin && S.Kind == StmtKind::Store && InferredVoid &&
           !BitFieldStatements.count(&S) && !stmtSuppressedAsDead(S)) {
         const auto &Ops = S.StoreVal->Operands;

@@ -30,6 +30,23 @@ uint64_t bitmapWord(const uint8_t *P, unsigned Width) {
                     : llvm::support::endian::read64le(P);
 }
 
+void storeWord(uint8_t *P, unsigned Width, uint64_t Value) {
+  if (Width == 4)
+    llvm::support::endian::write32le(P, uint32_t(Value));
+  else
+    llvm::support::endian::write64le(P, Value);
+}
+
+llvm::Error writableBitmap(ExecutionBackend &CPU, uint64_t Address,
+                           uint64_t Size) {
+  auto Writable = CPU.canAccess(Address, Size, Write);
+  if (!Writable)
+    return Writable.takeError();
+  if (!*Writable)
+    return failure("kernel bitmap is not writable");
+  return llvm::Error::success();
+}
+
 llvm::Error checkBitmap(ExecutionBackend &CPU, uint64_t Address, uint64_t Size,
                         uint64_t Max) {
   if (Address > Max - (Size - 1))
@@ -76,11 +93,8 @@ llvm::Expected<uint64_t> changeBitmap(ExecutionBackend &CPU,
   Address += First * Width;
   if (auto E = checkBitmap(CPU, Address, Size, Max))
     return std::move(E);
-  auto Writable = CPU.canAccess(Address, Size, Write);
-  if (!Writable)
-    return Writable.takeError();
-  if (!*Writable)
-    return failure("kernel bitmap is not writable");
+  if (auto E = writableBitmap(CPU, Address, Size))
+    return std::move(E);
   uint8_t Bytes[PageSize];
   for (uint64_t Offset = 0; Offset < Size;) {
     const size_t N = std::min<uint64_t>(Size - Offset, sizeof(Bytes));
@@ -92,10 +106,7 @@ llvm::Expected<uint64_t> changeBitmap(ExecutionBackend &CPU,
       const auto Mask = rangeMask(Base, Start, End, WordBits);
       const auto Word = bitmapWord(Bytes + I, Width);
       const auto Value = Set ? Word | Mask : Word & ~Mask;
-      if (Width == 4)
-        llvm::support::endian::write32le(Bytes + I, uint32_t(Value));
-      else
-        llvm::support::endian::write64le(Bytes + I, Value);
+      storeWord(Bytes + I, Width, Value);
     }
     if (auto E = CPU.write(Address + Offset, {Bytes, N}))
       return std::move(E);
@@ -220,13 +231,98 @@ llvm::Expected<uint64_t> bitmapWeight(ExecutionBackend &CPU,
   return Result;
 }
 
+enum class Logic { And, AndNot, Or, Xor, Complement, Replace, OrMismatch };
+
+std::optional<Logic> bitmapTransform(llvm::StringRef Name) {
+  return llvm::StringSwitch<std::optional<Logic>>(Name)
+      .Case("__bitmap_and", Logic::And)
+      .Case("__bitmap_andnot", Logic::AndNot)
+      .Case("__bitmap_or", Logic::Or)
+      .Case("__bitmap_xor", Logic::Xor)
+      .Case("__bitmap_complement", Logic::Complement)
+      .Case("__bitmap_replace", Logic::Replace)
+      .Default(std::nullopt);
+}
+
+uint64_t combine(Logic Op, uint64_t A, uint64_t B, uint64_t C) {
+  switch (Op) {
+  case Logic::And:
+    return A & B;
+  case Logic::AndNot:
+    return A & ~B;
+  case Logic::Or:
+    return A | B;
+  case Logic::Xor:
+    return A ^ B;
+  case Logic::Complement:
+    return ~A;
+  case Logic::Replace:
+    return (A & ~C) | (B & C);
+  case Logic::OrMismatch:
+    return (A | B) ^ C;
+  }
+  llvm_unreachable("unknown bitmap operation");
+}
+
+llvm::Expected<uint64_t>
+transformBitmap(ExecutionBackend &CPU, uint64_t &Transferred, Logic Op,
+                uint64_t Dst, llvm::ArrayRef<uint64_t> Sources, uint32_t Bits) {
+  if (!Bits)
+    return 0;
+  const unsigned Width = CPU.architecture() == GuestArchitecture::X86 ? 4 : 8;
+  const auto Size = llvm::alignTo(uint64_t(Bits), Width * 8) / 8;
+  if (Size * (Sources.size() + 1) > kLinuxKernelMaxServiceBytes - Transferred)
+    return failure("kernel memory helper budget exhausted");
+  const auto Max = Width == 4 ? uint64_t(UINT32_MAX) : UINT64_MAX;
+  if (Dst > Max - (Size - 1))
+    return failure("kernel bitmap address overflow");
+  for (auto P : Sources) {
+    if (P != Dst && std::max(P, Dst) - std::min(P, Dst) < Size)
+      return failure("kernel bitmap destination partially overlaps a source");
+    if (auto E = checkBitmap(CPU, P, Size, Max))
+      return std::move(E);
+  }
+  if (auto E = writableBitmap(CPU, Dst, Size))
+    return std::move(E);
+
+  // Only AND and ANDNOT clear padding and return a nonempty predicate.
+  // Read every operand for a chunk before writing an in-place result.
+  const bool MaskTail = Op == Logic::And || Op == Logic::AndNot;
+  uint8_t Data[3][PageSize];
+  uint64_t Nonempty = 0;
+  for (uint64_t Offset = 0; Offset < Size;) {
+    const size_t N = std::min<uint64_t>(Size - Offset, PageSize);
+    for (size_t J = 0; J < Sources.size(); ++J) {
+      if (auto E = CPU.read(Sources[J] + Offset, {Data[J], N}))
+        return std::move(E);
+      Transferred += N;
+    }
+    for (size_t I = 0; I < N; I += Width) {
+      auto Word = [&](size_t J) {
+        return J < Sources.size() ? bitmapWord(Data[J] + I, Width) : 0;
+      };
+      auto Value = combine(Op, Word(0), Word(1), Word(2));
+      if (MaskTail && Offset + I + Width == Size)
+        Value &= rangeMask((Offset + I) * 8, 0, Bits, Width * 8);
+      Nonempty |= Value;
+      storeWord(Data[0] + I, Width, Value);
+    }
+    if (auto E = CPU.write(Dst + Offset, {Data[0], N}))
+      return std::move(E);
+    Transferred += N;
+    Offset += N;
+  }
+  return Nonempty != 0;
+}
+
 struct Search {
   uint64_t Address, Bits;
   uint64_t Start = 0;
   std::optional<uint64_t> Other = std::nullopt;
   uint64_t Invert = 0;
   bool Swap = false;
-  bool InvertOther = false;
+  Logic Op = Logic::And;
+  std::optional<uint64_t> Third = std::nullopt;
   std::optional<uint64_t> Rank = std::nullopt;
 };
 
@@ -260,11 +356,12 @@ llvm::Expected<uint64_t> findBit(ExecutionBackend &CPU, uint64_t &Transferred,
   const unsigned WordBits = Width * 8;
   const auto Max = Width == 4 ? uint64_t(UINT32_MAX) : UINT64_MAX;
   const auto Last = (Q.Bits - 1) / WordBits;
-  const auto Cost = Width * (1 + unsigned(Q.Other.has_value()));
+  const auto Cost = Width * (1 + unsigned(Q.Other.has_value()) +
+                             unsigned(Q.Third.has_value()));
   if (Q.Rank && Q.Bits >= WordBits && *Q.Rank >= Q.Bits)
     return Q.Bits;
 
-  uint8_t Left[PageSize], Right[PageSize];
+  uint8_t Left[PageSize], Right[PageSize], Third[PageSize];
   for (auto Index = Q.Start / WordBits; Index <= Last;) {
     auto Count = std::min<uint64_t>(
         Last - Index + 1, (kLinuxKernelMaxServiceBytes - Transferred) / Cost);
@@ -280,7 +377,8 @@ llvm::Expected<uint64_t> findBit(ExecutionBackend &CPU, uint64_t &Transferred,
           Count, std::max<uint64_t>(1, (PageSize - At % PageSize) / Width));
       return true;
     };
-    if (!Limit(Q.Address) || (Q.Other && !Limit(*Q.Other)))
+    if (!Limit(Q.Address) || (Q.Other && !Limit(*Q.Other)) ||
+        (Q.Third && !Limit(*Q.Third)))
       return failure("kernel bitmap address overflow");
     auto ReadWords = [&](uint64_t Address, uint8_t *Words) -> llvm::Error {
       const auto At = Address + Index * Width;
@@ -293,12 +391,16 @@ llvm::Expected<uint64_t> findBit(ExecutionBackend &CPU, uint64_t &Transferred,
     if (Q.Other)
       if (auto E = ReadWords(*Q.Other, Right))
         return std::move(E);
+    if (Q.Third)
+      if (auto E = ReadWords(*Q.Third, Third))
+        return std::move(E);
 
     for (size_t I = 0; I < Count; ++I, ++Index) {
       auto Value = bitmapWord(Left + I * Width, Width);
       if (Q.Other) {
         const auto Other = bitmapWord(Right + I * Width, Width);
-        Value &= Q.InvertOther ? ~Other : Other;
+        Value = combine(Q.Op, Value, Other,
+                        Q.Third ? bitmapWord(Third + I * Width, Width) : 0);
       }
       Transferred += Cost;
       Value ^= Q.Invert;
@@ -334,8 +436,12 @@ llvm::Expected<uint64_t> findBit(ExecutionBackend &CPU, uint64_t &Transferred,
 } // namespace
 
 bool KernelServices::bitmapHelper(llvm::StringRef Name) {
+  if (bitmapTransform(Name))
+    return true;
   return llvm::StringSwitch<bool>(Name)
-      .Case("bitmap_parse", true)
+      .Cases({"bitmap_parse", "__bitmap_intersects", "__bitmap_subset",
+              "__bitmap_equal", "__bitmap_or_equal"},
+             true)
       .Cases({"__bitmap_weight", "__bitmap_weight_and",
               "__bitmap_weight_andnot", "__bitmap_set", "__bitmap_clear"},
              true)
@@ -370,6 +476,52 @@ llvm::Expected<uint64_t> KernelServices::bitmapCall(ExecutionBackend &CPU,
   if (Name.starts_with("__bitmap_weight"))
     return bitmapWeight(CPU, Transferred, Name, A, B, C);
 
+  if (auto Op = bitmapTransform(Name)) {
+    const unsigned Count = *Op == Logic::Complement ? 1
+                           : *Op == Logic::Replace  ? 3
+                                                    : 2;
+    uint64_t Inputs[] = {B, C, 0, 0};
+    if (Count > 1) {
+      auto SP = CPU.readRegister(ABI.info().StackPointer);
+      if (!SP)
+        return SP.takeError();
+      for (unsigned I = 2; I <= Count; ++I) {
+        auto Arg = ABI.readArgument(CPU, (*SP)[0], I + 1);
+        if (!Arg)
+          return Arg.takeError();
+        Inputs[I] = *Arg;
+      }
+    }
+    return transformBitmap(CPU, Transferred, *Op, A, {Inputs, Count},
+                           uint32_t(Inputs[Count]));
+  }
+
+  // A comparison searches for the first witness or counterexample. It
+  // can finish before later words are mapped, like find_first_bit.
+  if (Name == "__bitmap_equal" || Name == "__bitmap_or_equal" ||
+      Name == "__bitmap_subset" || Name == "__bitmap_intersects") {
+    Search Q{A, uint32_t(C)};
+    Q.Other = B;
+    if (Name == "__bitmap_or_equal") {
+      auto SP = CPU.readRegister(ABI.info().StackPointer);
+      if (!SP)
+        return SP.takeError();
+      auto Bits = ABI.readArgument(CPU, (*SP)[0], 3);
+      if (!Bits)
+        return Bits.takeError();
+      Q.Bits = uint32_t(*Bits);
+      Q.Third = C;
+      Q.Op = Logic::OrMismatch;
+    } else if (Name == "__bitmap_equal")
+      Q.Op = Logic::Xor;
+    else if (Name == "__bitmap_subset")
+      Q.Op = Logic::AndNot;
+    auto At = findBit(CPU, Transferred, Q, std::nullopt);
+    if (!At)
+      return At.takeError();
+    return (*At < Q.Bits) == (Name == "__bitmap_intersects");
+  }
+
   Search Q{A, B};
   const bool Nth = Name.starts_with("__find_nth_");
   // Unlike the three-argument helpers, the Linux 5.15 export takes
@@ -383,7 +535,8 @@ llvm::Expected<uint64_t> KernelServices::bitmapCall(ExecutionBackend &CPU,
     if (Pair || B)
       Q.Other = B;
     Q.Bits = C;
-    Q.InvertOther = Name.ends_with("_andnot_bit");
+    if (Name.ends_with("_andnot_bit"))
+      Q.Op = Logic::AndNot;
   }
   if (Name.ends_with("_zero_bit"))
     Q.Invert = ABI.info().wordMax();

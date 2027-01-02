@@ -245,6 +245,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "arglist",
+          "before": [["vararg[0]", "7"], ["vararg[1]", "9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: method = vararg void Log(...); varargs = [7, 9]; stack = [h: RuntimeArgumentHandle]; ArgIterator(h).GetRemainingCount() = 2."
+          }
+        }
       ]
     },
     "beq": {
@@ -1338,6 +1357,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "box int32",
+          "before": [["stack[0]", "42"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [42] → [boxed(Int32: 42)].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [42] → [boxed(Int32: 42)]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [42] → [boxed(Int32: 42)]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [42] → [boxed(Int32: 42)]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [42] → [boxed(Int32: 42)].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [42] → [boxed(Int32: 42)].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [42] → [boxed(Int32: 42)].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [42] → [boxed(Int32: 42)].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [42] → [boxed(Int32: 42)].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [42] → [boxed(Int32: 42)].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [42] → [boxed(Int32: 42)]."
+          }
+        }
       ]
     },
     "br": {
@@ -1476,6 +1514,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "break",
+          "before": [["stack[0]", "5"], ["Debugger.IsAttached", "1"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Debugger.IsAttached = 1; thread_state = running → debugger_stop; stack = [5]."
+          }
         }
       ]
     },
@@ -1722,6 +1779,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "call int32 System.Math::Max(int32,int32)",
+          "before": [["stack[0]", "8"], ["stack[1]", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Math.Max(3, 8) = 8; stack = [3, 8] → [8].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Math.Max(3, 8) = 8; stack = [3, 8] → [8]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Math.Max(3, 8) = 8; stack = [3, 8] → [8]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Math.Max(3, 8) = 8; stack = [3, 8] → [8]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Math.Max(3, 8) = 8; stack = [3, 8] → [8].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Math.Max(3, 8) = 8; stack = [3, 8] → [8].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Math.Max(3, 8) = 8; stack = [3, 8] → [8].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Math.Max(3, 8) = 8; stack = [3, 8] → [8].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Math.Max(3, 8) = 8; stack = [3, 8] → [8].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Math.Max(3, 8) = 8; stack = [3, 8] → [8].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Math.Max(3, 8) = 8; stack = [3, 8] → [8]."
+          }
+        }
       ]
     },
     "calli": {
@@ -1754,6 +1830,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldftn int32 System.Math::Abs(int32)\ncalli int32(int32)",
+          "before": [["stack[0]", "-12"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: fn = &Math.Abs; stack = [-12, fn] → [12].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：fn = &Math.Abs; stack = [-12, fn] → [12]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：fn = &Math.Abs; stack = [-12, fn] → [12]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: fn = &Math.Abs; stack = [-12, fn] → [12]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: fn = &Math.Abs; stack = [-12, fn] → [12].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : fn = &Math.Abs; stack = [-12, fn] → [12].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: fn = &Math.Abs; stack = [-12, fn] → [12].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: fn = &Math.Abs; stack = [-12, fn] → [12].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: fn = &Math.Abs; stack = [-12, fn] → [12].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: fn = &Math.Abs; stack = [-12, fn] → [12].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: fn = &Math.Abs; stack = [-12, fn] → [12]."
+          }
         }
       ]
     },
@@ -1788,6 +1883,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.s 16\nnewarr uint8\nnewobj instance void System.IO.MemoryStream::.ctor(uint8[])\ncallvirt instance int64 System.IO.Stream::get_Length()",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: target = MemoryStream.get_Length; stack = [MemoryStream(16 bytes)] → [16]."
+          }
+        }
       ]
     },
     "castclass": {
@@ -1820,6 +1933,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldstr \"hello\"\ncastclass System.IComparable",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: String <: IComparable; stack = [\"hello\"] → [\"hello\"].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：String <: IComparable; stack = [\"hello\"] → [\"hello\"]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：String <: IComparable; stack = [\"hello\"] → [\"hello\"]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: String <: IComparable; stack = [\"hello\"] → [\"hello\"]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: String <: IComparable; stack = [\"hello\"] → [\"hello\"].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : String <: IComparable; stack = [\"hello\"] → [\"hello\"].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: String <: IComparable; stack = [\"hello\"] → [\"hello\"].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: String <: IComparable; stack = [\"hello\"] → [\"hello\"].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: String <: IComparable; stack = [\"hello\"] → [\"hello\"].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: String <: IComparable; stack = [\"hello\"] → [\"hello\"].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: String <: IComparable; stack = [\"hello\"] → [\"hello\"]."
+          }
         }
       ]
     },
@@ -2172,6 +2303,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nconstrained. int32\ncallvirt instance int32 System.Object::GetHashCode()",
+          "before": [["local[0]", "1234"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: target = Int32.GetHashCode(&local[0]); boxing = none; stack = [1234]."
+          }
         }
       ]
     },
@@ -3955,6 +4105,33 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "cpblk",
+          "before": [
+            ["stack[0]", "3"],
+            ["stack[1]", "0x1000"],
+            ["stack[2]", "0x2000"],
+            ["mem[0x1000]", "0x11"],
+            ["mem[0x1001]", "0x22"],
+            ["mem[0x1002]", "0x33"],
+            ["mem[0x2003]", "0"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: mem[0x2000..0x2002] ← mem[0x1000..0x1002]; mem[0x2000..0x2003] = [0x11, 0x22, 0x33, 0x0]; stack = [0x2000, 0x1000, 3] → []."
+          }
+        }
       ]
     },
     "cpobj": {
@@ -3987,6 +4164,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.i4.s 3\nldc.i4.s 8\nnewobj instance void valuetype System.ValueTuple`2<int32,int32>::.ctor(!0,!1)\nstloc.1\nldloca.s 1\ncpobj valuetype System.ValueTuple`2<int32,int32>",
+          "before": [["local[0].Item1", "0"], ["local[0].Item2", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [&local[0], &local[1]] → []; local[0] = ValueTuple(0, 0) → ValueTuple(3, 8); local[1] = ValueTuple(3, 8)."
+          }
         }
       ]
     },
@@ -4180,6 +4376,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "filter:\nisinst System.IO.IOException\nldnull\ncgt.un\nendfilter",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: e: IOException; stack = [e] → [1]; filter_result = 1 = EXCEPTION_EXECUTE_HANDLER; pc = handler; stack = [e]."
+          }
+        }
       ]
     },
     "endfinally": {
@@ -4212,6 +4426,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "try_start:\nleave.s done\nfinally_start:\nldc.i4.5\nstloc.0\nendfinally\ndone:\nnop",
+          "before": [["local[0]", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: try_region = [try_start, finally_start), finally_region = [finally_start, done); local[0] = 0 → 5; pc = finally_start → done; stack = []."
+          }
         }
       ]
     },
@@ -4246,6 +4479,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "initblk",
+          "before": [["stack[0]", "3"], ["stack[1]", "0xab"], ["stack[2]", "0x1000"], ["mem[0x1003]", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: mem[0x1000..0x1003] = [0xab, 0xab, 0xab, 0x0]; stack = [0x1000, 0xab, 3] → []."
+          }
+        }
       ]
     },
     "initobj": {
@@ -4278,6 +4530,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.s 3\nldc.i4.s 8\nnewobj instance void valuetype System.ValueTuple`2<int32,int32>::.ctor(!0,!1)\nstloc.0\nldloca.s 0\ninitobj valuetype System.ValueTuple`2<int32,int32>",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: local[0] = ValueTuple(3, 8) → ValueTuple(0, 0); stack = []."
+          }
         }
       ]
     },
@@ -4312,6 +4582,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldstr \"hello\"\nisinst System.Exception",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: String <: Exception = false; stack = [\"hello\"] → [null].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：String <: Exception = false; stack = [\"hello\"] → [null]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：String <: Exception = false; stack = [\"hello\"] → [null]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: String <: Exception = false; stack = [\"hello\"] → [null]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: String <: Exception = false; stack = [\"hello\"] → [null].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : String <: Exception = false; stack = [\"hello\"] → [null].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: String <: Exception = false; stack = [\"hello\"] → [null].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: String <: Exception = false; stack = [\"hello\"] → [null].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: String <: Exception = false; stack = [\"hello\"] → [null].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: String <: Exception = false; stack = [\"hello\"] → [null].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: String <: Exception = false; stack = [\"hello\"] → [null]."
+          }
+        }
       ]
     },
     "jmp": {
@@ -4344,6 +4632,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jmp int32 System.Math::Max(int32,int32)",
+          "before": [["arg[0]", "6"], ["arg[1]", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: current_method = static int32 F(int32, int32); pc = Math.Max; Math.Max(6, 2) = 6; caller_stack = [6]."
+          }
         }
       ]
     },
@@ -6241,6 +6548,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.4\nnewarr int32\ndup\nldc.i4.2\nldarg.1\nstelem.i4\nstloc.0\nldloc.0\nldarg.0\nldelema int32",
+          "before": [["arg[0]", "2"], ["arg[1]", "70"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [local[0], 2] → [p: &local[0][2]]; *p = 70.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [local[0], 2] → [p: &local[0][2]]; *p = 70。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [local[0], 2] → [p: &local[0][2]]; *p = 70。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [local[0], 2] → [p: &local[0][2]]; *p = 70。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [local[0], 2] → [p: &local[0][2]]; *p = 70.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [local[0], 2] → [p: &local[0][2]]; *p = 70.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [local[0], 2] → [p: &local[0][2]]; *p = 70.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [local[0], 2] → [p: &local[0][2]]; *p = 70.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [local[0], 2] → [p: &local[0][2]]; *p = 70.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [local[0], 2] → [p: &local[0][2]]; *p = 70.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [local[0], 2] → [p: &local[0][2]]; *p = 70."
+          }
+        }
       ]
     },
     "ldfld": {
@@ -6273,6 +6599,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.s 3\nldc.i4.s 8\nnewobj instance void valuetype System.ValueTuple`2<int32,int32>::.ctor(!0,!1)\nldfld !1 valuetype System.ValueTuple`2<int32,int32>::Item2",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [ValueTuple(3, 8)] → [8].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [ValueTuple(3, 8)] → [8]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [ValueTuple(3, 8)] → [8]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [ValueTuple(3, 8)] → [8]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [ValueTuple(3, 8)] → [8].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [ValueTuple(3, 8)] → [8].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [ValueTuple(3, 8)] → [8].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [ValueTuple(3, 8)] → [8].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [ValueTuple(3, 8)] → [8].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [ValueTuple(3, 8)] → [8].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [ValueTuple(3, 8)] → [8]."
+          }
         }
       ]
     },
@@ -6307,6 +6651,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.s 3\nldc.i4.s 8\nnewobj instance void valuetype System.ValueTuple`2<int32,int32>::.ctor(!0,!1)\nstloc.0\nldloca.s 0\nldflda !1 valuetype System.ValueTuple`2<int32,int32>::Item2",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [&local[0]] → [p: &local[0].Item2]; *p = 8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [&local[0]] → [p: &local[0].Item2]; *p = 8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [&local[0]] → [p: &local[0].Item2]; *p = 8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [&local[0]] → [p: &local[0].Item2]; *p = 8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [&local[0]] → [p: &local[0].Item2]; *p = 8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [&local[0]] → [p: &local[0].Item2]; *p = 8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [&local[0]] → [p: &local[0].Item2]; *p = 8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [&local[0]] → [p: &local[0].Item2]; *p = 8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [&local[0]] → [p: &local[0].Item2]; *p = 8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [&local[0]] → [p: &local[0].Item2]; *p = 8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [&local[0]] → [p: &local[0].Item2]; *p = 8."
+          }
+        }
       ]
     },
     "ldftn": {
@@ -6339,6 +6701,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldftn int32 System.Math::Max(int32,int32)",
+          "before": [["stack[0]", "8"], ["stack[1]", "3"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [3, 8] → [3, 8, fn: &Math.Max]; fn(3, 8) = 8."
+          }
         }
       ]
     },
@@ -6743,6 +7124,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldstr \"hello\"\nstloc.0\nldloca.s 0\nldind.ref",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [&local[0]] → [\"hello\"].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [&local[0]] → [\"hello\"]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [&local[0]] → [\"hello\"]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [&local[0]] → [\"hello\"]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [&local[0]] → [\"hello\"].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [&local[0]] → [\"hello\"].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [&local[0]] → [\"hello\"].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [&local[0]] → [\"hello\"].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [&local[0]] → [\"hello\"].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [&local[0]] → [\"hello\"].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [&local[0]] → [\"hello\"]."
+          }
         }
       ]
     },
@@ -7472,6 +7871,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.s 5\nldc.i4.s 6\nnewobj instance void valuetype System.ValueTuple`2<int32,int32>::.ctor(!0,!1)\nstloc.0\nldloca.s 0\nldobj valuetype System.ValueTuple`2<int32,int32>",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [&local[0]] → [ValueTuple(5, 6)].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [&local[0]] → [ValueTuple(5, 6)]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [&local[0]] → [ValueTuple(5, 6)]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [&local[0]] → [ValueTuple(5, 6)]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [&local[0]] → [ValueTuple(5, 6)].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [&local[0]] → [ValueTuple(5, 6)].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [&local[0]] → [ValueTuple(5, 6)].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [&local[0]] → [ValueTuple(5, 6)].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [&local[0]] → [ValueTuple(5, 6)].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [&local[0]] → [ValueTuple(5, 6)].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [&local[0]] → [ValueTuple(5, 6)]."
+          }
+        }
       ]
     },
     "ldsfld": {
@@ -7504,6 +7921,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldsfld valuetype System.TimeSpan System.TimeSpan::MaxValue",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [TimeSpan.MaxValue]; TimeSpan.MaxValue.Ticks = 2^63 − 1 = 9223372036854775807."
+          }
         }
       ]
     },
@@ -7538,6 +7973,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldsflda int32 Counter::Total",
+          "before": [["Counter.Total", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [p: &Counter.Total]; *p = 5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [p: &Counter.Total]; *p = 5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [p: &Counter.Total]; *p = 5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [p: &Counter.Total]; *p = 5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [p: &Counter.Total]; *p = 5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [p: &Counter.Total]; *p = 5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [p: &Counter.Total]; *p = 5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [p: &Counter.Total]; *p = 5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [p: &Counter.Total]; *p = 5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [p: &Counter.Total]; *p = 5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [p: &Counter.Total]; *p = 5."
+          }
+        }
       ]
     },
     "ldstr": {
@@ -7570,6 +8024,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldstr \"hello\"",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [\"hello\"]; \"hello\".Length = 5.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [\"hello\"]; \"hello\".Length = 5。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [\"hello\"]; \"hello\".Length = 5。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [\"hello\"]; \"hello\".Length = 5。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [\"hello\"]; \"hello\".Length = 5.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [\"hello\"]; \"hello\".Length = 5.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [\"hello\"]; \"hello\".Length = 5.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [\"hello\"]; \"hello\".Length = 5.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [\"hello\"]; \"hello\".Length = 5.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [\"hello\"]; \"hello\".Length = 5.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [\"hello\"]; \"hello\".Length = 5."
+          }
         }
       ]
     },
@@ -7604,6 +8076,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldtoken int32",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [h: RuntimeTypeHandle(System.Int32)]; Type.GetTypeFromHandle(h) = typeof(int)."
+          }
+        }
       ]
     },
     "ldvirtftn": {
@@ -7636,6 +8126,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newobj instance void System.IO.MemoryStream::.ctor()\nldvirtftn instance int64 System.IO.Stream::get_Length()",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [ms: MemoryStream] → [fn: &MemoryStream.get_Length]; fn(ms) = 0."
+          }
         }
       ]
     },
@@ -7776,6 +8284,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "localloc",
+          "before": [["stack[0]", "16"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: initlocals = 1; p = alloc(16); p[0..15] = 0; stack = [16] → [p]."
+          }
+        }
       ]
     },
     "mkrefany": {
@@ -7808,6 +8335,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nmkrefany int32",
+          "before": [["local[0]", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [&local[0]] → [typedref(&local[0], int32)].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [&local[0]] → [typedref(&local[0], int32)]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [&local[0]] → [typedref(&local[0], int32)]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [&local[0]] → [typedref(&local[0], int32)]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [&local[0]] → [typedref(&local[0], int32)].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [&local[0]] → [typedref(&local[0], int32)].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [&local[0]] → [typedref(&local[0], int32)].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [&local[0]] → [typedref(&local[0], int32)].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [&local[0]] → [typedref(&local[0], int32)].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [&local[0]] → [typedref(&local[0], int32)].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [&local[0]] → [typedref(&local[0], int32)]."
+          }
         }
       ]
     },
@@ -8107,6 +8653,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newobj instance void System.Text.StringBuilder::.ctor(int32)",
+          "before": [["stack[0]", "64"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [64] → [sb: StringBuilder]; sb.Capacity = 64; sb.Length = 0."
+          }
+        }
       ]
     },
     "nop": {
@@ -8353,6 +8918,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc.i4.2\nnewarr string\nldc.i4.1\nreadonly.\nldelema object",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a: string[2]; array_type_check = skipped; stack = [a, 1] → [readonly &a[1]]."
+          }
+        }
       ]
     },
     "refanytype": {
@@ -8386,6 +8969,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nmkrefany int64\nrefanytype",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [typedref(&local[0], int64)] → [RuntimeTypeHandle(System.Int64)]."
+          }
+        }
       ]
     },
     "refanyval": {
@@ -8418,6 +9019,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nmkrefany int32\nrefanyval int32",
+          "before": [["local[0]", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: type(typedref) = int32; stack = [typedref(&local[0], int32)] → [&local[0]]; local[0] = 7."
+          }
         }
       ]
     },
@@ -8611,6 +9231,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "handler:\npop\nrethrow",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: current_exception = e: InvalidOperationException; pc = handler → outer_handler; stack = [] → [e]."
+          }
+        }
       ]
     },
     "shl": {
@@ -8802,6 +9440,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sizeof valuetype System.Guid",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: sizeof(Guid) = 16; stack = [16].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：sizeof(Guid) = 16; stack = [16]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：sizeof(Guid) = 16; stack = [16]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: sizeof(Guid) = 16; stack = [16]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: sizeof(Guid) = 16; stack = [16].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : sizeof(Guid) = 16; stack = [16].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: sizeof(Guid) = 16; stack = [16].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: sizeof(Guid) = 16; stack = [16].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: sizeof(Guid) = 16; stack = [16].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: sizeof(Guid) = 16; stack = [16].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: sizeof(Guid) = 16; stack = [16]."
+          }
         }
       ]
     },
@@ -9419,6 +10075,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldarg.0\nstfld !0 valuetype System.ValueTuple`2<int32,int32>::Item1",
+          "before": [["arg[0]", "42"], ["local[0].Item1", "0"], ["local[0].Item2", "0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: local[0] = ValueTuple(0, 0) → ValueTuple(42, 0); stack = []."
+          }
+        }
       ]
     },
     "stind.i": {
@@ -9823,6 +10498,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldstr \"world\"\nstind.ref",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [&local[0], \"world\"] → []; local[0] = null → \"world\".",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [&local[0], \"world\"] → []; local[0] = null → \"world\"。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [&local[0], \"world\"] → []; local[0] = null → \"world\"。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [&local[0], \"world\"] → []; local[0] = null → \"world\"。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [&local[0], \"world\"] → []; local[0] = null → \"world\".",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [&local[0], \"world\"] → []; local[0] = null → \"world\".",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [&local[0], \"world\"] → []; local[0] = null → \"world\".",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [&local[0], \"world\"] → []; local[0] = null → \"world\".",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [&local[0], \"world\"] → []; local[0] = null → \"world\".",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [&local[0], \"world\"] → []; local[0] = null → \"world\".",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [&local[0], \"world\"] → []; local[0] = null → \"world\"."
+          }
+        }
       ]
     },
     "stloc": {
@@ -10174,6 +10867,24 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldloca.s 0\nldc.i4.s 7\nldc.i4.s 9\nnewobj instance void valuetype System.ValueTuple`2<int32,int32>::.ctor(!0,!1)\nstobj valuetype System.ValueTuple`2<int32,int32>",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [&local[0], ValueTuple(7, 9)] → []; local[0] = ValueTuple(7, 9)."
+          }
+        }
       ]
     },
     "stsfld": {
@@ -10206,6 +10917,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "stsfld int32 Counter::Total",
+          "before": [["stack[0]", "42"], ["Counter.Total", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: Counter.Total = 5 → 42; stack = [42] → [].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：Counter.Total = 5 → 42; stack = [42] → []。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：Counter.Total = 5 → 42; stack = [42] → []。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: Counter.Total = 5 → 42; stack = [42] → []。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: Counter.Total = 5 → 42; stack = [42] → [].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : Counter.Total = 5 → 42; stack = [42] → [].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: Counter.Total = 5 → 42; stack = [42] → [].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: Counter.Total = 5 → 42; stack = [42] → [].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: Counter.Total = 5 → 42; stack = [42] → [].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: Counter.Total = 5 → 42; stack = [42] → [].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: Counter.Total = 5 → 42; stack = [42] → []."
+          }
         }
       ]
     },
@@ -10453,6 +11183,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldarg.0\nldarg.1\ntail.\ncall int32 System.Math::Min(int32,int32)\nret",
+          "before": [["arg[0]", "9"], ["arg[1]", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: current_frame = released; Math.Min(9, 4) = 4; caller_stack = [4]."
+          }
+        }
       ]
     },
     "throw": {
@@ -10485,6 +11234,24 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newobj instance void System.InvalidOperationException::.ctor()\nthrow",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: catch_type = InvalidOperationException; pc = handler; stack = [e: InvalidOperationException]."
+          }
         }
       ]
     },
@@ -10574,6 +11341,25 @@
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "box int32\nunbox int32",
+          "before": [["stack[0]", "42"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [boxed(Int32: 42)] → [p: &int32]; *p = 42."
+          }
+        }
       ]
     },
     "unbox.any": {
@@ -10606,6 +11392,25 @@
           "it": "CIL è una macchina a pila. Le forme brevi come ldarg.0 codificano un indice comune nell'opcode stesso.",
           "ru": "CIL — стековая машина. Короткие формы вроде ldarg.0 кодируют частый индекс в самом опкоде.",
           "ar": "CIL آلة مكدس. الصيغ القصيرة مثل ldarg.0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "box int32\nunbox.any int32",
+          "before": [["stack[0]", "17"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: stack = [boxed(Int32: 17)] → [17].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：stack = [boxed(Int32: 17)] → [17]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：stack = [boxed(Int32: 17)] → [17]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: stack = [boxed(Int32: 17)] → [17]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: stack = [boxed(Int32: 17)] → [17].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : stack = [boxed(Int32: 17)] → [17].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: stack = [boxed(Int32: 17)] → [17].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: stack = [boxed(Int32: 17)] → [17].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: stack = [boxed(Int32: 17)] → [17].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: stack = [boxed(Int32: 17)] → [17].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: stack = [boxed(Int32: 17)] → [17]."
+          }
         }
       ]
     },

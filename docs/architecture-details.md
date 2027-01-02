@@ -5481,6 +5481,13 @@ that, along loops, jumps and into the handlers of a `__try`; a function whose
 jumps are not all known shares none. A result that cannot share its name, or
 whose name something else in the function has, keeps its number.
 
+When a loop tests a word loaded at its head and its continuing arm increments
+the same location by one, HighC can name the tested snapshot `i`. This names
+the temporary, not the storage. A call in the body may have changed the word,
+so the increment still reads it again. The writer reserves the name before
+recording uses in the source map and leaves debug names and stated frame
+variables alone.
+
 Removing a dead destination can leave an ordinary call in an expression
 statement. HighC prints it through `callStatementText`, just like a call
 statement. Only a use of the result needs the conversion from the declared
@@ -7854,6 +7861,20 @@ The return register is wider than the value it carries. Require direct
 tail transfers to the same registered stub, complete coverage, no local
 definition behind that stub and no selected caller. A declaration or
 an established width of the forwarding function takes precedence.
+
+A Thumb loop can leave two different kinds of incidental word in R0.
+The path skipping the loop still has the predicate it tested. The other
+path calls a step with an address derived from the induction variable.
+Require a first iteration, a store through the address, and a complete
+direct call graph of the step that never writes R0. A recursive or
+indirect call is not that proof. Check actual callers too: a code pointer
+in the image, a patched or unconfirmed site, or even one use before a
+full replacement keeps the result. This is a source-only inference for
+linked M-profile code. It does not change the machine return register.
+
+When two checks guard the final loop in a void function, HighC can keep
+them in a single short-circuit condition. Only a bare early return can
+fall through this way. Its source location follows the second comparison.
 
 HighC uses the same thread-word description for a direct ELF stack check.
 When the mismatch path only calls the non-returning library routine

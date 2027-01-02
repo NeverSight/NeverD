@@ -100,6 +100,8 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 [`memscan` 导入](linux-kernel.md#解析驱动字符串)依据各固定版本的 `lib/string.c`。在 `"ab"` 的前两个字节中查找 `0x161` 时，两个 5.10 分支比较整个 `int`，返回末尾之后的地址。5.15 及以上分支比较低字节，返回起始地址。
 
+[内核虚拟页](linux-kernel.md#分配内核虚拟页)也按分支决定 `kvmalloc` 能否回退。请求超过一页且普通堆没有足够大的块时，两个 5.10 分支和 [Android 14 的 5.15](https://android.googlesource.com/kernel/common/+/9938d39e2fe99593abe347df3b82ea2f85c83d1d/mm/util.c#598) 要求具备完整的 `GFP_KERNEL` 位。[Android 13 的 5.15](https://android.googlesource.com/kernel/common/+/0b6028f1f30da3c2143bb40eee912c4974108e5c/mm/util.c#595) 和 6.1 至 6.18 的固定版本只检查 `__GFP_DIRECT_RECLAIM`。指定 GKI 时省略 `heap.kvmalloc_requires_gfp_kernel`。
+
 此选择还决定[等待回放](linux-kernel.md#回放驱动等待)中 `msleep` 和 `msleep_interruptible` 的初始超时节拍数。选择 GKI 时需省略 `msleep_extra_tick`。到 6.6 为止，超时值为 `msecs_to_jiffies(msecs) + 1`。6.12 和 6.18 直接使用转换结果。到 6.12 为止实现在 `kernel/time/timer.c`，6.18 则在 `kernel/time/sleep_timeout.c`。范围等待使用 `include/linux/sched.h` 中的状态和 `include/linux/delay.h` 中的封装。
 
 各版本 `lib/kstrtox.c` 中的 `kstrtobool` 都按前缀识别 `y/n`、`1/0` 和 `on/of`，忽略大小写。6.1、6.6 和 6.12 还识别 `t/f`。6.18 在此基础上增加 `e/d`。本地修改版可以按[实测输入](linux-kernel.md#模块参数转换)选择对应的 `kstrtobool` 模式。

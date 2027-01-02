@@ -143,6 +143,58 @@ Word guest_bitmap_edit(void) {
   return 42;
 }
 
+extern _Bool __bitmap_and(Word *, const Word *, const Word *, unsigned);
+extern _Bool __bitmap_andnot(Word *, const Word *, const Word *, unsigned);
+extern void __bitmap_or(Word *, const Word *, const Word *, unsigned);
+extern void __bitmap_xor(Word *, const Word *, const Word *, unsigned);
+extern void __bitmap_complement(Word *, const Word *, unsigned);
+extern void __bitmap_replace(Word *, const Word *, const Word *, const Word *,
+                             unsigned);
+extern _Bool __bitmap_equal(const Word *, const Word *, unsigned);
+extern _Bool __bitmap_or_equal(const Word *, const Word *, const Word *,
+                               unsigned);
+extern _Bool __bitmap_subset(const Word *, const Word *, unsigned);
+extern _Bool __bitmap_intersects(const Word *, const Word *, unsigned);
+
+Word guest_bitmap_logic(void) {
+  static const Word left[] = {5, ~0UL}, right[] = {3, ~7UL}, low = 7;
+  static Word out[] = {42, 23, 17};
+  if (__bitmap_and(0, 0, 0, 0) || !__bitmap_equal(0, 0, 0) ||
+      !__bitmap_subset(0, 0, 0) || __bitmap_intersects(0, 0, 0))
+    return 1;
+  __bitmap_replace(0, 0, 0, 0, 0);
+  if (!__bitmap_and(out, left, right, n + 3) || out[0] != 1 || out[1])
+    return 2;
+  if (!__bitmap_andnot(out, left, right, n + 3) || out[0] != 4 || out[1] != 7)
+    return 3;
+  if (__bitmap_and(out, left + 1, right + 1, 3) || out[0] ||
+      __bitmap_andnot(out + 1, right + 1, left + 1, 3) || out[1])
+    return 4;
+  __bitmap_or(out, left, right, n + 3);
+  if (out[0] != 7 || out[1] != ~0UL ||
+      !__bitmap_or_equal(left, right, out, n + 3))
+    return 5;
+  __bitmap_replace(out, left, right, out, n + 3);
+  if (out[0] != 3 || out[1] != ~7UL)
+    return 6;
+  __bitmap_xor(out, out, left, n + 3);
+  if (out[0] != 6 || out[1] != 7)
+    return 7;
+  __bitmap_complement(out, out, n + 3);
+  if (out[0] != ~6UL || out[1] != ~7UL || out[2] != 17)
+    return 8;
+  if (!__bitmap_equal(left + 1, &low, 3) ||
+      !__bitmap_subset(left + 1, &low, 3) ||
+      __bitmap_intersects(left + 1, right + 1, 3))
+    return 9;
+  // The first word decides every comparison. Later pages need not exist.
+  if (__bitmap_equal(left, right, ~0U) || __bitmap_subset(right, left, ~0U) ||
+      !__bitmap_intersects(left, right, ~0U) ||
+      __bitmap_or_equal(left, right, out, ~0U))
+    return 10;
+  return 42;
+}
+
 Word guest_bitmap_invalid(Word *p, Word mode) {
   switch (mode) {
   case 0:
@@ -165,6 +217,20 @@ Word guest_bitmap_invalid(Word *p, Word mode) {
     break;
   case 6:
     return _find_next_and_bit(a, p, 2 * n, n);
+  case 7:
+    __bitmap_or(p, a, a, n + 1);
+    break;
+  case 8:
+    __bitmap_xor(p, p, a, n + 1);
+    break;
+  case 9:
+    __bitmap_replace(p, p - 1, a, a, n + 1);
+    break;
+  case 10:
+    __bitmap_complement(p, p, ~0U);
+    break;
+  case 11:
+    return __bitmap_equal((const Word *)~0UL, a, n);
   default:
     return 0;
   }

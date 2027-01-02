@@ -428,6 +428,9 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
     return V.SSAVer <= 1 ? std::string("seh_exception_code")
                          : "seh_exception_code_" + std::to_string(V.SSAVer);
   case MedVar::Temp:
+    if (auto I = LoopIndexNames.find({V.Id, V.SSAVer});
+        I != LoopIndexNames.end())
+      return I->second;
     return LocalName('t', valueNumbers().temporary(V.Id), V.SSAVer);
   default:
     if (V.Id < 0)

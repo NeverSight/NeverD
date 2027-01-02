@@ -3036,7 +3036,6 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
   PendingPatches Excluded;
   AlternativeSymbolRange AlternativeSymbols;
   FrameRanges Frames;
-  KernelExtentProofs Proofs;
   LinuxRelease Release;
   struct Bounds {
     va_t Begin = 0, End = 0;
@@ -4092,8 +4091,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
                                  *Symbols->KVMExStart);
             const auto First = Metadata.GuestExitWindows.size();
             publishUnnamedGuest(Image, Metadata, *Symbols, Guests[0], Vectors,
-                                PatchWords, Routine.Entry, *Symbols->KVMExStart,
-                                Proofs);
+                                PatchWords, Routine.Entry,
+                                *Symbols->KVMExStart);
             for (const auto &Window :
                  llvm::ArrayRef(Metadata.GuestExitWindows).drop_front(First))
               publishGuestStateCopies(Image, Metadata, *Symbols, Release,
@@ -4616,11 +4615,10 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
                 [](const auto &S) { return S.first; });
   // The general pass preserves these specialized entries. Resolve their
   // shared spellings before appending the rest of the kernel symbol table.
-  Proofs.Frames = Frames;
   if (Symbols && Metadata.EmbeddedTextNames)
     linux_arm64::publishEmbeddedFunctions(
         Image, *Symbols, Metadata, Excluded.finish(), Release.guestSVE(),
-        Release.Name, AlternativeSymbols, Proofs);
+        Release.Name, AlternativeSymbols, Frames);
   // The stored bytes become code only when copied to a selected patch site.
   // An executable output section alone does not give them function entries.
   for (const auto &[Start, End] : Metadata.ReplacementRanges) {

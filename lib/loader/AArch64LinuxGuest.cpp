@@ -331,8 +331,8 @@ void publishUnnamedGuest(BinaryImage &Image,
                          AArch64LinuxKernelMetadata &Metadata,
                          const KernelSymbols &Symbols, const FlatGuest &Named,
                          const HypVectorTables &Vectors,
-                         const PatchRanges &PatchWords, va_t Begin, va_t Limit,
-                         KernelExtentProofs &Proofs) {
+                         const PatchRanges &PatchWords, va_t Begin,
+                         va_t Limit) {
   if (!Named.Complete || Named.Restore)
     return;
   const va_t Owner = Named.Owner->Entry;
@@ -370,8 +370,7 @@ void publishUnnamedGuest(BinaryImage &Image,
     if (*Target >= Begin && *Target < Limit)
       linux_arm64::publishUnnamedPanic(Image, Metadata, *Target, Limit);
     Vectors.publishUnnamed(Image, Metadata, PatchWords, End, Limit, Panic);
-    publishDebugExchanges(Image, Metadata, Symbols, Begin, Limit, Enter,
-                          Proofs);
+    publishDebugExchanges(Image, Metadata, Symbols, Begin, Limit, Enter);
   }
 }
 

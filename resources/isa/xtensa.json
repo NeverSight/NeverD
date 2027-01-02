@@ -3165,17 +3165,17 @@
             ["acc", "0"]
           ],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: f0 ← f0 +s (f1 ×s f2).",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：f0 ← f0 +s (f1 ×s f2)。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：f0 ← f0 +s (f1 ×s f2)。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: f0 ← f0 +s (f1 ×s f2)。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: f0 ← f0 +s (f1 ×s f2).",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : f0 ← f0 +s (f1 ×s f2).",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: f0 ← f0 +s (f1 ×s f2).",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: f0 ← f0 +s (f1 ×s f2).",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: f0 ← f0 +s (f1 ×s f2).",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: f0 ← f0 +s (f1 ×s f2).",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: f0 ← f0 +s (f1 ×s f2)."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: f0 ← div_step(f1, f2).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：f0 ← div_step(f1, f2)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：f0 ← div_step(f1, f2)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: f0 ← div_step(f1, f2)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: f0 ← div_step(f1, f2).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : f0 ← div_step(f1, f2).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: f0 ← div_step(f1, f2).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: f0 ← div_step(f1, f2).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: f0 ← div_step(f1, f2).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: f0 ← div_step(f1, f2).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: f0 ← div_step(f1, f2)."
           }
         }
       ]
@@ -5206,17 +5206,17 @@
             ["acc", "0"]
           ],
           "note": {
-            "en": "Worked out by hand; no emulator here ran this instruction. Result: f0 ← divide_adjust(f1, f0).",
-            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：f0 ← divide_adjust(f1, f0)。",
-            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：f0 ← divide_adjust(f1, f0)。",
-            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: f0 ← divide_adjust(f1, f0)。",
-            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: f0 ← divide_adjust(f1, f0).",
-            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : f0 ← divide_adjust(f1, f0).",
-            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: f0 ← divide_adjust(f1, f0).",
-            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: f0 ← divide_adjust(f1, f0).",
-            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: f0 ← divide_adjust(f1, f0).",
-            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: f0 ← divide_adjust(f1, f0).",
-            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: f0 ← divide_adjust(f1, f0)."
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: f0 ← divide_adjust(f1).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：f0 ← divide_adjust(f1)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：f0 ← divide_adjust(f1)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: f0 ← divide_adjust(f1)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: f0 ← divide_adjust(f1).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : f0 ← divide_adjust(f1).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: f0 ← divide_adjust(f1).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: f0 ← divide_adjust(f1).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: f0 ← divide_adjust(f1).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: f0 ← divide_adjust(f1).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: f0 ← divide_adjust(f1)."
           }
         }
       ]

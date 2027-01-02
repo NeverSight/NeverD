@@ -187,6 +187,15 @@ The [`memscan` import](linux-kernel.md#parse-driver-strings) follows
 low byte of the argument. For example, searching for `0x161` in
 `"ab"` over two bytes returns the end on 5.10 and the start on 5.15.
 
+The [virtual heap](linux-kernel.md#allocate-virtual-kernel-pages) also
+uses the branch for `kvmalloc` requests larger than one page. When the
+ordinary arena has no block, both 5.10 branches and
+[Android 14 on 5.15](https://android.googlesource.com/kernel/common/+/9938d39e2fe99593abe347df3b82ea2f85c83d1d/mm/util.c#598)
+require all `GFP_KERNEL` bits for fallback.
+[Android 13 on 5.15](https://android.googlesource.com/kernel/common/+/0b6028f1f30da3c2143bb40eee912c4974108e5c/mm/util.c#595)
+and the 6.1 through 6.18 pins require `__GFP_DIRECT_RECLAIM`.
+Omit `heap.kvmalloc_requires_gfp_kernel` when selecting a GKI.
+
 The same selection sets the initial timeout for [recorded `msleep` and
 `msleep_interruptible` calls](linux-kernel.md#replay-driver-delays).
 Omit `msleep_extra_tick` when selecting a GKI. Through 6.6 the timeout

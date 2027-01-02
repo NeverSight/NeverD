@@ -41,6 +41,13 @@ class ReferenceData(unittest.TestCase):
         status, messages = checked(complete=True)
         self.assertEqual(status, 0, messages)
 
+    def test_every_entry_has_an_example(self):
+        docs = isa_help.load_documents()
+        missing = [f"{family} {key}" for family in isa_help.FAMILIES
+                   for key, entry in docs[family]["entries"].items()
+                   if "alias" not in entry and not entry.get("examples")]
+        self.assertEqual(missing, [])
+
     def test_every_language_of_the_engine_is_documented(self):
         languages = isa_help.read_languages(isa_help.ENGINE_LANGUAGES, "NEVERD_HELP_LANGUAGE")
         self.assertEqual(len(languages), 11)

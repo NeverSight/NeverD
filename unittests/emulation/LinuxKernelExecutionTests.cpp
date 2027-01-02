@@ -340,6 +340,7 @@ protected:
   void checkIdleTeardown();
   void checkMemoryPages();
   void checkNodeHeap();
+  void checkKvmallocFallback();
   void checkVirtualHeap();
   void checkLargeHeap();
   void checkACPITables();
@@ -9329,6 +9330,83 @@ void LinuxKernelExecution::checkX86CPUIds() {
   }
 }
 
+TEST_P(LinuxKernelExecution, KvmallocFallbackHonorsTheSelectedKernel) {
+  checkKvmallocFallback();
+}
+TEST_P(LinuxI386Execution, KvmallocFallbackHonorsTheSelectedKernel) {
+  checkKvmallocFallback();
+}
+
+void LinuxKernelExecution::checkKvmallocFallback() {
+  const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
+  auto Fields = [](unsigned Page, unsigned Mode) {
+    std::string F = R"(,"symbol":"guest_kvmalloc","arguments":[)";
+    F += std::to_string(Page) + "," + std::to_string(Mode);
+    F += R"(],"kernel_page_size":)" + std::to_string(Page);
+    F += R"(,"heap":{"size":4096,"fill":165,"vmalloc_size":)";
+    F += std::to_string(5 * Page);
+    if (Mode == 5)
+      F += R"(,"slab_buckets":true,"kvmalloc_align_arg":true)";
+    if (Mode == 6)
+      F += R"(,"slab_buckets":false,"kvmalloc_align_arg":false)";
+    return F;
+  };
+  auto Check = [&](const char *File, std::string Options, bool Virtual,
+                   std::optional<bool> KernelFlags) {
+    SCOPED_TRACE(Options);
+    auto Scene = create(File, Options);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), Virtual ? "0x2A" : "0x11");
+    auto &H = *Root.getObject("heap");
+    EXPECT_EQ(H.getBoolean("kvmalloc_requires_gfp_kernel"), KernelFlags);
+    EXPECT_EQ(H.getString("failed"), Virtual ? "0x0" : "0x1");
+    EXPECT_EQ(H.getString("allocations"), H.getString("frees"));
+    EXPECT_EQ(H.getString("live"), "0x0");
+  };
+  for (auto File : {"memory-O0.ko", "memory-O2.ko"}) {
+    SCOPED_TRACE(File);
+    for (unsigned Page : {4096u, 16384u, 65536u}) {
+      if (!Arm && Page != 4096)
+        continue;
+      for (unsigned Mode = 1; Mode <= 7; ++Mode)
+        Check(File, Fields(Page, Mode) + "}",
+              Mode == 1 || Mode == 5 || Mode == 6, std::nullopt);
+      for (bool Full : {false, true})
+        Check(File,
+              Fields(Page, 0) + R"(,"kvmalloc_requires_gfp_kernel":)" +
+                  (Full ? "true}" : "false}"),
+              !Full, Full);
+    }
+  }
+  if (GetParam().ISA != GuestArchitecture::X86)
+    for (auto GKI : {"android12-5.10", "android13-5.10", "android13-5.15",
+                     "android14-5.15", "android14-6.1", "android15-6.6",
+                     "android16-6.12", "android17-6.18"}) {
+      const bool Full = llvm::StringRef(GKI).ends_with("5.10") ||
+                        llvm::StringRef(GKI) == "android14-5.15";
+      Check("memory-O2.ko", Fields(4096, 0) + R"(},"gki":")" + GKI + "\"",
+            !Full, Full);
+    }
+  auto Missing = create("memory-O2.ko", Fields(4096, 0) + "}");
+  ASSERT_TRUE(bool(Missing)) << llvm::toString(Missing.takeError());
+  auto Stop = llvm::cantFail(Missing->Run->run());
+  EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+  EXPECT_NE(Stop.Diagnostic.find("kvmalloc_requires_gfp_kernel"),
+            std::string::npos);
+  auto Bad = create(
+      "memory-O2.ko",
+      Fields(4096, 0) +
+          R"(,"kvmalloc_requires_gfp_kernel":true},"gki":"android13-5.15")");
+  ASSERT_FALSE(bool(Bad));
+  EXPECT_NE(
+      llvm::toString(Bad.takeError()).find("kvmalloc_requires_gfp_kernel"),
+      std::string::npos);
+}
+
 TEST_P(LinuxKernelExecution, VirtualHeapAllocatesWholeGuestPages) {
   checkVirtualHeap();
 }
@@ -9778,6 +9856,7 @@ void LinuxKernelExecution::checkBitmapImports() {
          Nth + R"(,"bitmap_abi":{"clamp_nth":false})",
          std::string(
              R"(,"symbol":"guest_bitmap_nth","arguments":[1],"bitmap_abi":{"clamp_nth":true})"),
+         std::string(R"(,"symbol":"guest_bitmap_logic")"),
          std::string(R"(,"symbol":"guest_bitmap_edit")")}) {
       SCOPED_TRACE(Fields);
       auto Scene = create(Fixture, Fields);
@@ -9789,6 +9868,13 @@ void LinuxKernelExecution::checkBitmapImports() {
       EXPECT_EQ(O.getString("return_value"), "0x2A");
       const auto *Calls = O.getObject("kernel_calls");
       ASSERT_TRUE(Calls);
+      if (Calls->get("__bitmap_replace")) {
+        EXPECT_EQ(Calls->getString("__bitmap_replace"), "0x2");
+        EXPECT_EQ(Calls->getString("__bitmap_and"), "0x3");
+        EXPECT_EQ(Calls->getString("__bitmap_or_equal"), "0x2");
+        // 42 words for edits, 12 for full comparisons, 9 for early exits.
+        EXPECT_EQ(O.getString("helper_bytes"), I386 ? "0xFC" : "0x1F8");
+      }
       if (Calls->get("__bitmap_set")) {
         EXPECT_EQ(Calls->getString("__bitmap_set"), "0x3");
         EXPECT_EQ(Calls->getString("__bitmap_clear"), "0x2");
@@ -9808,7 +9894,12 @@ void LinuxKernelExecution::checkBitmapImports() {
                            {3, "bit range overflow"},
                            {4, "address overflow"},
                            {5, "budget"},
-                           {6, "not readable"}}) {
+                           {6, "not readable"},
+                           {7, "not writable"},
+                           {8, "not readable"},
+                           {9, "partially overlaps"},
+                           {10, "budget"},
+                           {11, "address overflow"}}) {
     SCOPED_TRACE(Mode);
     auto Scene = create(
         "bitmap-O2.ko",

@@ -259,20 +259,13 @@ struct AlternativeSymbolRange {
   bool contains(size_t Index) const { return Begin <= Index && Index < End; }
 };
 
-/// Only an exact match can corroborate an existing span. A matched
-/// debug exchange does not supply an unwind record or patch semantics.
-struct KernelExtentProofs {
-  llvm::ArrayRef<std::pair<va_t, va_t>> Frames;
-  std::array<std::pair<va_t, va_t>, 2> DebugSwitches{};
-};
-
 /// Publish corroborated entries after alternatives and special ABI routines.
 void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                               AArch64LinuxKernelMetadata &Kernel,
                               const AlternativeExclusions &Excluded,
                               GuestSVE GuestABI, llvm::StringRef ReleaseName,
                               AlternativeSymbolRange AlternativeSymbols,
-                              const KernelExtentProofs &Proofs);
+                              llvm::ArrayRef<std::pair<va_t, va_t>> Frames);
 
 /// Read the linked tables while building the image's kernel metadata.
 std::vector<LinuxKernelExport>
