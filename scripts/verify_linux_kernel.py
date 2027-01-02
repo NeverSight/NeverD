@@ -12,6 +12,7 @@ import calendar
 from datetime import datetime, timedelta
 import gzip
 import hashlib
+import itertools
 import json
 import math
 from pathlib import Path
@@ -301,6 +302,74 @@ def check_snprintf(request, arch):
                 require(captured == (output, raw, buffers[2]), f"{label} output or sentinel differs")
                 counts[name] += 1
     return counts
+
+
+def check_device_names(request, arch, records, offsets=None):
+    """Compare dev_driver_string's result with the original guest name pointers."""
+    if __package__:
+        from . import prepare_linux_kernel as kernel
+    else:
+        import prepare_linux_kernel as kernel
+
+    width = 4 if arch == "x86" else 8
+    fields = ("driver", "bus", "class")
+    if offsets is None:
+        layout = kernel.driver_layouts(records, ["device"], i386=width == 4,
+                                       device_names=True)["device_name_layout"]
+    else:
+        require(len(offsets) == 3, "expected driver, bus and class offsets")
+        layout = dict(zip(fields, offsets))
+        kernel.check_device_name_layout(layout, width)
+    owners = max(layout.values()) + width
+    size = owners + 32 * len(fields)
+    require(size <= 65536, "device fields exceed guest probe storage")
+    entry = request("lookup", instance_id="core", symbol="dev_driver_string")
+    require(entry["found"], "missing dev_driver_string")
+
+    # Each owner may be absent, present with a null name, or present
+    # with a distinct name. A null name does not skip a present owner.
+    calls = 0
+    for states in itertools.product(range(3), repeat=3):
+        data = bytearray(size)
+        pointers = []
+        expected = None
+        for i, field in enumerate(fields):
+            if not states[i]:
+                continue
+            owner = owners + 32 * i
+            pointers.append({"at": layout[field], "buffer": 0, "offset": owner})
+            name = owner + 16 if states[i] == 2 else 0
+            if name:
+                pointers.append({"at": owner, "buffer": 0, "offset": name})
+                data[name:name + len(field)] = field.encode("ascii")
+            if expected is None:
+                expected = name
+        buffer = {"size": size, "input_hex": data.hex(), "capture": True}
+        if pointers:
+            buffer["pointers"] = pointers
+        request("invoke", invocation={
+            "entry": entry["address"], "abi": KERNEL_ABI[arch],
+            "limits": {"instructions": 100000, "timeout_microseconds": 10000000},
+            "arguments": [{"buffer": 0}], "buffers": [buffer],
+        })
+        event = request("run")
+        require(event.get("reason") == "invocation_complete", event)
+        result = event["invocation"]
+        captured, = result["buffers"]
+        base = int(captured["address"], 16)
+        for pointer in pointers:
+            at = pointer["at"]
+            data[at:at + width] = (base + pointer["offset"]).to_bytes(width, "little")
+        require(bytes.fromhex(captured["bytes_hex"]) == data, "dev_driver_string changed its input")
+        value = int(result["value"], 16)
+        if expected is None:
+            require(value and request("read", address=hex(value), size=1)["bytes_hex"] == "00",
+                    "expected a non-null empty device name")
+        else:
+            address = base + expected if expected else 0
+            require(value == address, f"dev_driver_string{states} returned {value:#x}, expected {address:#x}")
+        calls += 1
+    return {"calls": calls, "layout": "btf" if offsets is None else "explicit", "offsets": layout}
 
 
 def check_byte_search(request, arch):
@@ -854,7 +923,7 @@ def call(cli, directory, options, arch, kernel_config):
     shadow = use_shadow_call_stack(arch, kernel_config, options.shadow_call_stack)
     if shadow:
         config["environment"]["shadow_call_stack"] = True
-    if options.byte_search or options.snprintf:
+    if options.byte_search or options.snprintf or options.device_names:
         # Multiple calls share a run budget. Each invocation also has
         # its own timeout and instruction limit.
         config["run"]["limits"]["timeout_microseconds"] = options.timeout * 1000000
@@ -862,23 +931,33 @@ def call(cli, directory, options, arch, kernel_config):
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     if options.rcu_read:
         require(kernel_config.get("CONFIG_PREEMPT_RCU") != "n", "--rcu-read requires CONFIG_PREEMPT_RCU")
-    rcu_records = None
+    rcu_records = device_records = None
+    types = []
     if options.rcu_read and options.rcu_offsets is None:
+        types.append("task_struct")
+    if options.device_names and options.device_offsets is None:
+        types.extend(("device", "device_driver", "bus_type", "class"))
+    if types:
         if __package__:
             from .prepare_linux_kernel import read_kernel_types
         else:
             from prepare_linux_kernel import read_kernel_types
-        rcu_records = read_kernel_types(cli, directory / "payload", options.timeout, ["task_struct"])
+        records = read_kernel_types(cli, directory / "payload", options.timeout, types)
+        if "task_struct" in types:
+            rcu_records = [r for r in records if r["name"] == "task_struct"]
+        if "device" in types:
+            device_records = [r for r in records if r["name"] != "task_struct"]
     measure_ticks = options.ticks or options.interruptible_sleep
     paused = (options.parameters or measure_ticks or options.edge_cases or options.rcu_read or
               options.bit_counts or options.mount_options or options.memory_ops or options.byte_search or
-              options.seq_file or options.tty_baud or options.calendar or options.decimal or options.snprintf)
+              options.seq_file or options.tty_baud or options.calendar or options.decimal or
+              options.snprintf or options.device_names)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or measure_ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
                                   options.calendar or options.decimal or options.rcu_read or options.byte_search or
-                                  options.snprintf):
+                                  options.snprintf or options.device_names):
             task_size = 16384
             if options.rcu_read:
                 end = rcu_records[0]["size"] if rcu_records else max(options.rcu_offsets) + 4
@@ -933,6 +1012,9 @@ def call(cli, directory, options, arch, kernel_config):
                     checks["memory_ops"] = check_memory_ops(request, arch)
                 if options.snprintf:
                     checks["formatted_output"] = check_snprintf(request, arch)
+                if options.device_names:
+                    checks["device_names"] = check_device_names(request, arch, device_records,
+                                                                 options.device_offsets)
                 if options.byte_search:
                     checks["byte_search"] = check_byte_search(request, arch)
                 if options.seq_file:
@@ -1133,6 +1215,11 @@ def main():
                         help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
     parser.add_argument("--snprintf", action="store_true",
                         help="check snprintf and scnprintf lengths, integer widths, truncation and sentinels")
+    parser.add_argument("--device-names", action="store_true",
+                        help="check driver, bus and class name selection by dev_driver_string")
+    parser.add_argument("--device-offsets", nargs=3, type=lambda s: int(s, 0),
+                        metavar=("DRIVER", "BUS", "CLASS"),
+                        help="supply struct device offsets for --device-names in place of BTF")
     parser.add_argument("--byte-search", action="store_true",
                         help="check memchr, memchr_inv and memscan, plus bcmp when available")
     parser.add_argument("--decimal", action="store_true",
@@ -1171,6 +1258,10 @@ def main():
         parser.error("--edge-cases requires --backend")
     if args.snprintf and not args.backend:
         parser.error("--snprintf requires --backend")
+    if args.device_offsets is not None and not args.device_names:
+        parser.error("--device-offsets requires --device-names")
+    if args.device_names and not args.backend:
+        parser.error("--device-names requires --backend")
     if args.byte_search and not args.backend:
         parser.error("--byte-search requires --backend")
     if args.memory_ops and not args.backend:
