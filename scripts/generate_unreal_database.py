@@ -26,7 +26,8 @@ def generate(root):
     series = load(root, "serialization.json")["series"]
     files = load(root, "fingerprints.json")
     symbols_path = root / "symbols.json"
-    symbols = load(root, "symbols.json") if symbols_path.exists() else {"functions": []}
+    symbols = (load(root, "symbols.json") if symbols_path.exists()
+               else {"functions": [], "globals": []})
     if not series or not files["files"]:
         raise ValueError("empty Unreal database")
     lines = ["// Generated from signatures/engines/unreal.",
@@ -81,6 +82,22 @@ def generate(root):
     else:
         lines += ["constexpr APISymbol APISymbolData[] = {", *rows, "};",
                   "constexpr ArrayRef<APISymbol> APISymbols(APISymbolData);"]
+    rows = []
+    for item in symbols.get("globals", []):
+        values = [text(item, key) for key in
+                  ("id", "feature", "name", "qualified_name", "type",
+                   "msvc_symbol", "itanium_symbol", "macho_symbol")]
+        if (item.get("kind") != "exported_global_variable" or values[0] in seen
+                or not values[5].startswith("?")
+                or values[7] != "_" + values[6]):
+            raise ValueError(f"invalid or repeated Unreal global {values[0]}")
+        seen.add(values[0])
+        rows.append('  {' + ', '.join(f'"{value}"' for value in values) + '},')
+    if not rows:
+        lines += ["constexpr ArrayRef<GlobalSymbol> GlobalSymbols;"]
+    else:
+        lines += ["constexpr GlobalSymbol GlobalSymbolData[] = {", *rows, "};",
+                  "constexpr ArrayRef<GlobalSymbol> GlobalSymbols(GlobalSymbolData);"]
     return "\n".join(lines + [""])
 
 
