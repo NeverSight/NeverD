@@ -7375,7 +7375,84 @@ static llvm::ArrayRef<HighStmt> callRegisterScrub(HighCWriter &W,
   return OtherExit ? llvm::ArrayRef<HighStmt>() : Tail;
 }
 
+// Name the scalar snapshot used by a loop test, not the backing
+// storage. The slot can change between reads; keep every memory access.
+static const MedVar *testedIndex(const HighStmt &Loop) {
+  if (Loop.Kind != StmtKind::While ||
+      (Loop.Cond &&
+       (Loop.Cond->Kind != ExprKind::Const || !Loop.Cond->ConstVal)) ||
+      Loop.Body.size() < 3 || Loop.Body.back().Kind != StmtKind::Break)
+    return nullptr;
+  const auto &Test = Loop.Body[Loop.Body.size() - 2];
+  if (Test.Kind != StmtKind::IfElse || !Test.Cond ||
+      Test.Cond->Kind != ExprKind::BinOp ||
+      (Test.Cond->Op != NdOp::INT_SLESSEQUAL &&
+       Test.Cond->Op != NdOp::INT_LESSEQUAL) ||
+      Test.ElseBody.size() < 2 ||
+      Test.ElseBody.back().Kind != StmtKind::Continue)
+    return nullptr;
+  const auto &Value = Test.Cond->Operands[1];
+  if (Value->Kind != ExprKind::Var || Value->Var.Kind != MedVar::Temp ||
+      Value->Var.RenameTag >= 0 || !Value->Type ||
+      Value->Type->Kind != NdTypeKind::Int ||
+      (Value->Var.Size != 4 && Value->Var.Size != 8) ||
+      Value->Type->Size != Value->Var.Size)
+    return nullptr;
+  // Only the continuing arm advances the counter. Its load need not
+  // have the same value as the one at the head.
+  const auto &Step = Test.ElseBody[Test.ElseBody.size() - 2];
+  if (Step.Kind != StmtKind::Store || Step.ObservedStore ||
+      Step.MemoryOrdering != NdMemoryOrdering::None ||
+      Step.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      !Step.StoreAddr || Step.StoreAddr->Kind != ExprKind::BinOp ||
+      (Step.StoreAddr->Op != NdOp::INT_ADD &&
+       Step.StoreAddr->Op != NdOp::INT_SUB) ||
+      !Step.StoreVal || Step.StoreVal->Kind != ExprKind::BinOp ||
+      Step.StoreVal->Op != NdOp::INT_ADD || !Step.StoreVal->Type ||
+      Step.StoreVal->Type->Size != Value->Var.Size)
+    return nullptr;
+  const auto &Base = Step.StoreAddr->Operands[0];
+  const auto &At = Step.StoreAddr->Operands[1];
+  const auto &One = Step.StoreVal->Operands[1];
+  if (Base->Kind != ExprKind::Var || Base->Var.Kind != MedVar::Reg ||
+      At->Kind != ExprKind::Const || One->Kind != ExprKind::Const ||
+      One->ConstVal != 1)
+    return nullptr;
+  auto ReadsIndex = [&](const ExprPtr &E) {
+    if (!E || E->Kind != ExprKind::Load || E->SourceObservedLoad || !E->Type ||
+        E->Type->Kind != NdTypeKind::Int || E->Type->Size != Value->Var.Size ||
+        E->MemoryOrdering != NdMemoryOrdering::None ||
+        E->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    const auto &Addr = E->Operands.front();
+    if (!Addr || Addr->Kind != ExprKind::BinOp ||
+        Addr->Op != Step.StoreAddr->Op)
+      return false;
+    const auto &A = Addr->Operands[0];
+    const auto &D = Addr->Operands[1];
+    return A->Kind == ExprKind::Var && A->Var == Base->Var &&
+           A->Var.RenameTag == Base->Var.RenameTag &&
+           A->Var.Size == Base->Var.Size && D->Kind == ExprKind::Const &&
+           D->ConstVal == At->ConstVal;
+  };
+  if (!ReadsIndex(Step.StoreVal->Operands.front()))
+    return nullptr;
+  for (const auto &S : llvm::ArrayRef(Loop.Body).drop_back(2)) {
+    if (S.Kind == StmtKind::Block && S.Body.empty())
+      continue;
+    if (S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var)
+      return nullptr;
+    if (highSourceLocalIdentity(S.Dst->Var) ==
+        highSourceLocalIdentity(Value->Var))
+      return S.Dst->Var.Size == Value->Var.Size && ReadsIndex(S.Val)
+                 ? &Value->Var
+                 : nullptr;
+  }
+  return nullptr;
+}
+
 void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
+  LoopIndexNames.clear();
   RecordViewNames.clear();
   CurrentFunc = &Func;
   collectItaniumInvokes(Func);
@@ -7467,6 +7544,16 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
     MemoryIdentifiers.reserveName(Param.Name);
   for (const auto &Local : Func.Locals)
     MemoryIdentifiers.reserveName(Local.Name);
+  // Settle the spelling before collecting any source-map uses.
+  if (!Opts.FrameVariables || Opts.FrameVariables->empty())
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      if (auto *Index = testedIndex(S); Index && !debugFunction(Func)) {
+        auto [It, Inserted] =
+            LoopIndexNames.try_emplace(std::pair{Index->Id, Index->SSAVer});
+        if (Inserted)
+          It->second = MemoryIdentifiers.allocate("i");
+      }
+    });
   bool UsesEntryStack = false;
   HighExprSet MemorySeen;
   std::function<void(const ExprPtr &)> ReserveNames = [&](const ExprPtr &E) {
