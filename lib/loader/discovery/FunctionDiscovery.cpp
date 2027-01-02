@@ -590,6 +590,22 @@ void scanAArch64LinuxReplacementCalls(BinaryImage &Img) {
   DiscoverySymbols Symbols(Img);
   std::optional<ExecutableCodeOwnerIndex> Owners;
   std::set<va_t> Seen;
+  std::vector<std::pair<va_t, va_t>> Extents;
+  for (const auto &Sym : Img.Symbols)
+    if (Sym.IsFunc && Sym.Size && Sym.Size <= InvalidVA - Sym.Addr)
+      Extents.emplace_back(Sym.Addr, Sym.Addr + Sym.Size);
+  llvm::sort(Extents);
+  const auto Interior = [&Extents](va_t Target) {
+    const auto It = llvm::lower_bound(
+        Extents, Target,
+        [](const auto &E, va_t At) { return E.first < At; });
+    if (It != Extents.end() && It->first == Target)
+      return false;
+    if (It == Extents.begin())
+      return false;
+    const auto &Prev = *std::prev(It);
+    return Target < Prev.second;
+  };
   for (const auto &Transfer : Kernel->ReplacementTransfers) {
     if (!Transfer.IsCall || Transfer.Target % 4 ||
         !Seen.insert(Transfer.Target).second ||
@@ -601,6 +617,12 @@ void scanAArch64LinuxReplacementCalls(BinaryImage &Img) {
       Owners.emplace(Img);
     if (!Img.hasExecutableCodeOwnerAt(Transfer.Target, &*Owners) ||
         Symbols.contains(Transfer.Target))
+      continue;
+    // A target strictly inside a published extent is not an entry: the
+    // owner reserves it. At a one-word alternative over a stored NOP,
+    // only a call to a known entry can share the NOP fallthrough; any
+    // other target keeps the owner loose instead of becoming a function.
+    if (Interior(Transfer.Target))
       continue;
     Symbols.append(Symbol::makeFunc(Transfer.Target));
   }
