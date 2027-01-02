@@ -8368,6 +8368,8 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
           "#define __seg_fs __attribute__((address_space(257)))\n"
           "#endif\n";
 
+  writeStackExitHelper(Funcs);
+
   // Every identifier a call can take is declared: the definitions, and each
   // copy of this writer that prints some of them, reuse callIdentifier's
   // answers.

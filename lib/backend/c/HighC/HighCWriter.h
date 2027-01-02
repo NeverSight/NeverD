@@ -2397,6 +2397,9 @@ public:
   std::string StackAllocationSizeHelper;
   /// The check for an external, non-returning __stack_chk_fail.
   std::string StackCheckHelper;
+  /// The matching lexical check for a frame-backed word on several exits.
+  std::string StackExitHelper;
+  void writeStackExitHelper(llvm::ArrayRef<HighFunc> Funcs);
   /// Native thread-word notation is local to a simple protected body.
   bool canInlineGuardWord() const;
   bool InlineGuardWord = false;

@@ -124,6 +124,13 @@ proved stack protector word immediately after the record is named
 `stack_guard_m50` at SP − 80 with `--stack-offset-names`. Use
 `--stack-layout` to inspect the original storage.
 
+In a protected x86-64 ELF function, HighC can show several early void
+returns with one GNU C `cleanup` attribute. The attribute holds the address
+of the saved frame word, not its initial value. On each return, including
+fallthrough, the cleanup reloads that word and the thread guard before
+checking them. This spelling requires a single shared check, a frame member
+and a straight sequence of nested choices. Other exits keep explicit checks.
+
 To inspect the stack **analysis** and save an editable JSON policy:
 
 ```sh
