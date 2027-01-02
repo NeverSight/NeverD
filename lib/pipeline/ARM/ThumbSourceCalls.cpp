@@ -6,14 +6,17 @@
 
 #include "ThumbSourceCalls.h"
 
+#include "neverd/debug/DebugContext.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -23,18 +26,54 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace neverd::pipeline_detail {
-bool visitDirectThumbCalls(
+namespace {
+struct CallerBudget {
+  size_t Scans = ::neverd::limits::pipeline::kSourceCallerScanBytes;
+  size_t Frames = ::neverd::limits::pipeline::kSourceCallerFrames;
+  size_t Bytes = ::neverd::limits::pipeline::kSourceCallerFrameBytes;
+};
+
+// Conditional and short jumps are not included in the BL scan. Even a
+// possible jump to a forwarding entry invalidates the caller proof. Decode
+// only the Thumb prefixes that can carry B, B<c>, CBZ or CBNZ. No such
+// pattern, or literal data that resembles one, supplies positive evidence.
+bool mayJumpTo(Decoder &Dec, const Segment &S,
+               llvm::function_ref<bool(va_t)> Matches) {
+  for (size_t I = 0; I + 2 <= S.Data.size(); I += 2) {
+    const auto High = S.Data[I + 1];
+    if ((High & 0xf0) != 0xd0 && (High & 0xf8) != 0xe0 &&
+        (High & 0xf5) != 0xb1 && (High & 0xf8) != 0xf0)
+      continue;
+    DecodedInsn Insn;
+    if (!Dec.decodeOneLight(S.Data.data() + I, S.Data.size() - I, S.VA + I,
+                            Insn) ||
+        (Insn.Id != ARM_INS_B && Insn.Id != ARM_INS_CBZ &&
+         Insn.Id != ARM_INS_CBNZ))
+      continue;
+    const auto &Arm = Insn.Raw->detail->arm;
+    if (!Arm.op_count)
+      return true;
+    const auto &Dest = Arm.operands[Arm.op_count - 1];
+    if (Dest.type != ARM_OP_IMM || Matches(static_cast<uint32_t>(Dest.imm)))
+      return true;
+  }
+  return false;
+}
+
+bool scanThumbCalls(
     const BinaryImage &Img, llvm::function_ref<bool(va_t)> Matches,
-    llvm::function_ref<void(va_t, const LowBlock &, size_t)> Visit) {
-  size_t Left = ::neverd::limits::pipeline::kSourceCallerScanBytes;
+    llvm::function_ref<void(va_t, const LowFunc &, const LowBlock &, size_t)>
+        Visit,
+    CallerBudget &Budget, bool CheckEscapes) {
   for (const auto &S : Img.Segments)
-    if (S.isExecutable()) {
-      if (S.Data.size() > Left || (S.VA & 1))
+    if (CheckEscapes || S.isExecutable()) {
+      if (S.Data.size() > Budget.Scans || (S.isExecutable() && (S.VA & 1)))
         return false;
-      Left -= S.Data.size();
+      Budget.Scans -= S.Data.size();
     }
   // A BL-shaped word can be literal data. Treat it as a demand for
   // confirmation, not instruction or argument evidence.
@@ -91,6 +130,34 @@ bool visitDirectThumbCalls(
     if (Target <= Sites.rbegin()->first && IsCall(VA))
       Anchor(Target);
   });
+  Decoder Dec;
+  if (!Dec.init(Img))
+    return false;
+  Dec.readsWholeFunctions();
+  if (CheckEscapes) {
+    // A Thumb pointer to a target is a veto. A pointer to a prologue is
+    // only a candidate start for a callback with no incoming BL. As for
+    // ordinary direct callers, require the actual call in its lifted CFG.
+    for (const auto &S : Img.Segments) {
+      if (S.isExecutable() && mayJumpTo(Dec, S, Matches))
+        return false;
+      for (size_t I = 0; I + 4 <= S.Data.size(); ++I) {
+        if (!(S.Data[I] & 1))
+          continue;
+        const auto Address =
+            llvm::support::endian::read32le(S.Data.data() + I) - 1;
+        if (Matches(Address))
+          return false;
+        if (Address > Sites.rbegin()->first ||
+            !Img.hasExecutableCodeOwnerRange(Address, 2))
+          continue;
+        const auto *P = Img.readVA(Address, 2);
+        if (P &&
+            isStrictPrologueWordARM(llvm::support::endian::read16le(P), true))
+          Anchor(Address);
+      }
+    }
+  }
   std::map<va_t, std::vector<va_t>> Frames;
   va_t Owner = InvalidVA;
   for (auto &[VA, At] : Sites) {
@@ -104,24 +171,23 @@ bool visitDirectThumbCalls(
       return false;
     At.Entry = Owner;
     Frames[Owner].push_back(VA);
-    if (Frames.size() > ::neverd::limits::pipeline::kSourceCallerFrames)
+    if (Frames.size() > Budget.Frames)
       return false;
   }
 
-  Decoder Dec;
-  if (!Dec.init(Img))
-    return false;
-  Dec.readsWholeFunctions();
+  Budget.Frames -= Frames.size();
   CFGBuilder Builder;
-  size_t Bytes = ::neverd::limits::pipeline::kSourceCallerFrameBytes;
   for (const auto &[Address, Calls] : Frames) {
     const auto F = Builder.buildIntegerFrameProof(Img, Dec, Address, "");
-    if (F.AnalysisOnly || !F.hasCompleteLiftCoverage())
+    if (F.AnalysisOnly || !F.hasCompleteLiftCoverage() ||
+        (CheckEscapes && !F.UnsafeIndirectBranchAddresses.empty()))
       return false;
     for (const auto &B : F.Blocks) {
-      if (B.EndAddr - B.StartAddr > Bytes)
+      const auto Size = B.EndAddr - B.StartAddr;
+      if (Size > Budget.Bytes ||
+          (CheckEscapes && Img.hasBytePatchIn(B.StartAddr, Size)))
         return false;
-      Bytes -= B.EndAddr - B.StartAddr;
+      Budget.Bytes -= Size;
       auto It = Sites.lower_bound(B.StartAddr);
       if (It == Sites.end() || It->first >= B.EndAddr)
         continue;
@@ -137,7 +203,7 @@ bool visitDirectThumbCalls(
             !B.ExceptionalPreds.empty())
           return false;
         At.Found = true;
-        Visit(At.Target, B, I);
+        Visit(At.Target, F, B, I);
       }
     }
     for (va_t Call : Calls)
@@ -147,9 +213,72 @@ bool visitDirectThumbCalls(
   return true;
 }
 
-namespace {
 bool overlapsResult(const NdVar &V, uint64_t Reg) {
   return V.isReg() && V.Offset < Reg + 4 && V.Offset + V.Size > Reg;
+}
+
+// A word that reaches an epilogue is not yet dead: every caller of this
+// frame must also discard it. Stop at the first read, including a narrow
+// one. In particular, a call can implicitly consume R0 as an argument.
+enum class ThumbUse { Replaced, Returned, Read };
+ThumbUse followThumbResult(const LowFunc &F, const LowBlock &Site, size_t Call,
+                           uint64_t Reg) {
+  std::vector<std::pair<const LowBlock *, size_t>> Work{{&Site, Call + 1}};
+  std::set<int> Visited;
+  bool Returns = false, Replaced = false;
+  while (!Work.empty()) {
+    const auto [B, Start] = Work.back();
+    Work.pop_back();
+    if (!B->ExceptionalSuccs.empty() || !B->ExceptionalPreds.empty())
+      return ThumbUse::Read;
+    bool Done = false;
+    for (const auto &Op : llvm::ArrayRef(B->Ops).drop_front(Start)) {
+      for (unsigned J = 0; J < Op.NumInputs; ++J)
+        if (overlapsResult(Op.Inputs[J], Reg))
+          return ThumbUse::Read;
+      switch (Op.Opcode) {
+      case NdOp::CALL:
+      case NdOp::INDIR_CALL:
+      case NdOp::INDIR_BR:
+        return ThumbUse::Read;
+      case NdOp::INTRINSIC:
+        // An MSR has only its explicit register input. In particular
+        // the restoration of an interrupt mask need not touch R0.
+        if (Op.NumInputs != 3 || !Op.Inputs[0].isConst() ||
+            static_cast<Intrinsic>(Op.Inputs[0].Offset) != Intrinsic::ArmMsr)
+          return ThumbUse::Read;
+        break;
+      case NdOp::RETURN:
+        if (&Op != &B->Ops.back() || !B->Succs.empty())
+          return ThumbUse::Read;
+        Returns = true;
+        Done = true;
+        break;
+      default:
+        break;
+      }
+      if (overlapsResult(Op.Output, Reg)) {
+        if (Op.Output.Offset != Reg || Op.Output.Size != 4)
+          return ThumbUse::Read;
+        Replaced = true;
+        Done = true;
+        break;
+      }
+    }
+    if (Done)
+      continue;
+    if (B->Succs.empty() || B->Succs.size() > 2)
+      return ThumbUse::Read;
+    for (auto S : B->Succs) {
+      if (static_cast<size_t>(S) >= F.Blocks.size())
+        return ThumbUse::Read;
+      if (Visited.insert(S).second)
+        Work.emplace_back(&F.Blocks[S], 0);
+    }
+  }
+  if (Returns)
+    return ThumbUse::Returned;
+  return Replaced ? ThumbUse::Replaced : ThumbUse::Read;
 }
 
 // Find an actual replacement before any explicit or implicit use. A
@@ -274,6 +403,65 @@ bool preservesStreamAddress(const BinaryImage &Img,
   return Visit(Visit, Step);
 }
 } // namespace
+
+bool visitDirectThumbCalls(
+    const BinaryImage &Img, llvm::function_ref<bool(va_t)> Matches,
+    llvm::function_ref<void(va_t, const LowBlock &, size_t)> Visit) {
+  CallerBudget Budget;
+  return scanThumbCalls(
+      Img, Matches,
+      [&](va_t Target, const LowFunc &, const LowBlock &B, size_t Index) {
+        Visit(Target, B, Index);
+      },
+      Budget, /*CheckEscapes=*/false);
+}
+
+bool thumbCallersDiscardResult(const BinaryImage &Img,
+                               const PipelineResult &Result,
+                               const DebugContext *Dbg,
+                               const std::set<va_t> &Entries) {
+  CallerBudget Budget;
+  const auto Reg = getTargetRegInfo(Img.Arch).IntReturnReg;
+  std::set<va_t> Targets = Entries, Visited;
+  while (!Targets.empty()) {
+    for (auto T : Targets) {
+      if (!Visited.insert(T).second || T == (Img.Entry & ~va_t(1)) ||
+          Img.findExportAt(T) || Img.findImportAt(T) ||
+          Img.findImportStubAt(T) || Img.functionHasBytePatch(T) ||
+          Result.CallUserPrototypes.count(T) ||
+          Result.CallPrototypeArguments.count(T))
+        return false;
+      if (Dbg)
+        if (const auto D = Dbg->resolveFunction(T);
+            D && D->enteredAt(T) && D->ReturnType)
+          return false;
+    }
+    std::set<va_t> Next, Seen;
+    bool Discarded = true;
+    const bool Complete = scanThumbCalls(
+        Img, [&](va_t X) { return Targets.count(X) != 0; },
+        [&](va_t Target, const LowFunc &F, const LowBlock &B, size_t I) {
+          Seen.insert(Target);
+          if (!Discarded)
+            return;
+          switch (followThumbResult(F, B, I, Reg)) {
+          case ThumbUse::Read:
+            Discarded = false;
+            break;
+          case ThumbUse::Returned:
+            Next.insert(F.Entry);
+            break;
+          case ThumbUse::Replaced:
+            break;
+          }
+        },
+        Budget, /*CheckEscapes=*/true);
+    if (!Complete || !Discarded || Seen != Targets)
+      return false;
+    Targets = std::move(Next);
+  }
+  return true;
+}
 
 std::set<va_t>
 discardedThumbStreamResults(const BinaryImage &Img,

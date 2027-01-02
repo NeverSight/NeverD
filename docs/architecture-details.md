@@ -7784,6 +7784,16 @@ in the image, a patched or unconfirmed site, or even one use before a
 full replacement keeps the result. This is a source-only inference for
 linked M-profile code. It does not change the machine return register.
 
+For a count passed out through R1, the loop can instead test the old
+count while incrementing the very same stack word. Verify that the
+predicate controls entry to that test and that R0 at the exit joins the
+predicate with the last action. Neither callee needs to be void. Only
+drop the enclosing result if all observed callers replace R0 before any
+use. When an epilogue forwards it, repeat the check on that frame's
+callers. A stored Thumb pointer can locate a callback to check, never
+prove a call. A pointer or jump to a forwarding frame, an unverified
+caller, a cycle, or an exhausted search budget keeps the value.
+
 When two checks guard the final loop in a void function, HighC can keep
 them in a single short-circuit condition. Only a bare early return can
 fall through this way. Its source location follows the second comparison.

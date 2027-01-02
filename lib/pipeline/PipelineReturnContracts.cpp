@@ -2262,48 +2262,56 @@ private:
     return false;
   }
 
-  // The same exit joins a rejected predicate and the last iteration of
-  // a counted walk. A call writes the word at the SSA level on each side,
-  // but on the backedge that word may just be the address passed to it.
-  const MedOp *guardedStreamAction(const FunctionFacts &F) const {
+  bool thumbWord(const MedVar &V) const {
+    return V.Kind == MedVar::Reg && V.RegOff == TRI.IntReturnReg &&
+           V.Size == TRI.FullRegWidth;
+  }
+
+  bool thumbDirect(const MedOp *Op) const {
+    return Op && Op->Opcode == NdOp::CALL && thumbWord(Op->Output) &&
+           Op->NumInputs && Op->Inputs[0].isConst() && !Op->IsTailCall &&
+           !Op->DoesNotReturn &&
+           Op->RegisterContract == CallRegisterContract::Platform &&
+           !Op->SourceCallHint;
+  }
+
+  static const PhiNode *completePhi(const FunctionFacts &F, const MedVar &V,
+                                    const MedBlock &B) {
+    auto It = F.Phis.find(keyOf(V));
+    if (It == F.Phis.end() || It->second.Block != &B ||
+        !hasCompleteOrdinaryPhiInputs(B, *It->second.Phi,
+                                      {B.Preds.begin(), B.Preds.end()}))
+      return nullptr;
+    return It->second.Phi;
+  }
+
+  const PhiNode *thumbExitChoice(const FunctionFacts &F) const {
     if (F.Returns.size() != 1 || F.SelectsReturnValue)
       return nullptr;
     const auto &R = F.Returns.front();
-    auto Word = [&](const MedVar &V) {
-      return V.Kind == MedVar::Reg && V.RegOff == TRI.IntReturnReg &&
-             V.Size == TRI.FullRegWidth;
-    };
-    auto Direct = [&](const MedOp *Op) {
-      return Op && Op->Opcode == NdOp::CALL && Word(Op->Output) &&
-             Op->NumInputs && Op->Inputs[0].isConst() && !Op->IsTailCall &&
-             !Op->DoesNotReturn &&
-             Op->RegisterContract == CallRegisterContract::Platform &&
-             !Op->SourceCallHint;
-    };
-    const auto &Blocks = F.Func->Blocks;
     const auto &Exit = *R.Block;
     if (R.Origin != ReturnRegister::Origin::Definition || !R.Value ||
-        !Word(*R.Value) || !Exit.ExceptionalPreds.empty() ||
+        !thumbWord(*R.Value) || !Exit.ExceptionalPreds.empty() ||
         Exit.Preds.size() < 2 || Exit.Preds.size() > 3)
       return nullptr;
+    return completePhi(F, *R.Value, Exit);
+  }
+
+  // The same exit joins a rejected predicate and the last iteration of
+  // a counted walk. A call writes the word at the SSA level on each side,
+  // but on the backedge that word may just be the address passed to it.
+  const MedOp *guardedStreamAction(const FunctionFacts &F,
+                                   const PhiNode &Returned) const {
+    const auto &Blocks = F.Func->Blocks;
+    const auto &Exit = *F.Returns.front().Block;
     const auto *Guard = zeroEdge(*F.Func, Blocks.front(), Exit);
-    if (!Guard || !Word(*Guard) || !Direct(F.Defs.lookup(keyOf(*Guard))))
-      return nullptr;
-    auto Phi = [&](const MedVar &V, const MedBlock &B) -> const PhiNode * {
-      auto It = F.Phis.find(keyOf(V));
-      if (It == F.Phis.end() || It->second.Block != &B ||
-          !hasCompleteOrdinaryPhiInputs(B, *It->second.Phi,
-                                        {B.Preds.begin(), B.Preds.end()}))
-        return nullptr;
-      return It->second.Phi;
-    };
-    const auto *Returned = Phi(*R.Value, Exit);
-    if (!Returned)
+    if (!Guard || !thumbWord(*Guard) ||
+        !thumbDirect(F.Defs.lookup(keyOf(*Guard))))
       return nullptr;
     const MedBlock *Header = nullptr;
     const PhiNode *Carried = nullptr;
-    for (auto &[Pred, V] : Returned->Args) {
-      if (!Word(V))
+    for (auto &[Pred, V] : Returned.Args) {
+      if (!thumbWord(V))
         return nullptr;
       if (V == *Guard)
         continue;
@@ -2319,7 +2327,7 @@ private:
           !From->ExceptionalPreds.empty() || !From->ExceptionalSuccs.empty() ||
           From->Ops.size() != 2)
         return nullptr;
-      Carried = Phi(V, *From);
+      Carried = completePhi(F, V, *From);
       if (!Carried)
         return nullptr;
       Header = From;
@@ -2339,7 +2347,7 @@ private:
         !isScalarLiteral(Cmp.Inputs[1]) || Cmp.Inputs[1].Size != 4 ||
         !Cmp.Inputs[1].ConstVal || Cmp.Inputs[1].ConstVal >= INT32_MAX)
       return nullptr;
-    const auto *Index = Phi(Cmp.Inputs[0], *Header);
+    const auto *Index = completePhi(F, Cmp.Inputs[0], *Header);
     if (!Index)
       return nullptr;
     const MedBlock *Latch = nullptr;
@@ -2368,9 +2376,9 @@ private:
     // Require the address actually left in R0 at the call to use the
     // counter. An unrelated index calculation before a reload is not enough.
     for (auto &[Pred, V] : Carried->Args)
-      if (Pred == Latch->Id && Word(V)) {
+      if (Pred == Latch->Id && thumbWord(V)) {
         auto *Call = F.Defs.lookup(keyOf(V));
-        if (!Direct(Call))
+        if (!thumbDirect(Call))
           return nullptr;
         const MedOp *Address = nullptr;
         bool Indexed = false;
@@ -2382,7 +2390,7 @@ private:
           if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
               Op.Opcode == NdOp::INTRINSIC)
             return nullptr;
-          if (Word(Op.Output)) {
+          if (thumbWord(Op.Output)) {
             if (Op.NumInputs != 2 ||
                 (Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_LEFT &&
                  Op.Opcode != NdOp::INT_MULT))
@@ -2401,7 +2409,158 @@ private:
     return nullptr;
   }
 
+  bool advancesFrameCount(const FunctionFacts &F, const MedOp &Guard,
+                          const MedBlock &Header, const MedVar &Old) const {
+    // Follow the actual argument to the call, not an address that
+    // happened to be calculated before it.
+    EntryStackOffsetProof Frame(*F.Func, Img.Arch, F.Format, F.Func->EntryKind);
+    std::optional<int64_t> Out;
+    for (const auto &Op : F.Func->Blocks.front().Ops) {
+      if (&Op == &Guard)
+        break;
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC)
+        return false;
+      if (Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.IntParamRegs[1])
+        Out = Op.Output.Size == 4 ? Frame.offset(Op.Output) : std::nullopt;
+    }
+    if (!Out || *Out > -4 || *Out % 4)
+      return false;
+    bool Read = false, Written = false;
+    for (const auto &Op : Header.Ops) {
+      switch (Op.Opcode) {
+      case NdOp::LOAD:
+        if (Read || Op.NumInputs != 1 || Op.Output != Old ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Frame.offset(Op.Inputs[0]) != Out)
+          return false;
+        Read = true;
+        break;
+      case NdOp::STORE: {
+        if (!Read || Written || Op.NumInputs != 2 || Op.Inputs[1].isConst() ||
+            Op.Inputs[1].Size != 4 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Frame.offset(Op.Inputs[0]) != Out)
+          return false;
+        const auto *Add = F.Defs.lookup(keyOf(Op.Inputs[1]));
+        if (!Add || Add->Opcode != NdOp::INT_ADD || Add->NumInputs != 2 ||
+            Add->Inputs[0] != Old || Add->Inputs[0].Size != 4 ||
+            !isScalarLiteral(Add->Inputs[1]) || Add->Inputs[1].ConstVal != 1)
+          return false;
+        Written = true;
+        break;
+      }
+      case NdOp::CALL:
+      case NdOp::INDIR_CALL:
+      case NdOp::INTRINSIC:
+        return false;
+      default:
+        break;
+      }
+    }
+    return Written;
+  }
+
+  // A call supplies a frame count through R1, and its return word gates a
+  // loop on that count. The join carries either this status or the result
+  // of the last action, not a status computed by the loop itself.
+  bool guardedCount(const FunctionFacts &F, const PhiNode &Returned) const {
+    const auto &R = F.Returns.front();
+    const auto &Blocks = F.Func->Blocks;
+    const auto &First = Blocks.front(), &Exit = *R.Block;
+    if (First.Succs.size() != 2 || First.Ops.size() < 3 ||
+        !First.Preds.empty() || Exit.Preds.size() != 2)
+      return false;
+    const auto &Guard = First.Ops[First.Ops.size() - 3];
+    if (!thumbDirect(&Guard))
+      return false;
+    // One-in/one-out trampolines include split conditional edges. Retain
+    // the predecessor at each join for matching the corresponding phi.
+    auto Skip = [&](const MedBlock &Start, int &Pred) -> const MedBlock * {
+      const auto *B = &Start;
+      for (;;) {
+        if (!B->ExceptionalPreds.empty() || !B->ExceptionalSuccs.empty())
+          return nullptr;
+        if (B->Preds.size() != 1 || B->Succs.size() != 1 ||
+            (!B->Ops.empty() &&
+             (B->Ops.size() != 1 || B->Ops.front().Opcode != NdOp::BRANCH)))
+          return B;
+        if (B->Preds.front() != Pred)
+          return nullptr;
+        Pred = B->Id;
+        B = &Blocks[B->Succs.front()];
+      }
+    };
+    int Before = First.Id, Failure = First.Id;
+    const MedBlock *Start = &Blocks[First.Succs[0]],
+                   *Alternate = &Blocks[First.Succs[1]];
+    const auto *Test = zeroEdge(*F.Func, First, *Start);
+    if (!Test) {
+      std::swap(Start, Alternate);
+      Test = zeroEdge(*F.Func, First, *Start);
+    }
+    if (!Test || *Test != Guard.Output || Skip(*Alternate, Failure) != &Exit)
+      return false;
+    const auto *Header = Skip(*Start, Before);
+    if (!Header || Header->Preds.size() != 2 || Header->Succs.size() != 2 ||
+        Header->Ops.size() < 5)
+      return false;
+    const auto &Br = Header->Ops.back(),
+               &Cmp = Header->Ops[Header->Ops.size() - 2];
+    if (Br.Opcode != NdOp::COND_BR || Br.NumInputs != 2 ||
+        !Br.Inputs[0].isConst() || Br.Inputs[1] != Cmp.Output ||
+        Cmp.NumInputs != 2)
+      return false;
+    // Exit on 0 < old, or take the backedge on old <= 0.
+    const bool Positive = Cmp.Opcode == NdOp::INT_SLESS;
+    if (!Positive && Cmp.Opcode != NdOp::INT_SLESSEQUAL)
+      return false;
+    const auto &Zero = Cmp.Inputs[Positive ? 0 : 1],
+               &Old = Cmp.Inputs[Positive ? 1 : 0];
+    if (!isScalarLiteral(Zero) || Zero.ConstVal || Zero.Size != 4 ||
+        Old.isConst() || Old.Size != 4)
+      return false;
+    auto *End = &Blocks[Header->Succs.front()],
+         *Stay = &Blocks[Header->Succs.back()];
+    if ((Br.Inputs[0].ConstVal == End->StartAddr) != Positive)
+      std::swap(End, Stay);
+    if ((Br.Inputs[0].ConstVal == End->StartAddr) != Positive ||
+        (Br.Inputs[0].ConstVal == Stay->StartAddr) == Positive)
+      return false;
+    int Done = Header->Id, From = Header->Id;
+    if (Skip(*End, Done) != &Exit)
+      return false;
+    const auto *Step = Skip(*Stay, From);
+    if (!Step || Step->Preds.size() != 1 || Step->Preds.front() != From ||
+        Step->Succs.size() != 1 || Step->Succs.front() != Header->Id ||
+        Step->Ops.empty())
+      return false;
+    const auto &Action = Step->Ops.back();
+    if (!thumbDirect(&Action))
+      return false;
+    auto Input = [](const PhiNode &P, int Pred) -> const MedVar * {
+      for (auto &[Id, V] : P.Args)
+        if (Id == Pred)
+          return &V;
+      return nullptr;
+    };
+    auto *Passed = Input(Returned, Failure), *Final = Input(Returned, Done);
+    if (!Passed || *Passed != Guard.Output || !Final || !thumbWord(*Final))
+      return false;
+    auto *Carried = completePhi(F, *Final, *Header);
+    if (!Carried)
+      return false;
+    auto *Initial = Input(*Carried, Before), *Last = Input(*Carried, Step->Id);
+    if (!Initial || *Initial != Guard.Output || !Last || *Last != Action.Output)
+      return false;
+    return advancesFrameCount(F, Guard, *Header, Old);
+  }
+
   void checkThumbGuardResults() {
+    std::set<va_t> Counts;
     std::map<va_t, va_t> Actions;
     for (const auto &S : States) {
       const auto &F = *S.Func;
@@ -2415,7 +2574,11 @@ private:
           Result.CallPrototypeArguments.count(Entry) ||
           Img.instructionModeAt(Entry) != InstructionMode::Thumb)
         continue;
-      if (auto *Call = guardedStreamAction(S.Facts)) {
+      const auto *Choice = thumbExitChoice(S.Facts);
+      if (!Choice)
+        continue;
+      const auto *Call = guardedStreamAction(S.Facts, *Choice);
+      if (Call || guardedCount(S.Facts, *Choice)) {
         if (!Img.BytePatchRanges.empty() &&
             llvm::any_of(F.Blocks, [&](const MedBlock &B) {
               return Img.hasBytePatchIn(B.StartAddr, B.EndAddr - B.StartAddr);
@@ -2425,17 +2588,27 @@ private:
           if (const auto D = Dbg->resolveFunction(Entry);
               D && D->enteredAt(Entry) && D->ReturnType)
             continue;
-        Actions.emplace(Entry, Call->Inputs[0].ConstVal);
+        if (Call)
+          Actions.emplace(Entry, Call->Inputs[0].ConstVal);
+        else
+          Counts.insert(Entry);
       }
     }
-    if (Actions.empty())
+    if (Actions.empty() && Counts.empty())
       return;
     for (const auto &F : Result.MedFuncs)
       for (const auto &B : F.Blocks)
         for (const auto &Op : B.Ops)
           for (unsigned I = Op.Opcode == NdOp::CALL; I < Op.NumInputs; ++I)
-            if (Op.Inputs[I].isConst())
-              Actions.erase(Op.Inputs[I].ConstVal & ~va_t(1));
+            if (Op.Inputs[I].isConst()) {
+              const auto Target = Op.Inputs[I].ConstVal & ~va_t(1);
+              Actions.erase(Target);
+              Counts.erase(Target);
+            }
+    if (!Counts.empty() &&
+        pipeline_detail::thumbCallersDiscardResult(Img, Result, Dbg, Counts))
+      for (auto E : Counts)
+        States[IndexOf.at(E)].DiscardedPredicate = true;
     if (!Actions.empty())
       for (auto E :
            pipeline_detail::discardedThumbStreamResults(Img, Result, Actions))
