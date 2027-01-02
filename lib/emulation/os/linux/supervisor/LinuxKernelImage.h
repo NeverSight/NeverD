@@ -244,6 +244,13 @@ struct KernelHeap {
                       Allocator Source = Allocator::Guest);
 };
 
+// dev_driver_string() follows at most one of the three pointers. The
+// selected device_driver, bus_type or class starts with its name pointer.
+struct DeviceNameLayout {
+  uint32_t Driver, Bus, Class;
+  static constexpr uint64_t Empty = CacheTableBase - 2 * PageSize;
+};
+
 struct RateLimitABI {
   static constexpr unsigned MaxLockSize = 256;
   unsigned LockSize;
@@ -833,6 +840,7 @@ struct KernelServices {
   bool QSpinlocks = false;
   bool QRWLocks = false;
   std::optional<RateLimitABI> RateLimit;
+  std::optional<DeviceNameLayout> DeviceNames;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;

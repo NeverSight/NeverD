@@ -10218,6 +10218,11 @@ Test full and short transfers to the same reader on i386 and amd64.
 Place another string at the end of the source. Check the short arm for
 zero, intermediate and complete lengths after moving the data. Alter
 either relocation, length or terminator to reject an unproved pairing.
+Select the reader as well as omitting it. A subtraction from a different
+register or a two-argument reader must not acquire the literal. For i386
+verify that each recovered call still indexes its own CALL after inserting
+the count difference. For segmented counters, count the alternating loads
+and stores in the generated function, not definitions in compiler guards.
 For a sparse flag-name table, test both the populated entries and an
 interior null slot. Pass its base through a register and read the
 strings in the callee; the bytes of the pointer array itself can look
@@ -10246,6 +10251,14 @@ relocatable sum. Check both unsigned predicates, equality at the limit
 and wraparound. A missing or local end label, an interior bound, a
 different section or symbol table, an addend, changed bytes or a signed
 comparison must not establish that pair.
+
+Run `X86LinuxKernelSource.TextIndexAndStoredCallbackUseSeparateAddresses`
+for a text lookup with a retry edge. Trace the store and the retry
+subtraction independently through the same conditional choice. Moving
+both callbacks must change their stored addresses but not the numeric
+positions used for indexing. Repeat with incomplete relocation evidence,
+a different section or symbol table, a displaced start, a signed guard,
+a different position in the retry sum and patched input.
 
 For a linked callback, move code and data and check the actual bytes
 stored, including the field in a mixed mutable record. Exercise the
@@ -10403,6 +10416,13 @@ integer, then move the storage. Only the pointer follows the move.
 Compare the widths and order of volatile image accesses, not just their
 final bytes. A sequence of byte stores is not one word store.
 
+For a linked x86 kernel table, place a pointer into ordinary storage
+beside an offset into a zero-based `.data..percpu` template. Copy the
+table and use the offset with the CPU base. Check the changed counter,
+the neighboring bytes and the ordinary pointer after relinking. Matching
+the symbol name alone can miss a second base added by the initializer.
+Repeat with an ordinary section and with a nonzero template base.
+
 For i386 Linux replay, load the ELF per-CPU template into a distinct CPU
 area. Set the FS descriptor base to the CPU area minus `__per_cpu_start`
 modulo the address width, as in `arch/x86/kernel/setup_percpu.c`. Keep
@@ -10411,6 +10431,13 @@ FS base, `this_cpu_off` and a nonzero stack guard with a segmented load.
 Do not map the old image at its original address in the relinked run to
 make a bad flat reference succeed. A failed canary check or a transfer
 to an unmodeled handler is not a normal return.
+
+For i386 current-CPU stores compare ordered address, width and value
+triples, not just the final buffer. Recompile all three C projections
+with and without optimization. Include adjacent word stores, a byte
+field and a field that straddles the end of the object. Change the
+segment, offset symbol, ownership and base register independently;
+none of those lookalikes should publish the store.
 
 When the backing image moves, account for absolute pointers **inside**
 its data too. Check the loadable bytes against the matching decompressed

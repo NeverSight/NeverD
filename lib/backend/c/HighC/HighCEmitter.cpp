@@ -94,6 +94,7 @@
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 
 #define DEBUG_TYPE "neverd-highc-emitter"
@@ -7899,6 +7900,12 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
        (Slot != Target && Slot - Target != PointerBytes) ||
        !isX86LinuxCircularListHead(*Opts.Image, Target)))
     return std::nullopt;
+  // The relocation identifies the member of a zero-based per-CPU template,
+  // not a flat address. A copy of the table must still work when the user
+  // of that field adds the CPU base (e.g. a GS-relative load).
+  if (const auto *Seg = Opts.Image->getSegmentFor(Target);
+      Seg && !Seg->VA && isLinkedPerCpuOffset(*Opts.Image, Target))
+    return "0x" + llvm::utohexstr(Target) + (PointerBytes == 8 ? "ull" : "u");
   if (auto Storage = imageStorageAddress(Target))
     return "(uintptr_t)" + *Storage;
   if (auto Name = imageObjectName(Target)) {

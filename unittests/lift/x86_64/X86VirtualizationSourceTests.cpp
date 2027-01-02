@@ -5498,9 +5498,17 @@ TEST(X86LinuxKernelSource, SegmentedCounterRetainsBothUpdates) {
                                  "__attribute__((address_space(257)))"),
                   2u)
             << C.str();
-        EXPECT_EQ(
-            C.count(Wide ? "neverd_mem_store_gs_" : "neverd_mem_store_fs_"), 3u)
-            << C.str();
+        // The preamble may provide several implementations of each
+        // helper. Check only the two read/modify/write cycles in the body.
+        const auto Body = C.rsplit("virtualization_test(").second;
+        const auto *Load = Wide ? "neverd_mem_load_gs_" : "neverd_mem_load_fs_";
+        const auto *Store =
+            Wide ? "neverd_mem_store_gs_" : "neverd_mem_store_fs_";
+        ASSERT_EQ(Body.count(Load), 2u) << C.str();
+        ASSERT_EQ(Body.count(Store), 2u) << C.str();
+        EXPECT_LT(Body.find(Load), Body.find(Store)) << C.str();
+        EXPECT_LT(Body.find(Store), Body.rfind(Load)) << C.str();
+        EXPECT_LT(Body.rfind(Load), Body.rfind(Store)) << C.str();
       } else {
         EXPECT_GE(C.count(Wide ? "%%gs:" : "%%fs:"), 2u) << C.str();
       }
@@ -21334,6 +21342,83 @@ TEST(X86LinuxKernelSource, IndexedCpuTemplateNeedsTheRightSsaOffsetAndExtent) {
   }
 }
 
+TEST(X86LinuxKernelSource, CurrentCpuStoresKeepTheirWidthsAndOrder) {
+  enum Case {
+    Exact,
+    NoIndexTable,
+    WrongSegment,
+    OtherWord,
+    WrongWidth,
+    Ambiguous,
+    Overlap,
+    ShortObject,
+    Reassigned,
+    Indexed,
+    Patched,
+    PatchedOffset,
+    Unlinked
+  };
+  for (auto K : {Exact, NoIndexTable, WrongSegment, OtherWord, WrongWidth,
+                 Ambiguous, Overlap, ShortObject, Reassigned, Indexed, Patched,
+                 PatchedOffset, Unlinked}) {
+    SCOPED_TRACE(K);
+    // mov eax,cpu_state; add eax,fs:[this_cpu_off]. The offset and
+    // template together already give a flat address on the current CPU.
+    constexpr va_t Offset = SiteTable + 0x40;
+    std::vector<uint8_t> Code{0xb8, 0, 0, 0, 0, 0x64, 0x03, 0x05, 0, 0, 0, 0};
+    if (K == WrongSegment)
+      Code[5] = 0x65;
+    llvm::support::endian::write32le(Code.data() + 1, SiteTable);
+    llvm::support::endian::write32le(Code.data() + 8,
+                                     K == OtherWord ? Offset + 4 : Offset);
+    if (K == Reassigned)
+      Code.insert(Code.end(), {0x83, 0xc8, 1}); // or eax,1
+    if (K == Indexed)
+      Code.insert(Code.end(), {0x89, 0x14, 0x88}); // mov [eax+ecx*4],edx
+    else
+      Code.insert(Code.end(), {0x89, 0x10}); // mov [eax],edx
+    Code.insert(Code.end(), {0x89, 0x50, 4, 0x88, 0x50, 8, 0x31, 0xc0, 0xc3});
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".data..percpu", 0x50);
+    I.LoadsAtLinkAddress = K != Unlinked;
+    I.addSymbol("cpu_state", SiteTable, K == ShortObject ? 7 : 9, false)
+        .Origin = NameOrigin::Stated;
+    I.addSymbol("this_cpu_off", Offset, K == WrongWidth ? 2 : 4, false).Origin =
+        NameOrigin::Stated;
+    if (K != NoIndexTable)
+      I.addSymbol("__per_cpu_offset", SiteData, 8, false).Origin =
+          NameOrigin::Stated;
+    if (K == Ambiguous)
+      I.addSymbol("this_cpu_off", Offset + 4, 4, false).Origin =
+          NameOrigin::Stated;
+    if (K == Overlap)
+      I.addSymbol("other", SiteTable + 8, 2, false).Origin = NameOrigin::Stated;
+    if (K == Patched || K == PatchedOffset)
+      I.BytePatchRanges.emplace_back(K == Patched ? Entry + 9 : Offset + 1, 1);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      unsigned Stores = 0, Observed = 0;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::STORE) {
+            ASSERT_LT(Stores, 3u);
+            EXPECT_EQ(Op.Inputs[1].Size, Stores == 2 ? 1 : 4);
+            if (Op.SourceObserved)
+              Observed |= 1u << Stores;
+            ++Stores;
+          }
+      EXPECT_EQ(Stores, 3u);
+      EXPECT_EQ(Observed, K == ShortObject                  ? 1u
+                          : K == Indexed                    ? 6u
+                          : K == Exact || K == NoIndexTable ? 7u
+                                                            : 0u)
+          << C.str();
+      if (Observed)
+        EXPECT_TRUE(C.contains("volatile")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, TwoIndexedCpuOffsetsKeepBothTemplateReferences) {
   // Keep two offset loads live at once. Read the second CPU first.
   std::vector<uint8_t> Code{
@@ -23844,6 +23929,123 @@ TEST(X86LinuxKernelSource, LinkedSectionLimitKeepsTheMachineComparison) {
     }
 }
 
+TEST(X86LinuxKernelSource, TextIndexAndStoredCallbackUseSeparateAddresses) {
+  // Both consumers see the same CMOV result. The store needs a relocatable
+  // callback. The retry computes a position in the original instruction map.
+  constexpr va_t Left = Entry + 96, Right = Entry + 112, End = Entry + 128;
+  enum class Proof {
+    Exact,
+    MissingLower,
+    OtherTable,
+    WrongSection,
+    NoSubtractionField,
+    ShiftedBase,
+    OtherPosition,
+    Signed,
+    Patched,
+  };
+  for (auto Kind :
+       {Proof::Exact, Proof::MissingLower, Proof::OtherTable,
+        Proof::WrongSection, Proof::NoSubtractionField, Proof::ShiftedBase,
+        Proof::OtherPosition, Proof::Signed, Proof::Patched}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x49, 0x89, 0xf8,              // mov r8,rdi
+        0x49, 0x81, 0xf8, 0, 0, 0, 0, // loop: cmp r8,begin
+        0x72, 23,                      // jb outside
+        0x49, 0x81, 0xf8, 0, 0, 0, 0, // cmp r8,end
+        0x73, 14,                      // jae outside
+        0x4c, 0x89, 0xc0,              // mov rax,r8
+        0x48, 0x2d, 0, 0, 0, 0,       // sub rax,begin
+        0x48, 0xc1, 0xe8, 3,           // shr rax,3
+        0xc3,                          // ret
+        0x85, 0xd2,                    // outside: test edx,edx
+        0x48, 0xc7, 0xc1, 0, 0, 0, 0, // mov rcx,left
+        0x48, 0xc7, 0xc0, 0, 0, 0, 0, // mov rax,right
+        0x48, 0x0f, 0x45, 0xc1,        // cmovne rax,rcx
+        0x48, 0x89, 0x46, 8,           // mov [rsi+8],rax
+        0x48, 0x2b, 0x06,              // sub rax,[rsi]
+        0x4c, 0x01, 0xc0,              // add rax,r8
+        0x4c, 0x39, 0xc0,              // cmp rax,r8
+        0x74, 10,                      // je done
+        0x48, 0x85, 0xc0,              // test rax,rax
+        0x74, 5,                       // je done
+        0x49, 0x89, 0xc0,              // mov r8,rax
+        0xeb, 0xb3,                    // jmp loop
+        0xc3};                         // done: ret
+    // clang-format on
+    const auto Size = Code.size();
+    Code.resize(End - Entry, 0xc3);
+    if (Kind == Proof::Signed)
+      Code[10] = 0x7c;
+    if (Kind == Proof::OtherPosition) {
+      Code[62] = 0x48;
+      Code[64] = 0xf0; // add rax,rsi
+    }
+    auto I = linkedSiteImage(Arch::X64, std::move(Code), ".records", 16);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Size = Size;
+    const auto Add = [&](unsigned Offset, va_t Target, const char *Name,
+                         unsigned Index, bool Function = false) {
+      llvm::support::endian::write32le(I.Segments.front().Data.data() + Offset,
+                                       Target);
+      if ((Offset == 6 && Kind == Proof::MissingLower) ||
+          (Offset == 26 && Kind == Proof::NoSubtractionField))
+        return;
+      auto R = linkedAssemblyReference(true, Entry + Offset, Target,
+                                       Function ? 1 : 0, Name);
+      R.SymbolIndex = Index;
+      R.ELF->Ordinal = I.Relocations.size();
+      auto &S = *R.ELF->Symbol;
+      S.TableSectionIndex = Offset == 26 && Kind == Proof::OtherTable ? 6 : 5;
+      if (Offset == 15 && Kind == Proof::WrongSection)
+        S.SectionIndex = 2;
+      if (Function) {
+        S.Type = llvm::ELF::STT_FUNC;
+        I.addSymbol(Name, Target, 1, true).Origin = NameOrigin::Stated;
+      }
+      I.Relocations.push_back(std::move(R));
+    };
+    Add(6, Entry, "text_first", 1);
+    Add(15, End, "text_past", 2);
+    Add(26, Entry + (Kind == Proof::ShiftedBase), "text_first", 1);
+    Add(40, Left, "handler_left", 3, true);
+    Add(47, Right, "handler_right", 4, true);
+    if (Kind == Proof::Patched)
+      I.BytePatchRanges.emplace_back(Entry + 26, 1);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const MedOp *Store = nullptr, *Sub = nullptr;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops) {
+          if (!Op.Dead && Op.Opcode == NdOp::STORE && Op.Addr == Entry + 55)
+            Store = &Op;
+          if (!Op.Dead && Op.Opcode == NdOp::INT_SUB && Op.Addr == Entry + 59)
+            Sub = &Op;
+        }
+      ASSERT_TRUE(Store && Sub) << C.str();
+      const auto Check = [&](const MedVar &V, ConstantAddressProvenance P) {
+        const MedOp *Select = nullptr;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.Opcode == NdOp::SELECT && Op.Output == V)
+              Select = &Op;
+        ASSERT_TRUE(Select) << C.str();
+        EXPECT_EQ(Select->Inputs[1].ConstVal, Left);
+        EXPECT_EQ(Select->Inputs[2].ConstVal, Right);
+        EXPECT_EQ(Select->Inputs[1].Provenance, P);
+        EXPECT_EQ(Select->Inputs[2].Provenance, P);
+      };
+      Check(Store->Inputs[1], ConstantAddressProvenance::CodeAddress);
+      Check(Sub->Inputs[0], Kind == Proof::Exact
+                                ? ConstantAddressProvenance::Scalar
+                                : ConstantAddressProvenance::CodeAddress);
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RepeatedTransferRelocatesOnlyItsAddresses) {
   // Copy a linked member address through a register before a REP with a
   // variable count. Identical bits in the count or fill word are not proof.
@@ -26218,6 +26420,9 @@ static RelocationEntry linkedRodataSlot(BinaryImage &I, unsigned Slot,
 TEST(X86LinuxKernelSource, ShortCopiesTakeTheSuffixOfTheLinkedLiteral) {
   enum Case {
     Valid,
+    SelectedReader,
+    OtherCount,
+    TwoInputs,
     NoBase,
     NoSuffix,
     WrongOwner,
@@ -26228,8 +26433,9 @@ TEST(X86LinuxKernelSource, ShortCopiesTakeTheSuffixOfTheLinkedLiteral) {
     Mutable
   };
   for (Arch A : {Arch::X86, Arch::X64})
-    for (auto K : {Valid, NoBase, NoSuffix, WrongOwner, WrongType, OtherLength,
-                   BrokenText, Patch, Mutable}) {
+    for (auto K :
+         {Valid, SelectedReader, OtherCount, TwoInputs, NoBase, NoSuffix,
+          WrongOwner, WrongType, OtherLength, BrokenText, Patch, Mutable}) {
       SCOPED_TRACE(A == Arch::X86 ? "i386" : "amd64");
       SCOPED_TRACE(K);
       const bool Wide = A == Arch::X64;
@@ -26249,24 +26455,30 @@ TEST(X86LinuxKernelSource, ShortCopiesTakeTheSuffixOfTheLinkedLiteral) {
       const auto Call = Code.size();
       Append({0xe8, 0, 0, 0, 0, 0xc3});
       Code[4] = Code.size() - 5;
+      // OtherCount subtracts EBX instead of the count passed to the reader.
       if (Wide)
-        Append({0xbe, 4, 0, 0, 0, 0x29, 0xd6, 0x48, 0x63, 0xf6});
+        Append({0xbe, 4, 0, 0, 0, 0x29, uint8_t(K == OtherCount ? 0xde : 0xd6),
+                0x48, 0x63, 0xf6});
       Append(Wide ? CodeBytes{0x48, 0x81, 0xc6} : CodeBytes{0xba});
       const auto Partial = Code.size();
       Append({uint8_t(Wide ? 0x10 : 0x14), 0x20, 0, 0});
       if (!Wide)
-        Append({0x29, 0xca}); // sub edx, ecx
+        Append({0x29, uint8_t(K == OtherCount ? 0xda : 0xca)});
       const auto ShortCall = Code.size();
       Append({0xe8, 0, 0, 0, 0, 0xc3});
       const auto Reader = Code.size();
-      Append(Wide ? CodeBytes{0x0f, 0xb6, 0x06, 0x01, 0xf8, 0x01, 0xd0, 0xc3}
-                  : CodeBytes{0x0f, 0xb6, 0x12, 0x01, 0xd0, 0x01, 0xc8, 0xc3});
+      Append(Wide ? CodeBytes{0x0f, 0xb6, 0x06, 0x01, 0xf8}
+                  : CodeBytes{0x0f, 0xb6, 0x12, 0x01, 0xd0});
+      if (K != TwoInputs)
+        Append({0x01, uint8_t(Wide ? 0xd0 : 0xc8)});
+      Append({0xc3});
+      const auto ReaderSize = Code.size() - Reader;
       for (const auto At : {Call, ShortCall})
         llvm::support::endian::write32le(Code.data() + At + 1, Reader - At - 5);
       auto I = linkedSiteImage(A, std::move(Code), ".rodata", 48);
       I.LoadsAtLinkAddress = true;
       I.Symbols.front().Size = Reader;
-      I.addSymbol("read_window", Entry + Reader, 8, true).Origin =
+      I.addSymbol("read_window", Entry + Reader, ReaderSize, true).Origin =
           NameOrigin::Stated;
       constexpr auto Text = SiteTable + 16;
       if (K != Mutable) {
@@ -26309,20 +26521,38 @@ TEST(X86LinuxKernelSource, ShortCopiesTakeTheSuffixOfTheLinkedLiteral) {
       }
       readX86LinuxPatchSites(I);
       ASSERT_TRUE(I.X86LinuxSites);
-      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
-        bool Anchored = false;
-        for (const auto &B : F.Blocks)
-          for (const auto &Op : B.Ops)
-            if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
-                Op.Addr > Entry + Call && Op.Addr < Entry + ShortCall &&
-                Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == Text &&
-                Op.Inputs[1].Provenance ==
-                    ConstantAddressProvenance::DataAddress)
-              Anchored = true;
-        EXPECT_EQ(Anchored, K == Valid) << C.str();
-        if (K == Valid)
-          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
-      });
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            bool Anchored = false;
+            for (const auto &B : F.Blocks)
+              for (const auto &Op : B.Ops)
+                if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
+                    Op.Addr > Entry + Call && Op.Addr < Entry + ShortCall &&
+                    Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == Text &&
+                    Op.Inputs[1].Provenance ==
+                        ConstantAddressProvenance::DataAddress)
+                  Anchored = true;
+            const bool ValidPair = K == Valid || K == SelectedReader;
+            EXPECT_EQ(Anchored, ValidPair) << C.str();
+            if (ValidPair) {
+              EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+              if (!Wide) {
+                // The extra bias precedes the call, not its arguments. The
+                // recovered site must still point to that very instruction.
+                ASSERT_EQ(F.CallInfos.size(), 2u);
+                for (const auto &Site : F.CallInfos) {
+                  ASSERT_LT(size_t(Site.BlockId), F.Blocks.size());
+                  const auto &Ops = F.Blocks[Site.BlockId].Ops;
+                  ASSERT_LT(size_t(Site.OpIdx), Ops.size());
+                  EXPECT_EQ(Ops[Site.OpIdx].Opcode, NdOp::CALL);
+                  EXPECT_EQ(Ops[Site.OpIdx].Inputs[0].ConstVal, Entry + Reader);
+                  EXPECT_EQ(Site.Args.size(), 3u);
+                }
+              }
+            }
+          },
+          K == SelectedReader ? Entry + Reader : InvalidVA);
     }
 }
 
@@ -34881,6 +35111,76 @@ TEST(X86LinuxKernelSource, BootWritableDataInExecutableLoadRetainsBothPaths) {
         EXPECT_EQ(C->find("__builtin_trap"), std::string::npos) << *C;
         EXPECT_NE(C->find("if ("), std::string::npos) << *C;
       }
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, PerCpuTableInitializerKeepsSegmentOffset) {
+  // The caller can copy the whole table before using the first field as
+  // a GS offset. Only the second field is a flat pointer in that case.
+  enum Case { Offset, Flat, NonzeroBase, ReadOnly };
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    const unsigned W = A == Arch::X64 ? 8 : 4;
+    for (auto K : {Offset, Flat, NonzeroBase, ReadOnly}) {
+      SCOPED_TRACE(W);
+      SCOPED_TRACE(K);
+      std::vector<uint8_t> Code;
+      if (W == 8)
+        Code.push_back(0x48);
+      Code.insert(Code.end(),
+                  {0x8b, 4, uint8_t(W == 8 ? 0xfd : 0x85), 0, 0, 0, 0, 0xc3});
+      llvm::support::endian::write32le(Code.data() + Code.size() - 5,
+                                       SiteTable);
+      auto I = linkedSiteImage(A, std::move(Code), ".data.ops", 2 * W);
+      I.LoadsAtLinkAddress = true;
+      I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+      Segment Area;
+      Area.VA = K == NonzeroBase ? 0x40 : 0;
+      Area.Size = Area.FileSz = 0x100;
+      Area.Data.resize(Area.Size);
+      Area.Flags = SegmentFlags::Readable;
+      if (K != ReadOnly)
+        Area.Flags = Area.Flags | SegmentFlags::Writable;
+      Section Template;
+      Template.Name = K == Flat ? ".data.flat" : ".data..percpu";
+      Template.VA = Area.VA;
+      Template.Size = Template.FileSz = Area.Size;
+      Template.Flags = Area.Flags;
+      I.Segments.insert(I.Segments.begin(), std::move(Area));
+      I.Sections.push_back(Template);
+      constexpr va_t Counter = 0x78;
+      I.addSymbol("ops_pair", SiteTable, 2 * W, false).Origin =
+          NameOrigin::Stated;
+      I.addSymbol("counter", Counter, 4, false).Origin = NameOrigin::Stated;
+      I.addSymbol("shared_data", SiteData, 16, false).Origin =
+          NameOrigin::Stated;
+      auto *Bytes = I.Segments.back().Data.data();
+      llvm::support::endian::write32le(Bytes, Counter);
+      llvm::support::endian::write32le(Bytes + W, SiteData);
+      I.DataPtrRelocSlots.insert(SiteTable);
+      I.DataPtrRelocSlots.insert(SiteTable + W);
+      unsigned Initializers = 0;
+      checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        // LLVMC reads the table from the externally supplied image.
+        // Only HighC materializes its initializer in this translation unit.
+        if (C.contains("original loaded image storage")) {
+          EXPECT_TRUE(C.contains("extern uint8_t")) << C.str();
+          EXPECT_FALSE(C.contains("ops_pair =")) << C.str();
+          return;
+        }
+        ++Initializers;
+        const auto Words =
+            C.split("ops_pair = { .w = { ").second.split('}').first;
+        ASSERT_FALSE(Words.empty()) << C.str();
+        const auto [First, Second] = Words.split(',');
+        EXPECT_TRUE(Second.contains("shared_data")) << C.str();
+        if (K == Offset)
+          EXPECT_EQ(First, W == 8 ? "0x78ull" : "0x78u") << C.str();
+        else
+          EXPECT_TRUE(First.contains("counter")) << C.str();
+      });
+      EXPECT_EQ(Initializers, 1u);
     }
   }
 }

@@ -2241,6 +2241,27 @@ python3 scripts/trace_linux_driver.py --library build/bin/libneverd.so \
 
 上述配置支持所选布局的[自旋锁](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h#L114-L165)和[读写锁](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)导入 `_raw_*_lock_bh`、`_raw_*_unlock_bh`。锁和计数一同更新。`_raw_spin_trylock_bh` 遇到忙锁时返回零，锁与计数都保持原值，报告记录一次屏蔽和一次恢复。报告只统计模型处理的调用，内联操作请查看来宾计数。不支持待处理的软中断、重新调度和 RT 布局。
 
+### 读取驱动、总线或设备类名称
+
+把 `X64-device_names-O2.ko` 绑定为 `demo`。这个独立模块检查名称的选择顺序，成功时返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_driver_name",
+    "arguments": [0],
+    "device_name_layout": {"driver": 16, "bus": 8, "class": 24}
+  }
+}
+```
+
+三个数字分别是 `struct device` 中互不重叠、按指针宽度对齐的字段字节偏移。示例值来自这个测试模块。对 `I386-device_names-O2.ko` 请依次使用 8、4、12。真实模块可以在选项文件中将 `device_name_layout` 设为 `"btf"`，并向 `prepare_linux_kernel.py` 传入 `--driver-layouts`。脚本会检查直接导入、三个指针的类型，以及每个所指结构开头的 `const char *name` 字段。缺少 BTF 时，可从相同的构建中取得三个偏移并省略 `--driver-layouts`。
+
+[Linux 的 `dev_driver_string`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L2249-L2267) 按驱动、总线、设备类的顺序选择第一个存在的对象。服务只读取这条路径，直接返回该对象的来宾名称指针，即使它是空指针。若三个对象均不存在，则返回指向只读空字符串的稳定指针。使用结果期间，设备、相关对象和名称都应保留在来宾内存中。这个操作不会注册或绑定驱动。
+
 ### 分配并复用小整数 ID
 
 将 `I386-ida-O2.ko`、`X64-ida-O2.ko` 或 `AArch64-ida-O2.ko` 绑定为 `demo`。示例占满闭区间 2 到 3，检查 `-ENOSPC`，释放后重新取得 2，再用第二个分配器验证内联 ID 的上限，最后返回 42。

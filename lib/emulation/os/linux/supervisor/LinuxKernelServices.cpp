@@ -308,9 +308,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                   true)
            .Default(false) &&
       !TimeHelper && !Delay && !DeviceLog && !Probe &&
-      !KernelDMI::handles(Name) && !KernelFirmware::isRequest(Name) &&
-      !KernelIOMappings::handles(Name) && !KernelTimers::handles(Name) &&
-      !KernelDeferredWork::handles(Name) &&
+      Name != "dev_driver_string" && !KernelDMI::handles(Name) &&
+      !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
+      !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
     return failure("unsupported i386 kernel helper: " + Name);
   auto Return = [&](llvm::Expected<uint64_t> Value) -> llvm::Error {
@@ -375,6 +375,29 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     if (!V)
       return V.takeError();
     Args[I] = (*V)[0];
+  }
+  if (Name == "dev_driver_string") {
+    if (!DeviceNames)
+      return failure("dev_driver_string requires device_name_layout");
+    const auto Device = Args[0];
+    if (!Device || Device % Info.WordSize)
+      return failure("invalid dev_driver_string device");
+    // Only observe fields Linux actually uses. In particular, a present
+    // driver wins even if its name pointer is null.
+    for (auto Offset :
+         {DeviceNames->Driver, DeviceNames->Bus, DeviceNames->Class}) {
+      if (Device > Info.wordMax() - Offset)
+        return failure("dev_driver_string field overflows the guest address");
+      auto Owner = readKernelPointer(CPU, Device + Offset, Transferred, Name);
+      if (!Owner)
+        return Owner.takeError();
+      if (!*Owner)
+        continue;
+      if (*Owner % Info.WordSize)
+        return failure("unaligned dev_driver_string owner");
+      return Return(readKernelPointer(CPU, *Owner, Transferred, Name));
+    }
+    return Return(DeviceNameLayout::Empty);
   }
   if (DriverPolicy && DriverPolicy->BottomHalves &&
       (Name == "__local_bh_enable_ip" || Name == "__local_bh_disable_ip"))

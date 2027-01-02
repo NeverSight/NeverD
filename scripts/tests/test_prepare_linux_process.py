@@ -4541,6 +4541,62 @@ class ModuleImageTests(unittest.TestCase):
                 with self.subTest(arch=arch, rows=invalid), self.assertRaisesRegex(ValueError, "runtime_pm"):
                     module_options(kernel, module, {"environment": spec})
 
+    def test_device_names_require_three_typed_owner_pointers(self):
+        def field(name, offset, spelling):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
+                        size=word, type=spelling)
+
+        def record(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        for arch in ("x86", "x86_64", "aarch64"):
+            word = 4 if arch == "x86" else 8
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            env = dict(device_name_layout="btf")
+            table = dict(arch=arch, imports=[dict(name="dev_driver_string", kind="function", branches=2)])
+            names = driver_types(env, arch, lambda: table)
+            self.assertIn("device", kernel_cli.driver_btf_types(names, arch))
+            with self.assertRaisesRegex(ValueError, "direct dev_driver_string"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            layout = {"driver": 2 * word, "bus": word, "class": 3 * word}
+            for const in ("", "const "):
+                fields = [field("driver", 2 * word, "struct device_driver *"),
+                          field("bus", word, const + "struct bus_type *"),
+                          field("class", 3 * word, const + "struct class *")]
+                types = [record("device", 4 * word, *fields)]
+                types.extend(record(name, word, field("name", 0, "const char *"))
+                             for name in ("device_driver", "bus_type", "class"))
+
+                def select():
+                    return driver_layouts(types, names, i386=word == 4, device_names=True)
+
+                def prepare(request):
+                    return module_options(kernel, module, {"environment": request}, driver_reader=select,
+                                          driver_objects=lambda _: None)["environment"]["device_name_layout"]
+
+                self.assertEqual(select(), {"device_name_layout": layout})
+                self.assertEqual(prepare(env), layout)
+                self.assertEqual(prepare(dict(device_name_layout=layout)), layout)
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    prepare(dict(device_name_layout=dict(layout, bus=0)))
+                for value in (True, -word, 1, word * 2, 1 << 32):
+                    with self.assertRaises(ValueError):
+                        prepare(dict(device_name_layout=dict(layout, bus=value)))
+                for item, key, bad in ((fields[1], "offset", 1), (fields[1], "bitOffset", 0),
+                                       (fields[2], "type", "struct device_driver *"),
+                                       (fields[0], "type", "void *"), (types[0], "size", 3 * word),
+                                       (types[2]["members"][0], "type", "char *"),
+                                       (types[3]["members"][0], "offset", word)):
+                    original = item[key]
+                    item[key] = bad
+                    with self.assertRaises(ValueError):
+                        select()
+                    item[key] = original
+                types.pop()
+                with self.assertRaisesRegex(ValueError, "missing class"):
+                    select()
+
     def test_ratelimit_layout_tracks_lock_width_and_counter_generation(self):
         def field(name, offset, size, spelling):
             return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
