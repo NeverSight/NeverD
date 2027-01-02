@@ -881,6 +881,115 @@ TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
   }
 }
 
+TEST(ARM32_DirectCalls, APredicateAndAStreamAddressAreNotAStatus) {
+  constexpr va_t Caller = 0x401000, Task = Caller + 0x40,
+                 Predicate = Caller + 0x80, Step = Caller + 0x90,
+                 Leaf = Caller + 0xb0;
+  enum Case {
+    Discard,
+    HandBack,
+    Read,
+    DifferentCaller,
+    Changed,
+    WrongPath,
+    NoCaller,
+    OtherMode,
+    Physical,
+    ChangedLeaf,
+    PatchedCaller,
+    PatchedStep,
+    Recursive,
+    AddressUse,
+    UnrelatedStore,
+    LostIndex,
+    NoTrip
+  };
+  for (auto Mode :
+       {Discard, HandBack, Read, DifferentCaller, Changed, WrongPath, NoCaller,
+        OtherMode, Physical, ChangedLeaf, PatchedCaller, PatchedStep, Recursive,
+        AddressUse, UnrelatedStore, LostIndex, NoTrip}) {
+    SCOPED_TRACE(Mode);
+    std::vector<uint8_t> Code;
+    auto Put = [&](uint16_t X) {
+      Code.push_back(X & 255);
+      Code.push_back(X >> 8);
+    };
+    auto Call = [&](va_t Address) {
+      for (auto X : thumbBL(Caller + Code.size(), Address))
+        Code.push_back(X);
+    };
+    Put(0xb510); // push {r4,lr}
+    Put(0x4604); // mov r4,r0
+    Call(Mode == NoCaller ? Predicate : Task);
+    if (Mode == Read)
+      Put(0x6020); // str r0,[r4]
+    if (Mode != HandBack)
+      Put(0x8820); // ldrh r0,[r4]
+    if (Mode == DifferentCaller)
+      Call(Task);
+    Put(0xbd10);
+    Code.resize(Task - Caller);
+    Put(0xb538); // push {r3,r4,r5,lr}
+    Put(0x460c); // mov r4,r1
+    Put(0x4605); // mov r5,r0
+    Call(Predicate);
+    Put(0xb100);                              // cbz r0,done
+    Put(0xb904);                              // cbnz r4,init
+    Put(0xbd38);                              // done: pop {r3,r4,r5,pc}
+    Put(Mode == NoTrip ? 0x2402 : 0x2400);    // init: movs r4,#0
+    Put(0x2c01);                              // test: cmp r4,#1
+    Put(0xdcfb);                              // bgt done
+    Put(0x00a0);                              // lsls r0,r4,#2
+    Put(Mode == LostIndex ? 0x1d28 : 0x1940); // adds r0,r0,r5
+    Call(Step);
+    if (Mode == WrongPath)
+      Put(0x2000);                            // movs r0,#0
+    Put(0x3401);                              // adds r4,#1
+    Put(Mode == WrongPath ? 0xe7f6 : 0xe7f7); // b test
+    Code.resize(Predicate - Caller);
+    Put(0x6800);
+    Put(0x4770); // ldr r0,[r0]; bx lr
+    Code.resize(Step - Caller);
+    Put(0xb510);
+    Put(0x4604); // push {r4,lr}; mov r4,r0
+    Call(Mode == Recursive ? Step : Leaf);
+    Put(0x2103);
+    Put(Mode == UnrelatedStore ? 0x6069 : 0x6061); // movs r1,#3; str r1,[r4,#4]
+    if (Mode == Changed)
+      Put(0x2001);
+    Put(0xbd10);
+    Code.resize(Leaf - Caller);
+    Put(0x6801);
+    Put(0x3101);
+    Put(0x6001); // ++*r0
+    if (Mode == ChangedLeaf)
+      Put(0x4608); // mov r0,r1
+    Put(0x4770);
+    if (Mode == AddressUse) {
+      // A word in a table could supply an indirect caller.
+      Put(uint16_t(Task | 1));
+      Put(uint16_t(Task >> 16));
+    }
+    auto Img = thumbImage(std::move(Code), {{Task, "process_stream"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = Mode != OtherMode;
+    if (Mode == PatchedCaller)
+      Img.BytePatchRanges.emplace_back(Caller + 4, 2);
+    if (Mode == PatchedStep)
+      Img.BytePatchRanges.emplace_back(Step + 2, 2);
+    PipelineOptions Opt;
+    Opt.EmitDumpOutput = false;
+    Opt.SourceProjection = Mode != Physical;
+    Opt.MedAnalysisOnly = Mode == Physical;
+    Opt.OnlyFunctionEntries = {Task};
+    llvm::LLVMContext C;
+    auto R = Pipeline().run(Img, C, Opt);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    EXPECT_EQ(R.MedFuncs.front().ReturnsNoValue, Mode == Discard);
+  }
+}
+
 TEST(ARM32_DirectCalls, OnlyUseABytePrototypeWithAnExtendedIncomingWord) {
   constexpr va_t Caller = 0x401000, Callee = 0x401040;
   enum Case {

@@ -3248,6 +3248,64 @@ int main(void) {
   EXPECT_EQ(Different.find("} else {"), std::string::npos) << Different;
 }
 
+TEST(HighValueForward, ShortCircuitTheLastTwoGuardsOfAVoidLoop) {
+  auto Word = NdType::makeInt(8, false);
+  auto Value = HighExpr::makeLoad(input(), Word);
+  auto At = op(NdOp::INT_ADD, input(), constant(8));
+  HighStmt Quit = result(nullptr);
+  Quit.Addr = 0x1040;
+  auto Stop = when(op(NdOp::INT_EQUAL, Value, constant(0), true), {Quit});
+  Stop.Addr = 0x1030;
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = op(NdOp::INT_LESS, local(1, Word), constant(3), true);
+  Loop.Body = {
+      store(At, local(1, Word)),
+      assign(local(1, Word), op(NdOp::INT_ADD, local(1, Word), constant(1)))};
+  auto Outer = when(input(), {Stop, assign(local(1, Word), constant(0)), Loop});
+  Outer.Addr = 0x1020;
+  auto F = function("walk_if", {Outer, result(nullptr)});
+  F.ReturnsNoValue = true;
+  F.ReturnType = NdType::makeVoid();
+  auto &Early = F.Body.front().Body.front();
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1020, 1}, F.Body.front()),
+      observeHighStatement(F.Entry, {0x1030, 1}, Early),
+      observeHighStatement(F.Entry, {0x1040, 1}, Early.Body.front())};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  auto Source = emit({F}, Arch::X64, &Map);
+  EXPECT_NE(Source.find(" && "), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("return;"), std::string::npos) << Source;
+  for (va_t VA : {0x1020u, 0x1030u, 0x1040u}) {
+    bool Seen = false;
+    for (const auto &A : Map.Anchors)
+      for (auto &O : A.Occurrences)
+        Seen |= O.Address == VA;
+    EXPECT_TRUE(Seen) << VA;
+  }
+  compileAndRun(Source + R"(
+int main(void) {
+  uint64_t a[2]={0,77};
+  walk_if(0);
+  walk_if((uintptr_t)a);
+  if(a[1]!=77) return 1;
+  a[0]=1;
+  walk_if((uintptr_t)a);
+  return a[1]!=2;
+}
+)");
+  auto Later = F;
+  Later.Body.insert(Later.Body.begin() + 1, store(At, constant(3)));
+  auto Extra = emit({Later});
+  EXPECT_NE(Extra.find("return;"), std::string::npos) << Extra;
+  auto Effect = F;
+  Effect.Body.front().Body.front().Body.insert(
+      Effect.Body.front().Body.front().Body.begin(), store(At, constant(11)));
+  auto Visible = emit({Effect});
+  EXPECT_NE(Visible.find("return;"), std::string::npos) << Visible;
+}
+
 TEST(HighValueForward, OnlyTheEmptyFinalVoidJoinCanFallThrough) {
   HighStmt Write;
   Write.Kind = StmtKind::Store;
