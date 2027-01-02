@@ -329,3 +329,40 @@ Word guest_dma_buffers(void *dev, Word bits, Word bad) {
   release_dma(dev, 4097, again, next, bits, 0);
   return 42;
 }
+
+extern void *get_device(void *);
+extern void put_device(void *);
+
+Word guest_device_refs(unsigned char *dev, Word bad) {
+  volatile unsigned *count = (volatile unsigned *)(dev + 16);
+  *count = 3;
+  if (get_device((void *)0))
+    return 1;
+  put_device((void *)0);
+  if (get_device(dev) != dev || *count != 4)
+    return 2;
+  if (get_device(dev) != dev || *count != 5)
+    return 3;
+  put_device(dev);
+  if (*count != 4)
+    return 4;
+  put_device(dev);
+  if (*count != 3 || dev[15] != 0xa5 || dev[20] != 0xa5)
+    return 5;
+  if (bad == 1) {
+    put_device(dev + 8);
+  } else if (bad == 2) {
+    *count = 1;
+    put_device(dev);
+  } else if (bad == 3) {
+    *count = 0;
+    get_device(dev);
+  } else if (bad == 4) {
+    *count = 0x7fffffffU;
+    get_device(dev);
+  } else if (bad == 5) {
+    *count = 0xc0000000U;
+    put_device(dev);
+  }
+  return 42;
+}

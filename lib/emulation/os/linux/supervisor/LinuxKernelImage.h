@@ -545,6 +545,15 @@ struct KernelClocks {
 llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
                                           bool I386);
 
+/// Initialized device objects whose final release belongs to the caller.
+struct KernelDeviceRefs {
+  uint32_t Offset = 0;
+  std::set<uint64_t> Devices;
+  uint64_t Gets = 0, Puts = 0, NullCalls = 0;
+  static llvm::Expected<KernelDeviceRefs> decode(const llvm::json::Value &Input,
+                                                 bool I386);
+};
+
 /// Coherent allocations backed only by the guest heap. The device address
 /// comes from the observation and never acts as a host or guest pointer.
 struct KernelDMABuffers {
@@ -944,6 +953,7 @@ struct KernelServices {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelDeviceRefs DeviceRefs;
   KernelDMABuffers DMABuffers;
   KernelDMAMasks DMAMasks;
   KernelPCIRegions PCIRegions;
@@ -1057,6 +1067,8 @@ struct KernelServices {
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Expected<uint64_t> deviceRefCall(ExecutionBackend &CPU, bool Get,
+                                         uint64_t Device);
   llvm::Expected<uint64_t> dmaBufferCall(ExecutionBackend &CPU,
                                          const IntegerABI &ABI,
                                          llvm::StringRef Name,

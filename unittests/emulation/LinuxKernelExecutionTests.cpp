@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkDeviceRefs();
   void checkDMABuffers();
   void checkDMAMasks();
   void checkPCIRegions();
@@ -6844,6 +6845,58 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, DeviceRefsRespectFinalReleaseAndSaturation) {
+  checkDeviceRefs();
+}
+TEST_P(LinuxI386Execution, DeviceRefsRespectFinalReleaseAndSaturation) {
+  checkDeviceRefs();
+}
+
+void LinuxKernelExecution::checkDeviceRefs() {
+  auto Fields = [](unsigned Bad, const std::string &Policy) {
+    return R"(,"symbol":"guest_device_refs","heap":{"size":4096,"fill":165},"arguments":["0x60000100",)" +
+           std::to_string(Bad) + R"(],"device_refs":)" + Policy;
+  };
+  const std::string Policy = R"({"devices":["0x60000100"],"refcount":16})";
+  const uint32_t Values[] = {3, 3, 1, 0, 0x7fffffff, 0xc0000000};
+  for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+    for (unsigned Bad = 0; Bad < 6; ++Bad) {
+      SCOPED_TRACE(Bad);
+      auto Scene = create(File, Fields(Bad, Policy));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      auto Snapshot = report(*Scene);
+      if (Bad) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+        EXPECT_NE(Stop.Diagnostic.find(Bad == 1   ? "undeclared"
+                                       : Bad == 2 ? "final device"
+                                                  : "unsaturated"),
+                  std::string::npos)
+            << Stop.Diagnostic;
+      } else {
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+        EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+      }
+      auto *State = Snapshot.getAsObject()->getObject("device_refs");
+      ASSERT_TRUE(State);
+      EXPECT_EQ(State->getString("gets"), "0x2");
+      EXPECT_EQ(State->getString("puts"), "0x2");
+      EXPECT_EQ(State->getString("null_calls"), "0x2");
+      auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x6000010f, 6));
+      EXPECT_EQ(Bytes.front(), 0xa5);
+      EXPECT_EQ(Bytes.back(), 0xa5);
+      EXPECT_EQ(llvm::support::endian::read32le(Bytes.data() + 1), Values[Bad]);
+    }
+  }
+  for (auto Bad :
+       {R"({"devices":[],"refcount":16})", R"({"devices":[8,8],"refcount":0})",
+        R"({"devices":[8],"refcount":5})", R"({"devices":[0],"refcount":0})"}) {
+    auto Scene = create("pci_config-O2.ko", Fields(0, Bad));
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
   }
 }
 

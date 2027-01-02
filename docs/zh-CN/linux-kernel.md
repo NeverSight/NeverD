@@ -5089,6 +5089,26 @@ python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
 
 报告给出 `transactions`、`consumed` 和 `errors`。该模型只处理掩码协商，不执行 DMA 传输、IOMMU 映射、缓存同步或宿主硬件操作。
 
+### 持有已初始化设备的引用
+
+独立模块可以列出已经初始化的客户机设备地址。[`get_device` 和 `put_device`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L3543-L3557) 读写驱动内联代码使用的同一个 32 位引用计数。将上面的一个 PCI 测试模块绑定为 `demo`，该示例返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_device_refs",
+    "heap": {"size": 4096, "fill": 165},
+    "arguments": ["0x60000100", 0],
+    "device_refs": {"devices": ["0x60000100"], "refcount": 16}
+  }
+}
+```
+
+`devices` 接受 1 至 4,096 个互不相同且按指针宽度对齐的非零地址。`refcount` 是 `kobj.kref.refcount.refs.counter` 相对 `struct device` 的字节偏移。可指定 4 的倍数，也可由 `--driver-layouts` 从 BTF 推导。设备必须已有正数且未饱和的引用计数。空指针调用不改变状态。获取成功时返回设备并递增计数。归还时递减计数，若将触发[最后一次释放](https://github.com/torvalds/linux/blob/v6.12/include/linux/kref.h#L59-L68)则提前停止。计数溢出或设备未列出时也在写入前停止。报告提供 `gets`、`puts` 和 `null_calls`。此模型只含一个客户机执行线程，不运行设备销毁回调。
+
 ### 分配和释放一致性 DMA 缓冲区
 
 i386、x86-64 和 arm64 独立模块可以同时使用 `dma_buffers` 和 `heap`。将上面的任一 PCI 测试模块绑定为 `demo`。示例检查缓冲区清零、申请失败、释放后复用和总线地址宽度，成功时返回 42。

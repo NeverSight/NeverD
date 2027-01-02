@@ -145,6 +145,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool GPIOAccess = !GPIO.empty() && (Name.starts_with("gpiod_") ||
                                             Name.starts_with("devm_gpiod_") ||
                                             Name == "gpiochip_get_data");
+  const bool DeviceRefAccess = !DeviceRefs.Devices.empty() &&
+                               (Name == "get_device" || Name == "put_device");
   const bool DMABufferAccess =
       !DMABuffers.Requests.empty() &&
       (Name == "dma_alloc_attrs" || Name == "dma_free_attrs");
@@ -241,9 +243,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       !KernelURBs::handles(Name) && Name != "seq_write" &&
       Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
       !SupplyAccess && !RuntimePMAccess && !ResetAccess && !ClockAccess &&
-      !GPIOAccess && !DMABufferAccess && !DMAMaskAccess && !PCIRegionAccess &&
-      !PCIDeviceAccess && !PCIConfigAccess && !RegisterAccess && !I2CAccess &&
-      !SMBusAccess && BufferOp == KernelUserBuffer::Operation::None &&
+      !GPIOAccess && !DeviceRefAccess && !DMABufferAccess && !DMAMaskAccess &&
+      !PCIRegionAccess && !PCIDeviceAccess && !PCIConfigAccess &&
+      !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",          "__memcpy",
                    "__memmove",  "__memset", "strlen",          "strnlen",
@@ -857,6 +860,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return resetCall(CPU, ABI, Name, Args);
   if (ClockAccess)
     return clockCall(CPU, ABI, Name, Args);
+  if (DeviceRefAccess)
+    return Return(deviceRefCall(CPU, Name == "get_device", Args[0]));
   if (DMABufferAccess)
     return Return(dmaBufferCall(CPU, ABI, Name, Args));
   if (DMAMaskAccess)

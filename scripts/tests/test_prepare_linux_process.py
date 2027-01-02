@@ -5192,6 +5192,44 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "pci_regions"):
                     module_options(kernel, module, {"environment": {"pci_regions": bad}})
 
+    def test_device_refs_resolve_the_nested_counter_with_their_own_imports(self):
+        def record(name, size, member, offset, width, spelling):
+            item = dict(kind="field", name=member, type=spelling, size=width,
+                        offset=offset, bitOffset=offset * 8)
+            return dict(name=name, kind="struct", origin="btf", defined=True, size=size, members=[item])
+
+        types = [record("device", 128, "kobj", 8, 64, "struct kobject"),
+                 record("kobject", 64, "kref", 52, 4, "struct kref"),
+                 record("kref", 4, "refcount", 0, 4, "refcount_t"),
+                 dict(name="refcount_t", kind="typedef", origin="btf", size=4, target="struct refcount_struct"),
+                 record("refcount_struct", 4, "refs", 0, 4, "struct atomic_t"),
+                 record("atomic_t", 4, "counter", 0, 4, "int32_t")]
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            policy = dict(devices=["0x60000100", 0x60000200])
+            env = dict(device_refs=policy)
+            table = dict(arch=arch, imports=[dict(name="put_device", kind="function", branches=2)])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(driver_btf_types(names, arch)), {r["name"] for r in types})
+            selected = driver_layouts(types, names, i386=arch == "x86")
+            self.assertEqual(selected["device_refs"], 60)
+            query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
+            ready = module_options(kernel, module, {"environment": env}, **query)
+            self.assertEqual(ready["environment"]["device_refs"], dict(policy, refcount=60))
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(table, imports=[]))
+            with self.assertRaisesRegex(ValueError, "refcount"):
+                module_options(kernel, module, {"environment": env})
+            with self.assertRaisesRegex(ValueError, "device_refs"):
+                module_options(kernel, module, {"environment": dict(device_refs=dict(policy, refcount=0))}, **query)
+            for devices in ([], [0], [4, "0x4"], [3], [True], ["0xffffffffffffffff"]):
+                with self.assertRaisesRegex(ValueError, "device_refs"):
+                    module_options(kernel, module, {"environment": dict(device_refs=dict(devices=devices, refcount=60))})
+            with self.assertRaisesRegex(ValueError, "refcount_t"):
+                driver_layouts([dict(r, target="int") if r["name"] == "refcount_t" else r for r in types],
+                               names, i386=arch == "x86")
+
     def test_dma_buffers_check_page_alignment_and_preserve_a_zero_handle(self):
         for arch, bits in (("x86", 32), ("x86", 64), ("x86_64", 64), ("aarch64", 64)):
             kernel, _ = images(arch)

@@ -119,6 +119,7 @@ struct Configuration {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelDeviceRefs DeviceRefs;
   KernelDMABuffers DMABuffers;
   KernelDMAMasks DMAMasks;
   KernelPCIRegions PCIRegions;
@@ -309,6 +310,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "mutex_owner",
                          "mutex_layout",
                          "ratelimit_layout",
+                         "device_refs",
                          "device_name_layout",
                          "spinlock_layout",
                          "rwlock_layout",
@@ -681,6 +683,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "sk_buff_layout",
                            "skb_allocator",
                            "ratelimit_layout",
+                           "device_refs",
                            "device_name_layout",
                            "spinlock_layout",
                            "rwlock_layout",
@@ -984,6 +987,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       (C.Dependencies.empty() || C.Imports.Declarations.empty()))
     return failure(
         "share_imports requires module dependencies and import declarations");
+  if (const auto *V = O->get("device_refs")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("device_refs requires a standalone module");
+    auto Refs = KernelDeviceRefs::decode(*V, I386);
+    if (!Refs)
+      return Refs.takeError();
+    C.DeviceRefs = std::move(*Refs);
+  }
   if (const auto *V = O->get("device_name_layout")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("device_name_layout requires a standalone module");
@@ -1638,6 +1649,10 @@ struct Observation {
                               {"prepared", hex(C.Current.Prepared)},
                               {"enabled", hex(C.Current.Enabled)}};
     }
+    if (const auto &R = Services.DeviceRefs; !R.Devices.empty())
+      O["device_refs"] = j::Object{{"gets", hex(R.Gets)},
+                                   {"puts", hex(R.Puts)},
+                                   {"null_calls", hex(R.NullCalls)}};
     if (const auto &B = Services.DMABuffers; !B.Requests.empty())
       O["dma_buffers"] = j::Object{{"allocations", hex(B.Requests.size())},
                                    {"consumed", hex(B.Next)},
@@ -1974,6 +1989,7 @@ public:
     State->Services.RuntimePM = std::move(Config.RuntimePM);
     State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
+    State->Services.DeviceRefs = std::move(Config.DeviceRefs);
     State->Services.DMABuffers = std::move(Config.DMABuffers);
     State->Services.DMAMasks = std::move(Config.DMAMasks);
     State->Services.PCIRegions = std::move(Config.PCIRegions);

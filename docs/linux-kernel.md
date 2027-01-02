@@ -8912,6 +8912,38 @@ The report gives `transactions`, `consumed` and `errors`. This models mask
 negotiation only. DMA transfers, IOMMU mappings, cache synchronization
 and host hardware are outside this model.
 
+### Hold references to initialized devices
+
+For a standalone module, list the guest device addresses whose lifetimes
+are already established. [`get_device` and `put_device`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L3543-L3557)
+change the same 32-bit reference count that the driver reads inline.
+Bind a PCI fixture above as `demo`. This example returns 42.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_device_refs",
+    "heap": {"size": 4096, "fill": 165},
+    "arguments": ["0x60000100", 0],
+    "device_refs": {"devices": ["0x60000100"], "refcount": 16}
+  }
+}
+```
+
+`devices` accepts one to 4,096 distinct, nonzero, pointer-aligned addresses.
+`refcount` is the byte offset of `kobj.kref.refcount.refs.counter` within
+`struct device`. Supply a multiple of four or let `--driver-layouts`
+derive it from BTF. The device must already hold a positive, unsaturated
+reference. A null argument is a no-op. A successful get returns the device
+and increments the count. A put decrements the count unless it would trigger
+[final release](https://github.com/torvalds/linux/blob/v6.12/include/linux/kref.h#L59-L68).
+Final release, overflow and unlisted devices stop before the count changes.
+The report exposes `gets`, `puts` and `null_calls`. This models one
+guest execution thread and does not run device teardown callbacks.
+
 ### Allocate and release coherent DMA buffers
 
 Use `dma_buffers` and `heap` with a standalone module on i386, x86-64

@@ -72,7 +72,18 @@ def socket_buffer_layout(types, arch="x86_64"):
     return layout
 
 
-SKB_ALLOCATOR_TYPES = ("skb_shared_info", "refcount_t", "refcount_struct", "atomic_t")
+REFCOUNT_TYPES = ("refcount_t", "refcount_struct", "atomic_t")
+SKB_ALLOCATOR_TYPES = ("skb_shared_info", *REFCOUNT_TYPES)
+DEVICE_REF_TYPES = ("device", "kobject", "kref", *REFCOUNT_TYPES)
+
+
+def check_guest_refcount(records, owner):
+    check_queue_struct(records, "atomic_t", 4, [("counter", 0, 4, "int32_t")])
+    check_queue_struct(records, "refcount_struct", 4, [("refs", 0, 4, "struct atomic_t")])
+    alias = records["refcount_t"]
+    if (alias["kind"] != "typedef" or alias["size"] != 4 or
+            alias["target"] != "struct refcount_struct"):
+        raise ValueError(f"unsupported {owner} refcount_t")
 
 
 def socket_allocator_layout(types, arch="x86_64", *, netdev=False):
@@ -80,12 +91,7 @@ def socket_allocator_layout(types, arch="x86_64", *, netdev=False):
     word = 4 if arch == "x86" else 8
     records = btf_records(types, ("sk_buff", *SKB_ALLOCATOR_TYPES))
     cursors = socket_buffer_layout(types, arch)
-    check_queue_struct(records, "atomic_t", 4, [("counter", 0, 4, "int32_t")])
-    check_queue_struct(records, "refcount_struct", 4, [("refs", 0, 4, "struct atomic_t")])
-    alias = records["refcount_t"]
-    if (alias["kind"] != "typedef" or alias["size"] != 4 or
-            alias["target"] != "struct refcount_struct"):
-        raise ValueError("unsupported sk_buff refcount_t")
+    check_guest_refcount(records, "sk_buff")
     shared = records["skb_shared_info"]
     size = shared["size"]
     if (shared["kind"] != "struct" or shared.get("defined") is not True or
@@ -1606,6 +1612,22 @@ def dma_mask_span(layout, i386):
     return max(end for _, end in spans) - 1
 
 
+def check_device_refs(arch, policy, *, infer=False):
+    if not isinstance(policy, dict) or policy.keys() - {"refcount", "devices"}:
+        raise ValueError("expected a device_refs object")
+    offset = guest_unsigned(policy.get("refcount", 0 if infer else None))
+    if offset is None or offset > 65532 or offset % 4:
+        raise ValueError("invalid device_refs refcount offset")
+    devices = policy.get("devices")
+    if not isinstance(devices, list) or not 1 <= len(devices) <= 4096:
+        raise ValueError("device_refs requires 1 to 4096 devices")
+    word = 4 if arch == "x86" else 8
+    pointers = [guest_unsigned(v) for v in devices]
+    if (any(v is None or not 0 < v <= (1 << (8 * word)) - 4096 - offset - 3 or
+            v % word for v in pointers) or len(set(pointers)) != len(devices)):
+        raise ValueError("invalid or duplicate device_refs pointer")
+
+
 def check_dma_buffers(arch, policy, page, *, infer=False):
     if not isinstance(policy, dict) or policy.keys() - {"address_bits", "allocations"}:
         raise ValueError("expected a dma_buffers object")
@@ -2921,6 +2943,8 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
         requested.append("device")
     if "ratelimit_state" in names:
         requested.extend(RATELIMIT_TYPES)
+    if "kobject" in names:
+        requested.extend(DEVICE_REF_TYPES)
     if "scatterlist" in names:
         requested.append("scatterlist")
     if "pci_dev" in names:
@@ -3097,11 +3121,11 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
                 character, objects, fixed_objects, cache_args, platform_calls, transport_calls, irq_calls,
                 generic_netlink, pv_query, serial_driver, urb, regulators, power, "ratelimit_layout" in env,
-                "dma_buffers" in env, "dma_masks" in env, "pci_device" in env, "device_name_layout" in env, "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
+                "device_refs" in env, "dma_buffers" in env, "dma_masks" in env, "pci_device" in env, "device_name_layout" in env, "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
             raise ValueError("--driver-layouts requires deferred_work, module_timers, xarray_mark_shift, x86_cpu, "
                              "pv_cpuid, genl_family, uart_driver, usb_urb_size, regulator_bulk, runtime_pm, ratelimit_layout, "
-                             "dma_buffers, dma_masks, pci_device, device_name_layout, rwsem_layout, mutex_layout, rwlock_layout, "
+                             "device_refs, dma_buffers, dma_masks, pci_device, device_name_layout, rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
                              "io_region, irq_action, rhashtable, net_device, "
                              "pernet_device, pernet_subsys, "
@@ -3133,6 +3157,14 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         direct(("uart_register_driver",), "expected one direct uart_register_driver import")
         if arch != "x86":
             names.append("uart_driver")
+    if "device_refs" in env:
+        check_device_refs(arch, env["device_refs"], infer=True)
+        imports = {r["name"] for r in table["imports"]} & {"get_device", "put_device"}
+        if not imports:
+            raise ValueError("expected a direct get_device or put_device import")
+        for name in sorted(imports):
+            direct((name,), f"expected a direct {name} import")
+        names.extend(DEVICE_REF_TYPES)
     if "dma_buffers" in env:
         check_dma_buffers(arch, env["dma_buffers"], 4096, infer=True)
         direct(("dma_alloc_attrs",), "expected a direct dma_alloc_attrs import")
@@ -3488,6 +3520,17 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         require_field(field, name, start, width, spelling)
         return start
 
+    if "kobject" in names:
+        word = 4 if i386 else 8
+        dev = struct("device", word)
+        obj = struct("kobject", word)
+        check_guest_refcount(records, "device")
+        check_queue_struct(records, "kref", 4, [("refcount", 0, 4, "refcount_t")])
+        base = offset(dev, "kobj", obj["size"], "struct kobject", word)
+        start = base + offset(obj, "kref", 4, "struct kref", 4)
+        if start > 65532:
+            raise ValueError("device_refs refcount is outside the supported layout")
+        layouts["device_refs"] = start
     if "scatterlist" in names:
         word = 4 if i386 else 8
         dev = struct("device", word)
@@ -4477,7 +4520,7 @@ def check_linked_options(env, target, kernel_id):
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
                 "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
-                "dma_buffers", "dma_masks", "pci_regions", "pci_device", "pci_config", "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
+                "device_refs", "dma_buffers", "dma_masks", "pci_regions", "pci_device", "pci_config", "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
             raise ValueError(f"{key} requires a module without kernel_id")
@@ -4625,7 +4668,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "dma_buffers", "dma_masks", "pci_regions", "pci_device", "pci_config", "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
+                     "device_refs", "dma_buffers", "dma_masks", "pci_regions", "pci_device", "pci_config", "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "skb_allocator", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -4723,12 +4766,12 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
             driver_fields = ("xarray_mark_shift", "deferred_work", "x86_cpu", "module_timers",
-                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "dma_buffers", "dma_masks", "pci_device", "runtime_pm", "ratelimit_layout", "device_name_layout", "mutex_layout", "rwlock_layout")
+                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "device_refs", "dma_buffers", "dma_masks", "pci_device", "runtime_pm", "ratelimit_layout", "device_name_layout", "mutex_layout", "rwlock_layout")
             if (gki_from_image or
                     (driver_reader and (not driver_objects or
                                         not registrations and not any(k in env for k in driver_fields)))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, usb_urb_size, regulator_bulk, dma_buffers, dma_masks, pci_device, runtime_pm, ratelimit_layout, device_name_layout, x86_cpu, rwsem_layout, "
+                                 "deferred work, module timers, usb_urb_size, regulator_bulk, device_refs, dma_buffers, dma_masks, pci_device, runtime_pm, ratelimit_layout, device_name_layout, x86_cpu, rwsem_layout, "
                                  "mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
@@ -4780,7 +4823,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout", "skb_allocator",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "dma_buffers", "dma_masks", "pci_regions", "pci_device", "pci_config", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
+                       "usb_urb_size", "device_refs", "dma_buffers", "dma_masks", "pci_regions", "pci_device", "pci_config", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -4996,6 +5039,15 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                     raise ValueError("kernel BTF conflicts with dma_masks")
                 masks["layout"] = expected
             check_dma_masks(arch, masks)
+        if "device_refs" in env:
+            refs = env["device_refs"]
+            if selected is not None:
+                expected = selected.get("device_refs")
+                if (not isinstance(refs, dict) or expected is None or
+                        guest_unsigned(refs.get("refcount", expected)) != expected):
+                    raise ValueError("kernel BTF conflicts with device_refs")
+                refs["refcount"] = expected
+            check_device_refs(arch, refs)
         if "dma_buffers" in env:
             policy = env["dma_buffers"]
             if "heap" not in env:
