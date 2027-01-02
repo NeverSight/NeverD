@@ -5974,6 +5974,157 @@ static bool writeSharedFailure(HighCWriter &W, const HighStmt &Choice,
   return true;
 }
 
+// When one arm contains the next decision after more work, the other
+// arm is a complete exit. Leave plain else-if chains alone.
+namespace {
+struct ExitStep {
+  const HighStmt *Test;
+  bool ContinueTrue;
+};
+
+bool voidLadder(const HighStmt &Choice,
+                llvm::SmallVectorImpl<ExitStep> &Steps) {
+  bool WorkBeforeTest = false;
+  const auto *S = &Choice;
+  while (S->Kind == StmtKind::IfElse && S->Cond && !S->Body.empty() &&
+         !S->ElseBody.empty()) {
+    const auto A = S->Body.back().Kind;
+    const auto B = S->ElseBody.back().Kind;
+    if ((A == StmtKind::IfElse) != (B == StmtKind::IfElse)) {
+      const bool Left = A == StmtKind::IfElse;
+      Steps.push_back({S, Left});
+      const auto &Work = Left ? S->Body : S->ElseBody;
+      WorkBeforeTest |= Work.size() > 1;
+      S = &Work.back();
+      continue;
+    }
+    if (WorkBeforeTest && ((A == StmtKind::If) != (B == StmtKind::If))) {
+      Steps.push_back({S, A == StmtKind::If});
+      return true;
+    }
+    break;
+  }
+  return false;
+}
+
+std::optional<uint64_t> exitThreadWord(const HighCWriter &W,
+                                       const HighStmt &Check) {
+  if (Check.Kind != StmtKind::If || !Check.Cond ||
+      Check.Cond->Kind != ExprKind::BinOp ||
+      Check.Cond->Op != NdOp::INT_NOTEQUAL || Check.Cond->Operands.size() != 2)
+    return std::nullopt;
+  const auto &Slot = Check.Cond->Operands[0], &Thread = Check.Cond->Operands[1];
+  const auto IsWord = [](const ExprPtr &E, NdMemoryAddressSpace AS) {
+    return E && E->Kind == ExprKind::Load && E->Type &&
+           E->Type->Kind == NdTypeKind::Int &&
+           E->Type->Size == sizeof(int64_t) &&
+           E->MemoryOrdering == NdMemoryOrdering::None &&
+           E->MemoryAddressSpace == AS && E->Operands.size() == 1 &&
+           E->Operands[0];
+  };
+  if (!IsWord(Slot, NdMemoryAddressSpace::Default) ||
+      !IsWord(Thread, NdMemoryAddressSpace::X86FS))
+    return std::nullopt;
+  const auto Offset = W.constAddress(*Thread->Operands.front());
+  if (!Offset ||
+      !isThreadStackGuardWord(W.Opts.TheArch, Thread->MemoryAddressSpace,
+                              *Offset, Thread->Type->Size))
+    return std::nullopt;
+  return Offset;
+}
+} // namespace
+
+void HighCWriter::writeStackExitHelper(llvm::ArrayRef<HighFunc> Funcs) {
+  StackExitHelper.clear();
+  if (StackCheckHelper.empty() || Opts.TheArch != Arch::X64 ||
+      !SegmentedMemoryTypes.count({"int64_t", NdMemoryAddressSpace::X86FS}))
+    return;
+  for (const auto &F : Funcs) {
+    const auto &Body = F.Body;
+    if (Body.size() < 3 || Body.back().Kind != StmtKind::Return ||
+        Body.back().RetVal)
+      continue;
+    const auto Offset = exitThreadWord(*this, Body[Body.size() - 2]);
+    llvm::SmallVector<ExitStep, 4> Steps;
+    if (!Offset || !voidLadder(Body[Body.size() - 3], Steps))
+      continue;
+    // All such checks compare against the same ABI-defined thread word.
+    // Use the storage address, not a snapshot: a call in either arm can
+    // change the frame. A member need not have signed or aligned storage.
+    StackExitHelper =
+        GlobalIdentifierAllocator.allocate("neverd_verify_saved_guard");
+    llvm::SaveAndRestore UseNative(InlineGuardWord, canInlineGuardWord());
+    OS << "static inline void " << StackExitHelper << "(const void **slot) {\n"
+       << "    int64_t saved;\n"
+       << "    __builtin_memcpy(&saved, *slot, sizeof saved);\n"
+       << "    " << StackCheckHelper << "(saved == "
+       << memoryLoadExpr(NdType::makeInt(sizeof(int64_t), true),
+                         "0x" + llvm::utohexstr(*Offset),
+                         NdMemoryOrdering::None, NdMemoryAddressSpace::X86FS,
+                         {}, nullptr, Offset)
+       << ");\n"
+       << "}\n\n";
+    return;
+  }
+}
+
+// Keep the single shared check on scope exit, after the chosen arm and
+// before returning. No non-local transfers, alternative checks or loops.
+static bool writeProtectedVoidExits(HighCWriter &W, const HighStmt &Choice,
+                                    const HighStmt &Check, const HighStmt &Ret,
+                                    int Indent) {
+  if (W.StackExitHelper.empty() || !W.InferredVoid || Ret.RetVal ||
+      !W.FrameStorageActive || !W.DeferredUnknownFlags.empty() ||
+      !W.SEHLandingsBehind.empty() || !W.LeaveTargets.empty() ||
+      W.stmtHiddenFromC(Ret) || W.stmtHiddenFromC(Check) ||
+      !exitThreadWord(W, Check) || !directThreadWord(W, Check))
+    return false;
+  llvm::SmallVector<ExitStep, 4> Steps;
+  if (!voidLadder(Choice, Steps))
+    return false;
+  for (const auto &Step : Steps) {
+    const auto &Test = *Step.Test;
+    if (W.stmtHiddenFromC(Test) || W.stmtSuppressedAsDead(Test) ||
+        W.isLabelAddress(Test.Addr) || Test.LeavesTry || Test.AbnormalExit)
+      return false;
+  }
+  const auto &Slot = Check.Cond->Operands[0];
+  const auto Field = W.frameRecordMember(*Slot->Operands.front(), Slot->Type);
+  if (!Field)
+    return false;
+  W.writeMappedStmt(Check, [&] {
+    // Keep a visible prototype with the attribute even in a detached
+    // function definition. An implicit declaration cannot name a cleanup.
+    W.emitIndent(Indent);
+    W.OS << "extern void " << W.StackExitHelper << "(const void **);\n";
+    W.emitIndent(Indent);
+    W.OS << "const void *" << W.MemoryIdentifiers.allocate("saved_guard")
+         << " __attribute__((cleanup(";
+    W.writeMappedStmt(Check.Body.front(), [&] { W.OS << W.StackExitHelper; });
+    W.OS << "))) = &" << *Field << ";\n";
+  });
+  for (const auto &Step : Steps) {
+    const auto &Test = *Step.Test;
+    const auto &Work = Step.ContinueTrue ? Test.Body : Test.ElseBody;
+    const auto &Stop = Step.ContinueTrue ? Test.ElseBody : Test.Body;
+    W.writeMappedStmt(Test, [&] {
+      W.emitIndent(Indent);
+      W.OS << "if ("
+           << (Step.ContinueTrue ? W.invertCondStr(*Test.Cond)
+                                 : W.condStr(*Test.Cond))
+           << ") {\n";
+      W.writeStmts(Stop, Indent + 1);
+      W.writeStmt(Ret, Indent + 1);
+      W.emitIndent(Indent);
+      W.OS << "}\n";
+    });
+    // Except on the last step, the following test owns Work.back().
+    W.writeStmts(Work, Indent,
+                 &Step == &Steps.back() ? Work.size() : Work.size() - 1);
+  }
+  return true;
+}
+
 bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
                                       const HighStmt &Ret, int Indent,
                                       const HighStmt *Check) {
@@ -7051,9 +7202,12 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       return nullptr;
     if (FinalJoin && !EmittedLabel && I + 3 == End &&
         FinalJoin == &Stmts[I + 1] && S.Kind == StmtKind::IfElse &&
-        FinalJoin->Kind == StmtKind::If &&
-        tryWriteFinalChoice(S, Stmts.back(), Indent, FinalJoin))
-      return nullptr;
+        FinalJoin->Kind == StmtKind::If) {
+      if (writeProtectedVoidExits(*this, S, *FinalJoin, Stmts.back(), Indent))
+        return &Stmts.back();
+      if (tryWriteFinalChoice(S, Stmts.back(), Indent, FinalJoin))
+        return nullptr;
+    }
     if (CanCloseFunction && !EmittedLabel && S.Kind == StmtKind::If &&
         I + 3 == End && !InferredVoid &&
         endsWithAlternativeCalls(*this, S, Stmts[I + 1], Stmts.back())) {

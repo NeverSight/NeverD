@@ -2852,6 +2852,121 @@ int main(void) {
   EXPECT_EQ(emit({F}).find(" && ("), std::string::npos);
 }
 
+TEST(HighValueForward, ProtectedVoidLadderChecksEveryExit) {
+  auto Word = NdType::makeInt(8, true);
+  auto Read = [&] {
+    auto Value = HighExpr::makeLoad(constant(0x28), Word);
+    Value->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    return Value;
+  };
+  auto Mark = [](unsigned Value) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.CallExpr =
+        HighExpr::makeCall("mark", 0x2200, {frameSlot(32), constant(Value)});
+    S.CallExpr->Type = NdType::makeVoid();
+    return S;
+  };
+  auto Case = [&](unsigned N, HighStmt Next) {
+    auto S = when(op(NdOp::INT_EQUAL, input(), constant(N), true), {Mark(N)});
+    S.Kind = StmtKind::IfElse;
+    S.ElseBody = {std::move(Next)};
+    return S;
+  };
+  HighStmt Fail;
+  Fail.Kind = StmtKind::Call;
+  Fail.CallExpr = HighExpr::makeCall("__stack_chk_fail", 0x2400, {});
+  auto Slot = HighExpr::makeLoad(frameSlot(16), Word);
+  auto Guard = when(op(NdOp::INT_NOTEQUAL, Slot, Read(), true), {Fail});
+  auto F = function("protect", {store(frameSlot(16), Read()),
+                                Case(1, Case(2, when(input(), {Mark(3)}))),
+                                Guard, result(nullptr)});
+  F.Body[1].ElseBody.insert(F.Body[1].ElseBody.begin(), Mark(4));
+  F.Body[1].Body.push_back(store(frameSlot(16), constant(0)));
+  F.FrameSize = 48;
+  F.ReturnType = NdType::makeVoid();
+  HighSourceMap Sources;
+  va_t Site = 0x1020;
+  for (auto *S : {&F.Body[1], &F.Body[2], &F.Body[2].Body[0], &F.Body[3]}) {
+    S->Addr = Site;
+    Sources.push_back(observeHighStatement(F.Entry, {Site, 1}, *S));
+    Site += 4;
+  }
+  auto Print = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions O;
+    O.SourceMap = Map;
+    O.TheArch = Arch::X64;
+    O.Format = BinaryFormat::ELF;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, O));
+    return C;
+  };
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = Print(&Map);
+  SCOPED_TRACE(C);
+  EXPECT_NE(C.find("__attribute__((cleanup("), std::string::npos);
+  EXPECT_EQ(llvm::StringRef(C).count("return;"), 2u);
+  EXPECT_EQ(C.find("} else {"), std::string::npos);
+  const auto Helper = C.find("static inline void neverd_verify_saved_guard");
+  ASSERT_NE(Helper, std::string::npos);
+  compileAndRun(R"(
+#include <stdint.h>
+static unsigned trace, checked, bad;
+static int64_t cookie;
+static int64_t neverd_mem_load_fs_i64(uintptr_t offset) {
+  if (offset != 40) __builtin_trap();
+  trace = 10 * trace + 5;
+  return cookie;
+}
+static void mark(uintptr_t address, uint64_t digit) {
+  trace = 10 * trace + digit;
+  if (digit == 3) ++cookie;
+}
+static void neverd_check_stack_guard(int intact) {
+  ++checked;
+  bad = !intact;
+}
+)" + C.substr(Helper) +
+                R"(
+int main(void) {
+  const unsigned expected[] = {545, 515, 5425, 5435};
+  for (unsigned i=0; i<4; ++i) {
+    cookie = 17;
+    trace = 0;
+    protect(i);
+    if (trace != expected[i] || checked != i+1 || bad != (i == 1 || i == 3))
+      return 1;
+  }
+  return 0;
+}
+)");
+  for (const auto *S :
+       {&F.Body[1], &F.Body[2], &F.Body[2].Body[0], &F.Body[3]}) {
+    bool Mapped = false;
+    for (const auto &Anchor : Map.Anchors)
+      for (const auto &Occ : Anchor.Occurrences)
+        Mapped |= Occ.Address == S->Addr;
+    EXPECT_TRUE(Mapped) << S->Addr;
+  }
+  auto Explicit = [&] {
+    EXPECT_EQ(Print().find("__attribute__((cleanup("), std::string::npos);
+  };
+  auto &Thread = Guard.Cond->Operands[1];
+  Thread->Operands[0] = constant(0x30);
+  Explicit();
+  Thread->Operands[0] = constant(0x28);
+  Slot->MemoryOrdering = NdMemoryOrdering::Acquire;
+  Explicit();
+  Slot->MemoryOrdering = NdMemoryOrdering::None;
+  F.Body[1].Body.push_back(result(nullptr));
+  Explicit();
+  F.Body[1].Body.pop_back();
+  F.Body[1].ElseBody.erase(F.Body[1].ElseBody.begin());
+  Explicit();
+}
+
 TEST(HighValueForward, MembershipMaskKeepsTheNegatedWordWidth) {
   auto Unary = [](NdOp Op, ExprPtr X, unsigned Size) {
     auto V = HighExpr::makeUnary(Op, X);
