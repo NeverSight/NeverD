@@ -39449,10 +39449,11 @@ instruction evidence, but only within the validated patch interval.
 
 An unlabelled direct callee can test an argument before saving LR.
 Proximity to the call target is not proof that the save belongs to it.
-For a byte load, the test must read the loaded W register. For a zero
-store through an argument, the test must read an incoming argument and
-jump straight to a plain link-register return. Neither pattern consumes
-an independently called or labelled save, or a BTI call landing pad.
+A byte load through an argument can supply the tested W register.
+If the load or an output clear leaves the tested register untouched,
+require a test of an incoming argument and a branch straight to a plain
+link-register return. A load into LR cannot support this proof.
+Keep independently called or labelled saves and BTI call landing pads.
 
 When a source selection omits an unnamed callee, a verified direct BL
 can request the same bounded body read as a named call. For a replacement

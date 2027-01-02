@@ -33331,6 +33331,9 @@ Also check a labelled prefix with a fallthrough predecessor.
 tested register and branch destination independently. Compare flat EFI
 entries against the corresponding ELF function extents: a PAC after the
 output clear and early exit test is not another callable entry.
+`KernelCalledLoadBeforeAnIncomingArgumentTest` covers a byte load followed
+by a test of a different argument. Vary the bypass destination, the load
+offset and writes to LR. Keep a separate entry for a called or labelled save.
 `MedVariadic.IntegerOnlyVaListMustNameItsOwnSpillChain` rejects a va_list whose
 x7 copy is separate from its claimed contiguous argument save area.
 

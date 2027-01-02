@@ -1758,6 +1758,8 @@ X0 中的结果，前一次调用也必须执行。
 `AArch64FunctionDiscovery.KernelCalledOutputClearGuardsTheFrameSave`
 分别改变写入输出参数的指令、被测寄存器和分支目标。用配套 ELF 的函数范围
 核对扁平 EFI 入口：清零输出并检查提前返回条件之后的 PAC 不是第二个入口。
+`KernelCalledLoadBeforeAnIncomingArgumentTest` 覆盖加载字节后检查另一传入参数的
+情况。分别改变旁路目标、加载偏移及对 LR 的写入，保留另有调用或标签的保存指令入口。
 
 `NeverDAArch64DecodeValidityTests` 的 `AArch64GuardCoverage.RepeatedField*`
 对照直接改写和只改数据的替换指令。在汇合前的一条路径、寄存器复制前或

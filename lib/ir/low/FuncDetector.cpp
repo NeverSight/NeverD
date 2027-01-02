@@ -2106,14 +2106,18 @@ void FuncDetector::scanCallTargets(
       if (!branch::A64CompareBranch.matches(Head))
         return false;
       const auto First = readLE<uint32_t>(Bytes + 4);
-      // LDRB Wt, [X0-X7] followed by CBZ/CBNZ Wt.
-      if ((First & 0xffffff00u) == 0x39400000u)
-        return !(Head >> 31) && (First & 31) != 31 &&
-               (First & 31) == (Head & 31);
-      // STR WZR/XZR, [X0-X7] initializes an output without defining
-      // the tested register. Require a test of an incoming argument and
-      // a direct return with the original (unsigned) link register.
-      if ((First & 0xbfffff1fu) != 0xb900001fu || (Head & 31) >= 8)
+      if ((First & 0xffffff00u) == 0x39400000u) { // ldrb Wt, [X0-X7]
+        const unsigned Dest = First & 31;
+        if (Dest >= 30) // LR or WZR
+          return false;
+        if (Dest == (Head & 31))
+          return !(Head >> 31);                        // cbz/cbnz Wt
+      } else if ((First & 0xbfffff1fu) != 0xb900001fu) // str WZR/XZR, [X0-X7]
+        return false;
+      // An independent load or output clear does not define the tested
+      // register. Require an incoming argument and a direct return with
+      // the original (unsigned) link register on the bypass path.
+      if ((Head & 31) >= 8)
         return false;
       const auto *Return = Img.readVA(Exit, 4);
       return Return && readLE<uint32_t>(Return) == 0xd65f03c0; // ret x30
