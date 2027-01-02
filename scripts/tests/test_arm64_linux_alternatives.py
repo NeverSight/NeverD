@@ -1564,16 +1564,32 @@ def check_signed_entry_names(neverd, folder):
     for case, save, stated in (("frame", PUSH_LR, True), ("x21", 0xA9BE7BF5, True),
                                ("no-lr", 0xA9BF53F3, False), ("caller", 0xA9BF7BE1, False),
                                ("misaligned", 0xA9BFFBF3, False), ("patch", 0xA9BF7BF3, False),
-                               ("alias", 0xA9BF7BF3, False), ("local", 0xA9BF7BF3, False)):
+                               ("alias", 0xA9BF7BF3, False), ("local", 0xA9BF7BF3, False),
+                               ("scs", PUSH_LR, True), ("scs-other", 0xA9BE7BF5, True),
+                               ("scs-base", PUSH_LR, False), ("scs-reg", PUSH_LR, False),
+                               ("scs-no-pair", NOP, False), ("scs-no-lr", 0xA9BF53F3, False),
+                               ("scs-end", PUSH_LR, False), ("scs-patch", PUSH_LR, False),
+                               ("pair-patch", PUSH_LR, False)):
         name = "tsave_state" if case == "local" else "Tsave_state"
         labels = [(entry, name), (entry + 64, "Tnext_state")]
         if case == "alias":
             labels.append((entry, "Tother_state"))
+        if case == "scs-end":
+            labels.append((entry + 8, "Tseparate"))
         data = make_image(start, extra_symbols=labels)
-        struct.pack_into("<3I", data, entry, 0xD503237F, save, NOP)
-        if case == "patch":
+        if case.startswith("scs") or case == "pair-patch":
+            push = PUSH_SCS
+            if case == "scs-base":
+                push ^= 1 << 5
+            if case == "scs-reg":
+                push ^= 1
+            struct.pack_into("<4I", data, entry, PACIASP, push, save, NOP)
+        else:
+            struct.pack_into("<3I", data, entry, 0xD503237F, save, NOP)
+        if case in ("patch", "scs-patch", "pair-patch"):
             slot, dest = start + TABLE_OFFSET, start + REPLACEMENT_OFFSET
-            struct.pack_into("<iiHBB", data, slot, entry + 4 - slot, dest - slot - 4, 37, 4, 4)
+            site = entry + (8 if case == "pair-patch" else 4)
+            struct.pack_into("<iiHBB", data, slot, site - slot, dest - slot - 4, 37, 4, 4)
             struct.pack_into("<I", data, dest, NOP)
         path.write_bytes(data)
         rows = json.loads(subprocess.check_output([neverd, "funcs", *opts]))

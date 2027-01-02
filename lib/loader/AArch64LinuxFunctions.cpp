@@ -7031,8 +7031,9 @@ std::string markedEntryName(const KernelTextNames &Names, size_t Index) {
 }
 
 // Even after an unterminated run of filler, a unique global PAC entry
-// followed by a negative, aligned STP of a callee-saved register and LR
-// on SP can carry its own name. Neither the size nor the ABI follows.
+// followed by an optional shadow stack push and a negative, aligned
+// STP of a callee-saved register and LR on SP can carry its own name.
+// Neither the size nor the ABI follows.
 bool signedFrameName(const ExtentEvidence &E, size_t Index, uint32_t First,
                      llvm::StringRef Name,
                      llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches) {
@@ -7043,10 +7044,19 @@ bool signedFrameName(const ExtentEvidence &E, size_t Index, uint32_t First,
   const auto *Code = fileBytes(E.Image, Entry, 8, true);
   if (!Code)
     return false;
-  const auto Save = readLE<uint32_t>(Code + 4);
+  auto Save = readLE<uint32_t>(Code + 4);
+  const bool Shadow = Save == 0xf800865e; // STR X30, [X18], #8
+  if (Shadow) {
+    if (!Labels.fits(Index, Entry, 12))
+      return false;
+    const auto *Pair = fileBytes(E.Image, Entry + 8, 4, true);
+    if (!Pair)
+      return false;
+    Save = readLE<uint32_t>(Pair);
+  }
   const unsigned Reg = Save & 31;
   return (Save & 0xffe0ffe0u) == 0xa9a07be0u && Reg >= 19 && Reg <= 29 &&
-         stableInstructions(E, Entry, 8, DataPatches) &&
+         stableInstructions(E, Entry, Shadow ? 12 : 8, DataPatches) &&
          Labels.anyName(
              Index,
              [&](llvm::StringRef N, bool Global) {

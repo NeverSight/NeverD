@@ -40426,8 +40426,10 @@ Preserve a sole local label after a return when a stable, straight-line
 leaf signs LR, leaves SP and LR intact and authenticates with the same
 key immediately before returning. After unbounded filler, a signed entry
 with an aligned, pre-indexed save of a callee-saved register and LR on
-SP can retain a unique global name. This pair alone supplies neither
-an extent nor a calling convention.
+SP can retain a unique global name. An intervening `STR X30, [X18], #8`
+may save LR on the shadow call stack when the full sequence is stable
+and fits before the next label. This evidence alone supplies neither an
+extent nor a calling convention.
 Edits to the site, storage or table invalidate this evidence. In a flat
 Image where code shares a page with kallsyms, the original arm is also
 instruction evidence, but only within the validated patch interval.
