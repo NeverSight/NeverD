@@ -33554,6 +33554,18 @@ using the control flow alone. Then check explicit and implicit register
 writes on the surviving prefixes, including writes to W registers.
 The local definition supplies its own result and remaining parameters.
 
+In a flat Image, specialization can leave two trailing unsigned 32-bit
+flags in local BTF but only one in the machine interface. Require a pair
+of independently declared, stable public callers, one adjacent in text
+and BTF. Both must pass their entire named prefix unchanged, including
+the same record in x0, and supply opposite constants in the next W
+register before the first BL. Check the flag read before any guard,
+the other inputs on the entry path and all outgoing transfers in the
+closed local body. A wider flag read, an additional argument register
+or a call that might forward one rules out the change. Keep the common
+flag type without guessing which source name survived. An unused
+parameter by itself never shortens a declaration.
+
 A local caller can also pass a record pointer to a public callee with
 an independent declaration. Require a closed, stable body and check the
 same pointer flow in this direction. Every declared argument must be

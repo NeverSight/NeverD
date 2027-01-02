@@ -20019,6 +20019,15 @@ write its W register or restore the wrong original argument to check
 that an unrelated pointer cannot provide evidence. Also pass a pointer
 from x1 or x7 to x0, directly and via x19. Both declarations must use
 the same parameter name and the move must reach the call on all paths.
+
+`check_receiver_flags` checks two public wrappers and their shared
+private receiver in HighC and LLVMC (including O0). Only the local gains
+the extra flag; the wrappers must pass zero and one without an invented
+argument. Vary the flag width, patches, public declarations and register
+writes. Check an extra caller, a conditional read of the last register
+and implicit forwarding to a helper. Keep the full declaration when the
+evidence is incomplete.
+
 For compact switch tables, vary the load width, signed offset,
 comparison, table end and the index register's last write. Try each
 immediate W add and subtract form and unsigned-offset loads directly

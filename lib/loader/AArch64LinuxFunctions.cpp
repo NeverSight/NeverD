@@ -4705,6 +4705,7 @@ class RegisterMasks {
     return Word;
   }
 
+public:
   static uint32_t mask(llvm::ArrayRef<uint16_t> Regs) {
     uint32_t Bits = 0;
     for (auto R : Regs)
@@ -4713,7 +4714,6 @@ class RegisterMasks {
     return Bits;
   }
 
-public:
   template <class Visitor>
   bool visit(const uint8_t *Code, va_t Begin, size_t Size, Visitor Visit) {
     if (Slots.empty())
@@ -5314,6 +5314,10 @@ void collectLocalDefinition(
   }
 }
 
+struct CallerPair {
+  const Symbol *Body, *Neighbor, *Other;
+};
+
 // With just one adjacent global, require a second independent caller.
 // Check only original BLs in closed, directly declared globals, before
 // assigning deferred sizes or binding any private prototype. Multiple
@@ -5321,14 +5325,16 @@ void collectLocalDefinition(
 void checkLocalCallers(const ExtentEvidence &E, const DefinitionIndex &D,
                        llvm::MutableArrayRef<LocalDefinition> Locals,
                        llvm::ArrayRef<LocalCall> Calls,
-                       llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches) {
+                       llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches,
+                       llvm::SmallVectorImpl<CallerPair> &Pairs) {
   const auto &Image = E.Image;
   if (Calls.empty() || Image.IsRelocatable || !Image.BytePatchRanges.empty())
     return;
   struct Evidence {
     LocalDefinition *Local;
     va_t Neighbor;
-    bool Near = false, Other = false;
+    const Symbol *Near = nullptr, *Other = nullptr;
+    size_t Calls = 0;
   };
   llvm::DenseMap<size_t, Evidence> Needed;
   const auto &Starts = E.Kernel.EmbeddedTextStarts;
@@ -5354,6 +5360,7 @@ void checkLocalCallers(const ExtentEvidence &E, const DefinitionIndex &D,
       continue;
     const auto &Caller = Image.Symbols[CallerSymbol];
     auto &C = It->second;
+    ++C.Calls;
     const bool Near = Caller.Addr == C.Neighbor;
     if ((Near ? C.Near : C.Other) ||
         (Near && C.Local->LeftGlobal &&
@@ -5368,8 +5375,13 @@ void checkLocalCallers(const ExtentEvidence &E, const DefinitionIndex &D,
     }
     if (!Verified)
       continue;
-    (Near ? C.Near : C.Other) = true;
+    (Near ? C.Near : C.Other) = &Caller;
     C.Local->TwoCallers = C.Near && C.Other;
+  }
+  for (const auto &Item : Needed) {
+    const auto &C = Item.second;
+    if (C.Calls == 2 && C.Local->TwoCallers)
+      Pairs.push_back({&Image.Symbols[C.Local->SymbolIndex], C.Near, C.Other});
   }
 }
 
@@ -6108,6 +6120,154 @@ void bindReceiverCalls(const BinaryImage &Image,
       Defs.emplace_back(Entry, std::move(*D));
   }
   mergeDefinitions(Defs, Known);
+}
+
+// A public wrapper passes its full argument list unchanged, then one
+// constant flag. Require the first transfer to be the call itself. In
+// particular, a W write also replaces the corresponding incoming X.
+std::optional<bool> receiverFlag(RegisterMasks &Masks, const BinaryImage &Image,
+                                 const Symbol &Caller, va_t Target,
+                                 unsigned Position) {
+  const auto *Code = fileBytes(Image, Caller.Addr, Caller.Size, true);
+  if (!Code)
+    return std::nullopt;
+  std::optional<bool> Flag;
+  const uint32_t Undeclared = 0xffu & (~0u << Position);
+  constexpr size_t Budget = limits::loader::kKernelEntryArgumentInstructions *
+                            branch::A64InstructionBytes;
+  for (size_t Off = 0; Off < std::min<uint64_t>(Budget, Caller.Size);
+       Off += 4) {
+    const auto W = readLE<uint32_t>(Code + Off);
+    if (branch::A64BranchLink.matches(W) &&
+        branch::a64BranchTarget(W, Caller.Addr + Off) == Target)
+      return Flag;
+    if (callPad(W) || W == aarch64::kNop)
+      continue;
+    if (aarch64::isBranchOrSystem(W))
+      return std::nullopt;
+    // MOV Wn, WZR or MOVZ Wn, #0/#1.
+    if (W == (0x2a1f03e0u | Position) || W == (0x52800000u | Position) ||
+        W == (0x52800020u | Position)) {
+      if (Flag)
+        return std::nullopt;
+      Flag = W == (0x52800020u | Position);
+      continue;
+    }
+    if (!Masks.visit(Code + Off, Caller.Addr + Off, 4,
+                     [&](uint32_t, size_t, uint32_t Reads, uint32_t Writes) {
+                       return !(Writes & 0xff) && !(Reads & Undeclared);
+                     }))
+      return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+// Optimizing a private receiver can fold one of two trailing flags,
+// leaving both source parameters in BTF.
+// A missing read alone says nothing about the ABI. Require two separately
+// declared wrappers to supply opposite constants in the same position.
+void refineReceiverFlags(RegisterMasks &Masks, const ExtentEvidence &E,
+                         AArch64LinuxKernelMetadata &Kernel,
+                         const DefinitionIndex &D,
+                         llvm::ArrayRef<CallerPair> Pairs) {
+  auto &Defs = Kernel.ScalarDefinitions;
+  const auto Find = [&](va_t Addr) -> types::BTFScalarDefinition * {
+    const auto It = llvm::lower_bound(
+        Defs, Addr, [](const auto &T, va_t A) { return T.first < A; });
+    return It != Defs.end() && It->first == Addr ? &It->second : nullptr;
+  };
+  llvm::SmallVector<types::BTFScalarDefinition *> Changes;
+  for (const auto &[Body, Near, Other] : Pairs) {
+    auto *Local = Find(Body->Addr);
+    if (!Local || Local->Parameters.size() < 3 ||
+        Local->Parameters.size() > 8 ||
+        (Body->Addr >= 4 && E.Image.DataInCode.contains(Body->Addr - 4)))
+      continue;
+    const auto &Params = Local->Parameters;
+    const unsigned N = Params.size() - 2;
+    if (!sameCarrier(Params[N].Type, {4, false, false}) ||
+        !sameCarrier(Params[N].Type, Params[N + 1].Type))
+      continue;
+    const auto Check = [&](const Symbol &Caller) -> std::optional<bool> {
+      const auto *Public = Find(Caller.Addr);
+      if (!Public || Public->Parameters.size() != N ||
+          !sameCarrier(Public->Result, Local->Result))
+        return std::nullopt;
+      for (unsigned I = 0; I < N; ++I) {
+        const auto &P = Public->Parameters[I];
+        if (!sameCarrier(P.Type, Params[I].Type) || P.Name.empty() ||
+            P.Name != Params[I].Name)
+          return std::nullopt;
+      }
+      const auto Shared =
+          types::btfSharedRecordArguments(*D.Types, Caller.Name, Body->Name);
+      if (!(Shared.Same & 1))
+        return std::nullopt;
+      return receiverFlag(Masks, E.Image, Caller, Body->Addr, N);
+    };
+    const auto A = Check(*Near);
+    if (!A)
+      continue;
+    const auto B = Check(*Other);
+    if (!B || *A == *B || !closedCaller(E, *Body))
+      continue;
+    const auto *Code = fileBytes(E.Image, Body->Addr, Body->Size, true);
+    if (!Code)
+      continue;
+    // Prove all retained inputs on the entry path, including the flag
+    // before any guard. Check the entire body for additional inputs.
+    // Even an untouched register can be passed through an outgoing BL.
+    const auto First = readLE<uint32_t>(Code);
+    const uint32_t Inputs = (1u << (N + 1)) - 1;
+    uint32_t Missing = Inputs;
+    const auto Visit = [&](uint32_t W, const cs_insn *Insn, auto Uses,
+                           auto Outputs) {
+      // The normal argument masks deliberately merge W and X. A read of
+      // the high half cannot substantiate a 32-bit flag.
+      if (llvm::is_contained(Uses, AARCH64_REG_X0 + N))
+        return false;
+      const auto Reads = RegisterMasks::mask(Uses);
+      const auto Writes = RegisterMasks::mask(Outputs);
+      if ((Reads | Writes) & 0xff & ~Inputs)
+        return false;
+      Missing &= ~Reads;
+      if (Missing & Writes)
+        return false;
+      if (!aarch64::isBranchOrSystem(W) || callPad(W) || W == aarch64::kNop ||
+          (AArch64SignLR.matches(First) && W == (First | 0x80u)))
+        return true;
+      const auto At = Insn->address - Body->Addr;
+      if (const auto Delta = branch::a64ConditionalBranchDisplacement(W))
+        return At + *Delta < Body->Size &&
+               (!Missing ||
+                (*Delta > 0 && !(Missing & (1u << N)) &&
+                 (!branch::A64ConditionalBranch.matches(W) || (W & 15) < 14)));
+      if (Missing)
+        return false;
+      if (W == 0xd65f03c0)
+        return true;
+      if (branch::A64Branch.matches(W))
+        return At + branch::a64BranchDisplacement(W) < Body->Size;
+      if (!branch::A64BranchLink.matches(W))
+        return false;
+      const auto Target = branch::a64BranchTarget(W, Insn->address);
+      if (!Target)
+        return false;
+      const auto &ABIs = Kernel.RoutineABIs;
+      if (auto It = ABIs.find(*Target); It != ABIs.end())
+        return It->second == AArch64LinuxRoutineABI::MemoryCopy && N + 1 >= 3;
+      const auto *Callee = Find(*Target);
+      return Callee && Callee->Parameters.size() <= N + 1;
+    };
+    if (visitRegisters(Code, Body->Addr, Body->Size, Visit) && !Missing)
+      Changes.push_back(Local);
+  }
+  // No change can prove another. The carriers agree, but the surviving
+  // source name is ambiguous after specialization.
+  for (auto *Local : Changes) {
+    Local->Parameters.pop_back();
+    Local->Parameters.back().Name.clear();
+  }
 }
 
 // Some builds outline the inline list helpers many times, keeping one
@@ -7459,9 +7619,13 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       Previous = Existing->second;
     }
   }
-  checkLocalCallers(Evidence, Definitions, Locals, LocalCalls, DataPatches);
+  llvm::SmallVector<CallerPair> Pairs;
+  checkLocalCallers(Evidence, Definitions, Locals, LocalCalls, DataPatches,
+                    Pairs);
   KCFI.bind(Evidence, Kernel, Definitions, Symbols.BTF.first, DataPatches);
   bindReceiverCalls(Image, Kernel, Definitions, OriginalCount, Receivers);
+  if (FlatImage && !Pairs.empty())
+    refineReceiverFlags(Masks, Evidence, Kernel, Definitions, Pairs);
   Gaps.apply(Image, Evidence, Definitions, OriginalCount, Published,
              AlternativeSymbols, DataPatches);
   // Argument proofs above require direct edges only. Keep a newly sized
