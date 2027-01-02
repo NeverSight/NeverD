@@ -9819,6 +9819,25 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --snprintf /images/kernel
 ```
 
+Use `--dma-masks` with `--backend` to call `dma_set_mask` and
+`dma_set_coherent_mask` on a zero-initialized guest device with direct DMA.
+The check makes 30 calls across ten mask widths from 32 to 64 bits.
+It checks both mask destinations and their neighbors, the optional
+synchronization flag, and `-EIO` for a null streaming pointer.
+The selected kernel must accept these address ranges for direct DMA.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --dma-masks /images/kernel
+```
+
+By default the script reads `device` and `scatterlist` from BTF. Without
+them, pass `--dma-layout` a JSON object with the matching [mask layout](#negotiate-driver-dma-masks).
+For example, `'{"dma_mask":348,"coherent_dma_mask":352,"address_bits":64}'`
+matches the tested Debian 6.1 i386 PAE build. Check the offsets for
+your own kernel. The result records the entry addresses, address width,
+source of layout information, optional sync bit and number of calls.
+
 Use `--device-names` with `--backend` on an i386, x86-64 or arm64
 kernel that provides `dev_driver_string`. For each of the driver, bus and
 class, the object can be absent, have a null name or supply a name.
