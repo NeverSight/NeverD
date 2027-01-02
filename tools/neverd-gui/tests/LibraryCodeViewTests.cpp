@@ -1,3 +1,4 @@
+#include "../../common/reading/StackLayout.h"
 #include "LibraryCodeView.h"
 #include "PageBytes.h"
 
@@ -10,6 +11,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
+#include <vector>
 
 namespace {
 // Compile the projected text itself. Testing originalSelection() here
@@ -1304,6 +1306,206 @@ uint64_t f(void) {
       view.reset(other, {}, {}, 0, false, true, {}, {}, facts);
       QVERIFY(!view.text().contains("uint8_t var_m38;"));
     }
+  }
+
+  void guardedSizeReusesOnlyTheDeadCarrier() {
+    // The 64-bit object is not the first one. Keep the source byte and
+    // UTF-16 maps separate, including the omitted redundant assignment.
+    const QString high = QString::fromUtf8(R"(#include <stdint.h>
+typedef union _LARGE_INTEGER _LARGE_INTEGER;
+union _LARGE_INTEGER {
+    int64_t QuadPart;
+    struct { uint32_t LowPart; int32_t HighPart; };
+};
+void HalTranslateBusAddress(int, int, int, unsigned long *, _LARGE_INTEGER *);
+void ZwMapViewOfSection(int, int, void **, int, int, _LARGE_INTEGER *, uint64_t *, int, int, int);
+void local(uint32_t *data, uint64_t difference) {
+    /* 🧭 两个生命期 */
+    _Alignas(16) struct frame_A {
+        uint64_t var_m68;
+        uint64_t var_m60;
+        uint32_t var_m58;
+        int32_t var_m54;
+        uint64_t var_m50;
+        uint32_t var_m40;
+        uint8_t gap4[4];
+        uint64_t var_m38;
+        uint8_t var_m48[8];
+    } stack_storage;
+    int64_t saved;
+    saved = *(uint32_t *)data;
+    stack_storage.var_m40 = saved;
+    stack_storage.var_m54 = saved;
+    stack_storage.var_m58 = *(int32_t *)data;
+    difference += (uint64_t)((uint32_t)(stack_storage.var_m58));
+    difference += (uint32_t)(stack_storage.var_m58);
+    difference += (uint64_t)((uint32_t)(stack_storage.var_m58 + 1));
+    difference += (uint64_t)((uint32_t)(stack_storage.var_m58) + 1);
+    HalTranslateBusAddress(1, 2, 3, (unsigned long *)&stack_storage.var_m54, (_LARGE_INTEGER*)&stack_storage.var_m68);
+    HalTranslateBusAddress(1, 2, 4, (unsigned long *)&stack_storage.var_m40, (_LARGE_INTEGER*)&stack_storage.var_m38);
+    stack_storage.var_m58 = difference;
+    if (stack_storage.var_m54 == 0) {
+        stack_storage.var_m60 = 0;
+        stack_storage.var_m50 = stack_storage.var_m68;
+        ZwMapViewOfSection(0, 0, (void **)&stack_storage.var_m60, 0, 0, (union _LARGE_INTEGER *)&stack_storage.var_m50, (uint64_t *)&stack_storage.var_m58, 1, 0, 0);
+    }
+}
+)");
+    auto llvm = high;
+    llvm.replace("struct frame_A {", "struct {")
+        .replace("stack_storage", "frame7")
+        .replace("uint32_t var_m58;\n        int32_t var_m54;",
+                 "uint64_t var_m58;")
+        .replace("uint32_t var_m40;\n        uint8_t gap4[4];",
+                 "uint64_t var_m40;")
+        .replace("frame7.var_m40 = ", "*(uint32_t *)&frame7.var_m40 = ")
+        .replace("int64_t saved;", "uint32_t saved;")
+        .replace("(unsigned long *)&frame7.var_m54",
+                 "(unsigned long *)(uintptr_t)(((char*)&frame7 + 20))")
+        .replace("frame7.var_m54", "*(uint32_t *)((char*)&frame7 + 20)")
+        .replace("(frame7.var_m58", "(*(uint32_t *)&frame7.var_m58")
+        .replace("frame7.var_m58 = ", "*(uint32_t *)&frame7.var_m58 = ")
+        .replace("uint64_t var_m68;", "_LARGE_INTEGER var_m68;")
+        .replace("uint64_t var_m50;", "_LARGE_INTEGER var_m50;")
+        .replace("frame7.var_m50 = frame7.var_m68;",
+                 "frame7.var_m50.QuadPart = frame7.var_m68.QuadPart;");
+    const QJsonArray objects{
+        QJsonObject{{"offset", 0}, {"kind", "large_integer"}},
+        QJsonObject{{"offset", 8}, {"kind", "pointer"}},
+        QJsonObject{{"offset", 16}, {"kind", "guarded_size"}},
+        QJsonObject{{"offset", 24}, {"kind", "large_integer"}},
+        QJsonObject{{"offset", 32}, {"kind", "ulong"}},
+        QJsonObject{{"offset", 40}, {"kind", "large_integer"}},
+        QJsonObject{{"offset", 48}, {"kind", "unobserved"}}};
+    const QJsonObject proof{
+        {"bytes", 56}, {"objects", objects}, {"zeros", QJsonArray{}}};
+    neverd::reading::StackProof cliProof;
+    cliProof.Bytes = proof["bytes"].toInt();
+    for (const auto &value : objects) {
+      const auto object = value.toObject();
+      cliProof.Objects.push_back(
+          {object["offset"].toInt(), object["kind"].toString().toStdString()});
+    }
+    LibraryCodeView view;
+    for (const auto &source : {high, llvm}) {
+      view.reset(source, {}, {}, 0, false, true, {}, {}, proof);
+      const auto text = view.text();
+      QVERIFY2(text.contains("unsigned long saved;"), qPrintable(text));
+      const auto cli =
+          neverd::reading::compactStacks(source.toStdString(), cliProof);
+      QVERIFY(cli);
+      QCOMPARE(QString::fromStdString(*cli), text);
+      // The optional CLI offset names apply to the surviving object,
+      // not its former high half or the separate early carrier.
+      const std::vector<neverd::reading::StackSlotName> slotsForNames{
+          {"var_m58", -0x58}, {"var_m54", -0x54}};
+      const auto withNames =
+          neverd::reading::nameStackOffsets(*cli, slotsForNames);
+      QVERIFY(withNames);
+      auto expected = text;
+      expected.replace("var_m58", "local_58");
+      QCOMPARE(QString::fromStdString(*withNames), expected);
+      QVERIFY(!neverd::reading::nameStackOffsets(source.toStdString(),
+                                                 slotsForNames));
+      QVERIFY(text.contains("uint64_t var_m58;"));
+      QVERIFY(text.contains("var_m58 = (uint32_t)(difference);"));
+      // Only the isolated, zero-extended read is the whole scalar. Keep
+      // the carry out of bit 31 from changing either form of addition.
+      QVERIFY(text.contains("difference += var_m58;"));
+      QVERIFY(text.contains("difference += (uint32_t)(var_m58);"));
+      QVERIFY(text.contains(
+          "difference += (uint64_t)((uint32_t)((uint32_t)var_m58 + 1));"));
+      QVERIFY(
+          text.contains("difference += (uint64_t)((uint32_t)(var_m58) + 1);"));
+      QVERIFY(text.contains("void *var_m60;"));
+      QVERIFY(text.contains("_LARGE_INTEGER var_m68;"));
+      QVERIFY(text.contains("uint8_t var_m48[8];"));
+      QVERIFY(text.contains("unsigned long var_m40;"));
+      QVERIFY(text.contains("var_m40 = saved;"));
+      QVERIFY(text.contains(", &var_m40, &var_m38);"));
+      QVERIFY(!text.contains("gap4"));
+      QVERIFY(text.contains(", &saved, &var_m68);"));
+      QVERIFY(text.contains(", &var_m50, &var_m58, 1,"));
+      QVERIFY(text.contains("if (saved == 0) {"));
+      const auto old = source.indexOf("var_m58, 1,");
+      const auto at = text.indexOf("var_m58, 1,");
+      QCOMPARE(view.originalPosition(at), old);
+      QCOMPARE(view.originalSelection(at, at + 7), QString("var_m58"));
+      const auto highUses = view.stackUses("saved");
+      const auto lowUses = view.stackUses("var_m58");
+      QVERIFY(highUses && lowUses);
+      const auto call =
+          source.first(source.indexOf("BusAddress(1")).count('\n');
+      QVERIFY(highUses->contains(call));
+      QVERIFY(!lowUses->contains(call));
+      QVERIFY(!text.contains("var_m54") && !text.contains("_Alignas") &&
+              !text.contains("frame") && !text.contains("stack_storage"));
+      QCOMPARE(view.originalSelection(0, text.size()), source);
+      compileSource(text, false);
+      const auto hidden =
+          source.first(source.lastIndexOf(" = saved;")).count('\n');
+      QCOMPARE(view.mappedLine(hidden), -1);
+      QVERIFY(view.unfoldSourceLine(hidden));
+      QCOMPARE(view.text(), source);
+      compileSource(view.text(), false);
+      view.setStackLayoutVisible(false);
+      QCOMPARE(view.text(), text);
+
+      const auto keep = [&](QString other, QJsonObject evidence) {
+        view.reset(other, {}, {}, 0, false, true, {}, {}, evidence);
+        QVERIFY2(view.text().contains("} frame;"), qPrintable(view.text()));
+        QVERIFY(!view.text().contains("unsigned long saved;"));
+      };
+      keep(source, {});
+      auto shortProof = proof;
+      shortProof["bytes"] = 32;
+      keep(source, shortProof);
+      auto extra = source;
+      extra.insert(extra.lastIndexOf('}'), "    *data = (uint32_t)saved;\n");
+      keep(extra, proof);
+      auto foreign = source;
+      foreign.replace("HalTranslateBusAddress(1", "other(1");
+      keep(foreign, proof);
+      auto undefined = source;
+      undefined.replace("union _LARGE_INTEGER {", "union other {");
+      keep(undefined, proof);
+      auto stale = source;
+      stale.replace(" == 0) {", " == 1) {");
+      keep(stale, proof);
+      auto misplaced = source;
+      misplaced.replace("BusAddress(1, 2, 3, ", "BusAddress(1, 2, ");
+      keep(misplaced, proof);
+    }
+    auto named = high;
+    named.replace("gap4", "var_m3C");
+    view.reset(named, {}, {}, 0, false, true, {}, {}, proof);
+    QVERIFY(view.text().contains("} frame;"));
+
+    // The writer can pass a union by copying all eight bytes of a scalar.
+    // Its replacement must be a C17 expression, not a GNU statement block.
+    auto byValue = high;
+    byValue
+        .replace("int, int, int, unsigned long *",
+                 "int, int, _LARGE_INTEGER, unsigned long *")
+        .replace("int64_t saved;",
+                 "uint64_t bits;\n    int64_t saved;\n    bits = difference;")
+        .replace("1, 2, 4,", "1, 2, (_LARGE_INTEGER){ .QuadPart = 4 },")
+        .replace(
+            "1, 2, 3,",
+            "1, 2, ({ union _LARGE_INTEGER __neverd_record; uint64_t "
+            "__neverd_piece0 = (uint64_t)(uintptr_t)(bits); __builtin_memcpy("
+            "(unsigned char *)&__neverd_record + 0, &__neverd_piece0, 8); "
+            "__neverd_record; }),");
+    view.reset(byValue, {}, {}, 0, false, true, {}, {}, proof);
+    QVERIFY(
+        view.text().contains("(_LARGE_INTEGER){ .QuadPart = (int64_t)bits }"));
+    compileSource(view.text(), false);
+    byValue.replace("&__neverd_piece0, 8", "&__neverd_piece0, 4");
+    view.reset(byValue, {}, {}, 0, false, true, {}, {}, proof);
+    QVERIFY(view.text().contains("} frame;"));
+    llvm.replace("&frame7 + 20", "&frame7 + 19");
+    view.reset(llvm, {}, {}, 0, false, true, {}, {}, proof);
+    QVERIFY(view.text().contains("} frame;"));
   }
 
   void wholeFrameEvidenceCanRelaxButNeverSeparate() {

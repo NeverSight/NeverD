@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -670,11 +671,13 @@ const FrameRegion *readingRegion(const MedFunc &Func,
 
 // Require an exact imported function, not a recovered display name. Direct
 // transfers need a real executable import veneer, never an address in its
-// neighbourhood. Only the two known call shapes can omit operand bindings.
+// neighbourhood. Omitted stack operands still require their actual stores.
 using RegisterWrites = std::array<const MedOp *, 4>;
 
 bool kernelBorrowCall(const MedOp &Op, const MedCallInfo &Call,
-                      const RegisterWrites &Writes, const BinaryImage &Image) {
+                      const RegisterWrites &Writes, const BinaryImage &Image,
+                      const std::set<va_t> &UserPrototypes,
+                      const win64::FrameConsumer *Contract) {
   const size_t Regs = std::min(Writes.size(), Call.Args.size());
   if (Op.Dead || Op.IsTailCall || Op.SourceCallHint || Call.SourceCallHint ||
       Call.ArgumentsInCalleeRegisterOrder ||
@@ -690,12 +693,19 @@ bool kernelBorrowCall(const MedOp &Op, const MedCallInfo &Call,
                            : Image.findImportStubAt(Call.TargetAddr);
   const bool Format = Call.TargetName == "_snwprintf";
   const bool Vector = Call.TargetName == "HalGetInterruptVector";
+  const llvm::StringRef Module = Contract ? llvm::StringRef(Contract->Module)
+                                 : Vector ? "hal.dll"
+                                          : "ntoskrnl.exe";
   if (!Import || (Call.IsIndirect && Import->IATAddr != Call.TargetAddr) ||
       Import->IsDelayImport || Import->Name != Call.TargetName ||
-      !llvm::StringRef(Import->Module)
-           .equals_insensitive(Vector ? "hal.dll" : "ntoskrnl.exe") ||
+      !llvm::StringRef(Import->Module).equals_insensitive(Module) ||
       importCalleeName(Image, Call.TargetAddr) != Import->Name ||
       Call.VarArgFixedCount != (Format ? 3 : -1))
+    return false;
+  // A manually declared borrower supersedes the built-in contract even
+  // when its arity and carrier widths happen to be unchanged.
+  if (Contract && (UserPrototypes.count(Call.TargetAddr) ||
+                   UserPrototypes.count(Import->IATAddr)))
     return false;
   if (Format &&
       (Call.Args.size() < 3 || Call.Args.size() > 4 ||
@@ -703,6 +713,9 @@ bool kernelBorrowCall(const MedOp &Op, const MedCallInfo &Call,
     return false;
   if (boundInputs(Op, Call.Args))
     return true;
+  if (Contract && Call.ArgumentsFromPrototype && Call.StackArgumentsCounted &&
+      Contract->Arity == Call.Args.size() && Regs < Call.Args.size())
+    return boundInputs(Op, llvm::ArrayRef(Call.Args).take_front(Regs));
   if (Op.NumInputs != 1 || (!Format && !Vector))
     return false;
   // An implicit register argument must be the last full-width definition
@@ -769,6 +782,234 @@ bool fixedStackInputs(const MedBlock &Block, const MedCallInfo &Call,
   }
   return true;
 }
+
+// A stack slot can have *two* lifetimes without being two independent
+// objects. Index the actual borrows first, then check every direct access.
+// A later in/out size may subsume an earlier ULONG only along a proved edge.
+// No addresses, names or variable order from the C view enter this proof.
+class FrameLifetimes {
+  using Kind = SourceFrameObject::Kind;
+  struct Site {
+    const MedBlock *Block = nullptr;
+    const MedOp *Op = nullptr;
+  };
+  struct Slot {
+    Kind Type;
+    Site Borrow;
+    Site Write{};
+    Site Read{};
+    unsigned Members = 0;
+  };
+
+  const MedFunc &Func;
+  int64_t Begin;
+  int64_t End;
+  size_t &Work;
+  std::map<int64_t, Slot> Slots;
+
+  // The caller has checked a forward CFG. Only claim dominance along a
+  // single incoming chain, or from the entry. A sibling on a join is not
+  // a reaching definition. Charge repeated walks to the same proof budget.
+  bool before(Site A, Site B) const {
+    if (!A.Op || !B.Op)
+      return false;
+    if (A.Block == B.Block)
+      return A.Op < B.Op;
+    if (!A.Block->Id)
+      return true;
+    while (B.Block->Id > A.Block->Id && B.Block->Preds.size() == 1 && Work) {
+      --Work;
+      B.Block = &Func.Blocks[B.Block->Preds.front()];
+    }
+    return A.Block == B.Block;
+  }
+
+  // The only observation of both halves must be on the zero successor
+  // of a comparison of the *reloaded*, not the incoming, high half. The
+  // low store dominates that successor. Thus the 64-bit input on Win64
+  // is precisely (uint64_t)(uint32_t)low; the call can replace all 8 bytes.
+  bool guarded(const Slot &Low, const Slot &High) const {
+    if (High.Type != Kind::ULong || !High.Write.Op ||
+        !before(High.Borrow, High.Read) || !before(Low.Write, High.Read))
+      return false;
+    const auto &From = *High.Read.Block;
+    const auto &To = *Low.Borrow.Block;
+    if (From.Role != MedBlockRole::Machine ||
+        To.Role != MedBlockRole::Machine || From.Succs.size() != 2 ||
+        From.Ops.size() < 3 || To.Preds.size() != 1 ||
+        To.Preds.front() != From.Id || !llvm::is_contained(From.Succs, To.Id))
+      return false;
+    const auto &Test = From.Ops[From.Ops.size() - 2];
+    const auto &Branch = From.Ops.back();
+    const auto &Loaded = High.Read.Op->Output;
+    if (Test.Dead || Branch.Dead || Branch.Opcode != NdOp::COND_BR ||
+        Branch.NumInputs != 2 || !Branch.Inputs[0].isConst() ||
+        (Test.Opcode != NdOp::INT_EQUAL && Test.Opcode != NdOp::INT_NOTEQUAL) ||
+        Test.NumInputs != 2 || Test.Output != Branch.Inputs[1] ||
+        Test.Output.Size != 1 || Branch.Inputs[1].Size != 1 || Loaded.Id < 0 ||
+        Loaded != Test.Inputs[0] || Test.Inputs[0].Size != 4 ||
+        !scalar(Test.Inputs[1]) || Test.Inputs[1].Size != 4 ||
+        Test.Inputs[1].ConstVal)
+      return false;
+    const auto &Other =
+        Func.Blocks[From.Succs.front() == To.Id ? From.Succs.back()
+                                                : From.Succs.front()];
+    return Other.Role == MedBlockRole::Machine &&
+           Other.StartAddr != To.StartAddr &&
+           Branch.Inputs[0].ConstVal == (Test.Opcode == NdOp::INT_EQUAL
+                                             ? To.StartAddr
+                                             : Other.StartAddr);
+  }
+
+  bool attribute(Slot &S, Site Here, int64_t Offset, unsigned Width,
+                 EntryStackOffsetProof &Entry,
+                 std::set<const MedOp *> &Carriers) {
+    using Field = win64::AttributeField;
+    if (Here.Op->Opcode != NdOp::STORE || !before(Here, S.Borrow))
+      return false;
+    const auto &Value = Here.Op->Inputs[1];
+    for (const auto &F : win64::kAttributeFields) {
+      if (Offset != F.Offset)
+        continue;
+      const unsigned Bit = 1u << (F.Offset / 8);
+      if ((S.Members & Bit) || Width != F.bytes())
+        return false;
+      S.Members |= Bit;
+      if (F.Type == Field::Descriptor) {
+        const auto At = Entry.offset(Value);
+        const auto Target = At ? Slots.find(*At) : Slots.end();
+        if (Target == Slots.end() ||
+            Target->second.Type != Kind::UnicodeString ||
+            !before(Target->second.Borrow, Here))
+          return false;
+        // The record retains this link; no other member can hold an alias.
+        Carriers.insert(Here.Op);
+        return true;
+      }
+      return scalar(Value) &&
+             (F.Type == Field::Pointer
+                  ? !Value.ConstVal
+                  : Offset || Value.ConstVal == win64::kAttributeBytes);
+    }
+    return false;
+  }
+
+public:
+  FrameLifetimes(const MedFunc &F, int64_t Begin, int64_t End, size_t &Work)
+      : Func(F), Begin(Begin), End(End), Work(Work) {}
+
+  bool borrow(const MedBlock &Block, const MedOp &Op, const MedCallInfo &Call,
+              const AddressUses &Uses, EntryStackOffsetProof &Entry) {
+    const auto *C = win64::frameConsumer(Call.TargetName);
+    if (!C || !Call.ArgumentsFromPrototype || Call.Args.size() != C->Arity)
+      return false;
+    for (unsigned I = 0; I < C->Arity; ++I) {
+      const auto &Arg = Call.Args[I];
+      const auto *Role = C->argument(I);
+      if (!Role) {
+        if (Uses.derived(Arg) || (I == C->LargeValue && Arg.Size != 8))
+          return false;
+        continue;
+      }
+      const auto At = Entry.offset(Arg);
+      if (!At || Arg.Size != 8 || !Uses.derived(Arg) || *At < Begin ||
+          *At > End - win64::borrowBytes(Role->Type) ||
+          !Slots.emplace(*At, Slot{Role->Type, {&Block, &Op}}).second)
+        return false;
+      if (Role->Type == Kind::UnicodeString &&
+          (Uses.resultRead(Op) || !Call.Args[1].isConst() ||
+           !isExactAddressProvenance(Call.Args[1].Provenance)))
+        return false;
+    }
+    return true;
+  }
+
+  bool access(const MedBlock &Block, const MedOp &Op, int64_t At,
+              unsigned Width, EntryStackOffsetProof &Entry,
+              std::set<const MedOp *> &Carriers) {
+    if (At < Begin || (Width != 4 && Width != 8) || At > End - Width)
+      return false;
+    const Site Here{&Block, &Op};
+    const bool Store = Op.Opcode == NdOp::STORE;
+    const auto After = Slots.upper_bound(At);
+    const auto It = After == Slots.begin() ? Slots.end() : std::prev(After);
+    if (It == Slots.end() ||
+        At - It->first >= win64::borrowBytes(It->second.Type)) {
+      // An otherwise independent, directly accessed word. Coverage and
+      // alignment of all the starts are checked together at the end.
+      return Width == 8 && Store &&
+             Slots.emplace(At, Slot{Kind::Word, {}, Here}).second;
+    }
+    auto &S = It->second;
+    if (S.Type == Kind::ObjectAttributes)
+      return attribute(S, Here, At - It->first, Width, Entry, Carriers);
+    if (At != It->first)
+      return false;
+    switch (S.Type) {
+    case Kind::ULong:
+      if (Width != 4 || (Store ? S.Write.Op || !before(Here, S.Borrow)
+                               : S.Read.Op || !before(S.Borrow, Here)))
+        return false;
+      (Store ? S.Write : S.Read) = Here;
+      return true;
+    case Kind::GuardedSize:
+      if (Width != 4 || !before(Here, S.Borrow))
+        return false;
+      if (!Store)
+        return before(S.Write, Here);
+      S.Write = Here;
+      return true;
+    case Kind::LargeInteger:
+    case Kind::Pointer:
+      return !Store || Width == 8;
+    default:
+      return false;
+    }
+  }
+
+  std::vector<SourceFrameObject> finish() const {
+    std::vector<SourceFrameObject> Result;
+    int64_t Next = Begin;
+    bool Split = false;
+    for (auto It = Slots.begin(); It != Slots.end(); ++It) {
+      const auto &[At, S] = *It;
+      const auto Width = win64::borrowBytes(S.Type);
+      // A normal Win64 entry SP is eight-byte aligned. Verify the
+      // original address as well as the emitted record displacement.
+      const auto Alignment = std::min(Width, 8u);
+      if (At < Next || At % Alignment || (At - Begin) % Alignment)
+        return {};
+      if (At != Next)
+        Result.push_back({Kind::Unobserved, Next - Begin});
+      Next = At + Width;
+      Result.push_back({S.Type, At - Begin});
+      if (S.Type == Kind::GuardedSize) {
+        const auto High = std::next(It);
+        if (High == Slots.end() || High->first != At + 4 ||
+            !guarded(S, High->second))
+          return {};
+        It = High;
+        Split = true;
+      } else if (S.Type == Kind::ULong) {
+        if (!S.Write.Op)
+          return {};
+        // Neither a widened carrier nor natural trailing padding authorizes
+        // a wide access. Keep its unused four bytes inside this extent.
+        const auto After = std::next(It);
+        if ((After == Slots.end() ? End : After->first) == At + 8)
+          Next += 4;
+      } else if (S.Type == Kind::ObjectAttributes &&
+                 S.Members != (1u << win64::kAttributeFields.size()) - 1) {
+        return {};
+      }
+    }
+    if (Next < End)
+      Result.push_back({Kind::Unobserved, Next - Begin});
+    if (!Split || !Work)
+      return {};
+    return Result;
+  }
+};
 
 // Only literal units, %% and one promoted signed decimal are supported.
 // Never assume a load retains a value observed in a different function
@@ -996,7 +1237,8 @@ sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
   if (Func.CC != CallingConv::Win64 || Image.Format != BinaryFormat::COFF ||
       llvm::none_of(Func.CallInfos, [](const MedCallInfo &C) {
         return C.TargetName == "RtlInitUnicodeString" ||
-               C.TargetName == "HalGetInterruptVector";
+               C.TargetName == "HalGetInterruptVector" ||
+               win64::hasWholeBorrow(C.TargetName);
       }))
     return {};
   const auto *Region = readingRegion(Func, Image);
@@ -1035,6 +1277,19 @@ sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
     }
   };
   std::map<int64_t, Object> Objects;
+  std::optional<FrameLifetimes> Lifetimes;
+  for (const auto &Call : Func.CallInfos) {
+    const auto *Consumer = win64::frameConsumer(Call.TargetName);
+    if (Consumer && llvm::any_of(Consumer->Arguments, [&](const auto &A) {
+          return A.Type == Kind::GuardedSize && A.Position < Call.Args.size() &&
+                 Uses.derived(Call.Args[A.Position]);
+        })) {
+      if (UserPrototypes.count(Func.Entry))
+        return {};
+      Lifetimes.emplace(Func, Begin, End, Work);
+      break;
+    }
+  }
   const auto Observe = [&](const MedBlock &Block, const MedOp &Op,
                            const MedCallInfo &Call) {
     const auto &Args = Call.Args;
@@ -1042,6 +1297,8 @@ sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
     const auto External = [&](const MedVar &V) { return !Uses.derived(V); };
     if (llvm::all_of(Args, External))
       return Call.ArgumentsFromPrototype && Op.NumInputs == Args.size() + 1;
+    if (Lifetimes)
+      return Lifetimes->borrow(Block, Op, Call, Uses, Entry);
     const auto Known = [&](std::optional<int64_t> At, Kind Type) -> Object * {
       if (!At)
         return nullptr;
@@ -1114,8 +1371,11 @@ sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
   std::optional<std::map<const MedOp *, MedVar>> Stacks;
   for (const auto &Block : Func.Blocks) {
     if (Block.Ops.empty() || Block.Preds.empty() != (Block.Id == 0) ||
-        llvm::any_of(Block.Preds, [&](int Id) { return Id >= Block.Id; }) ||
-        llvm::any_of(Block.Succs, [&](int Id) { return Id <= Block.Id; }))
+        llvm::any_of(Block.Preds,
+                     [&](int Id) { return Id < 0 || Id >= Block.Id; }) ||
+        llvm::any_of(Block.Succs, [&](int Id) {
+          return Id <= Block.Id || size_t(Id) >= Func.Blocks.size();
+        }))
       return {};
     RegisterWrites Writes{};
     for (const auto &Op : Block.Ops) {
@@ -1137,7 +1397,9 @@ sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
         continue;
       }
       const auto &Call = *It->second;
-      if (!kernelBorrowCall(Op, Call, Writes, Image))
+      const auto *Contract =
+          Lifetimes ? win64::frameConsumer(Call.TargetName) : nullptr;
+      if (!kernelBorrowCall(Op, Call, Writes, Image, UserPrototypes, Contract))
         return {};
       if (Call.Args.size() > Layout.Registers.size()) {
         // The verified HAL veneer has a fixed six-argument contract
@@ -1172,6 +1434,17 @@ sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
           return I != 0; // All live bindings were checked above.
         if (I)
           return Carriers.contains(&Op);
+        // Lifting can maintain the low register view of a pointer passed
+        // in a full argument register. A genuinely dead mirror observes
+        // no address. Even one use (including a phi, call or live return)
+        // makes this an ordinary truncation and blocks projection.
+        if (Lifetimes && Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+            Op.Inputs[0].Size == TRI.PointerSize && scalar(Op.Inputs[1]) &&
+            !Op.Inputs[1].ConstVal && Op.Output.Kind == MedVar::Reg &&
+            Op.Output.Id >= 0 && Op.Output.Size == 4 &&
+            llvm::is_contained(Layout.Registers, Op.Output.RegOff) &&
+            !Op.SourceObserved && !medReadsInputsWhole(Op))
+          return !Uses.resultRead(Op);
         const auto Width = memoryBytes(Op);
         const auto At = Entry.offset(Op.Inputs[0]);
         if (!Width || !At)
@@ -1187,6 +1460,8 @@ sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
         if (Op.PrologueSave)
           return *At >= End ||
                  (Op.Opcode == NdOp::STORE && *At <= Begin - Width);
+        if (Lifetimes)
+          return Lifetimes->access(Block, Op, *At, Width, Entry, Carriers);
         const auto Slot = Objects.find(*At);
         if (Slot == Objects.end() || Width != Slot->second.Required)
           return false;
@@ -1198,7 +1473,11 @@ sourceFrameObjects(const MedFunc &Func, const BinaryImage &Image,
         return O.Type == Kind::Handle && scalar(Op.Inputs[1]) &&
                Op.Inputs[1].ConstVal == 0;
       }) ||
-      !Work || Objects.size() < 2)
+      !Work)
+    return {};
+  if (Lifetimes)
+    return Lifetimes->finish();
+  if (Objects.size() < 2)
     return {};
 
   // A region can start before the first borrowed object. No use in that

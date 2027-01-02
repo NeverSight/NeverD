@@ -31,6 +31,7 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/NdTypes.h"
+#include "neverd/ir/med/SourceFrameObject.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/types/HeaderLibrary.h"
 #include "neverd/types/LocalTypes.h"
@@ -305,6 +306,11 @@ public:
   /// The copy of the library this context reads, which its definitions
   /// render.
   const types::TypeLibrary &library() const { return *Types; }
+
+  /// The current declaration still permits an automatic lifetime split and
+  /// the Win64 records it needs have the actual, writable member layouts.
+  bool supportsFrameLifetimes(va_t Entry,
+                              llvm::ArrayRef<SourceFrameObject> Objects) const;
 
   /// The library's types the decompiler has read through this context: the
   /// records whose members it gave and the types units held.  A change to

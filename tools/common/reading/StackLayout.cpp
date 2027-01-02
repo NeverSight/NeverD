@@ -12,6 +12,7 @@
 #include "StackLayout.h"
 
 #include "ResourceLimits.h"
+#include "StackLayoutDetail.h"
 
 #include <algorithm>
 #include <bit>
@@ -21,8 +22,7 @@
 #include <utility>
 
 namespace neverd::reading {
-namespace {
-using Text = std::string_view;
+namespace stack {
 
 bool take(Text &S, Text Prefix) {
   if (!S.starts_with(Prefix))
@@ -77,119 +77,6 @@ unsigned scalarBytes(Text Type) {
   const unsigned Bits = number(Type.substr(0, Type.size() - 2));
   return Bits >= 8 && Bits <= 64 && std::has_single_bit(Bits) ? Bits / 8 : 0;
 }
-
-struct Token {
-  size_t Begin, End;
-  Text text(Text S) const { return S.substr(Begin, End - Begin); }
-};
-
-// Scan a unit once, not once per possible frame. Strings, comments and
-// initializers in the prelude must not create names or close a function.
-class Tokens {
-  Text Source;
-  size_t Pos = 0;
-
-public:
-  explicit Tokens(Text S) : Source(S) {}
-  bool next(Token &T, bool Expressions = false) {
-    while (Pos < Source.size()) {
-      const size_t Begin = Pos;
-      const Text Rest = Source.substr(Pos);
-      const char C = Source[Pos++];
-      if (Rest.starts_with("//")) {
-        const auto End = Source.find('\n', Pos);
-        Pos = End == Text::npos ? Source.size() : End;
-        continue;
-      }
-      if (Rest.starts_with("/*")) {
-        const auto End = Source.find("*/", Pos + 1);
-        if (End == Text::npos)
-          return false;
-        Pos = End + 2;
-        continue;
-      }
-      if (C == '"' || C == '\'' || C == '`') {
-        if (C == '"' && Begin && Source[Begin - 1] == 'R') {
-          // C++ raw string, including encoding prefixes.
-          const auto Open = Source.find('(', Pos);
-          if (Open == Text::npos || Open - Pos > 16)
-            return false;
-          const auto End = Source.find(
-              ")" + std::string(Source.substr(Pos, Open - Pos)) + "\"",
-              Open + 1);
-          if (End == Text::npos)
-            return false;
-          Pos = End + Open - Pos + 2;
-          continue;
-        }
-        while (Pos < Source.size() && Source[Pos] != C) {
-          if (C != '`' && Source[Pos] == '\\')
-            ++Pos;
-          ++Pos;
-        }
-        if (Pos >= Source.size())
-          return false;
-        ++Pos;
-        continue;
-      }
-      if (word(C)) {
-        while (Pos < Source.size() && word(Source[Pos]))
-          ++Pos;
-        if (!letter(C))
-          continue;
-      } else if (Expressions && Rest.starts_with("->")) {
-        ++Pos;
-      } else if (C != '{' && C != '}' && C != ';' &&
-                 !(Expressions &&
-                   (C == '(' || C == ')' || C == ',' || C == '.'))) {
-        continue;
-      }
-      T = {Begin, Pos};
-      return true;
-    }
-    return false;
-  }
-  bool complete() const { return Pos == Source.size(); }
-};
-
-struct Scope {
-  size_t Header = 0, Close = 0;
-  bool Record = false;
-  std::vector<Token> Names;
-  std::set<Text> RecordTypes;
-
-  // Observe the emitter's forward typedefs once per translation unit. An
-  // arbitrary identifier in a type position might be a macro hiding a star.
-  void endDeclaration(Text Source) {
-    if (Names.size() >= 4) {
-      const auto Tail = std::span(Names).last(4);
-      const auto Kind = Tail[1].text(Source);
-      if (Tail[0].text(Source) == "typedef" &&
-          (Kind == "struct" || Kind == "union") &&
-          Tail[2].text(Source) == Tail[3].text(Source))
-        RecordTypes.insert(Tail[3].text(Source));
-    }
-    Names.clear();
-  }
-};
-
-struct Lines {
-  Text Source;
-  std::vector<size_t> Starts;
-  explicit Lines(Text S) : Source(S), Starts{0} {
-    for (size_t I = S.find('\n'); I != Text::npos; I = S.find('\n', I + 1))
-      Starts.push_back(I + 1);
-  }
-  size_t row(size_t At) const {
-    return std::upper_bound(Starts.begin(), Starts.end(), At) - Starts.begin() -
-           1;
-  }
-  Text operator[](size_t Row) const {
-    const size_t End =
-        Row + 1 < Starts.size() ? Starts[Row + 1] - 1 : Source.size();
-    return Source.substr(Starts[Row], End - Starts[Row]);
-  }
-};
 
 // A read must be the complete RHS, a write the complete LHS. In
 // particular, &a[i] can expose more than a byte to its consumer.
@@ -277,16 +164,6 @@ std::optional<StackLayout> byteArray(const Lines &Code, const Scope &Body) {
   return Frame;
 }
 
-struct Field {
-  Text Name;
-  Text Type; // Empty for an opaque type or named byte run.
-  size_t Row;
-  uint64_t Offset = 0;
-  unsigned Bytes = 0;
-  bool Array = false;
-  bool Gap = false;
-};
-
 std::optional<Field> readField(Text Line, size_t Row, size_t Indent) {
   Text Decl = leftTrim(Line);
   if (Line.size() - Decl.size() <= Indent || !Decl.ends_with(';'))
@@ -355,15 +232,6 @@ struct MemberAccess {
   Text Type;
   size_t Begin, End;
   uint64_t Delta;
-};
-
-// The full C emitter addresses a region as ((char*)&frameN + bytes).
-// Preserve both sides of that expression: a load has a width; an argument
-// has only the bounds and alignment established for its actual consumer.
-struct FrameAddress {
-  const Field *Member;
-  Text Before, After;
-  unsigned Offset;
 };
 
 std::optional<FrameAddress> frameAddress(Text Line, size_t Root, Text Storage,
@@ -687,15 +555,6 @@ std::optional<Declaration> declaration(Text First, Text Last) {
   return Declaration{Indent, Align, Tag, Close};
 }
 
-// References from the same token walk used for the ordinary record. Keep
-// the identifier out of the replacement when removing its qualifier.
-struct RecordUse {
-  size_t Field, Row, Edit;
-  size_t Begin, Member, End; // Member is zero for a byte offset from the base.
-  size_t ZeroEnd = 0; // Exclusive field index, zero if not a proved fill.
-  const StackProof::Zero *Nested = nullptr;
-};
-
 // Decode only a complete, standalone intrinsic statement in this exact
 // render. A matching name or a source-looking call is never evidence.
 size_t zeroEnd(const Lines &Code, const Scope &Body, RecordUse &Use,
@@ -814,9 +673,10 @@ void byteAddresses(const Lines &Code, const Scope &Body, StackLayout &Frame) {
       continue;
     }
     if (!BytePointers.contains(Name) || !Before.ends_with(" *)(") ||
-        !take(After, " + 0x"))
+        !take(After, " + "))
       continue;
-    const auto Stop = After.find_first_not_of("0123456789abcdefABCDEF");
+    const auto Stop = After.find_first_not_of(
+        take(After, "0x") ? "0123456789abcdefABCDEF" : "0123456789");
     if (Stop && Stop != Text::npos && After[Stop] == ')')
       Frame.Edits.push_back({T.Begin - 1, T.Begin, "((uint8_t *)"});
   }
@@ -1449,6 +1309,10 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
       Proof.Objects.size() > 1 &&
       std::all_of(Proof.Objects.begin(), Proof.Objects.end(),
                   [](const auto &P) { return P.Kind == "word"; });
+  const auto Placed =
+      Automatic && Align.Spelling.starts_with("_Alignas(") && !Words
+          ? lifetimeLayout(Code, Body, Proof, Fields)
+          : std::vector<Field>{};
   std::vector<RecordUse> References;
   bool Jumps = false;
   bool FrameTaken = false;
@@ -1497,7 +1361,12 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
       BareBuffer = false;
       const auto At = frameAddress(Code[Row], T.Begin - Start, Frame.Storage,
                                    std::span(Fields).first(Known));
-      if (Words && At)
+      if (!Placed.empty()) {
+        if (const auto Raw =
+                frameAddress(Code[Row], T.Begin - Start, Frame.Storage, Placed))
+          References.push_back({size_t(Raw->Member - Placed.data()), Row,
+                                Frame.Edits.size(), T.Begin, 0, T.End});
+      } else if (Words && At)
         References.push_back({size_t(At->Member - Fields.data()), Row,
                               Frame.Edits.size(), T.Begin, 0, T.End});
       const auto Access = At ? containedAccess(Code[Row], *At) : std::nullopt;
@@ -1579,6 +1448,11 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     }
     if (Fills)
       Views.Elements.clear();
+  }
+  if (!Placed.empty() && Complete && !Jumps && Matching) {
+    if (auto Projected = lifetimeLocals(Code, Body, Proof, Placed, References,
+                                        Indent, Frame))
+      return Projected;
   }
   const bool Address = Fills != Exposures;
   if (Exact && Offset && !Jumps && Known == Fields.size() &&
@@ -1808,13 +1682,21 @@ bool visitFrames(Text Source, const StackProof &Proof, Visitor Visit) {
   Scope Body;
   size_t Depth = 0, Function = 0, Open = 0, Candidates = 0;
   bool ProofUsed = false;
+  Body.Lifetimes = hasLifetimes(Proof);
   Token T;
   while (Lex.next(T)) {
     const auto Name = T.text(Source);
     if (Name == "{") {
-      if (Depth++ == 0)
+      if (Depth++ == 0) {
         Function = T.Begin;
-      else if (Depth == 2)
+        if (Body.Lifetimes && Body.Names.size() >= 2) {
+          const auto Tag = Body.Names.back().text(Source);
+          const auto Kind = Body.Names[Body.Names.size() - 2].text(Source);
+          if (Body.RecordTypes.contains(Tag) &&
+              (Kind == "struct" || Kind == "union"))
+            Body.DefinedRecords.insert(Tag);
+        }
+      } else if (Depth == 2)
         Open = T.Begin;
     } else if (Name == "}") {
       if (!Depth)
@@ -1863,7 +1745,9 @@ bool visitFrames(Text Source, const StackProof &Proof, Visitor Visit) {
   }
   return Depth == 0 && Lex.complete();
 }
-} // namespace
+} // namespace stack
+
+using namespace stack;
 
 bool isStackDeclaration(Text First, Text Last) {
   return declaration(First, Last).has_value();

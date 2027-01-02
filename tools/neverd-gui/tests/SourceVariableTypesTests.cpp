@@ -632,6 +632,10 @@ private slots:
           return Saved;
         })(),
         30000);
+    // Close asks about journaled edits too. Finish saving this temporary
+    // project before closing it without an interactive confirmation.
+    Session.save();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.dirty(), 30000);
     Session.closeFile();
     Window.close();
   }
@@ -841,6 +845,8 @@ private slots:
           return Saved;
         })(),
         30000);
+    Session.save();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.dirty(), 30000);
     Session.closeFile();
     Window.close();
   }

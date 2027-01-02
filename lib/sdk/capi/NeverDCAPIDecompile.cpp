@@ -19,6 +19,7 @@
 #include "InstructionFlow.h"
 #include "LLVMFunctionView.h"
 #include "LibraryPresentation.h"
+#include "LocalTypesDebugContext.h"
 #include "PartialSource.h"
 #include "ProcessorImage.h"
 #include "SessionImpl.h"
@@ -1816,29 +1817,6 @@ static void writeCallSites(llvm::json::OStream &J, const LowFunc *Low,
   });
 }
 
-llvm::StringRef objectKind(SourceFrameObject::Kind K) {
-  using Kind = SourceFrameObject::Kind;
-  switch (K) {
-  case Kind::Handle:
-    return "handle";
-  case Kind::UnicodeString:
-    return "unicode";
-  case Kind::WideBuffer:
-    return "wide";
-  case Kind::WideView:
-    return "wide_view";
-  case Kind::PointerOutput:
-    return "pointer_output";
-  case Kind::LinuxX64Stat:
-    return "linux_x64_stat";
-  case Kind::ByteOutput:
-    return "byte_output";
-  case Kind::Word:
-    return "word";
-  }
-  llvm_unreachable("unknown source frame object");
-}
-
 // On Win64, all-zero ordinary pointers can be assigned 0. Use the actual
 // natural layout of the emitted local definition, not display paths. Even
 // adjacent names need not cover adjacent bytes.
@@ -1894,7 +1872,7 @@ void writeFrameViews(llvm::json::OStream &J, const MedFunc &Func,
     J.attributeArray("objects", [&] {
       for (const auto &Object : Objects)
         J.object([&] {
-          J.attribute("kind", objectKind(Object.Type));
+          J.attribute("kind", llvm::StringRef(frameObjectKind(Object.Type)));
           J.attribute("offset", Object.Offset);
         });
     });
@@ -1943,6 +1921,13 @@ void writeFrameProof(llvm::json::OStream &J, const Session &S,
   };
   auto Objects =
       sourceFrameObjects(*Func, S.Img, S.PipeResult.CallUserPrototypes.get());
+  if (llvm::any_of(Objects,
+                   [](const auto &O) {
+                     return O.Type == SourceFrameObject::Kind::GuardedSize;
+                   }) &&
+      (!S.LocalTypesDbg || !Source.Map->LocalTypes ||
+       !S.LocalTypesDbg->supportsFrameLifetimes(Func->Entry, Objects)))
+    Objects.clear();
   std::optional<SourceFrameSuffix> Suffix;
   std::optional<SourceFrameAlignment> Whole;
   if (!Func->CallInfos.empty()) {

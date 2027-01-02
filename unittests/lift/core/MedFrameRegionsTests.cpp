@@ -2451,6 +2451,194 @@ struct KernelBorrows {
   }
 };
 
+// Only four slots, in a different order from either C writer's choice.
+// A borrowed ULONG is live at +4 until its reloaded zero edge. The in/out
+// size then owns the entire word. Neither a name nor a call count proves it.
+struct LifetimeBorrows : KernelBorrows {
+  MedVar Low, High, Translated, Initial;
+  size_t Carrier, Write, Reload, Link = 0;
+  static MedVar u32(unsigned V) { return MedVar::makeConst(V, 4); }
+
+  explicit LifetimeBorrows(bool Invert = false, int64_t Shift = 0,
+                           bool Attributes = false) {
+    const auto Begin = (Attributes ? -144 : -72) - Shift;
+    F.moveStack((Attributes ? -248 : -168) - Shift);
+    F.Func.ObjectRegions = FrameObjects{{{Begin, -40 - Shift}}};
+    Translated = F.place(-72 - Shift);
+    const auto Base = F.place(-64 - Shift);
+    Low = F.place(-56 - Shift);
+    High = F.place(-52 - Shift);
+    const auto Section = F.place(-48 - Shift);
+
+    if (Attributes) {
+      const auto Name = F.place(Begin + 56);
+      const auto Literal = MedVar::makeConst(
+          Constants, 8, ConstantAddressProvenance::DataAddress);
+      pass("RtlInitUnicodeString", {Name, Literal});
+      F.store(F.place(Begin + 8), u32(48));
+      F.store(F.place(Begin + 16), number(0));
+      F.store(F.place(Begin + 24), Name);
+      Link = F.Func.Blocks[0].Ops.size() - 1;
+      F.store(F.place(Begin + 32), u32(0));
+      F.store(F.place(Begin + 40), number(0));
+      F.store(F.place(Begin + 48), number(0));
+      const auto Handle = F.place(Begin);
+      const auto Object = F.place(Begin + 8);
+      pass("ZwOpenSection", {Handle, u32(0), Object});
+    }
+
+    Initial = F.load(First, 4);
+    F.store(High, Initial);
+    F.store(Low, u32(19));
+    F.load(Low, 4);
+    outgoing(4, Translated);
+    Carrier = F.Func.Blocks[0].Ops.size() - 1;
+    pass("HalTranslateBusAddress",
+         {number(1), number(2), number(3), High, Translated});
+    Image.Imports.back().Module = "HAL.dll";
+    // Like an actual prototype-bound call with only four register operands.
+    F.Func.Blocks[0].Ops.back().NumInputs = 5;
+    F.block({0});
+    F.store(Low, F.load(Second, 4));
+    Write = F.Func.Blocks[1].Ops.size() - 1;
+    const auto Observed = F.load(High, 4);
+    Reload = F.Func.Blocks[1].Ops.size() - 1;
+    const auto Test = F.add(Invert ? NdOp::INT_NOTEQUAL : NdOp::INT_EQUAL,
+                            F.value(1), {Observed, u32(0)});
+    F.add(NdOp::COND_BR, none(), {number(0), Test});
+    F.block({1});
+    F.load(Translated, 4);
+    F.block({1});
+    F.Func.Blocks[1].Ops.back().Inputs[0] =
+        number(F.Func.Blocks[Invert ? 2 : 3].StartAddr);
+
+    F.store(Base, number(0));
+    F.store(Section, F.load(Translated));
+    outgoing(9, u32(4));
+    outgoing(8, u32(0));
+    outgoing(7, u32(1));
+    outgoing(6, Low);
+    outgoing(5, Section);
+    outgoing(4, number(0));
+    pass("ZwMapViewOfSection", {First, Second, Base, number(0), number(0),
+                                Section, Low, u32(1), u32(0), u32(4)});
+  }
+};
+
+TEST(SourceFrameObjects, AReloadedZeroGuardSeparatesTwoLifetimes) {
+  using K = SourceFrameObject::Kind;
+  for (const bool Invert : {true, false}) {
+    LifetimeBorrows B(Invert, Invert ? 64 : 0);
+    const auto Parts = B.objects();
+    ASSERT_EQ(Parts.size(), 4u);
+    EXPECT_EQ(Parts[0].Type, K::LargeInteger);
+    EXPECT_EQ(Parts[1].Type, K::Pointer);
+    EXPECT_EQ(Parts[2].Type, K::GuardedSize);
+    EXPECT_EQ(Parts[2].Offset, 16);
+    EXPECT_EQ(Parts[3].Type, K::LargeInteger);
+    EXPECT_EQ(Parts[3].Offset, 24);
+  }
+}
+
+TEST(SourceFrameObjects, LifetimeBorrowsRespectExplicitPrototypes) {
+  LifetimeBorrows B;
+  const auto &Func = B.F.Func;
+  const auto WithOverride = [&](va_t Address) {
+    return sourceFrameObjects(Func, B.Image, {Address});
+  };
+  EXPECT_EQ(WithOverride(Entry + 0x100).size(), 4u);
+  EXPECT_TRUE(WithOverride(Func.Entry).empty());
+  for (const auto &C : Func.CallInfos)
+    EXPECT_TRUE(WithOverride(C.TargetAddr).empty());
+
+  // An override can be attached to the import slot or the bound veneer.
+  auto &Call = B.F.Func.CallInfos.front();
+  const va_t Slot = Call.TargetAddr;
+  const va_t Stub = Entry + 0x80;
+  ASSERT_TRUE(B.Image.recordImportStub(Stub, 0));
+  Call.IsIndirect = false;
+  Call.TargetAddr = Stub;
+  auto &Op = B.F.Func.Blocks[Call.BlockId].Ops[Call.OpIdx];
+  Op.Opcode = NdOp::CALL;
+  Op.Inputs[0] = number(Stub);
+  ASSERT_EQ(B.objects().size(), 4u);
+  EXPECT_TRUE(WithOverride(Stub).empty());
+  EXPECT_TRUE(WithOverride(Slot).empty());
+}
+
+TEST(SourceFrameObjects, AStaleHighHalfOrUnprovedPathRetainsStorage) {
+  EXPECT_TRUE(LifetimeBorrows(false, 1).objects().empty());
+  const auto Reject = [](auto Change) {
+    LifetimeBorrows B;
+    Change(B, B.F.Func.Blocks[1].Ops);
+    EXPECT_TRUE(B.objects().empty());
+  };
+  Reject([](auto &B, auto &Ops) { Ops[B.Reload + 1].Inputs[0] = B.Initial; });
+  Reject([](auto &B, auto &Ops) {
+    Ops[B.Reload + 1].Inputs[1] = LifetimeBorrows::u32(1);
+  });
+  Reject([](auto &B, auto &Ops) {
+    Ops.back().Inputs[0] = number(B.F.Func.Blocks[2].StartAddr);
+  });
+  Reject([](auto &B, auto &Ops) { Ops[B.Reload].SourceObserved = true; });
+  Reject([](auto &B, auto &Ops) { Ops[B.Write].Inputs[1].Size = 8; });
+  Reject([](auto &B, auto &) {
+    B.F.Func.Blocks[3].Preds.push_back(2);
+    B.F.Func.Blocks[2].Succs.push_back(3);
+  });
+  Reject([](auto &B, auto &) { B.F.load(B.High, 4); });
+  Reject([](auto &B, auto &) { B.F.store(B.High, LifetimeBorrows::u32(0)); });
+  Reject([](auto &B, auto &) { B.F.load(B.Low); });
+  Reject([](auto &B, auto &) { B.F.store(First, B.High); });
+  Reject([](auto &B, auto &) { B.F.load(B.F.plus(B.Low, First), 4); });
+  Reject([](auto &B, auto &) { B.Image.Imports.front().Module = "other.dll"; });
+  Reject([](auto &B, auto &) {
+    B.F.Func.Blocks[0].Ops[B.Carrier].Inputs[1] = B.High;
+  });
+  Reject([](auto &B, auto &) {
+    B.F.Func.CallInfos.front().StackArgumentOffsets[0] = 8;
+  });
+  Reject([](auto &B, auto &) { B.F.Func.CallInfos.back().Args[6] = B.High; });
+}
+
+TEST(SourceFrameObjects, EmbeddedDescriptorLinksStayWithinTheVerifiedRecord) {
+  using K = SourceFrameObject::Kind;
+  LifetimeBorrows B(false, 16, true);
+  const auto Parts = B.objects();
+  ASSERT_EQ(Parts.size(), 7u);
+  EXPECT_EQ(Parts[0].Type, K::Pointer);
+  EXPECT_EQ(Parts[1].Type, K::ObjectAttributes);
+  EXPECT_EQ(Parts[1].Offset, 8);
+  EXPECT_EQ(Parts[2].Type, K::UnicodeString);
+  EXPECT_EQ(Parts[2].Offset, 56);
+  EXPECT_EQ(Parts[5].Type, K::GuardedSize);
+  EXPECT_EQ(Parts[5].Offset, 88);
+  auto &Link = B.F.Func.Blocks[0].Ops[B.Link];
+  const auto Original = Link.Inputs[1];
+  Link.Inputs[1] = B.Translated;
+  EXPECT_TRUE(B.objects().empty());
+  Link.Inputs[1] = Original;
+  Link.Inputs[1].Size = 4;
+  EXPECT_TRUE(B.objects().empty());
+  Link.Inputs[1] = Original;
+  B.F.load(Link.Inputs[0]); // An independent observer of the retained link.
+  EXPECT_TRUE(B.objects().empty());
+}
+
+TEST(SourceFrameObjects, OnlyADeadLowRegisterMirrorMayBeIgnored) {
+  LifetimeBorrows B;
+  auto LowView = reg(B.F.Values++, x86reg::RCX, 1);
+  LowView.Size = 4;
+  B.F.add(NdOp::SUBBYTES, LowView, {B.High, LifetimeBorrows::u32(0)});
+  ASSERT_EQ(B.objects().size(), 4u);
+  auto &Mirror = B.F.Func.Blocks.back().Ops.back();
+  Mirror.SourceObserved = true;
+  EXPECT_TRUE(B.objects().empty());
+  Mirror.SourceObserved = false;
+  B.F.store(First, LowView);
+  EXPECT_TRUE(B.objects().empty());
+}
+
 struct NameBorrows : KernelBorrows {
   MedVar Handle, Buffer;
 
