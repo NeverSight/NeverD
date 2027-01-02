@@ -5445,6 +5445,13 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 同时指定 `--backend` 和 `--memory-ops`，脚本会调用镜像中的 `memset`、`memcpy`、`memmove` 和 `memcmp`。四个符号都必须能解析。检查覆盖零长度、未对齐地址、大块清零、两个方向的重叠移动和无符号字节比较。脚本核对整个缓冲区及两端未写入区域，检查返回指针和比较结果的符号。`memory_ops` 按函数给出调用次数。
 
+为 i386、x86-64 或 arm64 镜像同时指定 `--backend` 和 `--snprintf`，需要能解析[两个格式化函数](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L2772-L2823)。`formatted_output` 分别统计 28 次 `snprintf` 和 28 次 `scnprintf` 调用。前者返回完整输出所需的字节数，后者返回实际写入的字节数，均不含结束符。检查覆盖零容量、截断、动态宽度和精度、整数提升与 64 位参数，并逐次核对整个目标缓冲区及两个输入缓冲区。i386 使用 `linux_kernel_i386_cdecl`。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --snprintf /images/kernel
+```
+
 同时指定 `--backend` 和 `--byte-search`，脚本会调用镜像中的 `memchr`、`memchr_inv` 和 `memscan`，能解析 `bcmp` 时还会验证二进制相等性。检查覆盖首个匹配或不同字节、零长度、未命中时的指针、未对齐缓冲区和内嵌零字节之后的差异。每次调用都核对整个输入区保持不变。
 
 `byte_search.entries` 和 `byte_search.calls` 分别给出地址和调用次数。`byte_search.memscan_low_byte` 表示 `memscan` 比较前是否把第二个参数缩为一个字节。脚本先用大于 255 的正值探测，再用 32 位负值交叉核对，无须提前指定 GKI 版本。

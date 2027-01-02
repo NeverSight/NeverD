@@ -9232,6 +9232,21 @@ directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
 
+Use `--snprintf` with `--backend` on an i386, x86-64 or arm64 image
+that exposes both [formatters](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L2772-L2823).
+The `formatted_output` result counts 28 calls to each function. For
+`snprintf` the expected length is the full output length. For `scnprintf`
+it is the number of bytes actually stored, excluding the terminator.
+The checks include zero capacity, truncation, dynamic width and precision,
+promoted integers and 64-bit pairs. They compare the entire destination
+and both input buffers after each call. On i386 the verifier selects
+`linux_kernel_i386_cdecl`.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --snprintf /images/kernel
+```
+
 Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
 `memscan` in the image. The script also calls `bcmp` when it can resolve
 that symbol. It checks the first matching or differing byte, zero-length
