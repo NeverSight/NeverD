@@ -19395,6 +19395,11 @@ roots, and every relocated alternative. Check both the fallback and
 patched barrier after ERET. An interior BL must not introduce a new C
 call or an edge to an unreachable parking loop.
 
+In `NeverDArm64LinuxKallsyms`, `check_embedded_scalar_calls` varies the
+second callee between a void parameter list and one integer parameter.
+Check both calls in HighC, LLVMC and LLVMC at O0. The first must still
+execute when the second does not consume its result in X0.
+
 For accesses covered by exception tables, compare HighC, LLVMC and
 LLVMC at O0 on both the success and forced-fault paths. Verify the
 destination register, the fault-code register, memory updates and the

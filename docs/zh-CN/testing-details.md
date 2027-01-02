@@ -1746,6 +1746,10 @@ MainActor 测试数据检查完整的固定元数据与静态表流程，拒绝�
 
 ## ARM64 Linux 内核入口测试
 
+`NeverDArm64LinuxKallsyms` 的 `check_embedded_scalar_calls` 分别将第二个函数声明为
+无参或接受一个整数。对照 HighC 和 LLVMC（含 O0）的两处调用：即便后者不使用
+X0 中的结果，前一次调用也必须执行。
+
 `check_kernel_termination` 用同名的强全局、局部和弱符号检查调用后继。
 `check_kernel_sve_context` 与 `check_vector_state_variants` 分别核对寄存器回放、
 参数个数、传输方向和版本。加载 P0 后若实际执行 `WRFFR P1`，不得赋予来宾恢复

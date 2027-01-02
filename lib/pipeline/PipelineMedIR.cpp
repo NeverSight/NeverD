@@ -2513,6 +2513,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
             return;
         const auto It = SourceEntryHints.emplace(Entry, std::move(*Hint)).first;
         SourceHints.emplace(Entry, &It->second);
+        // The checked scalar declaration also describes direct callers.
+        // Without the target, a preceding call's result in X0 can become
+        // an argument even when the selected definition takes none.
+        if (!Opts.SourceCalleeTypeHints.contains(Entry))
+          BTF.CallTargets.insert(Entry);
         if (llvm::any_of(It->second.Parameters, [](const auto &P) {
               return P.Location.ValueBytes == 1 || P.Location.ValueBytes == 2;
             })) {

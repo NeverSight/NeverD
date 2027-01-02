@@ -6920,6 +6920,43 @@ def check_mmio_trace_calls(neverd, folder):
                     assert re.search(r"\breturn (?:0x7|7);", src), src
 
 
+def check_embedded_scalar_calls(neverd, folder):
+    # The first call leaves its result in X0. Only the second declaration
+    # says whether it consumes that value. Keep the first call either way.
+    caller, query, done, btf = 0x800, 0x900, 0xa00, 0xc00
+    base = 0x640000
+    path = folder / "scalar-calls.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}",
+            "--no-debug"]
+    for uses_value in (False, True):
+        table = scalar_btf([
+            ("int", 1 << 24, 4, 0x01000020),
+            (0, 13 << 24, 0), (0, 13 << 24, 1),
+            (0, 13 << 24 | 1, 0, "value", 1),
+            ("poll_once", 12 << 24 | 1, 2),
+            ("get_status", 12 << 24 | 1, 3),
+            ("signal_done", 12 << 24 | 1, 4 if uses_value else 2),
+        ])
+        symbols = [(caller, "Tpoll_once"), (query, "Tget_status"), (done, "Tsignal_done"),
+                   (0xb00, "Tnext_func"), (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+                   (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+        data = make_image(0x1800, extra_symbols=symbols, modern_kallsyms=True)
+        data[btf:btf + len(table)] = table
+        struct.pack_into("<5I", data, caller, PUSH_LR, branch(caller + 4, query) | 1 << 31,
+                         branch(caller + 8, done) | 1 << 31, POP_LR, RET)
+        struct.pack_into("<2I", data, query, 0x528000e0, RET)  # mov w0, #7
+        struct.pack_into("<2I", data, done, 0x2a0003e8 if uses_value else BTI, RET)
+        path.write_bytes(data)
+        for src in kernel_sources(neverd, opts, base + caller, folder / "scalar-calls.c"):
+            arg = "int32_t" if uses_value else "void"
+            assert "int32_t get_status(void);" in src, src
+            assert f"void signal_done({arg});" in src, src
+            body = src.split("poll_once(", 1)[1]
+            assert body.count("get_status()") == body.count("signal_done(") == 1, src
+            assert ("signal_done();" in body) != uses_value, src
+            assert "__builtin_trap" not in body, src
+
+
 def check_btf_call_joins(neverd, folder):
     # A successful status and an optional cleanup both leave a physical
     # X0 in the epilogue. Only the caller's own declaration says it is void.
@@ -14503,6 +14540,7 @@ def main():
             check_embedded_parameters(args.neverd, Path(directory))
             check_kcfi_definitions(args.neverd, Path(directory))
             check_receiver_call(args.neverd, Path(directory))
+            check_embedded_scalar_calls(args.neverd, Path(directory))
             check_kernel_entry_prototypes(args.neverd, Path(directory))
             check_initcall_links(args.neverd, Path(directory))
             check_cfi_scalar_groups(args.neverd, Path(directory))

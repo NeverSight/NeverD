@@ -32940,8 +32940,13 @@ all argument registers.
 An unused parameter alone gives no such evidence. The complete byte type
 `signed char` keeps its explicit sign in older tables without encoding
 flags. Pointers carry no inferred record layout. MedIR expands these
-declarations for requested entries and their direct calls. Fast keeps
-the register widths, signed results, pointer results and incoming names.
+declarations for requested entries and their direct calls. A checked
+fixed signature also governs the call when the callee body is selected.
+For example, a preceding call can leave a status in X0. Keep the call
+that produced the status, but pass it on only if the next declaration
+takes an argument. A callee-specific override still takes precedence.
+
+Fast keeps register widths, signed results, pointer results and incoming names.
 It preserves an integer parameter's sign when the same register keeps
 that value at its declared width. Logical shifts and callers reading the
 bits of a narrower signed result use unsigned casts where needed. Pointer
