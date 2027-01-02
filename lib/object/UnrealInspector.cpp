@@ -46,19 +46,50 @@ struct APISymbol {
   StringLiteral ID, Feature, Name, QualifiedName, Prefix, ItaniumPrefix;
 };
 
+struct GlobalSymbol {
+  StringLiteral ID, Feature, Name, QualifiedName, Type, MSVCSymbol,
+      ItaniumSymbol, MachOSymbol;
+};
+
 #ifdef NEVERD_UNREAL_DATABASE
 #include "UnrealDatabase.inc"
 #else
 constexpr ArrayRef<VersionDefault> Defaults;
 constexpr ArrayRef<Fingerprint> Files;
 constexpr ArrayRef<APISymbol> APISymbols;
+constexpr ArrayRef<GlobalSymbol> GlobalSymbols;
 #endif
 
 } // namespace
 
+static std::optional<json::Object> globalSymbolEvidence(StringRef Symbol,
+                                                        StringRef Lane,
+                                                        bool Itanium) {
+  for (const auto &Record : GlobalSymbols) {
+    const StringLiteral &Spelling =
+        Itanium ? Record.ItaniumSymbol : Record.MSVCSymbol;
+    if (Symbol != Spelling)
+      continue;
+    std::string Match = Lane.str();
+    if (StringRef(Match).ends_with("_prefix"))
+      Match = Match.substr(0, Match.size() - (sizeof("_prefix") - 1)) +
+              "_symbol";
+    return json::Object{{"id", Record.ID.str()},
+                        {"feature", Record.Feature.str()},
+                        {"name", Record.Name.str()},
+                        {"qualified_name", Record.QualifiedName.str()},
+                        {"symbol_kind", "global"},
+                        {"type", Record.Type.str()},
+                        {"match", std::move(Match)}};
+  }
+  return std::nullopt;
+}
+
 static std::optional<json::Object> apiSymbolEvidence(StringRef Symbol,
                                                      StringRef Lane,
                                                      bool Itanium) {
+  if (auto Evidence = globalSymbolEvidence(Symbol, Lane, Itanium))
+    return Evidence;
   for (const auto &Record : APISymbols) {
     const StringLiteral &Prefix = Itanium ? Record.ItaniumPrefix : Record.Prefix;
     if (!Symbol.starts_with(Prefix))
@@ -67,6 +98,7 @@ static std::optional<json::Object> apiSymbolEvidence(StringRef Symbol,
                         {"feature", Record.Feature.str()},
                         {"name", Record.Name.str()},
                         {"qualified_name", Record.QualifiedName.str()},
+                        {"symbol_kind", "function"},
                         {"match", Lane.str()}};
   }
   return std::nullopt;
