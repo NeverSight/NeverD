@@ -1838,7 +1838,8 @@ TEST(FastPrototype, UnusedKernelSecondArgumentDoesNotReadThePreviousResult) {
       {Entry + 72, "forward"}};
   constexpr uint32_t Nop = 0xd503201f, Five = 0x528000a0, Ret = 0xd65f03c0;
   const auto Fixture = [&](uint32_t First, uint32_t Second, uint32_t Use,
-                           uint32_t Exit, bool Declared) {
+                           uint32_t Exit, bool Declared,
+                           uint32_t Start = 0x0b020000u) {
     uint8_t Code[80]{};
     size_t Offset = 0;
     for (uint32_t W :
@@ -1850,7 +1851,7 @@ TEST(FastPrototype, UnusedKernelSecondArgumentDoesNotReadThePreviousResult) {
           // notify: mov w1, #9; mov w0, #7; ret
           0x52800121u, 0x528000e0u, Ret,
           // consume: add w0, w0, w2; ...; ret or tail call
-          0x0b020000u, Use, Exit,
+          Start, Use, Exit,
           // forward: add w0, w0, w1; ret
           0x0b010000u, Ret}) {
       writeLE<uint32_t>(Code + Offset, W);
@@ -1906,6 +1907,33 @@ TEST(FastPrototype, UnusedKernelSecondArgumentDoesNotReadThePreviousResult) {
       const auto Printed = fasttest::decompile(Reads, Functions);
       EXPECT_EQ(Printed.find("/* unused */"), std::string::npos) << Printed;
       expectHas(Printed, "caller", {"__second_result()"});
+    }
+    if (Declared) {
+      // cbz w0, done; bl consume; done: ret. Only the recursive
+      // declaration asks for w1. Change the test to w1 to observe it.
+      const auto Recursive = [&](uint32_t Condition) {
+        return fasttest::decompile(
+            Fixture(Five, Nop, 0x97ffffffu, Ret, true, Condition), Functions);
+      };
+      const auto Unobserved = Recursive(0x34000040u);
+      expectHas(Unobserved, "caller", {"bridge();", "/* unused */"});
+      EXPECT_EQ(Unobserved.find("__second_result"), std::string::npos)
+          << Unobserved;
+      // A path to a different function that reads x1 keeps it live.
+      const auto Forward = Recursive(0x34000060u);
+      expectHas(Forward, "caller", {"__second_result()"});
+      const auto Explicit = fasttest::decompile(
+          Fixture(Five, 0x52800161u, 0x97ffffffu, Ret, true, 0x34000040u),
+          Functions);
+      expectHas(Explicit, "caller", {"consume(5, 0xb, 3)"});
+      auto Patched = Fixture(Five, Nop, 0x97ffffffu, Ret, true, 0x34000040u);
+      Patched.BytePatchRanges.emplace_back(Entry + 60, 4);
+      const auto EditedBody = fasttest::decompile(Patched, Functions);
+      EXPECT_EQ(EditedBody.find("/* unused */"), std::string::npos)
+          << EditedBody;
+      const auto Observed = Recursive(0x34000041u);
+      expectHas(Observed, "caller", {"__second_result()"});
+      EXPECT_EQ(Observed.find("/* unused */"), std::string::npos) << Observed;
     }
     Image.BytePatchRanges.emplace_back(Entry + 60, 4);
     const auto Edited = fasttest::decompile(Image, Functions);

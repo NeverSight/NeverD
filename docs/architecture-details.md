@@ -33733,6 +33733,14 @@ indirect slot prevents this inference. The result register can also
 pass through unchanged. For x0 require a new assignment before the first
 direct call in the entry block.
 
+A recursive call can make x1 appear live solely because the callback's
+own declaration includes it. Before treating x1 as a previous call's
+second result, recheck the callback without that implicit input on its
+direct self calls. A real read of x1 still counts. For a transfer to a
+different function, require a separate declaration and a complete body
+that both exclude x1. An indirect transfer or a longer forwarding chain
+keeps the result.
+
 Run the unused argument check once no caller needs its summary read
 again. Discovering a non-returning function with no callers can end
 the last round without queuing any work. It must still leave unrelated

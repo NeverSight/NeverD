@@ -143,6 +143,9 @@ struct Summary {
   /// The callback keeps x0 in its own declaration, even when only
   /// a hypothetical return would use the value passed in it.
   bool ContextOnlyForResult = false;
+  /// Ignoring only the implicit x1 input at direct recursive calls
+  /// removes the last read of x1. Other transfers still need checking.
+  bool SecondOnlyToSelf = false;
   /// Whether it saves the argument registers for a variable argument
   /// list, and then how many leading integer argument cells it takes by
   /// name.
@@ -1148,6 +1151,7 @@ private:
   }
 
   bool FailedFloating = false;
+  bool secondOnlyToSelf(const CallFacts &Facts) const;
   void summarize(const CallFacts &Facts, Summary &Out);
   uint8_t unreadKernelInputs(const Summary &Out,
                              const CalleeFacts &Known) const;
@@ -2422,6 +2426,10 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
                         !Out.ResultFloats && Out.SharedAddressesOnly &&
                         isMIPSO32(Image.Arch) && Image.isELF();
     resultSources(Out);
+    if (Facts.CheckKernelCalls && Out.CheckVoidExit && !Out.CallsUnknown &&
+        !Out.Contradicts && (Out.IntegerReads & 2) &&
+        llvm::is_contained(Out.Callees, Entry))
+      Out.SecondOnlyToSelf = secondOnlyToSelf(Facts);
     // A resumable WARN is a real exit path. Its variadic logger leaves
     // no result in x0. Require the embedded warning entry for each call
     // and an independent path carrying the incoming x0 to the return.
@@ -2981,6 +2989,33 @@ uint8_t Worker::unreadKernelInputs(const Summary &Out,
     }
   }
   return static_cast<uint8_t>(Unused);
+}
+
+bool Worker::secondOnlyToSelf(const CallFacts &Facts) const {
+  const auto Entry = Function.Entry;
+  const auto *Known = Facts.stated(Entry);
+  constexpr unsigned X1 = 1u << 1;
+  if (!Known || !Known->ArgumentsKnown || Known->Variadic ||
+      Known->Arguments.Integers < 2 || (Known->Arguments.Skipped & X1) ||
+      Graph.Entry == NoBlock || Function.OverlappingStreams)
+    return false;
+  // The declaration can make an unchanged register live through its own
+  // callback. Reread only this body with that one use omitted. Retain the
+  // actual declaration, instruction reads and all other call arguments.
+  auto Self = *Known;
+  Self.Arguments.Skipped |= X1;
+  const auto Lookup = [&](va_t Target) -> const CalleeFacts * {
+    return Target == Entry ? &Self : Facts.find(Target, false);
+  };
+  CallFacts Probe;
+  Probe.Stated = Lookup;
+  Probe.Later = Facts.Later;
+  FunctionFlow Check(Registers, Values, &Image);
+  Check.setReturns(Known->Stated->Returns == StatedFunction::Result::Nothing,
+                   Known);
+  Check.analyze(Graph, Body, &Probe, Entry);
+  return !(Check.integerReads(Graph) & X1) &&
+         !Check.liveIn(Graph.Entry, Registers.IntegerArguments[1]);
 }
 
 void Worker::summarize(const CallFacts &Facts, Summary &Out) {
@@ -8626,12 +8661,38 @@ llvm::Error run(const BinaryImage &Image,
         return false;
       const auto &Receiver = Summaries[It->second];
       constexpr unsigned X1 = 1u << 1;
-      return Receiver.CheckVoidExit && !Receiver.CallsUnknown &&
-             !(Receiver.IntegerReads & X1) &&
-             llvm::none_of(Receiver.Forwards,
-                           [](const auto &F) { return F.Positions & X1; }) &&
-             llvm::none_of(Receiver.LaterPasses,
-                           [](const auto &L) { return L.From & X1; });
+      if (!Receiver.CheckVoidExit || Receiver.CallsUnknown ||
+          llvm::any_of(Receiver.LaterPasses,
+                       [](const auto &L) { return L.From & X1; }))
+        return false;
+      const bool Self =
+          Receiver.SecondOnlyToSelf && Prepared->kernelDeclaration(Facts, P.To);
+      if ((Receiver.IntegerReads & X1) && !Self)
+        return false;
+      for (const auto &F : Receiver.Forwards) {
+        if (!(F.Positions & X1))
+          continue;
+        if (!Self || F.ThroughSlot)
+          return false;
+        if (F.Target == P.To)
+          continue;
+        // A different destination must independently exclude x1 in both
+        // its signature and its body. Do not assume a cycle is harmless.
+        const auto *Next = Prepared->kernelDeclaration(Facts, F.Target);
+        const auto J = IndexOf.find(F.Target);
+        if (!Next || Next->Variadic || Next->Arguments.Integers >= 2 ||
+            J == IndexOf.end())
+          return false;
+        const auto &Body = Summaries[J->second];
+        if (!Body.CheckVoidExit || Body.CallsUnknown || Body.Contradicts ||
+            (Body.IntegerReads & X1) ||
+            llvm::any_of(Body.Forwards,
+                         [](const auto &G) { return G.Positions & X1; }) ||
+            llvm::any_of(Body.LaterPasses,
+                         [](const auto &L) { return L.From & X1; }))
+          return false;
+      }
+      return true;
     };
     // A result passed on where the callee takes the argument, or may: one
     // nothing is known of. A call passes the further arguments of one that
