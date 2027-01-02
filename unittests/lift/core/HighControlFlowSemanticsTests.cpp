@@ -1409,6 +1409,85 @@ TEST(HighControlFlowSemantics, SharedCleanupKeepsBothLandingEntries) {
   EXPECT_FALSE(shareLandingPadCopies(Different));
 }
 
+TEST(HighControlFlowSemantics, ShareTheWholeIncomingExceptionAndSelector) {
+  MedVar Object, Kind;
+  Object.Kind = MedVar::EHException;
+  Object.Id = -1;
+  Object.Size = 8;
+  Kind.Kind = MedVar::EHSelector;
+  Kind.Id = -2;
+  Kind.Size = 8;
+  auto Seed = assign(0x1000, 1, 37);
+  Seed.Dst = HighExpr::makeVar(Object);
+  auto Tag = assign(0x1004, 2, 0);
+  Tag.Dst = HighExpr::makeVar(Kind);
+  Tag.Val = local(0);
+  auto Incoming = [](va_t At, int To, const MedVar &From) {
+    auto Copy = assign(At, To, 0);
+    Copy.IsPhiCopy = true;
+    Copy.Val = HighExpr::makeVar(From);
+    return Copy;
+  };
+  HighStmt Pad;
+  Pad.Kind = StmtKind::Block;
+  Pad.Addr = 0x1020;
+  HighFunc F;
+  F.Body = {
+      Seed,
+      Tag,
+      conditional(0x1008, 0x1020),
+      Incoming(0x1010, 1, Object),
+      Incoming(0x1010, 2, Kind),
+      jump(0x1010, 0x1030),
+      Pad,
+      Incoming(0x1024, 1, Object),
+      Incoming(0x1024, 2, Kind),
+      result(0x1030, HighExpr::makeBinop(NdOp::INT_SUB, local(1), local(2)))};
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    if (Reverse) {
+      std::swap(F.Body[3], F.Body[4]);
+      std::swap(F.Body[7], F.Body[8]);
+    }
+    auto After = F;
+    ASSERT_TRUE(shareLandingPadCopies(After));
+    EXPECT_FALSE(shareLandingPadCopies(After));
+    EXPECT_EQ(gotoTargets(After.Body), std::set<va_t>{0x1020});
+    EXPECT_EQ(llvm::count_if(After.Body,
+                             [](const HighStmt &S) { return S.IsPhiCopy; }),
+              2);
+    for (unsigned I : {3u, 4u, 5u})
+      EXPECT_EQ(After.Body[I].Addr, 0x1010u);
+    EXPECT_EQ(After.Body[6].Addr, 0x1020u);
+    for (uint64_t X : {0u, 1u, 7u}) {
+      EXPECT_EQ(execute(F, X, true), 37 - X);
+      EXPECT_EQ(execute(After, X, true), 37 - X);
+    }
+  }
+  // Equal suffixes alone do not justify entering the second pad.
+  auto Different = F;
+  Different.Body[7].Val = HighExpr::makeVar(Object);
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body[3].Dst = local(3);
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body[3].Addr = 0x100c;
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body[7].IsPhiCopy = false;
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  std::swap(Different.Body[7], Different.Body[8]);
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body.insert(Different.Body.begin() + 8, assign(0x1024, 3, 10));
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body[5].GotoTarget = 0x1024;
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+}
+
 TEST(HighControlFlowSemantics, DetachedReturnStaysAfterTheLastExit) {
   HighStmt Anchor;
   Anchor.Kind = StmtKind::Block;
@@ -12422,6 +12501,139 @@ TEST(HighControlFlowSemantics, TailRunningOutOfAnExceptTryIsCopiedInside) {
       for (uint64_t X : {0, 1})
         EXPECT_EQ(execute(F, X), X & 1 ? 1u : 2u) << X;
   }
+}
+
+TEST(HighControlFlowSemantics, AJumpSkipsTheChecksButNotTheProtectedWork) {
+  constexpr va_t Target = 0x1030, End = 0x1050;
+  auto Bit = [](unsigned N) {
+    return HighExpr::makeBinop(NdOp::INT_AND, local(0),
+                               HighExpr::makeConst(N, 8));
+  };
+  auto Build = [&](bool Nested, bool EnterElse) {
+    HighStmt Try;
+    Try.Kind = StmtKind::SEHTry;
+    Try.EHIsReducible = true;
+    Try.EHClauses.emplace_back().Kind = HighEHClauseKind::SEHExcept;
+    Try.EHClauseBodies.emplace_back();
+    auto First = conditional(0x1000, Target);
+    First.Cond = Bit(1);
+    HighStmt Choose;
+    Choose.Kind = StmtKind::IfElse;
+    Choose.Addr = 0x1020;
+    Choose.Cond = Bit(4);
+    HighStmt Label;
+    Label.Kind = StmtKind::Block;
+    Label.Addr = Target;
+    Choose.Body = {Label, assign(0x1034, 1, 40)};
+    Choose.ElseBody = {assign(0x1024, 1, 20)};
+    Choose.ElseBody.front().IsPhiCopy = true;
+    if (EnterElse)
+      std::swap(Choose.Body, Choose.ElseBody);
+    if (Nested) {
+      HighStmt Check;
+      Check.Kind = StmtKind::IfElse;
+      Check.Addr = 0x1010;
+      Check.Cond = Bit(2);
+      Check.Body = {assign(0x1014, 3, 2), Choose};
+      Check.ElseBody = {assign(0x1018, 1, 10)};
+      Check.ElseBody.front().IsPhiCopy = true;
+      Choose = std::move(Check);
+    }
+    auto Copy = assign(0, 2, 0);
+    Copy.Val = local(1);
+    Copy.IsPhiCopy = true;
+    Try.Body = {First, assign(0x1008, 3, 1), Choose, Copy};
+    HighFunc F;
+    F.Body = {
+        assign(0xffc, 3, 0), Try,
+        result(End, HighExpr::makeBinop(NdOp::INT_ADD, local(2), local(3)))};
+    return F;
+  };
+  for (bool Nested : {false, true})
+    for (bool EnterElse : {false, true}) {
+      SCOPED_TRACE(Nested);
+      SCOPED_TRACE(EnterElse);
+      auto F = Build(Nested, EnterElse);
+      ASSERT_TRUE(mergeJumpsIntoNextIfArms(F));
+      size_t Leaves = 0;
+      walkStmts(F.Body, [&](const HighStmt &S) {
+        if (S.Kind != StmtKind::Goto)
+          return;
+        EXPECT_TRUE(S.LeavesTry);
+        EXPECT_EQ(S.GotoTarget, End);
+        ++Leaves;
+      });
+      EXPECT_EQ(Leaves, Nested ? 2u : 1u);
+      for (uint64_t X = 0; X < 8; ++X) {
+        // The bypass runs neither prefix. Each failure keeps just
+        // the work up to its own test, and the common final copy.
+        const auto Last = ((X & 4) != 0) != EnterElse ? 40u : 20u;
+        const auto Want = (X & 1)              ? 40u
+                          : Nested && !(X & 2) ? 11u
+                                               : Last + (Nested ? 2u : 1u);
+        EXPECT_EQ(execute(F, X, /*RequireExactTargets=*/true), Want) << X;
+      }
+    }
+  // At this point the handler no longer jumps to End. Its first
+  // effect still has to be entered by the two newly exposed exits.
+  auto Grouped = Build(true, false);
+  HighStmt Group;
+  Group.Kind = StmtKind::Block;
+  Group.Addr = End;
+  Group.Body = {assign(0, 4, 5), assign(0, 5, 7)};
+  Grouped.Body.insert(Grouped.Body.begin() + 2, Group);
+  Grouped.Body.back().Addr = End + 8;
+  Grouped.Body.back().RetVal =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(2), local(5));
+  ASSERT_TRUE(flattenBlocks(Grouped.Body));
+  ASSERT_EQ(Grouped.Body[2].Addr, End);
+  EXPECT_FALSE(flattenBlocks(Grouped.Body));
+  ASSERT_TRUE(mergeJumpsIntoNextIfArms(Grouped));
+  for (uint64_t X = 0; X < 8; ++X) {
+    const auto Want = (X & 1) ? 40u : !(X & 2) ? 10u : (X & 4) ? 40u : 20u;
+    EXPECT_EQ(execute(Grouped, X, /*RequireExactTargets=*/true), Want + 7) << X;
+  }
+
+  // A direct join needs no artificial assignment. The copied arm
+  // may be on either side of the outer condition.
+  auto Plain = Build(true, true);
+  auto &Protected = Plain.Body[1].Body;
+  std::swap(Protected[2].Body, Protected[2].ElseBody);
+  Protected.pop_back();
+  Plain.Body.back().RetVal = local(1);
+  ASSERT_TRUE(mergeJumpsIntoNextIfArms(Plain));
+  for (uint64_t X = 0; X < 8; ++X) {
+    const auto Want = (X & 1) ? 40u : (X & 2) ? 10u : (X & 4) ? 20u : 40u;
+    EXPECT_EQ(execute(Plain, X, /*RequireExactTargets=*/true), Want) << X;
+  }
+  auto Handler = Build(true, true);
+  Handler.Body[1].EHClauses.front().HandlerVA = Target;
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Handler));
+  auto Duplicate = Build(false, false);
+  Duplicate.Body.front().Addr = Target;
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Duplicate));
+  auto Located = Build(false, false);
+  Located.Body[1].Body.back().Addr = 0x1040;
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Located));
+  auto Missing = Build(false, false);
+  Missing.Body.back().Addr = 0;
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Missing));
+  auto Ambiguous = Build(true, false);
+  Ambiguous.Body.front().Addr = End;
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Ambiguous));
+  auto Shared = Build(true, false);
+  Shared.Body.insert(Shared.Body.begin(), conditional(0xff8, Target));
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Shared));
+  auto Late = Build(false, false);
+  Late.Body[1].Body.back().Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), local(3));
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Late));
+  auto Finally = Build(false, true);
+  Finally.Body[1].EHClauses.front().Kind = HighEHClauseKind::SEHFinally;
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Finally));
+  auto Extra = Build(true, true);
+  Extra.Body[1].Body[2].Body.push_back(assign(0x1038, 3, 7));
+  EXPECT_FALSE(mergeJumpsIntoNextIfArms(Extra));
 }
 
 TEST(HighControlFlowSemantics, JumpIntoTheNextIfArmMergesTheTests) {

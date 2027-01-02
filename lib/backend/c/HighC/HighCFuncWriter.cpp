@@ -1350,8 +1350,8 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
   // survives (for example, a third arm still reads an earlier definition).
   std::string ChoiceLocal;
   if (const auto *Join = finalJoinControl(Func.Body);
-      Join && (Join->Kind == StmtKind::IfElse ||
-               Join->Kind == StmtKind::While)) {
+      Join &&
+      (Join->Kind == StmtKind::IfElse || Join->Kind == StmtKind::While)) {
     const auto &Value = Func.Body.back().RetVal;
     if (Value && Value->Kind == ExprKind::Var &&
         (Value->Var.Kind == MedVar::Temp || Value->Var.Kind == MedVar::Reg))
@@ -8904,11 +8904,21 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   // The printed invokes are ordered by where they sit in memory, so name the
   // lowest pad: the reason then depends on the input alone.
   va_t Unlabelled = 0;
-  for (const HighStmt *Printed : ItaniumInvokesPrinted)
-    if (const va_t Landing = ItaniumInvokes.at(Printed).Landing;
-        Landing && !EmittedLabels.count(Landing) &&
+  for (const HighStmt *Printed : ItaniumInvokesPrinted) {
+    va_t Landing = ItaniumInvokes.at(Printed).Landing;
+    // A private landing either ends here or jumps to a common
+    // cleanup. Only that transfer still needs its label.
+    if (const auto I = ItaniumRelays.find(Landing);
+        I != ItaniumRelays.end() && I->second.Printed) {
+      const auto &Last = I->second.Body.back();
+      if (isNoReturnCallStmt(Last))
+        continue;
+      Landing = Last.GotoTarget;
+    }
+    if (Landing && !EmittedLabels.count(Landing) &&
         (!Unlabelled || Landing < Unlabelled))
       Unlabelled = Landing;
+  }
   if (Unlabelled)
     throw std::invalid_argument(
         "C++ exception flow has no C form: the landing pad at 0x" +

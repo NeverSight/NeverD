@@ -2249,6 +2249,161 @@ TEST(CSourcePresentation, ALoopLatchGuardKeepsTheWorkAtBodyDepth) {
   EXPECT_LT(Both.find("if (ready)"), Both.find("break;")) << Both;
 }
 
+TEST(CSourcePresentation, DistinctJumpEdgesKeepTheirOwnCopies) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x4000;
+  F.Name = "route";
+  F.ReturnType = Word;
+  F.Params = {{"ready", Word}, {"left", Word}, {"right", Word}};
+  HighStmt Test, A, B, First, Second;
+  Test.Kind = StmtKind::IfElse;
+  Test.Cond = flowWord(0, 8, true);
+  auto Yes = flowAssign(flowWord(12), flowWord(1, 8, true));
+  auto No = flowAssign(flowWord(13), flowWord(2, 8, true));
+  Yes.IsPhiCopy = true;
+  Yes.Addr = 0x4020;
+  No.Addr = 0x4030;
+  A.Kind = B.Kind = StmtKind::Goto;
+  First.Kind = Second.Kind = StmtKind::Return;
+  First.Addr = A.GotoTarget = 0x4080;
+  Second.Addr = B.GotoTarget = 0x4090;
+  First.RetVal = flowWord(12);
+  Second.RetVal = flowWord(13);
+  Test.Body = {Yes, A};
+  Test.ElseBody = {No, B};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    F.Body = {Test, First, Second};
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {No.Addr, 0}, No)};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  const auto C = Emit(&Map);
+  EXPECT_EQ(C, Emit());
+  const auto Head = C.find("if (ready)");
+  const auto Left = C.find(" = left;");
+  const auto Right = C.find(" = right;");
+  const auto Jump = C.find("goto L_4080;");
+  const auto Other = C.find("goto L_4090;");
+  ASSERT_NE(Other, std::string::npos) << C;
+  EXPECT_LT(Head, Left) << C;
+  EXPECT_LT(Left, Jump) << C;
+  EXPECT_LT(Jump, Right) << C;
+  EXPECT_LT(Right, Other) << C;
+  EXPECT_EQ(C.find("else"), std::string::npos) << C;
+  EXPECT_EQ(Head - C.rfind('\n', Head), Other - C.rfind('\n', Other)) << C;
+  ASSERT_EQ(Map.Anchors.size(), 1u) << C;
+  EXPECT_LE(Map.Anchors.back().Span.Begin, Right);
+  EXPECT_LT(Right, Map.Anchors.back().Span.End);
+
+  // If only one arm copies a value, guard the other jump.
+  Test.ElseBody = {B};
+  Second.RetVal = flowWord(2, 8, true);
+  const auto Reverse = Emit();
+  EXPECT_EQ(Reverse.find("else"), std::string::npos) << Reverse;
+  EXPECT_LT(Reverse.find("goto L_4090;"), Reverse.find(" = left;")) << Reverse;
+  EXPECT_LT(Reverse.find(" = left;"), Reverse.find("goto L_4080;")) << Reverse;
+  Test.ElseBody = {No, B};
+  Second.RetVal = flowWord(13);
+
+  // An entry from the first edge is not a private pair of copies.
+  Test.Body.back().GotoTarget = No.Addr;
+  const auto Shared = Emit();
+  EXPECT_LT(Shared.find("else"), Shared.find("L_4030:")) << Shared;
+  EXPECT_LT(Shared.find("L_4030:"), Shared.find(" = right;")) << Shared;
+}
+
+TEST(CSourcePresentation, AResultCopyCanStayInsideTheShortExitGuard) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x4000;
+  F.Name = "select_value";
+  F.ReturnType = Word;
+  F.Params = {{"done", Word}, {"ready", Word}, {"fallback", Word}};
+  HighStmt Choose, Next, Work, Value, Result;
+  Choose.Kind = Next.Kind = StmtKind::If;
+  Choose.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, flowWord(0, 8, true));
+  Next.Cond = flowWord(1, 8, true);
+  Work.Kind = StmtKind::Call;
+  Work.CallExpr = HighExpr::makeCall("observe", 0x6000, {});
+  Next.Body = {Work};
+  Value.Kind = Result.Kind = StmtKind::Return;
+  Value.RetVal = HighExpr::makeConst(7, 8);
+  Choose.Body = {Next, Value};
+  auto Copy = flowAssign(flowWord(12), flowWord(2, 8, true));
+  Copy.Addr = 0x4040;
+  Result.RetVal = flowWord(12);
+  Result.Addr = 0x4044;
+  F.Body = {Choose, Copy, Result};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  HighSourceMap Origins = {
+      observeHighStatement(F.Entry, {Copy.Addr, 0}, Copy),
+      observeHighStatement(F.Entry, {Result.Addr, 0}, Result)};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  const auto C = Emit(&Map);
+  EXPECT_EQ(Emit(), C);
+  const auto Head = C.find("if (done)");
+  const auto Saved = C.find(" = fallback;");
+  const auto Guarded = C.find("return ", Head);
+  const auto Check = C.find("if (ready)");
+  ASSERT_NE(Check, std::string::npos) << C;
+  EXPECT_LT(Head, Saved) << C;
+  EXPECT_LT(Saved, Guarded) << C;
+  EXPECT_LT(Guarded, Check) << C;
+  EXPECT_EQ(Head - C.rfind('\n', Head), Check - C.rfind('\n', Check)) << C;
+  ASSERT_EQ(Map.Anchors.size(), 2u) << C;
+  const auto &First = Map.Anchors[0].Span;
+  const auto &Last = Map.Anchors[1].Span;
+  EXPECT_LE(First.Begin, Saved);
+  EXPECT_LT(Saved, First.End);
+  EXPECT_EQ(C.find_first_not_of(" \t", Last.Begin), Guarded);
+
+  // Without the other return the fallback must also run on success.
+  F.Body.front().Body.pop_back();
+  const auto Both = Emit();
+  ASSERT_NE(Both.find(" = fallback;"), std::string::npos) << Both;
+  EXPECT_LT(Both.find("observe();"), Both.find(" = fallback;")) << Both;
+  // Another path can enter at the copy. Preserve that entry.
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = Copy.Addr;
+  F.Body = {Choose, Copy, Result};
+  F.Body.front().Body.front().Body = {Jump};
+  const auto Shared = Emit();
+  EXPECT_LT(Shared.find("if (ready)"), Shared.find("L_4040:")) << Shared;
+  EXPECT_LT(Shared.find("L_4040:"), Shared.find(" = fallback;")) << Shared;
+
+  // Only a real child inherits the test's site. An unlocated sibling
+  // is still a top-level return after it moves inside the new guard.
+  Choose.Addr = 0x4050;
+  Choose.Body.back().RetVal = HighExpr::makeBinop(
+      NdOp::INT_ADD, flowWord(2, 8, true), HighExpr::makeUndef(8));
+  Result.Addr = 0;
+  Result.RetVal = HighExpr::makeBinop(NdOp::INT_ADD, flowWord(2, 8, true),
+                                      HighExpr::makeUndef(8));
+  F.Body = {Choose, Result};
+  const auto Sites = Emit();
+  auto Parent = Sites.find("no recovered semantics at 0x0 ");
+  auto Inside = Sites.find("no recovered semantics at 0x4050 ");
+  ASSERT_NE(Inside, std::string::npos) << Sites;
+  EXPECT_LT(Parent, Sites.find("if (ready)")) << Sites;
+  EXPECT_LT(Sites.find("if (ready)"), Inside) << Sites;
+}
+
 TEST(CSourcePresentation, ALeafReturnStaysWithItsGuardAndKeepsItsOwnSpan) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;
@@ -2365,6 +2520,237 @@ TEST(CSourcePresentation, ShortLoopTransfersKeepTheirOwnSourceSpans) {
   EXPECT_LT(Busy.find("observe(", Busy.find("if (finished)")),
             Busy.find("break;"))
       << Busy;
+}
+
+TEST(CSourcePresentation, NumericAliasesWrapWithoutCrossingTheirArm) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "select";
+  F.ReturnType = Word;
+  F.Params = {{"key", Word}};
+  HighStmt Switch, First, Other;
+  Switch.Kind = StmtKind::Switch;
+  Switch.SwitchExpr = flowWord(0, 8, true);
+  First.Kind = Other.Kind = StmtKind::Return;
+  First.Addr = 0x1004;
+  First.RetVal = HighExpr::makeConst(7, 8);
+  Other.RetVal = HighExpr::makeConst(3, 8);
+  for (unsigned I = 1; I < 24; ++I)
+    Switch.Cases.push_back({I, {}, true});
+  Switch.Cases.push_back({24, {First}});
+  Switch.Cases.push_back({25, {Other}});
+  Switch.DefaultBody = {Other};
+  F.Body = {Switch};
+  HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {First.Addr, 0}, First)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  for (bool Record : {false, true}) {
+    SCOPED_TRACE(Record);
+    CEmitterOptions Options;
+    Options.SourceMap = Record ? &Map : nullptr;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    llvm::StringRef Lines(Text);
+    EXPECT_EQ(Lines.count("case "), 25u) << Text;
+    EXPECT_NE(Text.find("case 1: case 2:"), std::string::npos) << Text;
+    EXPECT_LT(Text.find("return 7;"), Text.find("case 0x19:")) << Text;
+    EXPECT_NE(Text.find("case 0x18:\n"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("case 0x19:\n"), std::string::npos) << Text;
+    if (Record) {
+      ASSERT_EQ(Map.Anchors.size(), 1u);
+      const auto &Span = Map.Anchors.front().Span;
+      ASSERT_LT(Span.Begin, Span.End);
+      ASSERT_LE(Span.End, Text.find("case 0x19:"));
+      EXPECT_EQ(llvm::StringRef(Text).slice(Span.Begin, Span.End).trim(),
+                "return 7;");
+    }
+    while (!Lines.empty()) {
+      auto [Line, Rest] = Lines.split('\n');
+      if (Line.contains("case "))
+        EXPECT_LE(Line.size(), 100u) << Line.str();
+      Lines = Rest;
+    }
+  }
+}
+
+TEST(CSourcePresentation, NamedCasesStaySeparateFromNumericAliases) {
+  const auto Word = NdType::makeInt(4, false);
+  const auto Mode = NdType::makeNamedRecord("Mode", 4);
+  Mode->IsEnum = true;
+  Mode->FieldDisplayNames = {"Strict"};
+  Mode->FieldDisplayOffsets = {3};
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "by_mode";
+  F.ReturnType = Word;
+  F.Params = {{"mode", Mode}};
+  HighStmt Switch, Done;
+  Switch.Kind = StmtKind::Switch;
+  Switch.SwitchExpr = flowWord(0, 4, true);
+  Switch.SwitchExpr->Type = Mode;
+  Done.Kind = StmtKind::Return;
+  Done.RetVal = HighExpr::makeConst(1, 4);
+  Switch.Cases = {
+      {1, {}, true}, {2, {}, true}, {3, {}, true}, {4, {}, true}, {5, {Done}}};
+  F.Body = {Switch, Done};
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS));
+  EXPECT_NE(Text.find("case 1: case 2:\n"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case Strict:\n"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 4: case 5:\n"), std::string::npos) << Text;
+}
+
+TEST(CSourcePresentation, OnlyTheFallthroughArmPublishesItsCopies) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "take";
+  F.ReturnType = Word;
+  F.Params = {{"ready", Word}, {"value", Word}};
+  HighStmt Choose, Yes, Done;
+  Choose.Kind = StmtKind::IfElse;
+  Choose.Cond = flowWord(0, 8, true);
+  Yes.Addr = 0x1004;
+  Yes.Kind = Done.Kind = StmtKind::Return;
+  Yes.RetVal = HighExpr::makeConst(7, 8);
+  auto Copy = flowAssign(flowWord(2), flowWord(1, 8, true));
+  Copy.Addr = 0x1008;
+  Done.RetVal = flowWord(2);
+  Choose.Body = {Yes};
+  Choose.ElseBody = {Copy};
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {Yes.Addr, 0}, Yes),
+                           observeHighStatement(F.Entry, {Copy.Addr, 0}, Copy)};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    F.Body = {Choose, Done};
+    if (Reverse) {
+      F.Body.front().Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Choose.Cond);
+      F.Body.front().Body.swap(F.Body.front().ElseBody);
+    }
+    CSourceMap Map;
+    Map.HighSources = &Origins;
+    const auto Text = Emit(&Map);
+    EXPECT_EQ(Text, Emit());
+    const auto Guard = Text.find("if (ready) return 7;");
+    const auto Set = Text.find(" = value;", Guard);
+    ASSERT_NE(Guard, std::string::npos) << Text;
+    ASSERT_NE(Set, std::string::npos) << Text;
+    EXPECT_EQ(Text.find("else"), std::string::npos) << Text;
+    EXPECT_GT(Text.rfind("return "), Set);
+    ASSERT_EQ(Map.Anchors.size(), 2u) << Text;
+    const auto &Exit = Map.Anchors[0].Span;
+    const auto &Write = Map.Anchors[1].Span;
+    EXPECT_EQ(Exit.Begin, Text.find("return 7;"));
+    EXPECT_LE(Exit.End, Write.Begin);
+    EXPECT_LE(Write.Begin, Set);
+    EXPECT_GT(Write.End, Set);
+  }
+  // Work before the return still belongs to that branch, not the
+  // fallthrough. It cannot be part of a one-line return.
+  HighStmt Before;
+  Before.Kind = StmtKind::Call;
+  Before.CallExpr = HighExpr::makeCall("observe", 0x3000, {});
+  Choose.Body = {Before, Yes};
+  F.Body = {Choose, Done};
+  const auto Together = Emit();
+  EXPECT_EQ(Together.find("if (ready) return 7;"), std::string::npos);
+  const auto At = Together.find("if (ready) {");
+  ASSERT_NE(At, std::string::npos) << Together;
+  EXPECT_LT(Together.find("observe(", At), Together.find("return 7;", At));
+  EXPECT_LT(Together.find("return 7;", At), Together.find(" = value;", At));
+}
+
+TEST(CSourcePresentation, ALocalExitKeepsItsOwnWorkBeforeTheReturn) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "choose";
+  F.ReturnType = Word;
+  F.Params = {{"failed", Word}, {"report", Word}, {"ready", Word}};
+  auto Call = [](const char *Name, va_t Addr) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.CallExpr = HighExpr::makeCall(Name, Addr, {});
+    return S;
+  };
+  HighStmt Branch, Check, Stop, Done;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Cond = flowWord(0, 8, true);
+  Check.Kind = StmtKind::If;
+  Check.Cond = flowWord(1, 8, true);
+  Check.Body = {Call("warn", 0x3000)};
+  Stop.Kind = Done.Kind = StmtKind::Return;
+  Stop.RetVal = HighExpr::makeConst(3, 8);
+  Done.RetVal = HighExpr::makeConst(8, 8);
+  auto Next = Check;
+  Next.Addr = 0x1020;
+  Next.Cond = flowWord(2, 8, true);
+  Next.Body = {Call("commit", 0x3010)};
+  Branch.Body = {Check, Call("cancel", 0x3020), Stop};
+  Branch.ElseBody = {Call("begin_work", 0x3030), Call("prepare", 0x3040), Next,
+                     Call("finish", 0x3050)};
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {Next.Addr, 0}, Next)};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return C;
+  };
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    F.Body = {Branch, Done};
+    if (Reverse) {
+      F.Body.front().Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Branch.Cond);
+      F.Body.front().Body.swap(F.Body.front().ElseBody);
+    }
+    CSourceMap Map;
+    Map.HighSources = &Origins;
+    const auto Text = Emit(&Map);
+    EXPECT_EQ(Text, Emit());
+    const auto Guard = Text.find("\n    if (failed)");
+    ASSERT_NE(Guard, std::string::npos) << Text;
+    const llvm::StringRef Body = llvm::StringRef(Text).drop_front(Guard);
+    EXPECT_TRUE(Body.contains("\n        if (report)")) << Text;
+    EXPECT_EQ(Body.count("cancel("), 1u);
+    EXPECT_EQ(Body.count("warn("), 1u);
+    EXPECT_EQ(Body.count("begin_work("), 1u);
+    EXPECT_LT(Body.find("warn("), Body.find("cancel("));
+    EXPECT_LT(Body.find("cancel("), Body.find("return 3"));
+    EXPECT_LT(Body.find("return 3"), Body.find("\n    begin_work("));
+    EXPECT_LT(Body.find("\n    begin_work("), Body.find("\n    if (ready)"));
+    EXPECT_LT(Body.find("\n    if (ready)"), Body.find("commit("));
+    EXPECT_LT(Body.find("commit("), Body.find("finish("));
+    EXPECT_LT(Body.find("finish("), Body.find("return 8"));
+    EXPECT_FALSE(Body.contains("else")) << Text;
+    ASSERT_EQ(Map.Anchors.size(), 1u);
+    const auto &Span = Map.Anchors.front().Span;
+    const auto At = Text.find("if (ready)");
+    EXPECT_EQ(Text.find_first_not_of(" \t", Span.Begin), At);
+    EXPECT_GT(Span.End, At);
+  }
+
+  // The condition on the local path also contributes work. Do not
+  // turn an equally large arm into a guard just because it ends first.
+  Branch.Body.front().Body.push_back(Call("record", 0x3060));
+  F.Body = {Branch, Done};
+  EXPECT_NE(Emit().find("} else {"), std::string::npos);
+  Branch.Body.pop_back();
+  F.Body = {Branch, Done};
+  EXPECT_NE(Emit().find("} else {"), std::string::npos);
 }
 
 TEST(CSourcePresentation, AShortExitGuardsTheNestedWorkButNotAnElseIf) {

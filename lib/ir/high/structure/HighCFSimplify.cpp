@@ -165,14 +165,14 @@ static bool removeTrivialGotos(std::vector<HighStmt> &Stmts,
   return Changed;
 }
 
-// Both predecessors of a cleanup can save the same incoming exception:
+// Both predecessors of a cleanup can save the same exception and selector:
 //
-//   saved = exception; goto join;
-//   pad: saved = exception;
+//   obj = exception; tag = selector; goto join;
+//   pad: obj = exception; tag = selector;
 //   join: ...
 //
-// Fall through the existing copy. The unwinder still enters at pad. This is
-// not a license to enter a handler which does any additional work.
+// Fall through the existing copies. The unwinder still enters at pad.
+// Match the entire path from pad to join, not just its last assignment.
 bool shareLandingPadCopies(HighFunc &Function) {
   auto &Body = Function.Body;
   auto Incoming = [](const HighStmt &S) {
@@ -191,23 +191,30 @@ bool shareLandingPadCopies(HighFunc &Function) {
   std::optional<LabelStarts> Starts;
   bool Changed = false;
   for (size_t I = 1; I + 2 < Body.size(); ++I) {
-    auto &Jump = Body[I];
-    auto &First = Body[I - 1];
+    const auto &Jump = Body[I];
     if (Jump.Kind != StmtKind::Goto || Jump.LeavesTry || Jump.AbnormalExit ||
-        Jump.NonEntryInstruction || !Jump.Addr || Jump.Addr == InvalidVA ||
-        Jump.Addr != First.Addr || !Incoming(First))
+        Jump.NonEntryInstruction || !Jump.Addr || Jump.Addr == InvalidVA)
       continue;
     size_t Next = I + 1;
     while (Next < Body.size() && Body[Next].Kind == StmtKind::Block &&
            Body[Next].Body.empty())
       ++Next;
-    if (Next + 1 >= Body.size())
+    const va_t Target = Jump.GotoTarget;
+    size_t End = Next;
+    while (End < Body.size() && Body[End].Addr != Target && Incoming(Body[End]))
+      ++End;
+    const size_t Count = End - Next;
+    if (!Count || Count > I || End == Body.size() || Body[End].Addr != Target)
       continue;
-    const auto &Copy = Body[Next];
-    va_t Target = Jump.GotoTarget;
-    if (Target != Body[Next + 1].Addr || Target == Copy.Addr ||
-        !Incoming(Copy) || !Same(First.Dst, Copy.Dst) ||
-        !Same(First.Val, Copy.Val))
+    // Only drop a suffix at the jump's own address. A later label
+    // in that suffix would be a separate entrance into the copies.
+    const size_t First = I - Count;
+    if (!std::equal(Body.begin() + Next, Body.begin() + End,
+                    Body.begin() + First,
+                    [&](const HighStmt &Pad, const HighStmt &Here) {
+                      return Here.Addr == Jump.Addr && Incoming(Here) &&
+                             Same(Here.Dst, Pad.Dst) && Same(Here.Val, Pad.Val);
+                    }))
       continue;
     if (!Starts)
       Starts.emplace(Body);
@@ -215,11 +222,11 @@ bool shareLandingPadCopies(HighFunc &Function) {
       continue;
     // Keep both the original address group and the landing pad. No label
     // is added, moved or removed, so the start counts remain valid.
-    auto Address = First.Addr;
-    First = HighStmt{};
-    First.Addr = Address;
-    Jump = HighStmt{};
-    Jump.Addr = Address;
+    const va_t Address = Jump.Addr;
+    for (size_t K = First; K <= I; ++K) {
+      Body[K] = HighStmt{};
+      Body[K].Addr = Address;
+    }
     Changed = true;
   }
   return Changed;
@@ -2555,8 +2562,18 @@ bool flattenBlocks(std::vector<HighStmt> &Body,
             continue;
           std::vector<HighStmt> Inner = std::move(L[I].Body);
           const va_t Addr = L[I].Addr;
+          // A normal exit from a try also enters its continuation.
+          // Unwrapping a group of edge copies must not lose that entry:
+          // a later __leave needs its address even after the last ordinary
+          // fallthrough jump has been removed.
+          const HighStmt *Prev = I ? &L[I - 1] : nullptr;
+          const bool TryExit =
+              Prev && Prev->Kind == StmtKind::SEHTry && Prev->EHIsReducible &&
+              Prev->EHClauses.size() == 1 &&
+              Prev->EHClauses.front().Kind == HighEHClauseKind::SEHExcept;
           const bool Anchor =
-              Addr != 0 && Addr != InvalidVA && Targets.count(Addr) &&
+              Addr != 0 && Addr != InvalidVA &&
+              (TryExit || Targets.count(Addr)) &&
               (Inner.front().Addr != Addr || (I > 0 && L[I - 1].Addr == Addr));
           if (Anchor) {
             L[I].Body.clear();

@@ -5237,6 +5237,124 @@ static unsigned groupStartsAt(std::vector<HighStmt> &Stmts, va_t Addr,
   return Count;
 }
 
+/// A branch can bypass the checks at the start of an except region and
+/// enter the successful arm of the last one. Leave on the short edges,
+/// after their own copies, and keep the common work inside the same try.
+static bool guardTrySuccess(HighFunc &Func, HighStmt &Try, const HighStmt &Next,
+                            GotoUses &Uses) {
+  const va_t After = Next.Addr;
+  auto &Body = Try.Body;
+  if (!Try.EHIsReducible || Try.EHClauses.size() != 1 ||
+      Try.EHClauses.front().Kind != HighEHClauseKind::SEHExcept || !After ||
+      After == InvalidVA || Body.size() < 2)
+    return false;
+  auto &First = Body.front();
+  if (First.Kind != StmtKind::If || !First.Cond || !First.ElseBody.empty() ||
+      First.Body.size() != 1 || First.Body.front().Kind != StmtKind::Goto)
+    return false;
+  auto Private = [&](const HighStmt &S) {
+    return !S.AbnormalExit && !S.LeavesTry && !isBranchEntry(S, Uses) &&
+           S.CxxContinuationReturnTargets.empty();
+  };
+  const auto &Skip = First.Body.front();
+  const va_t Target = Skip.GotoTarget;
+  if (!Private(First) || !Private(Skip) || Target == After ||
+      !isJumpedTo(Target, Uses) || Uses.at(Target) != 1)
+    return false;
+  auto Step = [&](const HighStmt &S) {
+    return Private(S) &&
+           (S.Kind == StmtKind::Assign || S.Kind == StmtKind::Store ||
+            S.Kind == StmtKind::Call || isEmptyLabel(S));
+  };
+  size_t At = 1;
+  while (At < Body.size() && Step(Body[At]))
+    ++At;
+  if (At == Body.size())
+    return false;
+  // Only a location-free scalar edge copy can be needed on each
+  // outcome. Never duplicate a load, a call or a labelled instruction.
+  const HighStmt *Copy = nullptr;
+  for (size_t I = At + 1; I < Body.size(); ++I) {
+    const auto &S = Body[I];
+    if (Private(S) && isEmptyLabel(S))
+      continue;
+    if (Copy || !Private(S) || !S.IsPhiCopy || S.sourceAddress() ||
+        S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var ||
+        !S.Val ||
+        (S.Val->Kind != ExprKind::Var && S.Val->Kind != ExprKind::Const))
+      return false;
+    Copy = &S;
+  }
+
+  using List = std::vector<HighStmt>;
+  auto Work = [&](HighStmt &S) -> List * {
+    if (S.Kind != StmtKind::IfElse || !S.Cond || !Private(S))
+      return nullptr;
+    auto Short = [&](const List &Arm) {
+      return Arm.size() == 1 && Arm.front().IsPhiCopy &&
+             Arm.front().Kind == StmtKind::Assign && Private(Arm.front());
+    };
+    if (Short(S.Body))
+      return &S.ElseBody;
+    return Short(S.ElseBody) ? &S.Body : nullptr;
+  };
+  auto &Outer = Body[At];
+  auto *Path = Work(Outer);
+  if (!Path || Path->empty())
+    return false;
+  HighStmt *Landing = nullptr;
+  if (groupStartsAt(Func.Body, Target, 0, Landing) != 1)
+    return false;
+  // Either the first choice reaches the arm, or its last statement
+  // tests a second result. No suffix may be skipped in either case.
+  List *Inner = nullptr;
+  if (&Path->front() != Landing) {
+    Inner = Work(Path->back());
+    if (!Inner || Inner->empty() || &Inner->front() != Landing ||
+        !std::all_of(Path->begin(), Path->end() - 1, Step))
+      return false;
+  }
+
+  HighStmt *Entry = nullptr;
+  if (groupStartsAt(Func.Body, After, 0, Entry) != 1 || Entry != &Next)
+    return false;
+  HighStmt Guard = std::move(First);
+  Guard.Cond = invertHighCond(std::move(Guard.Cond));
+  Guard.Body.clear();
+  std::move(Body.begin() + 1, Body.begin() + At,
+            std::back_inserter(Guard.Body));
+  auto Take = [&](HighStmt &S, List &Long) {
+    List Rest = std::move(Long);
+    if (&Long == &S.Body) {
+      S.Cond = invertHighCond(std::move(S.Cond));
+      S.Body = std::move(S.ElseBody);
+    }
+    S.Kind = StmtKind::If;
+    S.ElseBody.clear();
+    if (Copy)
+      S.Body.push_back(*Copy);
+    auto &Exit = S.Body.emplace_back();
+    Exit.Kind = StmtKind::Goto;
+    Exit.GotoTarget = After;
+    Exit.LeavesTry = true;
+    ++Uses[After];
+    Guard.Body.push_back(std::move(S));
+    return Rest;
+  };
+  List Rest = Take(Outer, *Path);
+  if (Inner) {
+    std::move(Rest.begin(), Rest.end() - 1, std::back_inserter(Guard.Body));
+    Rest = Take(Rest.back(), *Inner);
+  }
+  List Result;
+  Result.push_back(std::move(Guard));
+  std::move(Rest.begin(), Rest.end(), std::back_inserter(Result));
+  std::move(Body.begin() + At + 1, Body.end(), std::back_inserter(Result));
+  Body = std::move(Result);
+  Uses.erase(Target);
+  return true;
+}
+
 /// The statement of \p Arm that a jump entering the arm at its top lands
 /// on: its first statement, past empty anchors that run nothing.
 static const HighStmt *armEntry(const std::vector<HighStmt> &Arm) {
@@ -5268,6 +5386,11 @@ bool mergeJumpsIntoNextIfArms(HighFunc &Func,
       [&](std::vector<HighStmt> &L) {
         for (size_t I = 0; I + 1 < L.size(); ++I) {
           HighStmt &Test = L[I];
+          if (Test.Kind == StmtKind::SEHTry &&
+              guardTrySuccess(Func, Test, L[I + 1], Uses)) {
+            Changed = true;
+            continue;
+          }
           // Anchors nothing jumps to run nothing between the two tests.
           size_t J = I + 1;
           while (J + 1 < L.size() &&
