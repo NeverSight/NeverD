@@ -889,7 +889,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return Heap.release(CPU, Args[1], 0, Transferred, Args[0]);
   if (BitmapCall) {
     auto Result = bitmapCall(CPU, ABI, Name, Args[0], Args[1], Args[2]);
-    if (Name == "__bitmap_set" || Name == "__bitmap_clear")
+    if (Name == "__bitmap_set" || Name == "__bitmap_clear" ||
+        Name == "__bitmap_or" || Name == "__bitmap_xor" ||
+        Name == "__bitmap_complement" || Name == "__bitmap_replace")
       return Result.takeError();
     return Return(std::move(Result));
   }

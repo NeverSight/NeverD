@@ -2255,6 +2255,19 @@ from an inaccessible page stops the invocation.
   The 32-bit bit count can be zero, which skips all reads. Each input must
   cover whole guest words (4 bytes on i386 and 8 on x86-64 and arm64).
   High padding bits in the final word do not contribute to the result.
+- [Bitmap operations](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L215-L275)
+  take an unsigned 32-bit bit count. `__bitmap_and` and `__bitmap_andnot`
+  clear padding in the final guest word and return whether any bit remains.
+  `__bitmap_or`, `__bitmap_xor`, `__bitmap_complement` and `__bitmap_replace`
+  write complete words including padding. In `__bitmap_replace` a set
+  bit in the mask selects the new value. The destination can equal any
+  input. Partial overlap with a different input address is unsupported.
+  The service checks the ranges and byte budget before writing.
+- [Bitmap comparisons](https://github.com/torvalds/linux/blob/v6.12/lib/bitmap.c#L33-L65)
+  (`__bitmap_equal` and `__bitmap_or_equal`), `__bitmap_subset` and
+  `__bitmap_intersects` ignore padding. They read each input through
+  the first decisive word. Empty bitmaps compare equal, form a subset
+  and have no intersection. A zero bit count skips all memory accesses.
 - [Bitmap searches](https://github.com/torvalds/linux/blob/v6.12/lib/find_bit.c#L93-L200)
   use guest `unsigned long` bit counts. First and next searches return the
   bit count on a miss. A next search includes its starting bit and skips

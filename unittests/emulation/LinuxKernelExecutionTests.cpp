@@ -9856,6 +9856,7 @@ void LinuxKernelExecution::checkBitmapImports() {
          Nth + R"(,"bitmap_abi":{"clamp_nth":false})",
          std::string(
              R"(,"symbol":"guest_bitmap_nth","arguments":[1],"bitmap_abi":{"clamp_nth":true})"),
+         std::string(R"(,"symbol":"guest_bitmap_logic")"),
          std::string(R"(,"symbol":"guest_bitmap_edit")")}) {
       SCOPED_TRACE(Fields);
       auto Scene = create(Fixture, Fields);
@@ -9867,6 +9868,13 @@ void LinuxKernelExecution::checkBitmapImports() {
       EXPECT_EQ(O.getString("return_value"), "0x2A");
       const auto *Calls = O.getObject("kernel_calls");
       ASSERT_TRUE(Calls);
+      if (Calls->get("__bitmap_replace")) {
+        EXPECT_EQ(Calls->getString("__bitmap_replace"), "0x2");
+        EXPECT_EQ(Calls->getString("__bitmap_and"), "0x3");
+        EXPECT_EQ(Calls->getString("__bitmap_or_equal"), "0x2");
+        // 42 words for edits, 12 for full comparisons, 9 for early exits.
+        EXPECT_EQ(O.getString("helper_bytes"), I386 ? "0xFC" : "0x1F8");
+      }
       if (Calls->get("__bitmap_set")) {
         EXPECT_EQ(Calls->getString("__bitmap_set"), "0x3");
         EXPECT_EQ(Calls->getString("__bitmap_clear"), "0x2");
@@ -9886,7 +9894,12 @@ void LinuxKernelExecution::checkBitmapImports() {
                            {3, "bit range overflow"},
                            {4, "address overflow"},
                            {5, "budget"},
-                           {6, "not readable"}}) {
+                           {6, "not readable"},
+                           {7, "not writable"},
+                           {8, "not readable"},
+                           {9, "partially overlaps"},
+                           {10, "budget"},
+                           {11, "address overflow"}}) {
     SCOPED_TRACE(Mode);
     auto Scene = create(
         "bitmap-O2.ko",
