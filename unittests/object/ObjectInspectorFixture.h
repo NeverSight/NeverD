@@ -73,10 +73,11 @@ inline std::string unrealExportPE() {
   Bytes.replace(0x2a0, 11, "UE5Mock.dll");
   nativePut(Bytes, 0x280, 0x1000, 4);
   nativePut(Bytes, 0x284, 0x1001, 4);
-  nativePut(Bytes, 0x288, 0x1100, 4);
-  nativePut(Bytes, 0x28c, 0x1140, 4);
-  nativePut(Bytes, 0x290, 0, 2);
-  nativePut(Bytes, 0x292, 1, 2);
+  // Export name pointer table must be sorted lexicographically ("?GEngine..." < "?ProcessEvent...").
+  nativePut(Bytes, 0x288, 0x1140, 4);
+  nativePut(Bytes, 0x28c, 0x1100, 4);
+  nativePut(Bytes, 0x290, 1, 2);
+  nativePut(Bytes, 0x292, 0, 2);
   const std::string Symbol =
       "?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z";
   Bytes.replace(0x300, Symbol.size(), Symbol);
@@ -114,7 +115,7 @@ inline std::string unrealELF() {
   nativePut(Bytes, 0x13e, 1, 2);
 
   const std::string Names("\0.text\0.symtab\0.strtab\0.shstrtab\0", 33);
-  Bytes.replace(0x3a0, Names.size(), Names);
+  Bytes.replace(0x3c0, Names.size(), Names);
   const auto Section = [&](uint64_t At, uint32_t Name, uint32_t Type,
                            uint64_t Flags, uint64_t Offset, uint64_t Size,
                            uint32_t Link = 0, uint32_t Info = 0,
@@ -132,7 +133,7 @@ inline std::string unrealELF() {
   Section(0x240, 1, 1, 0x6, 0x100, 1);
   Section(0x280, 7, 2, 0, 0x108, 72, 3, 1, 8, 24);
   Section(0x2c0, 15, 3, 0, 0x340, Strings.size());
-  Section(0x300, 23, 3, 0, 0x3a0, Names.size());
+  Section(0x300, 23, 3, 0, 0x3c0, Names.size());
   return Bytes;
 }
 
