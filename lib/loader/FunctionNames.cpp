@@ -12,6 +12,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "AArch64LinuxKallsyms.h"
+
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/DenseSet.h"
@@ -22,6 +24,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <tuple>
 #include <vector>
 
@@ -98,6 +101,38 @@ std::vector<SharedEntry> entriesOfRepeatedNames(const BinaryImage &Img) {
   return Entries;
 }
 
+// Only a single strong kernel definition among matching private definitions
+// can displace the first entry. Never infer linkage from the display name.
+va_t unnumberedEntry(const BinaryImage &Img, llvm::StringRef Name,
+                     llvm::ArrayRef<SharedEntry> Group) {
+  const va_t First = Group.front().Addr;
+  if (Group.size() == 1 || !Img.AArch64LinuxKernel ||
+      !Img.AArch64LinuxKernel->EmbeddedTextNames ||
+      !Img.BytePatchRanges.empty())
+    return First;
+  const auto &Kernel = *Img.AArch64LinuxKernel;
+  const auto &Names = *Kernel.EmbeddedTextNames;
+  const auto &Starts = Kernel.EmbeddedTextStarts;
+  std::optional<va_t> Public;
+  for (const auto &E : Group) {
+    if (Img.Symbols[E.Symbol].Origin != NameOrigin::Stated)
+      return First;
+    const auto It = llvm::lower_bound(Starts, E.Addr);
+    if (It == Starts.end() || *It != E.Addr)
+      return First;
+    const size_t Index = It - Starts.begin();
+    if (Names.localDefinition(Index, Name))
+      continue;
+    if (Public ||
+        !Names.anyName(Index, [&](llvm::StringRef Label, bool Global) {
+          return Global && Label == Name;
+        }))
+      return First;
+    Public = E.Addr;
+  }
+  return Public.value_or(First);
+}
+
 } // namespace
 
 void BinaryImage::numberSharedFunctionNames() {
@@ -133,8 +168,12 @@ void BinaryImage::numberSharedFunctionNames() {
         if (endsInNumber(Exp.Name))
           Held.insert(Exp.Name);
     }
+    const va_t Plain = unnumberedEntry(
+        *this, Name, llvm::ArrayRef<SharedEntry>(&*First, Last - First));
     unsigned Number = 0;
-    for (auto It = std::next(First); It != Last; ++It) {
+    for (auto It = First; It != Last; ++It) {
+      if (It->Addr == Plain)
+        continue;
       std::string Listed;
       do
         Listed = (Name + "_" + llvm::Twine(Number++)).str();

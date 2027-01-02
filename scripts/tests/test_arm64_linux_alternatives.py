@@ -3960,6 +3960,43 @@ def check_initcall_links(neverd, folder):
         assert found and found[1] != "int32_t", (case, text)
 
 
+def check_shared_kernel_names(neverd, folder):
+    # A private callback can precede an unrelated strong global of the
+    # same name. Keep literal suffixes and the stable order among locals.
+    labels = [(0x400, "tread_mode"), (0x440, "tread_mode"), (0x480, "Tread_mode"),
+              (0x4C0, "Tread_mode_0"), (0x500, "tset_mode"),
+              (0x500, "tset_mode.0123456789abcdef0123456789abcdef"), (0x540, "Tset_mode"),
+              (0x580, "tget_limit"), (0x5C0, "Tget_limit"), (0x600, "Tget_limit"),
+              (0x640, "tdo_work"), (0x680, "Wdo_work"), (0x6C0, "tget_state"),
+              (0x700, "Tget_state"), (0x700, "Tother_state")]
+    data = make_image(0x1000, version="5.15.1-android13-1-fixture",
+                      modern_kallsyms=True, extra_symbols=labels,
+                      symbol_prefixes=("tset_mode.", "0123456789abcdef", "tread_", "Tget_"),
+                      banner_offset=0xB00)
+    for pc, _ in labels:
+        struct.pack_into("<5I", data, pc, BTI, PUSH_LR, 0x528000E0, POP_LR, RET)
+    for efi, base in ((False, 0x540000), (True, 0)):
+        path = folder / ("shared.efi" if efi else "shared.Image")
+        path.write_bytes(with_efi_stub(data) if efi else data)
+        opts = [str(path), "--no-debug"]
+        if not efi:
+            opts.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
+        listed = {int(row["addr"], 16) - base: row["name"] for row in rows}
+        assert listed[0x480] == "read_mode" and listed[0x4C0] == "read_mode_0", listed
+        assert (listed[0x400], listed[0x440]) == ("read_mode_1", "read_mode_2"), listed
+        assert (listed[0x500], listed[0x540]) == ("set_mode_0", "set_mode"), listed
+        for pc, name in ((0x580, "get_limit"), (0x640, "do_work"), (0x6C0, "get_state")):
+            assert listed[pc] == name, listed
+        output = folder / "shared.c"
+        for mode in ("decompile", "fast-decompile"):
+            for pc in (0x400, 0x480, 0x500, 0x540):
+                subprocess.run([neverd, mode, *opts, f"--func={base + pc:#x}",
+                                "-o", str(output)], check=True)
+                text = output.read_text()
+                assert re.search(rf"\b{listed[pc]}\(", text), text
+
+
 def check_cfi_scalar_groups(neverd, folder):
     path, output = folder / "kernel", folder / "group.c"
     opts = [str(path), "--loader=binary", "--processor=aarch64",
@@ -14598,6 +14635,7 @@ def main():
             check_kernel_entry_prototypes(args.neverd, Path(directory))
             check_initcall_links(args.neverd, Path(directory))
             check_cfi_scalar_groups(args.neverd, Path(directory))
+            check_shared_kernel_names(args.neverd, Path(directory))
             check_logged_access(args.neverd, Path(directory))
             check_preserved_destination(args.neverd, Path(directory))
             check_embedded_extents(args.neverd, Path(directory))

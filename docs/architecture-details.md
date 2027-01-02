@@ -33691,6 +33691,13 @@ BTF table. Duplicate names, external declarations and non-function
 records cannot supply IDs. A linear walk over the sorted entry addresses
 marks known functions before matching slots to bodies.
 
+When several functions share a name in an arm64 kernel Image, reserve
+the unsuffixed spelling for a sole strong global if every other address
+has a matching local definition in embedded kallsyms. Number the locals
+in address order and skip literal names already in use. Weak or conflicting
+labels keep the original order. This affects listing names only. Each
+address retains its own symbols and type evidence.
+
 A local definition in a checked range needs two other matching bodies.
 Each can be a local definition or a strong global accepted directly
 before the range was applied. Every slot must have one matching branch
