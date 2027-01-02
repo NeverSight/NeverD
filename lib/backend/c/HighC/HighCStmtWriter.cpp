@@ -1874,7 +1874,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
           return disjointMemory(A, B, Bytes);
         },
-        X86DivideErrorHelper);
+        X86DivideErrorHelper, &X86SignedDivideChecks);
     if (Rendered.empty() && !Call.IntrinsicOutputs.empty()) {
       Rendered = reconstructedStackMemoryStatement(Call);
       if (Rendered.empty()) {

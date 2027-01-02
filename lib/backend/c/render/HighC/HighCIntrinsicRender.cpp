@@ -80,7 +80,8 @@ std::string renderMemoryIntrinsicStatement(
     std::function<std::string(const HighExpr &)> ExprFn,
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive,
     SameWidthUnsignedFn SameWidthUnsigned, bool MsvcIntrinsics,
-    DisjointMemoryFn Disjoint, llvm::StringRef DivideError) {
+    DisjointMemoryFn Disjoint, llvm::StringRef DivideError,
+    const std::map<unsigned, std::string> *SignedChecks) {
   if (Call.IntrinsicId == Intrinsic::M68KStoreFieldByte) {
     if (PrimaryDst || !m68k::validFieldByte(Call, TheArch))
       throw std::invalid_argument(m68k::MalformedFieldByte);
@@ -125,7 +126,7 @@ std::string renderMemoryIntrinsicStatement(
   return renderX86SegmentedIntrinsicStatement(
       TheArch, Call, PrimaryDst, std::move(ExprFn), std::move(VarFn),
       std::move(IsAlive), std::move(SameWidthUnsigned), MsvcIntrinsics,
-      std::move(Disjoint), DivideError);
+      std::move(Disjoint), DivideError, SignedChecks);
 }
 
 std::string MultiOutputRender::operator()(

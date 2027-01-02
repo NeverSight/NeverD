@@ -848,6 +848,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   Int128AsBitInt = false;
   X87Helpers.clear();
   X86FPStateHelpers.clear();
+  X86SignedDivideChecks.clear();
   MIPSScalarHelpers.clear();
   UsesX87Extended = false;
   // A unit can hold two bodies of one entry, and a later unit a body at a
@@ -909,6 +910,20 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
       if (Inserted)
         It->second = GlobalIdentifierAllocator.allocate(
             x86FPStateCHelper(E.IntrinsicId, Bytes), "nd_fp_state");
+    }
+    // Do not interpose another call between a Windows handler's frame
+    // and the instruction which raises a native divide error.
+    if (E.Kind == ExprKind::Call &&
+        E.IntrinsicId == Intrinsic::X86RequireDivPrecondition &&
+        !raisesX86DivideError(Opts.TheArch, Opts.Format)) {
+      const auto Shape = x86DivisionCheckShape(Opts.TheArch, E);
+      if (Shape.Kind == static_cast<uint64_t>(X86DivKind::Signed)) {
+        auto [It, First] = X86SignedDivideChecks.try_emplace(Shape.DivisorSize);
+        if (!First && It->second.empty())
+          It->second = GlobalIdentifierAllocator.allocate(
+              "neverd_check_idiv" + std::to_string(8 * Shape.DivisorSize),
+              "nd_idiv");
+      }
     }
     if (E.Kind == ExprKind::Call &&
         E.IntrinsicId == Intrinsic::X86RequireDivPrecondition &&
@@ -1171,6 +1186,9 @@ void HighCWriter::writeMemoryHelpers() {
     c_float::writeConversion(
         OS, Name, {Bits, FloatBits, Signed, fpToIntegerPolicy(Opts.TheArch)});
   }
+  for (const auto &[Bytes, Name] : X86SignedDivideChecks)
+    if (!Name.empty())
+      writeX86SignedDivideCheck(OS, Name, Bytes);
   for (const auto &[Bits, Name] : RoundEvenHelpers)
     c_float::writeRoundEven(OS, Name, Bits);
   // Older Clang lacks the IEEE builtins. C's fmin/fmax discard a single
