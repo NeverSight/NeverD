@@ -46,7 +46,12 @@ PointerValueKey pointerKey(const MedVar &Value) {
               : 0};
 }
 
-enum Use : unsigned { Pointer = 1, Scalar = 2 };
+enum Use : unsigned {
+  Pointer = 1,
+  Scalar = 2,
+  ByteRead = 4,
+  NonBytePointee = 8
+};
 
 struct ValueUses {
   unsigned Roles = 0;
@@ -439,11 +444,19 @@ static std::vector<TypeRef> inferPointerParameters(
   std::vector<UseFact> Pending;
   auto Seed = [&](const MedVar &Value, unsigned Role, TypeRef Type = nullptr) {
     Observe(Value);
-    if (!Value.isConst())
-      Pending.push_back(
-          {pointerKey(Value),
-           Role == Pointer && Value.Size != PointerBytes ? Scalar : Role,
-           Role == Pointer ? objectPointerType(Type) : nullptr});
+    if (Value.isConst())
+      return;
+    if (Role == Pointer && Value.Size != PointerBytes)
+      Role = Scalar;
+    // A 32-bit source ABI retains the pointer role but not the nominal
+    // declaration. Check what the call admits before erasing the pointee.
+    const bool IsPointer = Role == Pointer;
+    if (IsPointer &&
+        (!Type->Pointee || Type->Pointee->Kind != NdTypeKind::Int ||
+         Type->Pointee->Size != 1 || Type->Pointee->IsEnum))
+      Role |= NonBytePointee;
+    Pending.push_back({pointerKey(Value), Role,
+                       IsPointer ? objectPointerType(Type) : nullptr});
   };
   auto Connect = [&](const MedVar &Output, const MedVar &Input) {
     Observe(Input);
@@ -493,6 +506,16 @@ static std::vector<TypeRef> inferPointerParameters(
             Connect(Op.Output, It->second->Inputs[1]);
             continue;
           }
+      }
+      // A plain read of *p is compatible with a declared byte pointer,
+      // not evidence for a string on its own. Propagate the constraint
+      // back through copies and joins, independently of the loaded byte.
+      if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+          Op.Inputs[0].Size == PointerBytes && Op.Output.Size == 1 &&
+          !Op.SourceObserved && Op.MemoryOrdering == NdMemoryOrdering::None &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+        Seed(Op.Inputs[0], ByteRead);
+        continue;
       }
       // A null check is compatible with a pointer role, but cannot prove
       // one. In particular, do not transfer evidence from the boolean to
@@ -666,7 +689,10 @@ static std::vector<TypeRef> inferPointerParameters(
     const auto Found = Values.find(pointerKey(Parameter));
     if ((Parameter.Id < 0 && Parameter.RegOff == kNoParamReg) ||
         Parameter.Size != PointerBytes || Found == Values.end() ||
-        Found->second.Roles != Pointer)
+        (Found->second.Roles & (Pointer | Scalar)) != Pointer)
+      continue;
+    const unsigned Roles = Found->second.Roles;
+    if ((Roles & ByteRead) && (Roles & NonBytePointee))
       continue;
     if (Found->second.PointerType) {
       Result[Index] = pointerCandidate(Found->second.PointerType);
