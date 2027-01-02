@@ -9442,6 +9442,15 @@ using the image's BTF. On a build without BTF, add
 byte offsets from that build. The fields and sample owners must fit in
 64 KiB.
 
+Use `--bitmap-logic` with `--backend` to check the six bitmap edits and
+four comparisons described above. The verifier requires all ten symbols.
+It exercises empty bitmaps, partial and complete guest words, and a
+32,769-bit case. It compares every byte of the inputs, destination and
+guards after each call, including exact in-place updates. For predicates
+it checks the low byte shared by the older `int` and newer `bool` ABIs.
+`bitmap_logic.calls` gives the call count (120) and `bitmap_logic.word_bits`
+gives the guest word width (32 or 64).
+
 Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
 `memscan` in the image. The script also calls `bcmp` when it can resolve
 that symbol. It checks the first matching or differing byte, zero-length

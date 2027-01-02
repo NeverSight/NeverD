@@ -391,6 +391,74 @@ class KernelDeviceNameTests(unittest.TestCase):
                 verify_cli.check_device_names(None, "x86", None, offsets)
 
 
+class KernelBitmapLogicTests(unittest.TestCase):
+    def probe(self, arch, fault=None):
+        width = 4 if arch == "x86" else 8
+        edits = {"and", "andnot", "or", "xor", "replace", "complement"}
+        pending = None
+
+        def request(op, **fields):
+            nonlocal pending
+            if op == "lookup":
+                name = fields["symbol"]
+                return {"found": name != fault, "address": name}
+            if op == "invoke":
+                pending = fields["invocation"]
+                self.assertEqual(pending["abi"], verify_cli.KERNEL_ABI[arch])
+                return {}
+            self.assertEqual(op, "run")
+            name = pending["entry"].removeprefix("__bitmap_")
+            args = pending["arguments"]
+            bits = args[-1]["value"]
+            offsets = [arg["offset"] for arg in args[:-1]]
+            dst = offsets.pop(0) if name in edits else None
+            src = bytes.fromhex(pending["buffers"][0]["input_hex"])
+            data = bytearray(src)
+            answer = name in ("equal", "or_equal", "subset")
+            for i in range(0, bits, 8 * width):
+                start = i // 8
+
+                def word(at):
+                    return int.from_bytes(src[at + start:at + start + width], "little")
+
+                a, b, c = ([word(at) for at in offsets] + [0, 0])[:3]
+                mask = (1 << min(bits - i, 8 * width)) - 1
+                if dst is not None:
+                    value = {"and": a & b & mask, "andnot": a & ~b & mask, "or": a | b,
+                             "xor": a ^ b, "complement": a ^ ((1 << (8 * width)) - 1),
+                             "replace": (a & ~c) | (b & c)}[name]
+                    data[dst + start:dst + start + width] = value.to_bytes(width, "little")
+                    answer |= bool(value)
+                elif name == "intersects":
+                    answer |= bool(a & b & mask)
+                elif name == "subset":
+                    answer &= a & b & mask == a & mask
+                else:
+                    answer &= (a | b) & mask == c & mask if name == "or_equal" else a & mask == b & mask
+            if fault == "padding" and name == "or" and bits == 1:
+                data[dst + 1] = 0
+            if fault == "predicate" and name == "subset":
+                answer = not answer
+            if fault == "guard":
+                data[-1] ^= 1
+            return {"reason": "invocation_complete", "invocation": {
+                "value": hex(0x5500 | answer), "buffers": [{"bytes_hex": data.hex()}]}}
+
+        return verify_cli.check_bitmap_logic(request, arch)
+
+    def test_uses_guest_word_width_and_captures_all_operands(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                result = self.probe(arch)
+                self.assertEqual(result, dict(calls=120, word_bits=32 if arch == "x86" else 64))
+
+    def test_reports_the_missing_entry_or_incorrect_result(self):
+        for fault, why in [("__bitmap_xor", "missing __bitmap_xor"), ("padding", "__bitmap_or"),
+                           ("predicate", "__bitmap_subset"), ("guard", "unexpected bits")]:
+            with self.assertRaisesRegex(ValueError, why):
+                self.probe("x86_64", fault)
+
+
 class KernelByteSearchTests(unittest.TestCase):
     def run_probe(self, arch, narrow=True, bcmp=True, fault=None):
         names = ["memchr", "memchr_inv", "memscan", "bcmp"]
@@ -520,7 +588,7 @@ class KernelRCUReadTests(unittest.TestCase):
     def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
         options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
                                      shadow_call_stack=False, mount_options=False, byte_search=False, snprintf=False,
-                                     device_names=False)
+                                     device_names=False, bitmap_logic=False)
         with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
             verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
 
@@ -544,7 +612,8 @@ class KernelRCUReadTests(unittest.TestCase):
 
 class KernelDecimalTests(unittest.TestCase):
     def test_requires_a_backend_and_the_kernel_formatter(self):
-        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read", "--byte-search"):
+        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read",
+                     "--byte-search", "--bitmap-logic"):
             with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
                   mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
                   self.assertRaises(SystemExit) as exit_code):

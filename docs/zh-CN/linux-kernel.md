@@ -5541,6 +5541,8 @@ python3 scripts/verify_linux_kernel.py --neverd /path/to/neverd \
 
 `device_names` 报告调用次数、布局来源和 `struct device` 中的偏移。默认用镜像内的 BTF 核对四个结构体。没有 BTF 时，追加 `--device-offsets DRIVER BUS CLASS` 并传入同一构建的三个互不相同且按指针宽度对齐的字节偏移。相关字段和样例对象总共应能放入 64 KiB。
 
+同时指定 `--backend` 和 `--bitmap-logic` 可验证上文的六种位图运算和四种比较，要求镜像中十个符号均可解析。脚本检查零位、整字、末尾不足一字以及 32,769 位等输入，逐字节比较各输入、目标和保护区，覆盖同址写入。谓词只核对旧版 `int` 和新版 `bool` ABI 共用的低字节。`bitmap_logic.calls` 给出调用次数（120），`bitmap_logic.word_bits` 给出客户机字长（32 或 64 位）。
+
 同时指定 `--backend` 和 `--byte-search`，脚本会调用镜像中的 `memchr`、`memchr_inv` 和 `memscan`，能解析 `bcmp` 时还会验证二进制相等性。检查覆盖首个匹配或不同字节、零长度、未命中时的指针、未对齐缓冲区和内嵌零字节之后的差异。每次调用都核对整个输入区保持不变。
 
 `byte_search.entries` 和 `byte_search.calls` 分别给出地址和调用次数。`byte_search.memscan_low_byte` 表示 `memscan` 比较前是否把第二个参数缩为一个字节。脚本先用大于 255 的正值探测，再用 32 位负值交叉核对，无须提前指定 GKI 版本。

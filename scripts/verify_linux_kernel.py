@@ -372,6 +372,70 @@ def check_device_names(request, arch, records, offsets=None):
     return {"calls": calls, "layout": "btf" if offsets is None else "explicit", "offsets": layout}
 
 
+def check_bitmap_logic(request, arch):
+    """Exercise the kernel's exported unsigned-long bitmap operations."""
+    width = 4 if arch == "x86" else 8
+    word = 8 * width
+    sizes = (0, 1, 3, word - 1, word, word + 1, word + 3, 2 * word, 2 * word + 3,
+             259, 1025, 32769)
+    edits = {"and": 2, "andnot": 2, "or": 2, "xor": 2, "complement": 1, "replace": 3}
+    tests = {"equal": 2, "or_equal": 3, "intersects": 2, "subset": 2}
+    entries = {}
+    for op in (*edits, *tests):
+        name = "__bitmap_" + op
+        entry = request("lookup", instance_id="core", symbol=name)
+        require(entry["found"], f"missing {name}")
+        entries[op] = entry["address"]
+
+    # Use Python integers so the reference need not reproduce the kernel's
+    # loops. Vary padding independently of bits within the logical interval.
+    for i, bits in enumerate(sizes):
+        size = (bits + word - 1) // word * width
+        whole = (1 << (size * 8)) - 1
+        mask = (1 << bits) - 1
+        a = int.from_bytes(b"\xa5" * size, "little")
+        b = (a ^ (whole ^ mask), a ^ whole, a | 2, a ^ ((mask + 1) >> 1))[i % 4]
+        c = (a | b) ^ (whole ^ mask if i % 2 == 0 else 1)
+        expected = {
+            "and": a & b & mask, "andnot": a & ~b & mask, "or": a | b, "xor": a ^ b,
+            "complement": whole ^ a, "replace": (a & ~c) | (b & c),
+            "equal": not ((a ^ b) & mask), "or_equal": not (((a | b) ^ c) & mask),
+            "intersects": bool(a & b & mask), "subset": not (a & ~b & mask),
+        }
+        offsets = [width + j * (size + width) for j in range(4)]
+        data = bytearray(b"\x69" * (offsets[-1] + size + width))
+        for start, value in zip(offsets[:3], (a, b, c)):
+            data[start:start + size] = value.to_bytes(size, "little")
+
+        for op, sources in (edits | tests).items():
+            pointers = offsets[:sources]
+            want = data.copy()
+            if op in edits:
+                # Alternate independent output with exact in-place updates,
+                # including use of the mask itself as the destination.
+                dst = (offsets[-1], *pointers)[i % (sources + 1)]
+                pointers = [dst, *pointers]
+                want[dst:dst + size] = expected[op].to_bytes(size, "little")
+            arguments = [{"buffer": 0, "offset": n} for n in pointers]
+            request("invoke", invocation={
+                "entry": entries[op], "abi": KERNEL_ABI[arch],
+                "limits": {"instructions": 150000, "timeout_microseconds": 10000000},
+                "arguments": arguments + [{"value": bits}],
+                "buffers": [{"size": len(data), "input_hex": data.hex(), "capture": True}],
+            })
+            event = request("run")
+            require(event.get("reason") == "invocation_complete", event)
+            result = event["invocation"]
+            buffer, = result["buffers"]
+            label = f"__bitmap_{op}({bits})"
+            require(bytes.fromhex(buffer["bytes_hex"]) == want, f"{label} changed unexpected bits")
+            if op in tests or op in ("and", "andnot"):
+                # Older kernels return int, newer ones return bool.
+                value = int(result["value"], 16) & 0xff
+                require(value == bool(expected[op]), f"{label} returned {value}")
+    return {"calls": len(entries) * len(sizes), "word_bits": word}
+
+
 def check_byte_search(request, arch):
     """Check guest pointers, bounded binary comparisons and memscan's int conversion."""
     entries = {}
@@ -923,7 +987,9 @@ def call(cli, directory, options, arch, kernel_config):
     shadow = use_shadow_call_stack(arch, kernel_config, options.shadow_call_stack)
     if shadow:
         config["environment"]["shadow_call_stack"] = True
-    if options.byte_search or options.snprintf or options.device_names:
+    if options.bitmap_logic:
+        config["run"]["limits"]["instructions"] += 2000000
+    if options.byte_search or options.snprintf or options.device_names or options.bitmap_logic:
         # Multiple calls share a run budget. Each invocation also has
         # its own timeout and instruction limit.
         config["run"]["limits"]["timeout_microseconds"] = options.timeout * 1000000
@@ -951,13 +1017,13 @@ def call(cli, directory, options, arch, kernel_config):
     paused = (options.parameters or measure_ticks or options.edge_cases or options.rcu_read or
               options.bit_counts or options.mount_options or options.memory_ops or options.byte_search or
               options.seq_file or options.tty_baud or options.calendar or options.decimal or
-              options.snprintf or options.device_names)
+              options.snprintf or options.device_names or options.bitmap_logic)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or measure_ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
                                   options.calendar or options.decimal or options.rcu_read or options.byte_search or
-                                  options.snprintf or options.device_names):
+                                  options.snprintf or options.device_names or options.bitmap_logic):
             task_size = 16384
             if options.rcu_read:
                 end = rcu_records[0]["size"] if rcu_records else max(options.rcu_offsets) + 4
@@ -1015,6 +1081,8 @@ def call(cli, directory, options, arch, kernel_config):
                 if options.device_names:
                     checks["device_names"] = check_device_names(request, arch, device_records,
                                                                  options.device_offsets)
+                if options.bitmap_logic:
+                    checks["bitmap_logic"] = check_bitmap_logic(request, arch)
                 if options.byte_search:
                     checks["byte_search"] = check_byte_search(request, arch)
                 if options.seq_file:
@@ -1220,6 +1288,8 @@ def main():
     parser.add_argument("--device-offsets", nargs=3, type=lambda s: int(s, 0),
                         metavar=("DRIVER", "BUS", "CLASS"),
                         help="supply struct device offsets for --device-names in place of BTF")
+    parser.add_argument("--bitmap-logic", action="store_true",
+                        help="check bitmap operations, comparisons, padding and in-place output")
     parser.add_argument("--byte-search", action="store_true",
                         help="check memchr, memchr_inv and memscan, plus bcmp when available")
     parser.add_argument("--decimal", action="store_true",
@@ -1262,6 +1332,8 @@ def main():
         parser.error("--device-offsets requires --device-names")
     if args.device_names and not args.backend:
         parser.error("--device-names requires --backend")
+    if args.bitmap_logic and not args.backend:
+        parser.error("--bitmap-logic requires --backend")
     if args.byte_search and not args.backend:
         parser.error("--byte-search requires --backend")
     if args.memory_ops and not args.backend:
