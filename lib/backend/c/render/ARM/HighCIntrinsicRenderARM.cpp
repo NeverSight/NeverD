@@ -199,6 +199,13 @@ std::string renderArmStatusInstruction(Intrinsic Id,
   if (Id == Intrinsic::ArmMrs)
     return "({ uint32_t __status; __asm__ volatile(\"" + Template +
            "\" : \"=r\"(__status) : : \"memory\"); __status; })";
+  // Capture the full input word in the same scope as the status write.
+  // In particular a saved M-profile priority may have byte storage,
+  // whereas the GPR operand is always a word.
+  if (Writes && (*Field & ArmMProfileRegister))
+    return "({ uint32_t __status = (uint32_t)(" + Ops[1] +
+           "); __asm__ volatile(\"" + Template +
+           "\" : : \"r\"(__status) : \"memory\", \"cc\"); })";
   if (Writes)
     return "__asm__ volatile(\"" + Template + "\" : : \"r\"((uint32_t)(" +
            Ops[1] + ")) : \"memory\", \"cc\")";

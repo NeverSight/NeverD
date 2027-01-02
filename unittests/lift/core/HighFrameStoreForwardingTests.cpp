@@ -20,6 +20,7 @@
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSourceMap.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -180,6 +181,95 @@ void compileAndRun(const std::string &Source) {
     Result = llvm::sys::ExecuteAndWait(BinaryPath, {BinaryPath}, std::nullopt,
                                        Redirects, 30, 0, &Error);
     ASSERT_EQ(Result, 0) << Error << '\n' << Source;
+  }
+}
+
+TEST(HighFrameStoreForwarding, MaskedWalkKeepsItsOriginalParameter) {
+  constexpr auto A = Arch::ARM;
+  const auto U = NdType::makeInt(4, false);
+  enum Case {
+    Plain,
+    Mask,
+    PartialStore,
+    BeforeSave,
+    Entry,
+    Assigned,
+    AddressTaken,
+    ReadsByte,
+    Observed,
+    Atomic,
+    ChangesStack,
+    UnknownCall,
+    MayWrite,
+    StackArgument,
+    Escaped,
+    SharedRead
+  };
+  for (int I = Plain; I <= SharedRead; ++I) {
+    const auto Mode = static_cast<Case>(I);
+    SCOPED_TRACE(I);
+    auto F = roundTrip(A, U);
+    F.Params[0].RegOff = 0;
+    if (Mode == StackArgument)
+      F.Params[0].RegOff = kNoParamReg;
+    auto Arg = parameter(0, U, A);
+    auto Load = HighExpr::makeLoad(
+        frameSlot(A), Mode == ReadsByte ? NdType::makeInt(1, false) : U);
+    Load->SourceObservedLoad = Mode == Observed;
+    if (Mode == Atomic)
+      Load->MemoryOrdering = NdMemoryOrdering::Acquire;
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    Loop.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Load,
+                                    HighExpr::makeConst(0, Load->Type->Size));
+    HighStmt Stop;
+    Stop.Kind = StmtKind::Break;
+    Loop.Body.push_back(Stop);
+    auto Save = store(frameSlot(A), Arg);
+    HighStmt Effect;
+    Effect.Kind = StmtKind::Call;
+    auto Field = ArmMProfileRegister | ArmMProfileNzcvq |
+                 (Mode == ChangesStack ? 8 : 0x11);
+    Effect.CallExpr = HighExpr::makeCall(
+        "", 0, {HighExpr::makeConst(Field, 4), HighExpr::makeConst(0, 4)});
+    Effect.CallExpr->IntrinsicId = Intrinsic::ArmMsr;
+    if (Mode == UnknownCall)
+      Effect.CallExpr = HighExpr::makeCall("update", 0, {});
+    F.Body = {Save};
+    if (Mode != Plain)
+      F.Body.push_back(Effect);
+    if (Mode == PartialStore)
+      F.Body.push_back(store(frameSlot(A, 13), HighExpr::makeConst(1, 1)));
+    if (Mode == BeforeSave)
+      F.Body.insert(F.Body.begin(), assign(temporary(1, U, A), Load));
+    if (Mode == Entry) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = Loop.Addr = 0x1234;
+      F.Body.insert(F.Body.begin(), Jump);
+    }
+    if (Mode == Assigned)
+      F.Body.push_back(assign(Arg, HighExpr::makeConst(2, 4)));
+    if (Mode == AddressTaken)
+      F.Body.push_back(store(frameSlot(A, 8), frameSlot(A)));
+    if (Mode == MayWrite)
+      F.Body.push_back(store(Arg, HighExpr::makeConst(0, 4)));
+    if (Mode == SharedRead) {
+      auto Copy = assign(temporary(2, U, A), HighExpr::makeConst(1, 4));
+      Copy.IsPhiCopy = true;
+      F.Body.push_back(Copy);
+    }
+    F.Body.push_back(Loop);
+    F.Body.push_back(
+        returning(Mode == SharedRead ? Load : HighExpr::makeConst(0, 4)));
+    if (Mode == Escaped)
+      F.Body.back().RetVal = Load->Operands.front();
+    forwardPrivateFrameLoads(F, A);
+    const auto &Cond = F.Body[F.Body.size() - 2].Cond;
+    EXPECT_EQ(hasLoad(Cond),
+              Mode != Plain && Mode != Mask && Mode != SharedRead);
+    if (Mode == SharedRead)
+      EXPECT_FALSE(hasLoad(F.Body.back().RetVal));
   }
 }
 
