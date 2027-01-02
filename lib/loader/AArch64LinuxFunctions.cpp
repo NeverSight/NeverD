@@ -234,13 +234,26 @@ struct CFISlot {
   va_t Implementation;
 };
 
-struct EmbeddedCFIProof {
-  unsigned Width = 0;
-  va_t Target = InvalidVA;
-};
-
 struct EmbeddedCFIRun {
-  llvm::DenseMap<va_t, EmbeddedCFIProof> Slots;
+  va_t Start = 0, End = 0;
+  const uint8_t *Bytes = nullptr;
+  llvm::DenseSet<va_t> Targets;
+
+  // Each word in the proven interval is either a branch or a BTI c
+  // followed by a branch. Only a word immediately after BTI c is in
+  // the interior of a slot. Use the table mapping for this proof even
+  // if looking up a single entry finds another overlapping segment.
+  std::optional<uint32_t> branchWord(va_t Entry, unsigned Width) const {
+    if (Entry < Start || Entry >= End || (Entry - Start) % 4 ||
+        Width > End - Entry)
+      return std::nullopt;
+    const auto *Slot = Bytes + (Entry - Start);
+    if (Entry != Start && readLE<uint32_t>(Slot - 4) == aarch64::kBTI_C)
+      return std::nullopt;
+    if (Width != (readLE<uint32_t>(Slot) == aarch64::kBTI_C ? 8u : 4u))
+      return std::nullopt;
+    return readLE<uint32_t>(Slot + Width - 4);
+  }
 };
 
 // Kallsyms can start a Clang CFI table after linker padding, and adjacent
@@ -271,6 +284,8 @@ EmbeddedCFIRun readEmbeddedCFIRun(const BinaryImage &Image,
   };
   while (PC < End && (!WordAt(PC) || WordAt(PC) == aarch64::kNop))
     PC += 4;
+  Run.Start = PC;
+  Run.Bytes = Bytes + (PC - Start);
   bool Complete = false;
   while (PC < End) {
     const uint32_t First = WordAt(PC);
@@ -291,13 +306,14 @@ EmbeddedCFIRun readEmbeddedCFIRun(const BinaryImage &Image,
         Kernel.isReplacementStorage(*Target) ||
         !fileBytes(Image, *Target, 4, true))
       break;
-    Run.Slots.try_emplace(PC, EmbeddedCFIProof{Width, *Target});
+    Run.Targets.insert(*Target);
     PC += Width;
     if (PC == End)
       Complete = true;
   }
   if (!Complete)
-    Run.Slots.clear();
+    return {};
+  Run.End = PC;
   return Run;
 }
 
@@ -334,9 +350,8 @@ std::optional<CFISlot> embeddedCFISlot(
     uint32_t First) {
   const va_t Entry = Kernel.EmbeddedTextStarts[Index];
   const unsigned Size = First == aarch64::kBTI_C ? 8 : 4;
-  const auto Proof = Run.Slots.find(Entry);
-  if (Proof == Run.Slots.end() || Proof->second.Width != Size ||
-      Size > Table.second - Entry ||
+  const auto Proof = Run.branchWord(Entry, Size);
+  if (!Proof || Size > Table.second - Entry ||
       !Kernel.EmbeddedTextNames->fits(Index, Entry, Size))
     return std::nullopt;
   const auto *Code = fileBytes(Image, Entry, Size, true);
@@ -344,10 +359,10 @@ std::optional<CFISlot> embeddedCFISlot(
   if (!Code || Kernel.isReplacementStorage(Site))
     return std::nullopt;
   const uint32_t Word = readLE<uint32_t>(Code + Size - 4);
-  if (!branch::A64Branch.matches(Word))
+  if (Word != *Proof)
     return std::nullopt;
   const auto Target = branch::a64BranchTarget(Word, Site);
-  if (!Target || *Target != Proof->second.Target)
+  if (!Target)
     return std::nullopt;
   const auto Body = Definitions.ByAddress.find(*Target);
   const auto MatchesBody = [&](llvm::StringRef Expected) {
@@ -3161,7 +3176,12 @@ bool stableAlternativeOwner(const ExtentEvidence &E, const Symbol &S,
                             size_t Index,
                             llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches) {
   const auto &Names = *E.Kernel.EmbeddedTextNames;
-  return S.Size >= 8 && !E.Kernel.RoutineABIs.contains(S.Addr) &&
+  // A later patch can leave the end unknown. Prove the two words
+  // independently, without extending a known short symbol.
+  if ((S.Size && S.Size < 8) ||
+      (!S.Size && !fileBytes(E.Image, S.Addr, 8, true)))
+    return false;
+  return !E.Kernel.RoutineABIs.contains(S.Addr) &&
          Names.fits(Index, S.Addr, 8) &&
          stableInstructions(E, S.Addr, 8, DataPatches) &&
          Names.anyName(Index, [&](llvm::StringRef Name, bool Global) {
@@ -3526,7 +3546,8 @@ void allowAlternativeOwners(const ExtentEvidence &E, size_t First, size_t Last,
     if (Existing == Reserved.end() || Existing->second != I)
       continue;
     const auto Pos = llvm::lower_bound(Starts, S.Addr);
-    if (Pos != Starts.end() && *Pos == S.Addr &&
+    // Module declarations still require a published extent.
+    if (S.Size && Pos != Starts.end() && *Pos == S.Addr &&
         stableAlternativeOwner(E, S, Pos - Starts.begin(), DataPatches))
       Reserved.erase(Existing);
   }
@@ -6929,9 +6950,6 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   ScalarDefinitions LoggedHooks;
   const auto CFI = Symbols.CFIJumpTable;
   const auto CFIRun = readEmbeddedCFIRun(Image, Kernel, CFI);
-  llvm::DenseSet<va_t> CFITargets;
-  for (const auto &Slot : CFIRun.Slots)
-    CFITargets.insert(Slot.second.Target);
   if (Definitions.Types || CFI.first != CFI.second)
     Definitions.ByAddress.build(Starts);
   auto Groups = checkedCFIGroups(Image, Symbols, Kernel, Excluded,
@@ -7023,7 +7041,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       }
       const bool LandingPad =
           First == aarch64::kBTI_C || First == aarch64::kBTI_JC;
-      if (MarkerOnly && !LandingPad && !CFITargets.contains(Entry) &&
+      if (MarkerOnly && !LandingPad && !CFIRun.Targets.contains(Entry) &&
           !Kernel.RoutineABIs.contains(Entry) && !S.Name.empty() &&
           unterminatedEntryFiller(Image, Kernel, Entry) &&
           !signedFrameName(Evidence, I, First, S.Name, DataPatches))

@@ -33773,7 +33773,10 @@ The alternatives pass may have named a body that owns a later patch.
 On a raw or EFI Image, the same checked slot can still supply its
 declaration. Require the published entry to match its sole strong
 global label and both entry words used for the register check to be
-stable. Keep earlier symbols and known routine ABIs in place.
+stable. When a later patch leaves the length unknown, both words
+must still fit the file mapping and precede the next text label. The
+type does not establish an extent. Keep earlier symbols and known
+routine ABIs in place.
 
 Some Android 12 arm64 images have neither BTF nor a type label for a
 checked range. Require every slot in that range to reach a name-matched
