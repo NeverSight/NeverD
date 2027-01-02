@@ -893,6 +893,12 @@ U64 files_modes_raw(void) {
   CHECK(raw(FchmodAt, 5, (U64) "data/", 0, 0), -20);
   CHECK(raw(FchmodAt, 5, (U64) "missing", 0, 0), -2);
   CHECK(raw(FchmodAt, 5, (U64) "data", 0xffffffffffff8100UL, ~0UL), 0);
+  CHECK(raw(FaccessAt, 5, (U64) "data", 4, ~0UL), 0);
+  CHECK(raw(FaccessAt, 5, (U64) "data", 6, 0), -13);
+#if defined(__x86_64__)
+  CHECK(raw(21, (U64)Path, 1, 0, 0), -13);
+  CHECK(raw(21, (U64)Path, 4, 0, 0), 0);
+#endif
   Before.Mode = 0100400;
   Before.Change.Seconds = 100;
   Before.Change.Nanoseconds = 123;
@@ -913,14 +919,21 @@ U64 files_modes_raw(void) {
   CHECK(raw(FchmodAt, -1UL, (U64)RenamedPath, 01600, 0), 0);
 #endif
   CHECK(mode_status(3, 0101600), 0);
+  CHECK(raw(439, 4, (U64) "", 6, 0x1200), 0);
+  CHECK(raw(439, 5, (U64) "moved", 1, 0x100), -13);
   CHECK(raw(Fchmod, 5, 0000, 0, 0), 0);
   CHECK(raw(OpenAt, 5, (U64) "moved", 0, 0), -13);
   CHECK(raw(OpenAt, -1UL, (U64)Dir, DirectoryOnly, 0), -13);
   CHECK(mode_status(5, 0040000), 0);
+  CHECK(raw(439, 5, (U64) "", 1, 0x1000), -13);
+  CHECK(raw(FaccessAt, 5, (U64) "missing", 0, 0), -13);
   CHECK(raw(Fchmod, 5, 01700, 0, 0), 0);
   CHECK(raw(UnlinkAt, 5, (U64) "moved", 0, 0), 0);
   CHECK(raw(Fchmod, 6, 0640, 0, 0), 0);
   CHECK(mode_status(4, 0100640), 0);
+  CHECK(raw(439, 4, (U64) "", 6, 0x1000), 0);
+  CHECK(raw(439, 3, (U64) "", 1, 0x1100), -13);
+  CHECK(raw(FaccessAt, 5, (U64) "moved", 4, 0), -2);
   CHECK(raw(OpenAt, 5, (U64) "data", 0102, 0666), 7);
   CHECK(raw(FchmodAt, 5, (U64) "data", 0600, 0), 0);
   CHECK(mode_status(7, 0100600), 0);
@@ -1681,6 +1694,19 @@ U64 files_modes(U64 Route) {
     CHECK(*__errno(), 9);
     CHECK(Library ? At(-1, Path, 0600, 0) : fchmodat(-1, Path, 0600, 0), 0);
   }
+  *__errno() = 73;
+  if (Route == 2) {
+    CHECK(syscall(439, 4UL, "", 6UL, 0x1200UL), 0);
+    CHECK(*__errno(), 73);
+    CHECK(syscall(439, 4UL, "", 7UL, 0x1000UL), -1);
+  } else {
+    CHECK(access(Path, 6), 0);
+    CHECK(*__errno(), 73);
+    CHECK(faccessat(-1, Path, 4, 0x200), -1);
+    CHECK(*__errno(), 22);
+    CHECK(faccessat(-1, Path, 1, 0), -1);
+  }
+  CHECK(*__errno(), 13);
   CHECK(mode_status(3, 0100600), 0);
   CHECK(raw(Close, 4, 0, 0, 0), 0);
   CHECK(raw(Close, 3, 0, 0, 0), 0);

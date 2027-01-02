@@ -1373,10 +1373,13 @@ order](https://man7.org/linux/man-pages/man7/path_resolution.7.html).
 
 Queries allocate no descriptor and preserve all
 cursors, including when the descriptor table is full. Invalid low 32-bit mode
-bits return `EINVAL` before pathname access. `R_OK`, `W_OK` and `X_OK` on an
-existing entry remain unsupported: observed metadata does not establish
-credentials, ACLs or mount policy. Raw `faccessat` consumes three arguments;
-the [API 28 Bionic wrapper](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/faccessat.cpp)
+bits return `EINVAL` before pathname access. For a tracked tmpfs file or directory, any
+combination of `R_OK`, `W_OK` and `X_OK` requires all requested bits in the
+first matching permission class, with the same IDs and groups as directory
+search. Only objects with mutable tmpfs metadata participate. A static
+`stat` snapshot gives no ACL or mount policy. Requests for permission bits
+on such entries remain unsupported. Raw `faccessat` consumes three arguments.
+The [API 28 Bionic wrapper](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/faccessat.cpp)
 rejects nonzero flags with `EINVAL` before entering the kernel. The kernel
 validation order follows [Linux access](https://github.com/torvalds/linux/blob/v4.9/fs/open.c).
 
@@ -1767,11 +1770,12 @@ stay zero. Requesting an extra field does not create an observation.
 unsupported. See [GKI descriptor status](android-gki-kernels.md#descriptor-status-and-presence)
 for the release-specific handling of a null path.
 
-`faccessat2` (439 on both guests) checks existence with `F_OK`, accepting
-`AT_EACCESS`, `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH` on supported
-targets. An empty string and `AT_EMPTY_PATH` check an open descriptor.
-Permission checks that require credentials, ACLs or mount policy remain
-unsupported. Both interfaces use the process's declared file namespace.
+`faccessat2` (439 on both guests) uses the same existence and permission checks.
+It accepts `AT_EACCESS`, `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH` on
+supported targets. Real and effective IDs coincide. An empty string with
+`AT_EMPTY_PATH` checks the object held by the descriptor, including
+`O_PATH`, even after a rename or unlink. With `AT_FDCWD` it checks the
+working directory. Both interfaces use the process's declared file namespace.
 
 Directory queries require explicit directory metadata. A directory that is
 known only as a path prefix has no observed attributes. With `AT_EMPTY_PATH`

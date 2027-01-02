@@ -375,7 +375,7 @@ LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L
 
 x86-64 的原始 `stat` 和 `lstat` 与 `newfstatat` 共享路径和元数据检查。两种架构都支持 `statx`，x86-64 的调用号为 332，arm64 为 291。Bionic 可经 `syscall` 调用。结果固定为 256 字节，返回 `STATX_BASIC_STATS`、分开的主次设备号和已声明的时间戳。未提供的出生时间、挂载标识、扩展属性位和填充字节均为零。可指定 `AT_STATX_DONT_SYNC` 读取当前快照。强制刷新会停止，保留掩码位或冲突的同步标志返回 `EINVAL`。
 
-`statx` 和 `newfstatat` 使用空字符串和 `AT_EMPTY_PATH` 时查询现有描述符。若路径指针本身为零，已选 GKI 5.10 至 6.6 时返回 `EFAULT`，6.12 和 6.18 可查询非负描述符，6.18 还接受同时设置的 `AT_SYMLINK_NOFOLLOW`。6.12 的 `statx` 会先忽略 `AT_NO_AUTOMOUNT`，而 `newfstatat` 遇到这个标志和空指针时返回 `EFAULT`。未选版本时不猜测空指针行为。两种架构的 `faccessat2` 调用号均为 439，支持在已声明的路径或描述符上用 `F_OK` 检查存在性。需要权限、ACL 或挂载策略的访问检查仍不支持。
+`statx` 和 `newfstatat` 使用空字符串和 `AT_EMPTY_PATH` 时查询现有描述符。若路径指针本身为零，已选 GKI 5.10 至 6.6 时返回 `EFAULT`，6.12 和 6.18 可查询非负描述符，6.18 还接受同时设置的 `AT_SYMLINK_NOFOLLOW`。6.12 的 `statx` 会先忽略 `AT_NO_AUTOMOUNT`，而 `newfstatat` 遇到这个标志和空指针时返回 `EFAULT`。未选版本时不猜测空指针行为。两种架构的 `faccessat2` 调用号均为 439，支持在已声明的路径或描述符上用 `F_OK` 检查存在性。`access`、`faccessat` 和 `faccessat2` 也可检查具有可变元数据的 tmpfs 文件和目录。`R_OK`、`W_OK`、`X_OK` 的组合要求全部命中，按所有者、主组或补充组、其他用户的顺序只取第一组匹配的权限位。该环境的实际身份与有效身份一致。`faccessat2` 搭配空字符串和 `AT_EMPTY_PATH` 时检查描述符持有的对象，含已改名或删除的文件和 `O_PATH` 描述符。`AT_FDCWD` 指向工作目录。仅有静态元数据的条目仍只支持存在性检查，权限模型不覆盖 ACL 和挂载策略。
 
 `linux_files` 为 Linux ELF64 与 Android 提供封闭的只读文件目录；C++ 使用 `ProcessOptions::LinuxFiles`。`files` 必填且可为空，每项必填规范绝对路径 `path` 和二进制 `bytes_hex`。不读取宿主文件，也不推断进程命令行或 `/proc` 内容。缺失目录选项时文件服务仍明确停止；目录中未列出的路径返回 `ENOENT`。
 
