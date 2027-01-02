@@ -6147,7 +6147,7 @@
         "ar": "يقارن أربع قيم محزومة من 16 بت من أجل التساوي."
       },
       "operation": "rd ← compare(rs1, rs2)",
-      "forms": ["fcmpeq16 rs1, rs2, rs3"],
+      "forms": ["fcmpeq16 rs1, rs2, rd"],
       "examples": [
         {
           "asm": "fcmpeq16 %f0, %f2, %g3",
@@ -6206,7 +6206,7 @@
         "ar": "يقارن قيمتين محزومتين من 32 بت من أجل التساوي."
       },
       "operation": "rd ← compare(rs1, rs2)",
-      "forms": ["fcmpeq32 rs1, rs2, rs3"],
+      "forms": ["fcmpeq32 rs1, rs2, rd"],
       "examples": [
         {
           "asm": "fcmpeq32 %f0, %f2, %g3",
@@ -6324,7 +6324,7 @@
         "ar": "يقارن أربع قيم محزومة من 16 بت إن كانت أكبر."
       },
       "operation": "rd ← compare(rs1, rs2)",
-      "forms": ["fcmpgt16 rs1, rs2, rs3"],
+      "forms": ["fcmpgt16 rs1, rs2, rd"],
       "examples": [
         {
           "asm": "fcmpgt16 %f0, %f2, %g3",
@@ -6383,7 +6383,7 @@
         "ar": "يقارن قيمتين محزومتين من 32 بت إن كانتا أكبر."
       },
       "operation": "rd ← compare(rs1, rs2)",
-      "forms": ["fcmpgt32 rs1, rs2, rs3"],
+      "forms": ["fcmpgt32 rs1, rs2, rd"],
       "examples": [
         {
           "asm": "fcmpgt32 %f0, %f2, %g3",
@@ -6442,7 +6442,7 @@
         "ar": "يقارن أربع قيم محزومة من 16 بت إن كانت أصغر أو مساوية."
       },
       "operation": "rd ← compare(rs1, rs2)",
-      "forms": ["fcmple16 rs1, rs2, rs3"],
+      "forms": ["fcmple16 rs1, rs2, rd"],
       "examples": [
         {
           "asm": "fcmple16 %f0, %f2, %g3",
@@ -6501,7 +6501,7 @@
         "ar": "يقارن قيمتين محزومتين من 32 بت إن كانتا أصغر أو مساويتين."
       },
       "operation": "rd ← compare(rs1, rs2)",
-      "forms": ["fcmple32 rs1, rs2, rs3"],
+      "forms": ["fcmple32 rs1, rs2, rd"],
       "examples": [
         {
           "asm": "fcmple32 %f0, %f2, %g3",
@@ -6560,7 +6560,7 @@
         "ar": "يقارن أربع قيم محزومة من 16 بت من أجل عدم التساوي."
       },
       "operation": "rd ← compare(rs1, rs2)",
-      "forms": ["fcmpne16 rs1, rs2, rs3"],
+      "forms": ["fcmpne16 rs1, rs2, rd"],
       "examples": [
         {
           "asm": "fcmpne16 %f0, %f2, %g3",
@@ -6619,7 +6619,7 @@
         "ar": "يقارن قيمتين محزومتين من 32 بت من أجل عدم التساوي."
       },
       "operation": "rd ← compare(rs1, rs2)",
-      "forms": ["fcmpne32 rs1, rs2, rs3"],
+      "forms": ["fcmpne32 rs1, rs2, rd"],
       "examples": [
         {
           "asm": "fcmpne32 %f0, %f2, %g3",
@@ -11005,8 +11005,8 @@
         "ru": "Заменяет 64-битный регистр VIS дополнением первого операнда.",
         "ar": "يستبدل سجل VIS بطول 64 بت بمتمم المعامل الأول."
       },
-      "operation": "rd ← ~rs2",
-      "forms": ["fnot1 rs2, rd"],
+      "operation": "rd ← ~rs1",
+      "forms": ["fnot1 rs1, rd"],
       "examples": [
         {
           "asm": "fnot1 %f0, %f4",
@@ -11064,11 +11064,11 @@
         "ru": "Заменяет 32-битный регистр VIS дополнением первого операнда.",
         "ar": "يستبدل سجل VIS بطول 32 بت بمتمم المعامل الأول."
       },
-      "operation": "rd ← ~rs2",
-      "forms": ["fnot1s rs2, rd"],
+      "operation": "rd ← ~rs1",
+      "forms": ["fnot1s rs1, rd"],
       "examples": [
         {
-          "asm": "fnot1s %f0, %f1, %f2",
+          "asm": "fnot1s %f0, %f2",
           "before": [
             ["g1", "0x1000"],
             ["g2", "0x03"],
@@ -11091,19 +11091,19 @@
             ["Z", "0"]
           ],
           "report": ["f2"],
-          "after": [["f2", "0x50006"]],
+          "after": [["f2", "0xfffefffd"]],
           "note": {
-            "en": "run result: f2 = 0x50006.",
-            "zh-CN": "这次运行得到 f2 = 0x50006。",
-            "zh-TW": "這次執行得到 f2 = 0x50006。",
-            "ja": "実行の結果は f2 = 0x50006 です。",
-            "ko": "실행 결과는 f2 = 0x50006입니다.",
-            "fr": "L'exécution a laissé f2 = 0x50006.",
-            "de": "Der Lauf ergab f2 = 0x50006.",
-            "es": "La ejecución dejó f2 = 0x50006.",
-            "it": "L'esecuzione ha lasciato f2 = 0x50006.",
-            "ru": "Прогон дал f2 = 0x50006.",
-            "ar": "أعطى التشغيل f2 = 0x50006."
+            "en": "f2 = ~0x10002 = 0xfffefffd. The instruction complements its one source.",
+            "zh-CN": "f2 = ~0x10002 = 0xfffefffd。这条指令对唯一的源取反。",
+            "zh-TW": "f2 = ~0x10002 = 0xfffefffd。這條指令對唯一的來源取反。",
+            "ja": "f2 = ~0x10002 = 0xfffefffd。この命令は唯一のソースを反転します。",
+            "ko": "f2 = ~0x10002 = 0xfffefffd. 이 명령은 유일한 소스를 반전합니다.",
+            "fr": "f2 = ~0x10002 = 0xfffefffd. Complément: la source.",
+            "de": "f2 = ~0x10002 = 0xfffefffd. Komplement der Quelle.",
+            "es": "f2 = ~0x10002 = 0xfffefffd. Complemento: la fuente.",
+            "it": "f2 = ~0x10002 = 0xfffefffd. Complemento della sorgente.",
+            "ru": "f2 = ~0x10002 = 0xfffefffd. Команда инвертирует свой единственный источник.",
+            "ar": "f2 = ~0x10002 = 0xfffefffd. تقلب التعليمة مصدرها الوحيد."
           }
         }
       ]
@@ -11186,7 +11186,7 @@
       "forms": ["fnot2s rs2, rd"],
       "examples": [
         {
-          "asm": "fnot2s %f0, %f1, %f2",
+          "asm": "fnot2s %f0, %f2",
           "before": [
             ["g1", "0x1000"],
             ["g2", "0x03"],
@@ -11209,19 +11209,19 @@
             ["Z", "0"]
           ],
           "report": ["f2"],
-          "after": [["f2", "0x50006"]],
+          "after": [["f2", "0xfffefffd"]],
           "note": {
-            "en": "run result: f2 = 0x50006.",
-            "zh-CN": "这次运行得到 f2 = 0x50006。",
-            "zh-TW": "這次執行得到 f2 = 0x50006。",
-            "ja": "実行の結果は f2 = 0x50006 です。",
-            "ko": "실행 결과는 f2 = 0x50006입니다.",
-            "fr": "L'exécution a laissé f2 = 0x50006.",
-            "de": "Der Lauf ergab f2 = 0x50006.",
-            "es": "La ejecución dejó f2 = 0x50006.",
-            "it": "L'esecuzione ha lasciato f2 = 0x50006.",
-            "ru": "Прогон дал f2 = 0x50006.",
-            "ar": "أعطى التشغيل f2 = 0x50006."
+            "en": "f2 = ~0x10002 = 0xfffefffd. The instruction complements its one source.",
+            "zh-CN": "f2 = ~0x10002 = 0xfffefffd。这条指令对唯一的源取反。",
+            "zh-TW": "f2 = ~0x10002 = 0xfffefffd。這條指令對唯一的來源取反。",
+            "ja": "f2 = ~0x10002 = 0xfffefffd。この命令は唯一のソースを反転します。",
+            "ko": "f2 = ~0x10002 = 0xfffefffd. 이 명령은 유일한 소스를 반전합니다.",
+            "fr": "f2 = ~0x10002 = 0xfffefffd. Complément: la source.",
+            "de": "f2 = ~0x10002 = 0xfffefffd. Komplement der Quelle.",
+            "es": "f2 = ~0x10002 = 0xfffefffd. Complemento: la fuente.",
+            "it": "f2 = ~0x10002 = 0xfffefffd. Complemento della sorgente.",
+            "ru": "f2 = ~0x10002 = 0xfffefffd. Команда инвертирует свой единственный источник.",
+            "ar": "f2 = ~0x10002 = 0xfffefffd. تقلب التعليمة مصدرها الوحيد."
           }
         }
       ]
@@ -11301,7 +11301,7 @@
         "ar": "يضع كل بت في سجل VIS بطول 64 بت عند 1."
       },
       "operation": "rd ← ones",
-      "forms": ["fone rs1"],
+      "forms": ["fone rd"],
       "examples": [
         {
           "asm": "fone %f4",
@@ -11326,20 +11326,20 @@
             ["C", "0"],
             ["Z", "0"]
           ],
-          "report": ["f4"],
-          "after": [["f4", "0xffffffff"]],
+          "report": ["f4", "f5"],
+          "after": [["f4", "0xffffffff"], ["f5", "0xffffffff"]],
           "note": {
-            "en": "run result: f4 = 0xffffffff.",
-            "zh-CN": "这次运行得到 f4 = 0xffffffff。",
-            "zh-TW": "這次執行得到 f4 = 0xffffffff。",
-            "ja": "実行の結果は f4 = 0xffffffff です。",
-            "ko": "실행 결과는 f4 = 0xffffffff입니다.",
-            "fr": "L'exécution a laissé f4 = 0xffffffff.",
-            "de": "Der Lauf ergab f4 = 0xffffffff.",
-            "es": "La ejecución dejó f4 = 0xffffffff.",
-            "it": "L'esecuzione ha lasciato f4 = 0xffffffff.",
-            "ru": "Прогон дал f4 = 0xffffffff.",
-            "ar": "أعطى التشغيل f4 = 0xffffffff."
+            "en": "The 64-bit register is the pair f4:f5, so f5 = 0xffffffff as well.",
+            "zh-CN": "64 位寄存器是 f4:f5 这一对，因此 f5 = 0xffffffff。",
+            "zh-TW": "64 位元暫存器是 f4:f5 這一對，因此 f5 = 0xffffffff。",
+            "ja": "64 ビットレジスタは f4:f5 の組なので、f5 = 0xffffffff にもなります。",
+            "ko": "64비트 레지스터는 f4:f5 쌍이므로 f5 = 0xffffffff 도 됩니다.",
+            "fr": "Registre 64 bits f4:f5, donc f5 = 0xffffffff.",
+            "de": "64-Bit-Register f4:f5, also f5 = 0xffffffff.",
+            "es": "Registro de 64 bits f4:f5; f5 = 0xffffffff.",
+            "it": "Registro a 64 bit f4:f5; f5 = 0xffffffff.",
+            "ru": "64-битный регистр — это пара f4:f5, поэтому и f5 = 0xffffffff.",
+            "ar": "السجل ذو 64 بت هو الزوج f4:f5، لذا f5 = 0xffffffff أيضًا."
           }
         }
       ]
@@ -11360,7 +11360,7 @@
         "ar": "يضع كل بت في سجل VIS بطول 32 بت عند 1."
       },
       "operation": "rd ← ones",
-      "forms": ["fones rs1"],
+      "forms": ["fones rd"],
       "examples": [
         {
           "asm": "fones %f2",
@@ -13362,8 +13362,8 @@
         "ru": "Копирует первый исходный регистр VIS.",
         "ar": "ينسخ سجل مصدر VIS الأول."
       },
-      "operation": "rd ← rs2",
-      "forms": ["fsrc1 rs2, rd"],
+      "operation": "rd ← rs1",
+      "forms": ["fsrc1 rs1, rd"],
       "examples": [
         {
           "asm": "fsrc1 %f0, %f4",
@@ -13421,11 +13421,11 @@
         "ru": "Копирует первый исходный регистр VIS.",
         "ar": "ينسخ سجل مصدر VIS الأول."
       },
-      "operation": "rd ← rs2",
-      "forms": ["fsrc1s rs2, rd"],
+      "operation": "rd ← rs1",
+      "forms": ["fsrc1s rs1, rd"],
       "examples": [
         {
-          "asm": "fsrc1s %f0, %f1, %f2",
+          "asm": "fsrc1s %f0, %f2",
           "before": [
             ["g1", "0x1000"],
             ["g2", "0x03"],
@@ -13448,19 +13448,19 @@
             ["Z", "0"]
           ],
           "report": ["f2"],
-          "after": [["f2", "0x50006"]],
+          "after": [["f2", "0x10002"]],
           "note": {
-            "en": "run result: f2 = 0x50006.",
-            "zh-CN": "这次运行得到 f2 = 0x50006。",
-            "zh-TW": "這次執行得到 f2 = 0x50006。",
-            "ja": "実行の結果は f2 = 0x50006 です。",
-            "ko": "실행 결과는 f2 = 0x50006입니다.",
-            "fr": "L'exécution a laissé f2 = 0x50006.",
-            "de": "Der Lauf ergab f2 = 0x50006.",
-            "es": "La ejecución dejó f2 = 0x50006.",
-            "it": "L'esecuzione ha lasciato f2 = 0x50006.",
-            "ru": "Прогон дал f2 = 0x50006.",
-            "ar": "أعطى التشغيل f2 = 0x50006."
+            "en": "f2 = f0 = 0x10002. The instruction copies its one source and has two operands.",
+            "zh-CN": "f2 = f0 = 0x10002。这条指令只复制一个源，一共两个操作数。",
+            "zh-TW": "f2 = f0 = 0x10002。這條指令只複製一個來源，一共兩個運算元。",
+            "ja": "f2 = f0 = 0x10002。この命令はソースを一つコピーし、オペランドは二つです。",
+            "ko": "f2 = f0 = 0x10002. 이 명령은 소스 하나를 복사하며 피연산자는 두 개입니다.",
+            "fr": "f2 = f0 = 0x10002. Copie d'une source.",
+            "de": "f2 = f0 = 0x10002. Eine Quelle wird kopiert.",
+            "es": "f2 = f0 = 0x10002. Copia: la fuente.",
+            "it": "f2 = f0 = 0x10002. Copia della sorgente.",
+            "ru": "f2 = f0 = 0x10002. Команда копирует свой единственный источник и имеет два операнда.",
+            "ar": "f2 = f0 = 0x10002. تنسخ التعليمة مصدرها الوحيد ولها معاملان."
           }
         }
       ]
@@ -13543,7 +13543,7 @@
       "forms": ["fsrc2s rs2, rd"],
       "examples": [
         {
-          "asm": "fsrc2s %f0, %f1, %f2",
+          "asm": "fsrc2s %f0, %f2",
           "before": [
             ["g1", "0x1000"],
             ["g2", "0x03"],
@@ -13566,19 +13566,19 @@
             ["Z", "0"]
           ],
           "report": ["f2"],
-          "after": [["f2", "0x50006"]],
+          "after": [["f2", "0x10002"]],
           "note": {
-            "en": "run result: f2 = 0x50006.",
-            "zh-CN": "这次运行得到 f2 = 0x50006。",
-            "zh-TW": "這次執行得到 f2 = 0x50006。",
-            "ja": "実行の結果は f2 = 0x50006 です。",
-            "ko": "실행 결과는 f2 = 0x50006입니다.",
-            "fr": "L'exécution a laissé f2 = 0x50006.",
-            "de": "Der Lauf ergab f2 = 0x50006.",
-            "es": "La ejecución dejó f2 = 0x50006.",
-            "it": "L'esecuzione ha lasciato f2 = 0x50006.",
-            "ru": "Прогон дал f2 = 0x50006.",
-            "ar": "أعطى التشغيل f2 = 0x50006."
+            "en": "f2 = f0 = 0x10002. The instruction copies its one source and has two operands.",
+            "zh-CN": "f2 = f0 = 0x10002。这条指令只复制一个源，一共两个操作数。",
+            "zh-TW": "f2 = f0 = 0x10002。這條指令只複製一個來源，一共兩個運算元。",
+            "ja": "f2 = f0 = 0x10002。この命令はソースを一つコピーし、オペランドは二つです。",
+            "ko": "f2 = f0 = 0x10002. 이 명령은 소스 하나를 복사하며 피연산자는 두 개입니다.",
+            "fr": "f2 = f0 = 0x10002. Copie d'une source.",
+            "de": "f2 = f0 = 0x10002. Eine Quelle wird kopiert.",
+            "es": "f2 = f0 = 0x10002. Copia: la fuente.",
+            "it": "f2 = f0 = 0x10002. Copia della sorgente.",
+            "ru": "f2 = f0 = 0x10002. Команда копирует свой единственный источник и имеет два операнда.",
+            "ar": "f2 = f0 = 0x10002. تنسخ التعليمة مصدرها الوحيد ولها معاملان."
           }
         }
       ]
@@ -14559,7 +14559,7 @@
         "ar": "يصفر سجل VIS بطول 64 بت."
       },
       "operation": "rd ← 0",
-      "forms": ["fzero rs1"],
+      "forms": ["fzero rd"],
       "examples": [
         {
           "asm": "fzero %f4",
@@ -14584,20 +14584,20 @@
             ["C", "0"],
             ["Z", "0"]
           ],
-          "report": ["f4"],
-          "after": [["f4", "0x0"]],
+          "report": ["f4", "f5"],
+          "after": [["f4", "0x0"], ["f5", "0x0"]],
           "note": {
-            "en": "run result: f4 = 0x0.",
-            "zh-CN": "这次运行得到 f4 = 0x0。",
-            "zh-TW": "這次執行得到 f4 = 0x0。",
-            "ja": "実行の結果は f4 = 0x0 です。",
-            "ko": "실행 결과는 f4 = 0x0입니다.",
-            "fr": "L'exécution a laissé f4 = 0x0.",
-            "de": "Der Lauf ergab f4 = 0x0.",
-            "es": "La ejecución dejó f4 = 0x0.",
-            "it": "L'esecuzione ha lasciato f4 = 0x0.",
-            "ru": "Прогон дал f4 = 0x0.",
-            "ar": "أعطى التشغيل f4 = 0x0."
+            "en": "The 64-bit register is the pair f4:f5, so f5 = 0 as well.",
+            "zh-CN": "64 位寄存器是 f4:f5 这一对，因此 f5 = 0。",
+            "zh-TW": "64 位元暫存器是 f4:f5 這一對，因此 f5 = 0。",
+            "ja": "64 ビットレジスタは f4:f5 の組なので、f5 = 0 にもなります。",
+            "ko": "64비트 레지스터는 f4:f5 쌍이므로 f5 = 0 도 됩니다.",
+            "fr": "Registre 64 bits f4:f5, donc f5 = 0.",
+            "de": "64-Bit-Register f4:f5, also f5 = 0.",
+            "es": "Registro de 64 bits f4:f5; f5 = 0.",
+            "it": "Registro a 64 bit f4:f5; f5 = 0.",
+            "ru": "64-битный регистр — это пара f4:f5, поэтому и f5 = 0.",
+            "ar": "السجل ذو 64 بت هو الزوج f4:f5، لذا f5 = 0 أيضًا."
           }
         }
       ]
@@ -14618,7 +14618,7 @@
         "ar": "يصفر سجل VIS بطول 32 بت."
       },
       "operation": "rd ← 0",
-      "forms": ["fzeros rs1"],
+      "forms": ["fzeros rd"],
       "examples": [
         {
           "asm": "fzeros %f2",
