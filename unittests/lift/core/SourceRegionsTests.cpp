@@ -17,9 +17,17 @@
 #include "llvm/ADT/ScopeExit.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <iterator>
+#include <map>
+#include <optional>
 #include <random>
+#include <set>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -1750,4 +1758,345 @@ TEST(SourceRegions, IncompleteOrOversizedInputStaysLabelled) {
     G[I - 1].Edges.push_back({I});
   EXPECT_FALSE(build(G, 0));
 }
+
+// A plan only identifies an edge. Give those edges simultaneous assignments
+// and observe the values at their uses, not how many copies spelled them.
+// Each nonterminal body writes X and calls an observer with Y. A decision
+// consumes one external input (the existing trace's next random draw).
+namespace values {
+using Graph = std::vector<Block>;
+using Link = std::pair<unsigned, unsigned>;
+struct Observation {
+  std::string_view Kind;
+  uint32_t A, B;
+  std::optional<Link> Incoming; // Last transfer, not part of equality.
+};
+using Log = std::vector<Observation>;
+
+// Distinct operands for distinct predecessors of the same join.
+uint32_t literal(Link E) { return 17 * E.first + E.second + 1; }
+
+Log reference(const Graph &G, unsigned Seed) {
+  Log Out;
+  uint32_t X = Seed, Y = Seed + 29;
+  std::optional<Link> Edge;
+  for (auto [Kind, I, J] : direct(G, Seed)) {
+    if (Kind == Copy) {
+      Edge = Link{I, J};
+      const uint32_t OldX = X;
+      X = Y + literal(*Edge);
+      Y = OldX;
+    } else if (Kind == Decide) {
+      Out.push_back({"eval", I, J, Edge});
+    } else {
+      Out.push_back({"live", X, Y, Edge});
+      if (G[I].Edges.empty())
+        Out.push_back({"return", X + 3 * Y, 0, Edge});
+      else {
+        Out.push_back({"write", X, 0, Edge});
+        Out.push_back({"call", Y, 0, Edge});
+      }
+    }
+  }
+  return Out;
+}
+
+// All moves in a bundle read the same snapshot. Only a later bundle can
+// see their writes. Slot 2 retains the entry definition of Y; slot 3 is dead.
+struct Lowering {
+  struct Move {
+    unsigned Dst, Src;
+    uint32_t Add;
+  };
+  using Bundle = std::vector<Move>;
+  std::map<Link, std::vector<Bundle>> Copies;
+  unsigned X, Y;
+  std::vector<std::pair<std::string_view, unsigned>> Effects;
+
+  explicit Lowering(const Graph &G, unsigned X = 0, unsigned Y = 1)
+      : X(X), Y(Y), Effects{{"write", X}, {"call", Y}} {
+    for (unsigned I = 0; I < G.size(); ++I)
+      for (auto E : G[I].Edges)
+        if (E.HasCopies) {
+          Link L{I, E.Target};
+          // Both arms can name the same successor. The predecessor
+          // still supplies just one bundle, not one per arm.
+          Copies[L] = {{{X, Y, literal(L)}, {Y, X, 0}, {3, X, 0}}};
+        }
+  }
+
+  Log run(const Graph &G, const Plan &P, unsigned Seed) const {
+    const Execution Structured(G, P, Seed);
+    std::array<uint32_t, 4> Reg{};
+    Reg[X] = Seed;
+    Reg[Y] = Reg[2] = Seed + 29;
+    std::optional<Link> Edge;
+    Log Out;
+    for (auto [Kind, I, J] : Structured.trace()) {
+      if (Kind == Copy) {
+        Edge = Link{I, J};
+        for (const Bundle &Group : Copies.at(*Edge)) {
+          const auto Before = Reg;
+          for (auto M : Group)
+            Reg[M.Dst] = Before[M.Src] + M.Add;
+        }
+      } else if (Kind == Decide) {
+        Out.push_back({"eval", I, J, Edge});
+      } else {
+        Out.push_back({"live", Reg[X], Reg[Y], Edge});
+        if (G[I].Edges.empty())
+          Out.push_back({"return", Reg[X] + 3 * Reg[Y], 0, Edge});
+        else
+          for (auto [Action, Src] : Effects)
+            Out.push_back({Action, Reg[Src], 0, Edge});
+      }
+    }
+    return Out;
+  }
+};
+
+std::string difference(const Log &A, const Log &B) {
+  const auto [Want, Got] = std::mismatch(
+      A.begin(), A.end(), B.begin(), B.end(), [](const auto &L, const auto &R) {
+        return L.Kind == R.Kind && L.A == R.A && L.B == R.B;
+      });
+  if (Want == A.end() && Got == B.end()) {
+    if (A.empty() || A.back().Kind != "return")
+      return "trace ended before return";
+    return {};
+  }
+  auto Show = [](auto It, auto End) {
+    if (It == End)
+      return std::string("end");
+    const auto &Edge = It->Incoming;
+    const std::string Where =
+        Edge ? std::to_string(Edge->first) + "->" + std::to_string(Edge->second)
+             : "entry";
+    return Where + " " + std::string(It->Kind) + "(" + std::to_string(It->A) +
+           "," + std::to_string(It->B) + ")";
+  };
+  return "event " + std::to_string(Want - A.begin()) + ": expected " +
+         Show(Want, A.end()) + ", got " + Show(Got, B.end());
+}
+
+Graph diamond() {
+  Graph G(4);
+  G[0].Edges = {{1, true}, {2, true}};
+  G[1].Edges = G[2].Edges = {{3, true}};
+  return G;
+}
+
+TEST(SourceRegionValues, ParallelInputsComeFromTheSelectedPredecessor) {
+  const Graph G = diamond();
+  const auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  const Lowering L(G);
+  for (unsigned Seed = 1; Seed <= 16; ++Seed) {
+    SCOPED_TRACE(Seed);
+    ASSERT_EQ(difference(reference(G, Seed), L.run(G, *P, Seed)), "");
+  }
+}
+
+TEST(SourceRegionValues, BothArmsToOneJoinReadOneBundle) {
+  Graph G(2);
+  G[0].Edges = {{1, true}, {1, true}};
+  const auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  const Lowering L(G);
+  // The first draws for seeds 1 and 2 select opposite arms.
+  for (unsigned Seed : {1u, 2u}) {
+    SCOPED_TRACE(Seed);
+    EXPECT_EQ(difference(reference(G, Seed), L.run(G, *P, Seed)), "");
+  }
+}
+
+TEST(SourceRegionValues, FirstDifferentValueOrEffectCanBeReplayed) {
+  auto G = diamond();
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  const Lowering Original(G);
+  // minstd_rand(2) takes the first arm: both definitions must change on 1->3.
+  constexpr unsigned Seed = 2;
+  const auto Expected = reference(G, Seed);
+  // (2,31) -> (33,2) -> (23,33). The serial second move would read 23.
+  ASSERT_EQ(Expected.back().Kind, "return");
+  ASSERT_EQ(Expected.back().A, 122u);
+  auto Check = [&](const char *Name, const Lowering &L, const Plan &Candidate,
+                   std::string_view First) {
+    SCOPED_TRACE(Name);
+    const auto D = difference(Expected, L.run(G, Candidate, Seed));
+    EXPECT_NE(D.find(First), std::string::npos) << D;
+    testing::Test::RecordProperty(Name, "seed=2 " + D);
+  };
+  const Link Join{1, 3};
+  auto Lost = Original;
+  auto &Incoming = Lost.Copies.at(Join).front();
+  Incoming.erase(Incoming.begin());
+  Check("lost", Lost, *P, "got 1->3 live(33,33)");
+  auto Stale = Original;
+  Stale.Copies.at(Join)[0][0].Src = 2;
+  Check("stale", Stale, *P, "got 1->3 live(52,33)");
+  auto Serial = Original;
+  auto &Groups = Serial.Copies.at(Join);
+  const auto Moves = Groups.front();
+  Groups = {{Moves[0], Moves[2]}, {Moves[1]}};
+  Check("serialized", Serial, *P, "got 1->3 live(23,23)");
+
+  auto Dropped = Original;
+  Dropped.Effects.erase(Dropped.Effects.begin());
+  Check("dropped", Dropped, *P,
+        "expected entry write(2,0), got entry call(31,0)");
+  auto Reordered = Original;
+  std::reverse(Reordered.Effects.begin(), Reordered.Effects.end());
+  Check("reordered", Reordered, *P,
+        "expected entry write(2,0), got entry call(31,0)");
+
+  auto If = std::find_if(P->Code.begin(), P->Code.end(),
+                         [](const Region &R) { return R.K == Region::If; });
+  ASSERT_NE(If, P->Code.end());
+  ASSERT_EQ(If->Condition.K, neverd::source_regions::Test::Branch);
+  auto Again = P->Code.emplace(If, Region::If);
+  Again->Condition = If->Condition;
+  Again->Arms.resize(2);
+  Check("duplicate", Original, *P, "got entry eval(0,0)");
+  P->Code.erase(Again);
+  If->Condition = If->Condition.inverted();
+  Check("polarity", Original, *P, "got 0->2 live(34,2)");
+  std::swap(If->Arms[0], If->Arms[1]);
+  for (unsigned S = 1; S <= 16; ++S)
+    ASSERT_EQ(difference(reference(G, S), Original.run(G, *P, S)), "") << S;
+}
+
+TEST(SourceRegionValues, NamesDeadMovesAndAnEmptyEdgeAreNotObservations) {
+  auto G = diamond();
+  // Two logical inputs to the same join must have distinct predecessors,
+  // even when the arms contain no statements.
+  G[1].Empty = G[2].Empty = true;
+  const auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  const Lowering Renamed(G, 1, 0);
+  Lowering LiveOnly(G);
+  for (auto &Item : LiveOnly.Copies)
+    Item.second.front().pop_back();
+
+  auto Split = G;
+  Split.emplace_back().Empty = true;
+  Split[4].Edges = {{3, true}};
+  Split[1].Edges = {{4}};
+  const auto Q = build(Split, 0);
+  ASSERT_TRUE(Q);
+  Lowering Moved = LiveOnly;
+  Moved.Copies[{4, 3}] = Moved.Copies.at({1, 3});
+  Moved.Copies.erase({1, 3});
+  for (unsigned Seed = 1; Seed <= 16; ++Seed) {
+    SCOPED_TRACE(Seed);
+    const auto Expected = reference(G, Seed);
+    ASSERT_EQ(difference(Expected, Renamed.run(G, *P, Seed)), "");
+    ASSERT_EQ(difference(Expected, LiveOnly.run(G, *P, Seed)), "");
+    ASSERT_EQ(difference(Expected, Moved.run(Split, *Q, Seed)), "");
+  }
+}
+
+// For these graphs every target has a use. Check the input set actually
+// exercises every transfer, including those on retries and switch arms.
+testing::AssertionResult coversTransfers(const Graph &G, const Plan &P,
+                                         unsigned Inputs) {
+  const Lowering L(G);
+  std::set<Link> Visited;
+  for (unsigned Seed = 1; Seed <= Inputs; ++Seed) {
+    SCOPED_TRACE(Seed);
+    const auto Expected = reference(G, Seed);
+    const auto First = difference(Expected, L.run(G, P, Seed));
+    if (!First.empty())
+      return testing::AssertionFailure() << "seed=" << Seed << " " << First;
+    for (const auto &O : Expected)
+      if (O.Kind == "live" && O.Incoming)
+        Visited.insert(*O.Incoming);
+  }
+  for (const auto &Item : L.Copies)
+    if (!Visited.contains(Item.first))
+      return testing::AssertionFailure()
+             << "unvisited transfer " << Item.first.first << "->"
+             << Item.first.second;
+  return testing::AssertionSuccess();
+}
+
+TEST(SourceRegionValues, ShortCircuitBackedgeAndNestedSwitchesShareAnExit) {
+  // A false first guard skips the second one. The inner switch can retry
+  // from the second guard without re-evaluating the first one.
+  Graph G(8);
+  G[0].Edges = {{1, true}, {7, true}};
+  G[1].Edges = {{2, true}, {7, true}};
+  G[2].Switch = G[3].Switch = true;
+  G[2].Edges = {{3, true}, {4, true}, {7, true}};
+  G[3].Edges = {{5, true}, {6, true}, {7, true}};
+  G[4].Edges = G[5].Edges = {{7, true}};
+  G[6].Edges = {{1, true}};
+  G[7].ReturnOnly = true;
+  for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+    SCOPED_TRACE(unsigned(Scope));
+    const auto P = build(G, 0, Scope);
+    ASSERT_TRUE(P);
+    EXPECT_TRUE(coversTransfers(G, *P, 256));
+  }
+  // A truncated prefix must not pass even if the other side is identical.
+  Graph Forever(1);
+  Forever[0].Edges = {{0, true}};
+  const auto Prefix = reference(Forever, 1);
+  EXPECT_NE(difference(Prefix, Prefix), "");
+}
+
+TEST(SourceRegionValues, GeneratedPlansPreserveValues) {
+  for (auto Scope : {LocalScope::Function, LocalScope::Block}) {
+    std::minstd_rand Rng(3326);
+    constexpr unsigned Attempts = 256;
+    unsigned Admitted = 0, Rejected = 0;
+    SCOPED_TRACE(unsigned(Scope));
+    for (unsigned Case = 0; Case < Attempts; ++Case) {
+      SCOPED_TRACE(Case);
+      const unsigned N = 4 + Rng() % 8;
+      Graph G(N);
+      for (unsigned I = 0; I + 1 < N; ++I) {
+        auto &B = G[I];
+        B.Edges.push_back({I + 1, bool(Rng() % 2)});
+        if (I + 2 < N && Rng() % 3) {
+          B.Edges.push_back({I + 2, true});
+          if (I + 3 < N && Rng() % 3 == 0) {
+            B.Switch = true;
+            B.Edges.push_back({I + 3 + unsigned(Rng() % (N - I - 3)), true});
+          }
+        }
+      }
+      G.back().ReturnOnly = true;
+      // In the second half, let the final switch retry an earlier block
+      // or take either of two exits, each with its own incoming values.
+      if (Case >= Attempts / 2) {
+        G[N - 2].Switch = true;
+        G[N - 2].Edges.push_back({unsigned(Rng() % (N - 2)), true});
+        G[N - 2].Edges.push_back({N, true});
+        G.emplace_back().ReturnOnly = true;
+      }
+      auto P = build(G, 0, Scope);
+      if (!P)
+        continue; // The caller keeps its labelled CFG, not a passed plan.
+      ++Admitted;
+      const auto Check = coversTransfers(G, *P, 64);
+      EXPECT_TRUE(Check);
+      if (!Check)
+        ++Rejected;
+    }
+    const std::string Prefix =
+        Scope == LocalScope::Function ? "function_" : "block_";
+    RecordProperty(Prefix + "attempted", Attempts);
+    RecordProperty(Prefix + "admitted", Admitted);
+    RecordProperty(Prefix + "checked", Admitted - Rejected);
+    RecordProperty(Prefix + "rejected", Rejected);
+    RecordProperty(Prefix + "skipped", 0);
+    RecordProperty(Prefix + "fallback", Attempts - Admitted);
+    // The two families are equally large. A strict majority guarantees
+    // that at least one acyclic graph and one retry graph were admitted.
+    EXPECT_GT(Admitted, Attempts / 2);
+  }
+}
+} // namespace values
 } // namespace

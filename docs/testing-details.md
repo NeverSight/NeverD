@@ -17506,10 +17506,64 @@ remain nonnegative and the floating oracle stays finite.
 
 ## Structured C control and call checks
 
-Run the `NeverDHighControlFlowTests`, `NeverDLLVMCPhiTests` and
-`NeverDCSourcePresentationTests` labels together for native C structuring.
-`SourceRegions.*` compares block, decision and edge-transfer traces against
-direct CFG execution. `HighControlFlowSemantics` covers shared switch labels,
+Run the `NeverDHighControlFlowTests`, `NeverDSourceRegionProjectionTests`,
+`NeverDLLVMCPhiTests` and `NeverDCSourcePresentationTests` labels together
+for native C structuring. `SourceRegions.*` compares block, decision and
+edge-transfer traces against direct CFG execution.
+
+`SourceRegionValues.*` also compares values at uses, returns, each predicate
+evaluation and the order and arguments of writes and calls. Direct execution
+assigns `(X,Y) = (Y + edge_literal, X)` modulo 2^32. The source plan uses
+parallel moves from an old-state snapshot. Slot names, dead destinations
+and empty split edges are not observations. If both arms of a branch select
+the same transfer, its bundle runs once per visit, not once per arm. Use
+distinct predecessors for different transfers to the same join. Matching
+prefixes without a return do not count.
+
+The tests inject lost, stale and serialized moves, a repeated evaluation,
+a dropped write, reordered effects and an inverted guard. They also check
+renaming, dead-copy removal, splitting and inverting a guard **with** arm
+exchange.
+
+Replay the planner or a single writer, input ISA, host optimization level
+and seed from a Release test build:
+
+```sh
+python3 scripts/build.py build-release --parallel 4 --target \
+  NeverDHighControlFlowTests NeverDSourceRegionProjectionTests
+build-release/bin/NeverDHighControlFlowTests --gtest_filter='SourceRegionValues.*' \
+  --gtest_output=xml:plans.xml
+build-release/bin/NeverDSourceRegionProjectionTests \
+  --gtest_filter='*MatchesOracle/AArch64LLVMCO2Guards3326' \
+  --gtest_output=xml:projection.xml
+```
+
+Omit the last filter for all 48 rows. Each compiles and executes the real
+HighC or LLVMC output for one synthetic x64 or AArch64 ELF image.
+`ParallelSwap` checks a loop-carried swap over 400 inputs. `OrderedCalls`
+checks 256 inputs with zero, one or two calls: the observer sees each
+preceding store, changes the cell and returns a word that controls the next
+guard. `Guards3326` through `Guards3329` each check all 256 byte inputs and
+both outcomes of every generated branch. The two writers share the scalar
+oracle and typed ABI, not each other's results. Clang compiles the emitted C at
+`-O0` or `-O2`. These are not two NeverD modes. The execution helper disables
+strict aliasing and inlining, with undefined-behavior traps for these tests.
+Keep static constants so an import slot still has to link. The Darwin test
+provider binds the ELF symbol `sample_value` and the host C symbol
+`_sample_value` to the same observer, without changing the emitted text.
+
+In GoogleTest XML, the planner reports graph counts for each temporary
+scope (generator seed 3326, 128 acyclic graphs and 128 with a retry switch,
+64 input seeds per admitted plan). A declined plan is a fallback, not a
+successful comparison. For emitted C, group by `arch`, `route`, `compiler`
+and `optimization`. Sum `attempted`, `admitted` (accepted, verified input),
+`checked` (successful execution), `rejected` (failed test) and `skipped_count`.
+Here `fallback` counts rows retaining a `goto`; these still have to execute
+correctly. It does not identify why a label survived. A smaller count is
+not evidence of correctness. These are bounded regression checks, not a
+proof or a change to Fast mode.
+
+`HighControlFlowSemantics` covers shared switch labels,
 non-byte decisions, Boolean return edges, a switch-local continuation that
 bypasses the trailing test, and unresolved or ambiguous transfers.
 Pair the same branch with a complete plain frame record and with a
