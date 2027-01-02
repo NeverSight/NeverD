@@ -120,6 +120,21 @@ class PackageCliTests(unittest.TestCase):
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
+    def build_macos_python_images(self, root, universal, helper):
+        compiler = shutil.which("cc") or shutil.which("clang")
+        self.assertTrue(compiler, "a C compiler is required to build the Mach-O fixture")
+        source = root / "empty.c"
+        source.write_text("int neverd_cli_python_fixture(void) { return 0; }\n", encoding="utf-8")
+        built = subprocess.run(
+            [compiler, "-arch", "arm64", "-arch", "x86_64", "-dynamiclib",
+             str(source), "-o", str(universal)],
+            capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        intel_only = subprocess.run(
+            [compiler, "-arch", "x86_64", "-dynamiclib", str(source), "-o", str(helper)],
+            capture_output=True, text=True)
+        self.assertEqual(intel_only.returncode, 0, intel_only.stdout + intel_only.stderr)
+
     def test_macos_cli_python_runtime_drops_tcl_tk_and_keeps_arm64(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -138,36 +153,49 @@ class PackageCliTests(unittest.TestCase):
             intel = framework / "bin"
             intel.mkdir()
             helper = intel / "python3.13-intel64"
-            compiler = shutil.which("cc") or shutil.which("clang")
-            self.assertTrue(compiler, "a C compiler is required to build the Mach-O fixture")
-            source = root / "empty.c"
-            source.write_text("int neverd_cli_python_fixture(void) { return 0; }\n", encoding="utf-8")
-            built = subprocess.run(
-                [compiler, "-arch", "arm64", "-arch", "x86_64", "-dynamiclib",
-                 str(source), "-o", str(universal)],
-                capture_output=True, text=True)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            intel_only = subprocess.run(
-                [compiler, "-arch", "x86_64", "-dynamiclib", str(source), "-o", str(helper)],
-                capture_output=True, text=True)
-            self.assertEqual(intel_only.returncode, 0, intel_only.stdout + intel_only.stderr)
-            (intel / "python3-intel64").symlink_to(helper.name)
+            if sys.platform == "darwin":
+                self.build_macos_python_images(root, universal, helper)
+            else:
+                # Keep the real copy, filtering and replacement logic. Only
+                # Apple's binary tools are unavailable on these hosts.
+                universal.write_bytes(b"universal")
+                helper.write_bytes(b"intel")
+
+            if sys.platform != "win32":
+                (intel / "python3-intel64").symlink_to(helper.name)
 
             destination = root / "payload" / "bin"
             destination.mkdir(parents=True)
             pack.copy_python_runtime(destination, [framework / "Python"])
-            pack.thin_macos_python_runtime(destination / "Python.framework", "arm64")
-
             copied = destination / "Python.framework"
+            image = copied / "Versions/3.13/lib" / universal.name
+            if sys.platform == "darwin":
+                pack.thin_macos_python_runtime(copied, "arm64")
+                self.assertEqual(subprocess.check_output(
+                    ["lipo", "-archs", str(image)], text=True).split(), ["arm64"])
+            else:
+                def slices(path):
+                    return {universal.name: ["arm64", "x86_64"],
+                            helper.name: ["x86_64"]}.get(path.name, [])
+
+                def thin(command, **kwargs):
+                    self.assertEqual(command, ["lipo", "-thin", "arm64", str(image),
+                                               "-output", str(image) + ".thin"])
+                    Path(command[-1]).write_bytes(b"arm64")
+
+                with mock.patch.object(pack.shutil, "which", return_value="lipo"), \
+                        mock.patch.object(pack, "macos_architectures", side_effect=slices), \
+                        mock.patch.object(pack.subprocess, "run", side_effect=thin):
+                    pack.thin_macos_python_runtime(copied, "arm64")
+                self.assertEqual(image.read_bytes(), b"arm64")
+
+
             self.assertFalse((copied / "Versions/3.13/Frameworks/Tcl.framework").exists())
             self.assertFalse((copied / "Versions/3.13/Frameworks/Tk.framework").exists())
             self.assertFalse((copied / "Versions/3.13/lib/python3.13/lib-dynload/_tkinter.cpython-313-darwin.so").exists())
-            self.assertEqual(
-                subprocess.check_output(["lipo", "-archs", str(copied / "Versions/3.13/lib/libssl.3.dylib")],
-                                        text=True).split(),
-                ["arm64"])
             self.assertFalse((copied / "Versions/3.13/bin/python3.13-intel64").exists())
-            self.assertFalse((copied / "Versions/3.13/bin/python3-intel64").exists())
+            link = copied / "Versions/3.13/bin/python3-intel64"
+            self.assertFalse(link.exists() or link.is_symlink())
             self.assertTrue((copied / "Versions/3.13/Python").is_file())
 
     def test_verify_rejects_unused_macos_python_gui_runtime(self):
@@ -801,10 +829,11 @@ class LinuxDependencyTests(unittest.TestCase):
                             "\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0)\n")
                 return ""
 
-            # readelf unavailable: fall back to the sonames reported by ldd.
+            # Force the ldd fallback even if the host has a matching libpython
+            # in a directory normally searched before the ldd result.
             with mock.patch.object(pack, "run_text", side_effect=fake_run), \
                     mock.patch.object(pack.shutil, "which", return_value=None), \
-                    mock.patch.object(pack, "elf_host_machine", return_value=62):
+                    mock.patch.object(pack, "elf_search_dirs", return_value=[root / "bin"]):
                 self.assertEqual(pack.elf_dependencies(root / "bin" / "libneverd.so"),
                                  ["libpython3.12.so.1.0", "libc.so.6"])
                 runtime = pack.collect_runtime([root / "bin" / "libneverd.so"], [])
