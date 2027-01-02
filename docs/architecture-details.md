@@ -34098,6 +34098,14 @@ independent path to every later word. Such a BRK can end the extent
 before a checked type word or an independent BTF definition.
 The decoder's resume rules apply here as well. An unverified BUG site,
 debug break or malformed KCFI check still stops the proof.
+
+For an already published entry, distinguish a label span from an extent
+that exactly matches a complete, non-overlapping unwind frame (FDE).
+An unresolved selector, an unproved indirect transfer or a final BRK
+can defeat the walk without erasing that independent boundary. Do not
+use the FDE to certify the transfer, hide the trap or create a new entry.
+Replacement storage inside the proposed extent still contradicts it.
+
 For an otherwise untyped boundary, a conditional branch can establish
 that the last BRK belongs to the function. It must skip at least one
 instruction and land on the trap. Require a unique local or strong text

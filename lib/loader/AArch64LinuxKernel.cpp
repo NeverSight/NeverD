@@ -3033,6 +3033,7 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
   PatchRanges Rejected;
   PendingPatches Excluded;
   AlternativeSymbolRange AlternativeSymbols;
+  FrameRanges Frames;
   LinuxRelease Release;
   struct Bounds {
     va_t Begin = 0, End = 0;
@@ -3965,7 +3966,7 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
     EL1.indexDispatch(Image, Metadata);
     const auto VHE = Vectors.handlers(Image, Metadata, PatchWords, false);
     const auto NVHE = Vectors.handlers(Image, Metadata, PatchWords, true);
-    const auto Frames = readKernelFrames(Image, *Symbols);
+    Frames = readKernelFrames(Image, *Symbols);
     struct AssemblyOwner {
       va_t Start = 0, End = 0;
       bool inner(va_t At) const { return Start < At && At < End; }
@@ -4613,9 +4614,9 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
   // The general pass preserves these specialized entries. Resolve their
   // shared spellings before appending the rest of the kernel symbol table.
   if (Symbols && Metadata.EmbeddedTextNames)
-    linux_arm64::publishEmbeddedFunctions(Image, *Symbols, Metadata,
-                                          Excluded.finish(), Release.guestSVE(),
-                                          Release.Name, AlternativeSymbols);
+    linux_arm64::publishEmbeddedFunctions(
+        Image, *Symbols, Metadata, Excluded.finish(), Release.guestSVE(),
+        Release.Name, AlternativeSymbols, Frames);
   // The stored bytes become code only when copied to a selected patch site.
   // An executable output section alone does not give them function entries.
   for (const auto &[Start, End] : Metadata.ReplacementRanges) {

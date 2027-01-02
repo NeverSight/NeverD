@@ -1340,6 +1340,62 @@ def check_framed_type_suffix(neverd, folder):
         assert extent(**bad) == 20, bad
 
 
+def check_framed_traps(neverd, folder):
+    # A bounds failure can be outlined after RET. The callee signs LR only
+    # on the other arm. An inner PAC is not a separate entry in this FDE.
+    entry, table, base = 0x400, 0xC00, 0x650000
+    path = folder / "trap.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    words = [0x7100801F, 0x540000E2, PACIASP, PUSH_LR, add_w0(1),
+             POP_LR, AUTIASP, RET, 0xD42AA240]  # cmp w0,#32; b.hs; ...; brk #0x5512
+    size = 4 * len(words)
+    for case in ("valid", "anonymous", "selector", "storage", "nested", "missing", "truncated"):
+        spans = [(entry, size), (entry + size, 8)]
+        labels = [(entry, "Tchecked_value"), (entry + size, "Tnext_value")]
+        if case == "anonymous":
+            # A weak body with an attested KCFI prefix and no surviving name.
+            left, pair = entry - 12, 0x680
+            spans.extend([(left, 8), (pair, 8), (pair + 12, 8)])
+            labels[0] = (left, "Tprevious")
+            labels.extend([(pair, "Tproof_first"), (pair + 12, "Tproof_second"),
+                           (pair + 64, "Treport_cfi_failure")])
+        if case == "nested":
+            spans.append((entry + 8, size - 12))
+        elif case == "missing":
+            spans.pop(0)
+        frames = kernel_frame_table(table, spans)
+        if case == "truncated":
+            del frames[-4:]
+        labels.extend([(table, "R__eh_frame_start"), (table + len(frames), "R__eh_frame_end")])
+        data = make_image(0x1800, extra_symbols=labels)
+        if case == "anonymous":
+            tag = 0xA540670C
+            struct.pack_into("<3I", data, left, BTI, RET, tag)
+            struct.pack_into("<5I", data, pair, BTI, RET, tag, BTI, RET)
+        data[table:table + len(frames)] = frames
+        struct.pack_into(f"<{len(words) + 2}I", data, entry, *words, BTI, RET)
+        if case in ("selector", "storage"):
+            # An unmodelled conditional -> NOP invalidates a walk, but not a
+            # matching FDE. Replacement storage inside the FDE contradicts it.
+            slot, site = 0x1800 + TABLE_OFFSET, entry + 4
+            struct.pack_into("<II", data, entry, BTI, cbz_w1(site, entry + size - 4))
+            dest = entry + 16 if case == "storage" else 0x1800 + REPLACEMENT_OFFSET
+            struct.pack_into("<iiHBB", data, slot, site - slot, dest - slot - 4, 37, 4, 4)
+            struct.pack_into("<I", data, dest, NOP)
+        path.write_bytes(data)
+        rows = json.loads(subprocess.check_output([neverd, "funcs", *opts, "--json"]))
+        found = {int(r["addr"], 16) - base: r["size"] for r in rows}
+        if case not in ("valid", "anonymous", "selector"):
+            assert found.get(entry) != size, (case, found)
+            continue
+        assert found.get(entry) == size and entry + 8 not in found, found
+        if case == "selector":
+            continue  # Only the ownership, not the installed code, is established.
+        for source in kernel_sources(neverd, opts, base + entry, folder / "trap.c"):
+            assert source.count("brk #0x5512") == 1 and "return " in source, source
+            assert f"sub_{base + entry + 8:X}" not in source, source
+
+
 def check_typed_leaf_chain(neverd, folder):
     # Linked weak implementations may keep disjoint FDEs but lose all
     # names to strong definitions elsewhere. The hash is not an entry.
@@ -4922,7 +4978,7 @@ def check_split_extents(sizes):
 def check_table_extents(sizes):
     # cmp w8,#1 / b.hi default, followed by a compact two-case table.
     # Signed word offsets use the second block as their origin.
-    def dispatch(width=1, *, change=None, end=0x820, offsets=None, patch=0,
+    def dispatch(width=1, *, change=None, end=0x820, offsets=None, patch=0, framed=False,
                  second=False, third=None, back=False, alt=None, suffix=None, hole=0):
         after = 0x288 if second else 0x244
         if suffix is not None:
@@ -4931,7 +4987,12 @@ def check_table_extents(sizes):
                   (0x800, "D__start_rodata"), (end, "D__end_rodata")]
         if patch:
             labels += [(0x700, "D__start___jump_table"), (0x710, "D__stop___jump_table")]
+        if framed:
+            unwind = kernel_frame_table(0xA00, [(0x200, after - 0x200), (after, 8)])
+            labels += [(0xA00, "R__eh_frame_start"), (0xA00 + len(unwind), "R__eh_frame_end")]
         image = make_image(0x1000, extra_symbols=labels, modern_kallsyms=True)
+        if framed:
+            image[0xA00:0xA00 + len(unwind)] = unwind
         load = {1: 0x3868692B, 2: 0x7868792B, 4: 0xB8A8792B}[width]
         words = [BTI, NOP, 0x51000408, 0x7100051F, 0x54000168,
                  0x90000009, 0x91200129, 0x100000CA if width == 4 else 0x1000008A,
@@ -4972,6 +5033,8 @@ def check_table_extents(sizes):
     for width in (1, 2, 4):
         assert dispatch(width) == 0x44, width
         assert dispatch(width, patch=0x21C) == 0, width
+        # The selector still defeats the dispatch proof, not the independent extent.
+        assert dispatch(width, patch=0x21C, framed=True) == 0x44, width
         assert dispatch(width, end=0x800 + width) == 0, width
         assert dispatch(width, offsets=(0, 0)) == 0, width
         # The replacement is stored immediately after the last return.
@@ -14696,6 +14759,7 @@ def main():
             check_nvhe_type_words(args.neverd, Path(directory))
             check_pi_local_entries(args.neverd, Path(directory))
             check_framed_type_suffix(args.neverd, Path(directory))
+            check_framed_traps(args.neverd, Path(directory))
             check_typed_leaf_chain(args.neverd, Path(directory))
             check_jump_return_markers(args.neverd, Path(directory))
             check_static_key_join(args.neverd, Path(directory))

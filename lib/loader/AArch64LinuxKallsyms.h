@@ -264,7 +264,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                               AArch64LinuxKernelMetadata &Kernel,
                               const AlternativeExclusions &Excluded,
                               GuestSVE GuestABI, llvm::StringRef ReleaseName,
-                              AlternativeSymbolRange AlternativeSymbols);
+                              AlternativeSymbolRange AlternativeSymbols,
+                              llvm::ArrayRef<std::pair<va_t, va_t>> Frames);
 
 /// Read the linked tables while building the image's kernel metadata.
 std::vector<LinuxKernelExport>

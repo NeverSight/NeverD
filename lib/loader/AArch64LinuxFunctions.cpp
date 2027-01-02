@@ -1711,11 +1711,14 @@ struct ExtentEvidence {
   llvm::DenseSet<va_t> RuntimeTargets;
 
   llvm::ArrayRef<std::pair<va_t, va_t>> Unresolved, GapData, ArgumentData;
+  llvm::ArrayRef<std::pair<va_t, va_t>> Frames;
   ExtentEvidence(const BinaryImage &Image,
                  const AArch64LinuxKernelMetadata &Kernel,
-                 const AlternativeExclusions &Excluded)
+                 const AlternativeExclusions &Excluded,
+                 llvm::ArrayRef<std::pair<va_t, va_t>> Frames)
       : Image(Image), Kernel(Kernel), Unresolved(Excluded.Control),
-        GapData(Excluded.GapData), ArgumentData(Excluded.ArgumentData) {
+        GapData(Excluded.GapData), ArgumentData(Excluded.ArgumentData),
+        Frames(Frames) {
     for (const auto &[Entry, ABI] : Kernel.RoutineABIs)
       if (aarch64LinuxNoReturnRoutine(ABI))
         NoReturn.insert(Entry);
@@ -1779,6 +1782,17 @@ struct ExtentEvidence {
       append(Jump.Site, Jump.Target);
     for (const auto &Transfer : Kernel.ReplacementTransfers)
       RuntimeTargets.insert(Transfer.Target);
+  }
+
+  // A failed walk can disprove a label span without invalidating an
+  // independently bounded function. Never create an entry or extend a
+  // symbol from unwind data here. Replacement storage contradicts even
+  // a matching FDE; a selector or an unresolved edge does not.
+  void discardLabelSpan(Symbol &S) const {
+    const va_t End = S.Addr + S.Size;
+    if (!llvm::binary_search(Frames, std::pair{S.Addr, End}) ||
+        hasPatch(Kernel.ReplacementRanges, S.Addr, End))
+      S.Size = 0;
   }
 
   bool reserved(va_t PC, const Interval &Region) const {
@@ -2439,7 +2453,7 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
     return;
   if (dataPatchIn(E.Unresolved, S.Addr, Limit)) {
     if (PreviouslyPublished)
-      S.Size = 0;
+      E.discardLabelSpan(S);
     return;
   }
   const bool HasPreamble = Boundary == ExtentEnd::Preamble;
@@ -2529,7 +2543,7 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
           Probe.Size != OwnedSpan && ProbeTable.Size != OwnedSpan;
     }
     if (!LooseSpan)
-      S.Size = 0;
+      E.discardLabelSpan(S);
   }
   // Zero filler after a closed body is linker padding, not an instruction
   // that must be reachable. Only an alternative owner needs this proof:
@@ -2699,7 +2713,7 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
             !localDispatch(E, *Table, Sites, Body, Start, Size, Offset,
                            queue)) {
           if (PreviouslyPublished)
-            S.Size = 0;
+            E.discardLabelSpan(S);
           return;
         }
         DispatchSeen = true;
@@ -6813,7 +6827,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                               const AlternativeExclusions &Excluded,
                               GuestSVE GuestABI,
                               [[maybe_unused]] llvm::StringRef ReleaseName,
-                              AlternativeSymbolRange AlternativeSymbols) {
+                              AlternativeSymbolRange AlternativeSymbols,
+                              llvm::ArrayRef<std::pair<va_t, va_t>> Frames) {
   const auto &DataPatches = Excluded.Data;
   const auto &Starts = Kernel.EmbeddedTextStarts;
   // An EFI stub can send the same Linux Image through the PE loader.
@@ -6856,7 +6871,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   std::vector<std::pair<va_t, llvm::StringRef>> CFIBodies;
   if (FlatImage)
     markConditionalPACContinuations(Image, Kernel);
-  ExtentEvidence Evidence(Image, Kernel, Excluded);
+  ExtentEvidence Evidence(Image, Kernel, Excluded, Frames);
   if (CFI.first == CFI.second)
     Evidence.IDs = checkedTypeIDs(Image);
   if (Definitions.Types && !Evidence.IDs.empty())
@@ -6879,15 +6894,16 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       Evidence.NoReturn.insert(Sym.Addr);
   }
   Evidence.indexCalls(Copies, Definitions);
-  // A trap terminator needs the guarded-entry proof below. The raw
-  // kallsyms span alone does not establish ownership of that terminal.
+  // A raw kallsyms span ending in a trap needs the guarded-entry proof
+  // below. Preserve an already published extent corroborated exactly by
+  // a non-overlapping FDE, including anonymous typed leaves.
   for (size_t I = 0; I != OriginalCount; ++I) {
     auto &S = Image.Symbols[I];
     if (!S.IsFunc || S.Size < 4 || S.Size % 4)
       continue;
     const auto *End = fileBytes(Image, S.Addr + S.Size - 4, 4, true);
     if (End && endsBeforeDefinition(readLE<uint32_t>(End)))
-      S.Size = 0;
+      Evidence.discardLabelSpan(S);
   }
   // The walk can only add type words *before* the current entry.
   // Only previously marked data can cover this or a later entry.
