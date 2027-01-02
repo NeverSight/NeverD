@@ -40,7 +40,7 @@ struct Program : NullDebugContext {
   FunctionSym F;
 
   explicit Program(TypeRef Entry) {
-    const TypeRef Table = NdType::makeNamedRecord("table", 8);
+    const TypeRef Table = NdType::makeNamedRecord("entry_table", 8);
     Table->FieldDisplayNames = {"entry"};
     Table->FieldDisplayOffsets = {0};
     Table->FieldDisplayTypes = {NdType::makePtr(std::move(Entry))};
