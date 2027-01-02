@@ -78,6 +78,8 @@ struct MedOp;
 struct MedSourcePointerEvidence {
   std::map<const MedCallInfo *, std::vector<TypeRef>> CallParameters;
   std::map<const MedOp *, const MedOp *> Reloads;
+  /// Exact source-order operands can also arrive without a MedCallInfo.
+  std::map<const MedOp *, std::vector<TypeRef>> ExplicitParameters;
 };
 
 std::vector<TypeRef> inferMedSourcePointerParameterTypes(

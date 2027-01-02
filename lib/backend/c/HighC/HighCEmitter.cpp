@@ -2539,7 +2539,8 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     return Called;
   }
 
-  std::set<std::string> Headers;
+  auto &Headers = IncludedHeaders;
+  Headers.clear();
   Headers.insert("stdint.h");
   // SEH filters and handler captures use the platform's exception constants
   // and compiler-intrinsic aliases, just as the LLVM C projection does.
@@ -2572,15 +2573,6 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     if (Backing.Header)
       Headers.insert(ImageObjects.at(Backing.Base).Header);
 
-  // And the names C++ has of its own that C takes from a header.
-  std::set<std::string> Scalars;
-  writeSourceRecordDeclarations(Funcs, Called, FramePointers, Scalars);
-  if (NeedsBool || Scalars.count("bool"))
-    Headers.insert("stdbool.h");
-  if (Scalars.count("wchar_t"))
-    Headers.insert("stddef.h");
-  NeedsChar16 |= Scalars.count("char16_t") != 0;
-  NeedsChar32 |= Scalars.count("char32_t") != 0;
   // Header selection also sees functions used only as addresses. Keep
   // their names separate until the prototype pass can choose an alias.
   auto CallTargets = Called;
@@ -2656,6 +2648,17 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   if (NeedsCpuid && Opts.Format != BinaryFormat::COFF)
     Headers.insert("cpuid.h");
 
+  // Resolve routine headers before declaring opaque pointees. They
+  // can already own a typedef that a function parameter needs.
+  std::set<std::string> Scalars;
+  writeSourceRecordDeclarations(Funcs, Called, FramePointers, Scalars);
+  if (NeedsBool || Scalars.count("bool"))
+    Headers.insert("stdbool.h");
+  if (Scalars.count("wchar_t"))
+    Headers.insert("stddef.h");
+  NeedsChar16 |= Scalars.count("char16_t") != 0;
+  NeedsChar32 |= Scalars.count("char32_t") != 0;
+
   // The headers declare what the unit's types and routines name as NeverD
   // read them: with _GNU_SOURCE, for the GNU C Library, musl and bionic.
   if (libc::headersReadWithGnuSource(Opts.libcVariant()))
@@ -2686,7 +2689,6 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     OS << "#if !defined(_MSC_VER) && !defined(__ud2)\n"
           "#define __ud2() __builtin_trap()\n"
           "#endif\n";
-  IncludedHeaders = Headers;
   OS << c_library::messageLookupDirectives(Headers, Opts.libcVariant());
   OS << c_library::signalSetDirectives(Headers);
   if (NeedsFEnvAccess)

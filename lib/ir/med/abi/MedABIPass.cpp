@@ -8222,6 +8222,55 @@ void recoverCallAbi(
         StackPart.clear();
         StackPartOffsets.clear();
       }
+      // A predecessor can spill the caller's incoming registers into its
+      // own frame. Where this block reloads a word into that same argument
+      // register, the predecessor store is the home of the register, not
+      // evidence for another copy on the stack. Only trim a suffix: leave a
+      // real outgoing store, a reused home and all declared slots in place.
+      if (UnboundIndirect && !StackPart.empty() && !Func.SkippedSSA &&
+          !Op.IsTailCall && !IsTailJump && !Op.ExactArguments &&
+          !Op.SourceCallHint && !Op.IntegerCallSignature &&
+          !Op.ScalarCallSignature && !PrototypeArguments && !IntegerSummary &&
+          !GoArgumentLayout && Op.NumInputs == 1 && CalleeArgs < 0 &&
+          Op.CalleeStackArgs < 0 && Op.CalleeRegisterArgs < 0 &&
+          FoundFP.empty() && HaveCallSpDelta && CallSpDelta < 0 &&
+          CallLayout.CallStackBase == 0 &&
+          IntPart.size() == IntParamRegs.size() &&
+          CallLayout.SlotBytes == TRI.PointerSize) {
+        const auto ReloadedHome = [&](const MedVar &V, int64_t Offset) {
+          if (V.Size != CallLayout.SlotBytes || StoredHere.count(Offset) ||
+              !isIncomingRegisterParameter(&Func, V) ||
+              !isEntryLiveInValue(Func, V, V.RegOff))
+            return false;
+          const auto At = ReachingStackStores.find(Offset);
+          if (At == ReachingStackStores.end() || At->second != V ||
+              At->second.Size != V.Size)
+            return false;
+          const auto Register = llvm::find(IntParamRegs, V.RegOff);
+          if (Register == IntParamRegs.end())
+            return false;
+          const size_t I = Register - IntParamRegs.begin();
+          if (IntPartSlots[I] != int(I) || IntPart[I].Size != V.Size)
+            return false;
+          const auto D = DefSites.find(IntPart[I]);
+          if (D.Ambiguous || D.Block != &Blk || !D.Op ||
+              D.Op->Opcode != NdOp::LOAD || D.Op->NumInputs != 1 ||
+              D.Op->Output.Size != V.Size ||
+              D.Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+              D.Op->MemoryOrdering != NdMemoryOrdering::None)
+            return false;
+          const auto Where = StackDeltas.query(D.Op->Inputs[0]);
+          return Where &&
+                 isSourcePrivateFrameAccess(Func, TheArch, Fmt, *Where,
+                                            V.Size) &&
+                 *Where == CallSpDelta + Offset;
+        };
+        while (!StackPart.empty() &&
+               ReloadedHome(StackPart.back(), StackPartOffsets.back())) {
+          StackPart.pop_back();
+          StackPartOffsets.pop_back();
+        }
+      }
       // An initializer at the call SP can belong to a local object, even
       // when the caller writes just a byte of the first stack slot.
       // If the callback receives that very address in a GPR before the

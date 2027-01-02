@@ -604,16 +604,24 @@ static std::vector<TypeRef> inferPointerParameters(
                    Op.Inputs[0].isConst()) {
           // Fixed scalar declarations also bind explicit source-order operands
           // before SSA. Independent register-bank routes may have no CallInfo.
+          const std::vector<TypeRef> *Types = nullptr;
           if (const auto Declared =
                   CalleeParameters->find(Op.Inputs[0].ConstVal);
               Declared != CalleeParameters->end() &&
               Op.NumInputs == Declared->second.size() + 1 &&
               (!Declared->second.empty() ||
                (Op.Opcode == NdOp::CALL && Op.DoesNotReturn &&
-                !Op.IntegerCallSignature && !Op.ScalarCallSignature))) {
+                !Op.IntegerCallSignature && !Op.ScalarCallSignature)))
+            Types = &Declared->second;
+          else if (Sites && Op.Opcode == NdOp::CALL && Op.ExactArguments)
+            if (auto It = Sites->ExplicitParameters.find(&Op);
+                It != Sites->ExplicitParameters.end() &&
+                Op.NumInputs == It->second.size() + 1)
+              Types = &It->second;
+          if (Types) {
             Seed(Op.Inputs[0], Scalar);
-            for (size_t I = 0; I < Declared->second.size(); ++I) {
-              const auto &Type = Declared->second[I];
+            for (size_t I = 0; I < Types->size(); ++I) {
+              const auto &Type = (*Types)[I];
               Seed(Op.Inputs[I + 1],
                    Type && Type->Kind == NdTypeKind::Ptr &&
                            Type->Size == PointerBytes

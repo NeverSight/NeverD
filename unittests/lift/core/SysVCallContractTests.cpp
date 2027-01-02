@@ -599,6 +599,99 @@ TEST(SysVCallContract, AFixedFailureCallDoesNotConsumeTheIncomingPointer) {
   }
 }
 
+TEST(SysVCallContract, AStreamStaysTheHeadersFilePointer) {
+  constexpr va_t Print = Text + 0x100, Format = Text + 0x1000;
+  enum Call { Stream, Checked, Descriptor, User, OtherHeader };
+  for (auto Kind : {Stream, Checked, Descriptor, User, OtherHeader}) {
+    SCOPED_TRACE(int(Kind));
+    const bool Fortified = Kind == Checked;
+    const char *Name = Fortified            ? "__fprintf_chk"
+                       : Kind == Descriptor ? "dprintf"
+                                            : "fprintf";
+    std::vector<uint8_t> Code = {0x53}; // push rbx
+    if (Fortified)
+      llvm::append_range(Code,
+                         std::array<uint8_t, 5>{0xBE, 1, 0, 0, 0}); // mov esi,1
+    llvm::append_range(
+        Code, std::array<uint8_t, 3>{
+                  0x48, 0x8D, static_cast<uint8_t>(Fortified ? 0x15 : 0x35)});
+    llvm::append_range(
+        Code, rel32(Text + Code.size() + 4, Format)); // lea rdx/rsi,[rip + fmt]
+    llvm::append_range(Code,
+                       std::array<uint8_t, 8>{
+                           static_cast<uint8_t>(Fortified ? 0xB9 : 0xBA), 7, 0,
+                           0, 0, 0x31, 0xC0, 0xE8}); // value, xor eax,eax; call
+    llvm::append_range(Code, rel32(Text + Code.size() + 4, Print));
+    Code.push_back(0x5B);
+    Code.push_back(0xC3);
+    Code.resize(0x120, 0xCC);
+    auto Img = makeImportImage(std::move(Code), {{Text, "write_count"}},
+                               {{Print, Name}});
+    auto &Literal = Img.Segments.emplace_back();
+    Literal.VA = Format;
+    Literal.Name = ".rodata";
+    Literal.Flags = SegmentFlags::Readable;
+    Literal.Data = {'%', 'u', 0};
+    Literal.Size = Literal.FileSz = Literal.Data.size();
+    class Context final : public NullDebugContext {
+    public:
+      Call Mode = Stream;
+      std::optional<FunctionSym>
+      resolvePrototype(llvm::StringRef Name) const override {
+        if ((Mode != User && Mode != OtherHeader) || Name != "fprintf")
+          return std::nullopt;
+        FunctionSym F;
+        F.Name = Name.str();
+        F.Params = {{"handle", NdType::makeInt(8)},
+                    {"format", NdType::makePtr(NdType::makeInt(1))}};
+        if (Mode == OtherHeader) {
+          F.PrototypeFromHeader = true;
+          F.Params.front().second = NdType::makePtr(NdType::makeInt(1));
+        }
+        F.ReturnType = NdType::makeInt(4);
+        F.IsVariadic = true;
+        return F;
+      }
+    } Debug;
+    Debug.Mode = Kind;
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      llvm::LLVMContext Ctx;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.OnlyFunctionEntries = {Text};
+      Options.LiftMode = Options.SourceProjection = LLVM;
+      auto Result = Pipeline().run(Img, Ctx, Options, &Debug);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      const auto &F = Result.MedFuncs.front();
+      ASSERT_FALSE(F.TypedParams.empty());
+      const auto &T = F.TypedParams.front().Type;
+      const bool File = T && T->Kind == NdTypeKind::Ptr && T->Pointee &&
+                        T->Pointee->SourceName == "FILE";
+      const bool Expected = Kind == Stream || Kind == Checked;
+      EXPECT_EQ(File, Expected);
+      if (!Expected)
+        continue;
+      CEmitterOptions Emit;
+      Emit.TheArch = Img.Arch;
+      Emit.Format = Img.Format;
+      Emit.Image = &Img;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          LLVM ? Result.LlvmModule &&
+                     LLVMCEmitter().emit(*Result.LlvmModule, Out, Emit, &Debug,
+                                         &Img)
+               : HighCEmitter().emit(Result.HighFuncs, Out, Emit, &Debug));
+      EXPECT_NE(Source.find("write_count(FILE"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("#include <stdio.h>"), std::string::npos);
+      EXPECT_EQ(Source.find("typedef struct FILE"), std::string::npos);
+      source_call_execution_test::checkPosixSyntax(Source);
+    }
+  }
+}
+
 TEST(SysVCallContract, TheMessageAndItsSubstitutionHaveSeparateEvidence) {
   enum Example {
     Register,

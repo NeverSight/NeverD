@@ -995,7 +995,8 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
   auto DeclareIncomplete = [&](const std::set<std::string> &Defined) {
     bool Any = false;
     for (const std::string &Tag : RecordPointerTags) {
-      if (Defined.count(Tag) || HeaderCallRecords.count(Tag))
+      if (Defined.count(Tag) || HeaderCallRecords.count(Tag) ||
+          c_library::headerOwnsOpaqueRecord(Tag, IncludedHeaders))
         continue;
       const auto Known = Definitions.Tags.find(Tag);
       const char *Keyword =

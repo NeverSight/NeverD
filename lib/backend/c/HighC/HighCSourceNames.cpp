@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../HeaderPrototype.h"
+#include "../LibraryPrototype.h"
 #include "HighCWriter.h"
 
 #include "neverd/backend/c/CSourceMap.h"
@@ -341,7 +342,8 @@ void HighCWriter::writeSourceRecordDeclarations(
         } else if (Declared.insert(Name).second) {
           // A header the unit includes names some records by a typedef
           // alone, which the unit spells them by.
-          if (!llvm::is_contained(RecordDefinitions.HeaderTypedefs, Name))
+          if (!llvm::is_contained(RecordDefinitions.HeaderTypedefs, Name) &&
+              !c_library::headerOwnsOpaqueRecord(Name, IncludedHeaders))
             OS << "typedef " << Keyword << " " << Name << " " << Name << ";\n";
           RecordTypedefs.insert(Name);
         }

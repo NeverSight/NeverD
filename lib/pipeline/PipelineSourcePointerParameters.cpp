@@ -48,7 +48,12 @@ struct MessageCalls {
   // (including format) of a printf-like receiver.
   std::map<va_t, unsigned> Lookups;
   std::map<va_t, unsigned> Receivers;
+  std::map<va_t, unsigned> Streams;
 };
+
+bool takesStream(const libc::LibCPrintfFormat *Print) {
+  return Print && Print->ParamCount >= 2 && Print->Params.front() == "FILE *";
+}
 
 using Bindings = std::map<const MedOp *, const MedCallInfo *>;
 
@@ -185,6 +190,31 @@ MedSourcePointerEvidence forwardedMessages(const BinaryImage &Img,
                                            const MessageCalls &Imports,
                                            const ObservedArguments &Observed) {
   MedSourcePointerEvidence Sites;
+  // Keep the fixed stream argument separate from format-dependent
+  // positions. HighC can have only explicit operands, LLVMC a recovered
+  // call list. Neither route changes the import declaration.
+  if (!F.SkippedSSA && !Imports.Streams.empty()) {
+    const auto Bind = [](std::vector<TypeRef> &Types, size_t Count) {
+      Types.resize(Count);
+      Types.front() = NdType::makePtr(NdType::makeNamedRecord("FILE"));
+    };
+    for (const auto &C : F.CallInfos) {
+      auto At = Imports.Streams.find(C.TargetAddr);
+      if (At != Imports.Streams.end() && !C.IsIndirect && !C.SourceCallHint &&
+          !C.ArgumentsInCalleeRegisterOrder &&
+          C.VarArgFixedCount == int(At->second) && C.Args.size() >= At->second)
+        Bind(Sites.CallParameters[&C], C.Args.size());
+    }
+    for (const auto &B : F.Blocks)
+      for (const auto &Op : B.Ops) {
+        if (Op.Opcode != NdOp::CALL || !Op.ExactArguments ||
+            Op.SourceCallHint || !Op.NumInputs || !Op.Inputs[0].isConst())
+          continue;
+        auto At = Imports.Streams.find(Op.Inputs[0].ConstVal);
+        if (At != Imports.Streams.end() && Op.NumInputs > At->second)
+          Bind(Sites.ExplicitParameters[&Op], Op.NumInputs - 1);
+      }
+  }
   auto Where = Observed.find(F.Entry);
   if (Where == Observed.end() || F.SkippedSSA || F.Blocks.empty())
     return Sites;
@@ -320,8 +350,20 @@ void refineSourcePointerParameters(const BinaryImage &Image,
                    Declared->IsVariadic &&
                    Declared->Params.size() == Print->ParamCount &&
                    Declared->Params.back().second &&
-                   Declared->Params.back().second->Kind == NdTypeKind::Ptr)))
+                   Declared->Params.back().second->Kind == NdTypeKind::Ptr))) {
         Imports.Receivers.emplace(Target, Print->ParamCount);
+        if (takesStream(Print)) {
+          if (Declared) {
+            const auto &File = Declared->Params.front().second;
+            if (!File || File->Kind != NdTypeKind::Ptr || !File->Pointee ||
+                (File->Pointee->Kind != NdTypeKind::Void &&
+                 File->Pointee->SourceName != "FILE" &&
+                 File->Pointee->SourceName != "_IO_FILE"))
+              return;
+          }
+          Imports.Streams.emplace(Target, Print->ParamCount);
+        }
+      }
     }
     // Source placement, rather than a name or argument count alone,
     // establishes a dense fixed scalar argument list for this ABI.
@@ -359,7 +401,17 @@ void refineSourcePointerParameters(const BinaryImage &Image,
       for (const auto &Op : Block.Ops)
         if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
             Op.NumInputs && Op.Inputs[0].isConst()) {
-          AdmitDeclared(Op.Inputs[0].ConstVal);
+          const auto Target = Op.Inputs[0].ConstVal;
+          AdmitDeclared(Target);
+          // A recovered printf call can have a complete operand list
+          // but no fixed-integer summary or MedCallInfo.
+          if (Op.Opcode == NdOp::CALL && Op.ExactArguments &&
+              !Op.SourceCallHint && Op.NumInputs >= 3 &&
+              !Op.Inputs[1].isConst() && Image.Arch == Arch::X64 &&
+              Image.isELF() && !Examined.count(Target) &&
+              takesStream(
+                  libc::libcPrintfFormat(importCalleeCName(Image, Target))))
+            Admit(Target);
           if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
               Op.DoesNotReturn && !Op.SourceCallHint && !Op.ExactArguments &&
               !Op.IntegerCallSignature && !Op.ScalarCallSignature)
@@ -423,7 +475,8 @@ void refineSourcePointerParameters(const BinaryImage &Image,
       auto &Candidate = Candidates[I];
       const auto &Function = Result.MedFuncs[Candidate.Index];
       const auto ObserveTarget = [&](va_t Target) {
-        Candidate.HasDeclaredImport |= Parameters.count(Target) != 0;
+        Candidate.HasDeclaredImport |=
+            Parameters.count(Target) != 0 || Imports.Streams.count(Target);
         if (const auto Found = ByEntry.find(Target); Found != ByEntry.end())
           Candidate.Callees.push_back(Found->second);
       };
