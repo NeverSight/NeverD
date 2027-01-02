@@ -19,6 +19,7 @@
 
 #include "../../loader/AArch64LinuxEntry.h"
 #include "AArch64/UnsignedGuard.h"
+#include "ARM/ThumbTailFrame.h"
 #include "ConstantSlotCalls.h"
 #include "InstructionConstants.h"
 #include "LowStackOffsets.h"
@@ -1883,6 +1884,25 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // would retry proofs whose evidence ran out and forget the incompleteness
   // it recorded.
   recoverOwnLabelTableBranches(Img, Dec, Func);
+  // A selection can omit an entry that full-image ARM discovery
+  // reaches only by a jump. Keep this proof local to the lifted graph;
+  // do not publish a new image entry or change native control flow.
+  if (AnalysisRecoveryEnabled && Img.Arch == Arch::ARM && Img.isELF() &&
+      Img.ARMMicrocontrollerProfile && !Img.IsRelocatable &&
+      DecodeFailureAddresses.empty() &&
+      UnsupportedInstructionAddresses.empty() &&
+      TruncatedPathAddresses.empty()) {
+    if (const auto Branch = thumbRestoredTail(Img, Func)) {
+      auto &Jump = Insns.at(*Branch);
+      if (!isCurrentOwnedCode(Jump.BranchTarget) &&
+          !isCurrentExceptionalEntry(Jump.BranchTarget) &&
+          Img.isFunctionEntryCandidateAt(Jump.BranchTarget)) {
+        rewriteAsTailCall(Jump);
+        rebuildBlocks(Func);
+        Func.AnalysisOnly = true;
+      }
+    }
+  }
   convertIndirectTailCalls(Func);
   dispatchUnprovedBranchesByValue(Img, Func);
   closeRegistrationCxxContinuations(Img, Dec, Func);
