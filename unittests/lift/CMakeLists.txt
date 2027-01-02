@@ -3209,7 +3209,7 @@ add_neverd_unittest(NeverDMedFrameRegionsTests
 )
 set(NEVERD_FRAME_TEST_CLANG_EXECUTABLE
   "${NEVERD_TEST_CLANG_EXECUTABLE}" CACHE FILEPATH
-  "Clang driver for cross-target frame fixtures, including riscv64-linux-gnu")
+  "Clang driver for cross-target frame fixtures, including RISC-V and M68K")
 add_neverd_unittest(NeverDFrameSizeTests
   core/DebugFrameNameTests.cpp
   core/FrameSizeTests.cpp
@@ -6195,6 +6195,10 @@ add_neverd_unittest(NeverDHighCFrameStorageTests
   core/HighCFrameStorageTests.cpp
   core/HighCResultNamesTests.cpp
   LINK_COMPONENTS BackendC)
+if(NEVERD_FRAME_TEST_CLANG_EXECUTABLE)
+  target_compile_definitions(NeverDHighCFrameStorageTests PRIVATE
+    NEVERD_TEST_CLANG="${NEVERD_FRAME_TEST_CLANG_EXECUTABLE}")
+endif()
 add_neverd_unittest(NeverDHighCObservedReadTests
   core/HighCObservedReadTests.cpp
   LINK_COMPONENTS BackendC IRHigh IRMed)

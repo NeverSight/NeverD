@@ -21,6 +21,7 @@
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -69,8 +70,9 @@ struct Printed : Function {
     return llvm::StringRef(Line).trim().str();
   }
 
-  void runs(const std::string &After) const {
-    Function::runs("int start(void) { return 0; }\n" + After);
+  void runs(const std::string &After,
+            llvm::ArrayRef<llvm::StringRef> Flags = {}) const {
+    Function::runs("int start(void) { return 0; }\n" + After, Flags);
   }
 };
 
@@ -268,6 +270,7 @@ TEST(HighCFrameStorage, OnlyACountTellsWhatACallFills) {
 }
 
 TEST(HighCFrameStorage, ALockedUpdateReadsItsOperands) {
+  const auto Flags = source_call_execution_test::x64HostArguments();
   // It publishes the address of an object.
   Printed C({{-40, -32}, {-16, -8}});
   auto Publish = P::step(NdOp::ATOMIC_XCHG, P::parameter(1), P::at(-16));
@@ -286,7 +289,8 @@ TEST(HighCFrameStorage, ALockedUpdateReadsItsOperands) {
       return 0;
     }
     int main(void) { return f(5, (uintptr_t)&place) != 108; }
-  )");
+  )",
+         Flags);
   // One of the word at the stack pointer keeps the return address as it is.
   Printed Fence({{-40, -32}});
   auto Update = P::step(NdOp::ATOMIC_ADD, P::at(0), number(0));
@@ -299,7 +303,8 @@ TEST(HighCFrameStorage, ALockedUpdateReadsItsOperands) {
   EXPECT_EQ(Fence.declares(),
             "struct frame_1000 { uint64_t var_m28; } stack_storage;");
   Fence.runs(std::string(kChange) +
-             "int main(void) { return f(1, 2) != 101; }\n");
+                 "int main(void) { return f(1, 2) != 101; }\n",
+             Flags);
 }
 
 TEST(HighCFrameStorage, WhatNoAddressLeavesIsALocal) {

@@ -14,6 +14,17 @@
 
 namespace source_call_execution_test {
 
+/// Keep x86 instructions and intrinsics on their own ISA when running
+/// generated C through Rosetta on Apple Silicon.
+inline llvm::SmallVector<llvm::StringRef, 6>
+x64HostArguments(llvm::ArrayRef<llvm::StringRef> Flags = {}) {
+  llvm::SmallVector<llvm::StringRef, 6> Args(Flags);
+#if defined(__APPLE__) && defined(__aarch64__)
+  Args.append({"-arch", "x86_64"});
+#endif
+  return Args;
+}
+
 inline int
 compileProgram(llvm::SmallVectorImpl<llvm::StringRef> &Arguments,
                llvm::StringRef Source, llvm::StringRef Binary,

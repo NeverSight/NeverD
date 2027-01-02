@@ -20,6 +20,8 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/high/HighIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -164,11 +166,15 @@ struct Function {
   }
 
   /// Compiles the function with \p After and runs it.
-  void runs(const std::string &After) const {
+  void runs(const std::string &After,
+            llvm::ArrayRef<llvm::StringRef> Flags = {}) const {
     const std::string Source = source() + "\n" + After;
-    for (llvm::StringRef Level : {"-O0", "-O2"})
-      source_call_execution_test::compileAndRun(
-          Source, {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
+    for (llvm::StringRef Level : {"-O0", "-O2"}) {
+      llvm::SmallVector<llvm::StringRef, 6> Args{
+          Level, "-std=gnu17", "-Wno-deprecated-non-prototype"};
+      Args.append(Flags.begin(), Flags.end());
+      source_call_execution_test::compileAndRun(Source, Args);
+    }
   }
 };
 

@@ -20283,9 +20283,10 @@ lifted variadic-call, virtualization IR and continuation export fixtures. It
 defaults to the detected test Clang. Windows CI uses Clang 23.1.6 to read
 the LLVM 23 `target_mem` memory effects emitted by the SDK.
 
-`NeverDFrameSizeTests` needs a Clang driver that can emit RISC-V ELF objects.
+`NeverDFrameSizeTests` needs a Clang driver that can emit RISC-V ELF objects;
+`NeverDHighCFrameStorageTests` also checks the M68K record layout.
 Set `NEVERD_FRAME_TEST_CLANG_EXECUTABLE` to override the detected test Clang
-for these fixtures only. macOS CI uses Homebrew LLVM 22 for this target and
+for these fixtures only. macOS CI uses Homebrew LLVM 22 for both targets and
 keeps Apple Clang for the host build.
 
 `NeverDX86LegacySourceTests` compiles the protected original-byte C dispatcher

@@ -13933,21 +13933,28 @@ TEST(Win64CallContract, ADispatchersCallPassesWhatOneWaySetsForIt) {
     EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
     source_call_execution_test::compileAndRun(
         Source + R"(
-static uint64_t same(uint64_t a) { return a; }
+static uint64_t seen;
+static uint64_t same(uint64_t a) { seen = a; return a; }
 static uint64_t join(uint64_t a, uint64_t b, uint64_t c) {
   return a * 10000 + b * 100 + (c & 63);
 }
-#define ASK(F, ...) (uint64_t)((uint64_t (*)())(void *)F)(__VA_ARGS__)
 int main(void) {
-  ((void (*)())(void *)install)(same, (uint64_t)0);
-  if (ASK(masked, (uint64_t)0x1003) != 0x1000) return 1;
-  if (ASK(masked, (uint64_t)0x1004) != 0x1004) return 2;
-  if (ASK(handler, (uint64_t)0x1006) != 0x1004) return 5;
-  if (ASK(checked, (uint64_t)0x1007) != 0x1004) return 6;
-  if (ASK(checked, (uint64_t)0x1008) != 0x1008) return 7;
-  ((void (*)())(void *)install)(join, (uint64_t)5);
-  if (ASK(later, (uint64_t)0, (uint64_t)7, (uint64_t)8) != 50708) return 3;
-  return ASK(later, (uint64_t)0, (uint64_t)7, (uint64_t)-8) == 50757 ? 0 : 4;
+  install((uintptr_t)same, 0);
+  if (masked(0x1003) != 0x1000) return 1;
+  if (masked(0x1004) != 0x1004) return 2;
+  if (handler(0x1006) != 0x1004) return 5;
+  // checked can return without a call. Observe the callback's argument,
+  // not a return value that the function need not supply.
+  seen = 0;
+  checked(0x1007);
+  if (seen != 0x1004) return 6;
+  checked(0x1008);
+  if (seen != 0x1008) return 7;
+  checked(1);
+  if (seen != 0x1008) return 8;
+  install((uintptr_t)join, 5);
+  if (later(0, 7, 8) != 50708) return 3;
+  return later(0, 7, (uint64_t)-8) == 50757 ? 0 : 4;
 }
 )",
         {"-std=gnu17", "-Wno-deprecated-non-prototype"});
@@ -14137,7 +14144,8 @@ int main(void) {
     return ((uint64_t (*)(void *,void *))(void *)pass_product)(&receiver,pair) != 1;
 }
 )",
-          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
+          source_call_execution_test::x64HostArguments(
+              {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"}));
   }
 }
 
