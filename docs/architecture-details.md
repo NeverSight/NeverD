@@ -29583,6 +29583,18 @@ malformed graphs and control-flow joins prevent this proof. Replayed operations
 must be total and explicitly typed; store/load truncation and the read's signed
 interpretation are retained. Budgets count rendered trees including repeated
 DAG edges. The proof applies to both 32-bit and 64-bit targets.
+
+For an ARM M-profile leaf traversing a loop under PRIMASK or BASEPRI,
+HighIR can also recover immutable parameter homes. It checks the whole
+body for writes to the saved argument bytes, escapes of the frame and
+changes to the input registers' source variables. Only a matching spill
+of a register parameter in the entry prefix supplies a value. Mask changes
+still separate ordinary memory accesses. HighC captures the full register
+word at an M-profile status write even when the saved priority is a byte.
+Separate exits can return a named frame slot directly if every definition
+of the temporary reads that same slot immediately before its own return.
+This preserves a distinct read at each exit, not a value shared across them.
+
 HighIR's scalar-definition proof also survives an ordinary store whose address
 and value contain no hidden effects: the store changes memory, not an
 unescaped register or temporary. A derivational rewrite that ties the local

@@ -5349,6 +5349,65 @@ void HighCWriter::collectValueForward(
     return false;
   };
 
+  // The same captured name can be defined at multiple exits. Each exit
+  // must return its own fresh read of exactly the same named slot. No
+  // snapshot moves across a write, a label or a join.
+  const auto SlotAtEveryReturn = [&](const Candidate &C) {
+    const auto &Defs = sitesIn(DefsOf, C.Name);
+    const auto &Naming = sitesIn(SitesNaming, C.Name);
+    if (!C.PureLoad || C.Stmt != Defs.front() ||
+        Naming.size() != 2 * Defs.size() || IntrinsicOutputs.count(C.Name) ||
+        InferredVoid || FrameAddressEscapes || !FuncReturnType ||
+        FuncReturnType->Kind != NdTypeKind::Int || FuncReturnType->IsEnum ||
+        isSourceBooleanType(FuncReturnType))
+      return false;
+    const auto Word = [&](const TypeRef &T) {
+      return T && T->Kind == NdTypeKind::Int && !T->IsEnum &&
+             !isSourceBooleanType(T) && T->Size == FuncReturnType->Size;
+    };
+    const auto &Load = *C.Stmt->Val;
+    if (Load.Operands.size() != 1 || !Load.Operands[0] ||
+        !frameDisplacement(*Load.Operands[0]))
+      return false;
+    const auto Slot = namedFrameSlot(*Load.Operands[0]);
+    if (!Slot || slotChangesUnseen(*Slot))
+      return false;
+    if (auto T = statedVariableTypeNamed(*Slot); T && !Word(T))
+      return false;
+    for (auto [I, Def] : llvm::enumerate(Defs)) {
+      if (Naming[2 * I] != Def || !CandidateStmts.count(Def) ||
+          !Word(Def->Dst->Type) || !Word(Def->Val->Type) ||
+          Def->Dst->Kind != ExprKind::Var ||
+          Def->Dst->Var.Size != FuncReturnType->Size ||
+          Def->Val->Kind != ExprKind::Load || Def->Val->SourceObservedLoad ||
+          Def->Val->MemoryOrdering != NdMemoryOrdering::None ||
+          Def->Val->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          !Load.structuralEq(*Def->Val) || isLabelAddress(Def->Addr) ||
+          (Def->Dst->Var.Kind != MedVar::Temp &&
+           Def->Dst->Var.Kind != MedVar::Reg))
+        return false;
+      const auto *Ret = Naming[2 * I + 1];
+      const auto &Start = Sites.at(Def), &End = Sites.at(Ret);
+      if (Ret->Kind != StmtKind::Return || !Ret->RetVal ||
+          !Word(Ret->RetVal->Type) || Ret->RetVal->Kind != ExprKind::Var ||
+          Ret->RetVal->Var.Size != Def->Dst->Var.Size ||
+          highSourceLocalIdentity(Ret->RetVal->Var) !=
+              highSourceLocalIdentity(Def->Dst->Var) ||
+          Start.Region != End.Region || Start.Index >= End.Index ||
+          Start.Cleanup || Start.Handler || End.Cleanup || End.Handler ||
+          !Ret->CxxContinuationReturnTargets.empty() || stmtHiddenFromC(*Ret) ||
+          isLabelAddress(Ret->Addr))
+        return false;
+      const auto &Seq = Linear.at(Start.Region);
+      for (size_t J = Start.Index + 1; J < End.Index; ++J) {
+        const auto *S = Seq[J];
+        if ((S->Kind != StmtKind::Nop && S->Kind != StmtKind::Block) ||
+            !stmtHiddenFromC(*S) || isLabelAddress(S->Addr))
+          return false;
+      }
+    }
+    return true;
+  };
   // Candidates already settled; one refused stays a statement of its own.
   std::set<std::string> Decided;
   for (const Candidate &C : Candidates) {
@@ -5384,8 +5443,13 @@ void HighCWriter::collectValueForward(
     for (const HighStmt *Stmt : sitesIn(DefsOf, C.Name))
       if (Stmt != C.Stmt)
         DefiningRegions.insert(Sites.at(Stmt).Region);
-    if (!DefiningRegions.empty())
+    if (!DefiningRegions.empty()) {
+      if (SlotAtEveryReturn(C)) {
+        ValueForward[C.Name] = C.Stmt->Val.get();
+        AmbiguousFrameAliases.erase(C.Name);
+      }
       continue;
+    }
     // A site that neither reads nor writes the name changes nothing below.
     for (const HighStmt *Stmt : sitesIn(SitesNaming, C.Name)) {
       const Site &Info = Sites.at(Stmt);

@@ -16,6 +16,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighSourceMap.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -774,6 +775,73 @@ HighFunc reloaded(const std::string &Name, uint64_t Overwritten) {
              store(frameSlot(Overwritten), constant(5)), result(local(1))});
   F.FrameSize = 64;
   return F;
+}
+
+TEST(HighValueForward, CapturesTheWordWrittenToAnMProfileMask) {
+  HighStmt Write;
+  Write.Kind = StmtKind::Call;
+  auto Field = ArmMProfileRegister | ArmMProfileNzcvq | 0x11;
+  Write.CallExpr = HighExpr::makeCall(
+      "", 0, {HighExpr::makeConst(Field, 4), HighExpr::makeConst(7, 1)});
+  Write.CallExpr->IntrinsicId = Intrinsic::ArmMsr;
+  Write.CallExpr->Type = NdType::makeVoid();
+  auto F =
+      function("change_priority", {Write, result(HighExpr::makeConst(0, 4))});
+  F.Params.clear();
+  F.ReturnType = NdType::makeInt(4, false);
+  const auto Source = emit({F}, Arch::ARM);
+  EXPECT_NE(Source.find("uint32_t __status = (uint32_t)("), std::string::npos)
+      << Source;
+  EXPECT_NE(
+      Source.find(
+          R"asm(__asm__ volatile("msr basepri, %0" : : "r"(__status) : "memory", "cc"))asm"),
+      std::string::npos)
+      << Source;
+}
+
+TEST(HighValueForward, ReturnTheCurrentSlotAtEachExit) {
+  enum Case {
+    Direct,
+    Clobber,
+    Observed,
+    OtherSlot,
+    AlsoUsed,
+    KeepName,
+    Narrow
+  };
+  for (auto Mode :
+       {Direct, Clobber, Observed, OtherSlot, AlsoUsed, KeepName, Narrow}) {
+    SCOPED_TRACE(Mode);
+    const auto U = NdType::makeInt(8, false);
+    auto Temp = [&] { return local(1, U); };
+    auto Read = [&](uint64_t Offset) {
+      return assign(Temp(), HighExpr::makeLoad(frameSlot(Offset), U));
+    };
+    auto First = Read(16);
+    First.Val->SourceObservedLoad = Mode == Observed;
+    First.KeepsName = Mode == KeepName;
+    auto Early = when(input(), {First, result(Temp())});
+    HighStmt Anchor;
+    Anchor.Kind = StmtKind::Block;
+    auto F =
+        function("current_slot",
+                 {store(frameSlot(16), input()), Early,
+                  store(frameSlot(Mode == OtherSlot ? 32 : 16), constant(5)),
+                  Read(Mode == OtherSlot ? 32 : 16), Anchor, result(Temp())});
+    F.FrameSize = 64;
+    if (Mode == Narrow)
+      F.ReturnType = NdType::makeInt(1, false);
+    if (Mode == Clobber)
+      F.Body.insert(F.Body.end() - 1, store(frameSlot(16), constant(8)));
+    if (Mode == AlsoUsed)
+      F.Body.insert(F.Body.end() - 1, store(frameSlot(24), Temp()));
+    auto Source = emit({F});
+    EXPECT_EQ(declarationOf(Source, "t1").empty(), Mode == Direct) << Source;
+    if (Mode == Direct || Mode == Clobber)
+      compileAndRun(Source + R"(
+int main(void){return current_slot(0)!=5||current_slot(8)!=8;}
+)");
+  }
 }
 
 TEST(HighValueForward, SlotLoadStaysBeforeAStoreToItsSlot) {

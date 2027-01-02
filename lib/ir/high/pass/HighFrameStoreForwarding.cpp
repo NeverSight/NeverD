@@ -19,6 +19,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/HighSourceFlow.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -383,6 +384,102 @@ bool entersCycle(const std::vector<HighStmt> &Body,
   return Cyclic;
 }
 
+std::optional<int64_t> privateFrameOffset(const ExprPtr &Address,
+                                          uint16_t Bytes, const HighFunc &Func,
+                                          Arch Architecture, size_t &Budget,
+                                          const FrameAliases &Aliases) {
+  if (!Bytes)
+    return std::nullopt;
+  const auto Alias = [&](const MedVar &V) -> ExprPtr {
+    auto It = Aliases.find(highSourceLocalIdentity(V));
+    return It == Aliases.end() ? nullptr : It->second;
+  };
+  const auto Offset = high_detail::frameAddressOffset(
+      Address, Func, Architecture, Budget, 0, Alias);
+  if (!Offset || *Offset >= 0 || *Offset < -Func.FrameSize ||
+      uint64_t(Bytes) > uint64_t(-*Offset))
+    return std::nullopt;
+  return Offset;
+}
+
+// M-profile interrupt masking has a memory clobber. It does not switch
+// stacks or expose a private spill. CONTROL, MSP, PSP and opaque calls are
+// not such barriers.
+bool priorityAccess(const HighExpr &E) {
+  const bool Write = E.IntrinsicId == Intrinsic::ArmMsr;
+  if (E.Kind != ExprKind::Call ||
+      (!Write && E.IntrinsicId != Intrinsic::ArmMrs) ||
+      E.Operands.size() != (Write ? 2 : 1) || !E.Operands.front() ||
+      E.Operands.front()->Kind != ExprKind::Const)
+    return false;
+  const auto Field = E.Operands.front()->ConstVal;
+  const uint64_t Base = ArmMProfileRegister | (Write ? ArmMProfileNzcvq : 0);
+  return Field == (Base | 0x10) || Field == (Base | 0x11); // PRIMASK, BASEPRI
+}
+
+// A closed frame permits its addresses only as the addresses of proven
+// private accesses. Do not mark an address subtree seen when skipping it:
+// the very same node used as data would be an escape.
+bool frameOperands(const HighStmt &Stmt, const HighFunc &Func,
+                   Arch Architecture, HighExprSet &Seen, HighExprSet &Active,
+                   size_t &Budget, const FrameAliases *Closed = nullptr) {
+  const auto *Call = statementCall(Stmt);
+  if ((Stmt.Kind == StmtKind::Call && !Call) ||
+      (Closed && Call && !priorityAccess(*Call)))
+    return false;
+  bool Safe = true;
+  forEachExpr(Stmt, [&](const ExprPtr &Root) {
+    if (Closed && Stmt.Kind == StmtKind::Store && &Root == &Stmt.StoreAddr)
+      return;
+    llvm::SmallVector<std::pair<const HighExpr *, bool>, 16> Work{
+        {Root.get(), false}};
+    while (Safe && !Work.empty()) {
+      const auto [E, Ready] = Work.pop_back_val();
+      if (!Budget || !E || (E->Kind == ExprKind::Call && E != Call)) {
+        Safe = false;
+        break;
+      }
+      --Budget;
+      if (Seen.count(E))
+        continue;
+      if (Ready) {
+        Active.erase(E);
+        Seen.insert(E);
+        continue;
+      }
+      if (!Active.insert(E).second || !hasValidShape(*E) || E->IndirectTarget ||
+          E->Kind == ExprKind::Addr || E->Kind == ExprKind::Store ||
+          E->Op == NdOp::ATOMIC_ADD || E->Op == NdOp::ATOMIC_XCHG ||
+          E->Op == NdOp::ATOMIC_CMPXCHG ||
+          (E->IntrinsicId != Intrinsic::None && !(Closed && E == Call)) ||
+          !E->IntrinsicOutputs.empty() ||
+          E->MemoryOrdering != NdMemoryOrdering::None ||
+          E->MemoryAddressSpace != NdMemoryAddressSpace::Default) {
+        Safe = false;
+        break;
+      }
+      Work.push_back({E, true});
+      if (Closed) {
+        if (E->SourceObservedLoad ||
+            (E->Kind == ExprKind::Var &&
+             (E->Var.Kind == MedVar::Stack ||
+              isSyntheticEntryStackPointer(E->Var, Func, Architecture) ||
+              Closed->count(highSourceLocalIdentity(E->Var))))) {
+          Safe = false;
+          break;
+        }
+        if (E->Kind == ExprKind::Load &&
+            privateFrameOffset(E->Operands[0], E->Type->Size, Func,
+                               Architecture, Budget, *Closed))
+          continue;
+      }
+      for (const auto &Child : E->Operands)
+        Work.push_back({Child.get(), false});
+    }
+  });
+  return Safe;
+}
+
 // Prove the effect boundary once, with an acyclic, bounded graph walk. An
 // outermost call consumes its arguments before invalidating memory facts;
 // nested effects, atomic operations and address escapes remain unsupported.
@@ -425,65 +522,10 @@ bool isStraightLinePrivateFrameFunction(llvm::ArrayRef<HighStmt> Body,
       return false;
     if (Stmt.Kind == StmtKind::Store && (!Stmt.StoreAddr || !Stmt.StoreVal))
       return false;
-    const auto *Call = statementCall(Stmt);
-    if (Stmt.Kind == StmtKind::Call && !Call)
-      return false;
-    bool Safe = true;
-    forEachExpr(Stmt, [&](const ExprPtr &Root) {
-      // The statement keeps its expressions alive for the walk.
-      llvm::SmallVector<std::pair<const HighExpr *, bool>, 16> Work{
-          {Root.get(), false}};
-      while (Safe && !Work.empty()) {
-        const auto [E, Ready] = Work.pop_back_val();
-        if (!Budget || !E || (E->Kind == ExprKind::Call && E != Call)) {
-          Safe = false;
-          break;
-        }
-        --Budget;
-        if (Seen.count(E))
-          continue;
-        if (Ready) {
-          Active.erase(E);
-          Seen.insert(E);
-          continue;
-        }
-        if (!Active.insert(E).second || !hasValidShape(*E) ||
-            E->IndirectTarget || E->Kind == ExprKind::Addr ||
-            E->Kind == ExprKind::Store || E->Op == NdOp::ATOMIC_ADD ||
-            E->Op == NdOp::ATOMIC_XCHG || E->Op == NdOp::ATOMIC_CMPXCHG ||
-            E->IntrinsicId != Intrinsic::None || !E->IntrinsicOutputs.empty() ||
-            E->MemoryOrdering != NdMemoryOrdering::None ||
-            E->MemoryAddressSpace != NdMemoryAddressSpace::Default) {
-          Safe = false;
-          break;
-        }
-        Work.push_back({E, true});
-        for (const auto &Child : E->Operands)
-          Work.push_back({Child.get(), false});
-      }
-    });
-    if (!Safe)
+    if (!frameOperands(Stmt, Func, Architecture, Seen, Active, Budget))
       return false;
   }
   return true;
-}
-
-std::optional<int64_t> privateFrameOffset(const ExprPtr &Address,
-                                          uint16_t Bytes, const HighFunc &Func,
-                                          Arch Architecture, size_t &Budget,
-                                          const FrameAliases &Aliases) {
-  if (!Bytes)
-    return std::nullopt;
-  const auto Alias = [&](const MedVar &V) -> ExprPtr {
-    auto It = Aliases.find(highSourceLocalIdentity(V));
-    return It == Aliases.end() ? nullptr : It->second;
-  };
-  const auto Offset = high_detail::frameAddressOffset(
-      Address, Func, Architecture, Budget, 0, Alias);
-  if (!Offset || *Offset >= 0 || *Offset < -Func.FrameSize ||
-      uint64_t(Bytes) > uint64_t(-*Offset))
-    return std::nullopt;
-  return Offset;
 }
 
 ExprPtr replaceFrameLoads(const ExprPtr &Root,
@@ -1445,6 +1487,91 @@ public:
     return Changed;
   }
 };
+
+// A masked leaf may traverse memory in a loop without touching its own
+// incoming register spills. Prove immutability for the whole body before
+// replacing exact reads. Never promote the saved mask or a list load.
+void forwardMaskedParameters(
+    HighFunc &Func, const FrameAliases &Aliases,
+    const llvm::DenseMap<LocalIdentity, unsigned> &Definitions,
+    size_t &Budget) {
+  constexpr auto A = Arch::ARM;
+  const auto Registers = getTargetRegInfo(A).IntParamRegs;
+  std::map<int64_t, StoredFrameValue> Homes;
+  size_t First = 0;
+  for (const auto &S : Func.Body) {
+    if (!Budget)
+      return;
+    --Budget;
+    if (high_detail::isEmptyBlockAnchor(S) ||
+        (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+         Aliases.count(highSourceLocalIdentity(S.Dst->Var)))) {
+      ++First;
+      continue;
+    }
+    const auto &P = S.StoreVal;
+    if (S.Kind != StmtKind::Store || S.ObservedStore || S.IsPhiCopy ||
+        S.MemoryOrdering != NdMemoryOrdering::None ||
+        S.MemoryAddressSpace != NdMemoryAddressSpace::Default || !P ||
+        P->Kind != ExprKind::Var || P->Var.Kind != MedVar::Param ||
+        P->Var.Size != 4 ||
+        static_cast<size_t>(P->Var.Id) >= Func.Params.size() ||
+        !llvm::is_contained(Registers, P->Var.RegOff) ||
+        Func.Params[P->Var.Id].RegOff != P->Var.RegOff ||
+        !sameIntegerType(P->Type, Func.Params[P->Var.Id].Type) ||
+        P->Type->Size != 4 ||
+        Definitions.count(highSourceLocalIdentity(P->Var)))
+      break;
+    const auto Off =
+        privateFrameOffset(S.StoreAddr, 4, Func, A, Budget, Aliases);
+    if (!Off || *Off % 4 || Homes.count(*Off) ||
+        Homes.size() == Registers.size())
+      return;
+    recordFrameStore(S.StoreAddr, P, P->Type, Homes, Func, A, Budget, Aliases);
+    ++First;
+  }
+  if (Homes.empty())
+    return;
+  auto Leaf = llvm::MutableArrayRef(Func.Body).drop_front(First);
+  HighExprSet Seen, Active;
+  bool Safe = true;
+  for (auto &S : Leaf)
+    walkStmt(S, [&](const HighStmt &T) {
+      if (!Safe || !Budget)
+        return;
+      --Budget;
+      if (T.Kind == StmtKind::Goto || T.LeavesTry || T.AbnormalExit ||
+          T.MemoryOrdering != NdMemoryOrdering::None ||
+          T.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          (T.Dst && T.Dst->Kind != ExprKind::Var)) {
+        Safe = false;
+        return;
+      }
+      if (T.Kind == StmtKind::Store) {
+        const uint16_t Width =
+            T.StoreVal && T.StoreVal->Type ? T.StoreVal->Type->Size : 0;
+        auto At =
+            privateFrameOffset(T.StoreAddr, Width, Func, A, Budget, Aliases);
+        if (!At || llvm::any_of(Homes, [&](const auto &H) {
+              return rangesOverlap(*At, Width, H.first, H.second.Bytes);
+            })) {
+          Safe = false;
+          return;
+        }
+      }
+      Safe = frameOperands(T, Func, A, Seen, Active, Budget, &Aliases);
+    });
+  if (!Safe || !Budget)
+    return;
+  size_t Expand =
+      ::neverd::limits::ir::kHighFrameStoreForwardingMaxForwardExpansionNodes;
+  for (auto &S : Leaf)
+    walkStmt(S, [&](HighStmt &T) {
+      forEachRhsExpr(T, [&](ExprPtr &E) {
+        E = replaceFrameLoads(E, Homes, Func, A, Budget, Expand, Aliases);
+      });
+    });
+}
 } // namespace
 
 void forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture) {
@@ -1469,6 +1596,7 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
   // inside the scope they dominate.
   llvm::DenseMap<LocalIdentity, unsigned> Definitions;
   bool UnsupportedFrame = false, HasEntryStack = false, HasMemory = false;
+  bool Masked = false, Loop = false;
   std::set<LocalIdentity> AddressTaken;
   HighExprSet Observed;
   llvm::SmallVector<const ExprPtr *, 16> Pending;
@@ -1477,6 +1605,12 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
       return;
     --Remaining;
     HasMemory |= S.Kind == StmtKind::Store;
+    if (Architecture == Arch::ARM) {
+      Loop |= S.Kind == StmtKind::While || S.Kind == StmtKind::DoWhile ||
+              S.Kind == StmtKind::For;
+      if (const auto *C = statementCall(S))
+        Masked |= C->IntrinsicId == Intrinsic::ArmMsr && priorityAccess(*C);
+    }
     UnsupportedFrame |= !S.EHClauses.empty() || !S.EHClauseBodies.empty();
     if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
       ++Definitions[highSourceLocalIdentity(S.Dst->Var)];
@@ -1545,6 +1679,9 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
         !LearnAlias(S, EntryAliases))
       break;
   }
+  if (Loop && Masked && Entries.empty() && AddressTaken.empty() &&
+      !Func.Params.empty())
+    forwardMaskedParameters(Func, EntryAliases, Definitions, Remaining);
   // Returns whether control can enter \p Body other than at its start: a goto
   // target anywhere in it, or a subtree too deep to walk.
   const auto Forward = [&](auto &&Self, std::vector<HighStmt> &Body,
