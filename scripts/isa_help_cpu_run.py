@@ -771,9 +771,13 @@ class M68kRunner(CpuRunner):
             if stem == "divs":
                 quotient = int(self.sign(dividend, 4) / self.sign(divisor, 2))
                 remainder = self.sign(dividend, 4) - quotient * self.sign(divisor, 2)
+                fits = -0x8000 <= quotient <= 0x7FFF
             else:
                 quotient, remainder = divmod(dividend, divisor)
-            if not -0x8000 <= quotient <= 0xFFFF:
+                fits = 0 <= quotient <= 0xFFFF
+            if not fits:
+                cpu.set_flag("V", 1)
+                return nxt
                 cpu.set_flag("V", 1)
                 return nxt
             cpu.d[index_d] = ((remainder & 0xFFFF) << 16) | (quotient & 0xFFFF)

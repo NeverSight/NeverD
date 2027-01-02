@@ -268,6 +268,9 @@ def m68k_step(self, cpu_state, program, labels, index):
         dividend = cpu_state.d[dreg]
         if stem == "divsl":
             quotient = int(self.sign(dividend, 4) / self.sign(divisor, 4))
+            if not -0x80000000 <= quotient <= 0x7FFFFFFF:
+                cpu_state.set_flag("V", 1)
+                return nxt
         else:
             quotient = dividend // divisor
         cpu_state.d[dreg] = quotient & 0xFFFFFFFF
