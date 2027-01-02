@@ -340,7 +340,11 @@ LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L
 
 对普通来宾文件，`pread64`、`pwrite64` 使用一个缓冲区，`preadv`、`pwritev` 使用与 `readv`、`writev` 相同的向量导入规则。显式偏移以字节为单位，部分传输也不会移动通过 `dup` 共享的文件游标。以 `O_APPEND` 打开的文件仍从文件尾写入。写入需要 `write_limit`。负偏移会在查询描述符前返回 `EINVAL`，管道返回 `ESPIPE`。
 
-[`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 目前仅支持零标志。偏移为 `-1` 时使用普通 `readv`、`writev`，传输后会更新普通文件的共享游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。非零标志会以 `unsupported_service` 停止。[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。
+[`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 在零标志下沿用原有向量读写语义。仅当偏移为 `-1` 时，传输后才会更新通过 `dup` 共享的文件游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。
+
+普通文件支持[单次追加标志](https://github.com/torvalds/linux/blob/v6.12/include/linux/fs.h)。`RWF_APPEND`（`0x10`）从文件尾写入，`RWF_NOAPPEND`（`0x20`）使以 `O_APPEND` 打开的文件也按指定位置写入。两者均仅作用于本次调用，不改变读操作选择的位置。非空传输使用 `RWF_NOAPPEND` 需要选择 GKI 分支。5.10 至 6.6 返回 `EOPNOTSUPP`，6.12 和 6.18 支持此标志，但与 `RWF_APPEND` 同时指定会返回 `EINVAL`。其余标志位会以 `unsupported_service` 停止。
+
+[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。
 
 x86-64 的原始 `stat` 和 `lstat` 与 `newfstatat` 共享路径和元数据检查。两种架构都支持 `statx`，x86-64 的调用号为 332，arm64 为 291。Bionic 可经 `syscall` 调用。结果固定为 256 字节，返回 `STATX_BASIC_STATS`、分开的主次设备号和已声明的时间戳。未提供的出生时间、挂载标识、扩展属性位和填充字节均为零。可指定 `AT_STATX_DONT_SYNC` 读取当前快照。强制刷新会停止，保留掩码位或冲突的同步标志返回 `EINVAL`。
 

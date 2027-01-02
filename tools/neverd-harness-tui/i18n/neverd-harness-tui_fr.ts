@@ -682,6 +682,10 @@ F10      Quitter
       <translation>Ctrl-U Effacer</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>Brouillon gardé, non envoyé.</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>Brouillon conservé. Enregistrez les paramètres, puis envoyez-le quand vous voulez.</translation>
     </message>
@@ -723,7 +727,7 @@ F10      Quitter
     </message>
     <message>
       <source>Set API URL and model</source>
-      <translation>Définir URL de l’API et modèle</translation>
+      <translation>URL d’API et modèle</translation>
     </message>
     <message>
       <source>Type an ID or press F3 to browse</source>
@@ -762,8 +766,12 @@ F10      Quitter
       <translation>ID ou F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 supprime</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
-      <translation>Vide : clé gardée</translation>
+      <translation>Vide : garder</translation>
     </message>
     <message>
       <source>If required</source>

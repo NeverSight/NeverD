@@ -61,8 +61,17 @@ EVENT = re.compile(
     rf"|DEFINE_EVENT(?:_PRINT|_CONDITION|_FN)?\s*\(\s*{EVENT_SUFFIX}\s*,"
     rf")\s*({EVENT_SUFFIX})\s*,\s*"
 )
+# Match one named function pointer, with a flat list of ordinary C types.
+TRACE_TYPE = rf"{IDENTIFIER}(?:\s+{IDENTIFIER})*(?:\s*\*+(?:\s*{IDENTIFIER})?)?"
+TRACE_PARAMETERS = rf"\(\s*{TRACE_TYPE}(?:\s*,\s*{TRACE_TYPE})*\s*\)"
+TRACE_FUNCTION = rf"\(\s*\*\s*{IDENTIFIER}\s*\)\s*{TRACE_PARAMETERS}"
 EXPLICIT = re.compile(
-    r"TP_PROTO\s*\(([^()]*)\)\s*,\s*TP_ARGS\s*\(([^()]*)\)\s*[,)]"
+    rf"TP_PROTO\s*\(([^()]*(?:{TRACE_FUNCTION}[^()]*)?)\)\s*,\s*"
+    r"TP_ARGS\s*\(([^()]*)\)\s*[,)]"
+)
+TRACE_CALLBACK = re.compile(
+    rf"(?:^|(?<=,))\s*(?:void|bool|int|long|unsigned(?: int| long)?)\s*"
+    rf"\(\s*\*\s*({IDENTIFIER})\s*\)\s*{TRACE_PARAMETERS}\s*(?=,|$)"
 )
 
 
@@ -80,18 +89,27 @@ def scalar(parameter, argument, config, aliases):
     if not name:
         return None
     spelling = parameter[:name.start()].strip()
+    if aliases is not None:
+        spelling = re.sub(r"\*\s*const$", "*", spelling)
+        if "*" not in spelling:
+            spelling = spelling.removeprefix("const ")
     if re.fullmatch(r"(?:[A-Za-z_]\w* )*[A-Za-z_]\w*\s*\*[\s*]*", spelling):
         return "Pv"
     code = scalar_type(spelling, config)
-    if code or aliases is None or spelling.removeprefix("const ") in ADDRESS_CONFIG:
+    if code or aliases is None or spelling in ADDRESS_CONFIG:
         return code
-    return aliases.get(spelling.removeprefix("const "))
+    return aliases.get(spelling)
 
 
 def signature(match, config, aliases):
     if not match:
         return None
-    parameters = [" ".join(p.split()) for p in match[1].split(",")]
+    proto = match[1]
+    if aliases is not None and "(" in proto:
+        # A callback occupies one register. Its inner commas do not
+        # separate trace arguments. Still check the name against TP_ARGS.
+        proto = TRACE_CALLBACK.sub(r"void *\1", proto)
+    parameters = [" ".join(p.split()) for p in proto.split(",")]
     arguments = [a.strip() for a in match[2].split(",")]
     if not 1 <= len(arguments) <= 7 or len(set(arguments)) != len(arguments):
         return None
@@ -109,19 +127,21 @@ def signature(match, config, aliases):
     return result, bools
 
 
-# Some headers repeat the class prototype in a one-argument DEFINE_EVENT
-# wrapper. Require a literal event token, and an identical class declaration
-# in this header. Do not preprocess arbitrary macro bodies.
+# A wrapper must repeat the class signature in the same header. A
+# condition can select when to emit the event but cannot supply its types.
 CLASS = re.compile(rf"\bDECLARE_EVENT_CLASS\s*\(\s*({IDENTIFIER})\s*,\s*")
+PREDICATE = rf"{IDENTIFIER}[ \t]*\([ \t]*{IDENTIFIER}(?:[ \t]*,[ \t]*{IDENTIFIER})*[ \t]*\)"
 WRAPPER = re.compile(
-    rf"(?m)^[ \t]*#[ \t]*define[ \t]+({IDENTIFIER})\([ \t]*({IDENTIFIER})[ \t]*\)"
-    rf"[ \t]+DEFINE_EVENT[ \t]*\([ \t]*({IDENTIFIER})[ \t]*,[ \t]*\2[ \t]*,[ \t]*"
-    r"(TP_PROTO[ \t]*\([^()\n]*\)[ \t]*,[ \t]*TP_ARGS[ \t]*\([^()\n]*\)"
-    r"[ \t]*\))[ \t]*;?[ \t]*$"
+    rf"(?m)^[ \t]*#[ \t]*define[ \t]+({IDENTIFIER})\([ \t]*({IDENTIFIER})[ \t]*"
+    rf"(?:,[ \t]*({IDENTIFIER})[ \t]*)?\)[ \t]+DEFINE_EVENT(_CONDITION)?"
+    rf"[ \t]*\([ \t]*({IDENTIFIER})[ \t]*,[ \t]*\2[ \t]*,[ \t]*"
+    r"(TP_PROTO[ \t]*\([^()\n]*\)[ \t]*,[ \t]*TP_ARGS[ \t]*\([^()\n]*\))"
+    r"(?(4)[ \t]*,[ \t]*TP_CONDITION[ \t]*\(([^\n]*)\))[ \t]*\)[ \t]*;?[ \t]*$"
 )
 DIRECTIVE = re.compile(rf"(?m)^[ \t]*#[ \t]*(?:define|undef)[ \t]+({IDENTIFIER})\b")
 INSTANCE = re.compile(
-    rf"(?m)^[ \t]*({IDENTIFIER})[ \t]*\([ \t]*({EVENT_SUFFIX})[ \t]*\)[ \t]*;[ \t]*$"
+    rf"(?m)^[ \t]*({IDENTIFIER})[ \t]*\([ \t]*({EVENT_SUFFIX})[ \t]*"
+    rf"(?:,[ \t]*({PREDICATE})[ \t]*)?\)[ \t]*;[ \t]*$"
 )
 RCU = re.compile(
     r"(?m)^[ \t]*#ifdef[ \t]+CONFIG_RCU_TRACE\s+"
@@ -144,16 +164,23 @@ def wrapped_events(raw, text, config, aliases):
         agree(classes, item[1], shape)
     names = {}
     for wrapper in wrappers:
-        macro, name, group, proto = wrapper.groups()
-        args = EXPLICIT.fullmatch(proto)
+        macro, name, cond, _, group, proto, test = wrapper.groups()
+        if cond:
+            if (cond in (name, group) or re.search(rf"\b{cond}\b", proto)
+                    or not test or not re.fullmatch(
+                        rf"{cond}|{PREDICATE}\s*&&\s*\(\s*{cond}\s*\)", test.strip())):
+                continue
+        elif test is not None and not re.fullmatch(PREDICATE, test.strip()):
+            continue
+        args = EXPLICIT.fullmatch(proto + ")")
         if (not args or defs[macro] != 1 or name == group or
                 re.search(rf"\b{name}\b", proto) or
                 tuple(" ".join(x.split()) for x in args.groups()) != classes.get(group)):
             continue
-        names[macro] = (wrapper.end(), signature(args, config, aliases))
+        names[macro] = (wrapper.end(), signature(args, config, aliases), bool(cond))
     for call in INSTANCE.finditer(text):
         item = names.get(call[1])
-        if item and call.start() >= item[0]:
+        if item and call.start() >= item[0] and bool(call[3]) == item[2]:
             yield call[2], item[1]
 
 
@@ -188,7 +215,7 @@ PUBLIC_FUNCTION = re.compile(
 PUBLIC_TYPE = re.compile(
     rf"(?:(const) )?(struct {IDENTIFIER}|" +
     "|".join(sorted(TYPES | SPECIAL_TYPES, key=len, reverse=True)) +
-    rf")( const)?((?: \*){{0,2}})(?: ({IDENTIFIER}))?"
+    rf")( const)?((?: \*){{0,3}})(?: ({IDENTIFIER}))?"
 )
 KEYWORDS = set("int short char unsigned signed long struct union enum static "
                "const void extern volatile register restrict float double "
@@ -257,7 +284,9 @@ ENUM = re.compile(
 )
 ENUM_ITEM = re.compile(rf"({IDENTIFIER})(?:\s*=\s*(.+))?", re.DOTALL)
 ENUM_LITERAL = re.compile(r"(-?)(0[xX][0-9a-fA-F]{1,9}|0|[1-9][0-9]{0,9})([uU]?)")
-ENUM_OFFSET = re.compile(rf"({IDENTIFIER})\s*\+\s*(0|[1-9][0-9]{{0,9}})")
+ENUM_OFFSET = re.compile(
+    rf"({IDENTIFIER})\s*\+\s*({IDENTIFIER}|0|[1-9][0-9]{{0,9}})"
+)
 ENUM_SHIFT = re.compile(
     r"(?P<paren>\(\s*)?(0|[1-9][0-9]{0,9})([uU]?)\s*<<\s*(0|[1-9][0-9]?)(?(paren)\s*\))"
 )
@@ -302,12 +331,13 @@ def enum_register(values):
             # An alias can reset the following implicit sequence.
             value = previous[expr]
         elif offset := ENUM_OFFSET.fullmatch(expr):
-            # CPU hotplug states reserve ranges from a previous value.
-            # Require both operands and their sum to fit a signed int.
+            # A range can start at a previous state plus a constant
+            # or another state from this enum. Keep the sum in int.
             base = previous.get(offset[1])
-            if base is None or base < 0:
+            delta = int(offset[2]) if offset[2].isdigit() else previous.get(offset[2])
+            if base is None or delta is None or base < 0 or delta < 0:
                 return None
-            value = base + int(offset[2])
+            value = base + delta
             if value >= 1 << 31:
                 return None
         elif "|" in expr:
@@ -490,6 +520,24 @@ def prototype_groups(text):
     return "\n".join(lines)
 
 
+UAPI_ENDINGS = re.compile(
+    rf"(?m)^([ \t]*enum\s+{IDENTIFIER}\s*\{{)([^#;{{}}]*,)\s*"
+    r"^[ \t]*#[ \t]*ifn?def[ \t]+__KERNEL__[ \t]*\n([^#;{}]+)"
+    r"^[ \t]*#[ \t]*else[ \t]*\n([^#;{}]+)"
+    r"^[ \t]*#[ \t]*endif[ \t]*\n(?=\s*}\s*;)"
+)
+
+
+def common_uapi_layout(match):
+    # Only the register code leaves this parser. Require both complete
+    # declarations to yield it independently, without choosing a target.
+    tag, prefix, left, right = match.groups()
+    code = enum_register(prefix + left)
+    if code and code == enum_register(prefix + right):
+        return tag + prefix + left
+    return match[0]
+
+
 def uapi_enums(path, aliases):
     """Read plain file-scope enum tags behind a conventional include guard."""
     raw = path.read_text(encoding="utf-8", errors="replace").replace("\\\n", "")
@@ -504,7 +552,7 @@ def uapi_enums(path, aliases):
     # Ignore nested branches and keep directives as declaration boundaries.
     lines = []
     depth = 0
-    for line in guard[2].splitlines():
+    for line in UAPI_ENDINGS.sub(common_uapi_layout, guard[2]).splitlines():
         if line.lstrip().startswith("#"):
             directive = line.lstrip()[1:].lstrip()
             if re.match(r"if(?:n?def)?\b", directive):
@@ -768,6 +816,34 @@ def configured_versions(build, config):
     return {}
 
 
+def compat_registers(root, arch, aliases):
+    """Only the unconditional scalar typedef prefix shared by compat ABIs."""
+    arm = arch / "asm/compat.h"
+    generic = root / "asm-generic/compat.h"
+    if any(p.is_symlink() or not p.is_file() for p in (arm, generic)):
+        return
+    text = c_declarations(arm.read_text(encoding="utf-8", errors="replace"))
+    if not re.match(r"\s*#ifndef\s+__ASM_COMPAT_H\s+#define\s+__ASM_COMPAT_H\s+"
+                    r"#include[ \t]+<asm-generic/compat\.h>[ \t]*\n", text):
+        return
+    text = c_declarations(generic.read_text(encoding="utf-8", errors="replace"))
+    guard = re.fullmatch(r"\s*#ifndef\s+__ASM_GENERIC_COMPAT_H\s+"
+                         r"#define\s+__ASM_GENERIC_COMPAT_H[ \t]*\n(.*)"
+                         r"\n[ \t]*#endif\s*", text, re.DOTALL)
+    if not guard:
+        return
+    counts = Counter(re.findall(IDENTIFIER, text))
+    for line in guard[1].splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"typedef\s+([su](?:8|16|32|64))\s+"
+                             r"(compat_[a-z0-9_]+_t)\s*;", line.strip())
+        if not match:
+            break
+        if counts[match[2]] == 1:
+            agree(aliases, match[2], TYPES[match[1]])
+
+
 def public_declarations(build, config, full=False, aliases=None, versions=None):
     root = build / "source/include"
     excluded = {"uapi", "trace", "generated", "config", "asm-generic"}
@@ -778,6 +854,10 @@ def public_declarations(build, config, full=False, aliases=None, versions=None):
         uapi = {p.relative_to(root).as_posix(): p for p in (root / "uapi/linux").rglob("*.h")
                 if p.is_file() and not p.is_symlink()}
         arch = build / "source/arch/arm64/include"
+        if "CONFIG_COMPAT=y" in config:
+            if aliases is None:
+                aliases = {}
+            compat_registers(root, arch, aliases)
         headers = [*headers, *(h for h in arch.rglob("*.h")
                               if not h.is_symlink() and h.relative_to(arch).parts[0] not in excluded)]
         headers.extend(component_headers(build))

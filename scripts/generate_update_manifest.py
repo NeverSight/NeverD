@@ -68,7 +68,9 @@ def build_manifest(*, channel: str, tag: str, commit: str, notes: str,
                    html_url: str, assets: list[dict]) -> dict:
     if channel not in ("stable", "nightly"):
         raise ValueError("channel must be stable or nightly")
+    tag = tag.strip()
     release_id = release_id_from_tag(tag)
+    canonical_tag = tag if tag[:1] in "vV" else f"v{tag}"
     if channel == "stable" and "-nightly." in release_id:
         raise ValueError("stable channel cannot publish a nightly release_id")
     if channel == "nightly" and "-nightly." not in release_id:
@@ -76,11 +78,12 @@ def build_manifest(*, channel: str, tag: str, commit: str, notes: str,
     return {
         "schema": 1,
         "channel": channel,
-        "tag": tag if tag[:1] in "vV" else f"v{tag}",
+        "tag": canonical_tag,
         "release_id": release_id,
         "commit": commit,
         "notes": notes,
-        "html_url": html_url,
+        "html_url": html_url or (
+            "https://github.com/NeverSight/NeverD/releases/tag/" + canonical_tag),
         "assets": assets,
     }
 
@@ -137,9 +140,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    html_url = args.html_url or (
-        f"https://github.com/NeverSight/NeverD/releases/tag/"
-        f"{args.tag if args.tag[:1] in 'vV' else 'v' + args.tag}")
     try:
         notes = args.notes
         if args.notes_file:
@@ -147,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         # Reject inconsistent release metadata before reading potentially large assets.
         manifest = build_manifest(channel=args.channel, tag=args.tag,
                                   commit=args.commit, notes=notes,
-                                  html_url=html_url, assets=[])
+                                  html_url=args.html_url, assets=[])
         manifest["assets"] = [parse_asset(item, args.base_url) for item in args.asset]
         args.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as error:

@@ -682,6 +682,10 @@ F10      خروج
       <translation>Ctrl-U مسح</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>حُفظت المسوّدة ولم تُرسل.</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>احتُفظ بالمسودة. احفظ الإعدادات ثم أرسلها عندما تكون جاهزًا.</translation>
     </message>
@@ -723,7 +727,7 @@ F10      خروج
     </message>
     <message>
       <source>Set API URL and model</source>
-      <translation>إعداد عنوان API والنموذج</translation>
+      <translation>عنوان API والنموذج</translation>
     </message>
     <message>
       <source>Type an ID or press F3 to browse</source>
@@ -762,8 +766,12 @@ F10      خروج
       <translation>المعرّف أو F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 للحذف</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
-      <translation>فارغ لحفظ المفتاح</translation>
+      <translation>فارغ للإبقاء</translation>
     </message>
     <message>
       <source>If required</source>

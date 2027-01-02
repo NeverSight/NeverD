@@ -295,6 +295,55 @@ int no_mixed(enum mixed input);
                 self.assertIsNone(enum_register(flags.replace("HIGH = 1U << 31", "NEG = -1") +
                                                 "X = " + expr + ", LATER"))
 
+    def test_enum_sum_requires_two_nonnegative_local_operands(self):
+        self.assertEqual(enum_register("FIRST, NEXT, REPLY = NEXT + FIRST, N"), "j")
+        self.assertEqual(enum_register("BAD = -1, A = 4, B = A+A"), "i")
+        for values in ("A, B = A + C, C", "A, B = B + A", "A, B = OUTSIDE + A",
+                       "A = -1, B, C = A + B", "A = -1, B, C = B + A",
+                       "A = 0x40000000, B = A + A", "A, B = A + A + A"):
+            with self.subTest(values=values):
+                self.assertIsNone(enum_register(values))
+
+    def test_uapi_enum_requires_the_same_register_in_both_endings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder)
+            include = build / "source/include"
+            api = include / "uapi/linux"
+            api.mkdir(parents=True)
+            (include / "local.h").write_text(
+                "#include <uapi/linux/types.h>\nint process(enum event id);\n")
+            header = api / "types.h"
+            text = """
+#ifndef _UAPI_LINUX_TYPES_H
+#define _UAPI_LINUX_TYPES_H
+enum event {
+    FIRST, NEXT, REPLY, ANSWER = NEXT + REPLY, LIMIT,
+#ifndef __KERNEL__
+    EXTRA = LIMIT,
+#else
+    UNTRACKED = 7,
+#endif
+};
+#endif
+"""
+
+            def signatures(source):
+                header.write_text(source)
+                return list(public_declarations(build, (), True))
+
+            expected = [("process", 0, "ij", True, "")]
+            self.assertEqual(signatures(text), expected)
+            self.assertEqual(signatures(text.replace("ifndef __KERNEL__", "ifdef __KERNEL__")),
+                             expected)
+            for old, new in (("= LIMIT", "= -1"), ("= 7", "= -1"), ("= 7", "= LIMIT + OTHER"),
+                             ("= 7", "= 0x100000000"), ("#else", "#elif OTHER"),
+                             ("#else", "#else\n#if X\n    MAYBE,\n#endif"),
+                             ("__KERNEL__", "CONFIG_LOCAL"), ("};", "} __packed;"),
+                             ("#endif\n};", "#endif\n    LAST,\n};"),
+                             ("UNTRACKED = 7,", "UNTRACKED = EXTRA,")):
+                with self.subTest(change=new):
+                    self.assertEqual(signatures(text.replace(old, new)), [])
+
     def test_enum_offsets_require_a_local_base_and_signed_int_range(self):
         self.assertEqual(enum_register("BAD = -1, BASE, LAST = BASE + 20, NEXT"), "i")
         self.assertEqual(enum_register("A, B = A+5, C = B +\n 2147483642"), "j")
@@ -331,6 +380,61 @@ int no_mixed(enum mixed input);
         ):
             with self.subTest(values=values):
                 self.assertIsNone(enum_register(values))
+
+    def test_public_out_parameters_preserve_three_pointer_levels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "buffers.h"
+            h.write_text("""
+int buffers(char ***names, void __rcu ***slots);
+struct page ***pages(const unsigned int ***items);
+long extra(char ****names);
+int element(char c);
+int different(char **names);
+int different(char ***names);
+int alias(char *const **names);
+""")
+            self.assertEqual(header_prototypes([h]), {
+                "buffers": "iPPPcPPPv", "pages": "PPP4pagePPPKj",
+            })
+
+    def test_compat_registers_need_the_arm64_header_and_unconditional_typedefs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder)
+            root = build / "source/include"
+            arch = build / "source/arch/arm64/include/asm"
+            arch.mkdir(parents=True)
+            generic = root / "asm-generic"
+            generic.mkdir(parents=True)
+            (generic / "compat.h").write_text("""
+#ifndef __ASM_GENERIC_COMPAT_H
+#define __ASM_GENERIC_COMPAT_H
+typedef s32 compat_long_t;
+typedef u32 compat_size_t;
+typedef u16 compat_other_t;
+#ifdef FLAG
+typedef u16 compat_branch_t;
+#endif
+typedef u8 compat_other_t;
+int from_generic(int a);
+#endif
+""")
+            (root / "local.h").write_text("""
+int run(compat_long_t arg, compat_size_t len);
+void conditional(compat_branch_t other);
+void repeated(compat_other_t other);
+""")
+            config = {"CONFIG_COMPAT=y"}
+            header = arch / "compat.h"
+            use = "#include <asm-generic/compat.h>\n"
+            prefix = "#ifndef __ASM_COMPAT_H\n#define __ASM_COMPAT_H\n"
+            header.write_text(prefix + "// " + use + "#endif\n")
+            self.assertEqual(list(public_declarations(build, config, True)), [])
+            header.write_text(prefix + use + "#endif\n")
+            self.assertEqual(list(public_declarations(build, (), True)), [])
+            self.assertEqual(list(public_declarations(build, config, True)),
+                             [("run", 0, "iij", True, "")])
+            (root / "conflict.h").write_text("typedef u64 compat_long_t;\n")
+            self.assertEqual(list(public_declarations(build, config, True)), [])
 
     def test_scalar_aliases_require_their_configured_width(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -416,6 +520,68 @@ DECLARE_HOOK(mixed, TP_PROTO(int i), TP_ARGS(i))
                 ("flags", "iPvbhb", 10, False),
                 ("level", "iPvPv", 0, False), ("multi", "iPvPvji", 0, False),
                 ("restricted", "iPvi", 0, True), ("stub", "iPvi", 0, False)])
+
+    def test_event_filters_leave_the_class_prototype_intact(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "events.h"
+            header = r"""
+DECLARE_EVENT_CLASS(sample, TP_PROTO(struct task *t, bool ok), TP_ARGS(t, ok), assign);
+EARLY(before);
+#define EARLY(n) DEFINE_EVENT_CONDITION(sample, n, \
+    TP_PROTO(struct task *t, bool ok), TP_ARGS(t, ok), TP_CONDITION(allow(t)))
+#define LIMIT(n, cond) DEFINE_EVENT_CONDITION(sample, n, \
+    TP_PROTO(struct task *t, bool ok), TP_ARGS(t, ok), TP_CONDITION(allow(t) && (cond)))
+#define CHECK(n, cond) DEFINE_EVENT_CONDITION(sample, n, \
+    TP_PROTO(struct task *t, bool ok), TP_ARGS(t, ok), TP_CONDITION(cond))
+EARLY(simple);
+LIMIT(combined, check(t, ok));
+CHECK(direct, check(t));
+LIMIT(missing);
+EARLY(extra, check(t));
+CHECK(expression, check(t) && ok);
+CHECK(nested, check(other(t)));
+"""
+
+            def rows(text):
+                h.write_text(text)
+                return {name for name, code, mask, _ in declarations([h], (), {})
+                        if code == "iPvPvb" and mask == 4}
+
+            self.assertEqual(rows(header), {"simple", "combined", "direct"})
+            self.assertEqual(rows(header + "#undef EARLY\n"), {"combined", "direct"})
+            for before, after in (("TP_ARGS(t, ok), assign", "TP_ARGS(ok, t), assign"),
+                                  ("sample, n,", "sample, n##suffix,"),
+                                  ("sample, n,", "other, n,"),
+                                  ("TP_CONDITION(", "TP_ARGS("),
+                                  ("TP_CONDITION(", "TP_CONDITION(extra(), ")):
+                with self.subTest(change=after):
+                    self.assertEqual(rows(header.replace(before, after)), set())
+            self.assertEqual(rows(header.replace("cond", "ok")), {"simple"})
+
+    def test_trace_parameters_need_matching_names_and_complete_declarators(self):
+        with tempfile.TemporaryDirectory() as folder:
+            h = Path(folder) / "events.h"
+            h.write_text(r"""
+TRACE_EVENT(install,
+    TP_PROTO(unsigned cpu, int (*fn)(unsigned, struct node *), struct node *n),
+    TP_ARGS(cpu, fn, n), ...)
+TRACE_EVENT(update,
+    TP_PROTO(const int prev, const int next, const struct info *const ptr),
+    TP_ARGS(prev, next, ptr), ...)
+TRACE_EVENT(bad, TP_PROTO(int (*cb)(int), int v), TP_ARGS(v, cb), ...)
+TRACE_EVENT(no_name, TP_PROTO(int (*)(unsigned)), TP_ARGS(fn), ...)
+TRACE_EVENT(macro, TP_PROTO(int (*cb)(ARG(int))), TP_ARGS(cb), ...)
+TRACE_EVENT(expr, TP_PROTO(int (*cb)(int) + value), TP_ARGS(value), ...)
+TRACE_EVENT(missing, TP_PROTO(const dma_addr_t addr), TP_ARGS(addr), ...)
+TRACE_EVENT(comma, TP_PROTO(int (*cb)(int,)), TP_ARGS(cb), ...)
+TRACE_EVENT(empty, TP_PROTO(int (*cb)()), TP_ARGS(cb), ...)
+TRACE_EVENT(list, TP_PROTO(int (*cb)(int, , int)), TP_ARGS(cb), ...)
+TRACE_EVENT(unknown, TP_PROTO(const data value), TP_ARGS(value), ...)
+""")
+            self.assertEqual(declarations([h]), [])
+            self.assertEqual(declarations([h], (), {}),
+                             [("install", "iPvjPvPv", 0, False),
+                              ("update", "iPviiPv", 0, False)])
 
     def test_event_wrappers_repeat_a_class_in_the_same_header(self):
         with tempfile.TemporaryDirectory() as folder:

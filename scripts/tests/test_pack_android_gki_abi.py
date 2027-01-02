@@ -37,6 +37,44 @@ class AndroidModuleInterfaceTests(unittest.TestCase):
         no_args = ABI.replace('<parameter type-id="word"/>', '').replace('<parameter type-id="p"/>', '')
         self.assertEqual(list(declarations(io.StringIO(no_args))), [("query", 0x1234, "iv", 0)])
 
+    def test_enum_needs_a_complete_word_definition(self):
+        types = """
+      <type-decl id="base" name="unnamed-enum-underlying-type-32"
+                 is-anonymous="yes" size-in-bits="32" alignment-in-bits="32"/>
+      <enum-decl id="state" name="state">
+        <underlying-type type-id="base"/>
+        <enumerator name="OFF" value="0"/>
+        <enumerator name="ON" value="1"/>
+      </enum-decl>"""
+
+        def rows(text):
+            source = ABI.replace("</abi-instr>", text + "</abi-instr>")
+            source = source.replace('id="q" type-id="u"', 'id="q" type-id="state"')
+            source = source.replace('<return type-id="i"', '<return type-id="state"')
+            return list(declarations(io.StringIO(source)))
+
+        self.assertEqual(rows(types), [("query", 0x1234, "jjPv", 0)])
+        self.assertEqual(rows(types.replace('value="1"', 'value="4294967295"')),
+                         [("query", 0x1234, "jjPv", 0)])
+        signed = types.replace('value="0"', 'value="-2147483648"')
+        self.assertEqual(rows(signed), [("query", 0x1234, "iiPv", 0)])
+        self.assertEqual(rows(signed.replace('value="1"', 'value="2147483648"')), [])
+        self.assertEqual(rows(types[:types.index("<enumerator")] + "</enum-decl>"), [])
+        for old, new in (('alignment-in-bits="32"', 'alignment-in-bits="8"'),
+                         ('size-in-bits="32"', 'size-in-bits="64"'),
+                         ('type-id="base"', 'type-id="i"'),
+                         ('type-id="base"', 'type-id="missing"'),
+                         ('name="state"', 'is-declaration-only="yes" name="state"'),
+                         ('name="ON"', 'name="OFF"'),
+                         ('value="1"', 'value="0x01"'),
+                         ('value="1"', 'value="-2147483649"'),
+                         ('value="1"', 'value="4294967296"'),
+                         ('value="1"', 'value="OTHER"'),
+                         ('<enumerator name="ON"', '<variable name="ON"'),
+                         ('</enum-decl>', '</enum-decl><type-decl id="base"/>')):
+            with self.subTest(value=new):
+                self.assertEqual(rows(types.replace(old, new)), [])
+
     def test_pointee_identity_survives_register_lowering(self):
         symbol = ABI[ABI.index('<elf-symbol name='):ABI.index('</elf-function-symbols>')]
         function = ABI[ABI.index('<function-decl'):ABI.index('</abi-instr>')]

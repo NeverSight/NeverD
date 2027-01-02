@@ -320,7 +320,9 @@ use these LP64 syscall numbers across all eight pins.
 | `preadv2` / `pwritev2` | 327 / 328 | 286 / 287 |
 
 With a valid regular file and offset, positioned vectors apply the same
-mode and import order below. Only zero v2 flags are supported. Offset
+mode and import order below. All listed branches admit `RWF_APPEND` on regular
+files. For a nonempty transfer [`RWF_NOAPPEND`](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/fs.h)
+requires 6.12 or 6.18. Earlier branches return `EOPNOTSUPP`. Offset
 `-1` on v2 selects the shared cursor. Other negative offsets return
 `EINVAL` before looking up the descriptor.
 

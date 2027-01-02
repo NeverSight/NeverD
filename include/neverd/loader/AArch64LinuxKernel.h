@@ -612,6 +612,13 @@ struct AArch64LinuxHypAlias {
   std::pair<va_t, uint64_t> PerCPUBase{};
 };
 
+/// Analysis addresses in an older arm64 Image with a verified literal
+/// relocation loop. These labels may alias unrelated linker boundaries.
+struct AArch64LinuxLegacyBoot {
+  va_t ImageBaseSlot;
+  std::optional<va_t> InitialStack;
+};
+
 struct AArch64LinuxKernelMetadata {
   va_t TableStart = 0;
   uint64_t TableSize = 0;
@@ -844,6 +851,7 @@ struct AArch64LinuxKernelMetadata {
   /// position. Empty when the string or its storage is unproved.
   llvm::StringRef formatString(const BinaryImage &Image, va_t Target,
                                unsigned Argument, va_t Addr) const;
+  std::optional<AArch64LinuxLegacyBoot> legacyBoot() const;
   bool hasEmbeddedTextStart(va_t Address) const;
   bool hasEmbeddedFunctionStart(va_t Address) const;
   bool isFatalBugAt(va_t Address, const BinaryImage &Image) const;

@@ -147,11 +147,21 @@ write to EOF. Writes require a `write_limit`. A negative offset returns
 `EINVAL` before descriptor lookup. Pipes return `ESPIPE`.
 
 For [`preadv2` and `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156),
-use zero flags. Offset `-1` selects ordinary `readv` or `writev` and
-advances the shared cursor on a regular file. On both LP64 targets the
-fourth syscall argument holds the full offset. The fifth is ignored and
-the sixth supplies the low 32 flag bits. Nonzero flags stop as
-`unsupported_service`. [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
+offset `-1` selects the shared cursor. On both LP64 targets the fourth
+syscall argument holds the full offset. The fifth is ignored and the sixth
+supplies the low 32 flag bits. Zero flags keep ordinary vector semantics.
+
+On regular files, [`RWF_APPEND` and `RWF_NOAPPEND`](https://github.com/torvalds/linux/blob/v6.12/include/linux/fs.h)
+override `O_APPEND` for one write. `RWF_APPEND` (`0x10`) writes at EOF.
+`RWF_NOAPPEND` (`0x20`) uses the requested position even for an append
+descriptor. Only offset `-1` updates the cursor shared through `dup`.
+Reads accept the same flags without changing the read position they select.
+For nonempty transfers `RWF_NOAPPEND` needs a selected GKI profile.
+Branches through 6.6 return `EOPNOTSUPP`. Versions 6.12 and 6.18 support
+it and reject both flags together with `EINVAL`. Other flag bits stop as
+`unsupported_service`.
+
+[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
 provides `pread`, `pwrite`, `preadv` and `pwritev` with or without the
 `64` suffix. Use a direct trap or `syscall` for the v2 variants.
 
@@ -206,7 +216,7 @@ vDSO. Startup conventions follow the
 [Linux ELF loader](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
 
 Implemented calls include `write`, `writev`, `readv`, `pread64`, `pwrite64`,
-`preadv`, `pwritev`, zero-flag `preadv2` and `pwritev2`, `exit`, `exit_group`, `getpid`, `gettid`,
+`preadv`, `pwritev`, `preadv2` and `pwritev2`, `exit`, `exit_group`, `getpid`, `gettid`,
 `getuid`, `geteuid`, `getgid`, `getegid`, `getresuid`, `getresgid`, `getgroups`,
 `getpgid`, `getsid`, x64 `getpgrp`,
 `mmap`, `mremap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`, `clock_getres`,

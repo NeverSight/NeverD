@@ -54,6 +54,8 @@ const char *intrinsicName(Intrinsic Id) {
     return "architectural_value_v1";
   if (Id == Intrinsic::RawReturningCallV1)
     return "raw_returning_call_v1";
+  if (const auto *Service = gba::externalService(Id))
+    return Service->Name;
   if (const char *Reset = gba::resetName(Id))
     return Reset;
   if (Id == Intrinsic::ArmGBASqrt)

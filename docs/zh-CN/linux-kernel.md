@@ -45,10 +45,11 @@ i386 的内核导出表可能没有函数长度。对[软件位计数函数](htt
 普通 `headers --json` 在 `linux_config.features` 中摘要列出架构、内存页、模块和调试相关选项。没有记录时省略 `linux_config`，损坏时返回 `linux_config.error`，不影响其他头信息。提取器验证标记、gzip 完整性、架构和存储方式，支持平坦的 arm64 镜像、ELF 的只读 `.rodata` 节，以及自报名称为 `configs` 且 `CONFIG_IKCONFIG=m` 的模块。压缩前后各限 2 MiB，选项上限为 65,536。该查询独立于装载和解码，也不会自动切换进程模型。
 
 - Android 启动镜像需包含 `ANDROID!` 标记、版本 0 到 4 的头和完整的非空内核。装载器忽略 ramdisk，不验证 AVB，不拆分 `vendor_boot`，也不把缺少内核的 `init_boot` 作为内核。
+- 旧版 Android v0、v1 还可装载 [arm64 Image.gz 后紧跟 DTB](https://source.android.com/docs/core/architecture/bootloader/dtb-images) 的内核，也支持 [`Image.lz4-dtb`](https://android.googlesource.com/kernel/msm/+/android-msm-marlin-3.18-oreo/build.config)。两种文件均可独立装载。`linux_boot.payload_size` 计算到内核的最后一个校验字段或长度尾标，输入摘要仍覆盖整个文件。
 - x86 的 bzImage 需有 Linux setup 头、加载到高地址的标志，以及 2.08 或更新的启动协议。装载器按协议提取内部 ELF，并根据装载段和可执行节把物理入口换算为虚拟地址。一个可执行段可能同时映射只读数据。i386 和 x86-64 的填充边界与数据指针扫描会核对代码节，跳过已有函数符号、导入桩或展开记录覆盖的范围。
 - [统一内核镜像 UKI](https://uapi-group.org/specifications/specs/unified_kernel_image/) 需要唯一的、由文件提供的 `.linux` 节。装载器检查节范围和内核架构，支持独立或嵌套的 [arm64 EFI zboot](https://github.com/torvalds/linux/blob/v7.0/drivers/firmware/efi/libstub/zboot-header.S)。`linux_boot` 按实际层次给出 `unified_kernel_image` 和 `efi_zboot`。载荷偏移从原文件开头计算。装载器不运行固件、不验证签名、不挂载 initrd。
 - arm64 支持平坦的 Image 和带 EFI 入口的 Image。原始镜像地址、从 kallsyms 恢复的链接地址与设备启动后的实际地址需分开看。`headers --json` 在验证 Image 头后给出 `linux_arm64_image`，包括整数形式的 `text_offset`、`image_size`、`flags` 和解读后的 `endianness`、`near_dram_base`。仅在明确声明页大小时返回 `page_size`，值为 4096、16384 或 65536 字节。Android 启动头里的对齐值只描述外层容器。
-- 支持 gzip、bzip2、Linux 旧式 LZ4、Zstandard、XZ 和旧式 LZMA。[arm64 的 Image.bz2](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/Makefile) 直接使用压缩流。[x86 的 bzImage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/boot/compressed/Makefile) 采用 bzip2 时，还会核对 Kbuild 追加的解压长度。bzip2 要求可链接进共享库的静态库，配置时加 `-DCMAKE_DISABLE_FIND_PACKAGE_BZip2=ON` 可禁用。Zstandard、XZ 和旧式 LZMA 依赖构建时可用的库。仅使用 LLVM 的 Zstandard 解码路径需要已知解压长度。独立的压缩文件必须能识别为 arm64 Image 或带 Linux 模块元数据的可重定位 ELF。解压结果最多 512 MiB，解码器工作内存上限为 128 MiB。
+- 支持 gzip、bzip2、Linux 旧式 LZ4、[标准 LZ4 帧](https://github.com/lz4/lz4/blob/dev/doc/lz4_Frame_format.md)、Zstandard、XZ 和旧式 LZMA。标准帧（`lz4-frame`）支持独立块和关联块。装载器检查帧描述符、声明的内容长度，以及随帧提供的块校验和内容校验，不支持外部字典。[arm64 的 Image.bz2](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/Makefile) 直接使用压缩流。[x86 的 bzImage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/boot/compressed/Makefile) 采用 bzip2 时，还会核对 Kbuild 追加的解压长度。bzip2 要求可链接进共享库的静态库，配置时加 `-DCMAKE_DISABLE_FIND_PACKAGE_BZip2=ON` 可禁用。Zstandard、XZ 和旧式 LZMA 依赖构建时可用的库。仅使用 LLVM 的 Zstandard 解码路径需要已知解压长度。独立的压缩文件必须能识别为 arm64 Image 或带 Linux 模块元数据的可重定位 ELF。解压结果最多 512 MiB，解码器工作内存上限为 128 MiB。
 
 JSON 的 `linux_boot` 或 `linux_module` 给出压缩类型、存储载荷在原文件中的偏移和长度、解压后字节数及 SHA-256。原文件的 SHA-256 继续标识输入。分析和按虚拟地址读取使用内部镜像，不能按解压后的偏移直接修改外层文件。
 
@@ -69,6 +70,12 @@ JSON 的 `linux_boot` 或 `linux_module` 给出压缩类型、存储载荷在原
 有些 GKI 构建保留了函数代码，却裁剪了模块导出。若普通符号、导出和调试信息中都没有指定名称，`modules lookup` 和内核执行还会核对 Image 内的两份证据。kallsyms 必须有唯一的全局代码标签（`T`），内嵌 BTF 必须有唯一的同名函数定义。部分构建工具把所有 BTF 函数标为静态，此时仍按 kallsyms 判断可见性。指令和映射检查与导出相同。局部、弱、重名或只有声明的符号不符合条件。查询不需要外部符号文件，也不会增加导出、模块导入绑定或自动分析入口。
 
 核实的函数名也可用于 `cfg --func`、`disasm --func`、`hex --addr`、`xrefs --addr`、普通反编译与快速反编译。对显式指定且尚无名称的入口，优先采用唯一的已核实导出名。没有对应导出时，才会采用唯一的已核实定义名。若多个导出指向同一地址，仍保留按地址生成的名称。
+
+旧版 arm64 内核（如 Android 3.18）的导出记录可使用[两个绝对指针](https://github.com/torvalds/linux/blob/v3.18/include/linux/export.h)。装载器按已验证的 `_text` 链接地址将两个指针换算到当前镜像。导出值可以指向启动内存范围内的零填充区，名称必须位于文件中有实际字节的字符串池。这种记录没有命名空间。3.18 内核若带 CRC，每个值占一个高 32 位为零的 64 位槽。如果指针和相对偏移两种解释都成立，则拒绝该表。
+
+部分 Android 4.4、4.9 内核的导出槽位在文件中为零。NeverD 会核对 `__relocate_kernel` 或 `__primary_switch` 中的 [arm64 早期重定位循环](https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/head.S)、表偏移和长度，并通过 kallsyms 验证链接地址。对于相邻的普通表和 GPL 表，查询只在临时副本中填充各槽位。每个指针和每个 64 位版本槽都必须恰好对应一条 `R_AARCH64_RELATIVE`，CRC 为零时也一样。缺失、重叠、重复或与原有值冲突都会让两张表一起失效。查询不会改写镜像，内核执行还会单独验证其余启动重定位。
+
+较新的内核可以把需要重定位的 64 位指针对与 [32 位 CRC 槽](https://github.com/torvalds/linux/blob/v4.14/include/linux/export.h) 配合使用。查询这种布局会读取内嵌配置。两张表都必须每个导出对应一个 32 位值，`CONFIG_MODVERSIONS=y` 且未启用 `CONFIG_MODULE_REL_CRCS`。直接读取槽内的 CRC。若槽位有 `R_AARCH64_ABS32`，只接受一条符号索引、加数和原值全为零的记录。配置缺失、损坏或使用相对 CRC 引用时，不解析这种布局。
 
 部分 Linux 6.1 及更新的内核只保留文本符号。确认内核版本和只读区间后，装载器会查找两段按名称排序的 PREL32 导出表、逐项对应的 CRC 以及连续的字符串池。两段都要有独立文本标签印证。如果证据不足、有多组候选，或镜像明确给出的边界损坏，就不据此绑定符号。
 
@@ -329,11 +336,14 @@ python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
   --dt-property /sys/firmware/devicetree/base/compatible libcheck.so > options.json
 ```
 
-输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。独立 DTB 镜像可在最后一棵树之后补零到下一个块边界，块大小为 512 字节至 64 KiB 之间的 2 的幂。列表中的大小不计这段补零。树之间仍须紧密相连，启动镜像中声明的 DTB 区域仍须精确匹配。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。工具不会扫描内核尾部。
+输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。独立 DTB 镜像可在最后一棵树之后补零到下一个块边界，块大小为 512 字节至 64 KiB 之间的 2 的幂。列表中的大小不计这段补零。树之间仍须紧密相连，启动镜像中声明的 DTB 区域仍须精确匹配。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。
+
+对于独立的 arm64 `Image.gz-dtb`、`Image.lz4-dtb` 或 Android boot v0、v1 的内核字段，第一棵树必须紧跟单个 gzip 成员、单个 LZ4 帧或最后一个旧式 LZ4 块。旧式流允许以一个 32 位零值或精确的小端解压长度结尾。Python 设备树读取器处理两种 LZ4 格式时都需要 `lz4` 包。整个列表必须恰好占满文件或内核字段的剩余部分。工具不跳过填充、第二段压缩流或其他尾随字节，也不会到内存盘中搜索设备树。输入字段和解压后的内核各限 512 MiB。`--list-dtbs` 返回原始文件中的偏移，可将同一路径传给 `--dtb` 并用 `--dtb-index` 选择。
 
 不应用覆盖层时，可以先查看可选索引。
 
 ```sh
+python3 scripts/linux_device_tree.py /images/Image.gz-dtb --list-dtbs
 python3 scripts/linux_device_tree.py /images/vendor_boot.img --list-dtbs
 python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
 ```
@@ -430,7 +440,9 @@ PY
 
 对 arm64 原始 Image，静态分析保留输入坐标。执行时优先采用镜像内能确认的链接基址。缺少这项证据且基址为零时，来宾映射从 `0x40000000` 开始，避开 CPU 的异常向量和入口页。发生平移时，报告同时给出 `analysis_base` 和 `base`。将静态地址换算为来宾地址的公式是 `base + (静态地址 - analysis_base)`。初始 `entry` 若未指向来宾可执行代码，也可使用静态地址。嵌套调用请使用 `lookup` 返回的来宾地址。
 
-能从镜像验证 RELA 范围和链接基址时，执行会话会在独立的来宾副本中应用 `R_AARCH64_RELATIVE`。只保留文本符号的镜像可通过 `__relocate_kernel` 的地址对和 kallsyms 基址字段交叉验证。当 kallsyms 保存相对当前位置的偏移且没有基址指针时，重定位目标和非零加数必须能确定唯一对齐基址，且至少两个不同的指针值要与已恢复的代码标签相符。按原始链接基址执行时，零加数对应空指针，RELR 的原位加数不需要调整。报告中的 `relocations` 计入显式相对重定位。重复记录、目标越界或已有数据冲突时，映射失败。同页的指针槽不可作为函数入口。设备和任务等启动状态仍需单独建模。
+能从镜像验证 RELA 范围和链接基址时，执行会话会在独立的来宾副本中应用 `R_AARCH64_RELATIVE`。只保留文本符号的镜像可通过 `__relocate_kernel` 的地址对和 kallsyms 基址字段交叉验证。当 kallsyms 保存相对当前位置的偏移且没有基址指针时，重定位目标和非零加数必须能确定唯一对齐基址，且至少两个不同的指针值要与已恢复的代码标签相符。按原始链接基址执行时，零加数对应空指针，RELR 的原位加数不需要调整。报告中的 `relocations` 计入显式相对重定位。记录重叠、目标越界或已有数据冲突时，映射失败。同页的指针槽不可作为函数入口。设备和任务等启动状态仍需单独建模。
+
+对于使用字面量的旧版启动循环，`kimage_vaddr` 槽的值必须等于[扣除代码偏移后的链接起点](https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/head.S)。每个 64 位 CRC 槽必须与单独核实的导出版本一致。非对齐的 8 字节写入必须完整落在同一个有文件内容的数据对象及同一个可写映射内。旧版裸 Image 可能在页目录之前结束。执行器按已验证的[启动内存范围](https://github.com/torvalds/linux/blob/v4.9/Documentation/arm64/booting.txt)补齐尾部零页。这些页计入访客内存上限，不可执行。
 
 ### 调用 i386 内核函数
 
@@ -540,6 +552,7 @@ i386 的表头占 8 字节，两个 `at` 分别为 0 和 4。若表头位于 64 
 - 只有已声明且排在前面的提供方可解析导入。装载器校验重定位字段、指令形式、范围、重叠和导出表。它按可用 CRC 对照 `__versions` 或扩展版本表，`checked_versions` 只统计实际比对次数。模块签名、许可证、命名空间及 vermagic 的兼容性仍需另行确认。
 - 要运行主模块的初始化函数，加入 `"symbol":"init_module"`。可选的 `"cleanup":true` 仅适用于无参数的初始化调用，且只在其有符号 32 位返回值为零时调用 `cleanup_module`。
 - 未提供来源或声明的数据引用会阻止链接。未解析的直接调用保留带名字的入口，实际到达时按支持范围处理。已解析的导入执行提供方的来宾代码。单独运行模块时可用的服务包括内存、字符串、显式单调时钟、堆分配和有限格式的日志输出。具体名称及边界见[服务清单](../linux-kernel.md#standalone-module-helpers)。
+- 旧版 arm64 EFI 内核可将代码和数据放进同一个可写可执行的 PE `.text` 节。启动分支通常指向节起点。旧版可重定位 EFI 和裸 Image 若有已核实的早期重定位循环，也可以直接跳到 `_sinittext`，此时 `_stext` 必须与首个常驻代码页相符。两种布局都要核对只读区、`_sinittext`、`_einittext` 和[可写数据起始处的初始线程联合体](https://github.com/torvalds/linux/blob/v3.18/include/asm-generic/vmlinux.lds.h)。常驻及初始化代码页可读可执行，可写数据与 BSS 页可读写，其余页只读。若初始化代码只占末页的一部分，只能在实际代码范围内选择调用入口。缺少边界依据或边界互相冲突时拒绝该混合节。
 - CPU 按 4 KiB 映射内存。可以调用以更大页编译的小端 arm64 Image 中的函数。直接调用或以 Image 为模块提供内核符号时，执行报告会用十六进制字段 `kernel_page_size` 给出镜像明确声明的内核页大小。此模型不模拟内核 MMU 和页表遍历，也不执行大端 Image。
 - 来宾内存默认 128 MiB，最多 512 MiB，含栈、辅助入口和可选的私有堆。单个模块最多允许 4,096 个导入和 1,048,576 处重定位。执行报告列出镜像标识、映射范围、已绑定符号数、版本比对数、服务调用和返回值。
 
@@ -3994,6 +4007,88 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 报告包含布局、调用次数和计入预算的头部字节数。每复制一字节负载，计一次读取和一次写入。字段关系不一致、游标空间不足、长度溢出或尝试缩短带分片的缓冲区时会报错。读取分片内容、源与目标重叠、读取 `head` 之前的字节或长度超出非负有符号 32 位范围时也会停止执行。所有读写都限定在来宾内存中。
 
+### 分配线性数据包缓冲区
+
+i386、x86-64 和 arm64 独立模块可以调用 [`__alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L604-L650)。配置 `heap` 和 `skb_allocator` 后，给 `prepare_linux_kernel.py` 加上 `--sk-buff`，脚本会根据配套 BTF 填写 `sk_buff_layout` 和 `skb_allocator.layout`。若已给出布局，两份结果必须一致。后者各字段是 `sk_buff` 内的字节偏移，只有两项例外。`shared_size` 是 `skb_shared_info` 的大小，`dataref` 是其中的偏移。`cloned` 指向克隆和头部标志所在的字节。目标类型没有 `_nfct` 或 `active_extensions` 时省略对应项。
+
+需要明确指定目标的[对齐值](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L266-L268)和每种请求大小对应的**线性区可用容量**，单位为字节。单靠 BTF 无法确定分配器会给出多大的块。`alignment` 必须是来宾指针宽度到 4096 之间的二次幂。`capacities` 接受 1 到 4096 个不同的请求大小，容量应对齐且至少等于请求大小。第三个参数须为零，NUMA 节点须为 `-1`。请求未列出时停止，堆空间不足时返回空指针。
+
+下面的紧凑布局仅供 `X64-skb_alloc-O2.ko` 或 `AArch64-skb_alloc-O2.ko` 使用。任选其一绑定为 `demo`。成功时来宾返回 `0x2A`，堆报告释放四次，存活数为零。将参数改成 `[2]` 后，4096 字节的线性区加上元数据会超过堆容量，来宾应走空指针路径并返回 `0x63`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_skb_cycle",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 165},
+    "sk_buff_layout": {
+      "size": 96, "len": 48, "data_len": 52,
+      "tail": 64, "end": 68, "head": 72, "data": 80
+    },
+    "skb_allocator": {
+      "alignment": 64,
+      "capacities": [{"size": 42, "capacity": 128}, {"size": 4096, "capacity": 4096}],
+      "layout": {
+        "sk": 16, "_skb_refdst": 24, "destructor": 32, "_nfct": 40,
+        "cloned": 56, "active_extensions": 57, "transport_header": 58,
+        "mac_header": 60, "truesize": 88, "users": 92,
+        "shared_size": 32, "dataref": 8
+      }
+    }
+  }
+}
+```
+
+一个来宾堆块依次放置对齐后的头结构、线性区和对齐后的共享结构，三者合计为 `truesize`。两个引用计数初值都是 1，数据和尾部游标都从线性区起点开始，负载按堆策略填充。`consume_skb`、`kfree_skb`、`kfree_skb_reason` 和传入空套接字的 [`sk_skb_reason_drop`](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L1251-L1258) 接受空缓冲区指针或本服务分配的独占缓冲区。释放前须先出队。克隆、分片、共享结构被修改、存在外部引用、重复释放或跨分配器释放时停止执行。此模型不模拟 slab 缓存、设备收发和丢包跟踪。
+
+### 按中断掩码释放网络数据包
+
+单一进程上下文调用 [`__dev_kfree_skb_any`](https://github.com/torvalds/linux/blob/v5.10/net/core/dev.c) 或 [`dev_kfree_skb_any_reason`](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L3213-L3241) 时，按调用点的来宾中断掩码决定释放时机。开中断时立即释放。i386 和 x86-64 的 IF 位为 0，或 arm64 的 DAIF.I 位为 1 时，数据包进入待回收队列。受检 arm64 的初始状态为关中断。`__dev_kfree_skb_irq` 和 `dev_kfree_skb_irq_reason` 始终延迟释放。四个函数均接受空指针，非空数据包须满足 `consume_skb` 的独占条件。
+
+延迟释放需要在 `skb_allocator.layout.cb` 指定 48 字节控制区的起始偏移。`--sk-buff` 可以从 BTF 读取该字段。没有 `cb` 的旧显式布局仍可立即释放。入队时将 32 位原因写入 `cb` 开头，将 `users` 清零，再通过 `next` 插到来宾 CPU 的完成队列头部。首次入队后可以从 `skb_allocator.tx_completion` 的 `head` 和 `pending` 查看队首和数量。排队期间堆块保持占用，不能重复释放。模型不运行网络发送软中断，重新开中断也不会清空队列。
+
+### 为接收缓冲区预留包头空间
+
+[`__netdev_alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L676-L736) 保存可为空的设备指针，并将 `data` 和尾部游标向前移动 [`NET_SKB_PAD`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L3002-L3004) 字节。用 `skb_allocator.netdev.padding` 指定该值，取 32 到 4096 之间的二次幂。`netdev.capacities` 中的 `size` 是**预留前的请求大小**，`capacity` 是**包含预留区的总可用容量**。只使用接收分配时可以省略普通的 `skb_allocator.capacities`。两张表合计最多 4096 项。
+
+使用 `--sk-buff` 可核对 `layout.dev` 紧跟两个队列指针。根据内核和分配标志，为每种接收请求填写实测的页片段标志 `head_frag`。模型把标志写入头部，在释放时检查它是否保持不变。线性数据放在独占的来宾堆块中，不分配共享页池，也不模拟网络输入。
+
+将 `X64-skb_alloc-O2.ko` 或 `AArch64-skb_alloc-O2.ko` 绑定为 `demo`，执行 `guest_netdev_cycle`。两种分配都成功释放后，堆中应无存活对象，返回值为 `0x2A`。下列紧凑偏移仅适用于该测试模块。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_netdev_cycle",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 165},
+    "sk_buff_layout": {
+      "size": 96, "len": 48, "data_len": 52,
+      "tail": 64, "end": 68, "head": 72, "data": 80
+    },
+    "skb_allocator": {
+      "alignment": 64,
+      "netdev": {
+        "padding": 64,
+        "capacities": [
+          {"size": 42, "capacity": 256, "head_frag": false},
+          {"size": 43, "capacity": 256, "head_frag": true}
+        ]
+      },
+      "layout": {
+        "dev": 16, "sk": 24, "_skb_refdst": 32, "destructor": 40,
+        "cloned": 56, "active_extensions": 57, "transport_header": 58,
+        "mac_header": 60, "truesize": 88, "users": 92,
+        "shared_size": 32, "dataref": 8
+      }
+    }
+  }
+}
+```
+
 ### 追加 Netlink 属性
 
 在[数据包缓冲区示例](#调整数据包缓冲区)中改用 `"symbol":"guest_attributes"` 和 `"arguments":[0]`，即可在 i386、x86-64 和 arm64 上核对六个[属性函数](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L848-L1078)。用例验证数据包长度、尾部位置、标志、填充和剩余容量，成功时返回 42。
@@ -4045,13 +4140,42 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 | i386 | 16 | 0 | 4 | 8 | 12 |
 | x86-64、arm64 | 24 | 0 | 8 | 16 | 20 |
 
-新节点开头的两个指针都应为空。队列操作不访问负载，无需提供 `sk_buff_layout`。
+新节点开头的两个指针都应为空。入队和移除节点不访问负载，无需提供 `sk_buff_layout`。
 
 - `skb_queue_head` 和 `skb_queue_tail` 分别从队首、队尾入队。
 - `skb_dequeue` 和 `skb_dequeue_tail` 分别从队首、队尾移除并返回节点。空队列返回空指针。
 - `skb_unlink(节点, 队列)` 按地址移除节点。三种移除操作都会清空该节点的两个链接。
 
 两端操作检查队列头和相邻链接，移除中间节点时还会沿链表核对归属。读写均计入 `helper_bytes`。更新前先检查全部写入目标。单个调用者在处理期间暂停，返回时中断掩码和未上锁的锁字保持不变。锁忙时停止执行。该布局不适用于调试锁、RT 锁或多方并发写入。
+
+[`skb_queue_purge`](https://github.com/torvalds/linux/blob/v5.10/net/core/skbuff.c) 和 [`skb_queue_purge_reason`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L3691-L3707) 清空空队列时只需 `spinlock_layout: "qspinlock"`。非空队列还需要 `skb_allocator`，每个节点必须是由它分配、仍然存活的独占线性包。两个函数先核对完整链表、计数、归属和全部写入目标，再清空链接、恢复空队列头并立即释放全部包。设备待回收队列中的包不能用此方法释放。原因参数不产生丢包跟踪记录。
+
+### 跟踪可抢占 RCU 读锁
+
+独立模块可用 `rcu_read` 将 [`__rcu_read_lock` 与 `__rcu_read_unlock`](https://github.com/torvalds/linux/blob/v6.18/kernel/rcu/tree_plugin.h#L364-L423) 绑定到来宾内存中的同一个任务。将 `I386-rcu-O2.ko`、`X64-rcu-O2.ko` 或 `AArch64-rcu-O2.ko` 绑定为 `core`。此例检查嵌套读锁，深度恢复到零时返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_rcu",
+    "cpu": {"backend": "unicorn"},
+    "heap": {"size": 4096, "fill": 0},
+    "arguments": ["0x60000000", 0],
+    "rcu_read": {
+      "task": "0x60000000",
+      "nesting_offset": 16,
+      "special_offset": 20
+    }
+  },
+  "run": {"limits": {"instructions": 10000}}
+}
+```
+
+上例的偏移仅适用于测试模块。实际模块需指定任务地址，可用 `prepare_linux_kernel.py --task-state` 和配套 BTF 核对 `task_struct.rcu_read_lock_nesting`（32 位有符号整数）及 `rcu_read_unlock_special`（四字节联合体）。没有 BTF 时需填写两个对齐的字节偏移。arm64 可以在配置 `current_task` 内存块后指定 `"task":"current_task"`，由执行器核对 `SP_EL0`。已配置的 `mutex_owner`、`wait_event` 和 `schedule_task` 必须与此处的任务一致，两个 RCU 字段也不能与睡眠状态重叠。报告记录任务地址和偏移，嵌套计数在多次来宾调用之间保留。
+
+模型限定一个 PREEMPT_RCU 调用者，无严格宽限期工作、上下文切换和回调。负计数、无匹配的解锁或加锁后超过 `INT_MAX / 2` 都会停止执行。只有最外层解锁检查特殊状态字，非零时保留原计数并停止。模型不会启动宽限期线程。
 
 ### 核对单个任务的条件等待
 
@@ -5281,6 +5405,10 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 ```
 
 检查要求 `thread_info` 位于任务结构开头。arm64 使用通过 `SP_EL0` 指定的来宾任务，x86 要求 `current_task` 或 `pcpu_hot` 的首个字指向镜像中的 `init_task`。结果中的 `task_source` 记录所用来源。脚本临时设置来宾 `thread_info.flags` 的一位，让函数立即返回，并在恢复 `int_sqrt` 执行前还原原字节。这项检查核对立即中断时的取整行为，不推进调度器，也不向宿主发送信号。
+
+用 `--backend unicorn --rcu-read` 检查启用抢占式 RCU 的内核。脚本按睡眠检查相同的方式定位当前任务，要求初始嵌套计数和 `rcu_read_unlock_special` 都为零，然后调用镜像内的 `__rcu_read_lock` 和 `__rcu_read_unlock`，分别嵌套至 1、2、3、6 层再退出。每次调用后检查深度和待处理标记。结果中的 `rcu_read` 给出两个函数地址、24 次调用的计数、任务来源、布局来源和字段偏移。检查只覆盖单任务的快速路径。
+
+脚本默认从所选镜像的 `task_struct` BTF 取偏移。镜像无 BTF 时，可用 `--rcu-read --rcu-offsets NESTING SPECIAL` 显式指定同一构建中 `rcu_read_lock_nesting` 和 `rcu_read_unlock_special` 的字节偏移。这会跳过 BTF 查询，批量指定镜像时请确保所有镜像的偏移一致。
 
 对导出 `int_sqrt` 的镜像，可一次指定多个文件。脚本把每个文件单独复制到空目录，核对头信息和导出表，每个文件输出一行 JSON。任一文件验证失败时返回非零退出码。
 

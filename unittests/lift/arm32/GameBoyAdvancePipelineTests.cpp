@@ -174,7 +174,8 @@ TEST(GameBoyAdvancePipeline, BIOSServicesUseTheServiceByteOfTheCurrentImage) {
       ASSERT_GE(Op.NumInputs, 1);
       EXPECT_EQ(Op.Inputs[0].Offset, static_cast<unsigned>(Expected));
       if (Expected == Intrinsic::ArmGBASoftReset ||
-          Expected == Intrinsic::ArmGBAHardReset) {
+          Expected == Intrinsic::ArmGBAHardReset ||
+          Expected == Intrinsic::ArmGBAHalt) {
         EXPECT_EQ(Op.NumInputs, 1);
         EXPECT_EQ(Op.Output.Size, 0);
       } else if (Expected != Intrinsic::ArmSvc) {
@@ -193,12 +194,50 @@ TEST(GameBoyAdvancePipeline, BIOSServicesUseTheServiceByteOfTheCurrentImage) {
   Check(0xef26abcd, Intrinsic::ArmGBAHardReset, true);
   Check(0x0f000000, Intrinsic::ArmGBASoftReset);
   Check(0x1f260000, Intrinsic::ArmGBAHardReset);
-  Check(0xef020000, Intrinsic::ArmSvc);
+  Check(0xef020000, Intrinsic::ArmGBAHalt);
+  Check(0xef310000, Intrinsic::ArmSvc);
   Image->ARMGameBoyAdvance = false;
   ASSERT_TRUE(Dec.selectMode(*Image, Image->Entry));
+  Check(0xef020000, Intrinsic::ArmSvc);
   Check(0xef060000, Intrinsic::ArmSvc);
   Check(0xef000000, Intrinsic::ArmSvc);
   Check(0xef260000, Intrinsic::ArmSvc);
+}
+
+TEST(GameBoyAdvancePipeline, WaitingReadsTheRegistersBeforeClobberingThem) {
+  auto Image = loadCartridge(exchange(0xe59f3000));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  constexpr uint8_t Code[] = {0xcd, 0xab, 0x04, 0xef}; // swi IntrWait
+  DecodedInsn Insn{};
+  ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), Image->Entry, Insn), 4);
+  std::vector<LowOp> Ops;
+  Dec.liftToLow(Insn, Ops);
+  bool Waited = false;
+  std::set<uint64_t> Clobbered;
+  for (const auto &Op : Ops) {
+    if (Op.Opcode != NdOp::INTRINSIC)
+      continue;
+    ASSERT_EQ(Op.NumInputs, 3);
+    if (Op.Inputs[0].Offset == unsigned(Intrinsic::ArmGBAIntrWait)) {
+      EXPECT_FALSE(Waited);
+      EXPECT_EQ(Op.Output.Size, 0);
+      EXPECT_EQ(Op.Inputs[1], NdVar::reg(armreg::R0, 4));
+      EXPECT_EQ(Op.Inputs[2], NdVar::reg(armreg::R1, 4));
+      Waited = true;
+      continue;
+    }
+    EXPECT_TRUE(Waited);
+    EXPECT_EQ(Op.Inputs[0].Offset, unsigned(Intrinsic::ArmGBAUnspecified));
+    EXPECT_EQ(Op.Inputs[1], NdVar::cst(4, 4));
+    ASSERT_TRUE(Op.Inputs[2].isConst());
+    EXPECT_EQ(Op.Output, NdVar::reg(armreg::R0 + Op.Inputs[2].Offset * 4, 4));
+    EXPECT_TRUE(Clobbered.insert(Op.Output.Offset).second);
+  }
+  EXPECT_TRUE(Waited);
+  EXPECT_EQ(Clobbered,
+            (std::set<uint64_t>{armreg::R0, armreg::R1, armreg::R3}));
 }
 
 TEST(GameBoyAdvancePipeline, SqrtDefinesR0AndDiscardsScratchInputs) {

@@ -25,6 +25,28 @@ class GenerateUpdateManifestTests(unittest.TestCase):
         self.assertEqual(gen.release_id_from_tag("3389.0.1-nightly.20261224"),
                          "3389.0.1-nightly.20261224")
 
+    def test_tag_whitespace_preserves_consistent_release_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "manifest.json"
+            for tag, expected in ((" v1.2.3 ", "v1.2.3"),
+                                  (" 1.2.3 ", "v1.2.3"),
+                                  (" V1.2.3\n", "V1.2.3")):
+                with self.subTest(tag=tag):
+                    status = gen.main(["--channel", "stable", "--tag", tag,
+                                       "--output", str(output)])
+                    self.assertEqual(status, 0)
+                    manifest = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertEqual(manifest["release_id"], "1.2.3")
+                    self.assertEqual(manifest["tag"], expected)
+                    self.assertTrue(manifest["html_url"].endswith("/tag/" + expected))
+
+    def test_explicit_release_url_is_preserved(self):
+        manifest = gen.build_manifest(channel="stable", tag=" v1.2.3 ",
+                                      commit="", notes="", assets=[],
+                                      html_url="https://example.test/release")
+        self.assertEqual(manifest["tag"], "v1.2.3")
+        self.assertEqual(manifest["html_url"], "https://example.test/release")
+
     def test_stable_manifest_records_pkg_digest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

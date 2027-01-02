@@ -1207,6 +1207,95 @@ void bindFrameDefinitions(const BinaryImage &Image,
   mergeDefinitions(Defs, Known);
 }
 
+// Some Android 12 images keep CFI ranges but no BTF or type labels.
+// Only an intact group of arm64 wrappers with independent dispatch
+// witnesses can give an unlisted handler the same pt_regs declaration.
+void bindCFIFrames(const BinaryImage &Image, AArch64LinuxKernelMetadata &Kernel,
+                   const KernelSymbols &Symbols, const DefinitionIndex &D,
+                   llvm::ArrayRef<CFIGroup> Groups,
+                   const llvm::DenseSet<va_t> &Syscalls,
+                   llvm::function_ref<bool(va_t, size_t)> Reserved) {
+  const auto Dispatched = [&](va_t PC) {
+    const auto It = Kernel.RoutineABIs.find(PC);
+    return It != Kernel.RoutineABIs.end() &&
+           It->second == AArch64LinuxRoutineABI::SyscallWrapper;
+  };
+  const CFIGroup *Range = nullptr;
+  for (va_t PC : Syscalls) {
+    if (!Dispatched(PC))
+      continue;
+    const auto *G = groupAt(Groups, PC);
+    if (!G)
+      continue;
+    if (Range && Range != G)
+      return;
+    Range = G;
+  }
+  if (!Range || Range->Signature || !Range->Constraints.empty())
+    return;
+  const auto &Text = *Kernel.EmbeddedTextNames;
+  llvm::StringSet<> Names;
+  llvm::SmallVector<va_t, 16> Pending;
+  unsigned Witnesses = 0;
+  for (va_t PC = Range->Start; PC < Range->End; PC += Range->Stride) {
+    const auto At = D.ByAddress.find(PC);
+    if (!At || !Kernel.hasEmbeddedFunctionStart(PC))
+      return;
+    auto Link =
+        embeddedCFISlot(Image, Kernel, Symbols, D, *At, Symbols.CFIJumpTable,
+                        readLE<uint32_t>(Image.readVA(PC, 4)));
+    if (!Link || Link->Stub.Size != Range->Stride)
+      return;
+    llvm::StringRef Name = Link->Stub.Name;
+    if (!Name.consume_back(".cfi_jt") || !isSyscallWrapper(Name) ||
+        !Names.insert(Name).second)
+      return;
+    const va_t Body = Link->Implementation;
+    const bool Table =
+        Syscalls.contains(PC) && Dispatched(PC) && Dispatched(Body);
+    // The range boundary may repeat the first local slot's spelling.
+    // Only a checked table entry may have that repetition. It still
+    // counts once and a different label makes the range ambiguous.
+    if (!Text.soleLocal(*At, Link->Stub.Name) &&
+        (!Table || PC != Range->Start ||
+         !Text.repeatedLocal(*At, Link->Stub.Name)))
+      return;
+    const auto I = D.ByAddress.find(Body);
+    if (!I || !Kernel.hasEmbeddedFunctionStart(Body))
+      return;
+    // Weak fallbacks neither establish nor receive the declaration.
+    if (Text.weakDefinition(*I, Name))
+      continue;
+    if (!Text.anyName(*I, [&](llvm::StringRef S,
+                              bool Global) { return Global && S == Name; }) ||
+        contradictsEntryTest(Image, Kernel, *I,
+                             readLE<uint32_t>(Image.readVA(Body, 4)), 1))
+      return;
+    if (Table)
+      ++Witnesses;
+    else if (!Reserved(Body, *I) && !Kernel.RoutineABIs.contains(PC) &&
+             !Kernel.RoutineABIs.contains(Body))
+      Pending.push_back(Body);
+    else
+      return;
+  }
+  if (Witnesses < 2 || Pending.empty())
+    return;
+  auto &Defs = Kernel.ScalarDefinitions;
+  const size_t Known = Defs.size();
+  const types::BTFScalarDefinition Frame{{8, true},
+                                         {{{8, false, true, true}, "regs"}}};
+  llvm::sort(Pending);
+  size_t Next = 0;
+  for (va_t Body : Pending) {
+    while (Next < Known && Defs[Next].first < Body)
+      ++Next;
+    if (Next == Known || Defs[Next].first != Body)
+      Defs.emplace_back(Body, Frame);
+  }
+  mergeDefinitions(Defs, Known);
+}
+
 // The checked slot, unlike a BTF name, identifies the actual code address.
 // A legacy static definition from a different translation unit may share
 // this spelling. Only the address-bound type can settle that conflict.
@@ -6411,7 +6500,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   std::vector<LocalCall> LocalCalls;
   llvm::StringMap<DestinationReturn> Destinations;
   auto Definitions = embeddedDefinitions(Image, Symbols, Kernel, Copies);
-  ScalarDefinitions HostAliases;
+  ScalarDefinitions AddressTypes;
   const auto CFI = Symbols.CFIJumpTable;
   if (Definitions.Types || CFI.first != CFI.second)
     Definitions.ByAddress.build(Starts);
@@ -6695,7 +6784,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                                                 /*RegisterCount=*/8);
         if (D && !contradictsEntryTest(Image, Kernel, I, First,
                                        D->Parameters.size()))
-          HostAliases.emplace_back(Entry, std::move(*D));
+          AddressTypes.emplace_back(Entry, std::move(*D));
       }
       if (Binding.Global && Binding.Name == S.Name &&
           isSyscallWrapper(S.Name)) {
@@ -6706,6 +6795,18 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                  S.Name.find_first_of(".$") == std::string::npos) {
         auto D = types::btfScalarDefinitionByID(*Definitions.Types, Binding.ID,
                                                 /*RegisterCount=*/8);
+        // AAPCS64 returns a single full unsigned word in x0 even
+        // when it is the only member of a struct. Keep this projection
+        // local to the address. It is not a scalar type witness.
+        if (!D && !Implementation && FlatImage && Symbols.LinkText &&
+            !Image.IsRelocatable && Image.BytePatchRanges.empty()) {
+          auto WordResult = types::btfUnsignedWordResultByID(
+              *Definitions.Types, Binding.ID, /*RegisterCount=*/8);
+          if (WordResult &&
+              !contradictsEntryTest(Image, Kernel, I, First,
+                                    WordResult->Parameters.size()))
+            AddressTypes.emplace_back(Entry, std::move(*WordResult));
+        }
         size_t Body = I;
         uint32_t Word = First;
         if (D && Implementation) {
@@ -6899,6 +7000,11 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   };
   applyCFITypes(Image, Kernel, Groups, Forwarders, Definitions.ByAddress,
                 ReservedBody);
+  if (FlatImage && Kernel.Android12 && !Symbols.HasBTFLabel &&
+      !Definitions.Types && !Image.IsRelocatable &&
+      Image.BytePatchRanges.empty() && !Groups.empty())
+    bindCFIFrames(Image, Kernel, Symbols, Definitions, Groups, Syscalls,
+                  ReservedBody);
   bindLocalCFITypes(
       Image, Kernel, Groups, Forwarders, Definitions,
       llvm::ArrayRef(Image.Symbols).slice(OriginalCount, RecoveredCount));
@@ -6985,12 +7091,12 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         Masks, Evidence, Kernel, Symbols, Definitions, Declared, Groups,
         llvm::ArrayRef(Image.Symbols).slice(OriginalCount, RecoveredCount),
         DataPatches);
-  // These declarations are local to their shared address. They must
+  // These declarations are local to one address. They must
   // never establish types for other bodies or override prior evidence.
-  if (!HostAliases.empty()) {
+  if (!AddressTypes.empty()) {
     auto &D = Kernel.ScalarDefinitions;
     const size_t Before = D.size();
-    for (auto &Pair : HostAliases) {
+    for (auto &Pair : AddressTypes) {
       auto Known = llvm::ArrayRef(D).take_front(Before);
       auto It = llvm::lower_bound(
           Known, Pair.first,

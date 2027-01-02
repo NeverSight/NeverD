@@ -21359,6 +21359,13 @@ evaluation newly reads has to be added there. The words a function takes on
 the stack come to be known only after its callers were evaluated, and are
 added to the kept calls (`tellStackArguments`).
 
+On a full arm64 Linux image, the first evaluation can provisionally
+treat x0 as overwritten by a call. If the walk says that register
+survives, the listing can keep the initial instructions in place of
+the evaluated body. It evaluates them again with the final call facts.
+A new summary discards this copy. Guessed jumps, inferred ends, gaps
+and calls that stop a path prevent this reuse.
+
 Walks and bodies are kept packed (`ItemPacking.h`): each 32-bit word of an
 item as the bits it differs in from the same word of the item before it, in
 none, one, two or four bytes. That is about a third of what the arrays take,
@@ -33135,6 +33142,13 @@ ellipsis occupies a separate record with type ID zero. A test of an
 incoming register outside those arguments rules out the declaration.
 This includes a test just after a landing pad or an access that preserves
 all argument registers.
+A direct global arm64 definition may also return a named struct
+containing exactly one unsigned 64-bit integer in `x0`. Require a
+unique complete layout with a named member at bit zero and no padding
+or bitfields. Project the carrier only at that address, after scalar
+bindings. Keep record returns out of scalar equality, callback matching
+and shared type inference.
+
 An arm64 KVM host name can share its address with a linker alias.
 Accept exactly two strong text labels, the host and `__kvm_nvhe_`
 followed by the same name. Both spellings must occur only there.
@@ -33402,6 +33416,16 @@ Check both entries for uses that contradict the argument count. Keep
 the handler's declared parameter name and leave the table membership
 unchanged.
 
+On Android 12 images without BTF, require a complete checked CFI range
+of arm64 wrappers before using the same frame declaration outside the
+dispatch tables. Two distinct strong implementations and their slots
+must already have the table ABI. A weak fallback can occupy a slot but
+cannot establish or receive this declaration. Keep unlisted handlers
+out of the dispatch tables and reject aliases, repeated names and
+contradictory entry tests. A table-backed first slot may repeat the
+same local spelling exactly twice at the range boundary. Count it
+once and reject any additional label.
+
 For a Clang CFI jump table, require linked bounds, a complete `B` or
 `BTI c` and `B` slot and a matching implementation label outside the table.
 The executable slot occupies four or eight bytes. A single public definition
@@ -33484,7 +33508,11 @@ widths must agree. Verify sorted names and string termination before
 using any entry. An export without a CRC cannot use a local declaration.
 Each declaration requires an existing function entry with a unique strong
 name, an exact PREL32 destination and the corresponding module version
-CRC. The declaration can fill a missing scalar type. Two such exports
+CRC. The declaration can fill a missing scalar type. For a named enum
+the module interface must give a complete 32-bit underlying type and
+explicit enumerators that all fit one signed or unsigned word. Keep the
+original type IDs when grouping signatures, even when the register
+layouts coincide. Two such exports
 can also corroborate an unlabelled group when their complete source
 types agree. This supplies no entry addresses or symbol names to the
 function detector. The build option is disabled by default.
@@ -33537,12 +33565,22 @@ establish a pointer register even when its full type is unknown. Keep such
 declarations out of CFI group inference. They can supply a signature only
 at the matching export CRC or the verified, non-exported definition.
 An unambiguous scalar or pointer typedef can supply such a register too.
+For a compat build, follow the arm64 header's direct include of
+`asm-generic/compat.h` only for the initial fixed-width scalar typedefs.
+Stop at the first other declaration or directive and skip repeated names.
+Compat prototypes still use the arm64 kernel's register convention.
 Resolve simple typedef chains after visiting all headers. A cycle, conflict
 or unresolved name leaves the whole dependent chain unknown. Array
 parameters with a literal or named bound still pass a pointer.
-Accept an unpacked enum only when its enumerators are implicit or literal
-and all fit the same 32-bit carrier. Unknown expressions, conditional
-enumerators and mixed negative and large unsigned values block inference.
+A complete header prototype can preserve up to three pointer levels,
+including the base qualifier. An output parameter for an array of
+strings (`char ***`) stays distinct from a `char **` parameter.
+Accept an unpacked enum when every value fits one 32-bit carrier.
+Simple sums may use earlier nonnegative enumerators from the same enum
+if the sum fits signed int. For an included UAPI enum with a final
+`__KERNEL__` conditional, check both complete endings independently and
+require the same register type. Other conditionals, unknown expressions
+and mixed negative and large unsigned values block inference.
 
 For an object with a corresponding C file, consider explicit top-level
 definitions as well. Ignore ambiguous definitions. A global function
@@ -33589,10 +33627,15 @@ single unambiguous declaration. Event tokens are suffixes of the iterator
 name and can begin with digits. A unique trace iterator must reference its
 own named descriptor. For additional event declarations from built
 components or parameter typedefs, require the same embedded configuration
-check as for non-exported functions.
-For a single-argument `DEFINE_EVENT` wrapper, require one definition before
-the invocation, a literal event token and the same prototype and arguments
-as a class in that header. Accept the RCU event alias only for its exact
+check as for non-exported functions. In that configuration a named
+function pointer in an explicit trace prototype occupies one register,
+including when its own parameter list contains commas. Top-level `const`
+on an integer or pointer parameter leaves the register unchanged.
+For a `DEFINE_EVENT` or `DEFINE_EVENT_CONDITION` wrapper, require one
+definition before the invocation, a literal event token and the same
+prototype and arguments as a class in that header. An optional second
+macro parameter may supply a simple predicate only in `TP_CONDITION`.
+Accept the RCU event alias only for its exact
 trace or no-op conditional with RCU tracing enabled.
 The descriptor's CFI slot must lead back to that iterator. Check the
 saved argument widths, callback loop and zero return against the prototype

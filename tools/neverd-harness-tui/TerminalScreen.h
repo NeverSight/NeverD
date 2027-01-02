@@ -367,6 +367,8 @@ private:
   Action GitReady;
 
   // Provider requests, tool management and updates.
+  enum class ProviderHint { None, Draft, Browse, Both, Url, Model };
+  ProviderHint SetupHint = ProviderHint::None;
   std::array<Component, 4> ProviderInputs;
   std::array<std::string, 4> ProviderValues;
   std::array<int, 4> ProviderCursors{};
@@ -449,6 +451,7 @@ private:
   void provider(QVariantMap settings = {});
   void configureDraftModel();
   void closeProvider();
+  QString providerNotice(int width) const;
   void editProvider(Event event);
   void browseModels();
   void stopModelList();
