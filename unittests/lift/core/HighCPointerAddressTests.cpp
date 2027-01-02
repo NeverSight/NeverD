@@ -55327,8 +55327,12 @@ TEST(HighCPointerAddresses, FloatingLocalsKeepTheirRegistersBits) {
   OS.flush();
   EXPECT_NE(Source.find(" = difftime(later, earlier);"), std::string::npos)
       << Source;
-  EXPECT_NE(Source.find("return __builtin_bit_cast(uint64_t, "),
+  const std::string BitsOfElapsed =
+      "((union { double value; uint64_t bits; }){t7}).bits";
+  EXPECT_NE(Source.find("record_bits(" + BitsOfElapsed + ");"),
             std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("return " + BitsOfElapsed + ";"), std::string::npos)
       << Source;
   expectCSyntax(Source);
 }
