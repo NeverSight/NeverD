@@ -216,9 +216,9 @@ uint64_t Session::listedFunctionDisplaySize(va_t Entry) {
     return 0;
   va_t Bound = InvalidVA;
   if (functionsInAddressOrder()) {
-    const auto Next = std::upper_bound(
-        Functions.begin(), Functions.end(), Entry,
-        [](va_t E, const FuncInfo &F) { return E < F.Entry; });
+    const auto Next =
+        std::upper_bound(Functions.begin(), Functions.end(), Entry,
+                         [](va_t E, const FuncInfo &F) { return E < F.Entry; });
     if (Next != Functions.end())
       Bound = Next->Entry;
   } else {
@@ -235,7 +235,8 @@ uint64_t Session::listedFunctionDisplaySize(va_t Entry) {
     RegionEnd = Seg->VA + Seg->Size;
   if (RegionEnd > Entry)
     Bound = std::min(Bound, RegionEnd);
-  const uint64_t Extent = Bound > Entry && Bound != InvalidVA ? Bound - Entry : 0;
+  const uint64_t Extent =
+      Bound > Entry && Bound != InvalidVA ? Bound - Entry : 0;
   // Mach-O nlist and compact-unwind entries carry no size at all, so a
   // zero there is unknown rather than disproven. Everywhere else a zero
   // is the loader's verdict: filling it with the distance to the next
@@ -263,20 +264,6 @@ const FuncInfo *Session::listedFunctionAt(va_t Entry) {
   if (const auto Index = functionIndexAt(Entry))
     return &Functions[*Index];
   return nullptr;
-}
-
-bool Session::functionsInAddressOrder() {
-  if (!FunctionOrder || FunctionOrder->Revision != FunctionListRevision ||
-      FunctionOrder->List != Functions.data() ||
-      FunctionOrder->Count != Functions.size()) {
-    const auto ByEntry = [](const FuncInfo &Left, const FuncInfo &Right) {
-      return Left.Entry < Right.Entry;
-    };
-    FunctionOrder = FunctionOrderCheck{
-        FunctionListRevision, Functions.data(), Functions.size(),
-        std::is_sorted(Functions.begin(), Functions.end(), ByEntry)};
-  }
-  return FunctionOrder->Sorted;
 }
 
 bool Session::synchronizeFunctions() {

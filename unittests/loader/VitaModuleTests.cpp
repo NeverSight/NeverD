@@ -382,7 +382,8 @@ TEST(VitaModule, ReadsEveryFormOfRelocations) {
 }
 
 TEST(VitaModule, StoresWhatEachKindOfRelocationAsksFor) {
-  constexpr uint32_t At = 0x81000100, Near = 0x81000200, Far = 0x91234567;
+  static constexpr uint32_t At = 0x81000100;
+  constexpr uint32_t Near = 0x81000200, Far = 0x91234567;
   const auto Stored = [](uint8_t Type, uint32_t Held, uint32_t Target,
                          uint32_t Address = At) {
     return vita::relocate(Type, Held, Target, Address);

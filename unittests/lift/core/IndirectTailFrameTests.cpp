@@ -89,7 +89,7 @@ protected:
                 "-Wno-deprecated-non-prototype", Optimization, File.string(),
                 Original.string(), "-o", Executable.string()});
       ASSERT_TRUE(Compiled.ok()) << Compiled.err;
-      const auto Run = exec(Executable, {});
+      const auto Run = exec(Executable.string(), {});
       EXPECT_TRUE(Run.ok()) << Run.err;
     }
   }

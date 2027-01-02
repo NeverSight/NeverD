@@ -503,10 +503,13 @@ jobs:
             # Apple Clang's Darwin probe-stack method is not admitted by the
             # LLVM IR replacement backend. Select its supported frontend profile
             # explicitly without changing the compiler used to build NeverD.
-            source_patch_clang="$(brew --prefix llvm@22)/bin/clang"
-            "$source_patch_clang" --version
+            # The ELF frame fixture also needs the RISC-V backend missing
+            # from Apple Clang.
+            fixture_clang="$(brew --prefix llvm@22)/bin/clang"
+            "$fixture_clang" --version
             fixture_compiler_args+=(
-              "-DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=$source_patch_clang")
+              "-DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=$fixture_clang"
+              "-DNEVERD_FRAME_TEST_CLANG_EXECUTABLE=$fixture_clang")
           elif [ "$RUNNER_OS" = "Windows" ]; then
             fixture_compiler_args+=(
               "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"

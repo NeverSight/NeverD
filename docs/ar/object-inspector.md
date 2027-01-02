@@ -18,7 +18,7 @@ neverd objdump Build.version --headers
 neverd objdump Example.dll --table=version --json
 ```
 
-- يحدد `summary.unreal_file` تطابق ملف SHA-256 الدقيق في [قاعدة البصمات](../../signatures/engines/unreal/fingerprints.json). وتُعلَّم ضوابط UE1 وUE2 بـ `out_of_scope`. ومطابقة ملف لا تحدد أبداً ملفات أخرى في دليله.
+- يحدد `summary.unreal_file` تطابق ملف SHA-256 الدقيق في [قاعدة البصمات](https://github.com/NeverSight/signatures/blob/439771a8a48f512bda1cd4870a57cb8a018dae40/engines/unreal/fingerprints.json). وتُعلَّم ضوابط UE1 وUE2 بـ `out_of_scope`. ومطابقة ملف لا تحدد أبداً ملفات أخرى في دليله.
 - يسرد `summary.unreal_serialization` السلاسل المرشحة لبادئة إصدار حزمة صغيرة الطرف. وتبقى القيمة المشتركة بين عدة إصدارات أو المتنازع عليها في جداول المصدر ملتبسة. ولا يمكن لوسم وحده أن يثبت هوية UDK. وهذا القارئ لا يتحقق من بقية الأصل.
 - يسجل `summary.unreal_build` تصريح البيان، بما في ذلك JSON مضغوط يبدأ بمفتاح كائن. وتظهر قائمة التغييرات الصفرية على أنها null. ويقارن `summary.unreal_module` في صفحة إصدار PE إصدار الملف الثابت بفرع الإصدار في مورد إصدار واحد. والاختلاف تعارض. ولا يمكن لسلاسل المنتج الرقمية وحدها أن تحدد Unreal.
 

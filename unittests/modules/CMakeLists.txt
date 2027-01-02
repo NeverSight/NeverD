@@ -103,9 +103,11 @@ if(TARGET neverd_shared)
           --neverd "$<TARGET_FILE:neverd>"
           --kernel-fixtures "${CMAKE_CURRENT_BINARY_DIR}/../emulation/kernel-fixtures"
           --library "$<TARGET_FILE:neverd_shared>")
+      # This single CTest entry runs the entire CLI suite, including a
+      # kernel verifier subprocess with its own 180-second deadline.
       set_tests_properties(NeverDExecutionCLITests PROPERTIES
         LABELS "NeverDExecutionCLITests;Execution;CLI"
-        TIMEOUT 90)
+        TIMEOUT 300)
     else()
       add_test(NAME NeverDLinuxSplitBTFCLI
         COMMAND "${Python3_EXECUTABLE}"

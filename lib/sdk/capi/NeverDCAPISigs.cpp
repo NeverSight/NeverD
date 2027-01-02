@@ -38,6 +38,20 @@ std::optional<va_t> Session::programMain() {
   return *ProgramMainFound;
 }
 
+bool Session::functionsInAddressOrder() {
+  if (!FunctionOrder || FunctionOrder->Revision != FunctionListRevision ||
+      FunctionOrder->List != Functions.data() ||
+      FunctionOrder->Count != Functions.size()) {
+    const auto ByEntry = [](const FuncInfo &Left, const FuncInfo &Right) {
+      return Left.Entry < Right.Entry;
+    };
+    FunctionOrder = FunctionOrderCheck{
+        FunctionListRevision, Functions.data(), Functions.size(),
+        std::is_sorted(Functions.begin(), Functions.end(), ByEntry)};
+  }
+  return FunctionOrder->Sorted;
+}
+
 void Session::refreshFunctionNames() {
   refreshFunctionNames(SigDB.buildNameMap());
 }

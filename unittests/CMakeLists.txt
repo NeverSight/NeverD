@@ -714,10 +714,11 @@ if(TARGET neverd_shared)
     NEVERD_LIBRARY_FIXTURE_DIR="${CMAKE_BINARY_DIR}/unittests/lift/library-features/libcxx"
     NEVERD_RUNTIME_FIXTURE_COMPILER="${NEVERD_HOST_RUNTIME_FIXTURE_COMPILER_EXECUTABLE}")
   if(WIN32)
-    # The shared engine supplies SDK queries and the private mobile seam. The
-    # test also uses LLVM's JSON parser; no GUI/worker links LLVM here.
+    # The shared engine supplies SDK queries and the private mobile seam.
+    # Private Fast view owners also need FastViewReader's C++ destructor,
+    # which isn't exported by the Windows SDK DLL.
     target_link_libraries(NeverDSessionCAPITests PRIVATE
-      LLVMSupport LLVMCore NeverDPipeline)
+      LLVMSupport LLVMCore NeverDPipeline NeverDFast)
     # The private SessionImpl seam constructs NdType owners in this executable.
     # Its C++ destructor is deliberately outside the SDK's exported C ABI.
     target_sources(NeverDSessionCAPITests PRIVATE "${CMAKE_SOURCE_DIR}/lib/ir/NdTypes.cpp")

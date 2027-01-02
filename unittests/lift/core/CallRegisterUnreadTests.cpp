@@ -648,7 +648,7 @@ TEST(CallRegisterUnread, ALocalByteMustReachTheMoveAlongEveryEdge) {
   Image.Bits = Bitness::Bits64;
   Image.Format = BinaryFormat::ELF;
   constexpr auto In = x86reg::R9 / 8, Out = x86reg::RSI / 8;
-  constexpr GPRFamilyMask Volatile = GPRFamilyMask{1} << Out;
+  static constexpr GPRFamilyMask Volatile = GPRFamilyMask{1} << Out;
   const auto Esi = NdVar::reg(x86reg::RSI, 4);
   const auto Set =
       operation(NdOp::COPY, NdVar::reg(x86reg::R9, 1), NdVar::cst(5, 1));
@@ -1964,9 +1964,9 @@ TEST(CallRegisterUnread, AStatedVariadicFunctionNamesItsFixedParameters) {
 
 TEST(CallRegisterUnread, ADeclarationOnlySuppliesWordsThatReachTheThunk) {
   constexpr va_t Caller = 0x1000, Thunk = 0x2000;
-  constexpr uint64_t Args[] = {x86reg::RCX, x86reg::RDX, x86reg::R8,
-                               x86reg::R9};
-  const auto Family = [&](unsigned I) {
+  static constexpr uint64_t Args[] = {x86reg::RCX, x86reg::RDX, x86reg::R8,
+                                      x86reg::R9};
+  const auto Family = [](unsigned I) {
     return *gprFamilyOf(Arch::X64, Args[I]);
   };
   GPRFamilyMask Volatile = 0;
