@@ -13980,6 +13980,82 @@ TEST_F(SessionCAPITest, X86AsmDisplayDoesNotChangeSourceOrDisassembly) {
   EXPECT_EQ(Before, takeString(neverd_disasm_json(Session, Entry, 3)));
 }
 
+TEST_F(SessionCAPITest, ScalarX86DisplayKeepsTheValueAndReadsTheInstruction) {
+  // mov edx,edi; in al,dx; test al,al; setne al; movzx eax,al; ret.
+  // A consumer of the byte can also be an origin of the printed line.
+  constexpr char Code[] = "\x89\xfa\xec\x84\xc0\x0f\x95\xc0\x0f\xb6\xc0\xc3";
+  const auto Path =
+      write("scalar.elf",
+            makeNativeELF(false, 0x400000, {}, {Code, sizeof(Code) - 1}));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  for (const char *Stage : {"c", "llvmc"}) {
+    SCOPED_TRACE(Stage);
+    auto Page = takeView(neverd_ir_view_json(Session, Entry, Stage, 0, 100));
+    ASSERT_TRUE(Page.getString("text"));
+    const auto Text = *Page.getString("text");
+    EXPECT_TRUE(Text.contains(" = __inbyte(")) << Text.str();
+    EXPECT_FALSE(Text.contains(" = NEVERD_X86_SCALAR_SYSTEM(")) << Text.str();
+    ASSERT_NE(Page.getArray("rows"), nullptr);
+    unsigned Count = 0;
+    for (const auto &Row : *Page.getArray("rows"))
+      if (const auto *Asm = Row.getAsObject()->getObject("x86_asm")) {
+        ++Count;
+        EXPECT_TRUE(Asm->getString("intel").value_or("").contains("in al, dx"));
+        EXPECT_TRUE(Asm->getString("att").value_or("").contains("%dx, %al"));
+        ASSERT_TRUE(Asm->getString("source"));
+        EXPECT_TRUE(Text.contains(*Asm->getString("source")));
+      }
+    EXPECT_EQ(Count, 1u) << Text.str();
+
+    // Keep the real instruction origin while varying only the spelling of
+    // the argument. A bit cast can enclose a second effect or another cast.
+    auto &State = *neverd::sdk::toSession(Session);
+    using Route = neverd::sdk::Session::SourceRoute;
+    const auto Kind =
+        std::strcmp(Stage, "c") == 0 ? Route::ImageViewC : Route::LLVMC;
+    const auto *Kept = State.findFunctionSource(Entry, Kind);
+    ASSERT_NE(Kept, nullptr);
+    ASSERT_TRUE(Kept->Map);
+    neverd::CSourceAnchor Read;
+    Read.Function = Entry;
+    for (const auto &Anchor : Kept->Map->Anchors)
+      for (const auto &Origin : Anchor.Occurrences)
+        if (Origin.Address == Entry + 2)
+          Read.Occurrences.push_back(Origin);
+    ASSERT_FALSE(Read.Occurrences.empty());
+    for (const auto &[Argument, Expected] :
+         {std::pair{"__builtin_bit_cast(int16_t, (uint16_t)port)", true},
+          std::pair{
+              "__builtin_bit_cast(int16_t, __builtin_bit_cast(uint16_t, port))",
+              true},
+          std::pair{"__builtin_bit_cast(int16_t, __inword(port))", false},
+          std::pair{"f__builtin_bit_cast(int16_t, port)", false},
+          std::pair{"__builtin_bit_cast_other(port)", false}}) {
+      SCOPED_TRACE(Argument);
+      const std::string Call = std::string("__inbyte(") + Argument + ");";
+      const std::string Line = "v = " + Call;
+      neverd::CSourceMap Map;
+      Read.Span = {0, Line.size()};
+      Map.Anchors = {Read};
+      State.rememberFunctionSource(Entry, Kind, Line, &Map);
+      const auto View =
+          takeView(neverd_ir_view_json(Session, Entry, Stage, 0, 1));
+      EXPECT_EQ(View.getString("text"), Line);
+      const auto *Rows = View.getArray("rows");
+      ASSERT_NE(Rows, nullptr);
+      ASSERT_EQ(Rows->size(), 1u);
+      const auto *Row = Rows->front().getAsObject();
+      ASSERT_NE(Row, nullptr);
+      EXPECT_EQ(Row->getString("mapping_status"), "instruction_anchor");
+      const auto *Asm = Row->getObject("x86_asm");
+      EXPECT_EQ(Asm != nullptr, Expected);
+      if (Asm)
+        EXPECT_EQ(Asm->getString("source"), Call);
+    }
+  }
+}
+
 TEST_F(SessionCAPITest, PartialSourceMarksEachRefusalStartingAtTheEntry) {
   // The CFG stops at the first XADD. The listing can still identify the
   // second one without treating either as a no-op or losing the final RET.

@@ -8978,8 +8978,9 @@ padding, indexed tails, pointer arithmetic before erasure and jumps over
 pointer initialization.
 `explicitAlignmentMayStandForUnusedPadding` verifies the exact boundary
 and refuses the substitution for a live gap, a different distance, an
-unknown prefix or `sizeof` of the record. Check member widths, offsets and
-object alignment; only unobserved tail padding may grow in that case.
+unknown prefix or end, a rounded-up tail or `sizeof` of the record. Check
+the size *after* projection: a `sizeof` in the input inhibits the move.
+Compare member widths, offsets, variable alignment and compiled stack use.
 For real samples, compare the compiler's record layouts (e.g. Clang
 `-Xclang -fdump-record-layouts`) and the extents of any standalone buffers.
 For an array view, verify size against the **original** object, not a
@@ -9001,7 +9002,17 @@ overlong writes must keep the record even when the fill can be expanded.
 Compile the compact file too. A unit with several functions cannot borrow
 a single function's separation proof. `SourceFrameAlignment.*` checks whole
 objects, register and stack arguments, bounded byte transfers and rejection
-of escapes, invalid bindings, misaligned displacements and stack reloads.
+of escapes, observable address bits, invalid bindings, misaligned
+displacements and stack reloads.
+`MedFrameRegions.ATransferBoundsBothBuffersButNotAnotherBorrow` checks that
+a bounded transfer does not pin address bits or clear another user's pin.
+`SourceFrameAlignment.ATransferThroughABorrowerCanStillBeMemoryOnly` checks
+both argument locations and repeats the proof with an invalid binding,
+wrong module, excessive count and a second use of the pointer as a number.
+For compact text check offsets and aliases, not the name of a backing
+record: the same bytes can appear as an aligned array. In `NeverDMCP`,
+`CompactStackChecksBothEndsBeforeMovingAlignment` varies the width, length
+and spelling of the tail while holding the prefix fixed.
 `SeparateWordsRequireIndependentFixedBounds` checks the stronger per-word
 proof. `independentWordsRetainAllBytesAndPartialAccesses` checks byte
 offsets, retained capacity and use rows. `aNamedTailCanBelongToOneProvedAddressOnlyArray`
@@ -31251,6 +31262,54 @@ COFF/ELF/Mach-O, source optimization on/off and host O0/O2 under UBSan must
 agree on the result and exactly one provider call. A returned secondary value
 remains guarded. Native execution uses Linux x64 with an explicit provider
 stub; it does not execute a Windows service or qualify native driver behavior.
+
+For the object boundaries both C writers use, run
+`NeverDMedFrameRegionsTests`, `NeverDMedPrologueSavesTests`,
+`NeverDHighCFrameStorageTests`, `NeverDLLVMFrameRegionsTests` and
+`NeverDFrameSizeTests`. The size fixture needs a cross-target Clang and
+`lld-link`. A one-byte access ending immediately before a save and a wider
+one starting at the same address must not give the same boundary. Check
+the outgoing word both as a by-value argument and as a byte range another
+argument reaches through memory. The Win64 and SysV call-contract suites
+exercise the resulting C in both views. Include a callee that both reads
+before an interior pointer and masks the pointer itself; run with and
+without optimization. A naturally aligned field need not have its original
+low bits. Check the same address with four-, eight- and sixteen-byte entry
+guarantees (`MedFrameRegions.BorrowedAddressesKeepTheEntryABIsLowBits`).
+Keep the guaranteed residue in both views without requiring the synthetic
+buffer's stronger alignment. Verify that explicit aligned accesses still
+take precedence and invalid LLVM region alignments prevent splitting.
+When an index joins regions in HighC, check a borrow in either the first
+or the last region (`HighCFrameStorage.AnIndexKeepsABorrowFromEitherRegion`).
+The combined span must retain the stricter address constraint.
+For stack comparisons compile each export separately with the original
+target ABI. Check the static stack
+usage against the prologue and unwind information; local object sizes alone
+do not count register saves, outgoing arguments or alignment.
+Keep the unlisted-leaf pair in `FrameSize` together: the callers do not
+change, but only one reader takes the address as a number. Exercise a
+bound argument with and without a recovered list, and a second operand
+which does not agree with the list.
+
+For a counted transfer, test the source as well as the destination.
+In `CDisplayFrameRecord.OnlyConfinedImportedTransfersCanUseScalarLocals`,
+a copy wider than both observed words needs one record. Check that
+the words still have their measured widths and that the remaining
+bytes of each operand are named, not treated as padding.
+Vary the count, return an alias, override the declaration and pass the
+same address to a second reader. The `MedFrameRegions` cases check
+the byte intervals, including a transfer spanning a saved word.
+`Win64CallContract.AByteTransferCanEndBeforeTheTopOfTheFrame` also
+compiles and executes both views with a software copy: the caller
+reads only half the bytes the callee writes, or none of them. Bind the imported
+pointer word as a PE loader would; an import name alone does not
+provide that storage. Swap the two buffers and check the size of
+the resulting C record as well as the byte region. Repeat with only
+physical operands, and with a loaded slot, including a short load
+which must not count as a binding. Compare single-entry and whole
+discovery in `FrameStorageIsIndependentOfListingAnImportStub`; an
+explicit lift request for the import stub itself is not the latter.
+
 `TemporaryRestoreChainsExecuteBothSourceRoutes` in
 `NeverDWin64CallContractTests` compiles and executes the same scratch-frame
 projection through HighC and LLVMC, temporary and register endpoints, and all

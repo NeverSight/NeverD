@@ -600,7 +600,8 @@ OmittedCalleeMemo::CalleeSummary summarizeCallee(const MedFunc &MF,
 /// direct callees and the routines the function-pointer variables it calls
 /// through start at (omittedDirectCalleeSignatures).
 std::vector<va_t> calleesToRead(const MedFunc &F, const BinaryImage &Img,
-                                const PipelineResult &Result) {
+                                const PipelineResult &Result,
+                                std::set<va_t> *Borrowers = nullptr) {
   std::vector<va_t> Callees;
   const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
   // A scalar-register summary bounds arity but says nothing about pointed-to
@@ -624,8 +625,12 @@ std::vector<va_t> calleesToRead(const MedFunc &F, const BinaryImage &Img,
         entryStackOffsets(F, Arguments, Img.Arch, Img.abiFormat(), F.EntryKind);
     for (size_t I = 0; I < Offsets.size(); ++I)
       if (Offsets[I] && isSourcePrivateFrameAccess(F, Img.Arch, Img.abiFormat(),
-                                                   *Offsets[I], 1))
+                                                   *Offsets[I], 1)) {
         FrameBorrows.insert(Calls[I]);
+        if (Borrowers && Calls[I]->CalleeRegisterArgs > 0 &&
+            !Calls[I]->IsTailCall && !Calls[I]->ExactArguments)
+          Borrowers->insert(Calls[I]->Inputs[0].ConstVal);
+      }
   }
   // A call through a function-pointer variable passes the arguments of the
   // routine of this image the variable starts at (CallArgumentSources).
@@ -1586,9 +1591,7 @@ callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
 std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     const BinaryImage &Img, const PipelineResult &Result,
     bool SourceDeclarations, bool SourceParameterReads,
-    llvm::ArrayRef<va_t> Floating,
-    std::map<va_t, std::shared_ptr<const std::vector<LowBlock>>>
-        &SourceBlocks) {
+    OmittedCalleeBodies &Omitted) {
   const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
   if (!needsCallSignatureRecovery(Convention) || Img.IsRelocatable)
     return {};
@@ -1612,8 +1615,10 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     for (const va_t Callee : Callees)
       enqueue(Callee);
   };
+  std::set<va_t> BorrowOnly;
   for (const MedFunc &F : Result.MedFuncs)
-    enqueueCallees(calleesToRead(F, Img, Result));
+    enqueueCallees(calleesToRead(F, Img, Result,
+                                 SourceParameterReads ? &BorrowOnly : nullptr));
   // A maximum stack index proves no individual hole. Only selected calls
   // need the extra body read, not all of a summarized callee's descendants.
   // A COFF leaf need not have a runtime-function record. An export alone
@@ -1789,10 +1794,29 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
               // signature demands above still read it when needed.
               !Img.ExceptionMetadata.findFunction(Op.Inputs[0].ConstVal))
             enqueue(Op.Inputs[0].ConstVal);
-  for (const va_t Target : Floating)
+  // A call can pass a frame address and use a floating result. Queue
+  // every signature demand before deciding which reads are borrow-only.
+  for (const auto &[Target, Bytes] : Omitted.FloatResults)
     if (!Present.count(Target) && Reader.entersOwnCode(Target) &&
         Queued.insert(Target).second)
       Pending.push_back(Target);
+  // A Win64 leaf need not have a symbol or unwind entry. For a bound
+  // direct call that hands on a private address, the native reader may
+  // already have lifted that target. Reuse the bounded reader to check
+  // what it does with the address, without adding a signature demand or
+  // following any of the leaf's own calls.
+  std::erase_if(BorrowOnly, [&](va_t Target) {
+    return Present.count(Target) || Queued.count(Target) ||
+           Result.CallPrototypeArguments.count(Target) ||
+           Result.CallUserPrototypes.count(Target) ||
+           !Result.CallEntryReadGPRs.get().count(Target) ||
+           !Result.CallBodyMayWriteGPRs.get().count(Target) ||
+           !Reader.entersOwnCode(Target);
+  });
+  for (va_t Target : BorrowOnly) {
+    Queued.insert(Target);
+    Pending.push_back(Target);
+  }
   std::vector<std::shared_ptr<const MedFunc>> Signatures;
   if (Pending.empty())
     return Signatures;
@@ -1895,6 +1919,12 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           Reader.conversion(Target, Read, &Read != &Local, Low, Ahead);
       if (!Conversion.Body)
         continue;
+      if (BorrowOnly.count(Target)) {
+        if (!Conversion.Body->AnalysisOnly &&
+            !Conversion.Body->takesVectorArgumentRegisters())
+          Omitted.FrameBorrowers.push_back(Conversion.Body);
+        continue;
+      }
       // This extra query checks for no inputs or just the first one.
       // Do not turn an unproved higher live-in into additional arguments
       // at every call to a previously unnamed entry.
@@ -1954,7 +1984,8 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
       if (Inspected <= DirectBodies)
         ++DirectSignatures;
       if (SourceParameterReads && Conversion.SourceOriginalBlocks)
-        SourceBlocks.emplace(Target, Conversion.SourceOriginalBlocks);
+        Omitted.SourceOriginalBlocks.emplace(Target,
+                                             Conversion.SourceOriginalBlocks);
     }
   }
   return Signatures;
@@ -3494,15 +3525,11 @@ const OmittedCalleeBodies &omittedCalleeBodies(const BinaryImage &Img,
       Omitted.FloatResults = Held->FloatResults;
     for (const va_t Callee : Floating)
       Omitted.FloatResults.emplace(Callee, 0);
-    std::vector<va_t> Settled;
-    for (const auto &[Callee, Bytes] : Omitted.FloatResults)
-      Settled.push_back(Callee);
     Omitted.Functions = std::move(Functions);
     Omitted.IncludesSourceDeclarations = SourceDeclarations;
     Omitted.IncludesSourceParameterReads = SourceParameterReads;
     Omitted.Bodies = omittedDirectCalleeSignatures(
-        Img, Result, SourceDeclarations, SourceParameterReads, Settled,
-        Omitted.SourceOriginalBlocks);
+        Img, Result, SourceDeclarations, SourceParameterReads, Omitted);
     Result.OmittedCallees =
         std::make_shared<const OmittedCalleeBodies>(std::move(Omitted));
   }

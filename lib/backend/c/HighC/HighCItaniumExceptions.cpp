@@ -1720,18 +1720,28 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
   if (!ItaniumInvokesPrinted.insert(&Stmt).second)
     refuse("the call at 0x" + llvm::utohexstr(Made.CallSiteAddr) +
            " prints twice");
-  // A run already owns one scope, with distinct names for its records.
+  // A shared landing outlives each argument record. Distinct names avoid
+  // shadowing but don't let the compiler reuse a record's stack slot.
   const auto *Shared = Invoke.NormalExit ? Invoke.NormalExit->Shared : nullptr;
   const bool Named = Invoke.RecordScope == ItaniumInvoke::Scope::Named;
-  const bool Braced = Shared || Invoke.RecordScope != ItaniumInvoke::Scope::Own;
+  bool RecordOpen =
+      Invoke.RecordScope == ItaniumInvoke::Scope::Own || (Shared && Named);
   const auto Record = Shared || Named ? MemoryIdentifiers.allocate("eh_call")
                                       : std::string("neverd_eh_call");
-  if (Braced)
+  if (!RecordOpen)
     --Indent;
   else {
     emitIndent(Indent);
     OS << "{\n";
   }
+  auto CloseRecord = [&] {
+    if (!RecordOpen)
+      return;
+    emitIndent(Indent);
+    OS << "}\n";
+    --Indent;
+    RecordOpen = false;
+  };
   emitIndent(Indent + 1);
   OS << "struct " << Invoke.Thunk << " " << Record << " = {";
   // Each operand converts to its field as an argument converts to its
@@ -1836,8 +1846,10 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
         emitIndent(Indent + 1);
         OS << "if (" << Shared->Status << ") break;\n";
       } else if (HasResult || Exit->Begin != Exit->End) {
-        // Only a successful arm supplies a result. Its own record
-        // goes out of scope before the common failure test.
+        // The status alone guards a void call's continuation. End its
+        // record before the next call, but keep a guarded result in scope.
+        if (!HasResult && Stmt.Kind != StmtKind::Return)
+          CloseRecord();
         NormalArm = true;
         emitIndent(Indent + 1);
         OS << "if (!" << Shared->Status << ") {\n";
@@ -1907,10 +1919,7 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     emitIndent(Indent + 1);
     OS << "}\n";
   }
-  if (!Braced) {
-    emitIndent(Indent);
-    OS << "}\n";
-  }
+  CloseRecord();
   return true;
 }
 

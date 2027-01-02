@@ -2512,9 +2512,10 @@ LLVMCWriter::frameSlotObject(const llvm::Value *Ptr, uint16_t AccessSize,
     // select only one word. Leaving its type unknown declares an eight-byte
     // local and truncates the store before that selection.
     uint16_t Width = AccessSize;
-    if (!FrameRecord || FrameRecordBounds)
-      if (auto It = FrameScalarWidths.find(Off); It != FrameScalarWidths.end())
-        Width = It->second;
+    // Forming an address may be the first use printed. It does not
+    // widen a measured scalar, even when it stays in a frame record.
+    if (auto It = FrameScalarWidths.find(Off); It != FrameScalarWidths.end())
+      Width = It->second;
     const TypeRef SynType =
         Width && Width <= 16 ? NdType::makeInt(Width, false) : nullptr;
     if (const auto Known = FrameSlots.find(Off);

@@ -568,6 +568,19 @@ LLVM-to-C validates types and full memory effects before recognizing a call.
 Its port recognizer zero-extends a validated 8-bit immediate from the LLVM
 constant before rendering C. DX operands retain their full 16-bit value;
 the signed spelling of an instruction byte cannot choose a different port.
+The two C writers use short calls such as `__inbyte(port)`. They share
+`render/X86/X86ScalarSystem.h`, which emits typed adapters only for the
+operations and widths used by the unit. Each input is evaluated once,
+including a value split across two registers. Native calls use typed
+inline functions. The GNU fallback binds operands directly so that even
+unoptimized C needs no helper parameters on the stack. Compiler selection
+and volatile assembly with a memory clobber stay outside the function
+being read. Intrinsic aliases are scoped to the unit. A scalar adapter
+alone needs no SIMD header. Both C writers retain `<intrin.h>` for the
+Microsoft spelling on COFF and collect headers for other uses separately.
+Scalar port and REP assembly in exported C accepts either GNU assembler
+dialect. This does not change LLVM's owned templates or the GUI's
+independent spelling of an original instruction.
 
 `backend/llvm/X86/LLVMX86DivRem.h` owns the full-dividend native division
 signature and the earlier assembly contract. The LLVM emitter selects the
@@ -6876,6 +6889,13 @@ the recovered result carrier; the member's display return type cannot narrow
 it. Member-slot lookup and indirect-target rendering both use the target's
 pointer width, including four-byte MIPS o32/n32 pointers.
 
+When a call has no parameter type for an integer operand, HighC compares
+the width of the C expression with the bytes the call reads. Forwarding a
+stack store can expose a wider incoming parameter instead of the narrower
+temporary. In that case the call must take its low bytes before C applies
+default argument promotions. Otherwise even the following stack arguments
+can move on a target that packs them.
+
 Header-declared integer record arguments use `SourceParameterPlacement` through
 `integerCallArguments`, both when recovering the call and when printing it.
 The type-library adapter preserves the record's alignment and complete scalar
@@ -12021,7 +12041,12 @@ rethrown exception), and an exception passes through translated frames as
 through native ones: translated and native frames throw and catch across each
 other with no wrapper, and a translated function keeps its native ABI. A thunk
 makes each original call from the arguments its record carries, so only a call
-that returns writes its result. LLVM C rewrites its private source clone so
+that returns writes its result. The thunk borrows its context synchronously.
+LLVM C uses one byte array per activation, with the maximum size and maximum
+alignment of the call records. The normal edge loads the result before any
+other call can reuse the array. A landing pad reads the separate exception
+and selector slots, never a failed call's result.
+LLVM C rewrites its private source clone
 (`lowerItaniumExceptions`), reading the type entries the clauses name, with the
 filter and descriptor symbol of each, from the function's
 `neverd.itanium.types`; HighC prints the same calls
@@ -12251,7 +12276,11 @@ storage copy, which a catch of the program's own type_info never matched. A
 virtual table or a VTT spans to the next symbol of its section (its segment
 where the image names no section), at most `kItaniumVTableMaxBytes`: each
 single-function unit of `Base`'s constructor and destructor defined its own
-`Base_vtable`, and Mach-O's linker refused the duplicate symbols. A catch compares type_info objects, and a
+`Base_vtable`, and Mach-O's linker refused the duplicate symbols. An
+artificial DWARF pointer declaration for a virtual table or VTT describes
+neither the table's extent nor a separate pointer at that address. Its
+definition still uses the table's ABI extent. A concrete object type keeps
+its declared size. A catch compares type_info objects, and a
 copy of one has none of the vtable pointers the loader relocates; the
 program's own object is the same in the image's process and in a program built
 again from the C. HighC declares each such object it reaches as bytes bound to
@@ -12428,6 +12457,13 @@ after the format string. In a whole image both C views keep local copies
 of UCRT routines distinct from the SDK declarations. LLVM C checks the IAT
 address and the declared callee before treating a printed name as evidence
 of an additional data reference.
+
+When only the Win64 symbol name is known and every call uses integer or
+pointer slots, HighC can leave the argument list open. Before C23,
+`HighCWin64OpenCall.h` checks for both `overloadable` and `enable_if`
+instead of relying on compiler identity. A compatible front end can then
+retain all argument counts and the original link label without a deprecated
+non-prototype declaration. A known prototype still takes precedence.
 
 A catch funclet's own calls go through the invoke too, with the frame the
 funclet is given and a floor: the state its catch block runs in, below which
@@ -17401,7 +17437,75 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   reserved byte between, or an index may pick it. A word of the known ones that
   has to stay in memory, because the function reads it too, stores only a part
   of it, or brings the call another value on each way, is a region of its own:
-  what lies beside it still separates the objects above from it.
+  what lies beside it still separates the objects above from it. This requires
+  that no other address leads to the word. Even a call at the lowest stack
+  pointer may take an interior address and reach back into a home slot or
+  an argument word. In that case the original distance matters.
+- Counting the arguments does not rule out a second use of the same bytes.
+  Before the parallel region pass changes any body,
+  `collectFrameBorrows` checks Win64 calls that take a pointer into the
+  caller's frame. A callee can reach back from an
+  interior pointer, even one passed on the stack. Only a complete use proof
+  that the borrowed addresses move forward or stay put lets the usual
+  argument-word test decide alone. An independent reload, an escape, a
+  moving base or a missing body keeps the words. A verified import uses
+  the external object boundary; its data slot alone does not identify an
+  executable target. The proof does not change the arity or the
+  values passed. The observed stack positions of a Win64 import with a full
+  integer prefix are call-site facts, not a declaration of its arity.
+- Some calls expose register arguments both on the operation and in
+  `MedCallInfo::Args`. A matching position, value and width share one
+  observation. An operand without that match is an independent use.
+  A direct Win64 borrower can be missing from the symbol and unwind
+  inventories. When the native reader has already summarized the body,
+  the bounded source reader can check its pointer uses. These extra
+  bodies do not supply declarations or change call recovery, and do not
+  cause the reader to follow their own calls.
+- A transfer with a known length touches that many bytes of **each**
+  buffer, not just the first byte of each pointer. The binding must
+  identify an imported byte operation (see `importBytePointerCount`);
+  a name or a matching arity is not enough. A listed import stub
+  still just forwards the arguments. For an indirect call the slot
+  must agree, including through full-width copies of a loaded address.
+  Check raw operands against the recovered arguments. Where no list
+  was recovered, require all positions in a fixed register summary.
+  Keep the bound open for an overridden declaration, a dynamic count
+  or a returned pointer still in use.
+  Only when all addresses handed on have proved extents can the last
+  access bound the end of a private region. A later store can extend
+  that bound. The start, distances between fields, caller's words and
+  regions with other possible observers stay in place. Even when
+  LLVM-C needs a single record, an independently accessed scalar
+  does not grow to pointer width just because its address was the
+  first use printed. A longer transfer prevents splitting out the
+  scalar, not naming it: keep its width and account for every byte
+  beyond it in the same record. An operand with no such scalar
+  keeps its byte address into the record. Where a transfer
+  is the only use of an isolated range, name those bytes as an array
+  within the record, never as a separate allocation.
+- A pointer passed to another function can tell it the low bits of a
+  stack address. Even a single byte or an unaligned field can do so.
+  `FrameRegion::BorrowAlignment` preserves the region's original displacement
+  modulo the alignment guaranteed by the entry ABI in both views, including
+  after the LLVM frame split. Zero means no such observation. The alignment
+  of the synthetic buffer is not an entry guarantee: an AAPCS32 borrow
+  preserves the residue modulo eight, not sixteen. A stronger alignment
+  required by an actual access still wins. This is a property of the
+  **address**, not a requirement that the field itself be aligned.
+  A verified byte transfer reads or writes
+  contents, not an address value. This exemption belongs to that operand:
+  another use of the very same address can still require its low bits.
+  A direct Win64 borrower may itself pass a field to a verified void byte
+  transfer. The fixed-access proof must account for all borrowed inputs,
+  including stack parameters. It can establish a memory-only use, not
+  permission to drop a call slot. The region pass checks against the frame;
+  the display proof checks again against the final object. Neither view
+  removes space by matching a padding name.
+  A direct callee's `argumentReach` reports the byte extent separately from
+  whether the address is used as a number. Comparing it or counting elements
+  need not read more memory, but can still observe an address value. The
+  callee-save proof uses the extent; only a memory-only borrow can dispense
+  with the address constraint.
 - What counts is what something reads: a call, the caller, or an operation with
   an effect. A computation that ends nowhere hands no address on, whatever it is
   made of. ARM's predicated epilogues leave such computations: `cmp; addeq sp;
@@ -17462,6 +17566,17 @@ both lay their storage out by them (`MedFunc::ObjectRegions`):
   it, the register save area of a System V or Darwin variadic function, an
   interrupt or trap entry, a function whose Microsoft C++ handlers run in it,
   and an analysis that runs past its budget (`kFrameRegionWork`).
+- For a bounded moving access the upper displacement bounds the last
+  **start**, not the last byte. The access width counts before separating
+  saved words or omitting argument stores. A back edge that changes the
+  displacement in `FrameAddressWalk` starts the count proof. Two fixed
+  arms at different displacements do not. A loop walking two buffers can
+  add a cursor to a difference of their addresses. Cancelling the origin
+  requires the same value and width, a finite count, and non-wrapping
+  displacement arithmetic. Otherwise the frame keeps its original layout.
+  When independent bounds extend beyond the entire frame, a proved
+  lower bound still protects the words above it. These bounds do not
+  make every saved register or incoming slot part of the array.
 
 `layOutFrameStorage` puts the regions behind each other. Each keeps the distance
 the original had from a multiple of its alignment, which is no more than an
@@ -17557,9 +17672,13 @@ which both views share): under the name of their place where the program may use
 them, because an address the function hands on leads to its object's end, and as
 `gapXX`, by offset, where nothing does. An address that is only for what a call
 fills or copies by a constant count leads no farther than that. Neither stands
-for the padding C makes by itself: `CFrameRecordLayout` places members as the
-target's C compiler does, by the alignment it gives each type. The record asks
-for an alignment only where its members do not bring it. A debug object of
+for the padding C makes by itself: `CFrameRecordLayout` omits a gap only if
+the least and greatest possible alignments give the same member offset or
+record size. For example, 68000 C compilers can align a 32-bit integer or
+pointer to two or four bytes. After three bytes, both put it at offset four;
+after one byte, the compiler alone cannot establish its position. Arrays
+follow their element type. The record asks for an alignment only where its
+members do not bring it. A debug object of
 another type (a
 record, an array, a pointer or an enumeration) keeps its bytes raw, and a debug
 integer must have the access width. `frame_base`, the entry stack pointer's
@@ -17592,7 +17711,8 @@ changing an access width.
 
 A fixed-width load or store may use a member-relative byte offset when
 the emitted declaration proves the complete interval. Count only explicit
-byte runs and fixed-width integers at offsets divisible by their byte width.
+byte runs, fixed-width integers and fixed-size arrays of those integers at
+offsets divisible by the element width. Arrays do not become scalars.
 Stop at any unknown extent. Do not infer an offset from a member name.
 One unresolved use of the base keeps the whole record, including padding
 and qualifications on earlier statements. An implicit alignment gap is
@@ -17604,8 +17724,14 @@ alignment must divide the full known extent. For example, placing
 `_Alignas(16)` after a `uint16_t` can keep a member at byte 16 without a
 14-byte array in a 288-byte record. Keep the gap in a 280-byte record
 because that member alignment would also round the size up to 288.
-A smaller alignment that preserves both offset and size leaves the
-object's own alignment in place. Keep the original declarations if the
+Choose the alignment for each gap separately. A field at byte 8 in a
+32-byte record can use 8 even if the object requires 16. Keep the object
+qualifier unless a member already supplies it. If a whole-object proof
+reduces the required alignment to 4, an 8-byte member alignment would make
+that object qualifier invalid. Fixed-width integer arrays with known
+bounds count towards this extent, but do not thereby become byte runs.
+If the end is unknown or no alignment fits, keep the padding beside
+the preceding member. Keep the original declarations if the
 code observes the record itself, the gap or the type. Never substitute
 alignment for bytes the writer has marked as reachable.
 
@@ -17676,6 +17802,10 @@ treated as ordinary transfers. When evidence is missing, keep the original
 alignment. Otherwise omit the qualifier if the element type suffices, or
 show just the proved minimum. A raw byte array used only by direct element
 loads and stores needs no stronger alignment either.
+
+A region with nonzero `BorrowAlignment` permits neither a suffix split nor
+a weaker alignment on the intact object. Even a byte access can be
+accompanied by an observation of the address itself.
 
 For an intact Win64 object, `sourceFrameAlignment` can instead provide
 `frame_alignment` (`bytes`, `alignment` and optional `element_bytes`).
@@ -27617,7 +27747,9 @@ If the guard skips the call, the last bridge already reported success.
 When all calls name the same pad and the next entry cannot reach it
 by falling through, the last call can share the jump too. Keep a
 suffix that might still reach a different pad on its own.
-Give each call its own record but use one set of bridge outputs.
+Give each call its own block for the argument record, reusing an enclosing
+arm only if it contains just that call. Share the bridge outputs, not the
+record's lifetime: the next call may reuse the same stack bytes.
 Test the bridge's return before reading each result. On the first
 failure, leave the sequence, save the exception and selector once
 and jump to the pad. A second entry, a different pad or a
@@ -31767,6 +31899,12 @@ call-frame projection, and `HighFrameAddress` share this target policy.
 Pointer inference records frame aliases at address width while preserving
 pointer values at pointer width. Load forwarding and dead-store cleanup use
 the same distinction. A truncated n32 address is not an entry-frame proof.
+When a bound n32 call takes a pointer through the low word of a register,
+HighIR asks the stack proof about the full register. If it names a local,
+the call uses the same entry-SP displacement as a load from that local.
+Only then does the call take the four-byte pointer. This does not turn a
+four-byte integer parameter into an address or narrow any other use of the
+register.
 
 A relocatable object's undefined symbols resolve in one shared layer,
 `include/neverd/loader/ObjectExterns.h`. Each format's loader collects the
@@ -39722,12 +39860,19 @@ entire literal can establish its extent. An ordinary debug declaration keeps
 the object's identity. A string argument and an escaping address may share
 the same constant, even when the last string ends at the end of the table.
 
-Separate HighC views of a linked ELF image can each define the same complete
-anonymous read-only byte array. For a byte-aligned stretch without fixups,
+Separate HighC views of a linked ELF or Mach-O image can each define the same
+complete anonymous read-only byte array. For a byte-aligned stretch without fixups,
 the linker coalesces these definitions under a hidden weak symbol keyed by
 both ends of the stretch. This preserves pointer identity between callers.
 Named objects, partial views, writable bytes and whole-program definitions
 keep their ordinary linkage.
+
+On Darwin the stack guard's non-lazy pointer slot holds a runtime binding,
+not the address encoded in the file. Both C paths must read the imported
+storage and preserve the failure path. Require the same exact, non-weak
+binding as the Darwin runtime declarations. A call to the failure routine
+is not a binding for data. A rejected debug type with no width may have a
+display spelling, but it cannot choose the size of a C return value.
 
 An ELF image's entry for an import in its procedure linkage table is the linker's, not the program's: every call of it is the import's, and the link of the rebuilt program makes its own. A whole program's unit leaves such an entry out, with no note, as it leaves out a PE import veneer; a view of the entry alone still shows it. The unit wrote each as a function before, hundreds in a C++ program, and each called a name nothing defined, so no dynamically linked program linked again from its unit. The unit's calls name the import, which the unit declares as its header does: a record the header names by a typedef alone is spelled by that name (`HighCWriter::headerTypedefSpelling`), where the prototype's model gives it a tag (`struct glob_t`), which beside `<glob.h>` names another type than its `glob_t`. A main that never returns is still the program's main: C allows its declaration no function specifier, so the unit declares it without `_Noreturn` (`HighCWriter::isProgramMain`), where it named the function otherwise to keep the specifier and the program the unit builds had no main. A stripped gzip builds again from its unit and compresses as the original does, byte for byte.
 
