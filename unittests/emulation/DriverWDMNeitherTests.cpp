@@ -563,6 +563,8 @@ TEST(DriverWDMNeither, RawCallerAddressInPendingWorkerStopsExplicitly) {
       ASSERT_TRUE(Result->Fault);
       EXPECT_EQ(Result->Fault->Kind, "protection");
       EXPECT_EQ(Result->Fault->Access, "read");
+      EXPECT_EQ(Result->Fault->PC, Result->PC);
+      EXPECT_EQ(Result->Fault->Size, 1u);
     }
 }
 
@@ -581,6 +583,9 @@ TEST(DriverWDMNeither, RevokedRawCallerAddressStopsPendingWorker) {
   EXPECT_FALSE(Result->Requests[1].Completed);
   ASSERT_TRUE(Result->Fault);
   EXPECT_EQ(Result->Fault->Kind, "protection");
+  EXPECT_EQ(Result->Fault->Access, "read");
+  EXPECT_EQ(Result->Fault->PC, Result->PC);
+  EXPECT_EQ(Result->Fault->Size, 1u);
 }
 
 TEST(DriverWDMNeither, CancelRoutineOwnsPendingLockedBufferCompletion) {
