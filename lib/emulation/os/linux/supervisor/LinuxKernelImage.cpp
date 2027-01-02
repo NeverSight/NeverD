@@ -16,6 +16,7 @@
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/LinuxKernelExports.h"
+#include "neverd/support/BranchEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -26,6 +27,61 @@
 
 namespace neverd::emulation::linux_supervisor {
 namespace {
+// Early arm64 EFI stubs give the entire kernel one writable .text section.
+// Require the branch into the first text page and the kernel's own linker
+// bounds before replacing those flags. No inference from PE names alone.
+// https://github.com/torvalds/linux/blob/v3.18/arch/arm64/kernel/vmlinux.lds.S
+struct LegacyEFI {
+  const Segment *Text;
+  va_t Rodata, Init, EndInit, Data;
+};
+
+std::optional<LegacyEFI> legacyEFI(const BinaryImage &Image, const Segment &S) {
+  const auto &K = Image.AArch64LinuxKernel;
+  const auto Header = linuxArm64ImageHeader(Image);
+  if (!Header || !K || !K->LinkedTextBase || !*K->LinkedTextBase ||
+      Image.Format != BinaryFormat::COFF || S.Name != ".text" ||
+      !S.isReadable() || S.VA <= Image.Base || S.VA % PageSize ||
+      S.Size % PageSize || S.VA + S.Size - Image.Base != Header->ImageSize ||
+      S.FileOff != S.VA - Image.Base || S.FileOff > Image.Raw.size() ||
+      S.FileSz > Image.Raw.size() - S.FileOff || !K->hasEmbeddedTextStart(S.VA))
+    return std::nullopt;
+  const auto Branch = llvm::support::endian::read32le(Image.Raw.data() + 4);
+  if (Image.Raw[0] != 'M' || Image.Raw[1] != 'Z' ||
+      !branch::A64Branch.matches(Branch) ||
+      branch::a64BranchTarget(Branch, Image.Base + 4) != S.VA)
+    return std::nullopt;
+  auto Find = [&](llvm::StringRef Name) -> va_t {
+    va_t Result = 0;
+    for (const auto &[At, Label] : K->LinkerAddresses)
+      if (Label.Name == Name) {
+        if (Result || !At || Label.Addend)
+          return 0;
+        Result = At;
+      }
+    return Result;
+  };
+  const auto [RO, EndRO] = K->ReadOnlyData;
+  const auto Init = Find("_sinittext");
+  const auto EndInit = Find("_einittext");
+  const auto Data = Find("init_thread_union");
+  const auto FileEnd = S.VA + S.FileSz;
+  // _sinittext is a section boundary. It can alias a local label that
+  // does not establish its own function entry. Check the first init page.
+  const auto FirstInit = llvm::lower_bound(K->EmbeddedTextStarts, Init);
+  if (S.VA >= RO || RO >= EndRO || EndRO > Init || Init >= EndInit ||
+      EndInit > Data || Data >= FileEnd || RO % PageSize || Init % PageSize ||
+      EndInit % 4 || Data % PageSize ||
+      FirstInit == K->EmbeddedTextStarts.end() || *FirstInit >= EndInit ||
+      *FirstInit - Init >= PageSize || K->EmbeddedTextStarts.back() >= Data)
+    return std::nullopt;
+  const auto Stack = K->embeddedDataAt(Data);
+  if (!Stack || Stack->first != Data || Stack->second < PageSize ||
+      Stack->second > FileEnd - Data)
+    return std::nullopt;
+  return LegacyEFI{&S, RO, Init, EndInit, Data};
+}
+
 // A Linux linker script can place .init.text in a data PT_LOAD and mix
 // writable storage and code in a single RWE segment. Validate allocated
 // sections against the loader's exact file and memory layout. Only complete
@@ -266,6 +322,7 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
     return failure("x86 execution requires a decoded ELF kernel");
 
   std::vector<const Segment *> Segments;
+  std::optional<LegacyEFI> Mixed;
   const auto PerCPU = linuxX86PerCPU(Image);
   for (const auto &S : Image.Segments)
     if (S.Size) {
@@ -275,8 +332,10 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
         return failure("invalid linked segment extent");
       if (PerCPU && PerCPU->Storage == &S)
         continue;
-      if (!Image.isELF() && S.isWritable() && S.isExecutable())
-        return failure("writable executable kernel segment");
+      if (!Image.isELF() && S.isWritable() && S.isExecutable()) {
+        if (Mixed || !(Mixed = legacyEFI(Image, S)))
+          return failure("writable executable kernel segment");
+      }
       Segments.push_back(&S);
     }
   if (Segments.empty())
@@ -325,8 +384,10 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
     const auto First = (S->VA - Base) / PageSize;
     const auto Limit = llvm::divideCeil(PriorEnd - Base, PageSize);
     const bool Code = !Image.isELF() && S->isExecutable();
+    const bool Split = Mixed && Mixed->Text == S;
     const unsigned Permissions =
-        Read | (Code ? Execute : 0u) | (S->isWritable() ? Write : 0u);
+        Split ? Read
+              : Read | (Code ? Execute : 0u) | (S->isWritable() ? Write : 0u);
     for (auto I = First; I < Limit; ++I) {
       auto &P = Pages[I];
       if (!P)
@@ -346,6 +407,24 @@ mapKernelImage(const BinaryImage &Image, uint64_t Available,
       Layout->Ranges.push_back(
           {Start, GuestBase + (Start - Base), Stop - Start, Bytes});
     };
+    if (Split) {
+      // A partial final init page remains RX. Only actual text bytes
+      // can be selected as a call target. Leave all unclassified gaps R.
+      auto Mark = [&](va_t Start, va_t Stop, unsigned Flags) {
+        std::fill(Pages.begin() + (Start - Base) / PageSize,
+                  Pages.begin() + llvm::divideCeil(Stop - Base, PageSize),
+                  Flags);
+      };
+      Mark(S->VA, Mixed->Rodata, Read | Execute);
+      Mark(Mixed->Init, Mixed->EndInit, Read | Execute);
+      Mark(Mixed->Data, PriorEnd, Read | Write);
+      AddRange(S->VA, Mixed->Rodata, true);
+      AddRange(Mixed->Rodata, Mixed->Init, false);
+      AddRange(Mixed->Init, Mixed->EndInit, true);
+      AddRange(Mixed->EndInit, Mixed->Data, false);
+      AddRange(Mixed->Data, PriorEnd, false);
+      continue;
+    }
     if (Image.AArch64LinuxKernel) {
       const auto [ROStart, ROEnd] = Image.AArch64LinuxKernel->ReadOnlyData;
       const auto Start = std::max(S->VA, ROStart);

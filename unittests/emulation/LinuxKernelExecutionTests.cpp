@@ -16624,6 +16624,95 @@ TEST(LinuxKernelMapping, FlatArm64SeparatesAnalysisAndGuestAddresses) {
             std::string::npos);
 }
 
+TEST(LinuxKernelMapping, SplitsLegacyArm64EFIOnlyAtProvenBoundaries) {
+  constexpr uint64_t Link = 0xffffffc000080000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0;
+  Image.Raw.assign(0x8000, 0);
+  auto *H = Image.Raw.data();
+  write32le(H, 0x91005a4d);
+  write32le(H + 4, 0x140003ff);
+  write64le(H + 8, 0x80000);
+  write64le(H + 16, 0x9000);
+  write32le(H + 56, 0x644d5241);
+  write32le(H + 0x1000, 0xd65f03c0);
+  write32le(H + 0x5800, 0xd65f03c0);
+  H[0x7000] = 42;
+  auto &Header = Image.addSegment("<PE headers>", 0, 0x1000);
+  Header.Flags = SegmentFlags::Readable;
+  Header.FileSz = Header.Size;
+  Header.Data.assign(H, H + Header.FileSz);
+  auto &Text = Image.addSegment(".text", 0x1000, 0x8000);
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Writable |
+               SegmentFlags::Executable;
+  Text.FileOff = 0x1000;
+  Text.FileSz = 0x7000;
+  Text.Data.assign(H + Text.FileOff, H + Image.Raw.size());
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->LinkedTextBase = Link;
+  // The init boundary itself need not be a published text label.
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x5040, 0x5800};
+  Meta->ReadOnlyData = {0x3000, 0x4000};
+  Meta->LinkerAddresses[0x5000].Name = "_sinittext";
+  Meta->LinkerAddresses[0x5804].Name = "_einittext";
+  Meta->LinkerAddresses[0x7000].Name = "init_thread_union";
+  Meta->EmbeddedData.emplace_back(0x7000, 0x1000);
+  Image.AArch64LinuxKernel = Meta;
+
+  auto Plan = mapKernelImage(Image, 0x9000);
+  ASSERT_TRUE(bool(Plan)) << llvm::toString(Plan.takeError());
+  const auto &Regions = Plan->Image.Regions;
+  ASSERT_EQ(Regions.size(), 6u);
+  const uint64_t Starts[] = {0, 0x1000, 0x3000, 0x5000, 0x6000, 0x7000};
+  const unsigned Flags[] = {Read,           Read | Execute, Read,
+                            Read | Execute, Read,           Read | Write};
+  for (size_t I = 0; I < Regions.size(); ++I) {
+    EXPECT_EQ(Regions[I].Address, Link + Starts[I]);
+    EXPECT_EQ(Regions[I].Permissions, Flags[I]);
+  }
+  ASSERT_EQ(Regions.back().Bytes.size(), 0x2000u);
+  EXPECT_EQ(Regions.back().Bytes[0], 42u);
+  EXPECT_EQ(Regions.back().Bytes[0x1000], 0u);
+  const auto &Layout = static_cast<const KernelLayout &>(*Plan->RuntimeData);
+  EXPECT_TRUE(Layout.executable(Link + 0x1000));
+  EXPECT_TRUE(Layout.executable(Link + 0x5800));
+  EXPECT_FALSE(Layout.executable(Link + 0x5800, 8));
+  for (auto Offset : {0, 0x3000, 0x4000, 0x5804, 0x6000, 0x7000, 0x8000})
+    EXPECT_FALSE(Layout.executable(Link + Offset));
+
+  auto Reject = [&] {
+    auto Bad = mapKernelImage(Image, 0x9000);
+    ASSERT_FALSE(bool(Bad));
+    EXPECT_NE(llvm::toString(Bad.takeError()).find("writable executable"),
+              std::string::npos);
+  };
+  H[4] ^= 1;
+  Reject();
+  H[4] ^= 1;
+  ++Text.FileOff;
+  Reject();
+  --Text.FileOff;
+  Meta->ReadOnlyData.second = 0x5004;
+  Reject();
+  Meta->ReadOnlyData.second = 0x4000;
+  Meta->LinkerAddresses[0x6000].Name = "_einittext";
+  Reject();
+  Meta->LinkerAddresses.erase(0x6000);
+  Meta->EmbeddedTextStarts.push_back(0x7000);
+  Reject();
+  Meta->EmbeddedTextStarts.pop_back();
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x6000};
+  Reject();
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x5000};
+  Meta->EmbeddedData.front().second += 1;
+  Reject();
+  Meta->EmbeddedData.front().second -= 1;
+  Meta->LinkerAddresses.erase(0x7000);
+  Reject();
+}
+
 TEST(LinuxKernelMapping, Arm64BootRelaUsesPrivateDataAndRejectsConflicts) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;

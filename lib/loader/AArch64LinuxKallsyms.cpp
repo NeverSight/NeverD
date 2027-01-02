@@ -1780,6 +1780,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     if (FlatEntry || ((Symbol.starts_with("__init") || Symbol == "_sdata") &&
                       llvm::StringRef("TDRB").contains(Type)))
       Image.record(Symbol, Type, I);
+    else if (Type == 'D' && Symbol == "init_thread_union" &&
+             Format.Alignment == Wide.Alignment)
+      Image.set(Image.Stack, I);
     else if (Type == 'T' && Symbol == "_sinittext")
       Image.set(Image.Init, I);
     else if (Type == 'T' && Symbol == "_einittext")
@@ -2050,6 +2053,15 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   for (auto &[Index, Name] : LinkerAddresses)
     if (const auto Address = virtualAddress(Index))
       Symbols.LinkerAddresses.emplace_back(*Address, std::move(Name));
+  // In older EFI Images the initial thread union leads RW_DATA_SECTION.
+  // Retain a unique boundary for execution when PE combines code and data.
+  // https://github.com/torvalds/linux/blob/v3.18/include/asm-generic/vmlinux.lds.h
+  if (!FlatEntry && !Image.Ambiguous && Image.Stack && Image.Init &&
+      Image.EndInit && Image.BootEntry &&
+      Symbols.Addresses == Encoding::Absolute &&
+      llvm::toStringRef(Bytes).starts_with("MZ"))
+    if (auto Stack = address(*Image.Stack))
+      Symbols.LinkerAddresses.emplace_back(*Stack, "init_thread_union");
   Symbols.EData = virtualAddress(EData);
   Symbols.BSSStart = virtualAddress(BSSStart);
   Symbols.BSSStop = virtualAddress(BSSStop);

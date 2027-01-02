@@ -1039,6 +1039,15 @@ the same arm64 workload.
   targets prepares the mappings without calling an implicit boot entry.
   `cleanup:true` is valid only with `init_module` and no arguments. It
   calls `cleanup_module` only on a zero signed 32-bit initialization result.
+* Older arm64 EFI kernels can put code and data in a single writable
+  executable PE `.text` section. The execution environment requires the
+  head branch to target the section start and corroborates the section
+  with the kernel's read-only bounds, `_sinittext`, `_einittext` and the
+  [initial thread union at the start of writable data](https://github.com/torvalds/linux/blob/v3.18/include/asm-generic/vmlinux.lds.h).
+  Permanent and init text pages are read/execute. Writable data and BSS
+  are read/write. Other pages in the section are read-only. A partial
+  final init page permits calls only within the text extent. Missing or
+  conflicting evidence leaves the combined section unsupported.
 * The checked CPU maps memory in 4 KiB units. A little-endian arm64 Image
   can still supply functions compiled for larger pages. For a direct call
   or a module with an Image provider, `kernel_page_size` reports the
