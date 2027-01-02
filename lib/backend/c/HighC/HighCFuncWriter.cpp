@@ -1336,6 +1336,10 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         (Value->Var.Kind == MedVar::Temp || Value->Var.Kind == MedVar::Reg))
       ChoiceLocal = varName(Value->Var);
   }
+  // A published pointer can go directly from the call to the slot.
+  // Defer its temporary just as for a final choice.
+  if (Published && Published->Function == &Func)
+    ChoiceLocal = varName(Func.Body.front().Dst->Var);
   std::set<std::string> DeclaredNames(ParamNames);
   // The parameters are declared already; a blank line ends the locals.
   const size_t Parameters = DeclaredNames.size();

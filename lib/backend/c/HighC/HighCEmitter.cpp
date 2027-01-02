@@ -7423,6 +7423,9 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
        << "    if (!intact)\n"
        << "        __stack_chk_fail();\n"
        << "}\n\n";
+  Published.reset();
+  if (Funcs.size() == 1)
+    preparePublishedRecord(Funcs.front());
   writeImageObjects();
   writeGoStaticClosures();
   WindowsConstants.writeBegin(OS);
