@@ -98,6 +98,8 @@ struct Choice {
   std::function<void()> Details = {};
   QString Summary = {};
   QString FullTitle = {}, Trailing = {};
+  qsizetype ChatTitleEnd =
+      0; // End of the name in Label, before project and status.
 };
 enum class PathKind { None, File, Directory, Save };
 struct Option {

@@ -257,24 +257,51 @@ static Elements inputLines(const Component &input, const std::string &value,
 
 // Ellipsize in terminal cells. Cropping a UTF-16 string by character count
 // can cut a wide glyph in half or spill into the command column.
-std::string clipped(const QString &caption, int width, bool tail = false) {
+enum class Ellipsis { Start, Middle, End };
+
+std::string clipped(const QString &caption, int width,
+                    Ellipsis where = Ellipsis::End) {
   if (width <= 0)
     return caption.toStdString();
   auto text = caption.toStdString();
   if (string_width(text) <= width)
     return text;
   const auto cells = Utf8ToGlyphs(text);
-  const auto limit = static_cast<size_t>(width - 1);
-  auto start = tail && limit < cells.size() ? cells.size() - limit : 0;
-  auto end = tail ? cells.size() : std::min(limit, cells.size());
+  const auto limit = std::min(cells.size(), static_cast<size_t>(width - 1));
+  auto suffix = where == Ellipsis::Start    ? limit
+                : where == Ellipsis::Middle ? limit / 2
+                                            : 0;
+  // Spend the space before a trailing word on the visible prefix.
+  if (where == Ellipsis::Middle && suffix > 1 &&
+      cells[cells.size() - suffix] == " ")
+    --suffix;
+  auto end = limit - suffix;
   if (end < cells.size() && cells[end].empty() && end > 0)
     --end;
-  std::string result = tail ? "…" : "";
-  for (auto i = start; i < end; ++i)
+  std::string result;
+  for (size_t i = 0; i < end; ++i)
     result += cells[i];
-  if (!tail)
-    result += "…";
+  result += "…";
+  for (auto i = cells.size() - suffix; i < cells.size(); ++i)
+    result += cells[i];
   return result;
+}
+
+// Keep the active conversation readable when its project name would
+// consume the header. Build numbers often distinguish otherwise similar
+// titles, so keep both ends of a title that cannot fit on its own.
+QString chatHeading(const QString &parent, const QString &title, int width,
+                    const QString &marker = {}) {
+  if (title.isEmpty())
+    return QString::fromStdString(clipped(parent, width, Ellipsis::Middle));
+  if (!parent.isEmpty()) {
+    const auto gap = width - columns(parent) - columns(title);
+    if (gap >= 3)
+      return parent + (gap >= 5 ? "  /  " : " / ") + title;
+  }
+  const auto prefix = columns(marker) < width ? marker : QString{};
+  return prefix + QString::fromStdString(clipped(title, width - columns(prefix),
+                                                 Ellipsis::Middle));
 }
 
 Elements feedbackRows(const QString &message, int width, int limit) {
@@ -303,13 +330,36 @@ Elements feedbackRows(const QString &message, int width, int limit) {
   return rows;
 }
 
+// Long conversation names often differ only at the end. Keep the suffix
+// when filtering, even if the search term is in the middle of the name.
+QString chatChoice(const Choice &choice, const QString &query, int width) {
+  const auto name = plain(choice.Label.left(choice.ChatTitleEnd));
+  if (width < 3 || columns(name) <= width)
+    return choice.Label;
+
+  auto compact = QString::fromStdString(clipped(name, width, Ellipsis::Middle));
+  if (query.isEmpty() || compact.contains(query, Qt::CaseInsensitive))
+    return compact;
+
+  const auto match = name.indexOf(query, 0, Qt::CaseInsensitive);
+  if (match > 0) {
+    compact = "…" + QString::fromStdString(
+                        clipped(name.mid(match), width - 1, Ellipsis::Middle));
+    if (compact.contains(query, Qt::CaseInsensitive))
+      return compact;
+  }
+  // The query can also match the project, metadata or several fields.
+  return choice.Label;
+}
+
 Element pickerLabel(const QString &value, const QString &query, int width) {
   auto caption = plain(value);
   for (const auto &word : query.simplified().split(' ', Qt::SkipEmptyParts)) {
     auto at = caption.indexOf(word, 0, Qt::CaseInsensitive);
     if (at < 0)
       continue;
-    if (width > 9 && columns(caption.left(at + word.size())) >= width) {
+    if (width > 9 && columns(caption.left(at + word.size())) >= width &&
+        columns(caption) > width) {
       auto start = std::max<qsizetype>(0, at - width / 5);
       if (start && caption[start].isLowSurrogate())
         --start;
@@ -1892,9 +1942,10 @@ Element WorkspaceScreen::home(int width, int height) {
   const int room = std::max(1, column - columns(Title) - 2);
   if (columns(filter) > room)
     filter = Filter.isEmpty() ? TerminalText::tr("Filter  ").trimmed() : Filter;
-  items.push_back(hbox({label(Title) | bold, text("  "),
-                        terminalLine(clipped(plain(filter), room, true)) |
-                            color(Muted) | align_right | xflex}));
+  items.push_back(
+      hbox({label(Title) | bold, text("  "),
+            terminalLine(clipped(plain(filter), room, Ellipsis::Start)) |
+                color(Muted) | align_right | xflex}));
   if (height >= 9)
     items.push_back(separator() | color(Rule));
   const int above =
@@ -2372,10 +2423,12 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
   Elements rows;
   const bool pathTitle =
       Browsing || (Current == Page::Picker && QDir::isAbsolutePath(Title));
-  const auto title = terminalLine(clipped(plain(Title), column, pathTitle)) |
-                     bold | color(Accent);
-  auto filter =
-      terminalLine(clipped(plain(prompt), column, true)) | color(Muted);
+  const auto title =
+      terminalLine(clipped(plain(Title), column,
+                           pathTitle ? Ellipsis::Start : Ellipsis::End)) |
+      bold | color(Accent);
+  auto filter = terminalLine(clipped(plain(prompt), column, Ellipsis::Start)) |
+                color(Muted);
   if (string_width((Title + "  " + prompt).toStdString()) <= column) {
     rows.push_back(hbox({title, filler(), filter}));
     rows.push_back(separator() | color(Rule));
@@ -2455,6 +2508,8 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
                           (Slash || Filter.startsWith('/')) &&
                           query.startsWith(command + " ", Qt::CaseInsensitive);
     auto caption = finding ? searchLabel(i, column) : choice->Label;
+    if (choice && choice->ChatTitleEnd > 0)
+      caption = chatChoice(*choice, query, space - 3);
     // Keep the entered value visible even when a translated label fills
     // the row. A path keeps its filename. Filtering uses the full caption.
     if (Current == Page::Options && !choice->FullTitle.isEmpty() &&
@@ -2469,7 +2524,8 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
                  " ";
       const int room = cells - columns(prefix);
       if (room > 0)
-        caption = prefix + QString::fromStdString(clipped(value, room, true));
+        caption = prefix +
+                  QString::fromStdString(clipped(value, room, Ellipsis::Start));
     }
     if (!location.isEmpty())
       caption += ":" + location;
@@ -2502,8 +2558,9 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
   if (!notes.isEmpty()) {
     rows.push_back(separator() | color(Rule));
     for (const auto &line : notes)
-      rows.push_back(terminalLine(clipped(plain(line), column, true)) |
-                     color(Muted));
+      rows.push_back(
+          terminalLine(clipped(plain(line), column, Ellipsis::Start)) |
+          color(Muted));
   }
   auto list = vbox(std::move(rows)) | size(WIDTH, EQUAL, column);
   if (compact) {
@@ -2771,10 +2828,10 @@ Element WorkspaceScreen::guideView(int width, int height) {
   }
   const auto query = words.join(' ').simplified();
   const int room = std::max(1, column - columns(title) - 1);
-  Elements rows{
-      hbox({label(title) | color(Accent) | bold, filler(),
-            terminalLine(clipped(filter, room, true)) | color(Muted)}),
-      separator() | color(Rule)};
+  Elements rows{hbox({label(title) | color(Accent) | bold, filler(),
+                      terminalLine(clipped(filter, room, Ellipsis::Start)) |
+                          color(Muted)}),
+                separator() | color(Rule)};
   Elements lines;
   for (const auto &[name, entries] : guide.Groups) {
     bool first = true;
@@ -2821,18 +2878,6 @@ Element WorkspaceScreen::render() {
     return guideView(width, dims.dimy);
   if (Current == Page::Home && Client.connected())
     return home(width, dims.dimy);
-  const auto project = Client.activeProject();
-  QString heading = field(project, "name");
-  if (!field(project, "sessionTitle").isEmpty())
-    heading += "  /  " + field(project, "sessionTitle");
-  if (auto *target = side())
-    heading = guiText("Main", "Side chat") + "  /  " + target->title() +
-              "  ·  " + heading;
-  if (Current == Page::Chat && width >= 85) {
-    const auto experts = expertStatus();
-    if (!experts.isEmpty())
-      heading += "  ·  /experts  " + experts;
-  }
   bool hasDetails = false;
   const bool answering = FollowUp.value("busy").toBool();
   const bool setup = Client.connected() && needsSetup();
@@ -2853,10 +2898,26 @@ Element WorkspaceScreen::render() {
   // A short split needs the two heading rows for the protocol and URL.
   Elements view;
   if (Current != Page::Provider || dims.dimy >= 10) {
-    view.push_back(
-        hbox({text(width < 54 ? " ND  " : "  NeverD Harness  ") | bold,
-              label(heading) | xflex, text("  "),
-              label(state) | bold | color(statusColor), text(" ")}));
+    const auto brand = width < 54 ? " ND  " : "  NeverD Harness  ";
+    const int room =
+        std::max(1, width - string_width(brand) - columns(state) - 3);
+    const auto project = Client.activeProject();
+    auto heading = chatHeading(plain(field(project, "name")),
+                               plain(field(project, "sessionTitle")), room);
+    if (auto *target = side()) {
+      auto active = chatHeading(guiText("Main", "Side chat"),
+                                plain(target->title()), room, "↳ ");
+      if (!heading.isEmpty() && columns(active) + 5 + columns(heading) <= room)
+        active += "  ·  " + heading;
+      heading = std::move(active);
+    }
+    if (Current == Page::Chat && width >= 85) {
+      const auto experts = expertStatus();
+      if (!experts.isEmpty())
+        heading += "  ·  /experts  " + experts;
+    }
+    view.push_back(hbox({text(brand) | bold, label(heading) | xflex, text("  "),
+                         label(state) | bold | color(statusColor), text(" ")}));
     view.push_back(separator() | color(Rule));
   }
   // A delayed notice replaces the footer rule to keep the composer, the

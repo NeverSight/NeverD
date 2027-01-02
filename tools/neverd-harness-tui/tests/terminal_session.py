@@ -344,6 +344,8 @@ def exercise(tui, cli, root, server):
         assert any(row["name"] == "submit_result" and row["state"] == "succeeded" for row in trace), trace
         assert workspace.rows[-4]["context"][0]["evidenceId"] == evidence_id
         assert workspace.rows[-2]["context"][0]["evidenceId"] == evidence_id
+        title = "Review 4.2"
+        assert workspace.invoke("renameSession", workspace.state["activeId"], session_id, "", title)
         with terminal(tui, root, columns=68, language="zh-CN") as reopened:
             reopened.expect("[r] 重试")
             workspace.close()
@@ -357,9 +359,13 @@ def exercise(tui, cli, root, server):
             # The label uses wide cells. Keep it with its number even when
             # the evidence ID below it has to wrap across two rows.
             reopened.resize(32)
-            reopened.expect(SAMPLE_INSTRUCTION, "sample.elf", "修订版 1", absent=(evidence_id,))
+            narrow = reopened.expect(SAMPLE_INSTRUCTION, "sample.elf", "修订版 1", title,
+                                     absent=(evidence_id,))
+            assert title in narrow.splitlines()[0]
             reopened.resize(68)
-            reopened.expect(SAMPLE_INSTRUCTION, "修订版 1", evidence_id)
+            wide = reopened.expect(SAMPLE_INSTRUCTION, "修订版 1", evidence_id, title)
+            assert "Terminal fixture  /  " + title in wide.splitlines()[0]
+            print("The active chat title stayed visible in evidence at 32 columns.", flush=True)
             print("The revision label stayed intact at 32 columns and the same evidence ID returned at 68.",
                   flush=True)
             reopened.write(b"\x1b")
