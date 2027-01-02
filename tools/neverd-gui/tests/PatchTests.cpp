@@ -264,6 +264,19 @@ QString currentBytes(Session &session, Address address, qsizetype size) {
     loop.exec();
   return bytes;
 }
+
+void openAfterDiscardingEdits(Session &session, const QString &path) {
+  const auto epoch = session.epoch();
+  QSignalSpy confirmation(&session, &Session::transitionRequested);
+  session.open(path);
+  QCOMPARE(confirmation.size(), 1);
+  QCOMPARE(confirmation.first().first().toString(), QStringLiteral("open"));
+  QCOMPARE(session.epoch(), epoch);
+  session.resolveTransition(QStringLiteral("discard"));
+  QTRY_VERIFY_WITH_TIMEOUT(session.loaded() && session.epoch() != epoch,
+                           OpenTimeoutMs);
+  QCOMPARE(session.filePath(), path);
+}
 } // namespace
 
 class PatchTests : public QObject {
@@ -973,9 +986,7 @@ private slots:
     QVERIFY(next.open(QIODevice::WriteOnly));
     QCOMPARE(next.write("fixture"), 7);
     next.close();
-    const auto epoch = session.epoch();
-    session.open(other);
-    QTRY_VERIFY(session.loaded() && session.epoch() != epoch);
+    openAfterDiscardingEdits(session, other);
     QTRY_VERIFY(model.total() > 0 && !model.loading());
     QVERIFY(resets.count() > 0);
     QVERIFY(!selected.isValid());
@@ -1015,9 +1026,7 @@ private slots:
     QVERIFY(next.open(QIODevice::WriteOnly));
     QCOMPARE(next.write("fixture"), 7);
     next.close();
-    const auto epoch = session.epoch();
-    session.open(other);
-    QTRY_VERIFY(session.loaded() && session.epoch() != epoch);
+    openAfterDiscardingEdits(session, other);
     QTRY_VERIFY(!session.queries().hasPending());
     QVERIFY(!session.hasBytePatches());
     QVERIFY(disappeared);

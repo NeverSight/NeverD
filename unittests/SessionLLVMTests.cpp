@@ -209,6 +209,19 @@ TEST(WindowsDriverEntry, KernelLibraryRequiresDistinctExecutableExports) {
   EXPECT_FALSE(entries().DllInitialize);
 }
 
+TEST_F(SessionLLVMTest, FunctionOrderTracksInPlaceListRevisions) {
+  State.Functions.resize(2);
+  State.Functions[0].Entry = 0x1000;
+  State.Functions[1].Entry = 0x2000;
+  State.functionListChanged();
+  EXPECT_TRUE(State.functionsInAddressOrder());
+
+  // The storage and count stay the same; only the revision invalidates it.
+  State.Functions[0].Entry = 0x3000;
+  State.functionListChanged();
+  EXPECT_FALSE(State.functionsInAddressOrder());
+}
+
 TEST_F(SessionLLVMTest, OmittedDebugNamedRuntimeUsesItsDeclaredArity) {
   constexpr va_t Runtime = 0x2000;
   class PublicNames : public NullDebugContext {

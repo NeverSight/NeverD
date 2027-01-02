@@ -59,6 +59,29 @@ llvm::Error failure(const std::string &Text) {
   return llvm::createStringError(llvm::inconvertibleErrorCode(), Text);
 }
 
+// An observer can stop a rejected user access before the CPU reports its
+// fault. Only report protection for mapped RAM with a proven permission
+// denial. A backend fault, if delivered, still takes precedence at exit.
+void recordUserProtection(DriverResult &Result, const GuestMemory &Memory,
+                          uint64_t Address, uint32_t Size,
+                          BackendAccessKind Access) {
+  if (Address >= UserProbeLimit)
+    return;
+  const unsigned Permission = Access == BackendAccessKind::Read ? Read : Write;
+  const auto Mapped =
+      llvm::expectedToOptional(Memory.canAccess(Address, Size, 0));
+  const auto Allowed =
+      llvm::expectedToOptional(Memory.canAccess(Address, Size, Permission));
+  if (Mapped != true || Allowed != false)
+    return;
+  auto &Fault = Result.Fault.emplace();
+  Fault.Kind = backendFaultKindName(BackendFaultKind::Protection);
+  Fault.PC = Result.PC;
+  Fault.Address = Address;
+  Fault.Size = Size;
+  Fault.Access = backendAccessKindName(Access);
+}
+
 std::string guestCallPhase(const GuestCallToken &Token) {
   const char *Prefix = InvalidCallbackPhase;
   switch (Token.Owner) {
@@ -485,6 +508,7 @@ static llvm::Expected<DriverResult> runDriver(const std::filesystem::path &Path,
       return;
     }
     if (auto E = Kernel.validateGuestAccess(Address, Size, false)) {
+      recordUserProtection(Result, CPU, Address, Size, BackendAccessKind::Read);
       Stop(DriverStopReason::ModelError, llvm::toString(std::move(E)));
       return;
     }
@@ -501,6 +525,8 @@ static llvm::Expected<DriverResult> runDriver(const std::filesystem::path &Path,
     if (Stopped)
       return;
     if (auto E = Kernel.validateGuestAccess(Address, Size, true)) {
+      recordUserProtection(Result, CPU, Address, Size,
+                           BackendAccessKind::Write);
       Stop(DriverStopReason::ModelError, llvm::toString(std::move(E)));
       return;
     }
