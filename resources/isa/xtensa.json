@@ -12734,19 +12734,19 @@
     "sll": {
       "group": "shift",
       "summary": {
-        "en": "Shifts a register left by the amount in SAR.",
-        "zh-CN": "按 SAR 中的数量将寄存器左移。",
-        "zh-TW": "按 SAR 中的數量將寄存器左移。",
-        "ja": "SAR の量だけレジスタを左シフトします。",
-        "ko": "SAR의 양만큼 레지스터를 왼쪽 시프트합니다.",
-        "fr": "Décale un registre à gauche de la quantité dans SAR.",
-        "de": "Schiebt ein Register um den Betrag in SAR nach links.",
-        "es": "Desplaza un registro a la izquierda según la cantidad en SAR.",
-        "it": "Sposta un registro a sinistra della quantità in SAR.",
-        "ru": "Сдвигает регистр влево на величину в SAR.",
-        "ar": "يزيح سجلًا يسارًا بمقدار ما في SAR."
+        "en": "Shifts a register left by 32 − SAR. SSL stores the shift that way, so SAR itself is not the count; a difference of 32 shifts every bit out.",
+        "zh-CN": "按 32 − SAR 将寄存器左移。SSL 把移位量写成这个差，SAR 本身不是移位量；差为 32 时所有位都被移出。",
+        "zh-TW": "按 32 − SAR 將寄存器左移。SSL 把移位量寫成這個差，SAR 本身不是移位量；差為 32 時所有位都被移出。",
+        "ja": "レジスタを 32 − SAR だけ左シフトします。SSL はシフト量をこの差として SAR に置くので、SAR 自体はシフト量ではなく、差が 32 のときは全ビットが追い出されます。",
+        "ko": "레지스터를 32 − SAR만큼 왼쪽 시프트합니다. SSL은 시프트량을 이 차로 SAR에 넣으므로 SAR 자체가 시프트량이 아니며, 차가 32이면 모든 비트가 밀려납니다.",
+        "fr": "Décale un registre à gauche de 32 − SAR. SSL range le décalage sous cette forme : SAR n'est pas le décompte, et une différence de 32 chasse tous les bits.",
+        "de": "Schiebt ein Register um 32 − SAR nach links. SSL legt die Anzahl so ab: SAR selbst ist nicht die Anzahl, und eine Differenz von 32 schiebt alle Bits hinaus.",
+        "es": "Desplaza un registro a la izquierda 32 − SAR. SSL guarda el desplazamiento así: SAR no es la cuenta, y una diferencia de 32 expulsa todos los bits.",
+        "it": "Sposta un registro a sinistra di 32 − SAR. SSL memorizza lo spostamento così: SAR non è il conteggio, e una differenza di 32 espelle tutti i bit.",
+        "ru": "Сдвигает регистр влево на 32 − SAR. SSL записывает величину сдвига так: сам SAR — не счётчик, а разность 32 выдвигает все биты.",
+        "ar": "يزيح السجل يسارًا بمقدار 32 − SAR. تخزّن SSL مقدار الإزاحة بهذا الشكل، فـ SAR نفسه ليس المقدار، والفرق 32 يُخرج كل البتات."
       },
-      "operation": "ar ← as << SAR",
+      "operation": "ar ← low32((as << 32) >> SAR)",
       "forms": ["sll ar, as"],
       "examples": [
         {
@@ -12763,17 +12763,17 @@
           "report": ["a2"],
           "after": [["a2", "0x0"]],
           "note": {
-            "en": "run result: a2 = 0x0.",
-            "zh-CN": "这次运行得到 a2 = 0x0。",
-            "zh-TW": "這次執行得到 a2 = 0x0。",
-            "ja": "実行の結果は a2 = 0x0 です。",
-            "ko": "실행 결과는 a2 = 0x0입니다.",
-            "fr": "L'exécution a laissé a2 = 0x0.",
-            "de": "Der Lauf ergab a2 = 0x0.",
-            "es": "La ejecución dejó a2 = 0x0.",
-            "it": "L'esecuzione ha lasciato a2 = 0x0.",
-            "ru": "Прогон дал a2 = 0x0.",
-            "ar": "أعطى التشغيل a2 = 0x0."
+            "en": "SAR is 1, so the left shift is 32 − 1 = 31: 0x1000 << 31 does not fit in 32 bits, and a2 = 0.",
+            "zh-CN": "SAR 为 1，因此左移 32 − 1 = 31 位：0x1000 << 31 超出 32 位，a2 = 0。",
+            "zh-TW": "SAR 為 1，因此左移 32 − 1 = 31 位：0x1000 << 31 超出 32 位，a2 = 0。",
+            "ja": "SAR は 1 なので左シフト量は 32 − 1 = 31。0x1000 << 31 は 32 ビットに収まらず、a2 = 0 です。",
+            "ko": "SAR가 1이므로 왼쪽 시프트는 32 − 1 = 31입니다. 0x1000 << 31은 32비트에 남지 않아 a2 = 0입니다.",
+            "fr": "SAR vaut 1, donc le décalage à gauche est 32 − 1 = 31 : 0x1000 << 31 ne tient pas dans 32 bits, et a2 = 0.",
+            "de": "SAR ist 1, der Linksshift also 32 − 1 = 31: 0x1000 << 31 passt nicht in 32 Bit, und a2 = 0.",
+            "es": "SAR es 1, así que el desplazamiento a la izquierda es 32 − 1 = 31: 0x1000 << 31 no cabe en 32 bits, y a2 = 0.",
+            "it": "SAR è 1, quindi lo spostamento a sinistra è 32 − 1 = 31: 0x1000 << 31 non sta in 32 bit, e a2 = 0.",
+            "ru": "SAR равен 1, поэтому сдвиг влево равен 32 − 1 = 31: 0x1000 << 31 не помещается в 32 бита, и a2 = 0.",
+            "ar": "SAR تساوي 1، فالإزاحة اليسرى هي 32 − 1 = 31: 0x1000 << 31 لا تتسع في 32 بتًا، وa2 = 0."
           }
         }
       ]
