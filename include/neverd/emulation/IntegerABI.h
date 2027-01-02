@@ -48,8 +48,8 @@ struct IntegerArgumentLocation {
   uint64_t Address = 0;
 };
 
-/// Non-variadic word-sized calls. Floating-point, aggregates, narrow-value
-/// extension and variadic classification require separate typed ABI policies.
+/// Explicit word-sized calls. For i386 variadic calls, pass promoted words
+/// with LinuxKernelI386CDecl. No automatic type classification or extension.
 /// No guest OS, syscall numbering, exception policy or loader is implied.
 class IntegerABI final {
 public:

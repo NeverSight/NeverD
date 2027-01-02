@@ -21,6 +21,7 @@ llvm::Error failure(const char *Text) {
 
 // Keep all register identities and ABI constants in the common inventory.
 using enum CPURegister;
+constexpr llvm::ArrayRef<CPURegister> StackArguments{};
 #define NEVERD_INTEGER_ARGUMENTS(Name, ...)                                    \
   constexpr CPURegister Name##Arguments[] = {__VA_ARGS__};
 #include "neverd/emulation/IntegerABI.def"

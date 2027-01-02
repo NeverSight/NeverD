@@ -4194,6 +4194,10 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     env = result.setdefault("environment", {})
     if not isinstance(env, dict):
         raise ValueError("expected a linux-kernel environment")
+    if "entry_abi" in env:
+        if (arch != "x86" or env["entry_abi"] not in ("linux_kernel_i386", "linux_kernel_i386_cdecl") or
+                not (env.get("symbol") or env.get("entry")) or env.get("symbol") == "init_module"):
+            raise ValueError("entry_abi requires an explicit non-init i386 target and a supported ABI")
     if "heap" in env:
         check_heap(env["heap"], arch)
         if "linked_imports" in env["heap"] and kernel_id is None:
@@ -4233,7 +4237,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     if module is None:
         if arch == "x86":
             allowed = {"kind", "cpu", "module_id", "memory_limit", "symbol", "entry", "arguments",
-                       "return_u64", "tick_hz", "heap"}
+                       "return_u64", "entry_abi", "tick_hz", "heap"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 kernel field " + min(extra))
@@ -4381,7 +4385,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 raise ValueError("i386 requires qspinlock for spinlock_layout")
             allowed = {"kind", "cpu", "module_id", "kernel_id", "dependency_ids",
                        "resolve_dependencies", "dependency_lifecycle",
-                       "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz", "per_cpu",
+                       "memory_limit", "symbol", "entry_abi", "arguments", "return_u64", "cleanup", "tick_hz", "per_cpu",
                        "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays", "msleep_extra_tick",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",

@@ -171,7 +171,7 @@ C++ の [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJSON.h) 
 }
 ```
 
-時間ポリシーは `active_work` または `absolute_deadline` で、デコードしても予算は作成もリセットもされません。`executionSupplyFromJSON` が受け付けるのは `token` と `bindings` だけで、トークンは `owner`、`version`、`sequence` からなります。`guestInvocationFromJSON` には明示的なエントリとスカラー ABI（`win64`、`linux_kernel_i386`、`sysv_amd64`、`aapcs64`）が必要です。空の `instance_id` は絶対ゲストアドレスを選び、空でなければ `entry` は RVA になり、バッファポインタは `buffer` と任意の `offset` を使います。入力はすべて最大 2 MiB で、未知または重複したフィールド、小数、uint64 のオーバーフローは明示的に失敗し、符号なしフィールドは JSON 整数または 10 進/`0x` 文字列を受け付けます。エンコーダーは `schema_version: 1` を返し、すべての uint64 値を 16 進文字列で書き出します。
+時間ポリシーは `active_work` または `absolute_deadline` で、デコードしても予算は作成もリセットもされません。`executionSupplyFromJSON` が受け付けるのは `token` と `bindings` だけで、トークンは `owner`、`version`、`sequence` からなります。`guestInvocationFromJSON` には明示的なエントリとスカラー ABI（`win64`、`linux_kernel_i386`、`linux_kernel_i386_cdecl`（全引数をスタックで渡す）、`sysv_amd64`、`aapcs64`）が必要です。空の `instance_id` は絶対ゲストアドレスを選び、空でなければ `entry` は RVA になり、バッファポインタは `buffer` と任意の `offset` を使います。入力はすべて最大 2 MiB で、未知または重複したフィールド、小数、uint64 のオーバーフローは明示的に失敗し、符号なしフィールドは JSON 整数または 10 進/`0x` 文字列を受け付けます。エンコーダーは `schema_version: 1` を返し、すべての uint64 値を 16 進文字列で書き出します。
 
 i386 カーネルでは、ゲストアドレスと引数の各スロットは 32 ビットです。64 ビット整数を渡すには `{"u64":"0x1234567800000001"}` を指定します。呼び出しオブジェクトで `"return_u64":true` を指定すると、戻り値の 2 ワードを結合します。2 ワードをまとめてスタックに置くために飛ばしたレジスタも、上限の 64 ワードに含まれます。
 

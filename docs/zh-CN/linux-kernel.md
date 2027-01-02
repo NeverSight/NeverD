@@ -436,7 +436,7 @@ PY
 
 启动后先读取 `created`，再逐条发送命令并等待对应回复。`run` 在独立线程中执行，提前关闭输入或发送 `quit` 会请求暂停。
 
-内核函数可以通过名称 `symbol` 或链接镜像中的绝对地址 `entry` 选择。地址建议写成十六进制字符串。省略两者只准备映射，不调用启动入口。也可以在 `run` 中加入 `"pause_stages":["loaded"]`，先用 `lookup` 取得地址，再按[运行时模块接口](runtime-modules.md)发送 `invoke`。i386、x86-64 和 arm64 依次使用 `linux_kernel_i386`、`sysv_amd64` 和 `aapcs64`，可传入缓冲区并读取返回后的内容。
+内核函数可以通过名称 `symbol` 或链接镜像中的绝对地址 `entry` 选择。地址建议写成十六进制字符串。省略两者只准备映射，不调用启动入口。也可以在 `run` 中加入 `"pause_stages":["loaded"]`，先用 `lookup` 取得地址，再按[运行时模块接口](runtime-modules.md)发送 `invoke`。i386、x86-64 和 arm64 分别使用 `linux_kernel_i386`、`sysv_amd64` 和 `aapcs64`，可传入缓冲区并读取返回后的内容。i386 需要全部参数走栈时使用 `linux_kernel_i386_cdecl`。
 
 对 arm64 原始 Image，静态分析保留输入坐标。执行时优先采用镜像内能确认的链接基址。缺少这项证据且基址为零时，来宾映射从 `0x40000000` 开始，避开 CPU 的异常向量和入口页。发生平移时，报告同时给出 `analysis_base` 和 `base`。将静态地址换算为来宾地址的公式是 `base + (静态地址 - analysis_base)`。初始 `entry` 若未指向来宾可执行代码，也可使用静态地址。嵌套调用请使用 `lookup` 返回的来宾地址。
 
@@ -467,11 +467,29 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   build/unittests/emulation/kernel-fixtures/I386-linked-O2.elf
 ```
 
-嵌套调用指定 `linux_kernel_i386`。普通参数和默认返回值各占一个无符号 32 位字。负数使用相应的位模式。[Linux i386 的编译选项](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)使用 [regparm(3)](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)。前三个字依次放在 EAX、EDX、ECX。栈上参数紧跟在返回地址之后，按 4 字节对齐。
+嵌套调用普通 i386 函数时指定 `linux_kernel_i386`。普通参数和默认返回值各占一个无符号 32 位字。负数使用相应的位模式。[Linux i386 的编译选项](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)使用 [regparm(3)](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)。前三个字依次放在 EAX、EDX、ECX。栈上参数紧跟在返回地址之后，按 4 字节对齐。
 
-在环境或 `invoke` 的参数列表中用 `{"u64":"0x8000000000000005"}` 声明 64 位整数。即使数值较小，也要按函数签名声明宽度。低字在前，高字在后。如果只剩 ECX 可用，[整个双字都会放在栈上](https://github.com/llvm/llvm-project/blob/release/21.x/clang/lib/CodeGen/Targets/X86.cpp#L581-L610)，后续参数也都在栈上。空出的 ECX 槽计入 64 个字的上限。默认只读取 EAX，设置 `"return_u64":true` 可合并 EDX 和 EAX。`init_module` 固定返回有符号 32 位状态。x86-64 和 arm64 上的 `u64` 只占一个字，返回值本身就是 64 位。该接口不处理变参、全栈传参、聚合类型或浮点签名。
+在环境或 `invoke` 的参数列表中用 `{"u64":"0x8000000000000005"}` 声明 64 位整数。即使数值较小，也要按函数签名声明宽度。低字在前，高字在后。如果只剩 ECX 可用，[整个双字都会放在栈上](https://github.com/llvm/llvm-project/blob/release/21.x/clang/lib/CodeGen/Targets/X86.cpp#L581-L610)，后续参数也都在栈上。空出的 ECX 槽计入 64 个字的上限。默认只读取 EAX，设置 `"return_u64":true` 可合并 EDX 和 EAX。`init_module` 固定返回有符号 32 位状态。x86-64 和 arm64 上的 `u64` 只占一个字，返回值本身就是 64 位。
 
-以下示例把 `I386-linked-O2.elf` 绑定为 `core`。前两个单字参数占用 EAX 和 EDX，第三个双字参数及最后一个单字参数放在栈上，预期 `return_value` 为 `"0x9234567900000002"`。
+调用 i386 的 [asmlinkage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/linkage.h#L18) 函数或[可变参数函数](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)时，选择 `linux_kernel_i386_cdecl`。第一个字位于 ESP + 4。每个 `u64` 连续占两个栈槽，低字在前。可变参数需按整数提升后的宽度传入，不支持聚合类型和浮点参数。此设置只作用于指定的入口，函数内调用的内核助手仍按各自的约定传参。
+
+将 `I386-services-O2.ko` 绑定为 `core`。下例中的 `stack_sum` 调用 `strlen` 后返回 `0x123456798765432C`。`entry_abi` 仅用于明确指定符号或镜像地址的 i386 调用，不用于模块初始化。嵌套调用需在 `invoke` 自己的参数中填写 `"abi":"linux_kernel_i386_cdecl"`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "stack_sum",
+    "entry_abi": "linux_kernel_i386_cdecl",
+    "arguments": [1, 2, {"u64": "0x1234567887654321"}, 4],
+    "return_u64": true
+  }
+}
+```
+
+以下示例使用默认的 regparm(3) 约定，把 `I386-linked-O2.elf` 绑定为 `core`。前两个单字参数占用 EAX 和 EDX，第三个双字参数及最后一个单字参数放在栈上，预期 `return_value` 为 `"0x9234567900000002"`。
 
 ```json
 {

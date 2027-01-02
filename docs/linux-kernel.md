@@ -1112,8 +1112,9 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   build/unittests/emulation/kernel-fixtures/I386-linked-O2.elf
 ```
 
-Use `linux_kernel_i386` for a nested call. Plain arguments and the default
-result are unsigned 32-bit words. Pass a negative number as its bit pattern.
+For a nested call to an ordinary i386 function, use `linux_kernel_i386`.
+Plain arguments and the default result are unsigned 32-bit words.
+Pass a negative number as its bit pattern.
 The [Linux i386 compile flags](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L108-L126)
 select [regparm(3)](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html).
 The first three word slots use EAX, EDX and ECX. Stack arguments start
@@ -1127,10 +1128,36 @@ along with all following arguments. The unused ECX slot counts toward the
 64-word limit. Set `"return_u64":true` to read EDX:EAX. The default reads
 EAX alone. `init_module` always uses a signed 32-bit status. On x86-64 and
 arm64 each `u64` occupies one native word and the result already has 64 bits.
-Variadic, stack-only, aggregate and floating-point signatures are outside this
-call interface.
+For an i386 [asmlinkage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/linkage.h#L18)
+or [variadic](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/x86-Function-Attributes.html)
+function, select `linux_kernel_i386_cdecl`. The first word is at ESP + 4.
+Each `u64` takes two consecutive stack words, low word first. Supply the
+promoted integer widths yourself. Aggregate and floating-point arguments
+are unsupported. The selection applies only to the requested function.
+Ordinary imported helpers retain their own calling conventions.
 
-For example, use `I386-linked-O2.elf` as `core`. Two single words leave only
+Bind `I386-services-O2.ko` as `core` to check the entry call below.
+`stack_sum` calls `strlen` and returns `0x123456798765432C`. Use
+`entry_abi` only with an explicit i386 symbol or image address outside
+module initialization. For a nested `invoke`, set `"abi":"linux_kernel_i386_cdecl"`
+on the invocation itself.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "stack_sum",
+    "entry_abi": "linux_kernel_i386_cdecl",
+    "arguments": [1, 2, {"u64": "0x1234567887654321"}, 4],
+    "return_u64": true
+  }
+}
+```
+
+For the default regparm(3) convention, use `I386-linked-O2.elf` as `core`.
+Two single words leave only
 ECX free, so the pair and the last argument go on the stack. The expected
 `return_value` is `"0x9234567900000002"`.
 
@@ -1927,7 +1954,8 @@ remains 16-byte aligned.
 For a nested call, add `"pause_stages":["loaded"]` to `run`. Issue `run`
 to reach the pause and `lookup` to resolve a function in a published
 instance. Issue `invoke` with the resolved absolute address and the matching
-`linux_kernel_i386`, `sysv_amd64` or `aapcs64` ABI. The [invocation format](runtime-modules.md)
+`linux_kernel_i386`, `linux_kernel_i386_cdecl`, `sysv_amd64` or `aapcs64` ABI.
+The [invocation format](runtime-modules.md)
 accepts caller-owned buffers, scalar arguments and tighter limits. Passing
 `instance_id` inside the invocation makes its entry an RVA. Use `resume`
 and `run` to continue the original workload. Calls are admitted only at
