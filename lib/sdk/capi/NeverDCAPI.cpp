@@ -40,6 +40,7 @@
 #include "neverd/debug/SymbolStore.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/COFF/HybridView.h"
@@ -242,6 +243,15 @@ uint64_t Session::listedFunctionDisplaySize(va_t Entry) {
   // entry would resurrect an extent the proofs rejected.
   if (Listed->Size == 0)
     return Img.isMachO() ? Extent : 0;
+  // A proven exception-vector array legitimately spans further symbols:
+  // hardware slots can carry their own labels inside the table extent.
+  // Clamping such an extent to the nearest interior entry would discard
+  // every slot after the first.
+  if (Img.AArch64LinuxKernel)
+    if (const auto End = Img.AArch64LinuxKernel->VectorEnds.find(Entry);
+        End != Img.AArch64LinuxKernel->VectorEnds.end() &&
+        End->second == Entry + Listed->Size)
+      return Listed->Size;
   return Extent ? std::min<uint64_t>(Listed->Size, Extent) : Listed->Size;
 }
 
