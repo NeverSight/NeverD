@@ -1388,6 +1388,123 @@ static bool plainScalarCarrier(HighCWriter &W, const HighExpr &E,
          !W.placeVarText(E, 0) && !W.frameSlotVarText(E);
 }
 
+static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
+  while (!Body.empty()) {
+    const auto &S = Body.back();
+    if (S.Kind != StmtKind::Nop &&
+        (S.Kind != StmtKind::Block || !S.Body.empty()))
+      return &S;
+    Body = Body.drop_back();
+  }
+  return nullptr;
+}
+
+// A single distinguished input maps to one of two literal results. Keep
+// the other inputs unchanged rather than exposing an affine encoding of
+// a comparison bit. The output is private and not an input of either test.
+static bool writeKeyReplacement(HighCWriter &W, const HighStmt &Choice,
+                                int Indent) {
+  const auto Literal = [&](const HighExpr &E) {
+    return E.Kind == ExprKind::Const && E.Type &&
+           E.Type->Kind == NdTypeKind::Int && !E.Type->IsEnum &&
+           !W.isAddressProvenance(E.ConstProvenance) &&
+           E.AddressOwnerVA == InvalidVA;
+  };
+  const auto &Cond = *Choice.Cond;
+  if (Cond.Kind != ExprKind::BinOp || Cond.Op != NdOp::INT_NOTEQUAL ||
+      Cond.Operands.size() != 2 || !Literal(*Cond.Operands[1]) || W.GoLowered ||
+      W.FinallyTest || !W.GotoTargets.empty() || !W.GotoTargetUses.empty() ||
+      !W.ItaniumInvokes.empty() || !W.MsvcInvokes.empty() ||
+      !W.SEHLandings.empty() || !W.SEHLandingsBehind.empty())
+    return false;
+  const auto One = [&](llvm::ArrayRef<HighStmt> Arm) -> const HighStmt * {
+    const auto *S = beforeAnchors(Arm);
+    if (!S || S->Kind != StmtKind::Assign || S->KeepsName || S->AbnormalExit ||
+        S->LeavesTry || !S->Dst || !S->Val || !S->Val->Type ||
+        S->Val->Type->Kind != NdTypeKind::Int || S->Val->Type->IsEnum ||
+        W.stmtHiddenFromC(*S) || W.stmtSuppressedAsDead(*S) ||
+        W.BitFieldStatements.count(S) ||
+        beforeAnchors(Arm.take_front(S - Arm.data())) ||
+        !plainScalarCarrier(W, *S->Dst, S->Val->Type->Size))
+      return nullptr;
+    return S;
+  };
+  const auto *Keep = One(Choice.Body);
+  const auto *Change = One(Choice.ElseBody);
+  if (!Keep || !Change || !Keep->Val->structuralEq(*Cond.Operands[0]) ||
+      highSourceLocalIdentity(Keep->Dst->Var) !=
+          highSourceLocalIdentity(Change->Dst->Var) ||
+      W.varName(Keep->Dst->Var) != W.varName(Change->Dst->Var))
+    return false;
+  const auto Bytes = Keep->Val->Type->Size;
+  if (!Bytes || Bytes > 8 || Change->Val->Type->Size != Bytes)
+    return false;
+  const auto Name = W.varName(Keep->Dst->Var);
+  const auto &Key = W.lowBytesSource(*Keep->Val, Bytes);
+  if (!Key.Type || !plainScalarCarrier(W, Key, Key.Type->Size) ||
+      Name == W.varName(Key.Var))
+    return false;
+  const auto &Sum = W.lowBytesSource(*Change->Val, Bytes);
+  const auto Scaled = [&](const HighExpr &E, NdOp Op) {
+    return E.Kind == ExprKind::BinOp && E.Op == Op && E.Operands.size() == 2 &&
+           E.Type && E.Type->Kind == NdTypeKind::Int && E.Type->Size >= Bytes &&
+           !E.Type->IsEnum && Literal(*E.Operands[1]) &&
+           E.Operands[1]->Type->Size >= Bytes;
+  };
+  if (!Scaled(Sum, NdOp::INT_ADD))
+    return false;
+  const auto &Product = *Sum.Operands[0];
+  if (!Scaled(Product, NdOp::INT_MULT))
+    return false;
+  const auto &Bit = *Product.Operands[0];
+  if (Bit.Kind != ExprKind::UnaryOp || Bit.Op != NdOp::INT_ZEXT ||
+      Bit.Operands.size() != 1 || !Bit.Type ||
+      Bit.Type->Kind != NdTypeKind::Int || Bit.Type->IsEnum ||
+      Bit.Type->Size < Bytes)
+    return false;
+  const auto &Test = *Bit.Operands.front();
+  if (Test.Kind != ExprKind::BinOp || Test.Operands.size() != 2 ||
+      (Test.Op != NdOp::INT_EQUAL && Test.Op != NdOp::INT_NOTEQUAL) ||
+      !Literal(*Test.Operands[1]))
+    return false;
+  const auto &Read = *Test.Operands[0];
+  if (!Read.Type || Read.Type->Kind != NdTypeKind::Int || Read.Type->IsEnum ||
+      !Read.Type->Size)
+    return false;
+  const auto &Carrier = W.lowBytesSource(Read, Read.Type->Size);
+  if (!Carrier.Type || !plainScalarCarrier(W, Carrier, Carrier.Type->Size) ||
+      W.varName(Carrier.Var) == Name)
+    return false;
+  // Both constants must fit the result even if it is read signed.
+  const auto Base = Sum.Operands[1]->ConstVal,
+             Delta = Product.Operands[1]->ConstVal;
+  if (!Delta || !llvm::isUIntN(Bytes * 8 - 1, Base | Delta | (Base + Delta)))
+    return false;
+  auto &OS = W.OS;
+  const auto Type = W.declaredTypeNamed(Name);
+  W.writeMappedStmt(*Keep, [&] {
+    OS << Name << " = "
+       << W.assignedText(Type, *Keep->Val, W.exprStr(*Keep->Val)) << ";\n";
+  });
+  W.emitIndent(Indent);
+  OS << "if (" << W.invertCondStr(Cond) << ") {\n";
+  W.writeMappedStmt(*Change, [&] {
+    W.emitIndent(Indent + 1);
+    OS << "if (" << W.condStr(Test) << ") {\n";
+    W.emitIndent(Indent + 2);
+    OS << Name << " = " << W.constStr(Base + Delta, Type) << ";\n";
+    W.emitIndent(Indent + 1);
+    OS << "} else {\n";
+    W.emitIndent(Indent + 2);
+    OS << Name << " = " << W.constStr(Base, Type) << ";\n";
+    W.emitIndent(Indent + 1);
+    OS << "}\n";
+  });
+  W.emitIndent(Indent);
+  OS << "}\n";
+  return true;
+}
+
 // Both arms define one scalar and neither has another action. Keep each
 // source definition on its operand, or on the common truth assignment.
 static bool writeLiteralChoice(HighCWriter &W, const HighStmt &Choice) {
@@ -1766,7 +1883,23 @@ static bool writeGuardedCallTest(HighCWriter &W, const HighStmt &Guard,
   // itself in the expression: a later use must read the very same result.
   const auto &Read = Test.Cond->Operands[0];
   const auto &Capture = Captures.back();
-  if (!Retry &&
+  // A guarded load can feed both the truth test and a call inside the
+  // arm. Capture it once on the RHS of &&. A false guard must not touch it.
+  const auto *Consumer = stmtCallExpr(Test.Body.front());
+  const bool Loaded =
+      !Retry && !Test.LeavesTry && !Test.AbnormalExit && Captures.size() == 1 &&
+      Capture.Dst && Capture.Val && Capture.Val->Kind == ExprKind::Load &&
+      Capture.Val->MemoryOrdering == NdMemoryOrdering::None &&
+      Capture.Val->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+      !W.stmtHiddenFromC(Capture) && Read->structuralEq(*Capture.Dst) &&
+      isZeroConstant(*Test.Cond->Operands[1]) &&
+      Test.Cond->Op == NdOp::INT_NOTEQUAL && Consumer &&
+      Consumer->Kind == ExprKind::Call && !Consumer->IsIndirectCall &&
+      Consumer->IntrinsicId == Intrinsic::None &&
+      llvm::any_of(Consumer->Operands, [&](const ExprPtr &Arg) {
+        return Arg->structuralEq(*Read);
+      });
+  if (!Retry && !Loaded &&
       (Test.Body.back().Kind != StmtKind::Return || Captures.size() != 1 ||
        !Capture.Dst || Capture.Dst->Kind != ExprKind::Var ||
        Read->Kind != ExprKind::Load ||
@@ -1778,7 +1911,7 @@ static bool writeGuardedCallTest(HighCWriter &W, const HighStmt &Guard,
     if (S.Kind != StmtKind::Assign || !S.Val || S.IsPhiCopy || S.KeepsName ||
         S.LeavesTry || S.AbnormalExit || W.BitFieldStatements.count(&S))
       return false;
-    if (&S == &Captures.back()) {
+    if (!Loaded && &S == &Captures.back()) {
       const auto *Call = returnedCall(*S.Val);
       if (!Call || W.knownVoidCall(*Call) || isNoreturnCallExpr(*Call) ||
           Call->IntrinsicId != Intrinsic::None)
@@ -2929,6 +3062,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     };
     if (ElseIf != &Stmt)
       emitIndent(Indent);
+    if (HasElse && ElseIf != &Stmt && writeKeyReplacement(*this, Stmt, Indent))
+      break;
     if (HasElse && ElseIf != &Stmt && writeChangeFlag(*this, Stmt, Indent))
       break;
     if (HasElse && ElseIf != &Stmt && PlainArm(Stmt.Body) &&
@@ -4453,17 +4588,6 @@ static bool writeJoinedCount(HighCWriter &W, llvm::ArrayRef<HighStmt> Tail,
   for (size_t I = 0; I < Full.size(); ++I)
     W.writeObserved(Full[I], [&] { W.writeStmt(Check.Body[I], Indent); });
   return true;
-}
-
-static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
-  while (!Body.empty()) {
-    const auto &S = Body.back();
-    if (S.Kind != StmtKind::Nop &&
-        (S.Kind != StmtKind::Block || !S.Body.empty()))
-      return &S;
-    Body = Body.drop_back();
-  }
-  return nullptr;
 }
 
 // Select a call result or a memory word into one scalar. Keep the call

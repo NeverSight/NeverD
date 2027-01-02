@@ -26428,6 +26428,17 @@ If a pair of tests records whether it performed a store, HighC can use
 their short-circuit result as the change flag. Require a private integer
 flag and an independent constant store through a parameter.
 
+When only one key changes, HighC can copy the input into a private
+result and show the exception under an equality test. A zero-extended
+comparison scaled and added to a literal selects two literal results.
+Both must fit the signed result width. Neither test may depend on the
+old result, and an address is not an integer coefficient.
+
+A guard can protect a load whose value is both the next condition and
+an argument of a direct call. Keep the assignment on the right of
+`&&` so a false guard skips the load and the call consumes the tested
+value without a reload. Leave ordered and segment reads in place.
+
 HighC can show nested rejections of distinct scalar constants as one
 `switch` on the same integer local. Each accepted value reaches the same
 continuation, the default returns, and each case keeps the address of

@@ -2136,6 +2136,87 @@ int main(void) {
   EXPECT_EQ(llvm::StringRef(Print(G)).count("close("), 2u);
 }
 
+TEST(HighValueForward, AReplacementForOneKeyKeepsTheOtherKeys) {
+  auto Word = NdType::makeInt(8, true);
+  auto Read = [&](unsigned Offset) {
+    return HighExpr::makeLoad(op(NdOp::INT_ADD, input(), constant(Offset)),
+                              Word);
+  };
+  auto Is = op(NdOp::INT_EQUAL, local(2), constant(13), true);
+  auto Bit = HighExpr::makeUnary(NdOp::INT_ZEXT, Is);
+  Bit->Type = Word;
+  auto Scale = op(NdOp::INT_MULT, Bit, constant(4));
+  auto Replace = op(NdOp::INT_ADD, Scale, constant(3));
+  auto Choice = when(op(NdOp::INT_NOTEQUAL, local(1), constant(9), true),
+                     {assign(local(3), local(1))});
+  Choice.Kind = StmtKind::IfElse;
+  Choice.ElseBody = {assign(local(3), Replace)};
+  auto F = function("translate",
+                    {assign(local(1), Read(0)), assign(local(2), Read(8)),
+                     Choice, result(op(NdOp::INT_ADD, local(3), constant(1)))});
+  const auto C = emit({F});
+  SCOPED_TRACE(C);
+  EXPECT_EQ(llvm::StringRef(C).count("if ("), 2u);
+  EXPECT_EQ(C.find(" * 4"), std::string::npos);
+  compileAndRun(C + R"(
+int main(void) {
+  uint64_t pair[2];
+  for (unsigned k=0;k<20;k++)
+    for (unsigned n=0;n<20;n++) {
+      pair[0]=k;
+      pair[1]=n;
+      if (translate((uintptr_t)pair)!=1+(k!=9?k:n==13?7:3)) return 1;
+    }
+  return 0;
+}
+)");
+  Scale->Operands[1]->AddressOwnerVA = 0x2030;
+  EXPECT_EQ(llvm::StringRef(emit({F})).count("if ("), 1u);
+  Scale->Operands[1]->AddressOwnerVA = InvalidVA;
+  F.Body[2].Body.front().Val = local(2);
+  EXPECT_EQ(llvm::StringRef(emit({F})).count("if ("), 1u);
+  F.Body[2].Body.front().Val = local(1);
+  Is->Operands[0] = local(3);
+  F.Body.insert(F.Body.begin(), assign(local(3), constant(0)));
+  EXPECT_EQ(llvm::StringRef(emit({F})).count("if ("), 1u);
+}
+
+TEST(HighValueForward, AGuardedScalarReadFeedsTheCallOnlyOnce) {
+  auto Word = NdType::makeInt(8, true);
+  auto Read = HighExpr::makeLoad(input(), Word);
+  auto Call = HighExpr::makeCall("consume_word", 0x2100, {local(2)});
+  Call->Type = Word;
+  auto Use = when(op(NdOp::INT_NOTEQUAL, local(2), constant(0), true),
+                  {assign(local(1), Call)});
+  auto Guard = when(op(NdOp::INT_NOTEQUAL, input(), constant(0), true),
+                    {assign(local(2), Read), Use});
+  auto F = function("guarded_word",
+                    {assign(local(1), constant(0)), Guard, result(local(1))});
+  const auto C = emit({F});
+  SCOPED_TRACE(C);
+  EXPECT_NE(C.find(" && ("), std::string::npos);
+  const auto At = C.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  compileAndRun(std::string(R"(
+#include <stdint.h>
+static int calls;
+static int64_t consume_word(int64_t word) { ++calls; return word+1; }
+)") + C.substr(At) +
+                R"(
+int main(void) {
+  int64_t word=0;
+  if (guarded_word(0) || guarded_word((uintptr_t)&word) || calls) return 1;
+  word=11;
+  return guarded_word((uintptr_t)&word)!=12 || calls!=1;
+}
+)");
+  Read->MemoryOrdering = NdMemoryOrdering::Acquire;
+  EXPECT_EQ(emit({F}).find(" && ("), std::string::npos);
+  Read->MemoryOrdering = NdMemoryOrdering::None;
+  F.Body[1].Body[1].Cond->Operands[0] = input();
+  EXPECT_EQ(emit({F}).find(" && ("), std::string::npos);
+}
+
 TEST(HighValueForward, MembershipMaskKeepsTheNegatedWordWidth) {
   auto Unary = [](NdOp Op, ExprPtr X, unsigned Size) {
     auto V = HighExpr::makeUnary(Op, X);
