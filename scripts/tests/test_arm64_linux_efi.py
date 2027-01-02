@@ -375,7 +375,9 @@ def check_efi_handoff(neverd, folder):
                 if addr == entry and legacy:
                     assert "br x19" in text and "sctlr_el1" in text.lower(), text
                 if addr == entry and not legacy:
-                    assert "__builtin_unreachable();" in text, text
+                    # HighC can end the transfer with a comma expression;
+                    # LLVMC emits a separate unreachable statement.
+                    assert re.search(r"\b__builtin_unreachable\(\)\)?;\s*\}\s*\Z", text), text
                     assert "entrypoint, fdt_addr, fdt_size" not in text, text
                 if addr == caller:
                     assert "0x54" not in text and "return 84" not in text, text
