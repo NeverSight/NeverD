@@ -3207,6 +3207,9 @@ add_neverd_unittest(NeverDMedFrameRegionsTests
   core/MedFrameRegionsTests.cpp
   LINK_COMPONENTS IRMed
 )
+set(NEVERD_FRAME_TEST_CLANG_EXECUTABLE
+  "${NEVERD_TEST_CLANG_EXECUTABLE}" CACHE FILEPATH
+  "Clang driver for cross-target frame fixtures, including riscv64-linux-gnu")
 add_neverd_unittest(NeverDFrameSizeTests
   core/DebugFrameNameTests.cpp
   core/FrameSizeTests.cpp
@@ -3217,7 +3220,7 @@ target_include_directories(NeverDFrameSizeTests PRIVATE
 target_compile_definitions(NeverDFrameSizeTests PRIVATE
   TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
-  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+  NEVERD_TEST_CLANG="${NEVERD_FRAME_TEST_CLANG_EXECUTABLE}")
 add_dependencies(NeverDFrameSizeTests neverd)
 add_neverd_unittest(NeverDLLVMFrameRegionsTests
   core/LLVMPrivateFrameRegionsTests.cpp
