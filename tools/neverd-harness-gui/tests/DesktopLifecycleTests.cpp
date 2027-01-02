@@ -25,6 +25,10 @@
 
 #ifndef Q_OS_WIN
 #include <csignal>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -175,8 +179,9 @@ void cleanupTests() {
   const QString stale = temporary + "/NeverD-gui-" + dead + "-Ab12Cd";
   QDir().mkpath(stale + "/nested");
   writeFile(stale + "/nested/file");
-  ::symlink(QFile::encodeName(outside).constData(),
-            QFile::encodeName(stale + "/link").constData());
+  check(::symlink(QFile::encodeName(outside).constData(),
+                  QFile::encodeName(stale + "/link").constData()) == 0,
+        "create link inside the stale directory");
   const QString session = temporary + "/neverd-session-Xy34Za";
   QDir().mkpath(session);
   {
@@ -193,8 +198,9 @@ void cleanupTests() {
   const QString legacy = temporary + "/NeverD-Ab12Cd";
   QDir().mkpath(legacy);
   const QString link = temporary + "/NeverD-gui-" + dead + "-Link12";
-  ::symlink(QFile::encodeName(outside).constData(),
-            QFile::encodeName(link).constData());
+  check(::symlink(QFile::encodeName(outside).constData(),
+                  QFile::encodeName(link).constData()) == 0,
+        "create link with a stale directory name");
   const QString regular = temporary + "/NeverD-gui-" + dead + "-File12";
   writeFile(regular);
 

@@ -72,7 +72,9 @@ def exercise(tui, cli, root, server):
         view.expect("Ask about this passage", "F5 Send")
         # Escape before the debounce fires. Reopening must restore this exact
         # selection and leave the original conversation draft untouched.
-        view.write(question.encode() + ESC)
+        # A standalone Escape is sent as a key, not an unfinished VT prefix.
+        view.write(question.encode())
+        view.write(ESC)
         view.expect("Main draft", "F4 Evidence")
         view.quit()
     assert len(server.requests) == 1
@@ -248,7 +250,8 @@ def switch_answers(tui, cli, root, server):
             assert text not in body
         menu(view, "Replacement text.", "Ask separately")
         view.expect("F5 Send", "Replacement text.", absent=(previous,))
-        view.write(b"Question on the replacement" + ESC)
+        view.write(b"Question on the replacement")
+        view.write(ESC)
         view.expect("Main draft", "Answer 2 of 2", "Draft")
         menu(view, "Replacement text.", "Previous answer")
         view.expect("Answer 1 of 2", "Follow-ups: 1", "Main draft")

@@ -36,7 +36,9 @@ def exercise(tui, cli, root, server):
         assert literal in screen and f"[8]({source}/more)" in screen, screen
         assert "[9](https://example.org/)" in screen, screen
         assert "Accent [2] associé." in screen, screen
-        menu = command(view, "map", "Conversation map", "Show my notes", "Summary", "[1]", "[2]")
+        # The chat already contains the title in its shortcut bar and both
+        # citations. Wait for the numbered map row and the picker footer.
+        menu = command(view, "map", "Conversation map", "#1  Show my notes", "Summary", "[1]", "[2]", "Enter Select")
         assert "[7]" not in menu and "[8]" not in menu and "[9]" not in menu, menu
         # Deseret capitals and small letters each occupy two UTF-16 units.
         # A second word can match the same heading or a citation's saved ID.

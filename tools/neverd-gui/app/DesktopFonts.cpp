@@ -51,6 +51,8 @@ QFont readingFont() {
   return font;
 }
 
+/// Keep the reading size and any heavier accessibility weight. Windows
+/// already uses DemiBold for body text, so it needs Bold for emphasis.
 QFont emphasized(QFont font) {
   if (font.weight() < QFont::Bold) {
     font.setStyleName({});
@@ -59,6 +61,7 @@ QFont emphasized(QFont font) {
   }
   return font;
 }
+
 
 QFont withDesktopMetrics(QFont font, const QString &language) {
   // The bundled CJK faces already have regional glyphs. Shaping them

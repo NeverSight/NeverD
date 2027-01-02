@@ -214,19 +214,19 @@ class InstallShTests(unittest.TestCase):
 
     def test_path_setup_detects_shell_and_is_idempotent(self):
         release_id = "3389.9.7"
-        asset = host_asset(release_id)
         with tempfile.TemporaryDirectory(prefix="neverd-install-shell-") as directory:
             root = Path(directory)
             release = root / f"v{release_id}"
             release.mkdir()
-            archive = release / asset
-            make_cli_archive(archive, release_id)
-            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            sums = f"{digest}  {asset}\n"
+            # These are the two platforms reported by the fake uname below.
+            linux = f"neverd-{release_id}-cli-linux-x86_64.tar.xz"
             mac = f"neverd-{release_id}-cli-macos-arm64.tar.xz"
-            if mac != asset:
-                (release / mac).write_bytes(archive.read_bytes())
-                sums += f"{digest}  {mac}\n"
+            archive = release / linux
+            make_cli_archive(archive, release_id)
+            payload = archive.read_bytes()
+            (release / mac).write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            sums = f"{digest}  {linux}\n{digest}  {mac}\n"
             (release / "SHA256SUMS").write_text(sums, encoding="utf-8")
 
             cases = [
@@ -275,13 +275,17 @@ class InstallShTests(unittest.TestCase):
                     env.pop("NEVERD_NO_MODIFY_PATH", None)
                     env.pop("XDG_CONFIG_HOME", None)
                     if shell_env is None:
+                        # macOS sh fills in SHELL on startup. Unset it in that
+                        # shell so the installer exercises account discovery.
                         env.pop("SHELL", None)
+                        command_line = ["sh", "-c", 'unset SHELL; . "$0"', str(INSTALLER)]
                     else:
                         env["SHELL"] = shell_env
+                        command_line = ["sh", str(INSTALLER)]
 
                     snapshots = []
                     for _ in range(2):
-                        result = subprocess.run(["sh", str(INSTALLER)], env=env,
+                        result = subprocess.run(command_line, env=env,
                                                 capture_output=True, text=True)
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertIn("Restart your shell or run:", result.stdout)
