@@ -45,12 +45,13 @@ void publishUnnamedGuest(BinaryImage &Image,
                          AArch64LinuxKernelMetadata &Metadata,
                          const KernelSymbols &Symbols, const FlatGuest &Named,
                          const HypVectorTables &Vectors,
-                         const PatchRanges &PatchWords, va_t Begin, va_t Limit);
+                         const PatchRanges &PatchWords, va_t Begin, va_t Limit,
+                         KernelExtentProofs &Proofs);
 
 void publishDebugExchanges(BinaryImage &Image,
                            AArch64LinuxKernelMetadata &Metadata,
                            const KernelSymbols &Symbols, va_t Begin, va_t Limit,
-                           va_t Enter);
+                           va_t Enter, KernelExtentProofs &Proofs);
 
 std::optional<va_t> splitHostHVCEnd(const BinaryImage &Image,
                                     const AArch64LinuxKernelMetadata &Metadata,

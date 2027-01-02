@@ -297,7 +297,7 @@ struct DebugCaller {
 void publishDebugExchanges(BinaryImage &Image,
                            AArch64LinuxKernelMetadata &Metadata,
                            const KernelSymbols &Symbols, va_t Begin, va_t Limit,
-                           va_t Enter) {
+                           va_t Enter, KernelExtentProofs &Proofs) {
   using ABI = AArch64LinuxRoutineABI;
   const KernelRoutine *Named[2]{};
   for (const auto &R : Symbols.Routines) {
@@ -416,6 +416,11 @@ void publishDebugExchanges(BinaryImage &Image,
   }
   if (!Paired)
     return;
+  // Both named bodies were consumed through their final RET, including
+  // the TP and mask sites. A local callback cannot prove a generic gap;
+  // the matched exchange pair and caller prove just these two spans.
+  for (unsigned I = 0; I != 2; ++I)
+    Proofs.DebugSwitches[I] = {VHE[I].Entry, VHE[I].End};
   if (Run)
     Metadata.RoutineABIs.emplace(Run, ABI::KVMVCPURun);
   for (const auto &Body : NVHE) {

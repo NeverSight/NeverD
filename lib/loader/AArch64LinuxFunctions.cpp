@@ -1711,14 +1711,14 @@ struct ExtentEvidence {
   llvm::DenseSet<va_t> RuntimeTargets;
 
   llvm::ArrayRef<std::pair<va_t, va_t>> Unresolved, GapData, ArgumentData;
-  llvm::ArrayRef<std::pair<va_t, va_t>> Frames;
+  const KernelExtentProofs &Proofs;
   ExtentEvidence(const BinaryImage &Image,
                  const AArch64LinuxKernelMetadata &Kernel,
                  const AlternativeExclusions &Excluded,
-                 llvm::ArrayRef<std::pair<va_t, va_t>> Frames)
+                 const KernelExtentProofs &Proofs)
       : Image(Image), Kernel(Kernel), Unresolved(Excluded.Control),
         GapData(Excluded.GapData), ArgumentData(Excluded.ArgumentData),
-        Frames(Frames) {
+        Proofs(Proofs) {
     for (const auto &[Entry, ABI] : Kernel.RoutineABIs)
       if (aarch64LinuxNoReturnRoutine(ABI))
         NoReturn.insert(Entry);
@@ -1786,11 +1786,13 @@ struct ExtentEvidence {
 
   // A failed walk can disprove a label span without invalidating an
   // independently bounded function. Never create an entry or extend a
-  // symbol from unwind data here. Replacement storage contradicts even
-  // a matching FDE; a selector or an unresolved edge does not.
+  // symbol here. Replacement storage contradicts even an independently
+  // proven span; a selector or an unresolved edge does not.
   void discardLabelSpan(Symbol &S) const {
     const va_t End = S.Addr + S.Size;
-    if (!llvm::binary_search(Frames, std::pair{S.Addr, End}) ||
+    const std::pair Span{S.Addr, End};
+    if ((!llvm::binary_search(Proofs.Frames, Span) &&
+         !llvm::is_contained(Proofs.DebugSwitches, Span)) ||
         hasPatch(Kernel.ReplacementRanges, S.Addr, End))
       S.Size = 0;
   }
@@ -6899,7 +6901,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                               GuestSVE GuestABI,
                               [[maybe_unused]] llvm::StringRef ReleaseName,
                               AlternativeSymbolRange AlternativeSymbols,
-                              llvm::ArrayRef<std::pair<va_t, va_t>> Frames) {
+                              const KernelExtentProofs &Proofs) {
   const auto &DataPatches = Excluded.Data;
   const auto &Starts = Kernel.EmbeddedTextStarts;
   // An EFI stub can send the same Linux Image through the PE loader.
@@ -6940,7 +6942,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   llvm::DenseMap<va_t, va_t> ModuleSlots;
 #endif
   std::vector<std::pair<va_t, llvm::StringRef>> CFIBodies;
-  ExtentEvidence Evidence(Image, Kernel, Excluded, Frames);
+  ExtentEvidence Evidence(Image, Kernel, Excluded, Proofs);
   if (FlatImage)
     markConditionalPACContinuations(Image, Evidence, DataPatches);
   if (CFI.first == CFI.second)

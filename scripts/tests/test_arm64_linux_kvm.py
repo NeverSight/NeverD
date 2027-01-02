@@ -539,6 +539,10 @@ def check_debug_switches(neverd, folder, data, table, known, guest, symbols):
             words.extend([0xA9424FF4, 0xF9400BF5, 0xA8C37BFD] if returning else
                          [0xA9414FF4, 0xA8C27BFD])
             words.extend([*pop, AUTIASP, RET])
+            if named and not returning:
+                # A valid pair of names and an unchanged local mask
+                # callback cannot corroborate mismatched authentication.
+                changes["unmatched-key"] = [(at + (len(words) - 2) * 4, 0xD50323FF)]
             name = symbols[returning][1][1:] if named else None
             expect[at] = (name, len(words) * 4, put, get)
             emit(at, words)
@@ -570,6 +574,8 @@ def check_debug_switches(neverd, folder, data, table, known, guest, symbols):
             if edits:
                 # A direct BL can still discover the address; the pair no
                 # longer proves its extent or a single-vCPU prototype.
+                if at == vhe and case in ("unmatched-key", "unsigned-caller"):
+                    assert at not in entries or entries[at]["size"] != size, (case, entries[at])
                 if not name:
                     assert at not in entries or entries[at]["size"] != size, (case, entries[at])
                     if at in entries:

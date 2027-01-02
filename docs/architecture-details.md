@@ -34806,7 +34806,11 @@ the enclosing run routine returns an int. Neither ERET nor a debug switch
 is proof that the enclosing routine cannot return. In a stripped nVHE
 region, identify the two debug switches as a pair using the same vCPU
 fields, per-CPU addressing and actual calls. A matching prologue or a
-nearby return is insufficient. The VGIC save/restore and trap-control
+nearby return is insufficient. The complete paired proof also preserves
+the two exact named VHE spans when a local mask callback blocks generic
+control-flow recovery. This does not validate the callback for other
+routines, establish an argument or claim any replacement storage.
+The VGIC save/restore and trap-control
 helpers take the embedded CPU interface, not the enclosing vCPU.
 The physical IRQ setters take a VGIC IRQ and a boolean state. They test
 the interrupt controller's status for `WARN_ON` but return void, including
