@@ -34901,6 +34901,14 @@ an exception edge.
 
 CFI slots, entry aliases and KCFI type words are different objects. A
 verified jump slot ends at its own branch, not at the destination's return.
+On a flat Image, an unshared run of replacements immediately after a CFI
+destination may be installed entirely in earlier code. That run proves
+no length. Bound the destination separately when its unpatched body has
+an entry signature, a matching authentication and a single return. Forward
+register tests cannot skip authentication. A chain of `BL .+4` needs a
+matching save and restore of LR around the chain. The extent excludes
+the replacement bytes and implies no C prototype.
+
 A section-boundary alias is not by itself a callable name. In typed hyp
 text an unsigned switch default may target the word just before the next
 entry. The loader can recover the extent from an adjacent low mask and

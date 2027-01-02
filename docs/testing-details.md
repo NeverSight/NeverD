@@ -20189,6 +20189,12 @@ gap, entry marker, mutable site, terminal call, fallthrough and zero
 padding. Compare the published length separately from the reached PCs.
 An unverified BUG immediate does not establish a terminal instruction.
 
+In `check_cfi_external_storage`, install the whole replacement run in an
+earlier function. Check both PAC keys, a forward test, an external call
+and a saved-link chain. The CFI destination must stop before storage.
+A gap, shared or mixed storage, early return, wrong key, mismatched LR
+restore or branch bypassing authentication must leave its size unknown.
+
 In the idle group, check the sparse-memory init chain in isolation. A
 clobbered X0 and a live node ID meet at the same no-argument cleanup.
 Test both paths, including the buffer size passed to the release helper.

@@ -1789,6 +1789,10 @@ nVHE 函数范围。改变认证密钥或去掉调用方的签名指令，排除
 的情况。只有唯一的强全局定义才能声明 `user_fpsimd_state` 指针。局部、弱绑定
 或另有别名的定义在三种 C 输出中仍须保留寄存器传输。
 
+`check_cfi_external_storage` 将整段替换指令安装到更早的函数。两种 PAC 密钥、
+向前条件分支、外部调用和成对保存 LR 的连续链接都要止于存储区前。存在间隙、
+共享或混用替换存储、提前返回、密钥或 LR 恢复寄存器不符、跳过认证时不能定长。
+
 `AArch64FunctionDiscovery.KernelCalledOutputClearGuardsTheFrameSave`
 分别改变写入输出参数的指令、被测寄存器和分支目标。用配套 ELF 的函数范围
 核对扁平 EFI 入口：清零输出并检查提前返回条件之后的 PAC 不是第二个入口。

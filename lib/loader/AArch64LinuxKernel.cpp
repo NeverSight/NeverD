@@ -1628,10 +1628,76 @@ void coalescePatchRanges(PatchRanges &Storage, PatchRanges *Shared = nullptr) {
   Storage.resize(Ranges);
 }
 
+// A chain of BL .+4 falls through without calling another function.
+// Require a matching MOV pair around the entire chain, not an arbitrary
+// internal call. The caller has checked PAC, AUT and RET.
+bool savedLinkChain(const uint8_t *Code, uint64_t Size, uint32_t LinkNext) {
+  if (Size < 7 * 4)
+    return false;
+  const auto Save = readLE<uint32_t>(Code + 4);
+  const auto Temp = Save & 31;
+  if (Temp >= 30 || Save != (0xaa1e03e0u | Temp) ||
+      readLE<uint32_t>(Code + Size - 12) != (0xaa0003feu | Temp << 16))
+    return false;
+  for (uint64_t I = 8; I < Size - 12; I += 4)
+    if (readLE<uint32_t>(Code + I) != LinkNext)
+      return false;
+  return true;
+}
+
+// The linker can collect replacements for earlier functions immediately
+// after a CFI destination. That suffix says nothing about the destination's
+// size. Require an unpatched signed body with one matching AUT/RET exit.
+// Only a forward test or a returning external call may interrupt the
+// fallthrough path, so every word in the prefix is accounted for.
+bool signedCFIEnd(const BinaryImage &Image,
+                  const AArch64LinuxKernelMetadata &Metadata,
+                  const llvm::SmallDenseSet<va_t, 16> &NoReturn, va_t Begin,
+                  va_t Limit, uint32_t First) {
+  const auto Size = Limit - Begin;
+  if (!AArch64SignLR.matches(First) || Size < 12 || Size % 4 ||
+      hasPatch(Metadata.AlternativeSites, Begin, Limit) ||
+      linux_arm64::hasForeignSite(Metadata, Begin, Limit) ||
+      Image.hasUnappliedCodeRelocation(Begin, Size))
+    return false;
+  const auto Data = Image.DataInCode.lower_bound(Begin);
+  if (Data != Image.DataInCode.end() && *Data < Limit)
+    return false;
+  const auto *Code = fileBytes(Image, Begin, Size, true);
+  if (!Code || readLE<uint32_t>(Code + Size - 8) != (First | 0x80u) ||
+      readLE<uint32_t>(Code + Size - 4) != 0xd65f03c0)
+    return false;
+  for (uint64_t I = 4; I < Size - 8; I += 4) {
+    const auto Word = readLE<uint32_t>(Code + I);
+    if (branch::A64BranchLink.matches(Word)) {
+      const auto Target = branch::a64BranchTarget(Word, Begin + I);
+      if (Target == Begin + I + 4)
+        return I == 8 && savedLinkChain(Code, Size, Word);
+      if (!Target || *Target - Begin < Size || NoReturn.contains(*Target) ||
+          Metadata.isReplacementStorage(*Target) ||
+          !fileBytes(Image, *Target, 4, true))
+        return false;
+    } else if (branch::A64CompareBranch.matches(Word) ||
+               branch::A64TestBranch.matches(Word)) {
+      const auto Delta = *branch::a64ConditionalBranchDisplacement(Word);
+      if ((Word & 31) == 31 || Delta <= 0 || uint64_t(Delta) > Size - 8 - I)
+        return false;
+    } else if (hasControlTransfer(Word) || isAArch64UnallocatedWord(Word) ||
+               AArch64SignLR.matches(Word & ~0x80u) ||
+               Word == aarch64::kBTI_C || Word == aarch64::kBTI_JC)
+      return false;
+  }
+  return true;
+}
+
 bool hasInlineEnd(const BinaryImage &Image,
                   const AArch64LinuxKernelMetadata &Metadata,
                   const llvm::SmallDenseSet<va_t, 16> &NoReturn, va_t Begin,
-                  va_t Limit, uint32_t First, std::pair<va_t, va_t> Sites) {
+                  va_t Limit, uint32_t First, std::pair<va_t, va_t> Sites,
+                  bool CFITarget) {
+  if (Sites.second <= Begin)
+    return CFITarget &&
+           signedCFIEnd(Image, Metadata, NoReturn, Begin, Limit, First);
   if (Sites.first < Begin || Sites.second > Limit || Limit - Begin < 8 ||
       !(First == aarch64::kBTI_JC || (isFunctionEntryMarkerWordAArch64(First) &&
                                       !isAArch64FramePushWord(First))) ||
@@ -4363,7 +4429,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
                 !hasPatch(PatchWords, Limit, Storage->second) &&
                 hasInlineEnd(
                     Image, Metadata, NoReturn, Begin, Limit, First,
-                    InlineSites[Storage - Metadata.ReplacementRanges.begin()]);
+                    InlineSites[Storage - Metadata.ReplacementRanges.begin()],
+                    CFITarget && !Owner);
             if (Inline && Owner) {
               const auto ABI = Metadata.RoutineABIs.find(Begin);
               if (ABI != Metadata.RoutineABIs.end() &&
