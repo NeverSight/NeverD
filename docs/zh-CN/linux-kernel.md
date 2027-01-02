@@ -5501,6 +5501,15 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --snprintf /images/kernel
 ```
 
+对提供 `dev_driver_string` 的 i386、x86-64 或 arm64 内核，同时使用 `--device-names` 与 `--backend`。驱动、总线和设备类各有三种状态，分别为对象不存在、对象的名称指针为空、对象提供名称。脚本检查全部 27 种组合是否返回对应的来宾指针，或在三个对象都缺失时返回空字符串。每次调用后还会逐字节比较来宾缓冲区。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd /path/to/neverd \
+  --backend unicorn --device-names /images/kernel
+```
+
+`device_names` 报告调用次数、布局来源和 `struct device` 中的偏移。默认用镜像内的 BTF 核对四个结构体。没有 BTF 时，追加 `--device-offsets DRIVER BUS CLASS` 并传入同一构建的三个互不相同且按指针宽度对齐的字节偏移。相关字段和样例对象总共应能放入 64 KiB。
+
 同时指定 `--backend` 和 `--byte-search`，脚本会调用镜像中的 `memchr`、`memchr_inv` 和 `memscan`，能解析 `bcmp` 时还会验证二进制相等性。检查覆盖首个匹配或不同字节、零长度、未命中时的指针、未对齐缓冲区和内嵌零字节之后的差异。每次调用都核对整个输入区保持不变。
 
 `byte_search.entries` 和 `byte_search.calls` 分别给出地址和调用次数。`byte_search.memscan_low_byte` 表示 `memscan` 比较前是否把第二个参数缩为一个字节。脚本先用大于 255 的正值探测，再用 32 位负值交叉核对，无须提前指定 GKI 版本。

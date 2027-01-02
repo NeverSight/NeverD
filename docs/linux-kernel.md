@@ -9330,6 +9330,25 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --snprintf /images/kernel
 ```
 
+Use `--device-names` with `--backend` on an i386, x86-64 or arm64
+kernel that provides `dev_driver_string`. For each of the driver, bus and
+class, the object can be absent, have a null name or supply a name.
+The script checks all 27 combinations for the exact guest pointer or
+an empty string when all owners are absent. It also compares the guest
+buffer after every call.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd /path/to/neverd \
+  --backend unicorn --device-names /images/kernel
+```
+
+`device_names` reports the call count, layout source and offsets in
+`struct device`. By default the script verifies the four structures
+using the image's BTF. On a build without BTF, add
+`--device-offsets DRIVER BUS CLASS` with three distinct, pointer-aligned
+byte offsets from that build. The fields and sample owners must fit in
+64 KiB.
+
 Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
 `memscan` in the image. The script also calls `bcmp` when it can resolve
 that symbol. It checks the first matching or differing byte, zero-length
