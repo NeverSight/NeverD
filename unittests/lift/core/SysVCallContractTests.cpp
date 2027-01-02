@@ -960,6 +960,209 @@ TEST(SysVCallContract, AGuardedDrainNeedsItsCallersToDiscardTheResult) {
   }
 }
 
+TEST(SysVCallContract, FrameArgumentsNeedAProducerAndACompatibleUse) {
+  enum Change {
+    Bound,
+    WrongImport,
+    DifferentRecord,
+    PartialAlias,
+    WrongField,
+    NoInterpreter,
+    WideRead,
+    OtherUse,
+    ChangedFlag,
+    UnpairedStore,
+    ChangedFrame,
+    Patched,
+    NoFrame,
+    BadWriter,
+    Spilled,
+    SpillRewrite,
+    Forwarded,
+    ReusedAddress,
+    PartialWriter,
+    ProducerPatch,
+    SecondCaller,
+    ChangedObject,
+    OtherLibrary,
+    DynamicSymbol
+  };
+  for (auto K : {Bound,        WrongImport,   DifferentRecord, PartialAlias,
+                 WrongField,   NoInterpreter, WideRead,        OtherUse,
+                 ChangedFlag,  UnpairedStore, ChangedFrame,    Patched,
+                 NoFrame,      BadWriter,     Spilled,         SpillRewrite,
+                 Forwarded,    ReusedAddress, PartialWriter,   ProducerPatch,
+                 SecondCaller, ChangedObject, OtherLibrary,    DynamicSymbol}) {
+    SCOPED_TRACE(static_cast<int>(K));
+    constexpr va_t Overwrite = Text + 0x118, Peer = Text + 0x140;
+    constexpr va_t Inspect = Text + 0x90, Flag = Text + 0xc0,
+                   Status = Text + 0x100;
+    std::vector<uint8_t> Code(0x180, 0xcc), Body;
+    auto Emit = [&](std::initializer_list<uint8_t> Bytes) {
+      llvm::append_range(Body, Bytes);
+    };
+    auto Call = [&](va_t Target) {
+      Emit({0xe8});
+      llvm::append_range(Body, rel32(Text + Body.size() + 4, Target));
+    };
+    Emit({0x41, 0x54,                         // push r12
+          0x48, 0x81, 0xec, 0xb0, 0,    0, 0, // sub rsp,176
+          0x4c, 0x8d, 0x64, 0x24, 0x18,       // lea r12,[rsp+24]
+          0xc6, 0x44, 0x24, 0xf,  0,          // mov byte [rsp+15],0
+          0x4c, 0x89, 0xe6});                 // mov rsi,r12
+    Call(Status);
+    Emit({0x85, 0xc0, 0x75, 0}); // test eax,eax; jne done
+    const size_t Jump = Body.size() - 1;
+    if (K == PartialAlias)
+      Emit({0x41, 0xb4, 0x11}); // mov r12b,17
+    if (K == ChangedFrame)
+      Emit({0x48, 0x83, 0xc4, 8});       // add rsp,8
+    Emit({0x48, 0x8d, 0x54, 0x24, 0xf}); // lea rdx,[rsp+15]
+    Call(Flag);
+    if (K == UnpairedStore)
+      Emit({0xc6, 0x44, 0x24, 0xf, 2}); // mov byte [rsp+15],2
+    if (K == ChangedObject)
+      Emit({0xc7, 0x44, 0x24, 0x30, 0, 0, 0, 0}); // mov dword [rsp+48],0
+    Emit({0x0f, 0xb6, 0x54, 0x24, 0xf});          // movzx edx,byte [rsp+15]
+    if (K == DifferentRecord)
+      Emit({0x48, 0x8d, 0x74, 0x24, 0x20}); // lea rsi,[rsp+32]
+    else
+      Emit({0x4c, 0x89, 0xe6}); // mov rsi,r12
+    Emit({0x31, 0xff});         // xor edi,edi
+    Call(Inspect);
+    if (K == ChangedFrame)
+      Emit({0x48, 0x83, 0xec, 8}); // sub rsp,8
+    Body[Jump] = static_cast<uint8_t>(Body.size() - Jump - 1);
+    Emit({0x48, 0x81, 0xc4, 0xb0, 0, 0, 0, 0x41, 0x5c, 0xc3});
+    put(Code, Text, Body);
+    std::vector<uint8_t> Worker = {
+        0xc6, 0x02, static_cast<uint8_t>(K == ChangedFlag ? 3 : 1), 0xc3};
+    if (K == BadWriter)
+      Worker = {0xc6, 0x02, 1, 0xc6, 0x02, 3, 0xc3};
+    if (K == PartialWriter)
+      Worker = {0x66, 0xc7, 0x02, 1, 0, 0xc3};
+    if (K == Spilled || K == SpillRewrite || K == Forwarded ||
+        K == ReusedAddress) {
+      Worker = {0x48, 0x83, 0xec, 0x18,    // sub rsp,24
+                0x48, 0x89, 0x54, 0x24, 8, // mov [rsp+8],rdx
+                0xe8};
+      llvm::append_range(Worker, rel32(Flag + Worker.size() + 4, Overwrite));
+      llvm::append_range(
+          Worker,
+          std::vector<uint8_t>{
+              0x85, 0xc0, 0x75,
+              static_cast<uint8_t>(
+                  8 + (K == SpillRewrite ? 5 : 0) +
+                  (K == ReusedAddress ? 3 : 0))}); // test eax,eax; jne done
+      if (K == SpillRewrite)
+        llvm::append_range(Worker,
+                           std::vector<uint8_t>{0xc6, 0x44, 0x24, 9, 0});
+      llvm::append_range(Worker, std::vector<uint8_t>{0x48, 0x8b, 0x44, 0x24,
+                                                      8, // mov rax,[rsp+8]
+                                                      0xc6, 0x00,
+                                                      1}); // mov byte [rax],1
+      if (K == ReusedAddress)
+        llvm::append_range(Worker, std::vector<uint8_t>{0xc6, 0x00, 7});
+      llvm::append_range(Worker, std::vector<uint8_t>{0x31, 0xc0, 0x48, 0x83,
+                                                      0xc4, 0x18, 0xc3});
+    }
+    put(Code, Flag, Worker);
+    put(Code, Overwrite,
+        {static_cast<uint8_t>(K == Forwarded ? 0x89 : 0x31),
+         static_cast<uint8_t>(K == Forwarded ? 0xd0 : 0xd2), 0x31, 0xc0, 0xc3});
+    if (K == SecondCaller) {
+      std::vector<uint8_t> Other = {0xe8};
+      llvm::append_range(Other, rel32(Peer + 5, Inspect));
+      Other.push_back(0xc3);
+      put(Code, Peer, Other);
+    }
+    std::vector<uint8_t> Use = {
+        0x89,
+        0xf8,
+        0x85,
+        0xff,
+        0x75,
+        7, // mov eax,edi; test edi,edi; jne done
+        static_cast<uint8_t>(K == WideRead   ? 0x85
+                             : K == OtherUse ? 0x38
+                                             : 0x84),
+        static_cast<uint8_t>(
+            K == OtherUse ? 0xc2
+                          : 0xd2), // test dl,dl or test edx,edx or cmp dl,al
+        0x75,
+        3,
+        0x8b,
+        0x46,
+        static_cast<uint8_t>(K == WrongField ? 25 : 24),
+        0xc3};
+    put(Code, Inspect, Use);
+    auto Img =
+        makeImportImage(std::move(Code), {{Inspect, "inspect_mode"}},
+                        {{Status, K == WrongImport ? "ftruncate" : "fstat"}});
+    if (K == OtherLibrary || K == DynamicSymbol)
+      Img.Imports.front().Module =
+          K == OtherLibrary ? "libother.so" : kExternModule.str();
+    Img.ELFMetadata.emplace();
+    if (K != NoInterpreter)
+      Img.ELFMetadata->Interpreter = "/lib64/ld-linux-x86-64.so.2";
+    std::vector<std::pair<va_t, size_t>> Frames = {{Text, Body.size()},
+                                                   {Flag, Worker.size()},
+                                                   {Inspect, Use.size()},
+                                                   {Overwrite, 5}};
+    if (K == SecondCaller)
+      Frames.push_back({Peer, 6});
+    for (auto [Entry, Size] : Frames) {
+      if (K == NoFrame && Entry == Text)
+        continue;
+      auto &EH = Img.ExceptionMetadata.Functions.emplace_back();
+      EH.Encoding = ExceptionEncoding::DwarfFDE;
+      EH.CodeRange = {Entry, Entry + Size};
+    }
+    if (K == ProducerPatch)
+      Img.BytePatchRanges.emplace_back(Flag + 1, 1);
+    if (K == Patched)
+      Img.BytePatchRanges.emplace_back(Text + 1, 1);
+    Img.ExceptionMetadata.rebuildIndex();
+    EmptyDebug Debug;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Inspect};
+    auto R = Pipeline().run(Img, Context, Options, &Debug);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.HighFuncs.size(), 1u);
+    const auto &P = R.HighFuncs.front().Params;
+    ASSERT_EQ(P.size(), 3u);
+    ASSERT_TRUE(P[1].Type);
+    ASSERT_TRUE(P[2].Type);
+    const auto Record = P[1].Type->Pointee;
+    const bool StatusInput = Record && Record->Kind == NdTypeKind::Struct &&
+                             Record->SourceName == "stat";
+    const bool Caller =
+        K != NoFrame && K != Patched && K != ChangedFrame && K != SecondCaller;
+    EXPECT_EQ(StatusInput, Caller && K != OtherLibrary && K != ChangedObject &&
+                               K != WrongImport && K != DifferentRecord &&
+                               K != PartialAlias && K != WrongField &&
+                               K != NoInterpreter);
+    EXPECT_EQ(P[2].Type->SourceName == "_Bool",
+              Caller && K != BadWriter && K != SpillRewrite && K != Forwarded &&
+                  K != ReusedAddress && K != PartialWriter &&
+                  K != ProducerPatch && K != WideRead && K != OtherUse &&
+                  K != ChangedFlag && K != UnpairedStore);
+    if (K == Bound) {
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      CEmitterOptions O;
+      O.TheArch = Arch::X64;
+      O.Format = BinaryFormat::ELF;
+      ASSERT_TRUE(HighCEmitter().emit(R.HighFuncs, Out, O));
+      EXPECT_NE(Source.find("struct stat"), std::string::npos) << Source;
+      EXPECT_NE(Source.find(" + 0x18"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("_Bool"), std::string::npos) << Source;
+    }
+  }
+}
+
 TEST(SysVCallContract, ComparedByteNeedsCallerExtension) {
   enum Example {
     DistinctBytes,

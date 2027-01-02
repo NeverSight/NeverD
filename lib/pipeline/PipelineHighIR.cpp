@@ -17,10 +17,12 @@
 #include "PipelineLowIRDetail.h"
 #include "PipelineReturnModelingDetail.h"
 #include "PipelineSourceStackAccesses.h"
+#include "X86/X64FrameArguments.h"
 
 #include "neverd/Common.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/NdTypes.h"
+#include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -1679,36 +1681,161 @@ bool onlyComparedAsByte(const HighFunc &F, int Parameter) {
   return Compared;
 }
 
-void refineComparedBytes(const BinaryImage &Img, PipelineResult &Result,
-                         const DebugContext *Dbg) {
+// A typed frame input changes a source declaration, never the register
+// demand, the set of callers or the element scale of an address. Reject
+// mixed uses, including a comparison of a byte with anything but zero.
+bool readsFrameArgument(const HighFunc &F, int Parameter,
+                        pipeline_detail::FrameArgumentKind Kind,
+                        std::vector<HighExpr *> &Addresses) {
+  using pipeline_detail::FrameArgumentKind;
+  auto Input = [Parameter](const HighExpr &E) {
+    return (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
+           E.Var.Kind == MedVar::Param && E.Var.Id == Parameter;
+  };
+  auto Accepts = [&](const HighExpr &E) {
+    if (Kind == FrameArgumentKind::Flag) {
+      if (E.Kind != ExprKind::BinOp ||
+          (E.Op != NdOp::INT_EQUAL && E.Op != NdOp::INT_NOTEQUAL) ||
+          E.Operands.size() != 2 || !E.Operands[0] || !E.Operands[1])
+        return false;
+      const auto &V = *E.Operands[0], &Zero = *E.Operands[1];
+      return Input(V) && V.Var.Size == 1 && Zero.Kind == ExprKind::Const &&
+             !Zero.ConstVal;
+    }
+    if (E.Kind != ExprKind::Load || !E.Type ||
+        E.Type->Kind != NdTypeKind::Int || E.Type->Size != 4 ||
+        E.Operands.size() != 1 || !E.Operands[0])
+      return false;
+    const auto &Address = *E.Operands[0];
+    if (Address.Kind != ExprKind::BinOp || Address.Op != NdOp::INT_ADD ||
+        Address.Operands.size() != 2 || !Address.Operands[0] ||
+        !Address.Operands[1])
+      return false;
+    const auto &Base = *Address.Operands[0], &Offset = *Address.Operands[1];
+    // The aligned mode, owner and group fields of an LP64 GNU stat.
+    return Input(Base) && Base.Var.Size == 8 &&
+           Offset.Kind == ExprKind::Const &&
+           (Offset.ConstVal == 24 || Offset.ConstVal == 28 ||
+            Offset.ConstVal == 32);
+  };
+  std::vector<const HighExpr *> Work;
+  walkStmts(F.Body, [&](const HighStmt &S) {
+    forEachExpr(S, [&](const ExprPtr &E) {
+      if (E)
+        Work.push_back(E.get());
+    });
+  });
+  bool Read = false;
+  std::set<const HighExpr *> Seen;
+  while (!Work.empty()) {
+    const auto *E = Work.back();
+    Work.pop_back();
+    if (!Seen.insert(E).second)
+      continue;
+    if (Input(*E))
+      return false;
+    if (Accepts(*E)) {
+      if (Kind == FrameArgumentKind::FileStatus) {
+        if (E->Operands[0]->SourcePointerType ||
+            E->Operands[0]->Operands[0]->SourcePointerType)
+          return false;
+        Addresses.push_back(E->Operands[0].get());
+      }
+      Read = true;
+      continue;
+    }
+    E->forEachChildExpr(
+        [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+  }
+  return Read;
+}
+
+void refineObservedSourceInputs(const BinaryImage &Img, PipelineResult &Result,
+                                const DebugContext *Dbg) {
   if (Img.Arch != Arch::X64 || !Img.isELF() || Img.ExceptionMetadata.GoModule)
     return;
   const auto &TRI = getTargetRegInfo(Img.Arch);
   std::set<va_t> Targets;
   std::vector<std::pair<va_t, HighParam *>> Candidates;
+  pipeline_detail::FrameArguments Roles;
+  struct ObservedInput {
+    va_t Entry;
+    HighParam *Parameter;
+    std::vector<HighExpr *> Addresses;
+  };
+  std::vector<ObservedInput> FrameInputs;
   for (size_t I = 0; I < Result.HighFuncs.size(); ++I) {
     auto &F = Result.HighFuncs[I];
     const auto &M = Result.MedFuncs[I];
     if (F.Params.empty() || F.Params.size() != M.Params.size() ||
         F.Entry != M.Entry || M.SourceTypeHint || M.SourceParametersBound ||
-        F.IsVariadic || M.SkippedSSA || !M.CallInfos.empty() ||
+        F.IsVariadic || M.SkippedSSA ||
         (M.CC != CallingConv::SysV_AMD64 && M.CC != CallingConv::CDECL) ||
         Result.CallUserPrototypes.count(F.Entry) || Img.Entry == F.Entry)
       continue;
     for (size_t J = 0; J < F.Params.size() && J < TRI.IntParamRegs.size();
          ++J) {
       auto &P = F.Params[J];
-      if (M.Params[J].Size != 1 || P.RegOff != TRI.IntParamRegs[J] ||
-          P.RegOff != M.Params[J].RegOff || !P.Type ||
-          P.Type->Kind != NdTypeKind::Int || P.Type->Size != TRI.CIntBytes ||
-          Img.findExportAt(F.Entry) || !onlyComparedAsByte(F, J))
+      if (P.RegOff != TRI.IntParamRegs[J] || P.RegOff != M.Params[J].RegOff ||
+          !P.Type || !P.Type->SourceName.empty())
+        continue;
+      using pipeline_detail::FrameArgumentKind;
+      const bool Byte = M.Params[J].Size == 1 &&
+                        P.Type->Kind == NdTypeKind::Int &&
+                        P.Type->Size == TRI.CIntBytes;
+      const bool Object = M.Params[J].Size == TRI.PointerSize &&
+                          P.Type->Kind == NdTypeKind::Ptr &&
+                          P.Type->Size == TRI.PointerSize && P.Type->Pointee &&
+                          P.Type->Pointee->Kind == NdTypeKind::Void;
+      if ((!Byte && !Object) || Img.findExportAt(F.Entry))
         continue;
       if (Dbg)
         if (const auto D = Dbg->resolveFunction(F.Entry);
             D && D->enteredAt(F.Entry) && !D->Params.empty())
           continue;
-      Targets.insert(F.Entry);
-      Candidates.emplace_back(F.Entry, &P);
+      if (Byte && M.CallInfos.empty() && onlyComparedAsByte(F, J)) {
+        Targets.insert(F.Entry);
+        Candidates.emplace_back(F.Entry, &P);
+        continue;
+      }
+      const auto Role =
+          Byte ? FrameArgumentKind::Flag : FrameArgumentKind::FileStatus;
+      std::vector<HighExpr *> Addresses;
+      if (M.CompleteLiftCoverage && !Img.IsRelocatable &&
+          !Img.functionHasBytePatch(F.Entry) &&
+          readsFrameArgument(F, J, Role, Addresses)) {
+        Roles[F.Entry].emplace(P.RegOff, Role);
+        FrameInputs.push_back({F.Entry, &P, std::move(Addresses)});
+      }
+    }
+  }
+  pipeline_detail::verifyFrameArguments(Img, Result, Roles);
+  for (const auto &[Entry, P, Addresses] : FrameInputs) {
+    const auto Found = Roles.find(Entry);
+    if (Found == Roles.end())
+      continue;
+    const auto Role = Found->second.find(P->RegOff);
+    if (Role == Found->second.end())
+      continue;
+    if (Role->second == pipeline_detail::FrameArgumentKind::FileStatus) {
+      P->Type = NdType::makePtr(NdType::makeNamedRecord("stat"));
+      // An inferred pointer names the carrier, not the declaration of
+      // each loaded field. Preserve the byte displacement and the exact
+      // signedness of the machine load, even when headers are present.
+      for (auto *Address : Addresses) {
+        auto &Base = Address->Operands[0];
+        if (Base->Kind == ExprKind::Cast)
+          continue;
+        auto Bytes = std::make_shared<HighExpr>();
+        Bytes->Kind = ExprKind::Cast;
+        Bytes->CastTo = Bytes->Type = NdType::makeInt(TRI.PointerSize, false);
+        Bytes->SourcePointerType = NdType::makePtr(NdType::makeInt(1, false));
+        Bytes->Operands = {Base};
+        Base = std::move(Bytes);
+      }
+    } else {
+      P->Type = NdType::makeInt(1, false);
+      P->Type->SourceName = kSourceBooleanCType;
     }
   }
   const auto Observed =
@@ -2107,7 +2234,7 @@ void Pipeline::rebuildHighIR(const BinaryImage &Img,
     }
   });
   Result.HighFuncs = std::move(Pending);
-  refineComparedBytes(Img, Result, Dbg);
+  refineObservedSourceInputs(Img, Result, Dbg);
   Result.HighSources.clear();
   for (auto &Source : Sources)
     for (auto &Observation : Source)

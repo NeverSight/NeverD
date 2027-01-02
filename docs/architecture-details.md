@@ -17727,6 +17727,22 @@ A locally defined SSA version zero never acquires an entry identity, while
 independent explicit parameter uses remain eligible. Target-only calls without
 a complete zero-argument contract prevent a whole-function pointer-use proof.
 
+HighIR can refine a generic parameter from its callers' frames on
+SysV x86-64 ELF. Check every use of the parameter and every recovered
+direct call in a complete, unpatched unwind range. A callee that reads
+only mode, owner or group words can name a GNU `struct stat *` when a
+registered status routine received the same aligned frame address and
+a preserved register kept it on every path. Keep the actual load width,
+signedness and byte displacement. A type name is not a member layout.
+
+A low-byte zero test alone is not a Boolean. Require the caller to
+zero-extend a byte initialized to zero and passed by address to a local
+writer of one. Follow an exact private spill only if the original pointer
+is overwritten before another read and the reloaded pointer dies after
+the store. An unrelated overwrite, conflicting call or unresolved site
+withholds the hint. Neither observation changes physical register demand,
+certifies a private calling convention or permits a memory rewrite.
+
 Local MedIR address-role inference and direct-caller pointer propagation share
 an entry-value index. A call clobber, local definition or PHI owning SSA version
 zero cannot retype an incoming parameter merely by sharing its register.
