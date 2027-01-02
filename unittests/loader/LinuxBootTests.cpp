@@ -23,7 +23,6 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
-#include "llvm/Support/CRC.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FileUtilities.h"
 #include "llvm/Support/SHA256.h"
@@ -34,6 +33,7 @@ namespace neverd {
 namespace {
 
 using linux_test::bzImage;
+using linux_test::embeddedConfig;
 using web::test::nativePut;
 
 std::string armImage() {
@@ -133,20 +133,6 @@ void refuses(llvm::StringRef File, llvm::StringRef Reason) {
   ASSERT_FALSE(bool(Image));
   const auto Error = llvm::toString(Image.takeError());
   EXPECT_TRUE(llvm::StringRef(Error).contains(Reason)) << Error;
-}
-
-// A stored deflate block lets the marker text occur literally within the
-// member, independently of the loader's gzip implementation.
-std::string embeddedConfig(llvm::StringRef Text) {
-  auto Member = llvm::fromHex("1f8b08000000000000ff0100000000");
-  nativePut(Member, 11, Text.size(), 2);
-  nativePut(Member, 13, ~Text.size(), 2);
-  Member.append(Text.str());
-  Member.resize(Member.size() + 8);
-  nativePut(Member, Member.size() - 8,
-            llvm::crc32(llvm::arrayRefFromStringRef(Text)), 4);
-  nativePut(Member, Member.size() - 4, Text.size(), 4);
-  return "IKCFG_ST" + Member + "IKCFG_ED";
 }
 
 TEST(LinuxBoot, Arm64HeaderFieldsComeFromTheDecodedImage) {

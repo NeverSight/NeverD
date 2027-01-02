@@ -907,8 +907,8 @@ and their CRC arrays in read-only storage. Older images such as Android
 per entry. NeverD translates both pointers from the verified `_text`
 address to the loaded image. The value can identify zero-filled storage
 inside the boot allocation. The name must point into the file-backed
-string pool. These records have no namespace. When present, each CRC
-occupies the low 32 bits of a zero-extended 64-bit slot. If the pointer
+string pool. These records have no namespace. On 3.18, each optional
+CRC occupies the low 32 bits of a zero-extended 64-bit slot. If the pointer
 and relative formats both match, the loader rejects the table.
 
 In some Android 4.4 and 4.9 kernels the export slots are initially zero.
@@ -920,6 +920,15 @@ one matching `R_AARCH64_RELATIVE`, including a zero CRC. A missing record,
 overlap, duplicate or conflicting on-disk value invalidates both tables.
 This query leaves the image unchanged. Kernel execution separately validates
 the other boot relocations.
+
+Later kernels can use [32-bit CRC slots](https://github.com/torvalds/linux/blob/v4.14/include/linux/export.h)
+alongside relocated 64-bit pointer pairs. For this layout the export
+query reads the embedded configuration. Both tables need exactly one
+32-bit word per export, `CONFIG_MODVERSIONS=y` and no enabled
+`CONFIG_MODULE_REL_CRCS`. The words are read directly. An `R_AARCH64_ABS32`
+at a version word is accepted only once, with symbol index, addend and
+stored value all zero. Missing or damaged configuration and relative
+CRC references leave this layout unsupported.
 
 Some Linux 6.1 and later kernels include only text kallsyms. When the kernel version and read-only interval are known,
 the loader can recover a unique pair of sorted PREL32 tables followed by

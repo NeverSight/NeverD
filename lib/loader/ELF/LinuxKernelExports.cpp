@@ -17,6 +17,7 @@
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxKernelConfig.h"
 #include "neverd/loader/LinuxModuleImports.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/types/BTFTypeImport.h"
@@ -65,6 +66,7 @@ struct ExportLayout {
   enum Encoding { Relative32, Absolute32, Arm64Pointers } Kind;
   va_t LinkedText = 0;
   uint64_t ImageSize = 0;
+  bool InlineArm64CRC = false;
 };
 
 bool readTable(const BinaryImage &Image, const Section &Table,
@@ -73,6 +75,7 @@ bool readTable(const BinaryImage &Image, const Section &Table,
                LinuxExportReader Read) {
   const bool Pointers = Layout.Kind == ExportLayout::Arm64Pointers;
   const unsigned Word = Pointers ? 8 : 4;
+  const unsigned VersionWidth = Layout.InlineArm64CRC ? 4 : Word;
   const size_t Stride = Pointers ? 2 * Word : Record;
   if (Table.Type != llvm::ELF::SHT_PROGBITS || Table.isExecutable() ||
       Table.Size != Table.FileSz || Table.Size % Stride ||
@@ -90,10 +93,10 @@ bool readTable(const BinaryImage &Image, const Section &Table,
   if (Versions && Versions->Size) {
     if (Versions->Type != llvm::ELF::SHT_PROGBITS || Versions->isExecutable() ||
         Versions->Size != Versions->FileSz ||
-        Versions->Size != Table.Size / Stride * Word)
+        Versions->Size != Table.Size / Stride * VersionWidth)
       return false;
     auto Values = Read(*Versions);
-    if (Values.VA % Word || Values.Bytes.size() != Versions->Size)
+    if (Values.VA % VersionWidth || Values.Bytes.size() != Versions->Size)
       return false;
     CRCs = Values.Bytes.data();
   }
@@ -157,9 +160,9 @@ bool readTable(const BinaryImage &Image, const Section &Table,
     }
     std::optional<uint32_t> Version;
     if (CRCs) {
-      const auto *Slot = CRCs + At / Stride * Word;
+      const auto *Slot = CRCs + At / Stride * VersionWidth;
       // Early Kbuild stored each u32 CRC in an unsigned long.
-      if (Pointers && readLE<uint32_t>(Slot + 4))
+      if (VersionWidth == 8 && readLE<uint32_t>(Slot + 4))
         return false;
       Version = readLE<uint32_t>(Slot);
     }
@@ -300,7 +303,7 @@ struct Tables {
   // every export and version slot. The linker need not sort the RELAs.
   // Materialize only the confirmed table bytes, in one pass, without
   // modifying the Image or making an index of all the kernel's pointers.
-  bool relocatePairs(const BinaryImage &Image, const ExportLayout &Layout,
+  bool relocatePairs(const BinaryImage &Image, ExportLayout &Layout,
                      std::vector<uint8_t> &Values) const {
     const auto [Table, Bytes] = FlatRelocations;
     constexpr size_t RelaBytes = 24;
@@ -321,6 +324,8 @@ struct Tables {
       return false;
     const bool Versions =
         (PublicCRC && PublicCRC->Size) || (GPLCRC && GPLCRC->Size);
+    const auto PairsEnd = Next;
+    const bool InlineCRC = Versions && Names->VA - Next == (Next - Start) / 4;
     for (const auto &[Exports, CRC] :
          {std::pair{Public, PublicCRC}, std::pair{GPL, GPLCRC}}) {
       if (!CRC) {
@@ -328,7 +333,8 @@ struct Tables {
           return false;
         continue;
       }
-      if (CRC->VA != Next || (Versions && CRC->Size != Exports->Size / 2))
+      if (CRC->VA != Next ||
+          (Versions && CRC->Size != Exports->Size / (InlineCRC ? 4 : 2)))
         return false;
       Next += CRC->Size;
     }
@@ -342,16 +348,30 @@ struct Tables {
     const va_t First = Layout.LinkedText + (Start - Image.Base);
     const va_t Last = Layout.LinkedText + (Next - Image.Base);
     Values.assign(Next - Start, 0xff);
-    size_t Remaining = Values.size() / 8;
+    const auto Relocated = (InlineCRC ? PairsEnd : Next) - Start;
+    size_t Remaining = Relocated / 8;
+    llvm::SmallDenseSet<va_t, 4> ZeroCRCs;
     for (uint64_t I = 0; I < Bytes; I += RelaBytes) {
       const va_t Field = readLE<uint64_t>(Records + I);
       if (Field >= Last || (Field < First && First - Field >= 8))
         continue;
-      if (Field < First || (Field - First) % 8 || Field % 8 ||
-          readLE<uint64_t>(Records + I + 8) != llvm::ELF::R_AARCH64_RELATIVE)
+      if (Field < First)
         return false;
       const auto Index = Field - First;
+      const auto Info = readLE<uint64_t>(Records + I + 8);
       const auto Value = readLE<uint64_t>(Records + I + 16);
+      if (Index >= Relocated) {
+        // An unresolved weak __crc_ symbol may leave an ABS32 against
+        // STN_UNDEF. The early RELATIVE loop ignores it. Only a unique
+        // zero-to-zero record at an exact u32 boundary is harmless.
+        if (Field % 4 || (Index - Relocated) % 4 ||
+            Info != llvm::ELF::R_AARCH64_ABS32 || Value ||
+            readLE<uint32_t>(Slots + Index) || !ZeroCRCs.insert(Field).second)
+          return false;
+        continue;
+      }
+      if (Index % 8 || Field % 8 || Info != llvm::ELF::R_AARCH64_RELATIVE)
+        return false;
       const auto Prior = readLE<uint64_t>(Slots + Index);
       auto *Dest = Values.data() + Index;
       if (Value == InvalidVA || (Prior && Prior != Value) ||
@@ -360,7 +380,28 @@ struct Tables {
       llvm::support::endian::write64le(Dest, Value);
       --Remaining;
     }
-    return Remaining == 0;
+    if (Remaining)
+      return false;
+    if (InlineCRC) {
+      // Linux v4.14 include/linux/export.h: a .long can also be a signed
+      // reference under MODULE_REL_CRCS. Only accept direct CRCs from a
+      // versioned kernel with a readable, consistent embedded configuration.
+      auto Config = readLinuxKernelConfig(Image);
+      if (!Config) {
+        llvm::consumeError(Config.takeError());
+        return false;
+      }
+      if (!*Config || (*Config)->Options.lookup("CONFIG_MODVERSIONS") != "y")
+        return false;
+      const auto &Options = (*Config)->Options;
+      auto Relative = Options.find("CONFIG_MODULE_REL_CRCS");
+      if (Relative != Options.end() && Relative->second != "n")
+        return false;
+      std::copy(Slots + Relocated, Slots + Values.size(),
+                Values.begin() + Relocated);
+      Layout.InlineArm64CRC = true;
+    }
+    return true;
   }
 
   std::vector<LinuxKernelExport>

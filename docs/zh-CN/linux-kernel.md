@@ -71,9 +71,11 @@ JSON 的 `linux_boot` 或 `linux_module` 给出压缩类型、存储载荷在原
 
 核实的函数名也可用于 `cfg --func`、`disasm --func`、`hex --addr`、`xrefs --addr`、普通反编译与快速反编译。对显式指定且尚无名称的入口，优先采用唯一的已核实导出名。没有对应导出时，才会采用唯一的已核实定义名。若多个导出指向同一地址，仍保留按地址生成的名称。
 
-旧版 arm64 内核（如 Android 3.18）的导出记录可使用[两个绝对指针](https://github.com/torvalds/linux/blob/v3.18/include/linux/export.h)。装载器按已验证的 `_text` 链接地址将两个指针换算到当前镜像。导出值可以指向启动内存范围内的零填充区，名称必须位于文件中有实际字节的字符串池。这种记录没有命名空间。若带 CRC，每个值占一个高 32 位为零的 64 位槽。如果指针和相对偏移两种解释都成立，则拒绝该表。
+旧版 arm64 内核（如 Android 3.18）的导出记录可使用[两个绝对指针](https://github.com/torvalds/linux/blob/v3.18/include/linux/export.h)。装载器按已验证的 `_text` 链接地址将两个指针换算到当前镜像。导出值可以指向启动内存范围内的零填充区，名称必须位于文件中有实际字节的字符串池。这种记录没有命名空间。3.18 内核若带 CRC，每个值占一个高 32 位为零的 64 位槽。如果指针和相对偏移两种解释都成立，则拒绝该表。
 
 部分 Android 4.4、4.9 内核的导出槽位在文件中为零。NeverD 会核对 `__relocate_kernel` 或 `__primary_switch` 中的 [arm64 早期重定位循环](https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/head.S)、表偏移和长度，并通过 kallsyms 验证链接地址。对于相邻的普通表和 GPL 表，查询只在临时副本中填充各槽位。每个指针和每个 64 位版本槽都必须恰好对应一条 `R_AARCH64_RELATIVE`，CRC 为零时也一样。缺失、重叠、重复或与原有值冲突都会让两张表一起失效。查询不会改写镜像，内核执行还会单独验证其余启动重定位。
+
+较新的内核可以把需要重定位的 64 位指针对与 [32 位 CRC 槽](https://github.com/torvalds/linux/blob/v4.14/include/linux/export.h) 配合使用。查询这种布局会读取内嵌配置。两张表都必须每个导出对应一个 32 位值，`CONFIG_MODVERSIONS=y` 且未启用 `CONFIG_MODULE_REL_CRCS`。直接读取槽内的 CRC。若槽位有 `R_AARCH64_ABS32`，只接受一条符号索引、加数和原值全为零的记录。配置缺失、损坏或使用相对 CRC 引用时，不解析这种布局。
 
 部分 Linux 6.1 及更新的内核只保留文本符号。确认内核版本和只读区间后，装载器会查找两段按名称排序的 PREL32 导出表、逐项对应的 CRC 以及连续的字符串池。两段都要有独立文本标签印证。如果证据不足、有多组候选，或镜像明确给出的边界损坏，就不据此绑定符号。
 

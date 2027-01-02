@@ -9,7 +9,9 @@
 
 #include "../web/NativeFixture.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/CRC.h"
 
 #include <string>
 
@@ -29,6 +31,21 @@ inline std::string bzImage(llvm::StringRef Payload, bool Wide = true) {
   Out += Payload.str();
   Out.resize((Out.size() + 15) & ~size_t(15));
   return Out;
+}
+
+// A stored deflate block lets the marker text occur literally within the
+// member, independently of the loader's gzip implementation.
+inline std::string embeddedConfig(llvm::StringRef Text) {
+  using web::test::nativePut;
+  auto Member = llvm::fromHex("1f8b08000000000000ff0100000000");
+  nativePut(Member, 11, Text.size(), 2);
+  nativePut(Member, 13, ~Text.size(), 2);
+  Member.append(Text.str());
+  Member.resize(Member.size() + 8);
+  nativePut(Member, Member.size() - 8,
+            llvm::crc32(llvm::arrayRefFromStringRef(Text)), 4);
+  nativePut(Member, Member.size() - 4, Text.size(), 4);
+  return "IKCFG_ST" + Member + "IKCFG_ED";
 }
 
 } // namespace neverd::linux_test

@@ -10,6 +10,7 @@
 
 #include "../../lib/loader/AArch64LinuxKallsyms.h"
 #include "../web/NativeFixture.h"
+#include "LinuxBootFixture.h"
 #include "gtest/gtest.h"
 
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -654,6 +655,90 @@ TEST(LinuxKernelExports, Arm64RelocatedPairsNeedEveryValueNameAndCRC) {
   EXPECT_TRUE(linuxKernelExports(Image).empty());
   Meta->BootRelocations = {Base + 0x300, 0};
   EXPECT_TRUE(linuxKernelExports(Image).empty());
+}
+
+TEST(LinuxKernelExports, Arm64InlineVersionsNeedDirectCRCConfiguration) {
+  std::string B(0x500, 0);
+  nativePut(B, 0, 0x14000010, 4);
+  nativePut(B, 16, 0x2000, 8);
+  nativePut(B, 56, 0x644d5241, 4);
+  nativePut(B, 0x220, 0xb678366f, 4);
+  nativePut(B, 0x224, 0x88, 4);
+  B.replace(0x228, 11, "alpha\0zeta\0", 11);
+  constexpr uint64_t Pointers[] = {0x100, 0x228, 0x180, 0x22e};
+  for (size_t I = 0; I < std::size(Pointers); ++I) {
+    nativePut(B, 0x300 + I * 24, ARMBase + 0x200 + 8 * I, 8);
+    nativePut(B, 0x308 + I * 24, llvm::ELF::R_AARCH64_RELATIVE, 8);
+    nativePut(B, 0x310 + I * 24, ARMBase + Pointers[I], 8);
+  }
+  BinaryImage Image;
+  Image.Base = 0;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  auto &S = Image.addSegment("Image", 0, 0x2000);
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->ReadOnlyData = {0x200, 0x300};
+  Meta->LinkedTextBase = ARMBase;
+  Meta->BootRelocations = {0x300, 4 * 24};
+  Meta->ExportBoundaries = {
+      {"__start___ksymtab", 0x200},     {"__stop___ksymtab", 0x210},
+      {"__start___ksymtab_gpl", 0x210}, {"__stop___ksymtab_gpl", 0x220},
+      {"__start___kcrctab", 0x220},     {"__stop___kcrctab", 0x224},
+      {"__start___kcrctab_gpl", 0x224}, {"__stop___kcrctab_gpl", 0x228}};
+  Image.AArch64LinuxKernel = Meta;
+  const auto Read = [&](const std::string &Tail) {
+    auto File = B + Tail;
+    Image.Raw.assign(File.begin(), File.end());
+    S.Data.assign(File.begin(), File.end());
+    S.FileSz = S.Data.size();
+    return linuxKernelExports(Image);
+  };
+  const std::string Config =
+      "CONFIG_ARM64=y\nCONFIG_IKCONFIG=y\nCONFIG_MODULES=y\n";
+  const std::string Versioned = Config + "CONFIG_MODVERSIONS=y\n";
+  const auto Direct = linux_test::embeddedConfig(Versioned);
+  for (const auto &Tail :
+       {Direct, linux_test::embeddedConfig(
+                    Versioned + "# CONFIG_MODULE_REL_CRCS is not set\n")}) {
+    const auto Entries = Read(Tail);
+    ASSERT_EQ(Entries.size(), 2u);
+    EXPECT_EQ(Entries[0].Name, "alpha");
+    EXPECT_EQ(Entries[0].Version, 0xb678366fu);
+    EXPECT_EQ(Entries[1].Name, "zeta");
+    EXPECT_EQ(Entries[1].Version, 0x88u);
+  }
+  EXPECT_TRUE(Read("").empty());
+  EXPECT_TRUE(Read(Direct + Direct).empty());
+  EXPECT_TRUE(Read(linux_test::embeddedConfig(Config)).empty());
+  EXPECT_TRUE(
+      Read(linux_test::embeddedConfig(Versioned + "CONFIG_MODULE_REL_CRCS=y\n"))
+          .empty());
+  Meta->ExportBoundaries["__stop___kcrctab"] += 4;
+  EXPECT_TRUE(Read(Direct).empty());
+  Meta->ExportBoundaries["__stop___kcrctab"] -= 4;
+  nativePut(B, 0x360, ARMBase + 0x220, 8);
+  nativePut(B, 0x368, llvm::ELF::R_AARCH64_RELATIVE, 8);
+  Meta->BootRelocations.second += 24;
+  EXPECT_TRUE(Read(Direct).empty());
+  nativePut(B, 0x360, ARMBase + 0x224, 8);
+  nativePut(B, 0x368, llvm::ELF::R_AARCH64_ABS32, 8);
+  EXPECT_TRUE(Read(Direct).empty()); // nonzero stored value
+  nativePut(B, 0x224, 0, 4);
+  const auto Weak = Read(Direct);
+  ASSERT_EQ(Weak.size(), 2u);
+  EXPECT_EQ(Weak[1].Version, 0u);
+  nativePut(B, 0x370, 1, 8);
+  EXPECT_TRUE(Read(Direct).empty());
+  nativePut(B, 0x370, 0, 8);
+  nativePut(B, 0x368, (uint64_t(1) << 32) | llvm::ELF::R_AARCH64_ABS32, 8);
+  EXPECT_TRUE(Read(Direct).empty());
+  nativePut(B, 0x368, llvm::ELF::R_AARCH64_ABS32, 8);
+  nativePut(B, 0x360, ARMBase + 0x225, 8);
+  EXPECT_TRUE(Read(Direct).empty());
+  nativePut(B, 0x360, ARMBase + 0x224, 8);
+  std::copy_n(B.data() + 0x360, 24, B.data() + 0x378);
+  Meta->BootRelocations.second += 24;
+  EXPECT_TRUE(Read(Direct).empty());
 }
 
 TEST(LinuxKernelExports, Arm64AbsolutePairsUseTheLinkedTextAndBootSize) {
