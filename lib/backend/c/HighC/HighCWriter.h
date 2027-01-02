@@ -323,6 +323,25 @@ public:
   floatToIntegerConversion(const HighExpr &E) const;
   bool MayHaveCursorBase = false;
   void collectImageObjects(const std::vector<HighFunc> &Funcs);
+  /// A whole-function publication through an otherwise untyped image slot.
+  /// The layout is sorted for its declaration, the writes for execution.
+  struct PublishedRecord {
+    const HighFunc *Function = nullptr;
+    va_t Slot = 0;
+    struct Field {
+      uint16_t Bytes;
+      const HighStmt *Store;
+      const HighStmt *Read;
+      std::optional<uint64_t> Link;
+    };
+    std::map<uint64_t, Field> Layout;
+    std::vector<uint64_t> Order;
+    size_t End = 0;
+  };
+  std::optional<PublishedRecord> Published;
+  void preparePublishedRecord(const HighFunc &F);
+  bool writePublishedRecord(const HighFunc &F, size_t End, int Indent);
+
   void writeImageObjects();
   std::map<std::pair<const HighFunc *, const HighExpr *>, std::string>
       OriginalMemoryBases;

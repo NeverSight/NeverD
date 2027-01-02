@@ -1416,6 +1416,265 @@ static bool plainScalarCarrier(HighCWriter &W, const HighExpr &E,
          !W.placeVarText(E, 0) && !W.frameSlotVarText(E);
 }
 
+// A factory result can be published through one image word, then read
+// back separately to initialize each field. A link to another initialized
+// field identifies their common base. Preserve the publication and each
+// subsequent read: no allocator signature or non-alias fact is implied.
+namespace {
+using PublishedRecord = HighCWriter::PublishedRecord;
+
+static std::optional<PublishedRecord> publishedRecord(HighCWriter &W,
+                                                      const HighFunc &F) {
+  const auto &Body = F.Body;
+  if (Body.size() < 5 || !W.Opts.Image || W.Opts.TheArch != Arch::X64 ||
+      W.Opts.Format != BinaryFormat::ELF || !W.Opts.Image->is64Bit() ||
+      !W.Opts.UseUnalignedPointers || !F.Params.empty() || F.IsVariadic ||
+      F.SourceTypeHint || F.AnalysisOnly ||
+      Body.back().Kind != StmtKind::Return || Body.back().RetVal ||
+      !Body.back().CxxContinuationReturnTargets.empty() ||
+      !(F.ReturnsNoValue ||
+        (F.ReturnType && F.ReturnType->Kind == NdTypeKind::Void)))
+    return {};
+  constexpr unsigned Word = sizeof(uint64_t);
+  auto Plain = [](const HighStmt &S) {
+    return !S.KeepsName && !S.AbnormalExit && !S.LeavesTry && !S.IsPhiCopy &&
+           !S.ObservedStore && S.MemoryOrdering == NdMemoryOrdering::None &&
+           S.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  };
+  auto Integer = [](const HighExpr &E, unsigned Size) {
+    return E.Type && E.Type->Kind == NdTypeKind::Int && E.Type->Size == Size &&
+           !E.Type->IsEnum;
+  };
+  auto Carrier = [&](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && Plain(S) && S.Dst &&
+           S.Dst->Kind == ExprKind::Var &&
+           (S.Dst->Var.Kind == MedVar::Temp ||
+            S.Dst->Var.Kind == MedVar::Reg) &&
+           S.Val && Integer(*S.Dst, Word) && Integer(*S.Val, Word);
+  };
+  auto Store = [&](const HighStmt &S) {
+    return S.Kind == StmtKind::Store && Plain(S) && S.StoreAddr && S.StoreVal &&
+           S.StoreVal->Type;
+  };
+  const auto &Make = Body[0], &Publish = Body[1];
+  if (!Carrier(Make) || Make.Val->Kind != ExprKind::Call ||
+      Make.Val->IsIndirectCall || Make.Val->IsTailCall ||
+      Make.Val->SourceCallHint || Make.Val->IntrinsicId != Intrinsic::None ||
+      isNoreturnCallExpr(*Make.Val) || !Store(Publish) ||
+      Publish.StoreAddr->Kind != ExprKind::Const ||
+      !Make.Dst->structuralEq(*Publish.StoreVal))
+    return {};
+  using Provenance = ConstantAddressProvenance;
+  if (Publish.StoreAddr->ConstProvenance == Provenance::CodeAddress ||
+      Publish.StoreAddr->ConstProvenance == Provenance::AddressFragment)
+    return {};
+  const auto Address = W.constAddress(*Publish.StoreAddr);
+  if (!Address || *Address % Word ||
+      W.Opts.Image->hasBytePatchIn(*Address, Word))
+    return {};
+  auto Literal = [](const HighExpr &V) {
+    return V.Kind == ExprKind::Const && V.Type &&
+           V.Type->Kind == NdTypeKind::Int &&
+           (V.ConstProvenance == Provenance::Unknown ||
+            V.ConstProvenance == Provenance::Scalar) &&
+           V.AddressOwnerVA == InvalidVA;
+  };
+  // Only a size or a count and size. These words bound the view,
+  // never the size of the allocation or the bytes actually stored.
+  const auto &Args = Make.Val->Operands;
+  if (Args.empty() || Args.size() > 2)
+    return {};
+  uint64_t Span = 1;
+  for (const auto &E : Args) {
+    if (!Literal(*E) || !E->ConstVal ||
+        E->ConstVal > std::numeric_limits<int32_t>::max() / Span)
+      return {};
+    Span *= E->ConstVal;
+  }
+  auto Read = [&](const HighExpr &E) {
+    return E.Kind == ExprKind::Load && Integer(E, Word) &&
+           !E.SourceObservedLoad &&
+           E.MemoryOrdering == NdMemoryOrdering::None &&
+           E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           E.Operands.size() == 1 &&
+           E.Operands.front()->structuralEq(*Publish.StoreAddr);
+  };
+  auto Member = [&](const HighExpr &E,
+                    const HighStmt *Captured) -> std::optional<uint64_t> {
+    auto Base = [&](const HighExpr &B) {
+      return Captured ? B.structuralEq(*Captured->Dst) : Read(B);
+    };
+    if (Base(E))
+      return 0;
+    if (E.Kind == ExprKind::BinOp && Integer(E, Word) &&
+        E.Op == NdOp::INT_ADD && E.Operands.size() == 2 &&
+        Base(*E.Operands[0]) && Literal(*E.Operands[1]))
+      return E.Operands[1]->ConstVal;
+    return {};
+  };
+  PublishedRecord Plan;
+  Plan.Function = &F;
+  Plan.Slot = *Address;
+  bool HasLink = false;
+  size_t I = 2;
+  while (I < Body.size() - 1) {
+    const HighStmt *Capture = nullptr;
+    if (Carrier(Body[I]) && Read(*Body[I].Val))
+      Capture = &Body[I++];
+    const auto &S = Body[I];
+    if (!Store(S)) {
+      if (Capture)
+        return {};
+      break;
+    }
+    auto At = Member(*S.StoreAddr, nullptr);
+    const uint16_t Bytes = S.StoreVal->Type->Size;
+    if (!At || *At >= Span || Bytes > Span - *At ||
+        (Bytes != 1 && Bytes != 2 && Bytes != 4 && Bytes != Word) ||
+        !Integer(*S.StoreVal, Bytes))
+      return {};
+    std::optional<uint64_t> Link;
+    if (Capture || !Literal(*S.StoreVal)) {
+      Link = Member(*S.StoreVal, Capture);
+      if (!Link || *Link == *At || Bytes != Word)
+        return {};
+      HasLink = true;
+    } else if (S.StoreVal->ConstVal)
+      return {};
+    if (!Plan.Layout
+             .emplace(*At, PublishedRecord::Field{Bytes, &S, Capture, Link})
+             .second)
+      return {};
+    Plan.Order.push_back(*At);
+    ++I;
+  }
+  if (!HasLink || !Plan.Layout.count(0))
+    return {};
+  Plan.End = I;
+  // A compiler register scrub can stand between the initialization
+  // and RET. It is not another observer of either private value.
+  for (; I < Body.size() - 1; ++I) {
+    const auto &S = Body[I];
+    if ((S.Kind != StmtKind::Assign && S.Kind != StmtKind::ExprStmt) ||
+        !S.Val || S.Val->Kind != ExprKind::Call ||
+        (S.Val->IntrinsicId != Intrinsic::X87ReadControl &&
+         S.Val->IntrinsicId != Intrinsic::X87LoadConstant))
+      return {};
+  }
+  uint64_t End = 0;
+  for (const auto &[At, Field] : Plan.Layout) {
+    if (At < End || (Field.Link && !Plan.Layout.count(*Field.Link)))
+      return {};
+    End = At + Field.Bytes;
+  }
+  if (End != Span)
+    return {};
+  return Plan;
+}
+} // namespace
+
+void HighCWriter::preparePublishedRecord(const HighFunc &F) {
+  auto Plan = publishedRecord(*this, F);
+  if (!Plan)
+    return;
+  const auto It = ImageObjects.find(Plan->Slot);
+  if (It == ImageObjects.end() || imageBackingAddress(Plan->Slot))
+    return;
+  auto &Obj = It->second;
+  const auto &Img = *Opts.Image;
+  const auto *Segment = Img.getSegmentFor(Plan->Slot);
+  if (DataSymbolBindings->count(Plan->Slot) || !Obj.Written || !Obj.Type ||
+      Obj.Type->Kind != NdTypeKind::Int || Obj.Type->Size != sizeof(uint64_t) ||
+      Obj.Type->IsEnum || Obj.Declared || Obj.DebugType ||
+      !Obj.Symbol.empty() || !Obj.Header.empty() || Obj.UsesOriginalAddress ||
+      Obj.CallSlot || Obj.AddressTaken || Obj.AtomicBytes ||
+      Obj.HoldsPointers || Obj.NeedsEnclosingStorage || Obj.IndexedBytes ||
+      Obj.String || Obj.PointsTo || Obj.ArrayBytes || Obj.WalkedBytes ||
+      Obj.AlignedBytes || Obj.MemoryWidths.size() != 1 ||
+      !Obj.MemoryWidths.count(sizeof(uint64_t)) || !Segment ||
+      !Segment->isWritable() || Segment->isExecutable() ||
+      Img.CodePtrRelocSlots.count(Plan->Slot) ||
+      Img.DataPtrRelocSlots.count(Plan->Slot) ||
+      imageObjectInitializer(Plan->Slot, Obj))
+    return;
+  Obj.Type = NdType::makePtr(NdType::makeVoid());
+  Published = std::move(Plan);
+}
+
+bool HighCWriter::writePublishedRecord(const HighFunc &F, size_t End,
+                                       int Indent) {
+  const auto &Plan = Published;
+  if (!Plan || Plan->Function != &F ||
+      (Plan->End != End && (End != F.Body.size() || Plan->End + 1 != End)))
+    return false;
+  const auto &Slot = ImageObjects.at(Plan->Slot).Name;
+  if (Slot.empty() || DeclaredCNames.count(Slot))
+    return false;
+  const auto &Make = F.Body[0], &Publish = F.Body[1];
+  if (knownVoidCall(*Make.Val) || !DeferredUnknownFlags.empty() ||
+      !LeaveTargets.empty() || !SEHLandingsBehind.empty() || FinallyTest)
+    return false;
+  if (stmtHiddenFromC(Make) || stmtHiddenFromC(Publish) ||
+      stmtSuppressedAsDead(Make) || stmtSuppressedAsDead(Publish) ||
+      !plainScalarCarrier(*this, *Make.Dst, sizeof(uint64_t)) ||
+      Analysis.OmittedCallResults.count(&Make))
+    return false;
+  for (const auto &[Offset, Field] : Plan->Layout)
+    if (stmtSuppressedAsDead(*Field.Store) || stmtHiddenFromC(*Field.Store) ||
+        BitFieldStatements.count(Field.Store) ||
+        (Field.Read && !stmtHiddenFromC(*Field.Read)))
+      return false;
+  const std::string Tag = "record_" + llvm::utohexstr(Plan->Slot);
+  auto Out = [&](unsigned Extra = 0) -> auto & {
+    emitIndent(Indent + Extra);
+    return OS;
+  };
+  // The image provides the storage. State its pointer type here too:
+  // the record is a view local to this initializer, not a unit type.
+  Out() << "extern void *" << Slot << ";\n";
+  Out() << "struct __attribute__((packed, may_alias)) " << Tag << " {\n";
+  uint64_t Written = 0;
+  for (const auto &[At, Field] : Plan->Layout) {
+    if (At > Written)
+      Out(1) << "uint8_t gap_" << llvm::utohexstr(Written) << "["
+             << (At - Written) << "];\n";
+    if (Field.Link)
+      Out(1) << "void *";
+    else
+      Out(1) << "uint" << (Field.Bytes * 8) << "_t ";
+    OS << "field_" << llvm::utohexstr(At) << ";\n";
+    Written = At + Field.Bytes;
+  }
+  Out() << "};\n";
+  writeMappedStmt(Publish, [&] {
+    Out() << Slot << " = (void *)(uintptr_t)(";
+    writeMappedStmt(Make, [&] { OS << exprStr(*Make.Val); });
+    OS << ");\n";
+  });
+  auto Member = [&](uint64_t Offset) {
+    return "((struct " + Tag + " *)" + Slot + ")->field_" +
+           llvm::utohexstr(Offset);
+  };
+  for (const auto At : Plan->Order) {
+    const auto &Field = Plan->Layout.at(At);
+    writeMappedStmt(*Field.Store, [&] {
+      Out() << Member(At) << " = ";
+      if (Field.Link) {
+        auto Value = [&] { OS << "&" << Member(*Field.Link); };
+        if (Field.Read)
+          writeMappedStmt(*Field.Read, Value);
+        else
+          Value();
+      } else
+        OS << "0";
+      OS << ";\n";
+    });
+  }
+  if (Plan->End < End)
+    writeStmt(F.Body.back(), Indent);
+  return true;
+}
+
 static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
   while (!Body.empty()) {
     const auto &S = Body.back();
@@ -6034,12 +6293,15 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
                                   FunctionBody ? 0 : EmittingAddr);
   if (End > Stmts.size())
     End = Stmts.size();
-  const bool CanCloseFunction =
-      FunctionBody && !First && End == Stmts.size() && EmitFunctionWrapper &&
-      GotoTargetUses.empty() && GotoTargets.empty() && !currentVaStart() &&
-      IndirectReturnName.empty() && !FinallyReturns && !InCxxCleanupBody &&
-      !InEHClauseBody && !GoLowered && ItaniumInvokes.empty() &&
-      MsvcInvokes.empty() && SEHLandings.empty();
+  const bool TopLevel =
+      FunctionBody && !First && EmitFunctionWrapper && GotoTargetUses.empty() &&
+      GotoTargets.empty() && !currentVaStart() && IndirectReturnName.empty() &&
+      !FinallyReturns && !InCxxCleanupBody && !InEHClauseBody && !GoLowered &&
+      ItaniumInvokes.empty() && MsvcInvokes.empty() && SEHLandings.empty();
+  if (Published && TopLevel && InferredVoid &&
+      writePublishedRecord(*CurrentFunc, End, Indent))
+    return nullptr;
+  const bool CanCloseFunction = TopLevel && End == Stmts.size();
   const auto *FinalJoin = CanCloseFunction ? finalJoinControl(Stmts) : nullptr;
   std::optional<llvm::SaveAndRestore<bool>> Direct;
   if (FinalJoin && canInlineGuardWord() && directThreadWord(*this, *FinalJoin))

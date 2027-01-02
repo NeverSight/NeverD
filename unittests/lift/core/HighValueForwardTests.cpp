@@ -2136,6 +2136,138 @@ int main(void) {
   EXPECT_EQ(llvm::StringRef(Print(G)).count("close("), 2u);
 }
 
+TEST(HighValueForward, PublishedRecordLinksToItsOwnField) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.LoadsAtLinkAddress = true;
+  constexpr va_t Slot = 0x6000;
+  auto &Data = Image.Segments.emplace_back();
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 64;
+  Data.Data.resize(64);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  auto Word = NdType::makeInt(8, true);
+  auto Address = [&] {
+    auto E = constant(Slot);
+    E->ConstProvenance = ConstantAddressProvenance::DataAddress;
+    return E;
+  };
+  auto Read = [&] { return HighExpr::makeLoad(Address(), Word); };
+  auto Field = [&](unsigned Offset) {
+    return op(NdOp::INT_ADD, Read(), constant(Offset));
+  };
+  auto Create =
+      HighExpr::makeCall("new_owner", 0x2200, {constant(2), constant(16)});
+  Create->Type = Word;
+  auto F =
+      function("reset_owner",
+               {assign(local(3), Create), store(Address(), local(3)),
+                store(Field(16), constant(0)), assign(local(4), Read()),
+                store(Field(24), op(NdOp::INT_ADD, local(4), constant(16))),
+                store(Read(), HighExpr::makeConst(0, 4)), result(nullptr)});
+  F.Params.clear();
+  F.ReturnsNoValue = true;
+  F.ReturnType = NdType::makeVoid();
+  auto Print = [&](const HighFunc &Body, CSourceMap *Map = nullptr) {
+    std::string S;
+    llvm::raw_string_ostream OS(S);
+    CEmitterOptions O;
+    O.Image = &Image;
+    O.TheArch = Image.Arch;
+    O.Format = Image.Format;
+    O.SourceMap = Map;
+    EXPECT_TRUE(HighCEmitter().emit({Body}, OS, O));
+    return S;
+  };
+  HighSourceMap Sources;
+  va_t AddressOfWrite = 0x1060;
+  for (auto &S : F.Body) {
+    if (S.Kind == StmtKind::Return)
+      break;
+    S.Addr = AddressOfWrite++;
+    Sources.push_back(observeHighStatement(F.Entry, {S.Addr, 1}, S));
+  }
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  auto C = Print(F, &Map);
+  SCOPED_TRACE(C);
+  ASSERT_NE(C.find("->field_18 = &"), std::string::npos);
+  EXPECT_NE(C.find("->field_10 = 0;"), std::string::npos);
+  EXPECT_NE(C.find("->field_0 = 0;"), std::string::npos);
+  EXPECT_EQ(C.find("int64_t t3;"), std::string::npos);
+  for (va_t At = 0x1060; At < AddressOfWrite; ++At) {
+    bool Found = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Found |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Found) << At;
+  }
+  compileAndRun(C + R"(
+#include <string.h>
+static uint8_t data[34];
+static int calls;
+int64_t new_owner(uint64_t objects, uint64_t size){
+ if(objects!=2 || size!=16 || ++calls!=1)__builtin_trap();
+ return (uintptr_t)(data+1);
+}
+int main(void) {
+ memset(data,0xA9,sizeof(data));
+ reset_owner();
+ void *link;
+ memcpy(&link,data+25,sizeof(link));
+ if(calls!=1 || link!=(void *)(data+17))return 1;
+ for(int i=0;i<34;++i) {
+   if(i>=25 && i<33) continue;
+   if(data[i]!=((i>=1 && i<5)||(i>=17 && i<25)?0:0xA9))return 2;
+ }
+ return 0;
+}
+)");
+  auto Reject = [&](const HighFunc &G) {
+    EXPECT_EQ(Print(G).find("->field_18 = &"), std::string::npos);
+  };
+  auto Part = F;
+  Part.Body[4].StoreVal = op(NdOp::INT_ADD, local(4), constant(17));
+  Reject(Part);
+  auto Overlap = F;
+  Overlap.Body.insert(Overlap.Body.begin() + 3, store(Field(14), constant(0)));
+  Reject(Overlap);
+  auto Cross = F;
+  Cross.Body[3].Val = HighExpr::makeLoad(constant(Slot + 8), Word);
+  Reject(Cross);
+  auto Ordered = F;
+  Ordered.Body[4].ObservedStore = true;
+  Reject(Ordered);
+  auto Escape = F;
+  Escape.Body.insert(Escape.Body.end() - 1, store(Field(8), local(3)));
+  Reject(Escape);
+  auto Observed = F;
+  Observed.Body[3].Val = Read();
+  Observed.Body[3].Val->SourceObservedLoad = true;
+  Reject(Observed);
+  auto Changed = F;
+  Changed.Body[2].StoreVal = constant(1);
+  Reject(Changed);
+  auto Short = F;
+  Short.Body[0].Val =
+      HighExpr::makeCall("new_owner", 0x2200, {constant(1), constant(28)});
+  Short.Body[0].Val->Type = Word;
+  Reject(Short);
+  auto Relocated = F;
+  Relocated.Body[4].StoreVal = op(NdOp::INT_ADD, local(4), constant(16));
+  Relocated.Body[4].StoreVal->Operands.back()->ConstProvenance =
+      ConstantAddressProvenance::DataAddress;
+  Reject(Relocated);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable |
+               SegmentFlags::Executable;
+  Reject(F);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.front() = 1;
+  Reject(F);
+}
+
 TEST(HighValueForward, CheckedScanKeepsEveryRejectionAndItsDirection) {
   auto Word = NdType::makeInt(8, true);
   auto Choose = [](ExprPtr C, std::vector<HighStmt> Yes,
