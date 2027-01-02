@@ -46,6 +46,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <set>
@@ -3981,6 +3982,195 @@ TEST(SysVCallContract, AVariadicPrologueSpillReadsNoParameter) {
     ASSERT_FALSE(Body.empty()) << Source;
     EXPECT_NE(Body.find("wrapper(arg0)"), std::string::npos) << Body;
     EXPECT_EQ(Body.find("unknown"), std::string::npos) << Body;
+  }
+}
+
+enum class ListCase {
+  Intact,
+  WrongCount,
+  WrongOverflow,
+  WrongSave,
+  MissingWord,
+  PartialOverwrite,
+  ThroughArgument,
+  OnlyOffsets,
+  Overlap,
+  Reordered
+};
+
+static std::vector<uint8_t> integerListBody(ListCase K) {
+  std::vector<uint8_t> Code = {0x48, 0x83, 0xec, 0x58,        // sub rsp, 88
+                               0x48, 0x89, 0x4c, 0x24, 0x38,  // [rsp+56] = rcx
+                               0x4c, 0x89, 0x44, 0x24, 0x40,  // [rsp+64] = r8
+                               0x4c, 0x89, 0x4c, 0x24, 0x48}; // [rsp+72] = r9
+  if (K == ListCase::MissingWord)
+    Code[13] = 0x50;
+  if (K == ListCase::PartialOverwrite)
+    llvm::append_range(Code, std::array<uint8_t, 5>{0xc6, 0x44, 0x24, 0x39, 0});
+  const std::vector<uint8_t> Start = {
+      0x48,
+      0x8d,
+      0x44,
+      0x24,
+      uint8_t(K == ListCase::WrongOverflow ? 0x68 : 0x60), // entry SP+8
+      0xc7,
+      0x04,
+      0x24,
+      uint8_t(K == ListCase::WrongCount ? 0x10 : 0x18),
+      0,
+      0,
+      0, // gp_offset
+      0x48,
+      0x89,
+      0x44,
+      0x24,
+      0x08, // overflow_arg_area
+      0x48,
+      0x8d,
+      0x44,
+      0x24,
+      uint8_t(K == ListCase::WrongSave ? 0x28 : 0x20), // register base
+      0x48,
+      0x89,
+      0x44,
+      uint8_t(K == ListCase::ThroughArgument ? 0x27 : 0x24),
+      0x10}; // reg_save_area
+  if (K == ListCase::Reordered) {
+    Code.insert(Code.end(), Start.begin(), Start.begin() + 5);
+    Code.insert(Code.end(), Start.begin() + 12, Start.begin() + 17);
+    Code.insert(Code.end(), Start.begin() + 5, Start.begin() + 12);
+    Code.insert(Code.end(), Start.begin() + 17, Start.end());
+  } else
+    llvm::append_range(Code, Start);
+  if (K == ListCase::Overlap) {
+    // Move all saves and the register base down by 16 bytes. The
+    // relative offsets still agree but the list now aliases the area.
+    for (unsigned Offset : {8u, 13u, 18u, 40u})
+      Code[Offset] -= 16;
+  }
+  if (K == ListCase::OnlyOffsets)
+    Code.resize(Code.size() - 5);
+  llvm::append_range(Code,
+                     std::array<uint8_t, 11>{0x89, 0xd0, 0x01, 0xf8, 0x01,
+                                             0xf0, // edx + edi + esi
+                                             0x48, 0x83, 0xc4, 0x58, 0xc3});
+  return Code;
+}
+
+TEST(SysVCallContract, AnIntegerListIdentifiesItsRegisterSaveArea) {
+  for (ListCase K :
+       {ListCase::Intact, ListCase::WrongCount, ListCase::WrongOverflow,
+        ListCase::WrongSave, ListCase::MissingWord, ListCase::PartialOverwrite,
+        ListCase::ThroughArgument, ListCase::OnlyOffsets, ListCase::Overlap,
+        ListCase::Reordered}) {
+    SCOPED_TRACE(int(K));
+    const auto Img = makeImportImage(integerListBody(K), {{Text, "args"}}, {});
+    llvm::LLVMContext Ctx;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text};
+    const auto R = Pipeline().run(Img, Ctx, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    const auto It = R.CallEntryReadGPRs.find(Text);
+    ASSERT_NE(It, R.CallEntryReadGPRs.end());
+    EXPECT_NE(It->second[x86reg::RDX / 8], 0);
+    if (K != ListCase::Intact) {
+      EXPECT_FALSE(R.CallVariadicFrom.count(Text));
+      EXPECT_NE(It->second[x86reg::R9 / 8], 0);
+      continue;
+    }
+    EXPECT_EQ(It->second[x86reg::RCX / 8], 0);
+    EXPECT_EQ(It->second[x86reg::R8 / 8], 0);
+    EXPECT_EQ(It->second[x86reg::R9 / 8], 0);
+    const auto First = R.CallVariadicFrom.find(Text);
+    ASSERT_NE(First, R.CallVariadicFrom.end());
+    EXPECT_EQ(First->second, 3);
+  }
+}
+
+TEST(SysVCallContract, ALocalPLTJumpPreservesAnOpenIntegerSuffix) {
+  constexpr va_t Stub = Text + 0x40, Target = Text + 0x80, Slot = 0x403000;
+  enum class Case {
+    Local,
+    NoRelocation,
+    DataConflict,
+    NoPLT,
+    PatchedSlot,
+    Incomplete
+  };
+  for (Case K : {Case::Local, Case::NoRelocation, Case::DataConflict,
+                 Case::NoPLT, Case::PatchedSlot, Case::Incomplete}) {
+    SCOPED_TRACE(int(K));
+    std::vector<uint8_t> Code(0x100, 0xcc);
+    put(Code, Text,
+        {0xbf, 1, 0, 0,    0, 0xbe, 2, 0, 0,    0,    0xba, 3,
+         0,    0, 0, 0xb9, 9, 0,    0, 0, 0x31, 0xc0, 0xe8}); // four integer
+                                                              // arguments, no
+                                                              // vectors
+    put(Code, Text + 23, rel32(Text + 27, Stub));
+    put(Code, Text + 27, {0xc3});
+    put(Code, Stub,
+        {0xf3, 0x0f, 0x1e, 0xfa, 0xf2, 0xff,
+         0x25}); // endbr64; bnd jmp [rip+...]
+    put(Code, Stub + 7, rel32(Stub + 11, Slot));
+    put(Code, Target,
+        integerListBody(K == Case::Incomplete ? ListCase::OnlyOffsets
+                                              : ListCase::Intact));
+    auto Img = makeImportImage(std::move(Code),
+                               {{Text, "caller"}, {Target, "read_words"}}, {});
+    auto AddCode = [&](const char *Name, va_t VA, size_t Size) {
+      auto &Sec = Img.Sections.emplace_back();
+      Sec.Name = Name;
+      Sec.VA = VA;
+      Sec.Size = Sec.FileSz = Size;
+      Sec.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    };
+    AddCode(".text", Text, Stub - Text);
+    AddCode(K == Case::NoPLT ? ".text" : ".plt.got", Stub, 16);
+    AddCode(".text.words", Target, 0x80);
+    if (K == Case::PatchedSlot)
+      Img.BytePatchRanges.emplace_back(Slot, 1);
+    auto &Got = Img.Segments.emplace_back();
+    Got.VA = Slot;
+    Got.Size = Got.FileSz = 8;
+    Got.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Got.Name = ".got";
+    for (unsigned I = 0; I < 8; ++I)
+      Got.Data.push_back(uint8_t(Target >> (8 * I)));
+    if (K != Case::NoRelocation)
+      Img.CodePtrRelocSlots.insert(Slot);
+    if (K == Case::DataConflict)
+      Img.DataPtrRelocSlots.insert(Slot);
+    ASSERT_TRUE(Img.isCodeAddress(Target));
+    ASSERT_TRUE(Img.isCodeRange(Stub, 11));
+    ASSERT_FALSE(Img.findImportAt(Stub));
+    llvm::LLVMContext Ctx;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text, Target};
+    const auto R = Pipeline().run(Img, Ctx, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    if (K != Case::Local) {
+      EXPECT_FALSE(R.CallVariadicFrom.count(Stub));
+      continue;
+    }
+    const auto It = R.CallVariadicFrom.find(Target);
+    ASSERT_NE(It, R.CallVariadicFrom.end());
+    EXPECT_EQ(It->second, 3);
+    const auto Via = R.CallVariadicFrom.find(Stub);
+    EXPECT_NE(Via, R.CallVariadicFrom.end());
+    if (Via != R.CallVariadicFrom.end())
+      EXPECT_EQ(Via->second, 3);
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    ASSERT_EQ(R.MedFuncs.front().Entry, Text);
+    ASSERT_EQ(R.MedFuncs.front().CallInfos.size(), 1u);
+    const auto &Call = R.MedFuncs.front().CallInfos.front();
+    // A GP offset is not a declaration of a total number of named
+    // arguments. Keep the real target and the caller's fourth word.
+    EXPECT_EQ(Call.TargetAddr, Stub);
+    ASSERT_EQ(Call.Args.size(), 4u);
+    ASSERT_TRUE(Call.Args.back().isConst());
+    EXPECT_EQ(Call.Args.back().ConstVal, 9u);
   }
 }
 
