@@ -11773,6 +11773,68 @@ def check_tick_hook_inputs(neverd, folder):
                 assert re.search(rf"(?m)^ +{target}\(\);", body), text
 
 
+def check_warning_results(neverd, folder):
+    # Each return can keep x0 from the entry or leave it from the logger.
+    # Only the first variant gets a confirmed void warning on every call.
+    warn, printk, table = 0xA00, 0xA40, 0x900
+    labels = [(warn, "T__warn_printk"), (printk, "Tprintk"),
+              (table, "D__start___bug_table")]
+    cases = ("discarded", "assigned", "read", "print", "ordinary", "different")
+    functions = []
+    sites = []
+    for i, name in enumerate(cases):
+        target = 0x400 + i * 0x80
+        labels.append((target, "Twarn_" + name))
+        log = printk if name == "print" else warn
+        after = {"assigned": [0x528000E0], "read": [0x11000400]}.get(name, [])
+        before = [NOP] if name == "different" else []
+        site = target + 20 + len(before) * 4
+        if name != "ordinary":
+            sites.append(site)
+        # cbz x0, epilogue ; mov w0, #1 ; bl <log> ; brk #0x800
+        guard = 0xB4000000 | ((4 + len(before) + len(after)) << 5)
+        body = [BTI, PUSH_LR, guard, 0x52800020, branch(target + 16, log) | 1 << 31,
+                *before, NOP if name == "ordinary" else 0xD4210000, *after, POP_LR, RET]
+        functions.append((target, body))
+    labels.append((table + len(sites) * 8, "D__stop___bug_table"))
+    data = make_image(0x1000, version="5.10.209-android12-9-fixture",
+                      modern_kallsyms=True, extra_symbols=sorted(labels),
+                      symbol_prefixes=("Twarn_", "T__warn_"))
+    for address, code in functions:
+        struct.pack_into(f"<{len(code)}I", data, address, *code)
+    for address in (warn, printk):
+        struct.pack_into("<3I", data, address, BTI, 0x52800120, RET)
+    for i, site in enumerate(sites):
+        row = table + i * 8
+        struct.pack_into("<iH", data, row, site - row, 1)
+    for efi, base in ((False, 0x540000), (True, 0)):
+        path = folder / ("warn.efi" if efi else "warn.Image")
+        path.write_bytes(with_efi_stub(data) if efi else data)
+        args = [neverd, "fast-decompile", str(path), "--no-debug"]
+        if not efi:
+            args.extend(("--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"))
+        for i, name in enumerate(cases):
+            pc = base + 0x400 + i * 0x80
+            out = folder / f"warn-{name}-{base:x}.c"
+            subprocess.run([*args, f"--func={pc:#x}", "-o", str(out)], check=True)
+            src = out.read_text()
+            if name == "discarded":
+                assert "void warn_discarded(uint64_t x0)" in src, src
+                assert "__warn_printk(1);" in src and "brk #0x800" in src, src
+                assert not re.search(r"\breturn\s+[^;]+;", src), src
+            else:
+                assert re.search(rf"\buint(?:32|64)_t warn_{name}\(uint64_t x0\)", src), src
+                assert "return x0;" in src, src
+                if name == "assigned":
+                    assert "return 7;" in src, src
+        whole = folder / f"warnings-{base:x}.c"
+        subprocess.run([*args, "-o", str(whole)], check=True)
+        text = whole.read_text()
+        assert "void warn_discarded(uint64_t x0)" in text, text
+        for name in ("assigned", "read"):
+            assert re.search(rf"\buint(?:32|64)_t warn_{name}\(", text), text
+
+
 def check_optional_callback_results(neverd, folder):
     # A non-tail call on one path, an untouched x0 on the other.
     indirect = (BTI, PUSH_LR, 0xB4000041, 0xD63F0020, POP_LR, RET)
@@ -14522,6 +14584,7 @@ def check_idle(neverd):
         check_widened_store(neverd, Path(directory))
         check_split_void_exits(neverd, Path(directory))
         check_optional_callback_results(neverd, Path(directory))
+        check_warning_results(neverd, Path(directory))
         check_kernel_optional_inputs(neverd, Path(directory))
         check_tick_hook_inputs(neverd, Path(directory))
         check_move_wide_inputs(neverd, Path(directory))

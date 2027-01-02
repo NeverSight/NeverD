@@ -33528,6 +33528,13 @@ direct return from the same producer as the checked call, corroborates
 the status. Resolve this after propagating observed reads. A caller
 that simply forwards x0 gains no evidence from the wrapper's own check.
 
+In a single arm64 kernel function, a resumable warning can leave x0
+untouched on one path and clobbered by `__warn_printk` on the other.
+The fast pass can recover a void return if the declared logger is
+followed immediately by a verified warning at every such call. A
+written, consumed or forwarded result prevents this inference. The
+input still belongs in the signature when the guard reads it.
+
 In a complete arm64 kernel image, a function may call an optional
 callback and otherwise leave the incoming x0 untouched. The fast pass
 can infer `void` when the function has one strong global text label,
