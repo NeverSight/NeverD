@@ -33142,6 +33142,13 @@ ellipsis occupies a separate record with type ID zero. A test of an
 incoming register outside those arguments rules out the declaration.
 This includes a test just after a landing pad or an access that preserves
 all argument registers.
+A direct global arm64 definition may also return a named struct
+containing exactly one unsigned 64-bit integer in `x0`. Require a
+unique complete layout with a named member at bit zero and no padding
+or bitfields. Project the carrier only at that address, after scalar
+bindings. Keep record returns out of scalar equality, callback matching
+and shared type inference.
+
 An arm64 KVM host name can share its address with a linker alias.
 Accept exactly two strong text labels, the host and `__kvm_nvhe_`
 followed by the same name. Both spellings must occur only there.

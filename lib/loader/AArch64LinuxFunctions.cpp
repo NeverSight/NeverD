@@ -6500,7 +6500,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   std::vector<LocalCall> LocalCalls;
   llvm::StringMap<DestinationReturn> Destinations;
   auto Definitions = embeddedDefinitions(Image, Symbols, Kernel, Copies);
-  ScalarDefinitions HostAliases;
+  ScalarDefinitions AddressTypes;
   const auto CFI = Symbols.CFIJumpTable;
   if (Definitions.Types || CFI.first != CFI.second)
     Definitions.ByAddress.build(Starts);
@@ -6784,7 +6784,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                                                 /*RegisterCount=*/8);
         if (D && !contradictsEntryTest(Image, Kernel, I, First,
                                        D->Parameters.size()))
-          HostAliases.emplace_back(Entry, std::move(*D));
+          AddressTypes.emplace_back(Entry, std::move(*D));
       }
       if (Binding.Global && Binding.Name == S.Name &&
           isSyscallWrapper(S.Name)) {
@@ -6795,6 +6795,18 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                  S.Name.find_first_of(".$") == std::string::npos) {
         auto D = types::btfScalarDefinitionByID(*Definitions.Types, Binding.ID,
                                                 /*RegisterCount=*/8);
+        // AAPCS64 returns a single full unsigned word in x0 even
+        // when it is the only member of a struct. Keep this projection
+        // local to the address. It is not a scalar type witness.
+        if (!D && !Implementation && FlatImage && Symbols.LinkText &&
+            !Image.IsRelocatable && Image.BytePatchRanges.empty()) {
+          auto WordResult = types::btfUnsignedWordResultByID(
+              *Definitions.Types, Binding.ID, /*RegisterCount=*/8);
+          if (WordResult &&
+              !contradictsEntryTest(Image, Kernel, I, First,
+                                    WordResult->Parameters.size()))
+            AddressTypes.emplace_back(Entry, std::move(*WordResult));
+        }
         size_t Body = I;
         uint32_t Word = First;
         if (D && Implementation) {
@@ -7079,12 +7091,12 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         Masks, Evidence, Kernel, Symbols, Definitions, Declared, Groups,
         llvm::ArrayRef(Image.Symbols).slice(OriginalCount, RecoveredCount),
         DataPatches);
-  // These declarations are local to their shared address. They must
+  // These declarations are local to one address. They must
   // never establish types for other bodies or override prior evidence.
-  if (!HostAliases.empty()) {
+  if (!AddressTypes.empty()) {
     auto &D = Kernel.ScalarDefinitions;
     const size_t Before = D.size();
-    for (auto &Pair : HostAliases) {
+    for (auto &Pair : AddressTypes) {
       auto Known = llvm::ArrayRef(D).take_front(Before);
       auto It = llvm::lower_bound(
           Known, Pair.first,

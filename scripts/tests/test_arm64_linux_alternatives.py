@@ -2623,6 +2623,56 @@ def check_embedded_functions(neverd, folder):
         assert unproven["name_origin"] == "synthesized" and unproven["size"] == 0, unproven
 
 
+def check_btf_word_result(neverd, folder):
+    path, output = folder / "kernel", folder / "word.c"
+    entry, btf, base = 0x200, 0x800, 0x540000
+    opts = [str(path), "--loader=binary", "--processor=aarch64",
+            f"--load-base={base:#x}", "--no-debug", f"--func={base + entry:#x}"]
+    # The parameter is not read. Only a checked direct return can supply
+    # its width and name. Neither the size nor a tag alone is sufficient.
+    for case in ("whole", "typedef", "signed", "pointer", "short", "offset",
+                 "union", "bitfield", "padding", "multiple", "anonymous",
+                 "duplicate", "alias", "weak", "variadic", "conflict"):
+        member = {"short": 2, "pointer": 3}.get(case, 1)
+        info = (5 if case == "union" else 4) << 24
+        if case == "bitfield":
+            info |= 1 << 31
+        field = ("bits" if case != "anonymous" else 0, member,
+                 32 << 24 if case == "bitfield" else 8 if case == "offset" else 0)
+        fields = field + ("extra", 2, 64) if case == "multiple" else field
+        records = [("unsigned long", 1 << 24, 8, 0x01000040 if case == "signed" else 64),
+                   ("unsigned int", 1 << 24, 4, 32), (0, 2 << 24, 0),
+                   ("handle", info | (len(fields) // 3),
+                    16 if case in ("padding", "multiple") else 8, *fields),
+                   ("handle_t", 8 << 24, 4)]
+        args = ("sequence", 2, 0, 0) if case == "variadic" else ("sequence", 2)
+        records += [(0, 13 << 24 | (len(args) // 2), 5 if case == "typedef" else 4,
+                     *args), ("make_handle", 12 << 24, 6)]
+        if case == "duplicate":
+            records.append(records[-1])
+        table = scalar_btf(records)
+        symbols = [(entry, ("W" if case == "weak" else "T") + "make_handle"),
+                   (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+                   (btf + len(table), "R__stop_BTF"),
+                   (btf + len(table), "D__end_rodata")]
+        if case == "alias":
+            symbols.append((entry, "Tother_handle"))
+        data = make_image(0x1000, extra_symbols=symbols, modern_kallsyms=True)
+        # Only the conflicting case tests an extra incoming register.
+        struct.pack_into("<4I", data, entry, BTI, 0xB4000021 if case == "conflict" else NOP,
+                         0xD28000E0, RET)
+        data[btf:btf + len(table)] = table
+        path.write_bytes(data)
+        for mode in ("decompile", "fast-decompile"):
+            subprocess.run([neverd, mode, *opts, "-o", str(output)], check=True)
+            text = output.read_text()
+            if case in ("whole", "typedef"):
+                assert re.search(r"\buint64_t make_handle\(uint32_t [^)]*sequence", text), text
+                assert "return " in text, text
+            else:
+                assert "sequence" not in text, (mode, case, text)
+
+
 def check_embedded_parameters(neverd, folder):
     path, output = folder / "kernel", folder / "typed.c"
     jt, btf, base = 0x600, 0x800, 0x540000
@@ -14486,6 +14536,7 @@ def main():
             check_linker_frames(args.neverd, Path(directory))
             check_embedded_functions(args.neverd, Path(directory))
             check_embedded_parameters(args.neverd, Path(directory))
+            check_btf_word_result(args.neverd, Path(directory))
             check_kcfi_definitions(args.neverd, Path(directory))
             check_receiver_call(args.neverd, Path(directory))
             check_kernel_entry_prototypes(args.neverd, Path(directory))
