@@ -9,6 +9,7 @@
 #include "../Config.h"
 #include "Address.h"
 #include "BidiText.h"
+#include "CommandInput.h"
 #include "CopyFeedback.h"
 #include "ElidedLabel.h"
 #include "IconLabel.h"
@@ -193,17 +194,38 @@ void MainWindow::showCalculator() {
   input->setObjectName(QStringLiteral("calculatorDialog"));
   input->setWindowIcon(icon(QStringLiteral("calculator")));
   input->setInputMode(QInputDialog::TextInput);
-  keepTranslated(*input, [input] {
+  // QInputDialog builds the label and button layout lazily. Materialize
+  // it before moving the label, just as for the other command prompts.
+  input->setOkButtonText(tr("Calculate"));
+  auto *heading = inputHeading(*input, tr("Expression:"));
+  auto *hint = heading ? inputHint(*heading) : nullptr;
+  auto *field = input->findChild<QLineEdit *>();
+  if (field) {
+    field->setObjectName(QStringLiteral("calculatorInput"));
+    field->setClearButtonEnabled(true);
+    field->setLayoutDirection(Qt::LeftToRight);
+    if (auto *box = input->findChild<QDialogButtonBox *>()) {
+      auto *ok = box->button(QDialogButtonBox::Ok);
+      ok->setEnabled(false);
+      connect(field, &QLineEdit::textChanged, ok, [ok](const QString &text) {
+        ok->setEnabled(!text.trimmed().isEmpty());
+      });
+    }
+  }
+  keepTranslated(*input, [input, hint, field] {
     input->setWindowTitle(tr("Evaluate expression"));
     input->setLabelText(tr("Expression:"));
     input->setOkButtonText(tr("Calculate"));
+    const auto example =
+        tr("e.g. %1").arg(leftToRight(QStringLiteral("0x1000 + 0x20")));
+    if (hint)
+      hint->setText(example);
+    if (field) {
+      field->setAccessibleDescription(example);
+      if (!hint)
+        field->setPlaceholderText(example);
+    }
   });
-  if (auto *field = input->findChild<QLineEdit *>()) {
-    field->setObjectName(QStringLiteral("calculatorInput"));
-    field->setPlaceholderText(QStringLiteral("0x1000 + 0x20"));
-    field->setClearButtonEnabled(true);
-    field->setLayoutDirection(Qt::LeftToRight);
-  }
   connect(input, &QDialog::accepted, this, [this, input, owner, epoch, base] {
     const auto text = input->textValue();
     if (text.trimmed().isEmpty() || !owner || session_.epoch() != epoch)

@@ -37,10 +37,21 @@ QHBoxLayout *inputHeading(QInputDialog &dialog, const QString &caption,
 
   layout->removeWidget(label);
   auto *heading = new QHBoxLayout;
-  heading->addWidget(new IconLabel(icon(glyph), &dialog));
+  if (!glyph.isEmpty())
+    heading->addWidget(new IconLabel(icon(glyph), &dialog));
   heading->addWidget(label);
   layout->insertLayout(0, heading);
   return heading;
+}
+
+QLabel *inputHint(QHBoxLayout &heading) {
+  auto *hint = new QLabel(heading.parentWidget());
+  hint->setObjectName(QStringLiteral("commandInputHint"));
+  hint->setTextFormat(Qt::PlainText);
+  hint->setProperty("statusLine", true);
+  heading.addStretch();
+  heading.addWidget(hint);
+  return hint;
 }
 
 QString commandInput(QWidget *parent, const CommandPrompt &prompt,
@@ -65,15 +76,10 @@ QString commandInput(QWidget *parent, const CommandPrompt &prompt,
     name->setFullText(initial);
     name->setToolTip(Qt::convertFromPlainText(initial));
     heading->addWidget(name, 1);
+  } else if (heading && !prompt.Hint.isEmpty()) {
+    inputHint(*heading)->setText(prompt.Hint);
   } else if (heading) {
     heading->addStretch();
-    if (!prompt.Hint.isEmpty()) {
-      auto *hint = new QLabel(prompt.Hint, &dialog);
-      hint->setObjectName(QStringLiteral("commandInputHint"));
-      hint->setTextFormat(Qt::PlainText);
-      hint->setProperty("statusLine", true);
-      heading->addWidget(hint);
-    }
   }
   auto *box = dialog.findChild<QDialogButtonBox *>();
   if (field && box) {

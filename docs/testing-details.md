@@ -8055,6 +8055,12 @@ The GUI fixture uses the actual worker and isolated settings. It exercises
 pair selection, paged evidence, undo/redo, cancellation and resizable views.
 In `NeverDGuiComparison`, `reviewWindowsKeepReturnToTheirListsAndFields`
 checks the review tabs, row presentation and where extra width goes.
+`changeReviewPreservesSyntheticAnchorsAndNavigatesEvidence` checks that
+the two headings stand apart from their instructions in one plain-text
+report. Check that empty context and operation gap lists leave no bare
+labels. At minimum height, inspect the initial split and drag it in
+both directions. On the assessment tab, check that each label sits nearer
+its own field than the preceding editor, including in a mirrored window.
 `analystHistoryKeepsDraftBindingAndSurvivesMappingChanges` checks a literal
 note with percent placeholders, the translated assessment, an empty search
 and clearing it while a draft and the latest-only filter are active. Also
@@ -8066,8 +8072,9 @@ checks that a filter change clears the old detail before the next page.
 For visual review, run `neverd-gui-comparison-tests` with
 `QT_QPA_PLATFORM=offscreen`, `NEVERD_DIFF_SCREENSHOTS` naming a disposable output
 directory and `QT_SCALE_FACTOR=1` or `1.5`; inspect the resulting light/dark
-captures. These checks do not qualify other architectures/formats, large-game
-packages or the competitive release gates of issue #1462.
+captures and both high-contrast review variants. These checks do not
+qualify other architectures/formats, large-game packages or the
+competitive release gates of issue #1462.
 
 The opt-in `largeScalarValidationRemainsInteractive` Qt case takes
 `NEVERD_DIFF_SCALAR_PROBE_INPUT` and `NEVERD_DIFF_SCALAR_PROBE_ADDRESS` for a
@@ -8477,6 +8484,8 @@ repeat with `-reverse` and fractional scale. Check the *painted* cross
 against its hit area in both a dock and a plain tab bar. In the same suite,
 `pdbPromptAlignsBothLocations` and `pdbPromptFitsThePolishedPathLines`
 check a local match with long paths and a larger reading font.
+The matched copy uses the body color, the recorded path the secondary
+color. Both still use the same font and alignment.
 `loadQuestionsNameTheirActions` checks the DWARF, symbol table and
 remote PDB decisions. `loadQuestionLeavesRoomForThePolishedAnswers`
 checks that both actions fit after styling. Repeat with a large Japanese
@@ -8487,7 +8496,9 @@ In `neverd-gui-symbol-tests`, `downloadCountsDoNotMoveCancel` checks the
 action captions after the fixture worker replies. There should be no
 network request before clicking Download. A delayed in-memory reply lets
 the test compare the Cancel target before the first bytes, with an
-unknown total and after the total becomes available.
+unknown total and after the total becomes available. Check the space
+above the buttons before transfer, during it and on retry: hiding the
+question must also hide its paragraph gap.
 
 Resize General with `generalOptionsKeepCommandsOnShortScreens` in
 `neverd-gui-tests`. Keep the opening width. Scroll the last field into
@@ -9189,6 +9200,13 @@ above it. Whole options should move between rows without clipping the
 scope or boundary message or taking focus from the query.
 `findInViewUnfoldsHiddenMatchesAndHonorsOptions` checks pointer edits,
 keyboard access and the boundary message in both directions.
+`annotationEditorsKeepTheTargetWhileTyping` checks the target and
+original name with a zoomed listing. In
+`emptyBookmarksOfferTheMarkCommandAndKeepTheName`, check the address and
+the change from Mark position to Rename. In
+`calculatorKeepsItsExampleWhileTyping`, the example stays outside the
+editable field and clearing the field disables Calculate. Use
+`NEVERD_GUI_TEST_CAPTURES` with these three tests to compare open dialogs.
 `calculatorKeepsTheExpressionAndCopiesOneValue` checks the elided expression,
 key activation and the last copy acknowledgement. Run it with an isolated
 clipboard.

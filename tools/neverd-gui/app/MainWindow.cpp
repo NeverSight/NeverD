@@ -419,7 +419,7 @@ QHBoxLayout *annotationRows(QInputDialog &dialog, const QString &caption,
   location->setProperty("statusLine", true);
   if (isAddress) {
     location->setLayoutDirection(Qt::LeftToRight);
-    location->setFont(Theme::defaultCodeFont());
+    location->setFont(codeColumnFont());
     location->setTextInteractionFlags(Qt::TextSelectableByMouse);
   }
   heading->addWidget(location);
@@ -464,6 +464,9 @@ std::optional<QString> editName(QWidget *parent, const QString &title,
       auto *original = new ElidedLabel(&dialog);
       original->setObjectName(QStringLiteral("renameOriginal"));
       original->setProperty("statusLine", true);
+      original->setFont(codeColumnFont());
+      original->setAlignment(QStyle::visualAlignment(
+          dialog.layoutDirection(), Qt::AlignLeading | Qt::AlignVCenter));
       original->setFullText(current);
       original->setMinimumWidth(
           std::min(original->fontMetrics().horizontalAdvance(current),
@@ -540,15 +543,15 @@ std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
   auto *layout = new QVBoxLayout(&dialog);
   auto *heading = new QHBoxLayout;
   auto *label = new QLabel(MainWindow::tr("Description:"), &dialog);
+  heading->addWidget(new IconLabel(icon(QStringLiteral("bookmark")), &dialog));
   heading->addWidget(label);
   heading->addStretch();
-  heading->addWidget(new IconLabel(icon(QStringLiteral("bookmark")), &dialog));
   auto *location = new QLabel(displayAddress(address), &dialog);
   location->setObjectName(QStringLiteral("bookmarkAddress"));
   location->setProperty("statusLine", true);
   location->setTextInteractionFlags(Qt::TextSelectableByMouse);
   location->setLayoutDirection(Qt::LeftToRight);
-  location->setFont(Theme::defaultCodeFont());
+  location->setFont(codeColumnFont());
   heading->addWidget(location);
   layout->addLayout(heading);
   auto *field = new QLineEdit(initial, &dialog);
@@ -556,9 +559,13 @@ std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
   field->setClearButtonEnabled(true);
   label->setBuddy(field);
   field->setAccessibleName(label->text());
+  field->setAccessibleDescription(location->text());
   layout->addWidget(field);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  buttons->button(QDialogButtonBox::Ok)
+      ->setText(rename ? MainWindow::tr("Rename")
+                       : MainWindow::tr("Mark position"));
   layout->addWidget(buttons);
   QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog,
                    &QDialog::accept);

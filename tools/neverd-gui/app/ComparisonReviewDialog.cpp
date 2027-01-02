@@ -14,6 +14,7 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
+#include "DesktopFonts.h"
 #include "DialogReturnKey.h"
 #include "EmptyState.h"
 #include "Icons.h"
@@ -89,21 +90,26 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   Tabs->setObjectName("reviewTabs");
   auto *Form = new QWidget(Tabs);
   auto *FormLayout = new QVBoxLayout(Form);
-  // The surrounding tab and the outer footer already provide vertical
-  // separation. Leave the room for the draft and its history instead.
+  // Align the draft with the history and footer. Give the tab a gutter,
+  // not every field: the embedded page must fit above the outer footer.
   constexpr int Gap =
       ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing / 2;
-  FormLayout->setContentsMargins(Gap, 0, Gap, 0);
+  FormLayout->setContentsMargins(0, ::neverd::limits::gui::kTabPageControlsTop,
+                                 0, 0);
   FormLayout->setSpacing(Gap);
   Target = new QLabel(Form);
   Target->setObjectName("reviewTarget");
   Target->setTextFormat(Qt::PlainText);
+  Target->setFont(fonts::emphasized(Target->font()));
   Target->setWordWrap(true);
   FormLayout->addWidget(Target);
   auto *Fields = new QGridLayout;
-  Fields->setVerticalSpacing(Gap);
+  // Each label sits nearer its own editor than the previous field.
+  Fields->setSpacing(Gap);
   Fields->setColumnStretch(1, 1);
-  Fields->setColumnStretch(3, 1);
+  Fields->setColumnMinimumWidth(
+      2, ::neverd::limits::gui::kComparisonCommandGroupSpacing);
+  Fields->setColumnStretch(4, 1);
   const auto Edit = [&](const QString &Title, const char *Name, int Row,
                         int Column, int Max) {
     auto *E = new QLineEdit(Form);
@@ -117,7 +123,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   };
   Case = Edit(tr("Case"), "reviewCase", 0, 0,
               ::neverd::limits::diff::kMaxReviewCaseBytes);
-  Author = Edit(tr("Author"), "reviewAuthor", 0, 2,
+  Author = Edit(tr("Author"), "reviewAuthor", 0, 3,
                 ::neverd::limits::diff::kMaxReviewAuthorBytes);
   Assessment = new QComboBox(Form);
   Assessment->setObjectName("reviewAssessment");
@@ -127,7 +133,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   AssessmentLabel->setBuddy(Assessment);
   Fields->addWidget(AssessmentLabel, 1, 0);
   Fields->addWidget(Assessment, 1, 1);
-  Reference = Edit(tr("Reference"), "reviewReference", 1, 2,
+  Reference = Edit(tr("Reference"), "reviewReference", 1, 3,
                    ::neverd::limits::diff::kMaxReviewReferenceBytes);
   FormLayout->addLayout(Fields);
   Note = new QPlainTextEdit(Form);

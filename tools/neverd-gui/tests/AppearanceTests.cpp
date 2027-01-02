@@ -2765,6 +2765,10 @@ private slots:
     }
     QCOMPARE(yes->text(), PdbPromptDialog::tr("Load PDB"));
     QCOMPARE(no->text(), PdbPromptDialog::tr("Skip PDB"));
+    QCOMPARE(recorded->palette().color(QPalette::WindowText),
+             theme.chrome("SecondaryText"));
+    QCOMPARE(path->palette().color(QPalette::WindowText),
+             theme.chrome("WindowText"));
     QCOMPARE(path->font().family(), recorded->font().family());
     QCOMPARE(path->alignment(), recorded->alignment());
     QCOMPARE(recorded->accessibleName(), original);
@@ -2784,7 +2788,7 @@ private slots:
          QJsonObject{{"location", "beside"}, {"path", "/Canvas/Gallery.pdb"}}}};
     PdbPromptDialog dialog(session, {}, reference);
     dialog.setStyleSheet(
-        QStringLiteral("QLabel[statusLine=\"true\"] { font-size: 24px; }"));
+        QStringLiteral("QLabel#recorded, QLabel#path { font-size: 24px; }"));
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
     const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");

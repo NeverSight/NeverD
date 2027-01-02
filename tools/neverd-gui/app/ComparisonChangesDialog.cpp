@@ -13,6 +13,7 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
+#include "DesktopFonts.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "ReportTable.h"
@@ -30,6 +31,9 @@
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableView>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 namespace neverd::gui {
@@ -101,6 +105,8 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
   Evidence = new QPlainTextEdit(Details);
   Evidence->setObjectName("changesEvidence");
   Evidence->setReadOnly(true);
+  Evidence->setProperty("readPanel", true);
+  Evidence->document()->setDocumentMargin(0);
   Evidence->setFont(Theme::instance().codeFont());
   Details->addTab(Evidence, icon("extensions_tasks"), tr("Original evidence"));
   auto *SlicePane = new QWidget(Details);
@@ -118,6 +124,10 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
   SliceTable->setColumnWidth(4, 270);
   SliceLayout->addWidget(SliceTable, 1);
   Details->addTab(SlicePane, icon("graph"), tr("Dependency slice"));
+  // Keep the second input in view below the first at compact heights.
+  // Only choose the initial split; a reader can still drag it.
+  Split->setStretchFactor(0, 1);
+  Split->setStretchFactor(1, 2);
   Root->addWidget(Split, 1);
   auto *Actions = new QGridLayout;
   SliceSide = new QComboBox(this);
@@ -274,50 +284,64 @@ void ComparisonChangesDialog::selected() {
   Slice->clear();
   SliceStatus->setText(tr("Select a change, then trace its inputs or uses."));
   const auto Row = Changes->row(ChangeTable->currentIndex().row());
-  QStringList Lines;
+  Evidence->clear();
   if (!Row.isEmpty()) {
-    Lines << tr("Changes: %1").arg(words(Row["kinds"].toArray()))
-          << tr("Association: %1; native row: %2 (%3)")
-                 .arg(Row["association"].toString().replace('_', ' '))
-                 .arg(Row["native_row"].toInt())
-                 .arg(Row["native_kind"].toString());
+    // Keep both inputs in one copyable document. Apply the weight as we
+    // write the headings, without matching text from an operand.
+    QTextCursor Cursor(Evidence->document());
+    QTextCharFormat Heading;
+    Heading.setFont(fonts::emphasized(Evidence->font()));
+    Cursor.beginEditBlock();
+    Cursor.insertText(tr("Changes: %1").arg(words(Row["kinds"].toArray())),
+                      Heading);
+    const auto Line = [&](const QString &Text) {
+      Cursor.insertText(QLatin1Char('\n') + Text, QTextCharFormat{});
+    };
+    Line(tr("Association: %1; native row: %2 (%3)")
+             .arg(Row["association"].toString().replace('_', ' '))
+             .arg(Row["native_row"].toInt())
+             .arg(Row["native_kind"].toString()));
     for (const auto &Side : {QString("primary"), QString("secondary")}) {
       const auto I = Row[Side].toObject(), N = Row[Side + "_node"].toObject();
-      Lines << QString() << Side.toUpper();
-      Lines << (I.isEmpty()
-                    ? tr("No original instruction on this side")
-                    : I["address"].toString() + "  " + I["bytes"].toString() +
-                          "  " + I["mnemonic"].toString() + ' ' +
-                          I["operands"].toString());
-      Lines << tr("Context: %1").arg(words(Row[Side + "_context"].toArray()));
+      Cursor.insertText("\n\n" + Side.toUpper(), Heading);
+      Line(I.isEmpty()
+               ? tr("No original instruction on this side")
+               : I["address"].toString() + "  " + I["bytes"].toString() + "  " +
+                     I["mnemonic"].toString() + ' ' + I["operands"].toString());
+      const auto Contexts = Row[Side + "_context"].toArray();
+      if (!Contexts.isEmpty())
+        Line(tr("Context: %1").arg(words(Contexts)));
       if (N.isEmpty()) {
-        Lines << tr("Native evidence only; no unique SSA association.");
+        Line(tr("Native evidence only; no unique SSA association."));
         continue;
       }
-      Lines << tr("SSA node %1: %2, result %3 bytes; native anchor node %4")
-                   .arg(N["id"].toInt())
-                   .arg(N["opcode"].toString())
-                   .arg(N["result_bytes"].toInt())
-                   .arg(Row[Side + "_anchor_node"].toInt());
+      Line(tr("SSA node %1: %2, result %3 bytes; native anchor node %4")
+               .arg(N["id"].toInt())
+               .arg(N["opcode"].toString())
+               .arg(N["result_bytes"].toInt())
+               .arg(Row[Side + "_anchor_node"].toInt()));
       if (N["origin_sequence"].toInt(-1) < 0)
-        Lines << tr("Synthetic operation: linked by a direct operand; its "
-                    "address is not an original instruction.");
+        Line(tr("Synthetic operation: linked by a direct operand; its "
+                "address is not an original instruction."));
       for (const auto &Input : N["inputs"].toArray()) {
         const auto V = Input.toArray();
         if (V.size() < 4)
           continue;
-        Lines << tr("  %1 bytes · %2")
-                     .arg(V[2].toInt())
-                     .arg(V[0].toInt() == 0 ? tr("node %1").arg(V[1].toInt())
-                          : V[0].toInt() == 1
-                              ? tr("constant %1").arg(V[3].toString())
-                          : V[0].toInt() == 2 ? tr("parameter")
-                                              : tr("unknown input"));
+        Line(tr("  %1 bytes · %2")
+                 .arg(V[2].toInt())
+                 .arg(V[0].toInt() == 0 ? tr("node %1").arg(V[1].toInt())
+                      : V[0].toInt() == 1
+                          ? tr("constant %1").arg(V[3].toString())
+                      : V[0].toInt() == 2 ? tr("parameter")
+                                          : tr("unknown input")));
       }
-      Lines << tr("Operation gaps: %1").arg(words(N["gaps"].toArray()));
+      const auto Gaps = N["gaps"].toArray();
+      if (!Gaps.isEmpty())
+        Line(tr("Operation gaps: %1").arg(words(Gaps)));
     }
+    Cursor.endEditBlock();
+    Evidence->moveCursor(QTextCursor::Start);
   }
-  Evidence->setPlainText(Lines.join('\n'));
   controls();
 }
 void ComparisonChangesDialog::controls() {

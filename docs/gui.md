@@ -1335,8 +1335,8 @@ have resizable headings but no sort arrows.
 In **Bookmarks**, the empty list offers **Mark position** with its current
 shortcut (Alt+M by default). The address stays beside the description as
 you type. Mark the same address again to edit the existing description.
-Cancel keeps it; confirming updates the same bookmark without replacing
-its note.
+**Rename** updates the same bookmark without replacing its note. Cancel
+keeps both unchanged.
 
 The status line shows the quick filter's progress, elapsed time, result
 count or error. A search with no matches says so in the empty list.
@@ -1893,7 +1893,9 @@ word: the segment name or the address. A prefix word copies only once a click
 selects it. A drag still selects characters, and a right click inside a
 selection keeps it.
 
-**View → Calculator** (`?`) keeps your expression above its results.
+**View → Calculator** (`?`) keeps a syntax example beside the field label
+while you type. **Calculate** becomes available once you enter more than
+whitespace. The result window keeps your expression above the numbers.
 Copy hexadecimal, decimal, octal or signed decimal separately with the
 button next to the number. Tab to a copy button and press Return or Space
 to copy without closing the result. A check briefly marks the last value
@@ -2131,7 +2133,8 @@ IDA does, before the file loads and whether or not the PDB is on this computer.
 The dialog shows the path the linker recorded and where a copy with the same
 build identity is: at that path, beside the input, or in a directory or symbol
 store of the search path. If the copy is elsewhere, the two paths line
-up for comparison. Hover to read a shortened path in full. The answer
+up for comparison. The recorded path is secondary to the copy that
+will load. Hover to read a shortened path in full. The answer
 buttons' accessible descriptions include the full paths.
 Choose **Load PDB** to use that copy or **Skip PDB** to open the file
 without it. The project remembers your choice. The question does not appear
