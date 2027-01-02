@@ -597,6 +597,20 @@ TEST_P(LinuxProcess, FchmodAt2UsesTheSelectedKernelAndOpenObject) {
   }
 }
 
+TEST_P(LinuxProcess, UtimensTracksOpenObjectsAcrossRename) {
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.Arguments = {"files", "A"};
+  for (const char *Opt : {"O0", "O2"}) {
+    auto File =
+        Path.parent_path() / (Path.stem().string() + "-files-" + Opt + ".elf");
+    auto R = llvm::cantFail(
+        emulateProcess(File, ProcessProfile::LinuxELF64, Options));
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxProcess, FileModeChangesFollowTheObjectAcrossNameChanges) {
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
   Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android16_6_12;

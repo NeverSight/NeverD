@@ -14,6 +14,7 @@ enum {
   Umask = 166,
   Fchmod = 52,
   FchmodAt = 53,
+  UtimensAt = 88,
   UnlinkAt = 35,
   RenameAt = 38,
   OpenAt = 56,
@@ -45,6 +46,7 @@ enum {
   Umask = 95,
   Fchmod = 91,
   FchmodAt = 268,
+  UtimensAt = 280,
   UnlinkAt = 263,
   RenameAt = 264,
   OpenAt = 257,
@@ -878,6 +880,54 @@ static U64 mode_status(U64 FD, U32 Mode) {
   return 0;
 }
 
+enum { TimeNow = (1 << 30) - 1, TimeOmit = TimeNow - 1 };
+
+static U64 file_times_status(U64 FD, I64 AS, U64 AN, I64 MS, U64 MN) {
+  struct FileStatus Observed;
+  CHECK(raw(Fstat, FD, (U64)&Observed, 0, 0), 0);
+  CHECK(Observed.Access.Seconds, AS);
+  CHECK(Observed.Access.Nanoseconds, AN);
+  CHECK(Observed.Modification.Seconds, MS);
+  CHECK(Observed.Modification.Nanoseconds, MN);
+  CHECK(Observed.Change.Seconds, 100);
+  CHECK(Observed.Change.Nanoseconds, 123);
+  return 0;
+}
+
+U64 files_times_raw(void) {
+  struct FileStatus Before;
+  struct FileTime Times[] = {{-11, 999999999}, {0x123456789L, 321}};
+  struct FileTime Both[] = {{2, TimeOmit}, {3, TimeOmit}};
+  CHECK(rename_prepare(&Before), 3);
+  CHECK(raw(OpenAt, -1UL, (U64)Path, 010000000, 0), 4);
+  CHECK(raw(OpenAt, -1UL, (U64) "/fixture", DirectoryOnly, 0), 5);
+  CHECK(raw(UtimensAt, -1UL, 1, (U64)Both, ~0UL), 0);
+  CHECK(raw(UtimensAt, -1UL, 1, 1, ~0UL), -14);
+  CHECK(raw(UtimensAt, 5, (U64) "missing", 0, 0), -2);
+  CHECK(raw(UtimensAt, 5, (U64) "data", 0, 1), -22);
+  CHECK(raw(UtimensAt, 3, (U64) "data", (U64)Times, 0), -20);
+  CHECK(raw(UtimensAt, 4, 0, (U64)Times, 0), -9);
+  CHECK(raw(UtimensAt, 4, 0, (U64)Times, 0x1000), -22);
+  CHECK(raw(UtimensAt, 5, (U64) "data", (U64)Times, 0x100), 0);
+  CHECK(file_times_status(3, -11, 999999999, 0x123456789L, 321), 0);
+  Times[0].Nanoseconds = TimeNow;
+  Times[1].Nanoseconds = 1000000000;
+  CHECK(raw(UtimensAt, 3, 0, (U64)Times, 0), -22);
+  CHECK(raw(UtimensAt, 99, 0, (U64)Times, 0), -9);
+  CHECK(raw(UtimensAt, 5, (U64) "missing", (U64)Times, 0), -2);
+  CHECK(file_times_status(4, -11, 999999999, 0x123456789L, 321), 0);
+  Times[1].Nanoseconds = TimeOmit;
+  CHECK(raw(UtimensAt, 3, 0, (U64)Times, 0), 0);
+  CHECK(file_times_status(3, 100, 123, 0x123456789L, 321), 0);
+  CHECK(raw(RenameAt, -1UL, (U64)Path, -1UL, (U64)RenamedPath), 0);
+  Times[0].Nanoseconds = TimeOmit;
+  Times[1].Nanoseconds = 456;
+  CHECK(raw(UtimensAt, 4, (U64) "", (U64)Times, 0x1000), 0);
+  CHECK(file_times_status(3, 100, 123, 0x123456789L, 456), 0);
+  CHECK(raw(UtimensAt, -1UL, (U64)RenamedPath, 0, 0), 0);
+  return file_times_status(4, 100, 123, 100, 123);
+}
+
 U64 files_modes_raw(void) {
   struct FileStatus Before, After;
   const char *Dir = "/fixture";
@@ -1631,6 +1681,50 @@ extern int pthread_join(U64, void **);
 extern void *dlopen(const char *, int);
 extern void *dlsym(void *, const char *);
 extern int dlclose(void *);
+extern int utimensat(int, const char *, const struct FileTime *, int);
+extern int futimens(int, const struct FileTime *);
+
+U64 files_times(U64 Route) {
+  if (!Route)
+    return files_times_raw();
+  struct FileStatus Before;
+  CHECK(rename_prepare(&Before), 3);
+  struct FileTime Times[] = {{-7, 456}, {23, 789}};
+  int (*At)(int, const char *, const struct FileTime *, int) = 0;
+  int (*ByFD)(int, const struct FileTime *) = 0;
+  void *Library = 0;
+  if (Route == 3) {
+    Library = dlopen("libfiles.so", 2);
+    CHECK(Library != 0, 1);
+    At = dlsym(Library, "utimensat");
+    ByFD = dlsym(Library, "futimens");
+    CHECK(At != 0 && ByFD != 0, 1);
+  }
+  *__errno() = 73;
+  if (Route == 2) {
+    CHECK(syscall(UtimensAt, -1UL, Path, Times, 0UL), 0);
+  } else {
+    CHECK(Library ? At(-1, Path, Times, 0) : utimensat(-1, Path, Times, 0), 0);
+  }
+  CHECK(*__errno(), 73);
+  CHECK(file_times_status(3, -7, 456, 23, 789), 0);
+  Times[0].Nanoseconds = TimeOmit;
+  Times[1].Nanoseconds = TimeNow;
+  if (Route == 2) {
+    CHECK(syscall(UtimensAt, 99UL, 0UL, Times, 0UL), -1);
+    CHECK(*__errno(), 9);
+    CHECK(syscall(UtimensAt, 3UL, 0UL, Times, 0UL), 0);
+  } else {
+    CHECK(Library ? ByFD(99, Times) : futimens(99, Times), -1);
+    CHECK(*__errno(), 9);
+    CHECK(Library ? ByFD(3, Times) : futimens(3, Times), 0);
+  }
+  CHECK(*__errno(), 9);
+  if (Library)
+    CHECK(dlclose(Library), 0);
+  return file_times_status(3, -7, 456, 100, 123);
+}
+
 extern int chmod(const char *, U32);
 extern int fchmod(int, U32);
 extern int fchmodat(int, const char *, U32, int);
@@ -2474,6 +2568,7 @@ void process_main(U64 *Stack) {
                : Mode == 'u' ? files_umask_raw()
                : Mode == 'i' ? change_mode_at2(0)
                : Mode == 'r' ? change_mode_at2(1)
+               : Mode == 'A' ? files_times_raw()
                : Mode == 'h' ? files_modes_raw()
                : Mode == 'b' ? mode_sealed()
                : Mode == 'z' ? raw(FchmodAt, -1UL, (U64)Path, 0600, 0) + 1

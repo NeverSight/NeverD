@@ -9,6 +9,7 @@
 #include "LinuxDeviceState.h"
 #include "LinuxKernel.h"
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <set>
@@ -389,9 +390,22 @@ private:
   bool enforceFileMode(const std::string &Identity) const;
   std::optional<uint64_t> changeMode(const std::string &Key, bool Directory,
                                      uint32_t Mode, ProcessResult &Result);
+  using FileTimes = std::array<LinuxTimespec, 2>;
+  using MetadataUpdate = std::variant<uint32_t, FileTimes>;
+  std::optional<uint64_t> updateMetadata(const std::string &Key, bool Directory,
+                                         const MetadataUpdate &Update,
+                                         ProcessResult &Result);
+  std::optional<uint64_t> updateDescriptor(uint32_t FD,
+                                           const MetadataUpdate &Update,
+                                           ProcessResult &Result,
+                                           ChmodTarget Target);
   llvm::Expected<std::optional<uint64_t>>
-  chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
-          ProcessResult &Result, uint32_t Flags = 0);
+  updateMetadataAt(uint32_t Directory, uint64_t Address,
+                   const MetadataUpdate &Update, ProcessResult &Result,
+                   uint32_t Flags = 0);
+  llvm::Expected<std::optional<uint64_t>>
+  utimensAt(uint32_t Directory, uint64_t Address, uint64_t TimesAddress,
+            uint32_t Flags, ProcessResult &Result);
   uint32_t metadataPermissions(const LinuxFileMetadata &Metadata) const;
   std::map<std::string, uint64_t> Inodes;
   std::set<uint64_t> UsedInodes;

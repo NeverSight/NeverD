@@ -36,6 +36,11 @@ BionicResult Bionic::kernelCall(std::optional<linux_model::ServiceKind> Kind,
     Event.Number = uint32_t(A[0]);
   std::copy_n(A.begin() + (IsSyscall ? 1 : 0), Event.Arguments.size(),
               Event.Arguments.begin());
+  // API 28 futimens(fd, times) delegates to utimensat(fd, NULL, times, 0).
+  if (Kind == linux_model::ServiceKind::UtimensAt && Call.Name == "futimens") {
+    Event.Arguments[2] = A[1];
+    Event.Arguments[1] = Event.Arguments[3] = 0;
+  }
   if (Kind == linux_model::ServiceKind::FchmodAt && uint32_t(A[3])) {
     // API 28 implements NOFOLLOW by opening a temporary O_PATH descriptor.
     using linux_model::ServiceKind;

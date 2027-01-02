@@ -305,6 +305,10 @@ x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述�
 
 在提供 [`fchmodat2`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L645-L674) 的内核上，x86-64 和 arm64 的原始调用号均为 452，接受 `AT_EMPTY_PATH` 和 `AT_SYMLINK_NOFOLLOW`。例如 `fchmodat2(fd, "", 0600, AT_EMPTY_PATH)` 可以修改 `O_PATH` 描述符持有的已跟踪对象，即使已删除文件名，也无需 proc 文件描述符链接。空路径指针返回 `EFAULT`，禁止跟随时末级符号链接返回 `EOPNOTSUPP`。其他标志位在读取路径前返回 `EINVAL`。Bionic 的 `syscall` 使用相同的内核操作。可用版本见 [GKI 文件权限](android-gki-kernels.md#文件权限修改)。
 
+已跟踪的文件和目录支持 [`utimensat`](https://github.com/torvalds/linux/blob/v6.12/fs/utimes.c#L11-L158)，x86-64 调用号为 280，arm64 为 88。两个 LP64 时间值依次设置访问和修改时间。`UTIME_OMIT` 保留对应字段。如果两项均省略，调用在检查路径、描述符或标志之前成功返回，状态变更时间也保持原值。`UTIME_NOW` 和空时间数组指针使用 `linux_time` 中的时钟 0。成功更新时，状态变更时间取自同一次读钟。指定具体时间或混合设置仅限所有者。两项都设置为当前时间时，有写权限的调用者也可以操作。秒数取[有符号 64 位的两个极值](https://github.com/torvalds/linux/blob/v6.12/fs/inode.c#L2455-L2472)时，tmpfs 将纳秒清零。
+
+Android API 28 提供 `utimensat` 和 [`futimens`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/futimens.cpp#L30-L32)。后者对普通文件或目录描述符传入空路径指针和零标志。对于 `O_PATH`，可以调用 `utimensat(fd, "", times, AT_EMPTY_PATH)`。重命名或删除后，已打开的描述符仍指向原对象。普通路径接受 `AT_SYMLINK_NOFOLLOW`。暂不支持更新符号链接自身的时间戳或未跟踪的元数据。
+
 内存文件和目录也接受 `O_DSYNC` 和 `O_SYNC`。原始调用只传 `__O_SYNC` 位时，[内核会补上 `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216)。`dup` 和 `F_SETFL` 不改变 `F_GETFL` 与动态 `fdinfo` 反映的同步模式。设备和动态 proc 文件仍不支持带同步标志打开。
 
 在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 获取目录描述符，再用 `openat(dir, "data", O_RDONLY)` 打开目录下的 `data`。路径查找仍检查各级目录的搜索权限。

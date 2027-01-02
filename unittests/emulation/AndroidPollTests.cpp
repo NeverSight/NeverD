@@ -219,6 +219,21 @@ TEST_P(AndroidPoll, FchmodAt2AvailabilityPrecedesBionicArgumentChecks) {
   }
 }
 
+TEST_P(AndroidPoll, UtimensAndFutimensShareTimesAcrossCallABIs) {
+  selectFixture("files");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.Android->ThreadLimit = 1;
+  Options.Android->Libraries["libfiles.so"] = {"utimensat", "futimens"};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("files_times", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+  }
+}
+
 TEST_P(AndroidPoll, FileModeChangesRespectBionicPathDescriptors) {
   selectFixture("files");
   Options.LinuxFiles = fileCreationTestInput();

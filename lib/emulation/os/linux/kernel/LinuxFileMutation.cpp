@@ -14,6 +14,7 @@
 #include "LinuxTime.h"
 
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Endian.h"
 
 #include <map>
 #include <string>
@@ -340,9 +341,102 @@ std::optional<uint64_t> LinuxFiles::changeMode(const std::string &Key,
   return 0;
 }
 
+namespace {
+constexpr int64_t UTimeNow = (1LL << 30) - 1;
+constexpr int64_t UTimeOmit = UTimeNow - 1;
+} // namespace
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::utimensAt(uint32_t Directory, uint64_t Address,
+                      uint64_t TimesAddress, uint32_t Flags,
+                      ProcessResult &Result) {
+  FileTimes Times{{{0, UTimeNow}, {0, UTimeNow}}};
+  if (TimesAddress) {
+    uint8_t Bytes[32];
+    if (TimesAddress > Layout.UserLimit ||
+        sizeof(Bytes) > Layout.UserLimit - TimesAddress)
+      return std::optional<uint64_t>(uint64_t(0) - BadAddress);
+    auto Readable =
+        CPU.canAccess(TimesAddress, sizeof(Bytes), Read | UserAccessible);
+    if (!Readable)
+      return Readable.takeError();
+    if (!*Readable)
+      return std::optional<uint64_t>(uint64_t(0) - BadAddress);
+    if (auto E = CPU.read(TimesAddress, Bytes))
+      return std::move(E);
+    for (unsigned I = 0; I < 2; ++I) {
+      Times[I].Seconds =
+          int64_t(llvm::support::endian::read64le(Bytes + 16 * I));
+      Times[I].Nanoseconds =
+          int64_t(llvm::support::endian::read64le(Bytes + 16 * I + 8));
+    }
+    // Linux short-circuits before validating flags, descriptor or path.
+    if (Times[0].Nanoseconds == UTimeOmit && Times[1].Nanoseconds == UTimeOmit)
+      return std::optional<uint64_t>(0);
+  }
+  if (!Address && Directory != AtCurrentDirectory) {
+    if (Flags)
+      return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
+    return updateDescriptor(Directory, Times, Result, ChmodTarget::Descriptor);
+  }
+  return updateMetadataAt(Directory, Address, Times, Result, Flags);
+}
+
+std::optional<uint64_t> LinuxFiles::updateMetadata(const std::string &Key,
+                                                   bool Directory,
+                                                   const MetadataUpdate &Update,
+                                                   ProcessResult &Result) {
+  if (const auto *Mode = std::get_if<uint32_t>(&Update))
+    return changeMode(Key, Directory, *Mode, Result);
+  const auto &Times = std::get<FileTimes>(Update);
+  for (const auto &T : Times)
+    if (T.Nanoseconds != UTimeNow && T.Nanoseconds != UTimeOmit &&
+        (T.Nanoseconds < 0 || T.Nanoseconds >= 1000000000))
+      return uint64_t(0) - InvalidArgument;
+  const auto *Previous = Directory ? directoryMetadata(Key) : fileMetadata(Key);
+  if (!Previous || (!Directory && !tracksFileMetadata(Key)))
+    return unsupported(Result, "utimensat requires tracked tmpfs metadata");
+  if (Previous->UID != UserID) {
+    if (Times[0].Nanoseconds != UTimeNow || Times[1].Nanoseconds != UTimeNow)
+      return uint64_t(0) - PermissionDenied;
+    if (!(metadataPermissions(*Previous) & 2))
+      return uint64_t(0) - AccessDenied;
+  }
+  if (!Clock)
+    return unsupported(Result, "utimensat requires a realtime clock");
+  auto Now = Clock->read(ClockRealtime, Result);
+  if (!Now)
+    return std::nullopt;
+  // timestamp_truncate() clears subseconds at both tmpfs limits.
+  auto Truncate = [](LinuxTimespec T) {
+    if (T.Seconds == INT64_MIN || T.Seconds == INT64_MAX)
+      T.Nanoseconds = 0;
+    return T;
+  };
+  auto Updated = *Previous;
+  auto Apply = [&](LinuxTimespec &Field, const LinuxTimespec &Input) {
+    if (Input.Nanoseconds != UTimeOmit)
+      Field = Truncate(Input.Nanoseconds == UTimeNow ? *Now : Input);
+  };
+  Apply(Updated.AccessTime, Times[0]);
+  Apply(Updated.ModificationTime, Times[1]);
+  Updated.ChangeTime = Truncate(*Now);
+  if (Directory)
+    DirectoryMetadata.insert_or_assign(Key, Updated);
+  else
+    mutableFile(Key).Metadata = Updated;
+  return 0;
+}
+
 std::optional<uint64_t> LinuxFiles::chmodDescriptor(uint32_t FD, uint32_t Mode,
                                                     ProcessResult &Result,
                                                     ChmodTarget Target) {
+  return updateDescriptor(FD, Mode, Result, Target);
+}
+
+std::optional<uint64_t>
+LinuxFiles::updateDescriptor(uint32_t FD, const MetadataUpdate &Update,
+                             ProcessResult &Result, ChmodTarget Target) {
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
@@ -352,22 +446,29 @@ std::optional<uint64_t> LinuxFiles::chmodDescriptor(uint32_t FD, uint32_t Mode,
     if (Target == ChmodTarget::ProcLink && !liveProcFDs())
       return unsupported(Result,
                          "Bionic O_PATH fchmod requires live proc FD links");
-    if (Path->Kind == PathKind::SymbolicLink)
+    if (Path->Kind == PathKind::SymbolicLink) {
+      if (std::holds_alternative<FileTimes>(Update))
+        return unsupported(Result, FileLinkTraversal);
       return uint64_t(0) - OperationNotSupported;
+    }
     if (Path->Kind == PathKind::File || Path->Kind == PathKind::Directory)
-      return changeMode(Path->Path, Path->Kind == PathKind::Directory, Mode,
-                        Result);
+      return updateMetadata(Path->Path, Path->Kind == PathKind::Directory,
+                            Update, Result);
   }
   if (const auto *F = std::get_if<OpenFile>(I->second.get()))
-    return changeMode(F->Path, false, Mode, Result);
+    return updateMetadata(F->Path, false, Update, Result);
   if (const auto *D = std::get_if<OpenDirectory>(I->second.get()))
-    return changeMode(D->Path, true, Mode, Result);
+    return updateMetadata(D->Path, true, Update, Result);
+  if (std::holds_alternative<FileTimes>(Update))
+    return unsupported(Result,
+                       "utimensat requires a tracked file or directory");
   return unsupported(Result, "fchmod requires a tracked file or directory");
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
-                    ProcessResult &Result, uint32_t Flags) {
+LinuxFiles::updateMetadataAt(uint32_t Directory, uint64_t Address,
+                             const MetadataUpdate &Update,
+                             ProcessResult &Result, uint32_t Flags) {
   if (Flags & ~uint32_t(AtSymlinkNoFollow | AtEmptyPath))
     return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
   auto Imported = readPath(Address, Flags & AtEmptyPath);
@@ -378,10 +479,11 @@ LinuxFiles::chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
   const auto &Name = std::get<std::string>(*Imported);
   if (Name.empty()) {
     if (Directory != AtCurrentDirectory)
-      return chmodDescriptor(Directory, Mode, Result, ChmodTarget::EmptyPath);
+      return updateDescriptor(Directory, Update, Result,
+                              ChmodTarget::EmptyPath);
     if (!Options->WorkingDirectory)
       return unsupported(Result, FileCurrentDirectory);
-    return changeMode(*Options->WorkingDirectory, true, Mode, Result);
+    return updateMetadata(*Options->WorkingDirectory, true, Update, Result);
   }
   auto [Path, Error] = walkPath(Name, Directory, Result);
   if (!Path)
@@ -393,7 +495,7 @@ LinuxFiles::chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
   case PathKind::NotDirectory:
     return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
   case PathKind::SymbolicLink:
-    if (Flags & AtSymlinkNoFollow)
+    if ((Flags & AtSymlinkNoFollow) && std::holds_alternative<uint32_t>(Update))
       return std::optional<uint64_t>(uint64_t(0) - OperationNotSupported);
     [[fallthrough]];
   case PathKind::LinkTraversal:
@@ -401,11 +503,14 @@ LinuxFiles::chmodAt(uint32_t Directory, uint64_t Address, uint32_t Mode,
   case PathKind::ProcFile:
   case PathKind::UnmodeledProc:
   case PathKind::Device:
+    if (std::holds_alternative<FileTimes>(Update))
+      return unsupported(Result,
+                         "utimensat requires a tracked file or directory");
     return unsupported(Result, "chmod requires a tracked file or directory");
   case PathKind::File:
-    return changeMode(*fileIdentity(Path->Name), false, Mode, Result);
+    return updateMetadata(*fileIdentity(Path->Name), false, Update, Result);
   case PathKind::Directory:
-    return changeMode(Path->Name, true, Mode, Result);
+    return updateMetadata(Path->Name, true, Update, Result);
   }
   llvm_unreachable("unknown Linux catalogue entry kind");
 }

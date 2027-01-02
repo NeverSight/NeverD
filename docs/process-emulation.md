@@ -1604,6 +1604,23 @@ With no-follow, a final symbolic link gives `EOPNOTSUPP`. Other flag bits
 give `EINVAL` before the pathname is read. Bionic `syscall` uses the same
 kernel operation. See [GKI availability](android-gki-kernels.md#file-mode-changes).
 
+Tracked files and directories also accept [`utimensat`](https://github.com/torvalds/linux/blob/v6.12/fs/utimes.c#L11-L158)
+(x86-64 280, arm64 88). Pass two LP64 timespecs for access and modification
+time. `UTIME_OMIT` preserves a field. Two omissions succeed before path,
+descriptor or flag checks and leave change time alone. `UTIME_NOW` and a
+null time array use clock 0 from `linux_time`. A successful update sets change
+time from that same clock. Only the owner can set explicit or mixed times.
+Setting both to now also accepts a caller with write permission. At the
+[signed 64-bit limits](https://github.com/torvalds/linux/blob/v6.12/fs/inode.c#L2455-L2472)
+for seconds, tmpfs clears the nanoseconds.
+
+Android API 28 exposes `utimensat` and [`futimens`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/bionic/futimens.cpp#L30-L32).
+The latter uses a null path and zero flags on a regular file or directory
+descriptor. For `O_PATH`, use `utimensat(fd, "", times, AT_EMPTY_PATH)`.
+Open descriptors keep the original object after rename or unlink. The
+`AT_SYMLINK_NOFOLLOW` flag is accepted on ordinary paths. Updating a link's
+own timestamps and changes to untracked metadata remain unsupported.
+
 Names bind to stable objects. Rename retains open descriptions, bytes, cursors,
 write limits and inode identity. Recreating a retired name assigns a fresh
 object and inode. Status, directory enumeration, proc FD links and fdinfo use

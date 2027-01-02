@@ -144,6 +144,90 @@ void enableFileRename(ProcessOptions &Options) {
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};
 }
 
+TEST_P(LinuxFileNamespace, UtimensHonorsDescriptorAndPathErrorOrder) {
+  constexpr uint64_t Now = (1u << 30) - 1, Omit = Now - 1;
+  constexpr uint64_t Times = Base + 256;
+  auto Set = [&](uint64_t FD, uint64_t Name, uint64_t Flags = 0) {
+    return call(ServiceKind::UtimensAt, FD, Name, Times, Flags);
+  };
+  auto FD = open("/files/data");
+  vectors({{0, Omit}, {1, Omit}});
+  EXPECT_EQ(Set(99, 1, ~0ULL), 0u);
+  EXPECT_EQ(call(ServiceKind::UtimensAt, 99, 1, Base + 8192 - 31, 1),
+            uint64_t(-14));
+  vectors({{0, Now}, {1, Now}});
+  EXPECT_EQ(Set(FD, 0), std::nullopt);
+  enableFileRename(Options);
+  auto Before = stat(FD);
+  Options.LinuxTime.reset();
+  EXPECT_EQ(Set(FD, 0), std::nullopt);
+  EXPECT_EQ(stat(FD), Before);
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  vectors({{0, Now}, {1, 1000000000}});
+  EXPECT_EQ(Set(FD, 0), uint64_t(-22));
+  EXPECT_EQ(Set(99, 0), uint64_t(-9));
+  EXPECT_EQ(Set(99, 0, 0x1000), uint64_t(-22));
+  path("/files/missing");
+  EXPECT_EQ(Set(-100, Base), uint64_t(-2));
+  EXPECT_EQ(stat(FD), Before);
+  vectors({{0, UINT64_MAX}, {1, 0}});
+  EXPECT_EQ(Set(FD, 0), uint64_t(-22));
+  vectors({{uint64_t(-7), 999999999}, {0, Omit}});
+  EXPECT_EQ(Set(FD, 0), 0u);
+  llvm::support::endian::write64le(Before.data() + 72, uint64_t(-7));
+  llvm::support::endian::write64le(Before.data() + 80, 999999999);
+  llvm::support::endian::write64le(Before.data() + 104, 100);
+  llvm::support::endian::write64le(Before.data() + 112, 123);
+  EXPECT_EQ(stat(FD), Before);
+  EXPECT_EQ(Options.LinuxFiles->Metadata.at("/files/data").AccessTime.Seconds,
+            3);
+  vectors({{uint64_t(INT64_MIN), 7}, {uint64_t(INT64_MAX), 999999999}});
+  EXPECT_EQ(Set(FD, 0), 0u);
+  llvm::support::endian::write64le(Before.data() + 72, uint64_t(INT64_MIN));
+  llvm::support::endian::write64le(Before.data() + 80, 0);
+  llvm::support::endian::write64le(Before.data() + 88, uint64_t(INT64_MAX));
+  llvm::support::endian::write64le(Before.data() + 96, 0);
+  EXPECT_EQ(stat(FD), Before);
+}
+
+TEST_P(LinuxFileNamespace,
+       UtimensTouchUsesWritePermissionAndDirectoryIdentity) {
+  constexpr uint64_t Now = (1u << 30) - 1, Omit = Now - 1;
+  constexpr uint64_t Times = Base + 256;
+  enableFileRename(Options);
+  auto &F = *Options.LinuxFiles;
+  F.WorkingDirectory = "/files";
+  auto &M = F.Metadata.at("/files/data");
+  M.UID = 1001;
+  M.Mode = 0100444;
+  auto FD = open("/files/data");
+  auto Dir = open("/files");
+  auto Before = stat(FD);
+  EXPECT_EQ(call(ServiceKind::UtimensAt, FD, 0, 0, 0), uint64_t(-13));
+  vectors({{0, Now}, {0, Omit}});
+  EXPECT_EQ(call(ServiceKind::UtimensAt, FD, 0, Times, 0), uint64_t(-1));
+  EXPECT_EQ(stat(FD), Before);
+  M.Mode = 0100666;
+  EXPECT_EQ(call(ServiceKind::UtimensAt, FD, 0, Times, 0), uint64_t(-1));
+  vectors({{0, Now}, {0, Now}});
+  EXPECT_EQ(call(ServiceKind::UtimensAt, FD, 0, Times, 0), 0u);
+  auto Updated = stat(FD);
+  for (unsigned Offset : {72u, 88u, 104u}) {
+    EXPECT_EQ(llvm::support::endian::read64le(Updated.data() + Offset), 100u);
+    EXPECT_EQ(llvm::support::endian::read64le(Updated.data() + Offset + 8),
+              123u);
+  }
+  path("");
+  vectors({{123, Omit}, {UINT64_C(0x123456789), 789}});
+  EXPECT_EQ(call(ServiceKind::UtimensAt, -100, Base, Times, 0x1000), 0u);
+  auto Status = stat(Dir);
+  EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 72), 3u);
+  EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 88),
+            UINT64_C(0x123456789));
+  EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 96), 789u);
+  EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 104), 100u);
+}
+
 TEST_P(LinuxFileNamespace, TrackedAccessUsesFirstMatchingPermissionClass) {
   enableFileRename(Options);
   auto &F = *Options.LinuxFiles;

@@ -81,13 +81,15 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Getcwd:
     return getWorkingDirectory(A0, A1, Result);
   case ServiceKind::Chmod:
-    return chmodAt(AtCurrentDirectory, A0, A1, Result);
+    return updateMetadataAt(AtCurrentDirectory, A0, uint32_t(A1), Result);
   case ServiceKind::Fchmod:
     return chmodDescriptor(A0, A1, Result);
   case ServiceKind::FchmodAt:
-    return chmodAt(A0, A1, A2, Result);
+    return updateMetadataAt(A0, A1, uint32_t(A2), Result);
   case ServiceKind::FchmodAt2:
-    return chmodAt(A0, A1, A2, Result, A3);
+    return updateMetadataAt(A0, A1, uint32_t(A2), Result, A3);
+  case ServiceKind::UtimensAt:
+    return utimensAt(A0, A1, A2, A3, Result);
   case ServiceKind::Umask: {
     if (!Options->DirectoryCreation)
       return unsupported(Result, "umask requires directory_creation");
