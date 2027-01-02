@@ -1,3 +1,4 @@
+#include "../../../lib/pipeline/PipelineReturnModelingDetail.h"
 #include "../../HostCompiler.h"
 #include "../core/SourceCallExecution.h"
 #include "HighCHostExecution.h"
@@ -12,6 +13,7 @@
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/SEHArm32Cookie.h"
 #include "neverd/ir/low/ThumbCxxFrame.h"
+#include "neverd/ir/med/MedCallClobber.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedCatchReturns.h"
 #include "neverd/ir/med/MedIR.h"
@@ -1274,6 +1276,48 @@ TEST(ARM32_DirectCalls, APredicateAndAStreamAddressAreNotAStatus) {
     ASSERT_TRUE(R.Success) << R.Error;
     ASSERT_EQ(R.MedFuncs.size(), 1u);
     EXPECT_EQ(R.MedFuncs.front().ReturnsNoValue, Mode == Discard);
+    if (Mode == Physical) {
+      // A second pass can bind the step result to S0. It now clobbers
+      // the loop's R0 value instead of defining that word as its result.
+      // Neither the presence of an FP call nor the shared exit alone
+      // makes the value a discarded one.
+      enum Rebound { Whole, Preserved, Unrelated, OtherVersion, Integer };
+      for (auto How : {Whole, Preserved, Unrelated, OtherVersion, Integer}) {
+        SCOPED_TRACE(How);
+        PipelineResult Copy;
+        Copy.MedFuncs = R.MedFuncs;
+        auto &F = Copy.MedFuncs.front();
+        const auto &TRI = getTargetRegInfo(Arch::ARM);
+        bool ReboundCall = false;
+        for (auto &Block : F.Blocks)
+          for (auto &Op : Block.Ops) {
+            if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+                !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != Step)
+              continue;
+            ASSERT_NE(Op.CallSiteId, 0u);
+            ASSERT_EQ(Op.Output.RegOff, TRI.IntReturnReg);
+            const auto Value = Op.Output;
+            Op.Output.Id = med_calling_conv_detail::nextValueId(F);
+            Op.Output.RegOff =
+                How == Integer ? TRI.IntParamRegs[1] : TRI.FPReturnReg;
+            Op.Output.SSAVer = 1;
+            const size_t Count = F.CallClobbers.size();
+            keepReplacedCallOutput(F, Op, Value);
+            ASSERT_EQ(F.CallClobbers.size(), Count + 1);
+            auto &Lost = F.CallClobbers.back();
+            if (How == Unrelated)
+              ++Lost.CallSiteId;
+            if (How == OtherVersion)
+              ++Lost.Value.SSAVer;
+            if (How == Preserved)
+              Lost.PreservedPrefixSize = 2;
+            ReboundCall = true;
+          }
+        ASSERT_TRUE(ReboundCall);
+        settleReturnContracts(Img, Copy, nullptr, MedStackProjection::Source);
+        EXPECT_EQ(Copy.MedFuncs.front().ReturnsNoValue, How == Whole);
+      }
+    }
   }
 }
 

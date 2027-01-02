@@ -2988,12 +2988,34 @@ private:
            V.Size == TRI.FullRegWidth;
   }
 
-  bool thumbDirect(const MedOp *Op) const {
-    return Op && Op->Opcode == NdOp::CALL && thumbWord(Op->Output) &&
-           Op->NumInputs && Op->Inputs[0].isConst() && !Op->IsTailCall &&
-           !Op->DoesNotReturn &&
+  bool thumbDirectTarget(const MedOp *Op) const {
+    return Op && Op->Opcode == NdOp::CALL && Op->NumInputs &&
+           Op->Inputs[0].isConst() && !Op->IsTailCall && !Op->DoesNotReturn &&
            Op->RegisterContract == CallRegisterContract::Platform &&
            !Op->SourceCallHint;
+  }
+
+  bool thumbDirect(const MedOp *Op) const {
+    return thumbDirectTarget(Op) && thumbWord(Op->Output);
+  }
+
+  // Rebinding a floating result to S0 leaves R0 as a clobber of the
+  // same call. Only that whole-word SSA value can feed the back edge.
+  bool streamStepDefines(const MedFunc &Func, const MedOp &Call,
+                         const MedVar &Word) const {
+    if (!thumbDirectTarget(&Call))
+      return false;
+    if (thumbWord(Call.Output))
+      return Call.Output == Word;
+    if (!Call.CallSiteId || !TRI.hasFPReturnReg() ||
+        Call.Output.Kind != MedVar::Reg ||
+        Call.Output.RegOff != TRI.FPReturnReg ||
+        Call.Output.Size != TRI.FullRegWidth)
+      return false;
+    return llvm::any_of(Func.CallClobbers, [&](const MedCallClobber &C) {
+      return C.CallSiteId == Call.CallSiteId && !C.PreservedPrefixSize &&
+             thumbWord(C.Value) && C.Value == Word;
+    });
   }
 
   static const PhiNode *completePhi(const FunctionFacts &F, const MedVar &V,
@@ -3098,18 +3120,15 @@ private:
     // counter. An unrelated index calculation before a reload is not enough.
     for (auto &[Pred, V] : Carried->Args)
       if (Pred == Latch->Id && thumbWord(V)) {
-        auto *Call = F.Defs.lookup(keyOf(V));
-        if (!thumbDirect(Call))
-          return nullptr;
         const MedOp *Address = nullptr;
         bool Indexed = false;
         for (auto &Op : Latch->Ops) {
-          if (&Op == Call)
-            return Address && Address->Opcode == NdOp::INT_ADD && Indexed
-                       ? Call
+          if (Op.Opcode == NdOp::CALL)
+            return Address && Address->Opcode == NdOp::INT_ADD && Indexed &&
+                           streamStepDefines(*F.Func, Op, V)
+                       ? &Op
                        : nullptr;
-          if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-              Op.Opcode == NdOp::INTRINSIC)
+          if (Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INTRINSIC)
             return nullptr;
           if (thumbWord(Op.Output)) {
             if (Op.NumInputs != 2 ||
