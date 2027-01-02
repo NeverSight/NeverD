@@ -56,6 +56,7 @@
 #include "QuickStartDialog.h"
 #include "RenamedPages.h"
 #include "ResourceLimits.h"
+#include "ReviewAppearance.h"
 #include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "SessionTestAccess.h"
@@ -117,6 +118,7 @@
 #include <QListWidget>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -133,6 +135,7 @@
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSemaphore>
 #include <QSettings>
@@ -4329,19 +4332,13 @@ private slots:
     dialog->reject();
   }
 
-  void commandPaletteUsesListSelection_data() {
-    QTest::addColumn<bool>("dark");
-    QTest::newRow("dark") << true;
-    QTest::newRow("light") << false;
-  }
+  void commandPaletteUsesListSelection_data() { test::addThemeChoices(); }
 
   void commandPaletteUsesListSelection() {
-    QFETCH(bool, dark);
-    auto &theme = Theme::instance();
-    const auto choice = theme.choice();
-    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
-    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
-    theme.apply();
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    const auto restore = test::applyReviewTheme();
+    const auto &theme = Theme::instance();
     QTemporaryDir directory;
     Workbench bench;
     LoadDialogAcceptor loads;
@@ -4360,27 +4357,40 @@ private slots:
           QPoint(leading ? row.left() + 3 : row.right() - 4, row.center().y()));
       return image.pixelColor(point * image.devicePixelRatio());
     };
-    const auto mark = theme.chrome("RowIconNavigation");
+    const auto selection = theme.chrome("ListSelection");
     // The pointer may highlight a second command. Return still runs the
     // selected one, even before the list itself receives keyboard focus.
     QTest::mouseMove(commands->viewport(),
                      commands->visualItemRect(commands->item(1)).center());
-    QCOMPARE(margin(0, false), theme.chrome("ListSelection"));
-    QCOMPARE(margin(0, true), mark);
-    QVERIFY(margin(1, true) != mark);
+    const auto captures = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(dialog->grab().save(captures + "/commands-" +
+                                  QTest::currentDataTag() + ".png"));
+    }
+    // The high-contrast themes distinguish the rows with a solid and a
+    // dashed outline instead of relying on the translucent fill.
+    QCOMPARE(margin(0, true), margin(0, false));
+    if (!theme.highContrast()) {
+      QCOMPARE(margin(0, true), selection);
+      QVERIFY(margin(1, true) != selection);
+    }
     QCOMPARE(commands->palette().highlightedText().color(),
              theme.chrome("ListSelectionText"));
     commands->setFocus();
     QTest::keyClick(commands, Qt::Key_Down);
     QCOMPARE(commands->currentRow(), 1);
-    QCOMPARE(margin(1, false), theme.chrome("ListSelection"));
-    QCOMPARE(margin(1, true), mark);
-    QVERIFY(margin(0, true) != mark);
+    const auto selected = margin(1, false);
+    QCOMPARE(margin(1, true), selected);
+    if (!theme.highContrast()) {
+      QCOMPARE(selected, selection);
+      QVERIFY(margin(0, true) != selection);
+      QCOMPARE(qApp->palette().color(QPalette::Highlight),
+               QColor(theme.dark() ? "#04395E" : "#0060C0"));
+    }
     commands->setLayoutDirection(Qt::RightToLeft);
-    QTRY_COMPARE(margin(1, true), mark);
-    QCOMPARE(margin(1, false), theme.chrome("ListSelection"));
-    QCOMPARE(qApp->palette().color(QPalette::Highlight),
-             QColor(dark ? "#04395E" : "#0060C0"));
+    QTRY_COMPARE(margin(1, true), selected);
+    QCOMPARE(margin(1, false), selected);
     dialog->reject();
   }
 
@@ -19220,6 +19230,7 @@ private slots:
   }
 
   void generalOptionsAlignFieldsAcrossSections() {
+    Theme::instance().apply();
     Workbench bench;
     bool inspected = false;
     QTimer::singleShot(0, this, [&] {
@@ -19243,12 +19254,72 @@ private slots:
                                                       : field->rect().topLeft();
           return field->mapTo(dialog, corner).x();
         };
-        QCOMPARE(leading(bytes), leading(theme));
+        // The form inside the viewport lays out again after mirroring.
+        QTRY_COMPARE(leading(bytes), leading(theme));
         QCOMPARE(leading(assembly), leading(theme));
         QCOMPARE(leading(channel), leading(theme));
         QVERIFY(prefix->width() >= prefix->minimumSizeHint().width());
         QVERIFY(!prefix->geometry().intersects(bytes->geometry()));
       }
+      inspected = true;
+    });
+    bench.action(ActionId::OptionsGeneral)->trigger();
+    QVERIFY(inspected);
+  }
+
+  void generalOptionsKeepCommandsOnShortScreens() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    // Use the same font, margins and scroll bar as the app from the start.
+    Theme::instance().apply();
+    Workbench bench;
+    bool inspected = false;
+    QTimer::singleShot(0, this, [&] {
+      auto *dialog = visibleDialog();
+      QVERIFY(dialog);
+      const auto close = qScopeGuard([&] { dialog->reject(); });
+      auto *sample = dialog->findChild<QWidget *>("appearancePreview");
+      auto *prefix = dialog->findChild<QCheckBox *>("optionsShowPrefixes");
+      auto *channel = dialog->findChild<QComboBox *>("optionsUpdateChannel");
+      auto *buttons = dialog->findChild<QDialogButtonBox *>();
+      QVERIFY(sample && prefix && channel && buttons);
+      const bool capture =
+          !qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES");
+      // A short screen should not leave the last section and OK below
+      // the desktop. Keep the opening width for the translated form.
+      QVERIFY(dialog->height() <= dialog->screen()->availableSize().height());
+      dialog->resize(dialog->width(), 420);
+      if (capture)
+        checkOpenTypeView(*dialog, "general-short", [](const Theme &) {});
+      QCOMPARE(dialog->height(), 420);
+      auto *area = dialog->findChild<QScrollArea *>();
+      QVERIFY(area);
+      auto *bar = area->verticalScrollBar();
+      QTRY_VERIFY(bar->maximum() > 0);
+      const auto inView = [area](QWidget *field) {
+        auto *viewport = area->viewport();
+        return viewport->rect().contains(
+            QRect(field->mapTo(viewport, QPoint()), field->size()));
+      };
+      const auto actions = buttons->geometry();
+      QVERIFY(dialog->rect().contains(actions));
+      QVERIFY(area->geometry().bottom() < actions.top());
+      QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
+      QTRY_VERIFY(inView(sample) && inView(prefix));
+      const auto before = sample->grab().toImage();
+      QTest::keyClick(prefix, Qt::Key_Space);
+      QVERIFY(sample->grab().toImage() != before);
+      QCOMPARE(bar->value(), 0);
+      bar->setValue(bar->maximum());
+      QTRY_VERIFY(inView(channel));
+      QCOMPARE(buttons->geometry(), actions);
+      if (capture)
+        checkOpenTypeView(*dialog, "general-scrolled", [](const Theme &) {});
+      dialog->resize(dialog->width(), dialog->height() + bar->maximum());
+      // Qt updates the range before removing the bar from the viewport.
+      QTRY_COMPARE(bar->maximum(), 0);
+      QTRY_VERIFY(inView(sample) && inView(channel));
+      QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
       inspected = true;
     });
     bench.action(ActionId::OptionsGeneral)->trigger();

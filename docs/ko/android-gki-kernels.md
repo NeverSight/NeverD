@@ -108,6 +108,22 @@ GKI를 명시적으로 선택하면 `clock_gettime`은 PROF, VIRT, SCHED의 음�
 
 FD 시계 판별과 CPU 라우팅도 고정된 [6.18 분배기](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) 및 [시계 ID 정의](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)를 따릅니다. FD 기반 시계는 지원하지 않습니다. 인코딩된 스레드 CPU 시계는 로컬 스레드 수명을 따릅니다. ID 3은 호출한 스레드를 가리킵니다. 목록은 고정 게스트 관측이며 권한, 네임스페이스, 프로세스 수명과 CPU 계측 확장은 각자의 명시적 계약이 필요합니다.
 
+## 일반 파일 사이 복사
+
+Android 16의 6.12와 Android 17의 6.18은 `F_CREATED_QUERY`(1028)와 `F_DUPFD_QUERY`(1027)를 지원합니다. 전자는 그 열기가 파일을 만들었는지 검사하고, 후자는 두 서술자가 같은 열기 객체를 공유하는지 비교합니다. 더 오래된 고정 버전은 일반 서술자에 `EINVAL`, `O_PATH`에 `EBADF`를 반환합니다. 닫힌 서술자는 모든 버전에서 `EBADF`입니다. 유효한 서술자로 이 질의를 하려면 GKI를 명시적으로 선택해야 합니다.
+
+익명 메모리 파일에서 여덟 버전 모두 `MFD_CLOEXEC`와 `MFD_ALLOW_SEALING`을 받습니다. `MFD_EXEC`, `MFD_NOEXEC_SEAL`, `F_SEAL_EXEC`에는 GKI 선택이 필요합니다. 6.1까지 이 플래그는 `EINVAL`을 반환합니다. 6.6부터 6.18까지는 `vm.memfd_noexec=0`으로 다루며 기본 모드는 `0777`입니다. `MFD_NOEXEC_SEAL`은 `0666`을 고르고 처음에는 `F_SEAL_EXEC`만 가집니다. `MFD_EXEC`와 함께 쓰면 `EINVAL`입니다. 실행 비트가 있는 파일에 `F_SEAL_EXEC`를 더하면 축소, 확대, 쓰기, 이후 쓰기도 봉인합니다. 이 비트는 메타데이터와 데이터 연산에만 영향을 줍니다.
+
+일반 열기에서 마지막 심볼릭 링크에 `O_NOFOLLOW`를 주면 `ELOOP`를 반환하고, `O_DIRECTORY`를 더하면 `ENOTDIR`, 배타 생성은 `EEXIST`입니다. 메모리 파일과 디렉터리는 서술자 복제 사이에서 `O_NONBLOCK`을 공유하고, 연 뒤에는 `O_NOCTTY`를 뺍니다.
+
+`openat2`는 여덟 버전 모두에서 `RESOLVE_CACHED`를 받습니다. 6.1부터 `O_CREAT | O_DIRECTORY`는 `EINVAL`을 반환합니다. 더 오래된 버전은 이 생성 방식을 다루지 않습니다. 6.12까지 플래그 검사는 내부 비트 26을 지웁니다. 6.18은 이를 알 수 없는 플래그로 거부합니다.
+
+`open`과 `openat`가 `O_PATH`(`0x200000`)를 받으면 경로, 디렉터리, 링크 비추적, 실행 시 닫기 플래그만 남깁니다. `O_NOFOLLOW`는 arm64에서 `0x8000`, x86-64에서 `0x20000`입니다. 경로 서술자는 상대 디렉터리 탐색이나 선언된 마지막 링크 보유에 쓸 수 있습니다. `poll`은 `POLLNVAL`을 반환합니다. 고정된 여덟 버전의 `pselect6`는 각 결과 집합에 이 비트를 포함합니다.
+
+LP64 게스트에서 `fallocate` 시스템 호출 번호는 x86-64에서 285, arm64에서 47입니다. API 28 네이티브 프로필은 `fallocate` 또는 `fallocate64`로 추적 중인 메모리 파일의 범위를 예약하거나 해제할 수 있습니다.
+
+LP64 게스트에서 `sendfile` 시스템 호출 번호는 x86-64에서 40, arm64에서 71입니다. `copy_file_range`는 각각 326과 285입니다. 둘 다 [Linux 파일 오프셋과 쓰기 예약](process-emulation.md#explicit-memory-files)을 공유합니다. API 28 네이티브 프로필은 이름으로 `sendfile`과 `sendfile64`도 받습니다. `copy_file_range`에는 `syscall` 또는 원시 트랩을 사용합니다.
+
 ## 검증 및 남은 범위
 
 `LinuxPIDFDTests.cpp`는 독립적인 x64/AArch64 O0/O2 ELF 호출자를 여덟 분기와 사용 가능한 백엔드에서 실행하여 플래그·공유 표·한도와 재사용·오류 순서·메타데이터 실패·길이 한도와 원래 범위·목록 생략과 폐쇄·비리더·FD 고갈 전 검색을 검사합니다. `AndroidSyscallTests.cpp`는 일반·Android packed·RELR의 여섯 O0/O2 구성에서 raw/Bionic 소유권·검색·errno를 반복 검증합니다. 소스와 모델 실행은 이 하위 계약의 증거이며 모든 고정 GKI 이미지를 부팅하는 네이티브 검증은 없습니다. 다른 Linux 확장도 서비스마다 버전·구성·관측 증거를 보존해야 합니다.

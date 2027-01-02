@@ -183,12 +183,12 @@ public:
   QString openingFile() const { return opening_ ? openingFile_ : QString(); }
   /// Whether the worker analyzes the loaded file in idle time.
   bool idleAnalysis() const { return loadOptions_.analysis; }
-  /// Whether quitting or opening another file must ask first: edits are
-  /// staged or in flight, or a database the user opened lacks its edits.
-  bool dirty() const {
-    return dirty_ || edited_ || pendingWrites_ > 0 ||
-           (openedFromDatabase_ && databaseDirty_);
+  /// Staged or in-flight edits, or changes not yet in an opened database.
+  bool hasUncommittedChanges() const {
+    return dirty_ || pendingWrites_ > 0 || databaseOutOfDate();
   }
+  /// Closing also asks about edits already journaled since the last Save.
+  bool dirty() const { return edited_ || hasUncommittedChanges(); }
   /// Whether the user opened a NeverD database, which saving writes back.
   /// A binary's project is the files beside it, which its edits update.
   bool openedFromDatabase() const { return openedFromDatabase_; }

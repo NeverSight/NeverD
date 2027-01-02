@@ -1,6 +1,6 @@
 **Языки**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: 80284fbf9a1150bbe9079d0721542a6f9f02c799824c4e35e381a77b448f251c -->
+<!-- i18n-source: b3d2add07fb9650a7085a7d2cb75c6fb48b40734914d71ec4ed89ae64c0caf3f -->
 
 [← Индекс документации](README.md)
 
@@ -116,6 +116,8 @@ flowchart LR
 | `lib/sigs` | Разбор сигнатур, базы данных и сопоставление |
 | `lib/libc` | Модели вызовов процедур библиотеки C |
 
+См. [границу локальных типов](../architecture-details.md#local-types-boundary), [библиотеки типов Microsoft Windows](../microsoft-windows-types.md) и [воспроизводимые даты библиотек типов](../type-generation-reproducibility.md).
+
 <a id="analysis-and-proofs"></a>
 <!-- i18n-section: analysis-and-proofs -->
 ### Анализ и доказательства
@@ -182,7 +184,7 @@ flowchart LR
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 
-Лифтеры лежат в `lib/lift/<ISA>` для X86, AArch64, ARM, MIPS, RISCV и PowerPC, с объявлениями в `include/neverd/lift`. Генерация LLVM, зависящая от цели, находится в `lib/backend/llvm/<ISA>`, а генерация кода — в `lib/backend/codegen/<ISA>`.
+Лифтеры лежат в `lib/lift/<ISA>` для X86, AArch64, ARM, MIPS, RISCV, PowerPC, SPARC, Xtensa, AVR, M68K и SPU, с объявлениями в `include/neverd/lift`. Генерация LLVM, зависящая от цели, находится в `lib/backend/llvm/<ISA>`, а генерация кода — в `lib/backend/codegen/<ISA>`.
 
 Новые правила общих проходов, зависящие от цели, кладите в таблицы по целям, а не во встроенные проверки архитектуры:
 
@@ -190,7 +192,7 @@ flowchart LR
 - Правила соглашений о вызовах — записи `CallArgumentConvention` в `lib/ir/med/abi/<ISA>/MedCallConvention<Name>.cpp`, зарегистрированные в `MedCallConvention.cpp`.
 - Функции, которые никогда не возвращаются, перечислены по среде выполнения в `include/neverd/libc`.
 
-У других целей свои руководства: [Анализ MIPS](mips.md), [Анализ ELF для RISC-V и PowerPC](riscv-powerpc.md), [Декомпиляция EVM](evm.md) и [Декомпиляция Solana SBF](sbf.md). Контракты Motorola 68000, AVR и 16-разрядного NE, а также остальные правила инструкций приведены в [подробностях архитектуры](architecture-details.md).
+У других целей свои руководства: [Анализ MIPS](mips.md), [Анализ ELF для RISC-V и PowerPC](riscv-powerpc.md), [SPARC](../sparc.md), [Xtensa](../xtensa.md), [AVR](../avr.md), [Game Boy Advance](../game-boy-advance.md), [16-разрядный NE](../ne.md), [Декомпиляция EVM](evm.md) и [Декомпиляция Solana SBF](sbf.md). У управляемых и байткодовых входов тоже есть свои руководства: [восстановление артефактов Java](jvm-recovery.md), [восстановление артефактов Python](python-recovery.md), [восстановление исходников Lua](lua-recovery.md), [WebAssembly](../wasm.md) и [сборки .NET](../cil.md). Контракты Motorola 68000 и остальные правила инструкций приведены в [подробностях архитектуры](architecture-details.md#motorola-68000). См. также [Cell SPU](architecture-details.md#cell-spu). Пользовательские объяснения инструкций и операций IR приведены в [справочнике инструкций](../instruction-reference.md) и [справочнике IR](../ir-reference.md). См. [семантические контракты x87](../x87-semantics.md) о принадлежности запросов и текущих ограничениях.
 
 <a id="support-and-test-depth"></a>
 <!-- i18n-section: support-and-test-depth -->
@@ -227,7 +229,7 @@ flowchart LR
 | Изменить структурированный поток управления | `lib/ir/high` | `NeverDCFGLoopXformTests` и тесты структурированного C |
 | Добавить преобразование LLVM | `lib/pass/ir` и `include/neverd/pass/ir` | Узкий набор преобразований, плюс `NeverDPatchFullTests`, если меняется вывод патча |
 | Добавить операцию C API | `include/neverd/sdk/NeverDCAPI.h` и `lib/sdk/capi/NeverDCAPI*.cpp`; `SessionImpl.h` только для состояния | Тесты SDK и CLI; сохраните `neverd_last_error` и соглашения о выделении |
-| Добавить команду CLI | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp` и диспетчеризацию в `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp` |
+| Добавить команду CLI | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp` и диспетчеризацию в `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` |
 | Изменить анализ безопасности памяти | `lib/safety`, `include/neverd/safety`, `include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests` и `NeverDSafetyIntegrationTests` |
 | Добавить семантическую регрессию | Узкий файл в `unittests/semantic`, зарегистрированный в `unittests/semantic/CMakeLists.txt` | Соберите его тестовый бинарный файл, затем запустите `ctest -R` |
 
@@ -268,4 +270,4 @@ flowchart LR
 
 Для проверенных контрактов `auto` выбирает аппаратный бэкенд хоста, если ISA совпадает, и Unicorn в остальных случаях. Недоступное оборудование считается ошибкой, и исполнение не переключает бэкенд после наблюдаемого эффекта. У Linux ARM64 KVM и Windows ARM64 WHP всё ещё есть пробелы проверки.
 
-См. [исполнение CPU](cpu-execution.md), [исполнение CPU и гостевые нагрузки](emulation.md), [эмуляцию гостевого процесса](process-emulation.md), [среды процессов macOS/iOS](darwin-emulation.md), [macOS HVF](macos-hvf.md) и [эмуляцию драйверов Windows](driver-emulation.md).
+См. [исполнение CPU](cpu-execution.md), [исполнение CPU и гостевые нагрузки](emulation.md), [эмуляцию гостевого процесса](process-emulation.md), [среды процессов macOS/iOS](darwin-emulation.md), [macOS HVF](macos-hvf.md) и [эмуляцию драйверов Windows](driver-emulation.md). См. также [удалённую отладку](../remote-debugging.md), [нативную эмуляцию Android](../android-native-emulation.md), [выпущенные ядра Android GKI](android-gki-kernels.md), [образы и модули ядра Linux и Android](../linux-kernel.md), [модули времени выполнения](runtime-modules.md), [распаковку](unpack.md), [планирование драйверов](driver-scheduling.md) и [автономную проверку сохранений QEMU](../qemu-save-snapshot.md).

@@ -1149,6 +1149,58 @@ TEST_P(LinuxFileNamespace, MemFDSealsCoverVectorsAndPartialPages) {
   EXPECT_EQ(llvm::support::endian::read64le(stat(4).data() + 48), 4103u);
 }
 
+TEST_P(LinuxFileNamespace, SyncFlagsBelongToTheOpenDescription) {
+  const bool X64 = GetParam() == GuestArchitecture::X64;
+  const unsigned Large = X64 ? 00100000 : 0400000;
+  constexpr unsigned Data = 010000, Full = 04000000, Sync = Full | Data;
+  Options.LinuxFiles->Devices["/dev/board"].OpenErrno = 19;
+  Options.LinuxFiles->DynamicProc = LinuxProcOptions{"fixture", 12};
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  ASSERT_EQ(open("/files/data", 2 | Full), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+  ASSERT_EQ(open("/files/data", 2 | Data), 5u);
+  ASSERT_EQ(open("/files/data", 2), 6u);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 4, 4, 0), 0u);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 5, 4, Full), 0u);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 6, 4, Sync), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 3), 2 | Large | Sync);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 3), 2 | Large | Sync);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 5, 3), 2 | Large | Data);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 6, 3), 2 | Large);
+  ASSERT_EQ(open("/proc/self/fdinfo/3"), 7u);
+  const std::string Info = std::string("pos:\t0\nflags:\t") +
+                           (X64 ? "04110002" : "04410002") +
+                           "\nmnt_id:\t1\nino:\t42\n";
+  ASSERT_EQ(call(ServiceKind::Read, 7, Base + 512, 256), Info.size());
+  EXPECT_EQ(bytes(Base + 512, Info.size()),
+            std::vector<uint8_t>(Info.begin(), Info.end()));
+  EXPECT_FALSE(openResult("/proc/self/fdinfo/3", Data));
+  EXPECT_FALSE(openResult("/dev/board", Full));
+}
+
+TEST_P(LinuxFileNamespace, VectorSyncKeepsAppendAndOffsetRules) {
+  Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android16_6_12;
+  const auto FD = open("/files/data", 2 | 02000);
+  const auto Flags = call(ServiceKind::Fcntl, FD, 3);
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 1, 0), 1u);
+  llvm::cantFail(cpu().write(Base + 512, {'X', 'Y'}));
+  vectors({{Base + 512, 1}, {Base + 513, 1}});
+  ASSERT_EQ(call(ServiceKind::PWriteV2, FD, Base + 256, 2, UINT64_MAX, 0, 0x22),
+            2u);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 3u);
+  ASSERT_EQ(call(ServiceKind::PWriteV2, FD, Base + 256, 1, 0, 0, 0x14), 1u);
+  EXPECT_EQ(call(ServiceKind::PWriteV2, FD, Base + 256, 1, 0, 0, 0x36),
+            uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::PReadV2, FD, Base + 256, 1, INT64_MAX, 0, 6),
+            uint64_t(-22));
+  vectors({{Base + 1024, 4}});
+  ASSERT_EQ(call(ServiceKind::PReadV2, FD, Base + 256, 1, 0, 0, 6), 4u);
+  EXPECT_EQ(bytes(Base + 1024, 4), (std::vector<uint8_t>{'a', 'X', 'Y', 'X'}));
+  EXPECT_EQ(call(ServiceKind::Fcntl, FD, 3), Flags);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 3u);
+}
+
 TEST_P(LinuxFileNamespace, OrdinaryOpenFlagsCheckOnlyTheLastSymlink) {
   const bool X64 = GetParam() == GuestArchitecture::X64;
   const unsigned Dir = X64 ? 00200000 : 040000;
@@ -2861,6 +2913,67 @@ TEST_P(LinuxFileNamespace, FallocateRejectsBeforeModifyingState) {
   EXPECT_EQ(stat(FD), Before);
   ASSERT_EQ(call(ServiceKind::PRead, Reader, Base + 512, 3, 0), 3u);
   EXPECT_EQ(bytes(Base + 512, 3), (std::vector<uint8_t>{'a', 'b', 'c'}));
+}
+
+TEST_P(LinuxFileNamespace, SyncPreservesFileStateAndOrdersDescriptorErrors) {
+  trackWrites();
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  const auto FD = open("/files/data", 2);
+  ASSERT_EQ(FD, 3u);
+  const auto Alias = *call(ServiceKind::Dup, FD);
+  const auto Reader = open("/files/data");
+  const auto Dir = open("/empty");
+  const auto Path = open("/files/data", linux_model::OpenPathOnly);
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 4096, 0), 4096u);
+  path("xyz");
+  ASSERT_EQ(call(ServiceKind::Write, Alias, Base, 3), 3u);
+  const auto Before = stat(FD);
+  for (ServiceKind Kind : {ServiceKind::Fsync, ServiceKind::Fdatasync,
+                           ServiceKind::SyncFS, ServiceKind::SyncFileRange}) {
+    EXPECT_EQ(call(Kind, uint64_t(-1), -1, -1, 8), uint64_t(-9));
+    EXPECT_EQ(call(Kind, Path, -1, -1, 8), uint64_t(-9));
+    EXPECT_EQ(call(Kind, Alias | (1ULL << 32), 0, 0, 7), 0u);
+    EXPECT_EQ(call(Kind, Reader, 1234, 0, 7), 0u);
+    EXPECT_EQ(call(Kind, Dir, 0, 1, 0), 0u);
+  }
+  for (unsigned Flags = 0; Flags <= 7; ++Flags) {
+    EXPECT_EQ(call(ServiceKind::SyncFileRange, FD, INT64_MAX, 0, Flags), 0u);
+    EXPECT_EQ(call(ServiceKind::SyncFileRange, FD, 1, INT64_MAX - 1,
+                   Flags | (1ULL << 32)),
+              0u);
+  }
+  EXPECT_EQ(call(ServiceKind::SyncFileRange, FD, 1, INT64_MAX), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::SyncFileRange, FD, -1, 2), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::SyncFileRange, FD, 2, -1), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::SyncFileRange, FD, 0, 0, 8), uint64_t(-22));
+  EXPECT_EQ(stat(Alias), Before);
+  EXPECT_EQ(call(ServiceKind::Lseek, Alias, 0, 1), 4099u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Reader, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::PRead, Reader, Base + 64, 3, 4096), 3u);
+  EXPECT_EQ(bytes(Base + 64, 3), (std::vector<uint8_t>{'x', 'y', 'z'}));
+}
+
+TEST_P(LinuxFileNamespace, SyncDistinguishesProcAndEventDescriptors) {
+  Options.LinuxFiles->DynamicProc = LinuxProcOptions{"fixture", 12};
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  const auto Dir = open("/proc");
+  const auto Maps = open("/proc/self/maps");
+  ASSERT_EQ(Dir, 3u);
+  ASSERT_EQ(Maps, 4u);
+  const auto Event = *call(ServiceKind::EventFD2, 1, 0);
+  const auto Poll = *call(ServiceKind::EpollCreate1);
+  for (auto FD : {Dir, Maps, Event, Poll}) {
+    EXPECT_EQ(call(ServiceKind::Fsync, FD), uint64_t(-22));
+    EXPECT_EQ(call(ServiceKind::Fdatasync, FD), uint64_t(-22));
+    EXPECT_EQ(call(ServiceKind::SyncFS, FD), 0u);
+    EXPECT_EQ(call(ServiceKind::SyncFileRange, FD, 0, 0, 8), uint64_t(-22));
+    EXPECT_EQ(call(ServiceKind::SyncFileRange, FD, 0, 0, 3),
+              FD == Dir || FD == Maps ? 0u : uint64_t(-29));
+  }
+  ASSERT_EQ(call(ServiceKind::Read, Event, Base, 8), 8u);
+  EXPECT_EQ(bytes(Base, 8), (std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0, 0}));
 }
 
 TEST_P(LinuxFileNamespace, TruncateSharesSparseExtentsAndWriteMetadata) {

@@ -9,6 +9,7 @@
 #include "AArch64LinuxKernelInternal.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/libc/LibCNames.h"
@@ -233,6 +234,73 @@ struct CFISlot {
   va_t Implementation;
 };
 
+struct EmbeddedCFIProof {
+  unsigned Width = 0;
+  va_t Target = InvalidVA;
+};
+
+struct EmbeddedCFIRun {
+  llvm::DenseMap<va_t, EmbeddedCFIProof> Slots;
+};
+
+// Kallsyms can start a Clang CFI table after linker padding, and adjacent
+// slots independently choose whether they need BTI c. Prove one complete
+// variable-width run before using any member. Once the run starts, a
+// malformed member invalidates the table rather than only its neighbours.
+EmbeddedCFIRun readEmbeddedCFIRun(const BinaryImage &Image,
+                                  const AArch64LinuxKernelMetadata &Kernel,
+                                  std::pair<va_t, va_t> Table) {
+  const auto [Start, End] = Table;
+  EmbeddedCFIRun Run;
+  if (!Start || Start >= End || End == InvalidVA || (Start | End) % 4 ||
+      Kernel.isReplacementStorage(Start) ||
+      kernelTextSize(Kernel, Start, End - Start) != End - Start ||
+      Kernel.mayPatchInstructions(Image, Start, End))
+    return Run;
+  const auto Jump =
+      llvm::lower_bound(Kernel.JumpLabels, Start,
+                        [](const auto &J, va_t VA) { return J.Site < VA; });
+  if (Jump != Kernel.JumpLabels.end() && Jump->Site < End)
+    return Run;
+  const auto *Bytes = fileBytes(Image, Start, End - Start, true);
+  if (!Bytes)
+    return Run;
+  va_t PC = Start;
+  const auto WordAt = [&](va_t At) {
+    return readLE<uint32_t>(Bytes + (At - Start));
+  };
+  while (PC < End && (!WordAt(PC) || WordAt(PC) == aarch64::kNop))
+    PC += 4;
+  bool Complete = false;
+  while (PC < End) {
+    const uint32_t First = WordAt(PC);
+    if (!First) {
+      Complete = llvm::all_of(llvm::ArrayRef(Bytes + (PC - Start), End - PC),
+                              [](uint8_t B) { return B == 0; });
+      break;
+    }
+    const unsigned Width = First == aarch64::kBTI_C ? 8 : 4;
+    if (End - PC < Width)
+      break;
+    const va_t Site = PC + Width - 4;
+    const uint32_t Word = WordAt(Site);
+    if (!branch::A64Branch.matches(Word))
+      break;
+    const auto Target = branch::a64BranchTarget(Word, Site);
+    if (!Target || (*Target >= Start && *Target < End) ||
+        Kernel.isReplacementStorage(*Target) ||
+        !fileBytes(Image, *Target, 4, true))
+      break;
+    Run.Slots.try_emplace(PC, EmbeddedCFIProof{Width, *Target});
+    PC += Width;
+    if (PC == End)
+      Complete = true;
+  }
+  if (!Complete)
+    Run.Slots.clear();
+  return Run;
+}
+
 // Section boundaries stay out of the general text index. A jump slot can
 // nevertheless name a real function co-located with one. Check the exact
 // alias and landing instruction without promoting the linker assignment.
@@ -262,10 +330,13 @@ bool namesBoundaryFunction(const BinaryImage &Image,
 std::optional<CFISlot> embeddedCFISlot(
     const BinaryImage &Image, const AArch64LinuxKernelMetadata &Kernel,
     const KernelSymbols &Symbols, const DefinitionIndex &Definitions,
-    size_t Index, std::pair<va_t, va_t> Table, uint32_t First) {
+    size_t Index, std::pair<va_t, va_t> Table, const EmbeddedCFIRun &Run,
+    uint32_t First) {
   const va_t Entry = Kernel.EmbeddedTextStarts[Index];
   const unsigned Size = First == aarch64::kBTI_C ? 8 : 4;
-  if (Size > Table.second - Entry ||
+  const auto Proof = Run.Slots.find(Entry);
+  if (Proof == Run.Slots.end() || Proof->second.Width != Size ||
+      Size > Table.second - Entry ||
       !Kernel.EmbeddedTextNames->fits(Index, Entry, Size))
     return std::nullopt;
   const auto *Code = fileBytes(Image, Entry, Size, true);
@@ -276,7 +347,7 @@ std::optional<CFISlot> embeddedCFISlot(
   if (!branch::A64Branch.matches(Word))
     return std::nullopt;
   const auto Target = branch::a64BranchTarget(Word, Site);
-  if (!Target || (*Target >= Table.first && *Target < Table.second))
+  if (!Target || *Target != Proof->second.Target)
     return std::nullopt;
   const auto Body = Definitions.ByAddress.find(*Target);
   const auto MatchesBody = [&](llvm::StringRef Expected) {
@@ -1212,7 +1283,7 @@ void bindFrameDefinitions(const BinaryImage &Image,
 // witnesses can give an unlisted handler the same pt_regs declaration.
 void bindCFIFrames(const BinaryImage &Image, AArch64LinuxKernelMetadata &Kernel,
                    const KernelSymbols &Symbols, const DefinitionIndex &D,
-                   llvm::ArrayRef<CFIGroup> Groups,
+                   const EmbeddedCFIRun &CFIRun, llvm::ArrayRef<CFIGroup> Groups,
                    const llvm::DenseSet<va_t> &Syscalls,
                    llvm::function_ref<bool(va_t, size_t)> Reserved) {
   const auto Dispatched = [&](va_t PC) {
@@ -1243,7 +1314,7 @@ void bindCFIFrames(const BinaryImage &Image, AArch64LinuxKernelMetadata &Kernel,
       return;
     auto Link =
         embeddedCFISlot(Image, Kernel, Symbols, D, *At, Symbols.CFIJumpTable,
-                        readLE<uint32_t>(Image.readVA(PC, 4)));
+                        CFIRun, readLE<uint32_t>(Image.readVA(PC, 4)));
     if (!Link || Link->Stub.Size != Range->Stride)
       return;
     llvm::StringRef Name = Link->Stub.Name;
@@ -1691,8 +1762,18 @@ struct ExtentEvidence {
           RuntimeTargets.insert(At);
         continue;
       }
+      va_t Target = Alt.DirectTarget;
+      if (Target == InvalidVA && Alt.Size == 4 && Alt.ReplacementNops)
+        if (const auto *Bytes = fileBytes(Image, Alt.Site, 4, true)) {
+          const auto Original = readLE<uint32_t>(Bytes);
+          const bool Call = branch::A64BranchOrLink.matches(Original) &&
+                            !branch::A64Branch.matches(Original);
+          const bool Break = (Original & 0xffe0001fu) == 0xd4200000u;
+          if (Call || Break || Original == 0xd65f03c0u)
+            Target = Alt.continuation();
+        }
       for (va_t Site = Alt.Site; Site < Alt.continuation(); Site += 4)
-        add(Site, Alt.DirectTarget);
+        add(Site, Target);
     }
     for (const auto &Jump : Jumps)
       append(Jump.Site, Jump.Target);
@@ -1836,8 +1917,8 @@ bool visitRegisters(const uint8_t *Bytes, va_t PC, size_t Left, Visitor Visit) {
 
 bool dataPatchIn(llvm::ArrayRef<std::pair<va_t, va_t>> Patches, va_t Begin,
                  va_t End) {
-  const auto It = llvm::upper_bound(
-      Patches, Begin, [](va_t PC, const auto &R) { return PC < R.second; });
+  const auto It = llvm::lower_bound(
+      Patches, Begin, [](const auto &R, va_t PC) { return R.second <= PC; });
   return It != Patches.end() && It->first < End;
 }
 
@@ -2332,11 +2413,24 @@ template <ExtentLayout Layout>
 void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
                 Symbol &S, va_t Limit, ExtentEnd Boundary,
                 bool PreviouslyPublished, ExtentWalk &Walk, TableExtent *Table,
-                const ColdExtent *Cold) {
+                const ColdExtent *Cold, bool AllowZeroFiller = false) {
   auto &Copies = Walk.Copies;
   const auto Span = Limit - S.Addr;
-  if ((PreviouslyPublished && S.Size != Span) || Span < 4 || Span % 4)
+  // A previously published extent already stops at contiguous replacement
+  // storage. Compare it with the owned prefix, not the next text label.
+  auto OwnedSpan = Span;
+  if (!Region.Storage.empty()) {
+    const auto [Begin, End] = Region.Storage.front();
+    if (Region.Storage.size() == 1 && Begin > S.Addr && End == Limit)
+      OwnedSpan = Begin - S.Addr;
+  }
+  if ((PreviouslyPublished && S.Size != OwnedSpan) || Span < 4 || Span % 4)
     return;
+  if (dataPatchIn(E.Unresolved, S.Addr, Limit)) {
+    if (PreviouslyPublished)
+      S.Size = 0;
+    return;
+  }
   const bool HasPreamble = Boundary == ExtentEnd::Preamble;
   const bool NextDefinition = Boundary == ExtentEnd::Definition;
   auto Size = Span - (HasPreamble ? 4 : 0);
@@ -2344,8 +2438,6 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
     S.Size = Size;
     return;
   }
-  if (PreviouslyPublished && E.IDs.empty())
-    return;
   const auto *Hot = fileBytes(E.Image, S.Addr, Size, true);
   if (!Hot)
     return;
@@ -2356,6 +2448,7 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
   // definition or at an unallocated encoding. A possible transfer or
   // patch site is not a gap. Prove every preceding word reachable and
   // every path closed below. Do not claim the word as a type or as data.
+  bool TypeTailShrunk = false;
   const bool CheckedTail = Boundary == ExtentEnd::CheckedTail;
   if (!HasPreamble && Boundary != ExtentEnd::Fixed &&
       Boundary != ExtentEnd::GuardedTrap && !CheckedTail && !E.IDs.empty() &&
@@ -2368,8 +2461,10 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
         (Sites.empty() || Sites.back().Site != Limit - 4) &&
         !E.reserved(Limit - 4, Region))
       Size -= 4;
+    TypeTailShrunk = true;
   }
-  if (PreviouslyPublished && Size == Span)
+  if (PreviouslyPublished && Size == Span && Region.Storage.empty() &&
+      Region.Patches.empty())
     return;
   const auto &Kernel = E.Kernel;
   if (!Region.Storage.empty()) {
@@ -2380,6 +2475,34 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
         (!Sites.empty() && Sites.back().Site >= Begin))
       return;
     Size = Begin - S.Addr;
+  }
+  // Once replacement storage or a selector makes the raw kallsyms span
+  // insufficient, the walk below becomes the proof of the prepublished
+  // extent. A possible inline type word is different: if the shorter
+  // proof is contradicted or unavailable, the full label span remains
+  // the only boundary.
+  bool PossibleTypeTail = TypeTailShrunk;
+  if (Span >= 8) {
+    if (const auto *Next = fileBytes(E.Image, Limit, 4, true)) {
+      const auto *TailBytes = fileBytes(E.Image, S.Addr + Span - 4, 4, true);
+      const auto Tail = TailBytes ? readLE<uint32_t>(TailBytes) : 0;
+      const auto Entry = readLE<uint32_t>(Next);
+      PossibleTypeTail |= Tail && (isFunctionEntryMarkerWordAArch64(Entry) ||
+                                   Entry == aarch64::kBTI_JC);
+    }
+  }
+  if (PreviouslyPublished && (!PossibleTypeTail || !Region.Storage.empty()) &&
+      (!Region.Storage.empty() || !Region.Patches.empty()))
+    S.Size = 0;
+  // Zero filler after a closed body is linker padding, not an instruction
+  // that must be reachable. Only an alternative owner needs this proof:
+  // publishAlternativeEntries can create its symbol before any length is
+  // known. A branch into the filler falls outside the checked prefix.
+  if (AllowZeroFiller) {
+    while (Size > 4 && !readLE<uint32_t>(Hot + Size - 4))
+      Size -= 4;
+    if (Size < 4)
+      return;
   }
   const auto Last = readLE<uint32_t>(Hot + Size - 4);
   if (!CheckedTail && !branch::A64Branch.matches(Last) &&
@@ -2536,8 +2659,12 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
         // Check every case against this same limit. Calls and selectors
         // may not reach the suffix either.
         if (!Table || !branch::A64BranchRegister.matches(Word) ||
-            !localDispatch(E, *Table, Sites, Body, Start, Size, Offset, queue))
+            !localDispatch(E, *Table, Sites, Body, Start, Size, Offset,
+                           queue)) {
+          if (PreviouslyPublished)
+            S.Size = 0;
           return;
+        }
         DispatchSeen = true;
         break;
       }
@@ -2566,17 +2693,20 @@ void refineExtent(const ExtentEvidence &E,
                   const ExtentEvidence::Interval &Region, Symbol &S, va_t Limit,
                   ExtentEnd Boundary, bool PreviouslyPublished,
                   ExtentWalk &Walk, TableExtent *Table = nullptr,
-                  const ColdExtent *Cold = nullptr) {
+                  const ColdExtent *Cold = nullptr,
+                  bool AllowZeroFiller = false) {
   if (Cold)
     walkExtent<ExtentLayout::Split>(E, Region, S, Limit, Boundary,
-                                    PreviouslyPublished, Walk, Table, Cold);
+                                    PreviouslyPublished, Walk, Table, Cold,
+                                    AllowZeroFiller);
   else if (Region.Patches.empty())
     walkExtent<ExtentLayout::Plain>(E, Region, S, Limit, Boundary,
-                                    PreviouslyPublished, Walk, Table, nullptr);
+                                    PreviouslyPublished, Walk, Table, nullptr,
+                                    AllowZeroFiller);
   else
     walkExtent<ExtentLayout::Patched>(E, Region, S, Limit, Boundary,
-                                      PreviouslyPublished, Walk, Table,
-                                      nullptr);
+                                      PreviouslyPublished, Walk, Table, nullptr,
+                                      AllowZeroFiller);
 }
 
 // Replacement instructions can separate the last executed word from
@@ -2685,7 +2815,17 @@ uint64_t guardedTrapSize(const ExtentEvidence &E,
       if (I->Site <= Start || I->continuation() > Limit - 4 ||
           (I->Site <= Guard && Guard < I->continuation()) ||
           (!I->LinearReplacement &&
-           !(I->Size == 4 && I->DirectTarget != InvalidVA)))
+           !(I->Size == 4 && I->DirectTarget != InvalidVA) &&
+           !(I->Size == 4 && I->ReplacementNops && [&] {
+             const auto *Bytes = fileBytes(E.Image, I->Site, 4, true);
+             if (!Bytes)
+               return false;
+             const auto Original = readLE<uint32_t>(Bytes);
+             const bool Call = branch::A64BranchOrLink.matches(Original) &&
+                               !branch::A64Branch.matches(Original);
+             return Call || (Original & 0xffe0001fu) == 0xd4200000u ||
+                    Original == 0xd65f03c0u;
+           }())))
         return 0;
     Symbol Closed;
     Closed.Addr = Start;
@@ -2841,6 +2981,7 @@ uint64_t checkCaller(const ExtentEvidence &E,
 struct CalledBody {
   uint64_t Size = 0;
   bool Unpatched = false;
+  bool IndependentBoundary = false;
 };
 
 // A final block may branch back to an earlier block that returns. The
@@ -2864,6 +3005,22 @@ bool returnsInCalledBody(const BinaryImage &Image, va_t Start, uint64_t Size) {
     return false;
   for (uint64_t Off = 0; Off < Size - 4; Off += 4)
     if (readLE<uint32_t>(Body + Off) == Return)
+      return true;
+  return false;
+}
+
+// A plain straight-line suffix can be a call target without being an
+// independently established body. Require interior control flow before
+// using its sole text label; the final terminator alone is not evidence.
+bool hasInteriorControlTransfer(const BinaryImage &Image, va_t Start,
+                                uint64_t Size) {
+  if (Size < 8)
+    return false;
+  const auto *Body = fileBytes(Image, Start, Size, true);
+  if (!Body)
+    return false;
+  for (uint64_t Off = 0; Off < Size - 4; Off += 4)
+    if (hasControlTransfer(readLE<uint32_t>(Body + Off)))
       return true;
   return false;
 }
@@ -2910,7 +3067,9 @@ CalledBody calledExtent(const ExtentEvidence &E, const DefinitionIndex &D,
       ((Callee.Size != Limit - Entry && Boundary == ExtentEnd::Label) ||
        !returnsInCalledBody(E.Image, Entry, Callee.Size)))
     return {};
-  return {Callee.Size, Unpatched};
+  return {Callee.Size, Unpatched,
+          Callee.Size && Boundary != ExtentEnd::Label &&
+              Callee.Size + 4 == Limit - Entry};
 }
 
 bool stableInstructions(const ExtentEvidence &E, va_t Begin, uint64_t Size,
@@ -4359,10 +4518,35 @@ std::optional<unsigned> registerNumber(unsigned Reg) {
 class RegisterMasks {
   RegisterDecoder Decoder;
   struct Entry {
-    uint32_t Word = 0, Reads = 0, Writes = 0;
+    uint32_t Key = 0, Reads = 0, Writes = 0;
   };
   static constexpr unsigned SlotBits = limits::loader::kKernelRegisterCacheBits;
   std::vector<Entry> Slots;
+
+  // The offset, address or literal in these forms changes neither
+  // validity nor the tracked GPR operands. Keep the opcode, register
+  // fields, widths, shift selector and addressing mode. The visitor
+  // still sees the original word, even on a cache hit.
+  static uint32_t key(uint32_t Word) {
+    if ((Word & 0x3f800000u) == 0x39000000u || // STR/LDR, unsigned offset
+        (Word & 0x1f800000u) == 0x11000000u)   // ADD/SUB immediate
+      return Word & ~branch::A64AddImm12.mask();
+    if ((Word & aarch64::kADRP_Mask) == aarch64::kADRP_Op ||
+        (Word & aarch64::kADRP_Mask) == aarch64::kADR_Op)
+      return Word & aarch64::kADRP_FixedBits;
+    if (branch::A64BranchOrLink.matches(Word))
+      return Word & ~branch::A64BranchOffset.mask();
+    if (branch::A64ConditionalBranch.matches(Word) ||
+        branch::A64CompareBranch.matches(Word))
+      return Word & ~branch::A64ConditionalBranchOffset.mask();
+    if (branch::A64TestBranch.matches(Word))
+      return Word & ~branch::A64TestBranchOffset.mask();
+    if ((Word & 0x3f800000u) == 0x12800000u) // MOVN/MOVZ
+      return Word & ~0x001fffe0u;
+    if ((Word & 0x7f800000u) == 0x29000000u) // STP/LDP, signed offset
+      return Word & ~0x003f8000u;
+    return Word;
+  }
 
   static uint32_t mask(llvm::ArrayRef<uint16_t> Regs) {
     uint32_t Bits = 0;
@@ -4379,12 +4563,13 @@ public:
       Slots.resize(1u << SlotBits);
     for (size_t Offset = 0; Offset < Size; Offset += 4) {
       const auto Word = readLE<uint32_t>(Code + Offset);
-      auto &Slot = Slots[(Word * 0x9e3779b9u) >> (32 - SlotBits)];
-      if ((!Word || Slot.Word != Word) &&
+      const auto Key = key(Word);
+      auto &Slot = Slots[(Key * 0x9e3779b9u) >> (32 - SlotBits)];
+      if ((!Key || Slot.Key != Key) &&
           !Decoder.visit(
               Code + Offset, Begin + Offset, 4,
               [&](uint32_t, const cs_insn *, auto Reads, auto Writes) {
-                Slot = {Word, mask(Reads), mask(Writes)};
+                Slot = {Key, mask(Reads), mask(Writes)};
                 return true;
               }))
         return false;
@@ -5925,7 +6110,8 @@ void bindLoggedAccess(const BinaryImage &Image,
                       AArch64LinuxKernelMetadata &Kernel,
                       const DefinitionIndex &Definitions, const Symbol &S,
                       const LocalCopies &Copies, ExtentEvidence::Sites Sites,
-                      llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches) {
+                      llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches,
+                      ScalarDefinitions &HookDefinitions) {
   llvm::StringRef Suffix = S.Name;
   const bool Read = Suffix.consume_front("read");
   if (!Read && !Suffix.consume_front("write"))
@@ -5952,6 +6138,13 @@ void bindLoggedAccess(const BinaryImage &Image,
   const auto *Code = fileBytes(Image, S.Addr, S.Size, true);
   if (!Code)
     return;
+  // A validated LDR/LDAR alternative preserves the value path. It is not
+  // a control-flow patch, so only the static keys constrain the log calls.
+  llvm::SmallVector<ExtentEvidence::Selector, 2> Controls;
+  for (const auto &Site : Sites)
+    if (!Kernel.LoadAlternatives.contains(Site.Site))
+      Controls.push_back(Site);
+  Sites = Controls;
   // The log calls can be out of line behind a pair of static keys.
   // Neither the access nor a call may itself be a replacement site.
   if (!Sites.empty() &&
@@ -5984,6 +6177,13 @@ void bindLoggedAccess(const BinaryImage &Image,
       if (I != W + 1 && (T.Pointer || T.Signed || T.Bytes != (I == W ? 1 : 8)))
         return false;
     }
+    const auto Before = [](const auto &D, va_t At) { return D.first < At; };
+    const auto Known =
+        llvm::lower_bound(Kernel.ScalarDefinitions, Target, Before);
+    if ((Known == Kernel.ScalarDefinitions.end() || Known->first != Target) &&
+        llvm::none_of(HookDefinitions,
+                      [&](const auto &D) { return D.first == Target; }))
+      HookDefinitions.emplace_back(Target, *Hook);
     return true;
   };
   const llvm::StringRef Before = Read ? "log_read_mmio" : "log_write_mmio";
@@ -5998,7 +6198,7 @@ void bindLoggedAccess(const BinaryImage &Image,
     Registers[1] = Address;
   va_t Access = InvalidVA, Calls[2]{};
   unsigned Count = 0;
-  bool Width = false;
+  bool Width = false, Caller = false;
   const bool Valid = visitRegisters(
       Code, S.Addr, S.Size,
       [&](uint32_t Word, const cs_insn *Insn, auto, auto Writes) {
@@ -6006,11 +6206,12 @@ void bindLoggedAccess(const BinaryImage &Image,
         const unsigned Arg = Read && !Count ? 0 : 1;
         if (branch::A64BranchLink.matches(Word)) {
           const auto Target = branch::a64BranchTarget(Word, PC);
-          if (Count == 2 || !Target || !Width ||
-              !Logger(*Target, Count ? After : Before))
+          const bool ValidLogger =
+              Target && Width && Logger(*Target, Count ? After : Before);
+          if (Count == 2 || !ValidLogger || !Caller)
             return false;
           Calls[Count++] = PC;
-          Width = false;
+          Width = Caller = false;
           std::fill_n(Registers, 19, Other);
           return true;
         }
@@ -6024,6 +6225,11 @@ void bindLoggedAccess(const BinaryImage &Image,
           return Access != InvalidVA;
         }
         const unsigned Rt = Word & 31, Rn = (Word >> 5) & 31;
+        const unsigned CallerReg = Read && !Count ? 2 : 3;
+        const bool CallerLoad = aarch64::isUnsignedOffsetMemory(Word) &&
+                                Rn == 31 && Rt == CallerReg &&
+                                (Word & 0xfffc00) == 0x400c00 &&
+                                ((Word >> 10) & 0xfff) == 3;
         if (aarch64::isUnsignedOffsetMemory(Word) && Rn != 31) {
           if (Access != InvalidVA || Registers[Rn] != Address || Rt == 31 ||
               (!Read && Registers[Rt] != Input) ||
@@ -6040,6 +6246,8 @@ void bindLoggedAccess(const BinaryImage &Image,
           Registers[*N] = Other;
           if (*N == Arg)
             Width = Word == (0x52800000 | (Bytes * 8 << 5) | Arg);
+          if (*N == CallerReg)
+            Caller = CallerLoad;
         }
         if (Rt <= 28 && ((Word & 0xffe0ffe0) == 0xaa0003e0 ||
                          ((Word & 0xffe0ffe0) == 0x2a0003e0 && Bytes <= 4 &&
@@ -6446,6 +6654,35 @@ std::string strongTextAlias(const KernelTextNames &Names, size_t Index) {
 
 // Without a type, require an independent entry marker and a single
 // plausible text spelling. Mapping symbols and cold splits are not entries.
+// Mirror the entry scanner's bounded lookbehind. A PAC/BTI spelling can
+// also appear on a shrink-wrapped continuation; without a replacement
+// storage boundary, require evidence that the preceding stream is closed.
+bool unterminatedEntryFiller(const BinaryImage &Image,
+                             const AArch64LinuxKernelMetadata &Kernel,
+                             va_t Entry) {
+  if (Entry < 4 || Kernel.isReplacementStorage(Entry - 4))
+    return false;
+  const bool SegmentStart = llvm::any_of(Image.Segments, [&](const auto &Seg) {
+    return Seg.isExecutable() && Seg.VA == Entry;
+  });
+  for (size_t Words = 0; Words < limits::ir::kAArch64EntryFillerWords;
+       ++Words) {
+    const va_t Offset = 4 * (Words + 1);
+    if (Entry < Offset)
+      return !SegmentStart;
+    const auto *Bytes = fileBytes(Image, Entry - Offset, 4, true);
+    if (!Bytes)
+      return true;
+    const uint32_t Word = readLE<uint32_t>(Bytes);
+    // Zero padding is not a closing stream even though it decodes as UDF.
+    if (Word && isAArch64BlockEndWord(Word))
+      return false;
+    if (isFunctionEntryMarkerWordAArch64(Word) || Word == aarch64::kBTI_JC)
+      return true;
+  }
+  return true;
+}
+
 std::string markedEntryName(const KernelTextNames &Names, size_t Index) {
   std::string Found;
   const bool Conflict = Names.anyTextName(Index, [&](llvm::StringRef Label) {
@@ -6453,9 +6690,13 @@ std::string markedEntryName(const KernelTextNames &Names, size_t Index) {
     if (unhashedName(Name, '$').contains('$') || Name.starts_with('.') ||
         Name.ends_with(".cold") || Name.contains(".cold.") ||
         Name.ends_with(".cfi_jt") || Name.starts_with("__typeid__") ||
-        isLinkerAddress(Name) || isVectorTable(Name) ||
-        (Label.front() == 'T' && textSectionBoundary(Name)))
+        isVectorTable(Name))
       return false;
+    // A section boundary inherits the linker script's global binding.
+    // A local or weak spelling is another text label at this address:
+    // it cannot name the routine itself and contradicts a unique alias.
+    if (isLinkerAddress(Name) || textSectionBoundary(Name))
+      return Label.front() != 'T';
     if (!Found.empty() && Found != Name) {
       // Clang can publish the plain and dotted hash spellings together.
       // Keep the shorter one only when both occur at this address.
@@ -6470,6 +6711,62 @@ std::string markedEntryName(const KernelTextNames &Names, size_t Index) {
   if (Conflict)
     return strongTextAlias(Names, Index);
   return Found;
+}
+
+// In a flat Image, read-only data and code share one executable mapping.
+// Once linker data, replacement storage and authenticated type words are
+// excluded, a remaining conditional edge to a PAC prologue is control flow
+// inside mixed text. It contradicts independent entry evidence for that
+// local label; an unconditional branch or direct call remains entry evidence.
+void markConditionalPACContinuations(BinaryImage &Image,
+                                     const AArch64LinuxKernelMetadata &Kernel) {
+  const auto &Starts = Kernel.EmbeddedTextStarts;
+  if (Starts.empty() || Starts.size() != Kernel.LocalTextStarts.size())
+    return;
+  BranchTargetFilter Targets;
+  llvm::DenseSet<va_t> Candidates;
+  for (size_t I = 0; I != Starts.size(); ++I) {
+    if (!Kernel.LocalTextStarts[I])
+      continue;
+    const auto *Bytes = fileBytes(Image, Starts[I], 4, true);
+    if (!Bytes || !AArch64SignLR.matches(readLE<uint32_t>(Bytes)))
+      continue;
+    Candidates.insert(Starts[I]);
+    Targets.include(Starts[I]);
+  }
+  if (Candidates.empty())
+    return;
+  llvm::DenseSet<va_t> Conditional, Independent;
+  for (const auto &Seg : Image.Segments) {
+    if (!Seg.isExecutable() || Seg.VA % 4)
+      continue;
+    const auto Size = std::min<uint64_t>(Seg.FileSz, Seg.Data.size());
+    Targets.visit(
+        {Seg.Data.data(), size_t(Size)}, Seg.VA, [&](va_t Site, va_t Target) {
+          if (!Candidates.contains(Target) || Kernel.embeddedDataAt(Site) ||
+              Kernel.isReplacementStorage(Site) ||
+              Image.DataInCode.contains(Site))
+            return;
+          // Edges inside the same embedded interval are ordinary control
+          // flow, whether they jump forwards or backwards.
+          if (llvm::upper_bound(Starts, Target) ==
+              llvm::upper_bound(Starts, Site))
+            return;
+          const auto *Bytes = fileBytes(Image, Site, 4, true);
+          if (!Bytes)
+            return;
+          const uint32_t Word = readLE<uint32_t>(Bytes);
+          if (branch::A64BranchOrLink.matches(Word)) {
+            Independent.insert(Target);
+            return;
+          }
+          if (kernelConditionalDisplacement(Word))
+            Conditional.insert(Target);
+        });
+  }
+  for (va_t Target : Conditional)
+    if (!Independent.contains(Target))
+      Image.ContinuationCodeStarts.insert(Target);
 }
 
 } // namespace
@@ -6501,7 +6798,12 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   llvm::StringMap<DestinationReturn> Destinations;
   auto Definitions = embeddedDefinitions(Image, Symbols, Kernel, Copies);
   ScalarDefinitions AddressTypes;
+  ScalarDefinitions LoggedHooks;
   const auto CFI = Symbols.CFIJumpTable;
+  const auto CFIRun = readEmbeddedCFIRun(Image, Kernel, CFI);
+  llvm::DenseSet<va_t> CFITargets;
+  for (const auto &Slot : CFIRun.Slots)
+    CFITargets.insert(Slot.second.Target);
   if (Definitions.Types || CFI.first != CFI.second)
     Definitions.ByAddress.build(Starts);
   auto Groups = checkedCFIGroups(Image, Symbols, Kernel, Excluded,
@@ -6515,6 +6817,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   llvm::DenseMap<va_t, va_t> ModuleSlots;
 #endif
   std::vector<std::pair<va_t, llvm::StringRef>> CFIBodies;
+  if (FlatImage)
+    markConditionalPACContinuations(Image, Kernel);
   ExtentEvidence Evidence(Image, Kernel, Excluded);
   if (CFI.first == CFI.second)
     Evidence.IDs = checkedTypeIDs(Image);
@@ -6526,6 +6830,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   Image.Symbols.reserve(OriginalCount + Starts.size());
   llvm::DenseMap<va_t, size_t> Published;
   Published.reserve(OriginalCount);
+  llvm::SmallVector<std::pair<size_t, va_t>, 8> WithheldMarkers;
   for (size_t I = 0; I != OriginalCount; ++I) {
     const auto &Sym = Image.Symbols[I];
     if (!Sym.IsFunc || Sym.Addr % 4)
@@ -6537,6 +6842,16 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       Evidence.NoReturn.insert(Sym.Addr);
   }
   Evidence.indexCalls(Copies, Definitions);
+  // A trap terminator needs the guarded-entry proof below. The raw
+  // kallsyms span alone does not establish ownership of that terminal.
+  for (size_t I = 0; I != OriginalCount; ++I) {
+    auto &S = Image.Symbols[I];
+    if (!S.IsFunc || S.Size < 4 || S.Size % 4)
+      continue;
+    const auto *End = fileBytes(Image, S.Addr + S.Size - 4, 4, true);
+    if (End && endsBeforeDefinition(readLE<uint32_t>(End)))
+      S.Size = 0;
+  }
   // The walk can only add type words *before* the current entry.
   // Only previously marked data can cover this or a later entry.
   const va_t LastData =
@@ -6555,11 +6870,12 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         (Entry <= LastData && Image.DataInCode.contains(Entry)))
       continue;
     Symbol S;
+    bool WithheldMarker = false;
     const bool HasPreamble = hasTypePreamble(Evidence, I, Region);
     std::optional<va_t> Implementation;
     if (Entry >= CFI.first && Entry < CFI.second) {
-      auto Slot =
-          embeddedCFISlot(Image, Kernel, Symbols, Definitions, I, CFI, First);
+      auto Slot = embeddedCFISlot(Image, Kernel, Symbols, Definitions, I, CFI,
+                                  CFIRun, First);
       if (!Slot)
         continue;
       S = std::move(Slot->Stub);
@@ -6569,10 +6885,19 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         S.Name = Definitions.Entries[I].Name.str();
       if (S.Name.empty() && !Copies.Paired.empty())
         S.Name = Copies.Paired.lookup(I).str();
+      bool MarkerOnly = false;
       if (S.Name.empty() &&
           (HasPreamble || isFunctionEntryMarkerWordAArch64(First) ||
-           First == aarch64::kBTI_JC))
+           First == aarch64::kBTI_JC)) {
         S.Name = markedEntryName(*Kernel.EmbeddedTextNames, I);
+        MarkerOnly = !HasPreamble;
+      }
+      const bool LandingPad =
+          First == aarch64::kBTI_C || First == aarch64::kBTI_JC;
+      if (MarkerOnly && !LandingPad && !CFITargets.contains(Entry) &&
+          !Kernel.RoutineABIs.contains(Entry) && !S.Name.empty() &&
+          unterminatedEntryFiller(Image, Kernel, Entry))
+        WithheldMarker = true;
       S.Addr = Entry;
       S.IsFunc = true;
     }
@@ -6585,7 +6910,9 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         if (auto Bank = bareSVEName(Image, *Kernel.EmbeddedTextNames, I, Entry,
                                     First, GuestABI)) {
           S.Name = std::move(Bank->first);
-          Kernel.RoutineABIs.try_emplace(Entry, Bank->second);
+          // A validated bare bank is stronger evidence than the generic
+          // vector-state registration for the same bytes.
+          Kernel.RoutineABIs.insert_or_assign(Entry, Bank->second);
         }
       } else if (auto ABI = sveContextABI(S.Name, GuestABI)) {
         if (Kernel.EmbeddedTextNames->anyName(
@@ -6594,7 +6921,9 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
                   return Global && N == S.Name;
                 },
                 /*RequireUniqueGlobal=*/true))
-          Kernel.RoutineABIs.try_emplace(Entry, *ABI);
+          // A supported guest release is stronger evidence than the
+          // byte-identical vector macro's generic scalar guess.
+          Kernel.RoutineABIs.insert_or_assign(Entry, *ABI);
       }
     }
     // Never cross a filtered text label, a data symbol or a CFI slot.
@@ -6644,8 +6973,12 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       Walk.Direct.clear();
       Walk.Record = Definitions.Types && *Previous >= OriginalCount &&
                     !Definitions.Entries[I - 1].Name.empty();
-      refineExtent(Evidence, Region, Prior, Entry, Boundary,
-                   *Previous < OriginalCount, Walk, &Table);
+      const bool AlternativeOwner =
+          FlatImage && AlternativeSymbols.contains(*Previous);
+      const bool PublishedExtent =
+          *Previous < OriginalCount && (Prior.Size || !AlternativeOwner);
+      refineExtent(Evidence, Region, Prior, Entry, Boundary, PublishedExtent,
+                   Walk, &Table, nullptr, AlternativeOwner);
       Walk.Record = false;
       if (Definitions.Types && *Previous < OriginalCount && !Table.Size &&
           !Copies.Names.empty())
@@ -6682,12 +7015,13 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         collectLocalDefinition(Evidence, Definitions, Prior, I - 1, *Previous,
                                Region, DataPatches, Walk.Direct, PublishedOwner,
                                Locals, Kernel.LocalVoidCandidates);
-      if (Definitions.Types && !PublishedOwner) {
-        collectPublicCalls(Masks, Evidence, Definitions, Prior, I - 1,
-                           Region.Patches, DataPatches, *Previous, Walk.Direct,
-                           LocalCalls, Receivers);
+      if (Definitions.Types) {
+        if (!PublishedOwner)
+          collectPublicCalls(Masks, Evidence, Definitions, Prior, I - 1,
+                             Region.Patches, DataPatches, *Previous,
+                             Walk.Direct, LocalCalls, Receivers);
         bindLoggedAccess(Image, Kernel, Definitions, Prior, Copies,
-                         Region.Patches, DataPatches);
+                         Region.Patches, DataPatches, LoggedHooks);
       }
       if (!Symbols.BTF.first && !Symbols.BTF.second &&
           *Previous >= OriginalCount && Region.Patches.empty() &&
@@ -6854,6 +7188,14 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
     }
     if (Existing == Published.end()) {
       Previous = Image.Symbols.size();
+      if (WithheldMarker) {
+        // Keep the bytes in the extent walk, but do not turn an arbitrary
+        // kallsyms spelling after unclosed filler into a stated name.
+        S.Name = (kAutoFuncPrefix + llvm::utohexstr(Entry)).str();
+        S.Origin = NameOrigin::Synthesized;
+        S.IsBoundaryGuess = true;
+        WithheldMarkers.emplace_back(*Previous, Entry);
+      }
       Image.Symbols.push_back(std::move(S));
     } else {
       // Keep the spelling and ABI established by the specialized passes.
@@ -6896,7 +7238,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       const auto Pos = Definitions.ByAddress.find(Entry);
       if (!Pos)
         continue;
-      const auto [Size, Unpatched] = calledExtent(
+      const auto [Size, Unpatched, IndependentBoundary] = calledExtent(
           Evidence, Definitions, *Pos, Known.empty(), DataPatches, Remaining);
       if (!Known.empty()) {
         if (Size && Unpatched && !Kernel.RoutineABIs.contains(Entry) &&
@@ -6906,7 +7248,17 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
             Updates.emplace_back(Entry, std::move(*D));
         Image.addSymbol(Known, Entry, Size, true);
       } else {
-        if (!Size)
+        bool BTFNamed = false;
+        if (Definitions.Types)
+          Kernel.EmbeddedTextNames->anyName(*Pos, [&](llvm::StringRef Text,
+                                                      bool) {
+            uint32_t ID = 0;
+            BTFNamed |= !types::btfDefinitionName(*Definitions.Types, Text, &ID)
+                             .empty();
+            return false;
+          });
+        if (!Size || (!BTFNamed && !IndependentBoundary &&
+                      !hasInteriorControlTransfer(Image, Entry, Size)))
           continue;
         const bool Added = Kernel.EmbeddedTextNames->anyName(
             *Pos, [&](llvm::StringRef Text, bool) {
@@ -7003,7 +7355,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   if (FlatImage && Kernel.Android12 && !Symbols.HasBTFLabel &&
       !Definitions.Types && !Image.IsRelocatable &&
       Image.BytePatchRanges.empty() && !Groups.empty())
-    bindCFIFrames(Image, Kernel, Symbols, Definitions, Groups, Syscalls,
+    bindCFIFrames(Image, Kernel, Symbols, Definitions, CFIRun, Groups, Syscalls,
                   ReservedBody);
   bindLocalCFITypes(
       Image, Kernel, Groups, Forwarders, Definitions,
@@ -7046,11 +7398,13 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
 #endif
   bindLocalDefinitions(Masks, Evidence, Kernel, Definitions, Locals,
                        DataPatches);
-  if (!Updates.empty()) {
+  if (!Updates.empty() || !LoggedHooks.empty()) {
     auto &D = Kernel.ScalarDefinitions;
     const auto PreviousSize = D.size();
     for (auto &Update : Updates)
       D.push_back(std::move(Update));
+    for (auto &Hook : LoggedHooks)
+      D.push_back(std::move(Hook));
     mergeDefinitions(D, PreviousSize);
   }
   if (FlatImage) {
@@ -7113,6 +7467,14 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   boundBootTransfers(
       Evidence, llvm::MutableArrayRef(Image.Symbols).take_front(OriginalCount),
       DataPatches);
+  if (!Definitions.Types)
+    for (const auto &[Index, Entry] : llvm::reverse(WithheldMarkers))
+      if (!Image.Symbols[Index].Size) {
+        Image.Symbols.erase(Image.Symbols.begin() + Index);
+        const auto Start = llvm::find(Kernel.EmbeddedFunctionStarts, Entry);
+        if (Start != Kernel.EmbeddedFunctionStarts.end())
+          Kernel.EmbeddedFunctionStarts.erase(Start);
+      }
 }
 
 } // namespace neverd::linux_arm64

@@ -27,9 +27,11 @@ constexpr uint32_t Active = 0, Suspended = 2;
 constexpr uint32_t Async = 1, GetPut = 4, Auto = 8;
 constexpr int Again = 11, Access = 13, Busy = 16, Invalid = 22;
 
-llvm::Error decodeLayout(const j::Object &O, KernelRuntimePM::Layout &L) {
+llvm::Error decodeLayout(const j::Object &O, KernelRuntimePM::Layout &L,
+                         unsigned Word) {
   if (auto E = keys(O, {"usage_count", "disable_depth", "runtime_status",
-                        "last_status", "runtime_error", "autosuspend_delay"}))
+                        "last_status", "runtime_error", "autosuspend_delay",
+                        "usb_interface_dev", "device_parent", "last_busy"}))
     return E;
   uint32_t Previous = 0;
   const auto Field = [&](llvm::StringRef Name, uint32_t &Value) -> llvm::Error {
@@ -53,7 +55,23 @@ llvm::Error decodeLayout(const j::Object &O, KernelRuntimePM::Layout &L) {
   if (auto E = Field("runtime_error", L.Error))
     return E;
   if (O.get("autosuspend_delay"))
-    return Field("autosuspend_delay", L.Delay.emplace());
+    if (auto E = Field("autosuspend_delay", L.Delay.emplace()))
+      return E;
+  if (O.get("usb_interface_dev") || O.get("device_parent") ||
+      O.get("last_busy")) {
+    if (auto E = Field("last_busy", L.LastBusy))
+      return E;
+    uint64_t Interface = 0, Parent = 0;
+    if (auto E = positive(O, "usb_interface_dev", Interface, 65532))
+      return E;
+    if (auto E = positive(O, "device_parent", Parent, L.Usage))
+      return E;
+    L.InterfaceDev = uint32_t(Interface);
+    L.DeviceParent = uint32_t(Parent);
+    if (L.LastBusy > 65528 || L.DeviceParent + Word > L.Usage ||
+        L.DeviceParent % Word || L.InterfaceDev % Word || L.LastBusy % Word)
+      return failure("invalid runtime PM USB interface layout");
+  }
   return llvm::Error::success();
 }
 
@@ -152,21 +170,44 @@ llvm::Error decodeCall(const j::Object &O, Transaction &T, uint64_t Limit,
     return llvm::Error::success();
   }
 
-  const bool Resume = Name == "__pm_runtime_resume";
-  const bool Idle = Name == "__pm_runtime_idle";
+  const bool Get = Name == "usb_autopm_get_interface" ||
+                   Name == "usb_autopm_get_interface_async";
+  const bool Put = Name == "usb_autopm_put_interface" ||
+                   Name == "usb_autopm_put_interface_async";
+  const bool CountOnly = Name == "usb_autopm_get_interface_no_resume" ||
+                         Name == "usb_autopm_put_interface_no_suspend";
+  if (Put || CountOnly)
+    if (auto E = positive(O, "parent", T.Parent, Limit))
+      return E;
+  if (CountOnly)
+    return keys(O, {"op", "device", "usage", "parent"});
+
+  const bool Resume = Get || Name == "__pm_runtime_resume";
+  const bool Idle = Put || Name == "__pm_runtime_idle";
   if (!Resume && !Idle && Name != "__pm_runtime_suspend")
     return failure("unsupported runtime_pm operation");
-  if (auto E = keys(O, {"op", "device", "usage", "flags", "errno",
-                        "latch_error", "defer"}))
-    return E;
-  auto Flags = number(O.get("flags"), "flags");
-  if (!Flags)
-    return Flags.takeError();
-  if (*Flags > 15 || (Resume && (*Flags & Auto)))
-    return failure("unsupported runtime_pm flags");
-  T.Argument = uint32_t(*Flags);
+  uint32_t Flags;
+  if (Get || Put) {
+    if (auto E = keys(O, {"op", "device", "usage", "parent", "errno",
+                          "latch_error", "defer"}))
+      return E;
+    if (Get && O.get("parent"))
+      return failure("USB runtime get does not mark the parent busy");
+    Flags = GetPut | (llvm::StringRef(Name).ends_with("_async") ? Async : 0);
+  } else {
+    if (auto E = keys(O, {"op", "device", "usage", "flags", "errno",
+                          "latch_error", "defer"}))
+      return E;
+    auto F = number(O.get("flags"), "flags");
+    if (!F)
+      return F.takeError();
+    if (*F > 15 || (Resume && (*F & Auto)))
+      return failure("unsupported runtime_pm flags");
+    Flags = uint32_t(*F);
+  }
+  T.Argument = Flags;
   if (O.get("defer")) {
-    if (Resume || (*Flags & Async) || (!Idle && !(*Flags & Auto)))
+    if (Resume || (Flags & Async) || (!Idle && !(Flags & Auto)))
       return failure("defer requires a synchronous idle or autosuspend");
     if (auto E = boolean(O, "defer", T.Defer))
       return E;
@@ -174,7 +215,7 @@ llvm::Error decodeCall(const j::Object &O, Transaction &T, uint64_t Limit,
   auto Error = number(O.get("errno"), "errno", 0);
   if (!Error)
     return Error.takeError();
-  if (*Error > 4095 || (*Error && ((*Flags & Async) || T.Defer)) ||
+  if (*Error > 4095 || (*Error && ((Flags & Async) || T.Defer)) ||
       (*Error == Access && !Idle))
     return failure("invalid or ambiguous runtime PM callback error");
   T.Error = uint32_t(*Error);
@@ -306,7 +347,20 @@ struct DevicePower {
       return 1;
     }
 
-    const bool Resume = Name == "__pm_runtime_resume";
+    if (Name == "usb_autopm_get_interface_no_resume") {
+      if (Usage == INT32_MAX)
+        return failure("runtime PM usage count overflow");
+      ++Usage;
+      return 0;
+    }
+    if (Name == "usb_autopm_put_interface_no_suspend") {
+      if (Usage)
+        --Usage;
+      return 0;
+    }
+    const bool Resume = Name == "__pm_runtime_resume" ||
+                        Name == "usb_autopm_get_interface" ||
+                        Name == "usb_autopm_get_interface_async";
     const uint32_t Flags = *T.Argument;
     // A failed get_sync still owns the reference. resume_and_get drops
     // that reference in the calling module, using an inline atomic update.
@@ -362,12 +416,14 @@ llvm::Expected<KernelRuntimePM> decodeRuntimePM(const j::Value &Input,
   if (!Layout)
     return failure("runtime_pm requires a device layout");
   KernelRuntimePM Result;
-  if (auto E = decodeLayout(*Layout, Result.Fields))
+  const unsigned Word = I386 ? 4 : 8;
+  if (auto E = decodeLayout(*Layout, Result.Fields, Word))
     return std::move(E);
   const auto *Records = O->getArray("transactions");
   if (!Records || Records->empty() || Records->size() > 4096)
     return failure("runtime_pm requires 1 to 4096 transactions");
-  const auto End = Result.Fields.Delay.value_or(Result.Fields.Error);
+  const auto &F = Result.Fields;
+  const auto End = F.LastBusy ? F.LastBusy + 4 : F.Delay.value_or(F.Error);
   const uint64_t Limit = (I386 ? UINT32_MAX : UINT64_MAX) - 4095 - End - 3;
   std::optional<bool> Legacy;
   for (const auto &Row : *Records) {
@@ -377,6 +433,15 @@ llvm::Expected<KernelRuntimePM> decodeRuntimePM(const j::Value &Input,
     auto &T = Result.Transactions.emplace_back();
     if (auto E = decodeCall(*Call, T, Limit, Legacy))
       return std::move(E);
+    if (llvm::StringRef(T.Function).starts_with("usb_autopm_")) {
+      if (!F.InterfaceDev || T.Device <= F.InterfaceDev || T.Device % Word ||
+          T.Parent % Word)
+        return failure(
+            "USB runtime PM requires an aligned interface and layout");
+      if (T.Parent && T.Parent + End + 4 > T.Device - F.InterfaceDev &&
+          T.Parent < T.Device + End + 4)
+        return failure("USB runtime PM parent overlaps its interface");
+    }
     if (isPolicy(T.Function) && !Result.Fields.Delay)
       return failure("runtime PM policy requires the autosuspend layout");
   }
@@ -390,12 +455,14 @@ llvm::Error KernelServices::runtimePMCall(ExecutionBackend &CPU,
   if (RuntimePM.Next == RuntimePM.Transactions.size())
     return failure("runtime_pm transactions exhausted");
   const auto &T = RuntimePM.Transactions[RuntimePM.Next];
-  if (Name != T.Function || Args[0] != T.Device ||
-      (T.Argument &&
+  const auto &F = RuntimePM.Fields;
+  const bool USB = Name.starts_with("usb_autopm_");
+  const uint64_t Target = USB ? T.Device - F.InterfaceDev : T.Device;
+  if (Name != T.Function || Args[0] != Target ||
+      (!USB && T.Argument &&
        (T.Boolean ? uint8_t(Args[1]) : uint32_t(Args[1])) != *T.Argument))
     return failure("runtime PM operation, device or argument mismatch");
 
-  const auto &F = RuntimePM.Fields;
   const bool Policy = isPolicy(Name);
   DevicePower State;
   struct Field {
@@ -405,9 +472,31 @@ llvm::Error KernelServices::runtimePMCall(ExecutionBackend &CPU,
   } Fields[] = {{F.Usage, State.Usage},   {F.Depth, State.DepthWord},
                 {F.Status, State.Status}, {F.Last.value_or(0), State.Last},
                 {F.Error, State.Error},   {Policy ? *F.Delay : 0, State.Delay}};
-  const unsigned Bytes = (F.Last ? 20 : 16) + (Policy ? 4 : 0);
+  const auto Word = ABI.info().WordSize;
+  const unsigned Bytes =
+      (F.Last ? 20 : 16) + (Policy ? 4 : 0) + (T.Parent ? Word : 0);
   if (Bytes > limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
     return failure("kernel memory helper budget exhausted");
+  // interface_to_usbdev(intf)->dev is exactly intf->dev.parent.
+  // Validate the pointer before publishing any change to either device.
+  uint8_t LastBusy[8];
+  if (T.Parent) {
+    if (!Time.MonotonicNS)
+      return failure("USB runtime PM requires monotonic_ns");
+    uint8_t Pointer[8];
+    const auto Address = T.Device + F.DeviceParent;
+    auto Readable = CPU.canAccess(Address, Word, Read);
+    if (!Readable)
+      return Readable.takeError();
+    if (!*Readable)
+      return failure("USB runtime PM parent is not readable");
+    if (auto E =
+            CPU.read(Address, llvm::MutableArrayRef(Pointer).take_front(Word)))
+      return E;
+    if ((Word == 4 ? read32le(Pointer) : read64le(Pointer)) != T.Parent)
+      return failure("USB runtime PM parent mismatch");
+    write64le(LastBusy, *Time.MonotonicNS);
+  }
   for (auto &Field : Fields) {
     if (!Field.Offset)
       continue;
@@ -425,7 +514,19 @@ llvm::Error KernelServices::runtimePMCall(ExecutionBackend &CPU,
   auto Result = State.apply(T, F.Last.has_value());
   if (!Result)
     return Result.takeError();
+  const bool USBGet = Name == "usb_autopm_get_interface" ||
+                      Name == "usb_autopm_get_interface_async";
+  if (USBGet) {
+    // A failed USB get releases its reference before returning to the
+    // driver. A device that was already active is also a successful get.
+    if (*Result < 0)
+      --State.Usage;
+    else
+      *Result = 0;
+  }
   llvm::SmallVector<BackingPatch, 4> Outputs;
+  if (T.Parent)
+    Outputs.push_back({T.Parent + F.LastBusy, LastBusy});
   for (auto &Field : Fields)
     if (Field.Offset && Field.Value != read32le(Field.Bytes)) {
       write32le(Field.Bytes, Field.Value);
@@ -433,7 +534,8 @@ llvm::Error KernelServices::runtimePMCall(ExecutionBackend &CPU,
     }
   if (auto E = storePatches(CPU, Outputs))
     return E;
-  if (!Policy && Name != "pm_runtime_enable" && Name != "__pm_runtime_disable")
+  if ((!USB || USBGet) && !Policy && Name != "pm_runtime_enable" &&
+      Name != "__pm_runtime_disable")
     if (auto E = CPU.writeRegister(
             ABI.info().Result, {uint64_t(*Result) & ABI.info().wordMax(), 0}))
       return E;

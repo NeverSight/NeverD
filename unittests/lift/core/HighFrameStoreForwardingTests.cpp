@@ -3288,6 +3288,89 @@ TEST(HighSourceExpressions, LoopAndNestedGuardsReuseClonedReturns) {
   EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
 }
 
+TEST(HighSourceExpressions, CompoundInputGuardsKeepTheirShortCircuit) {
+  const auto Word = NdType::makeInt(4, false);
+  const auto Arg = parameter(0, Word, Arch::X64);
+  const auto Empty =
+      HighExpr::makeBinop(NdOp::INT_EQUAL, Arg, HighExpr::makeConst(0, 4));
+  auto Example = [&] {
+    HighStmt A;
+    A.Kind = StmtKind::If;
+    A.Addr = 0x1200;
+    A.Cond = Empty;
+    A.Body = {returning(HighExpr::makeConst(7, 4))};
+    A.Body.front().Addr = 0x1400;
+    auto B = A;
+    B.Addr = 0x1210;
+    B.Body.front().Addr = 0;
+    auto Many =
+        HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Arg, HighExpr::makeConst(1, 4));
+    auto Invalid = HighExpr::makeCall("invalid_input", 0x2000, {Arg});
+    Invalid->Type = Word;
+    B.Cond = HighExpr::makeBinop(NdOp::BOOL_AND, Many, Invalid);
+    HighFunc F;
+    F.Name = "check_input";
+    F.Entry = 0x1200;
+    F.ReturnType = Word;
+    F.Params = {{"arg0", Word}};
+    F.Body = {A, B, returning(Arg)};
+    return F;
+  };
+  auto F = Example();
+  std::vector<va_t> Moved;
+  auto Observe = [&](const HighStmt &From, const HighStmt &To) {
+    Moved.push_back(From.sourceAddress());
+    EXPECT_EQ(To.Cond->Op, NdOp::BOOL_OR);
+    ASSERT_LE(Moved.size(), To.Cond->Operands.size());
+    EXPECT_EQ(From.Cond, To.Cond->Operands[Moved.size() - 1]);
+  };
+  ASSERT_TRUE(recoverHighSourceRegions(F, Observe));
+  EXPECT_EQ(Moved, (std::vector<va_t>{0x1200, 0x1210}));
+  ASSERT_EQ(F.Body.size(), 2u);
+  EXPECT_EQ(F.Body.front().Cond->Op, NdOp::BOOL_OR);
+  EXPECT_EQ(F.Body.front().Cond->Operands[1]->Op, NdOp::BOOL_AND);
+  EXPECT_EQ(F.Body.front().Body.front().Addr, 0x1400u);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  for (unsigned I = 0; I < 4; ++I) {
+    auto G = Example();
+    auto &B = G.Body[1];
+    if (I == 0)
+      B.Body.front().NonEntryInstruction = 0x1500;
+    if (I == 1)
+      B.Body.front().RetVal = HighExpr::makeConst(2, 4);
+    if (I == 2)
+      B.Cond = Empty;
+    if (I == 3)
+      B.Body.front().CxxContinuationReturnTargets = {0x1600};
+    recoverHighSourceRegions(G);
+    EXPECT_EQ(G.Body.size(), 3u) << I;
+  }
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  const auto At = Source.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  compileAndRun(R"(
+#include <stdint.h>
+static uint32_t calls;
+static uint32_t invalid_input(uint32_t n) {
+  ++calls;
+  return n==2;
+}
+)" + Source.substr(At) +
+                R"(
+int main(void) {
+  if (check_input(0)!=7 || check_input(1)!=1 || calls) return 1;
+  if (check_input(2)!=7 || calls!=1) return 2;
+  return check_input(3)!=3 || calls!=2;
+}
+)");
+}
+
 TEST(HighSourceExpressions, FirstTripEstablishesTheLastValue) {
   const auto T = NdType::makeInt(4, false);
   auto Index = temporary(7, T, Arch::ARM);

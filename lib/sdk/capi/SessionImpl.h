@@ -285,13 +285,23 @@ struct Session {
   /// The debug context of an image without debug information, which the
   /// user's declarations complete.
   NullDebugContext NoDebugInfo;
-  /// The C declarations the user gave functions, by entry
-  /// (FunctionAttributes::Type).
+  /// A synchronous source preview reads one proposed declaration without
+  /// publishing it to the project's function edits. Its callers may read
+  /// different arguments, so it cannot use the image's solved summaries.
+  struct DeclarationPreview {
+    va_t Entry;
+    std::string Type;
+    PipelineAnalysisCache Cache;
+  };
+  DeclarationPreview *Preview = nullptr;
+  /// Effective C declarations, including the preview while rendering it.
   std::map<va_t, std::string> functionDeclarations() const {
     std::map<va_t, std::string> Declarations;
     for (const auto &[Entry, Attributes] : FunctionAttributeEdits)
       if (Attributes.Type)
         Declarations.emplace(Entry, *Attributes.Type);
+    if (Preview)
+      Declarations[Preview->Entry] = Preview->Type;
     return Declarations;
   }
   /// Whether \p Text declares a function the decompiler can bind, as
@@ -348,6 +358,15 @@ struct Session {
   std::unique_ptr<llvm::LLVMContext> LLVMCtx;
   PipelineResult PipeResult;
   PipelineAnalysisCache AnalysisCache;
+  PipelineAnalysisCache &analysisCache() {
+    return Preview ? Preview->Cache : AnalysisCache;
+  }
+  /// Image changes (including discovered handlers) retire both caches.
+  void resetAnalysisCache() {
+    AnalysisCache.reset();
+    if (Preview)
+      Preview->Cache.reset();
+  }
   bool PipeRan = false;
   uint64_t PipelineFeatureGeneration = 0;
   /// Whether handler discovery can add nothing more to Img for any function
@@ -1206,7 +1225,7 @@ struct Session {
     // after this.
     dropLocalTypesDebug();
     ShownTypes.clear();
-    AnalysisCache.reset();
+    resetAnalysisCache();
     ReferenceImage.reset();
     AccessWidths.reset();
     AccessWidthsFunctions.clear();
@@ -1309,7 +1328,7 @@ struct Session {
       applyAnalysisOptions(Opts);
       Opts.DeferMedIR = Depth == PipelineDepth::LowIR;
       Opts.DeferHighIR = Depth != PipelineDepth::HighIR;
-      Opts.AnalysisCache = &AnalysisCache;
+      Opts.AnalysisCache = &analysisCache();
       return Opts;
     };
     if (!PipeRan) {
@@ -1519,7 +1538,7 @@ struct Session {
       Pipeline::promoteScaffoldingAllocas(*Candidate);
       PipelineOptions AnalysisOptions;
       applyAnalysisOptions(AnalysisOptions);
-      AnalysisOptions.AnalysisCache = &AnalysisCache;
+      AnalysisOptions.AnalysisCache = &analysisCache();
       auto Specialized = specializeUnavailableSourceCalls(
           Img, PipeResult, *Candidate, decompileDebug(), AnalysisOptions,
           SourceOptions);

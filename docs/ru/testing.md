@@ -1,6 +1,6 @@
 **Языки**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
+<!-- i18n-source: 44928f21b9887eb593524e8fa85ff7d0c77dfff0a9845ae57e96400b7000283a -->
 
 [← Указатель документации](README.md)
 
@@ -128,11 +128,15 @@ CTest обнаруживает случаи с `DISCOVERY_MODE PRE_TEST`, поэ
 | Загрузчик или входная релокация | Соответствующая фикстура формата в `unittests/lift` | Полный тест загрузки и декомпиляции для этого формата |
 | Генерация кода перезаписи | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | Преобразование LLVM, используемое патчем | Узкий бинарный файл преобразования | `NeverDPatchFullTests` |
-| C API или CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp` | Связанный набор конвейера или формата |
+| C API или CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` | Связанный набор конвейера или формата |
 | EVM или SBF | Наименьшая владеющая цель `NeverDEVM*Tests` или `NeverDSBF*Tests` | Все цели этого семейства |
+| Cell SPU | Случаи `SPUDecoder`, `SPUImage`, `SPUInstruction`, `SPUInstructionShape` и `FastSPU` | `NeverDELFIntegerTargetTests` и `NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests`, `NeverDMedStackAlignmentTests` и `FastM68K.*` | `NeverDObjectInspectorTests` и `NeverDSessionCAPITests` при изменении отображения плоского образа |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests` и случаи `GameBoyAdvancePipeline` в `NeverDLiftTests` | `NeverDObjectInspectorTests` при изменении проверки картриджа |
 | Распознавание libc | `NeverDLibCTests` | Семантические случаи вызовов и ABI |
 | Анализ безопасности памяти | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | Исполнение процесса | `NeverDTestProcessTests` | Один затронутый случай на каждом поддерживаемом хосте |
+| Офлайн-корпус функций | `scripts.tests.test_make_function_samples`, `scripts.tests.test_prepare_function_corpus`, `scripts.tests.test_export_function_views`, `scripts.tests.test_check_function_corpus`, `scripts.tests.test_fetch_open_function_sources`, `scripts.tests.test_make_open_function_samples`, `scripts.tests.test_function_corpus_source`, `scripts.tests.test_function_corpus_integer` | Конвейер [корпуса функций](../function-corpus.md) |
 
 Тестируйте на самой низкой стабильной границе. Используйте тест формы LowIR, чтобы закрепить лифтер, и круговой прогон, когда две правдоподобные формы могут вести себя по-разному. Лучше короткая проверка, чем эталонный дамп всей функции.
 

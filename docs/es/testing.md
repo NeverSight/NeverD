@@ -1,6 +1,6 @@
 **Idiomas**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
+<!-- i18n-source: 44928f21b9887eb593524e8fa85ff7d0c77dfff0a9845ae57e96400b7000283a -->
 
 [← Índice de documentación](README.md)
 
@@ -128,11 +128,15 @@ Estos objetivos construyen sus dependencias y ejecutan CTest, por ejemplo `cmake
 | Loader o relocalización de entrada | El fixture de formato correspondiente en `unittests/lift` | Una prueba completa de carga y descompilación para ese formato |
 | Generación de código de reescritura | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | Transformación LLVM usada por el parcheo | El binario de transformación enfocado | `NeverDPatchFullTests` |
-| API C o CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp` | La suite de pipeline o de formato relacionada |
+| API C o CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` | La suite de pipeline o de formato relacionada |
 | EVM o SBF | El objetivo propietario más pequeño `NeverDEVM*Tests` o `NeverDSBF*Tests` | Todos los objetivos de esa familia |
+| Cell SPU | Los casos `SPUDecoder`, `SPUImage`, `SPUInstruction`, `SPUInstructionShape` y `FastSPU` | `NeverDELFIntegerTargetTests` y `NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests`, `NeverDMedStackAlignmentTests` y `FastM68K.*` | `NeverDObjectInspectorTests` y `NeverDSessionCAPITests` si cambia la asignación de una imagen plana |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests` y los casos `GameBoyAdvancePipeline` en `NeverDLiftTests` | `NeverDObjectInspectorTests` si cambia la inspección de cartucho |
 | Reconocimiento de libc | `NeverDLibCTests` | Casos semánticos de llamada y de ABI |
 | Análisis de seguridad de memoria | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | Ejecución de proceso | `NeverDTestProcessTests` | Un caso afectado en cada anfitrión soportado |
+| Corpus de funciones sin conexión | `scripts.tests.test_make_function_samples`, `scripts.tests.test_prepare_function_corpus`, `scripts.tests.test_export_function_views`, `scripts.tests.test_check_function_corpus`, `scripts.tests.test_fetch_open_function_sources`, `scripts.tests.test_make_open_function_samples`, `scripts.tests.test_function_corpus_source`, `scripts.tests.test_function_corpus_integer` | El pipeline del [corpus de funciones](../function-corpus.md) |
 
 Pruebe en el límite estable más bajo. Use una prueba de forma LowIR para fijar un lifter, y un recorrido cuando dos formas plausibles puedan comportarse de forma distinta. Prefiera una aserción pequeña a un volcado dorado de una función entera.
 

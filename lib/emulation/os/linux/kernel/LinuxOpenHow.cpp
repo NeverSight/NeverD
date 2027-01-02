@@ -23,9 +23,9 @@ constexpr uint32_t TmpFile = 020000000, Nonotify = 1U << 26;
 // positions of O_DIRECTORY, O_NOFOLLOW, O_DIRECT and O_LARGEFILE.
 constexpr uint64_t ValidFlags =
     3 | OpenCreate | OpenExclusive | OpenNoCTTY | OpenTruncate | OpenAppend |
-    OpenNonBlock | 010000 /* O_DSYNC */ | 020000 /* FASYNC */ | OpenDirectX64 |
+    OpenNonBlock | OpenDataSync | 020000 /* FASYNC */ | OpenDirectX64 |
     OpenLargeFileX64 | OpenDirectoryX64 | OpenNoFollowX64 |
-    01000000 /* O_NOATIME */ | OpenCloseOnExec | 04000000 /* __O_SYNC */ |
+    01000000 /* O_NOATIME */ | OpenCloseOnExec | OpenFullSyncBit |
     OpenPathOnly | TmpFile;
 } // namespace
 

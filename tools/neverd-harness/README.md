@@ -1446,8 +1446,9 @@ for `/help`, `/prompts` for `/history`, `/undo` for `/rewind`, `/attach`
 for `/context` and `/config` for `/settings`. Use Command for these Ctrl shortcuts
 on macOS unless noted otherwise.
 
-In the slash list, the short bar marks the keyboard selection. Hovering
-over another command previews that row without moving the selection.
+In the slash list, the selected row has a stronger fill. In high contrast
+it has a solid outline; the row under the pointer has a dashed one.
+Pointing at another command does not move the keyboard selection.
 **Enter** runs a complete command or a choice you moved to. With only
 a prefix, pressing **Up** at the first row and then **Enter** completes
 the name without running it. **Esc** dismisses the list.

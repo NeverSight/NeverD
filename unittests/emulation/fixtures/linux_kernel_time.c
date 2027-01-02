@@ -133,3 +133,79 @@ Word guest_ticks(void) { return jiffies; }
 void guest_tick_write(void) { jiffies = 7; }
 Word guest_offset(unsigned Selector) { return ktime_get_with_offset(Selector); }
 void guest_bad_time(void) { ktime_get_ts64((struct Timespec *)&jiffies); }
+
+// The flags moved ahead of begin before the counter switched direction.
+struct LegacyRate {
+  unsigned Lock, Interval, Burst, Printed, Missed;
+  Word Begin, Flags;
+};
+struct CompactRate {
+  unsigned Lock, Interval, Burst, Printed, Missed, Flags;
+  Word Begin;
+};
+struct CreditRate {
+  unsigned Lock[16], Interval, Burst, Left, Missed, Flags;
+  Word Begin;
+};
+extern int ___ratelimit(void *, const char *);
+
+Word guest_rate_printed(struct LegacyRate *rs) {
+  rs->Interval = 10;
+  rs->Burst = 2;
+  rs->Printed = 2;
+  rs->Begin = (Word)-7;
+  if (___ratelimit(rs, 0) || rs->Missed != 1 || rs->Begin != (Word)-7)
+    return 1;
+  rs->Begin = (Word)-8;
+  if (!___ratelimit(rs, "rate_sample") || rs->Missed || rs->Printed != 1 ||
+      rs->Begin != 3)
+    return 2;
+  rs->Lock = 1;
+  if (___ratelimit(rs, 0) || rs->Lock != 1 || rs->Printed != 1 || rs->Missed)
+    return 3;
+  rs->Interval = 0;
+  return ___ratelimit(rs, 0) ? 42 : 4;
+}
+
+Word guest_rate_compact(struct CompactRate *rs) {
+  rs->Interval = 10;
+  rs->Burst = 1;
+  rs->Flags = 1;
+  rs->Missed = 2;
+  rs->Begin = (Word)-8;
+  if (!___ratelimit(rs, 0) || rs->Begin != 3 || rs->Missed != 2 ||
+      rs->Printed != 1)
+    return 1;
+  if (___ratelimit(rs, 0) || rs->Missed != 3 || rs->Flags != 1)
+    return 2;
+  return 42;
+}
+
+Word guest_rate_remaining(struct CreditRate *rs) {
+  rs->Lock[7] = 0x5a5a5a5a;
+  rs->Interval = 10;
+  rs->Burst = 2;
+  if (!___ratelimit(rs, 0) || rs->Begin != 3 || rs->Flags != 2 || rs->Left != 1)
+    return 1;
+  rs->Lock[0] = 1;
+  if (!___ratelimit(rs, 0) || rs->Left || ___ratelimit(rs, 0) ||
+      rs->Missed != 1 || rs->Lock[0] != 1)
+    return 2;
+  rs->Lock[0] = 0;
+  rs->Begin = (Word)-8;
+  if (!___ratelimit(rs, "rate_sample") || rs->Left != 1 || rs->Missed)
+    return 3;
+  rs->Burst = 0;
+  if (___ratelimit(rs, 0) || rs->Flags || rs->Missed != 1)
+    return 4;
+  return rs->Lock[7] == 0x5a5a5a5a ? 42 : 5;
+}
+
+Word guest_rate_bad_name(struct LegacyRate *rs) {
+  rs->Interval = 10;
+  rs->Burst = 2;
+  rs->Printed = 2;
+  rs->Missed = 1;
+  rs->Begin = (Word)-8;
+  return ___ratelimit(rs, (const char *)0x60001000);
+}

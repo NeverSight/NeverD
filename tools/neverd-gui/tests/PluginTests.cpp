@@ -21,6 +21,7 @@
 #include "PluginManagerDialog.h"
 #include "PluginServices.h"
 #include "ResourceLimits.h"
+#include "ReviewAppearance.h"
 #include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "Theme.h"
@@ -69,6 +70,15 @@
 using namespace neverd::gui;
 
 namespace {
+void capturePluginWindow(QWidget &window, const QString &state) {
+  const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+  if (!captures.isEmpty()) {
+    QVERIFY(QDir().mkpath(captures));
+    QVERIFY(window.grab().save(captures + "/" + state + "-" +
+                               QTest::currentDataTag() + ".png"));
+  }
+}
+
 QString prepare(const QString &directory, bool developer = true,
                 const QString &version = {}) {
   QDir().mkpath(directory);
@@ -494,22 +504,62 @@ raise SystemExit(run(handler))
     QVERIFY(!details->toPlainText().isEmpty());
   }
 
+  void managerDistinguishesPluginTargetsWhenNarrow_data() {
+    test::addThemeChoices();
+  }
+
+  void managerDistinguishesPluginTargetsWhenNarrow() {
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    const auto restore = test::applyReviewTheme();
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto prefix =
+        QStringLiteral("workbench-explorer.functions.cross-reference-reports.");
+    std::vector<neverd::plugin::InstallationRecord> records;
+    for (const auto &target :
+         {QStringLiteral("aarch64"), QStringLiteral("riscv64")}) {
+      QFile file(directory.filePath(target + ".json"));
+      records.push_back(
+          {(prefix + target).toStdString(), file.filesystemFileName(), true});
+    }
+    Session session(QStringLiteral(TEST_WORKER));
+    auto &services = session.pluginServices();
+    neverd::plugin::Diagnostic error;
+    QVERIFY2(services.jobs().catalog().restore(records, error),
+             error.Message.c_str());
+    PluginManagerDialog manager(services);
+    manager.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&manager));
+    capturePluginWindow(manager, "manager-targets-open");
+    auto *list = manager.findChild<QTreeWidget *>("pluginManagerList");
+    auto *filter = manager.findChild<QLineEdit *>("pluginManagerFilter");
+    QVERIFY(list && filter);
+    manager.resize(440, 560);
+    filter->setFocus();
+    QTRY_VERIFY(filter->hasFocus());
+    QTRY_VERIFY(list->columnWidth(0) <
+                list->fontMetrics().horizontalAdvance(prefix));
+    capturePluginWindow(manager, "manager-targets-narrow");
+    // Compare the actual name cells with the same selection ink on both.
+    const auto name = [&] {
+      const auto cell = list->visualRect(list->currentIndex());
+      return list->viewport()->grab(cell).toImage();
+    };
+    QCOMPARE(list->currentItem(), list->topLevelItem(0));
+    const auto first = name();
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(list->currentItem(), list->topLevelItem(1));
+    QVERIFY(filter->hasFocus());
+    QVERIFY(first != name());
+  }
+
   void managerBrowsesFilteredInstallationsWithoutLeavingTheQuery_data() {
-    QTest::addColumn<int>("choice");
-    for (auto choice :
-         {Theme::Choice::Dark, Theme::Choice::Light,
-          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
-          Theme::Choice::System})
-      QTest::newRow(qPrintable(Theme::choiceName(choice))) << int(choice);
+    test::addThemeChoices();
   }
 
   void managerBrowsesFilteredInstallationsWithoutLeavingTheQuery() {
-    QFETCH(int, choice);
-    auto &theme = Theme::instance();
-    const auto restore =
-        qScopeGuard([&theme, old = theme.choice()] { theme.setChoice(old); });
-    theme.setChoice(Theme::Choice(choice));
-    theme.apply();
+    const auto restore = test::applyReviewTheme();
     // Missing manifests are still actionable saved registrations. No provider
     // or persisted settings are needed for this list.
     QTemporaryDir directory;
@@ -542,13 +592,8 @@ raise SystemExit(run(handler))
     auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
     auto *retry = manager.findChild<QPushButton *>("pluginManagerRetry");
     QVERIFY(toggle && retry);
-    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     const auto capture = [&](const QString &state) {
-      if (!captures.isEmpty()) {
-        QVERIFY(QDir().mkpath(captures));
-        QVERIFY(manager.grab().save(captures + "/manager-" + state + "-" +
-                                    QTest::currentDataTag() + ".png"));
-      }
+      capturePluginWindow(manager, "manager-" + state);
     };
     capture("catalog");
     filter->setText("REPORTS");
@@ -1695,8 +1740,12 @@ raise SystemExit(run(handler))
     QVERIFY(closeOnly);
   }
 
+  void menuSettingsKeepInvalidIconsInReach_data() { test::addThemeChoices(); }
+
   void menuSettingsKeepInvalidIconsInReach() {
-    Theme::instance().apply();
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    const auto previousTheme = test::applyReviewTheme();
     QTemporaryDir directory;
     Session session(QStringLiteral(TEST_WORKER));
     ActionRegistry registry;
@@ -1724,6 +1773,29 @@ raise SystemExit(run(handler))
       QVERIFY(command);
       const auto original = icon("graph").cacheKey();
       QCOMPARE(command->icon().cacheKey(), original);
+      dialog->activateWindow();
+      QVERIFY(QTest::qWaitForWindowActive(dialog));
+      capturePluginWindow(*dialog, "plugin-menu-open");
+      field->setFocus(Qt::TabFocusReason);
+      QTRY_COMPARE(dialog->focusWidget(), field);
+      // A half-typed local path clears just the icon. Compare the command
+      // caption beyond its preview slot in both reading directions.
+      const auto caption = [&] {
+        const auto cell = table->visualItemRect(command);
+        const auto text = cell.adjusted(2 * table->iconSize().width(), 0, 0, 0);
+        return table->viewport()
+            ->grab(QStyle::visualRect(table->layoutDirection(), cell, text))
+            .toImage();
+      };
+      const auto saved = field->text();
+      const auto labelled = caption();
+      capturePluginWindow(*dialog, "plugin-menu-preview");
+      field->setText("icons/flowgraph");
+      QVERIFY(command->icon().isNull());
+      capturePluginWindow(*dialog, "plugin-menu-draft");
+      const auto typing = caption();
+      field->setText(saved);
+      other->setFocus(Qt::BacktabFocusReason);
       // Keep only the first row in view, as in a long command list.
       table->setFixedHeight(table->horizontalHeader()->height() +
                             table->rowHeight(0) + 2 * table->frameWidth());
@@ -1732,8 +1804,6 @@ raise SystemExit(run(handler))
         return table->viewport()->rect().contains(
             field->mapTo(table->viewport(), field->rect().center()));
       };
-      dialog->activateWindow();
-      QVERIFY(QTest::qWaitForWindowActive(dialog));
       QTRY_VERIFY(!inView());
       // Tab through real editors, not the read-only cells behind them.
       auto *position = dialog->findChild<QComboBox *>(
@@ -1762,8 +1832,10 @@ raise SystemExit(run(handler))
       QVERIFY(hint->isVisible());
       QVERIFY(hint->toolTip().contains(missing));
       QCOMPARE(field->accessibleDescription(), hint->toolTip());
+      capturePluginWindow(*dialog, "plugin-menu-invalid");
+      QCOMPARE(typing, labelled);
 
-      // A flat command's leading edge is its glyph, not its hit area.
+      // Align the first visible edge, not the invisible hit area.
       auto *restore = buttons->button(QDialogButtonBox::RestoreDefaults);
       QVERIFY(restore && restore->isFlat() && !restore->icon().isNull());
       QStyleOptionButton option;
@@ -1777,9 +1849,17 @@ raise SystemExit(run(handler))
       };
       const int edge = logical(table, table->rect()).left();
       const int side = dialog->style()->pixelMetric(QStyle::PM_SmallIconSize);
-      QCOMPARE(logical(restore, contents).left(), edge);
+      const int target = logical(restore, restore->rect()).left();
+      const int inkEdge = logical(restore, contents).left();
+      if (Theme::instance().highContrast()) {
+        // High contrast gives flat commands a permanent outline.
+        QCOMPARE(target, edge);
+        QVERIFY(inkEdge > edge);
+      } else {
+        QCOMPARE(inkEdge, edge);
+        QVERIFY(target < edge);
+      }
       QCOMPARE(restore->iconSize().height(), side);
-      QVERIFY(logical(restore, restore->rect()).left() < edge);
       QCOMPARE(logical(hint, hint->rect()).left(),
                edge + restore->iconSize().width() + 2);
       // The wider slot is for the caption gap. Inspect the ink too:

@@ -700,6 +700,7 @@ i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF �
 
 独立模块按 [Linux 字节串规则](https://github.com/torvalds/linux/blob/v6.12/lib/string.c)和[内核字符表](https://github.com/torvalds/linux/blob/v6.12/lib/ctype.c)处理来宾内存。`strcasecmp` 和 `strncasecmp` 不依赖宿主语言环境。查找在页末命中时无需读取下一页。仍需读取而下一页不可访问时，本次调用会停止。
 
+- [`bcmp`](https://github.com/torvalds/linux/blob/v6.12/lib/string.c#L646-L660) 在指定长度内逐字节比较，遇到首个差异即停止，零字节也参与比较。返回零表示相等，需要根据符号判断顺序时请用 `memcmp`。两者都按每对两个字节计入传输量，包含首个不相等的字节对。
 - `strchr`、`strrchr`、`strnchr` 返回来宾中的字符地址，`strchrnul` 未命中时返回终止符地址。`memchr_inv` 找第一个不同的字节。`memscan` 未命中时返回区间末尾之后的地址。调用 `strrchr(s, 0)` 时，[arm64](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/lib/strrchr.S) 返回空指针，x86-64 返回终止符地址。
 - GKI 5.10 的 `memscan` 将每个字节与整个 32 位 `int` 比较。5.15 起只比较低 8 位。如果两者结果不同，需要显式指定 `environment.gki`。长度为零时都返回起始地址。
 - `strstr` 在第一个零字节处停止。`strnstr` 搜索给定长度内的字节，可以匹配中间零字节之后的内容。
@@ -774,6 +775,29 @@ i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参�
 - 使用无修饰的 `%p` 须将 `driver_policy.pointer_ids` 设为 `"pending"`，模拟[启动早期的占位符](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L763-L786)。i386 输出 `(ptrval)`，LP64 输出 `(____ptrval____)`，空指针与错误指针以完整宽度的十六进制输出。此过程不使用宿主指针，未支持的指针扩展仍会停止执行。
 
 [动态调试接口](https://github.com/torvalds/linux/blob/v6.1/lib/dynamic_debug.c) `__dynamic_pr_debug` 和 `__dynamic_dev_dbg` 会把正文记为 7 级，并保留调用方的非零 `debug_descriptor` 地址。设备接口还会记录 `device`，包括空设备。仅在来宾代码实际进入日志分支时记录，不修改静态键、不读取描述符标志，也不合成源文件、驱动或任务前缀。
+
+### 核对限流日志
+
+在 i386、x86-64 或 arm64 上把 `time-O2.ko` 绑定为 `demo`。测试函数跨越时钟回绕点调用两次 `___ratelimit`，成功时返回 42，`printk` 中出现一条级别 4 的 `rate_sample: 1 callbacks suppressed`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_rate_printed",
+    "cpu": {"backend": "unicorn"},
+    "arguments": ["0x60000000"],
+    "heap": {"size": 4096, "fill": 0},
+    "jiffies": 3,
+    "ratelimit_layout": {"lock_size": 4, "flags_first": false, "counter": "printed"}
+  }
+}
+```
+
+模块直接调用该函数时，可填 `"ratelimit_layout": "btf"`，用 `prepare_linux_kernel.py --driver-layouts` 从匹配的 BTF 提取布局。报告会回显实际采用的布局。手填时，`lock_size` 是原始自旋锁的字节数。分别核对 `flags` 是否排在 `begin` 前，以及内核使用[已打印次数](https://github.com/torvalds/linux/blob/v6.12/lib/ratelimit.c)还是[剩余额度](https://github.com/torvalds/linux/blob/v6.18/lib/ratelimit.c)。后者用 `"counter": "remaining"`，要求 `"flags_first": true` 和原子计数器。
+
+每个来宾状态独立计数。恰好到期时仍沿用原窗口，超过期限才重置。启用释放时汇报的标志后，抑制次数留给调用者处理。锁忙时无法刷新窗口，只有原子计数布局能继续消耗可用额度或增加抑制次数。需配置 `jiffies`，计数器限非负有符号整数，锁需内嵌 qspinlock。模型只处理单个调用者，保留锁的调试字段，日志留在本次执行的报告中，不执行锁依赖检查或后台控制台写入。
 
 ### 检查网络设备日志
 
@@ -2646,6 +2670,46 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 - `pm_runtime_get_if_active` 的 `ignore_usage_count` 在[双参数接口](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/linux/pm_runtime.h)中填写布尔值，在[单参数接口](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/pm_runtime.h)中填写 `"implicit"`。`pm_runtime_get_if_in_use` 只对已有引用的活动设备增加计数。它作为独立导入时只能与单参数接口配合使用。旧版内核将它内联为 `pm_runtime_get_if_active(dev, false)`。
 
 模型适用于状态稳定、配置普通回调、无活动父设备或供应方依赖的设备，不实际运行回调、工作队列或计时器，不维护时间统计，也不控制硬件。未配对的释放、尚在切换的状态和未生效的回调观测会停止执行。报告给出 `transactions` 与 `consumed`。
+
+### 回放 USB 接口电源管理
+
+使用同一模块的 `guest_usb_pm` 入口。它先验证恢复失败后引用计数是否回滚，重试成功后交替使用同步和异步接口。来宾代码检查两个设备的内存，成功时返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_usb_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "monotonic_ns": "0x123456789abcdef0",
+    "runtime_pm": {
+      "layout": {
+        "usage_count":16, "disable_depth":20, "runtime_status":24,
+        "last_status":28, "runtime_error":32, "usb_interface_dev":16,
+        "device_parent":8, "last_busy":40
+      },
+      "transactions": [
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}
+      ]
+    }
+  }
+}
+```
+
+- 对[这些 USB 接口](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/driver.c)，`device` 填 `&intf->dev`。来宾传入 `intf`，两者相差 `usb_interface_dev` 字节，其余偏移均相对 `struct device`。`--driver-layouts` 可从 BTF 推断三个新增偏移。若接口内嵌的是另一份设备类型，脚本会逐一核对用到的字段。
+- `usb_autopm_get_interface` 和 `usb_autopm_get_interface_async` 成功返回零，失败时归还本次获取的引用。`usb_autopm_put_interface` 可用 `defer` 表示推迟，也可提供同步空闲回调的 `errno`。异步获取和归还成功时只改引用计数，保留当前电源状态，不调度工作线程。
+- `usb_autopm_get_interface_no_resume` 增加引用但不恢复设备。`usb_autopm_put_interface_no_suspend` 仅在计数为正时减一，不触发空闲处理。以上两项和所有 USB 归还操作都要指定 `parent` 并配置 `monotonic_ns`。模型按 `device_parent` 偏移核对 `intf->dev.parent`，再按 `last_busy` 偏移写父设备的 64 位 `power.last_busy`。指针不符时两个设备都保持原值，事务也不会被消耗。
 
 ### 回放自动挂起策略
 
@@ -5362,6 +5426,10 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 同时指定 `--backend` 和 `--edge-cases`，脚本会额外调用来宾的 `int_sqrt` 19 次，逐项与 Python 的 `math.isqrt` 核对。用例覆盖零、完全平方数及其相邻值、符号位两侧和无符号最大值。i386 按 32 位字长验证，x86-64 和 arm64 按 64 位验证。`sqrt_cases` 只统计这些额外调用。
 
 同时指定 `--backend` 和 `--memory-ops`，脚本会调用镜像中的 `memset`、`memcpy`、`memmove` 和 `memcmp`。四个符号都必须能解析。检查覆盖零长度、未对齐地址、大块清零、两个方向的重叠移动和无符号字节比较。脚本核对整个缓冲区及两端未写入区域，检查返回指针和比较结果的符号。`memory_ops` 按函数给出调用次数。
+
+同时指定 `--backend` 和 `--byte-search`，脚本会调用镜像中的 `memchr`、`memchr_inv` 和 `memscan`，能解析 `bcmp` 时还会验证二进制相等性。检查覆盖首个匹配或不同字节、零长度、未命中时的指针、未对齐缓冲区和内嵌零字节之后的差异。每次调用都核对整个输入区保持不变。
+
+`byte_search.entries` 和 `byte_search.calls` 分别给出地址和调用次数。`byte_search.memscan_low_byte` 表示 `memscan` 比较前是否把第二个参数缩为一个字节。脚本先用大于 255 的正值探测，再用 32 位负值交叉核对，无须提前指定 GKI 版本。
 
 同时指定 `--backend` 和 `--seq-file`，脚本会调用镜像中的 [`seq_file` 写入函数](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c)。镜像必须能解析 `seq_putc` 和 `seq_write`，还需能解析 `seq_puts` 或 [`__seq_puts`](https://github.com/torvalds/linux/blob/v6.12/include/linux/seq_file.h#L110-L121) 中的至少一个。两个字符串入口都存在时会分别测试。脚本逐字节比对结构前缀、输入、输出和两侧的保护字节，覆盖空缓冲区、已满、恰好写满以及空间不足的情况。字符可占用最后一个字节。二进制写入必须多留一个字节，否则返回 −1 并标记溢出，不复制数据。`seq_file` 结果按函数列出调用次数。同一组输入也用于 i386、x86-64、arm64 模块导入测试。
 

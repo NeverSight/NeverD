@@ -29,15 +29,20 @@
 #include <QFontDialog>
 #include <QFontMetricsF>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QPainter>
+#include <QPalette>
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSpinBox>
 #include <QStyleHints>
@@ -350,22 +355,22 @@ QComboBox *themeSelector(QFormLayout &form, ListingSample &sample) {
 
 // Space related settings more closely than sections. The headings are
 // labels, not extra stops in the keyboard path through the dialog.
-QVBoxLayout *optionSection(QDialog &dialog, const QString &glyph,
+QVBoxLayout *optionSection(QWidget &parent, const QString &glyph,
                            const QString &title) {
   auto *section = new QVBoxLayout;
   section->setSpacing(config::kWorkbenchStyleDialogSpacing);
   auto *heading = new QHBoxLayout;
-  auto *label = new QLabel(title, &dialog);
+  auto *label = new QLabel(title, &parent);
   auto font = label->font();
   font.setWeight(QFont::DemiBold);
   label->setFont(font);
-  heading->addWidget(new IconLabel(icon(glyph), &dialog));
+  heading->addWidget(new IconLabel(icon(glyph), &parent));
   heading->addWidget(label, 1);
   section->addLayout(heading);
   return section;
 }
 
-bool accepted(QDialog &dialog, QVBoxLayout &layout) {
+void addButtons(QDialog &dialog, QVBoxLayout &layout) {
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   layout.addWidget(buttons);
@@ -373,7 +378,6 @@ bool accepted(QDialog &dialog, QVBoxLayout &layout) {
                    &QDialog::accept);
   QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog,
                    &QDialog::reject);
-  return dialog.exec() == QDialog::Accepted;
 }
 } // namespace
 
@@ -439,7 +443,8 @@ void MainWindow::chooseTheme() {
   auto *form = new QFormLayout;
   layout->addLayout(form);
   auto *theme = themeSelector(*form, *sample);
-  if (accepted(dialog, *layout))
+  addButtons(dialog, *layout);
+  if (dialog.exec() == QDialog::Accepted)
     Theme::instance().setChoice(selectedTheme(*theme));
 }
 
@@ -448,35 +453,42 @@ void MainWindow::showOptions() {
   dialog.setWindowTitle(tr("General options"));
   auto *layout = new QVBoxLayout(&dialog);
   layout->setSpacing(config::kWorkbenchStyleDialogMargin);
-  // The dialog frame sets its own minimum for the title. Keep enough room
-  // for the translated checkboxes when a small screen limits the opening size.
   layout->setSizeConstraint(QLayout::SetMinimumSize);
+  // Keep the commands in reach even when the screen is shorter than the
+  // four sections. Only the form scrolls, with no extra frame or tab stop.
+  auto *scroll = new QScrollArea(&dialog);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setBackgroundRole(QPalette::Window);
+  scroll->setFocusPolicy(Qt::NoFocus);
+  scroll->setWidgetResizable(true);
+  layout->addWidget(scroll);
+  auto *page = new QWidget(scroll);
   // Share the label column across sections, including after a font or
   // layout-direction change. Section headings span the whole form.
-  auto *form = new QFormLayout;
+  auto *form = new QFormLayout(page);
+  form->setContentsMargins(0, 0, 0, 0);
   form->setSpacing(config::kWorkbenchStyleDialogSpacing);
-  layout->addLayout(form);
   const auto section = [&](const QString &glyph, const QString &title) {
-    auto *heading = optionSection(dialog, glyph, title);
+    auto *heading = optionSection(*page, glyph, title);
     if (form->rowCount())
       heading->setContentsMargins(
           0, layout->spacing() - form->verticalSpacing(), 0, 0);
     form->addRow(heading);
   };
   section(QStringLiteral("options"), tr("Appearance"));
-  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
-    if (session_.loaded())
-      sample->setArchitecture(session_.architecture());
+  auto *sample = new ListingSample(*disassembly_->listing(), page);
+  if (session_.loaded())
+    sample->setArchitecture(session_.architecture());
   form->addRow(sample);
   auto *theme = themeSelector(*form, *sample);
 
-  auto *bytes = new QSpinBox(&dialog);
+  auto *bytes = new QSpinBox(page);
   bytes->setRange(0, ::neverd::limits::gui::kMainWindowMaxOpcodeBytes);
   bytes->setValue(disassembly_->listing()->opcodeBytes());
-  auto *label = new QLabel(tr("Number of opcode bytes:"), &dialog);
+  auto *label = new QLabel(tr("Number of opcode bytes:"), page);
   label->setBuddy(bytes);
   auto *prefixes =
-      new QCheckBox(tr("Show segment:address line prefixes"), &dialog);
+      new QCheckBox(tr("Show segment:address line prefixes"), page);
   prefixes->setObjectName(QStringLiteral("optionsShowPrefixes"));
   prefixes->setChecked(disassembly_->listing()->showsPrefixes());
   auto *columns = new QHBoxLayout;
@@ -491,7 +503,7 @@ void MainWindow::showOptions() {
   connect(bytes, &QSpinBox::valueChanged, sample, updateSample);
 
   section(QStringLiteral("pseudocode"), tr("Pseudocode"));
-  auto *assembly = new QComboBox(&dialog);
+  auto *assembly = new QComboBox(page);
   assembly->setObjectName(QStringLiteral("optionsInlineAssembly"));
   assembly->addItem(tr("Auto"), QStringLiteral("auto"));
   assembly->addItem(QStringLiteral("Intel"), QStringLiteral("intel"));
@@ -503,13 +515,13 @@ void MainWindow::showOptions() {
                           "and patch assembly are unchanged."));
   form->addRow(tr("x86/x64 inline assembly:"), assembly);
   auto *symbolic =
-      new QCheckBox(tr("Symbolic simplification for every function"), &dialog);
+      new QCheckBox(tr("Symbolic simplification for every function"), page);
   symbolic->setObjectName(QStringLiteral("optionsSymbolicEvery"));
   symbolic->setChecked(SourceDefaults::instance().symbolic());
   form->addRow(symbolic);
   // What each start begins with; the pseudocode windows' Fast toggle changes
   // the mode for the session.
-  auto *fast = new QCheckBox(tr("Start in fast pseudocode"), &dialog);
+  auto *fast = new QCheckBox(tr("Start in fast pseudocode"), page);
   fast->setObjectName(QStringLiteral("optionsFastPseudocode"));
   fast->setToolTip(tr("Each start of the workbench shows fast pseudocode in "
                       "the pseudocode windows; their Fast button changes it "
@@ -519,15 +531,14 @@ void MainWindow::showOptions() {
 
   section(QStringLiteral("open"), tr("Opening files"));
   auto *signatures = new QCheckBox(
-      tr("Automatically apply bundled signatures when opening a file"),
-      &dialog);
+      tr("Automatically apply bundled signatures when opening a file"), page);
   signatures->setObjectName(QStringLiteral("optionsAutoSignatures"));
   signatures->setToolTip(
       tr("Match signatures from the signature folder beside the executable."));
   signatures->setChecked(QSettings().value(settings::AutoSignatures).toBool());
   form->addRow(signatures);
   auto *newInstance =
-      new QCheckBox(tr("Open other files in a new instance"), &dialog);
+      new QCheckBox(tr("Open other files in a new instance"), page);
   newInstance->setObjectName(QStringLiteral("optionsOpenInNewInstance"));
   newInstance->setToolTip(tr("With a file open, File > Open, a recent file and "
                              "a dropped file start a new instance instead of "
@@ -537,13 +548,13 @@ void MainWindow::showOptions() {
   form->addRow(newInstance);
 
   section(QStringLiteral("sync"), tr("Updates"));
-  auto *autoCheck = new QCheckBox(tr("Check for updates on startup"), &dialog);
+  auto *autoCheck = new QCheckBox(tr("Check for updates on startup"), page);
   autoCheck->setObjectName(QStringLiteral("optionsAutoCheckUpdates"));
   autoCheck->setToolTip(
       tr("Check only; NeverD never downloads an update in the background."));
   autoCheck->setChecked(autoCheckUpdates());
   form->addRow(autoCheck);
-  auto *channel = new QComboBox(&dialog);
+  auto *channel = new QComboBox(page);
   channel->setObjectName(QStringLiteral("optionsUpdateChannel"));
   channel->addItem(tr("Stable"), QStringLiteral("stable"));
   channel->addItem(tr("Nightly"), QStringLiteral("nightly"));
@@ -551,7 +562,25 @@ void MainWindow::showOptions() {
       neverd::update::channelName(updateChannel()).data())));
   form->addRow(tr("Update channel:"), channel);
 
-  if (!accepted(dialog, *layout))
+  scroll->setWidget(page);
+  addButtons(dialog, *layout);
+
+  // QScrollArea caps its preferred height even on a large desktop. Open
+  // at the whole form's natural size and leave room for the vertical bar
+  // so shortening the window does not also force horizontal scrolling.
+  dialog.ensurePolished();
+  const QSize chrome = dialog.sizeHint() - scroll->sizeHint();
+  const int gutter = scroll->verticalScrollBar()->sizeHint().width();
+  const QSize preferred = chrome + page->sizeHint() + QSize(gutter, 0);
+  // A scroll area otherwise reports a minimum width of just a few icons.
+  // Keep a complete row in view unless the desktop itself is narrower.
+  const QSize available = dialog.screen()->availableSize();
+  const QSize minimum(page->minimumSizeHint().width() + gutter,
+                      sample->sizeHint().height() + theme->sizeHint().height() +
+                          form->verticalSpacing());
+  scroll->setMinimumSize(minimum.boundedTo(available - chrome));
+  dialog.resize(preferred.boundedTo(available));
+  if (dialog.exec() != QDialog::Accepted)
     return;
   QSettings().setValue(OpcodeBytesKey, bytes->value());
   disassembly_->listing()->setOpcodeBytes(bytes->value());

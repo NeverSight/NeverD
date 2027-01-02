@@ -63,6 +63,7 @@ class NeverDMetadataItemV1(ctypes.Structure):
 MetadataVisitorV1 = ctypes.CFUNCTYPE(
     ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(NeverDMetadataItemV1),
 )
+FunctionPreviewCallback = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
 
 
 class OutputLanguage(IntEnum):
@@ -1141,6 +1142,7 @@ _C_TYPES: dict[str, object] = {
     "void *": ctypes.c_void_p,
     "neverd_load_progress_fn": LoadProgressCallback,
     "neverd_metadata_visitor_fn": MetadataVisitorV1,
+    "neverd_func_preview_fn": FunctionPreviewCallback,
     "ND_BytecodeDecoderV1": BytecodeDecoderV1,
     "const neverd_simplify_options *": ctypes.POINTER(NeverDSimplifyOptions),
     "neverd_simplify_result *": ctypes.POINTER(NeverDSimplifyResult),
@@ -1542,6 +1544,11 @@ _declare(
     "const char *",
     ["neverd_session_t", "neverd_va_t", "const char *"],
     ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_func_preview",
+    "int",
+    ["neverd_session_t", "neverd_va_t", "const char *", "neverd_func_preview_fn", "void *"],
 )
 _declare(
     "neverd_source_type_json",

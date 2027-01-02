@@ -20,8 +20,8 @@ class DwarfPromptDialog final : public LoadQuestionDialog {
   Q_OBJECT
 public:
   /// \p reference is the "dwarf" of the worker's dwarf_reference for the
-  /// input.  Yes accepts the dialog; No, Escape and closing it reject it,
-  /// which loads the input without its DWARF.
+  /// input. Skip, Escape and closing the dialog open the input without
+  /// loading its DWARF information.
   explicit DwarfPromptDialog(const QJsonObject &reference,
                              QWidget *parent = nullptr);
 

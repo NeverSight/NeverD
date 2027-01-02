@@ -114,6 +114,8 @@ Each component is a static archive created by `add_neverd_component_library`. Pu
 | `lib/sigs` | Signature parsing, databases and matching |
 | `lib/libc` | Call models for C library routines |
 
+See the [local types boundary](architecture-details.md#local-types-boundary), [Microsoft Windows type libraries](microsoft-windows-types.md) and [reproducible type-library dates](type-generation-reproducibility.md).
+
 <a id="analysis-and-proofs"></a>
 <!-- i18n-section: analysis-and-proofs -->
 ### Analysis and proofs
@@ -180,7 +182,7 @@ Loading and rewriting live apart:
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 
-Lifters live in `lib/lift/<ISA>` for X86, AArch64, ARM, MIPS, RISCV and PowerPC, with declarations in `include/neverd/lift`. Target-specific LLVM emission is in `lib/backend/llvm/<ISA>` and code generation in `lib/backend/codegen/<ISA>`.
+Lifters live in `lib/lift/<ISA>` for X86, AArch64, ARM, MIPS, RISCV, PowerPC, SPARC, Xtensa, AVR, M68K and SPU, with declarations in `include/neverd/lift`. Target-specific LLVM emission is in `lib/backend/llvm/<ISA>` and code generation in `lib/backend/codegen/<ISA>`.
 
 Put new target-specific rules for shared passes in per-target tables instead of inline architecture checks:
 
@@ -188,7 +190,7 @@ Put new target-specific rules for shared passes in per-target tables instead of 
 - Calling-convention rules are `CallArgumentConvention` entries in `lib/ir/med/abi/<ISA>/MedCallConvention<Name>.cpp`, registered in `MedCallConvention.cpp`.
 - Functions that never return are listed per runtime under `include/neverd/libc`.
 
-Other targets have their own guides: [MIPS](mips.md), [RISC-V and PowerPC](riscv-powerpc.md), [EVM](evm.md) and [Solana SBF](sbf.md). Motorola 68000, AVR and 16-bit NE contracts, and the other instruction rules, are in [architecture details](architecture-details.md).
+Other targets have their own guides: [MIPS](mips.md), [RISC-V and PowerPC](riscv-powerpc.md), [SPARC](sparc.md), [Xtensa](xtensa.md), [AVR](avr.md), [Game Boy Advance](game-boy-advance.md), [16-bit NE](ne.md), [EVM](evm.md) and [Solana SBF](sbf.md). Managed and bytecode inputs also have their own guides: [Java artifact recovery](jvm-recovery.md), [Python artifact recovery](python-recovery.md), [Lua source recovery](lua-recovery.md), [WebAssembly](wasm.md) and [.NET assemblies](cil.md). Motorola 68000 contracts and the other instruction rules are in [architecture details](architecture-details.md#motorola-68000). See also [Cell SPU](architecture-details.md#cell-spu). User-facing explanations of instructions and IR operations are in the [instruction reference](instruction-reference.md) and the [IR reference](ir-reference.md). See the [x87 semantic contracts](x87-semantics.md) for query ownership and current limits.
 
 <a id="support-and-test-depth"></a>
 <!-- i18n-section: support-and-test-depth -->
@@ -225,7 +227,7 @@ See the [testing guide](testing.md) for commands.
 | Change structured control flow | `lib/ir/high` | `NeverDCFGLoopXformTests` and structured-C tests |
 | Add an LLVM transform | `lib/pass/ir` and `include/neverd/pass/ir` | Focused transform suite, plus `NeverDPatchFullTests` if patch output changes |
 | Add a C API operation | `include/neverd/sdk/NeverDCAPI.h` and `lib/sdk/capi/NeverDCAPI*.cpp`; `SessionImpl.h` only for state | SDK and CLI tests; keep `neverd_last_error` and allocation conventions |
-| Add a CLI command | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp` and dispatch in `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp` |
+| Add a CLI command | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp` and dispatch in `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` |
 | Change memory-safety analysis | `lib/safety`, `include/neverd/safety`, `include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests` and `NeverDSafetyIntegrationTests` |
 | Add a semantic regression | A focused file in `unittests/semantic`, registered in `unittests/semantic/CMakeLists.txt` | Build its test binary, then run `ctest -R` |
 
@@ -266,4 +268,4 @@ Moving files does not change component targets, exported symbols or instruction 
 
 For checked contracts, `auto` picks the host's hardware backend when the ISA matches and Unicorn otherwise. Unavailable hardware is an error, and execution never switches backends after an effect. Linux ARM64 KVM and Windows ARM64 WHP still have validation gaps.
 
-See [CPU execution](cpu-execution.md), [emulation](emulation.md), [process emulation](process-emulation.md), [Darwin emulation](darwin-emulation.md), [macOS HVF](macos-hvf.md) and [driver emulation](driver-emulation.md).
+See [CPU execution](cpu-execution.md), [emulation](emulation.md), [process emulation](process-emulation.md), [Darwin emulation](darwin-emulation.md), [macOS HVF](macos-hvf.md) and [driver emulation](driver-emulation.md). See also [remote debugging](remote-debugging.md), [Android native emulation](android-native-emulation.md), [released Android GKI kernels](android-gki-kernels.md), [Linux and Android kernel images and modules](linux-kernel.md), [runtime modules](runtime-modules.md), [unpacking](unpack.md), [driver scheduling](driver-scheduling.md) and [offline QEMU save inspection](qemu-save-snapshot.md).

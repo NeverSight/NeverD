@@ -237,6 +237,22 @@ FD 기반 시계는 지원하지 않습니다. 인코딩된 스레드 CPU 시계
 
 ## 명시적 메모리 파일
 
+`linux_files` 안에 `"memfd":{"device":7,"write_limit":131072,"count":3}`를 두고 `linux_time.clocks`에 `CLOCK_REALTIME`을 제공합니다. 성공한 `memfd_create`는 실행마다 예약 하나를 쓰며, 마지막 서술자를 닫아도 돌아오지 않습니다. 양의 `count` 기본값은 1입니다. `file_creations`와 합쳐 최대 64개 객체이며, 기존 256개 파일 한도 안입니다. 각 객체는 양의 `write_limit`에 257바이트를 더한 양을 16 MiB 목록 예산에서 가져갑니다.
+
+이름은 비어 있거나 슬래시를 포함할 수 있고, NUL 앞 최대 249바이트입니다. 같은 이름으로 만들어도 독립된 연결되지 않은 파일이 됩니다. `dynamic_proc_fds`에서는 `a/b`가 `/memfd:a/b (deleted)`로 보이며 그 이름으로는 열 수 없습니다. 복제는 바이트, 커서, 봉인을 공유하고 `MFD_CLOEXEC`는 새 서술자에만 적용됩니다. 할당, `st_blocks`, 데이터와 구멍 질의는 게스트 페이지 크기를 따릅니다.
+
+`MFD_ALLOW_SEALING`은 빈 봉인 집합에서 시작합니다. 기본값은 `F_SEAL_SEAL`입니다. `fcntl`의 `F_GET_SEALS`와 `F_ADD_SEALS`로 읽고 더합니다. 축소 봉인과 확대 봉인은 길이 변경을 제한하고, 확대 봉인은 페이지 경계에서 짧은 쓰기를 일으킬 수 있습니다. 쓰기 봉인과 미래 쓰기 봉인은 데이터 쓰기와 구멍 뚫기를 막습니다. 비어 있지 않은 쓰기가 페이지 봉인 검사에 도달하면 `EPERM`이어도 수정 시각과 상태 변경 시각이 갱신됩니다. 길이 0 쓰기나 거부된 자르기는 시각을 바꾸지 않습니다. 이 모델은 접근 시각을 갱신하지 않고, 큰 페이지, 공유 매핑, 실행, 호스트 파일을 제공하지 않습니다. 관측 예산이 바닥나면 실행을 멈추고, 서술자 표가 가득 차면 `EMFILE`을 반환합니다.
+
+x86-64와 arm64의 `openat2`(시스템 호출 437)는 디렉터리 FD, 경로 포인터, `struct open_how` 포인터와 바이트 크기를 받습니다. 게스트는 `flags`, `mode`, `resolve`의 리틀 엔디언 64비트 필드 세 개를 연속으로 제공합니다. 크기는 최소 24이고 게스트 페이지 크기 이하여야 합니다. 확장은 0이어야 합니다. 서비스는 경로를 읽기 전에 크기, 구조, 플래그를 검사합니다. `/files` 디렉터리 FD에서는 `RESOLVE_IN_ROOT`가 `"/data"`와 `"../data"`를 모두 `/files/data`로 봅니다. `RESOLVE_BENEATH`는 그 두 조회를 `EXDEV`로 거부합니다. 두 범위는 함께 쓸 수 없습니다. 구성 요소와 선언된 `symbolic_links`는 게스트 목록 안에서만 해석되고, 각 조회는 링크를 최대 40개까지 따릅니다. `RESOLVE_NO_SYMLINKS`는 따라가기를 막지만 마지막 `O_PATH | O_NOFOLLOW` 링크는 보유할 수 있습니다. `RESOLVE_NO_MAGICLINKS`는 동적 서술자 링크 따라가기를 거부합니다. `RESOLVE_NO_XDEV`는 목록을 하나의 마운트로, 선택적 동적 `/proc`를 다른 마운트로 봅니다. `RESOLVE_CACHED`는 제공된 항목을 캐시된 것으로 보고, 없는 항목이나 생성·자르기가 필요한 요청에는 `EAGAIN`을 반환합니다. `O_TMPFILE`처럼 재생 계약을 넘는 유효한 옵션은 실행을 멈춥니다.
+
+일반 열기에서 마지막 심볼릭 링크에 `O_NOFOLLOW`를 주면 `ELOOP`를 반환합니다. `O_DIRECTORY`를 함께 주면 `ENOTDIR`, `O_CREAT | O_EXCL`를 함께 주면 `EEXIST`입니다. 링크 뒤에 경로 성분이나 슬래시가 남으면 링크를 따라야 하며 실행은 명시적으로 멈춥니다.
+
+메모리 파일과 디렉터리는 `O_NONBLOCK`과 `O_NOCTTY`를 받습니다. `F_GETFL`은 `O_NOFOLLOW`와 `O_NONBLOCK`을 남기고 `O_NOCTTY`를 뺍니다. `F_SETFL`이 바꾸는 논블로킹 비트는 모든 복제가 공유합니다. `FD_CLOEXEC`는 서술자별로 저장됩니다. 장치 논블로킹 열기는 Binder에만 해당합니다.
+
+`android16-6.12` 또는 `android17-6.18`를 선택하면 `fcntl(fd, F_CREATED_QUERY)`로 그 열기가 `file_creations` 할당으로 파일을 만들었는지 물을 수 있습니다. 두 LP64 아키텍처의 명령 번호는 1028입니다. 파일을 만든 서술자와 복제는 1을 반환하고, 디렉터리 항목을 지운 뒤에도 그 결과가 유지됩니다. 기존 파일을 다시 열거나 `O_PATH`를 쓰면 0을 반환합니다. 상속된 표준 스트림에 생성 기록이 없으면 질의는 명시적으로 멈춥니다.
+
+x86-64와 arm64에서는 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)`로 디렉터리 서술자를 얻고, 이어서 `openat(dir, "data", O_RDONLY)`로 `data`를 열 수 있습니다. 탐색은 각 디렉터리 성분을 검사합니다. 경로 서술자 자체는 디렉터리 항목을 읽지 못합니다. `O_PATH`(`0x200000`)는 `O_DIRECTORY`, `O_NOFOLLOW`, `O_CLOEXEC`만 남깁니다. `O_CREAT`나 `O_TRUNC`를 주어도 만들거나 자르지 않습니다. `O_PATH | O_NOFOLLOW`는 `symbolic_links`의 마지막 링크를 보유할 수 있고, `readlinkat(fd, "", buf, size)`로 대상을 읽습니다. 복제는 같은 객체를 유지합니다. `F_GETFL`은 유지된 플래그를 돌려주며 `O_CLOEXEC`를 빼고 암시적 `O_LARGEFILE`을 넣지 않습니다. `F_SETFL`은 `EBADF`를 반환합니다. 데이터 입출력, `mmap`, `ioctl`, `getdents64`는 `EBADF`입니다. `poll`과 `ppoll`은 `POLLNVAL`을 반환합니다. `pselect6`는 이 열린 서술자를 요청된 각 집합에 넣습니다.
+
 일반 파일은 `extended_attributes`에 [이름별 조회 결과와 순서가 있는 이름 목록](android-gki-kernels.md)을 따로 지정할 수 있습니다.
 
 속성 값의 바이트마다 16진수 두 자리와 조회 및 목록에 쓰인 이름의 UTF-8 바이트는 Linux 파일 데이터 한도에 포함됩니다. 따옴표, 이스케이프에 필요한 추가 문자 및 공백은 64 KiB 메타데이터 한도에 포함됩니다.
@@ -261,6 +277,12 @@ FD 기반 시계는 지원하지 않습니다. 인코딩된 스레드 CPU 시계
 ```
 
 각 open은 독립된 위치를 가지며 Bionic, `syscall`, 원시 트랩과 guest 스레드는 설명자 표를 공유합니다. close 후 가장 작은 빈 번호를 재사용합니다. 읽기 전용 `open/openat`, `read/close`, 일반 `lseek`, `O_CLOEXEC`와 아키텍처별 `O_LARGEFILE`을 지원합니다. Bionic만 errno를 변환합니다. 읽기 오류는 복사한 접두부를 보존합니다. stdin에는 `stdin_hex`로 선언한 내용만 있습니다. 절대 경로는 디렉터리 FD를 무시합니다. 상대 경로는 열린 디렉터리에서 시작할 수 있으며 `AT_FDCWD`에는 `working_directory` 선언이 필요합니다. 열기, 접근 검사, 상태 조회, 링크 읽기, 확장 속성, 디렉터리 생성, 이름 변경, 삭제는 `.`과 `..`을 순서대로 처리하므로 `missing/../data`는 `ENOENT`를 반환합니다. 일반 파일을 만들거나 이름을 바꾸거나 삭제하려면 상위 디렉터리의 모든 커서가 시작 위치에 있어야 합니다. `dup`으로 공유한 커서는 `lseek(fd, 0, SEEK_SET)`으로 되돌릴 수 있습니다. 디렉터리, 쓰기와 링크는 명시적 선언이 필요합니다.
+
+`file_renames`는 추적된 메타데이터가 있고 링크 수가 1인 일반 파일을 같은 상위 디렉터리 안에서 옮기도록 허용합니다. 기본값은 빈 이름으로만 옮기는 것입니다. `replace_existing`을 true로 두면 `rename`, `renameat`, 플래그 0의 `renameat2`가 조건을 만족하는 다른 파일을 바꿀 수 있습니다. 바뀐 파일은 링크를 잃고, 열린 설명자는 데이터, 오프셋, inode, 쓰기 한도를 유지합니다. 교체는 이름 변경 한도를 한 번 소비합니다. 같은 허용에서 `RENAME_EXCHANGE`는 두 이름을 바꾸고 링크 수를 잃지 않습니다. `RENAME_NOREPLACE`는 기존 일반 파일에 `EEXIST`를 반환합니다. 교환에서 대상이 없으면 `ENOENT`를 반환합니다. 알 수 없거나 충돌하는 플래그는 `EINVAL`을 반환하며 화이트아웃은 아직 지원하지 않습니다. Android의 Bionic `renameat2` 심볼은 API 30부터 제공됩니다. API 28 프로필은 원시 호출이나 `syscall`로 플래그를 넘기며 x64 번호는 316, AArch64는 276입니다.
+
+LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324)는 `track_write_metadata`가 켜진 쓰기 가능 메모리 파일과 작업 중에 만든 파일에서 동작합니다. 쓰기 한도 `write_limit`, 가상 시계, 4 KiB 할당 단위는 추적 쓰기와 같습니다. 파일이 커져도 커서는 움직이지 않습니다. API 28 Bionic 게스트는 `fallocate` 또는 `fallocate64`를 이름으로 가져올 수 있습니다. 모드 `0`은 페이지를 예약하고 필요하면 파일을 늘립니다. `FALLOC_FL_KEEP_SIZE`(`1`)는 길이를 바꾸지 않고 페이지만 예약합니다. 새 예약은 `st_blocks`에 들어가지만 `SEEK_DATA`에서는 여전히 구멍입니다. 쓰거나 다시 예약하면 그 페이지가 초기화됩니다. 같거나 더 짧은 길이로 자르면 EOF 뒤의 완전한 페이지를 버립니다. `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE`(`3`)는 덮인 바이트를 0으로 만들고 완전히 덮인 페이지만 해제합니다. 길이는 그대로입니다. 닫힌 서술자는 `EBADF`, 음수 오프셋이나 양이 아닌 길이는 `EINVAL`, 부호 있는 범위 넘침은 `EFBIG`를 반환합니다. 추적 중인 쓰기 가능 파일에서 다른 모드는 `EOPNOTSUPP`입니다. 명시 한도를 넘는 예약이나 할당 추적이 없는 쓰기 가능 파일은 변경 전에 `unsupported_service`로 멈춥니다.
+
+LP64 파일 전송 호출은 열린 게스트 일반 파일 사이에서만 복사합니다. 출력에는 `write_limit`가 필요하며, 예약을 넘는 쓰기 전에 멈춥니다. 성공한 복사는 기존 희소 할당과 메타데이터 규칙을 따릅니다. `sendfile`은 출력 커서와, 입력 커서 또는 부호 있는 64비트 입력 오프셋 포인터를 사용합니다. 추가 전용 출력은 `EINVAL`을 반환합니다. 같은 파일 안의 겹치는 범위는 아직 지원하지 않습니다. `copy_file_range`는 독립된 두 오프셋 포인터를 받으며, 빈 포인터는 그 기술의 공유 커서를 고릅니다. 0이 아닌 플래그나 같은 파일 안의 겹치는 범위는 `EINVAL`을 반환합니다. 추가 전용 출력은 `EBADF`를 반환합니다. 관측한 장치 번호가 다르면 `EXDEV`를 반환합니다. 짧은 복사는 전송한 바이트만큼 선택한 위치를 진행합니다. 데이터가 이미 보인 뒤 오프셋 저장이 실패하면 `EFAULT`를 반환할 수 있습니다.
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON 메타데이터 ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

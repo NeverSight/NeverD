@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # Zu NeverD beitragen
 
@@ -16,8 +16,8 @@ an und prüfen Sie vor dem Einreichen dessen Lizenz. Behalten Sie Hinweise
 Dritter unter ihren ursprünglichen Lizenzen bei.
 
 Lesen Sie vor der Bearbeitung den
-[Architekturleitfaden](architecture.md). Nutzen Sie den
-[Testleitfaden](testing.md) zur Auswahl der Suite und die
+[Architekturleitfaden](architecture.md) und die [Architekturdetails](architecture-details.md). Lesen Sie die [Implementierungsprinzipien](../development-principles.md), bevor Sie Code ändern. Nutzen Sie den
+[Testleitfaden](testing.md) zur Auswahl der Suite, die [Testdetails](testing-details.md) für die Nachweise der Suite und die
 [Roadmap](roadmap.md) für geplante Produktarbeit.
 
 <!-- i18n-section: prerequisites -->

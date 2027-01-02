@@ -14,7 +14,9 @@
 
 #include "neverd/emulation/CPU.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <chrono>
 #include <numeric>
@@ -250,6 +252,116 @@ llvm::Error storeCalendar(KernelServices &Services, ExecutionBackend &CPU,
       CPU, {{Address, llvm::ArrayRef(Output).take_front(20)},
             {Address + 24, llvm::ArrayRef(Output).drop_front(24)}});
 }
+// The position of flags changed before the switch from counting printed
+// messages to atomic credits. A debug spinlock can also shift all counters.
+llvm::Expected<uint64_t> rateLimit(KernelServices &S, ExecutionBackend &CPU,
+                                   const IntegerABIInfo &Info, uint64_t Address,
+                                   uint64_t Function) {
+  using namespace llvm::support::endian;
+  using namespace limits::emulation;
+  if (!S.RateLimit || !S.Time.Jiffies)
+    return failure("___ratelimit requires ratelimit_layout and jiffies");
+  const auto &[Lock, First, Left] = *S.RateLimit;
+  const unsigned W = Info.WordSize;
+  const unsigned BeginAt = llvm::alignTo(Lock + (First ? 20 : 16), W);
+  const unsigned FlagsAt = First ? Lock + 16 : BeginAt + W;
+  const unsigned Size = First ? BeginAt + W : FlagsAt + W;
+  if (!Address || Address % W || Address > Info.wordMax() - (Size - 1))
+    return failure("invalid ratelimit_state address");
+  uint8_t Bytes[RateLimitABI::MaxLockSize + 32];
+  if (auto E = readKernelBytes(CPU, Address,
+                               llvm::MutableArrayRef(Bytes).take_front(Size),
+                               S.Transferred, "ratelimit_state"))
+    return std::move(E);
+
+  const bool Busy = read32le(Bytes) != 0;
+  const uint32_t Interval = read32le(Bytes + Lock),
+                 Burst = read32le(Bytes + Lock + 4);
+  uint32_t Count = read32le(Bytes + Lock + 8),
+           Missed = read32le(Bytes + Lock + 12);
+  uint32_t Flags = read32le(Bytes + FlagsAt);
+  uint64_t Begin =
+      W == 8 ? read64le(Bytes + BeginAt) : read32le(Bytes + BeginAt);
+  if (Interval > INT32_MAX || Burst > INT32_MAX || Count > INT32_MAX ||
+      Missed > INT32_MAX || Flags & ~(Left ? 3u : 1u) ||
+      (!First && W == 8 && read32le(Bytes + FlagsAt + 4)))
+    return failure("unsupported ratelimit_state counters or flags");
+  constexpr uint32_t OnRelease = 1, Initialized = 2;
+  const auto Now = *S.Time.Jiffies & Info.wordMax();
+  std::optional<KernelServices::LogRecord> Warning;
+  bool Allow = false;
+  if (!Interval || (Left && !Burst)) {
+    Allow = !Interval;
+    if (Left && !Busy && (Interval || Burst))
+      Flags &= ~Initialized;
+  } else if (Busy) {
+    // A failed trylock cannot renew the window. Only the atomic layout
+    // can consume credits or charge a miss on this path.
+    if (!Left)
+      return 0;
+    if ((Flags & Initialized) && Count) {
+      --Count;
+      Allow = true;
+    }
+  } else {
+    if (Left && !(Flags & Initialized)) {
+      Begin = Now;
+      Count = Burst;
+      Flags |= Initialized;
+    } else if (!Left && !Begin) {
+      Begin = Now;
+    }
+    // time_is_before_jiffies() is strict and wraps at unsigned long.
+    if ((Begin + Interval - Now) & (Info.wordMax() / 2 + 1)) {
+      Begin = Now;
+      Count = Left ? Burst : 0;
+      if (Missed && !(Flags & OnRelease)) {
+        if (S.Log.size() >= kLinuxKernelMaxLogRecords)
+          return failure("kernel log record budget exhausted");
+        auto Name = S.string(CPU, Function, kLinuxKernelMaxLogBytes);
+        if (!Name)
+          return Name.takeError();
+        auto &R = Warning.emplace();
+        R.Text =
+            *Name + ": " + std::to_string(Missed) + " callbacks suppressed";
+        if (R.Text.size() + 1 > kLinuxKernelMaxLogBytes)
+          return failure("kernel log record budget exhausted");
+        R.Level = 4;
+        R.Newline = true;
+        Missed = 0;
+      }
+    }
+    Allow = Left ? Count != 0 : Count < Burst;
+    if (Allow)
+      Count = Left ? Count - 1 : Count + 1;
+  }
+  if (!Allow) {
+    if (Missed == INT32_MAX)
+      return failure("ratelimit_state missed count overflow");
+    ++Missed;
+  }
+
+  // Publish the changed words together, leaving lock and padding intact.
+  llvm::SmallVector<BackingPatch, 5> Updates;
+  auto Put = [&](unsigned At, uint32_t Value) {
+    if (read32le(Bytes + At) != Value) {
+      write32le(Bytes + At, Value);
+      Updates.push_back({Address + At, llvm::ArrayRef(Bytes + At, 4)});
+    }
+  };
+  Put(Lock + 8, Count);
+  Put(Lock + 12, Missed);
+  Put(FlagsAt, Flags);
+  Put(BeginAt, uint32_t(Begin));
+  if (W == 8)
+    Put(BeginAt + 4, uint32_t(Begin >> 32));
+  if (auto E = S.storePatches(CPU, Updates))
+    return std::move(E);
+  if (Warning)
+    S.Log.push_back(std::move(*Warning));
+  return Allow;
+}
+
 } // namespace
 
 uint64_t KernelTime::minimumSleepTicks(uint32_t Msecs, uint64_t WordMax) const {
@@ -269,6 +381,12 @@ llvm::Error KernelServices::timeCall(ExecutionBackend &CPU,
                                      const uint64_t (&Args)[3]) {
   const auto &Info = ABI.info();
   const bool I386 = Info.Architecture == GuestArchitecture::X86;
+  if (Name == "___ratelimit") {
+    auto Value = rateLimit(*this, CPU, Info, Args[0], Args[1]);
+    if (!Value)
+      return Value.takeError();
+    return CPU.writeRegister(Info.Result, {*Value, 0});
+  }
   uint64_t Argument = Args[0];
   auto Return64 = [&](uint64_t Value) -> llvm::Error {
     if (I386)

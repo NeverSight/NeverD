@@ -2347,7 +2347,7 @@ void FuncDetector::scanCallTargets(
   // A flat Image or EFI section can map the kernel's constants as
   // executable. Skip their words as sources of calls, markers and
   // conditional edges. Explicit entries and calls from code survive.
-  std::pair<va_t, va_t> Constants{};
+  llvm::SmallVector<std::pair<va_t, va_t>, 2> ConstantRanges;
   if (A64 && A64->Kernel && !Img.IsRelocatable &&
       (Img.Format == BinaryFormat::Raw || Img.Format == BinaryFormat::COFF)) {
     const auto [Begin, Limit] = A64->Kernel->ReadOnlyData;
@@ -2355,8 +2355,18 @@ void FuncDetector::scanCallTargets(
         (Img.Entry < Begin || Img.Entry >= Limit)) {
       const auto &Text = A64->Kernel->EmbeddedTextStarts;
       const auto First = llvm::lower_bound(Text, Begin);
-      if (First == Text.end() || *First >= Limit)
-        Constants = {Begin, Limit};
+      if (First == Text.end() || *First >= Limit) {
+        const auto [BTFBegin, BTFEnd] = A64->Kernel->UnauthenticatedBTF;
+        if (BTFBegin >= Begin && BTFEnd > BTFBegin && BTFEnd <= Limit) {
+          // Only a complete packed table authenticates the BTF bytes as data.
+          if (Begin < BTFBegin)
+            ConstantRanges.emplace_back(Begin, BTFBegin);
+          if (BTFEnd < Limit)
+            ConstantRanges.emplace_back(BTFEnd, Limit);
+        } else {
+          ConstantRanges.emplace_back(Begin, Limit);
+        }
+      }
     }
   }
   // Each AArch64 word yields the same evidence wherever the scan starts.
@@ -2381,12 +2391,23 @@ void FuncDetector::scanCallTargets(
           func_detect_detail::checkCancellation(Cancellation);
         }
       };
-      if (End <= Constants.first || Start >= Constants.second)
-        AddChunks(Start, End);
-      else {
-        AddChunks(Start, Constants.first);
-        AddChunks(Constants.second, End);
+      llvm::SmallVector<std::pair<va_t, va_t>, 3> Parts{{Start, End}};
+      for (const auto &[SkipBegin, SkipEnd] : ConstantRanges) {
+        llvm::SmallVector<std::pair<va_t, va_t>, 3> Kept;
+        for (const auto &[Lo, Hi] : Parts) {
+          if (Hi <= SkipBegin || Lo >= SkipEnd) {
+            Kept.emplace_back(Lo, Hi);
+            continue;
+          }
+          if (Lo < SkipBegin)
+            Kept.emplace_back(Lo, SkipBegin);
+          if (SkipEnd < Hi)
+            Kept.emplace_back(SkipEnd, Hi);
+        }
+        Parts = std::move(Kept);
       }
+      for (const auto &[Lo, Hi] : Parts)
+        AddChunks(Lo, Hi);
     }
   }
 

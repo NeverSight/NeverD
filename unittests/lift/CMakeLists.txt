@@ -375,6 +375,10 @@ add_neverd_unittest(NeverDMedConstantDivisionTests
   core/MedConstantDivisionTests.cpp
   LINK_COMPONENTS IRMed)
 
+add_neverd_unittest(NeverDMedProjectionTests
+  core/MedProjectionTests.cpp
+  LINK_COMPONENTS IRMed Solver)
+
 add_neverd_unittest(NeverDX86ScalarSignsTests
   x86_64/X86ScalarSignsTests.cpp
   LINK_COMPONENTS IRMed)

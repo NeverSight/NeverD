@@ -18,9 +18,15 @@ enum {
   Dup = 32,
   Seek = 8,
   ReadAt = 17,
+  ReadV2 = 327,
+  WriteV2 = 328,
   Write = 1,
   Truncate = 76,
   Ftruncate = 77,
+  Fsync = 74,
+  Fdatasync = 75,
+  SyncFS = 306,
+  SyncRange = 277,
   Fallocate = 285,
   UnlinkAt = 263,
   RenameAt2 = 316,
@@ -43,9 +49,15 @@ enum {
   Dup = 23,
   Seek = 62,
   ReadAt = 67,
+  ReadV2 = 286,
+  WriteV2 = 287,
   Write = 64,
   Truncate = 45,
   Ftruncate = 46,
+  Fsync = 82,
+  Fdatasync = 83,
+  SyncFS = 267,
+  SyncRange = 84,
   Fallocate = 47,
   UnlinkAt = 35,
   RenameAt2 = 276,
@@ -76,6 +88,62 @@ static long resize(U Route, U Nr, U Target, long Length) {
   }
 #endif
   return checkedCall(Route, Nr, Target, Length, 0, 0, 0, 0);
+}
+
+static long synchronize(U Route, U Number, int FD, long Offset, long Length,
+                        unsigned Flags) {
+#ifdef __ANDROID__
+  if (Route == 2) {
+    extern int *__errno(void);
+    extern int fsync(int), fdatasync(int), syncfs(int);
+    extern int sync_file_range(int, long, long, unsigned);
+    *__errno() = 74;
+    int R = Number == Fsync       ? fsync(FD)
+            : Number == Fdatasync ? fdatasync(FD)
+            : Number == SyncFS    ? syncfs(FD)
+                                  : sync_file_range(FD, Offset, Length, Flags);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Number, FD, Offset, Length, Flags, 0, 0);
+}
+
+U sync_io(U Route) {
+  const U Path = (U) "/fixture/truncate";
+  long FD = call6(OpenAt, -100, Path, 2, 0, 0, 0);
+  long Alias = call6(Dup, FD, 0, 0, 0, 0, 0);
+  long Reader = call6(OpenAt, -100, Path, 0, 0, 0, 0);
+  long OnlyPath = call6(OpenAt, -100, Path, 010000000, 0, 0, 0);
+  if (FD < 0 || Alias < 0 || Reader < 0 || OnlyPath < 0 ||
+      call6(Write, Alias, (U) "test", 4, 0, 0, 0) != 4)
+    return 1;
+  for (U I = 0; I != 4; ++I) {
+    U Nr = I == 0 ? Fsync : I == 1 ? Fdatasync : I == 2 ? SyncFS : SyncRange;
+    if (synchronize(Route, Nr, FD, 1, 2, 7) ||
+        synchronize(Route, Nr, Reader, 4096, 0, 0) ||
+        synchronize(Route, Nr, OnlyPath, -1, -1, 8) != -9 ||
+        synchronize(Route, Nr, -1, -1, -1, 8) != -9)
+      return 2 + I;
+  }
+  if (synchronize(Route, SyncRange, Alias, -1, 2, 0) != -22 ||
+      synchronize(Route, SyncRange, Alias, 1, -1, 1) != -22 ||
+      synchronize(Route, SyncRange, Alias, 0x7fffffffffffffffL, 1, 2) != -22 ||
+      synchronize(Route, SyncRange, Alias, 0, 1, 8) != -22 ||
+      synchronize(Route, SyncRange, Alias, 0x100000000L, 0, 4))
+    return 6;
+  char B[4];
+  if (call6(Seek, FD, 0, 1, 0, 0, 0) != 4 ||
+      call6(Seek, Reader, 0, 1, 0, 0, 0) ||
+      call6(ReadAt, Reader, (U)B, sizeof(B), 0, 0, 0) != 4 || B[0] != 't' ||
+      B[1] != 'e' || B[2] != 's' || B[3] != 't')
+    return 7;
+  if (call6(Close, FD, 0, 0, 0, 0, 0) ||
+      synchronize(Route, Fsync, FD, 0, 0, 0) != -9 ||
+      synchronize(Route, Fsync, Alias, 0, 0, 0))
+    return 8;
+  return 0;
 }
 
 U truncate_io(U Route) {
@@ -680,11 +748,63 @@ U file_transfer(U Route) {
   return 0;
 }
 
+U sync_modes(U Route) {
+  enum {
+    Data = 010000,
+    FullBit = 04000000,
+    Sync = FullBit | Data,
+    Path = 010000000,
+    Append = 02000,
+    GetFL = 3,
+    SetFL = 4
+  };
+  const char *Name = "/fixture/truncate";
+  long Dir = open_path(Route, -100, "/fixture", Directory | Data);
+  long File = open_path(Route, Dir, "truncate", 2 | FullBit);
+  long Reader = open_path(Route, -100, Name, Data);
+  long Alias = call6(Dup, File, 0, 0, 0, 0, 0);
+  if (Dir < 0 || File < 0 || Reader < 0 || Alias < 0 ||
+      call6(Fcntl, Dir, GetFL, 0, 0, 0, 0) != (Directory | Data | LargeFile) ||
+      call6(Fcntl, File, GetFL, 0, 0, 0, 0) != (2 | Sync | LargeFile) ||
+      call6(Fcntl, Reader, GetFL, 0, 0, 0, 0) != (Data | LargeFile))
+    return 1;
+  if (call6(Fcntl, File, SetFL, Append, 0, 0, 0) ||
+      call6(Fcntl, Alias, GetFL, 0, 0, 0, 0) !=
+          (2 | Sync | LargeFile | Append) ||
+      call6(Fcntl, Reader, SetFL, Sync, 0, 0, 0) ||
+      call6(Fcntl, Reader, GetFL, 0, 0, 0, 0) != (Data | LargeFile))
+    return 2;
+  long Other = open_how(Route, Dir, "truncate", 2 | Sync, 0, 0, 24, 0);
+  long Only = open_path(Route, -100, Name, Path | Sync);
+  if (Other < 0 ||
+      call6(Fcntl, Other, GetFL, 0, 0, 0, 0) != (2 | Sync | LargeFile) ||
+      Only < 0 || call6(Fcntl, Only, GetFL, 0, 0, 0, 0) != Path ||
+      open_how(Route, Dir, "truncate", Path | Sync, 0, 0, 24, 0) != -22)
+    return 3;
+  U In[] = {(U) "D", 1, (U) "S", 1};
+  if (checkedCall(Route, WriteV2, Alias, (U)In, 2, -1, 0, 2) != 2 ||
+      call6(Seek, File, 0, 1, 0, 0, 0) != 5 ||
+      checkedCall(Route, WriteV2, Other, (U)In, 1, 0, 0, 4 | 16) != 1 ||
+      call6(Seek, Other, 0, 1, 0, 0, 0) != 0)
+    return 4;
+  char B[6];
+  U Out[] = {(U)B, sizeof(B)};
+  if (checkedCall(Route, ReadV2, Reader, (U)Out, 1, 0, 0, 6) != 6 ||
+      B[0] != 'a' || B[1] != 'b' || B[2] != 'c' || B[3] != 'D' || B[4] != 'S' ||
+      B[5] != 'D' ||
+      call6(Fcntl, Other, GetFL, 0, 0, 0, 0) != (2 | Sync | LargeFile) ||
+      call6(Fcntl, Reader, GetFL, 0, 0, 0, 0) != (Data | LargeFile))
+    return 5;
+  return 0;
+}
+
 #ifndef __ANDROID__
 void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
   U Status = Mode == 'q'
                  ? creation_query(0, Stack[0] > 2 && *(char *)Stack[3] == '1')
+             : Mode == 'f'                ? sync_io(0)
+             : Mode == 'd'                ? sync_modes(0)
              : Mode == 's'                ? seek_extents(0)
              : Mode == 'p'                ? path_only(0)
              : Mode == 'h' || Mode == 'H' ? resolved_open(0, Mode == 'H')

@@ -413,6 +413,13 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/declared_render_test.py"
                 "$<TARGET_FILE:neverd-worker>")
       set_tests_properties(NeverDWorkerDeclaredRender PROPERTIES TIMEOUT 120)
+      foreach(summary_state IN ITEMS Unsolved Solved)
+        string(TOLOWER "${summary_state}" summary_mode)
+        add_test(NAME NeverDWorkerDeclaredRender${summary_state}
+          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/declared_render_test.py"
+                  "$<TARGET_FILE:neverd-worker>" --summaries "${summary_mode}")
+        set_tests_properties(NeverDWorkerDeclaredRender${summary_state} PROPERTIES TIMEOUT 120)
+      endforeach()
       add_test(NAME NeverDWorkerLocalTypeNames
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/local_type_names_test.py"
                 "$<TARGET_FILE:neverd-worker>")

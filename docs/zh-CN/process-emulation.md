@@ -295,6 +295,8 @@ x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述�
 
 内存文件和目录接受 `O_NONBLOCK` 和 `O_NOCTTY`。[打开文件描述](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)在 `F_GETFL` 中保留 `O_NOFOLLOW` 和 `O_NONBLOCK`，去掉 `O_NOCTTY`。[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77) 改动的非阻塞位由所有副本共享。`FD_CLOEXEC` 仍按描述符分别保存。设备非阻塞打开仍限于 Binder。
 
+内存文件和目录也接受 `O_DSYNC` 和 `O_SYNC`。原始调用只传 `__O_SYNC` 位时，[内核会补上 `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216)。`dup` 和 `F_SETFL` 不改变 `F_GETFL` 与动态 `fdinfo` 反映的同步模式。设备和动态 proc 文件仍不支持带同步标志打开。
+
 在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 获取目录描述符，再用 `openat(dir, "data", O_RDONLY)` 打开目录下的 `data`。路径查找仍检查各级目录的搜索权限。
 
 [传统的 open 和 openat](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1127-L1142) 遇到 `O_PATH`（`0x200000`）时只保留该标志以及 `O_DIRECTORY`、`O_NOFOLLOW` 和 `O_CLOEXEC`。即使传入 `O_CREAT` 或 `O_TRUNC` 也不会创建或截断文件。引用设备路径不会触发设备打开操作。
@@ -311,6 +313,19 @@ x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述�
 [`truncate` 和 `ftruncate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L66-L196) 可按路径或可写描述符设置普通来宾文件的字节长度。调用号在 x86-64 上为 76 和 77，在 arm64 上为 45 和 46。两种架构的 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 也支持 `truncate64` 和 `ftruncate64`。缩短会丢弃尾部数据，再次扩展时读到零。所有已打开的文件都保留原游标，即使游标已经越过文件尾。
 
 负长度先于路径或描述符检查返回 `EINVAL`。只读描述符返回 `EINVAL`，已关闭的描述符返回 `EBADF`，目录路径返回 `EISDIR`。缺少 `write_limit` 或新长度超过额度时，程序以 `unsupported_service` 停止，内容和元数据保持原样。启用 `track_write_metadata` 后，扩展形成的空洞不占块，缩短会释放完全移除的 4 KiB 页。修改时间和状态变更时间使用来宾实时时钟。
+
+启用 `linux_files` 后，Linux 和 Android LP64 来宾可通过原始系统调用、Bionic `syscall` 或 API 28 同名导入使用[描述符同步接口](https://github.com/torvalds/linux/blob/v6.12/fs/sync.c#L140-L293)。下表的调用号按 x86-64 / arm64 排列。
+
+| 接口 | 调用号 | 来宾结果 |
+| --- | --- | --- |
+| `fsync` | 74 / 82 | 普通文件、memfd 和普通目录成功，也支持只读打开 |
+| `fdatasync` | 75 / 83 | 与 `fsync` 相同 |
+| `syncfs` | 306 / 267 | 对支持的描述符成功，包括管道和事件描述符 |
+| `sync_file_range` | 277 / 84 | 普通文件、memfd、目录和动态 proc 文件在范围有效时成功 |
+
+已关闭、无效或 `O_PATH` 描述符先返回 `EBADF`。`sync_file_range(fd, offset, count, flags)` 只接受低三位标志，起点和右开区间的终点都要能用非负的有符号 64 位偏移表示。长度为零表示直到文件末尾。标志或范围无效时先于类型检查返回 `EINVAL`。管道、套接字、eventfd、timerfd 和 epoll 的合法范围返回 `ESPIPE`，对它们调用 `fsync`、`fdatasync` 会返回 `EINVAL`。这两个调用对动态 proc 文件和目录也返回 `EINVAL`。标准流、建模设备和 pidfd 以 `unsupported_service` 停止。
+
+来宾写入时已经更新快照。同步不改变文件游标、内容、已分配区间或时间戳，不向宿主文件系统回写，也不提供持久化保证或模拟延迟存储错误。
 
 LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324) 支持已开启 `track_write_metadata` 的可写内存文件和工作负载中新建的文件。它沿用写入额度 `write_limit`、虚拟时钟和 4 KiB 分配页，即使扩展文件也不移动任何游标。API 28 的 Bionic 客户程序可按名称导入 `fallocate` 和 `fallocate64`。
 
@@ -342,7 +357,9 @@ LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L
 
 [`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 在零标志下沿用原有向量读写语义。仅当偏移为 `-1` 时，传输后才会更新通过 `dup` 共享的文件游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。
 
-普通文件支持[单次追加标志](https://github.com/torvalds/linux/blob/v6.12/include/linux/fs.h)。`RWF_APPEND`（`0x10`）从文件尾写入，`RWF_NOAPPEND`（`0x20`）使以 `O_APPEND` 打开的文件也按指定位置写入。两者均仅作用于本次调用，不改变读操作选择的位置。非空传输使用 `RWF_NOAPPEND` 需要选择 GKI 分支。5.10 至 6.6 返回 `EOPNOTSUPP`，6.12 和 6.18 支持此标志，但与 `RWF_APPEND` 同时指定会返回 `EINVAL`。其余标志位会以 `unsupported_service` 停止。
+普通文件支持[单次追加标志](https://github.com/torvalds/linux/blob/v6.12/include/linux/fs.h)。`RWF_APPEND`（`0x10`）从文件尾写入，`RWF_NOAPPEND`（`0x20`）使以 `O_APPEND` 打开的文件也按指定位置写入。两者均仅作用于本次调用，不改变读操作选择的位置。非空传输使用 `RWF_NOAPPEND` 需要选择 GKI 分支。5.10 至 6.6 返回 `EOPNOTSUPP`，6.12 和 6.18 支持此标志，但与 `RWF_APPEND` 同时指定会返回 `EINVAL`。
+
+普通文件也接受[单次同步标志](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fs.h#L292-L305) `RWF_DSYNC`（`0x02`）和 `RWF_SYNC`（`0x04`）。可单独使用、同时使用，或与允许的追加标志组合。写入的字节立即对来宾可见，同步标志不改变 `F_GETFL`，也不刷新宿主机存储。其余标志位会以 `unsupported_service` 停止。
 
 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。
 

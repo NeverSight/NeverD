@@ -48,9 +48,12 @@ inline std::string unrealImportPE() {
   nativePut(Bytes, 0x250, 0x1100, 4); // import address table
   Bytes.replace(0x2a0, 11, "UE5Mock.dll");
   nativePut(Bytes, 0x300, 0x1180, 8);
+  nativePut(Bytes, 0x308, 0x11c0, 8);
   const std::string Symbol =
       "?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z";
   Bytes.replace(0x382, Symbol.size(), Symbol);
+  const std::string Global = "?GEngine@@3PEAVUEngine@@EA";
+  Bytes.replace(0x3c2, Global.size(), Global);
   return Bytes;
 }
 
@@ -62,18 +65,23 @@ inline std::string unrealExportPE() {
   nativePut(Bytes, 0x190, 1024, 4); // .text virtual size
   nativePut(Bytes, 0x240 + 12, 0x10a0, 4); // module name
   nativePut(Bytes, 0x240 + 16, 1, 4);      // ordinal base
-  nativePut(Bytes, 0x240 + 20, 1, 4);      // address table entries
-  nativePut(Bytes, 0x240 + 24, 1, 4);      // names
+  nativePut(Bytes, 0x240 + 20, 2, 4);      // address table entries
+  nativePut(Bytes, 0x240 + 24, 2, 4);      // names
   nativePut(Bytes, 0x240 + 28, 0x1080, 4); // address table
-  nativePut(Bytes, 0x240 + 32, 0x1084, 4); // name pointers
-  nativePut(Bytes, 0x240 + 36, 0x1088, 4); // ordinals
+  nativePut(Bytes, 0x240 + 32, 0x1088, 4); // name pointers
+  nativePut(Bytes, 0x240 + 36, 0x1090, 4); // ordinals
   Bytes.replace(0x2a0, 11, "UE5Mock.dll");
   nativePut(Bytes, 0x280, 0x1000, 4);
-  nativePut(Bytes, 0x284, 0x1100, 4);
-  nativePut(Bytes, 0x288, 0, 2);
+  nativePut(Bytes, 0x284, 0x1001, 4);
+  nativePut(Bytes, 0x288, 0x1100, 4);
+  nativePut(Bytes, 0x28c, 0x1140, 4);
+  nativePut(Bytes, 0x290, 0, 2);
+  nativePut(Bytes, 0x292, 1, 2);
   const std::string Symbol =
       "?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z";
   Bytes.replace(0x300, Symbol.size(), Symbol);
+  const std::string Global = "?GEngine@@3PEAVUEngine@@EA";
+  Bytes.replace(0x340, Global.size(), Global);
   return Bytes;
 }
 
@@ -93,12 +101,17 @@ inline std::string unrealELF() {
   const std::string Symbol =
       "_ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
       "RNS1_8TVector2IdEEb";
-  const std::string Strings = std::string("\0", 1) + Symbol + '\0';
+  const std::string Global = "GEngine";
+  const std::string Strings =
+      std::string("\0", 1) + Symbol + '\0' + Global + '\0';
   Bytes.replace(0x340, Strings.size(), Strings);
   nativePut(Bytes, 0x120, 1, 4);
   Bytes[0x124] = '\x12'; // global function
   nativePut(Bytes, 0x126, 1, 2);
   nativePut(Bytes, 0x130, 1, 8);
+  nativePut(Bytes, 0x138, 1 + uint32_t(Symbol.size()) + 1, 4);
+  Bytes[0x13c] = '\x11'; // global object
+  nativePut(Bytes, 0x13e, 1, 2);
 
   const std::string Names("\0.text\0.symtab\0.strtab\0.shstrtab\0", 33);
   Bytes.replace(0x3a0, Names.size(), Names);
@@ -117,7 +130,7 @@ inline std::string unrealELF() {
     nativePut(Bytes, At + 56, EntrySize, 8);
   };
   Section(0x240, 1, 1, 0x6, 0x100, 1);
-  Section(0x280, 7, 2, 0, 0x108, 48, 3, 1, 8, 24);
+  Section(0x280, 7, 2, 0, 0x108, 72, 3, 1, 8, 24);
   Section(0x2c0, 15, 3, 0, 0x340, Strings.size());
   Section(0x300, 23, 3, 0, 0x3a0, Names.size());
   return Bytes;
@@ -147,17 +160,22 @@ inline std::string unrealMachO() {
   const std::string Symbol =
       "__ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
       "RNS1_8TVector2IdEEb";
-  const std::string Strings = std::string("\0", 1) + Symbol + '\0';
+  const std::string Global = "_GEngine";
+  const std::string Strings =
+      std::string("\0", 1) + Symbol + '\0' + Global + '\0';
   nativePut(Bytes, 184, 2, 4); // LC_SYMTAB
   nativePut(Bytes, 188, 24, 4);
   nativePut(Bytes, 192, 208, 4);
-  nativePut(Bytes, 196, 1, 4);
-  nativePut(Bytes, 200, 224, 4);
+  nativePut(Bytes, 196, 2, 4);
+  nativePut(Bytes, 200, 240, 4);
   nativePut(Bytes, 204, Strings.size(), 4);
   nativePut(Bytes, 208, 1, 4);
   Bytes[212] = '\x0f'; // external, defined in a section
   Bytes[213] = 1;
-  Bytes.replace(224, Strings.size(), Strings);
+  nativePut(Bytes, 224, 1 + uint32_t(Symbol.size()) + 1, 4);
+  Bytes[228] = '\x0f'; // external, defined in a section
+  Bytes[229] = 1;
+  Bytes.replace(240, Strings.size(), Strings);
   Bytes[0x300] = '\xc3';
   return Bytes;
 }

@@ -1981,7 +1981,7 @@ functions never service a call.
 | `sscanf` | [Scan driver input using the kernel grammar and guest variadic ABI](#scan-formatted-driver-input) |
 | `simple_read_from_buffer`, `simple_write_to_buffer`, `memory_read_from_buffer` and user copies | [File offsets, short transfers and residual counts](#copy-between-module-and-user-buffers) |
 | `memcpy`, `memmove`, `memset`, `__memcpy`, `__memmove`, `__memset` | Guest RAM copy, move and fill, with overlap allowed for moves |
-| `memcmp`, `memchr`, `memchr_inv`, `memscan` | Bounded comparison and [byte searches](#parse-driver-strings) |
+| `memcmp`, `bcmp`, `memchr`, `memchr_inv`, `memscan` | Bounded comparison and [byte searches](#parse-driver-strings) |
 | `strlen`, `strnlen`, `strcmp`, `strncmp`, `strcasecmp`, `strncasecmp` | Lengths and comparisons using the kernel byte table |
 | `strchr`, `strchrnul`, `strrchr`, `strnchr`, `strstr`, `strnstr` | [Guest character and substring addresses](#parse-driver-strings) |
 | `strpbrk`, `strspn`, `strcspn`, `strsep`, `skip_spaces`, `strim` | Character sets, tokenization and whitespace |
@@ -2200,6 +2200,10 @@ Addresses refer to guest RAM. A match at the end of a mapping does
 not require reading the next page. A search that still needs bytes
 from an inaccessible page stops the invocation.
 
+- [`bcmp`](https://github.com/torvalds/linux/blob/v6.12/lib/string.c#L646-L660)
+  compares exactly the requested range until a mismatch. A zero byte is
+  ordinary data. Only a zero result means equal. Use `memcmp` when the
+  sign matters. Both count two bytes per pair, including the first mismatch.
 - `memchr_inv` finds the first differing byte. An unsuccessful `memscan`
   returns the address just past the range. `strchrnul` returns the
   terminator address if the character is absent. For `strrchr(s, 0)`,
@@ -2353,6 +2357,45 @@ the caller's nonzero `debug_descriptor` address. The device form also
 reports `device`, including a null device. The caller must already
 have taken the logging branch. NeverD does not change static keys,
 read descriptor flags or synthesize source, driver or task prefixes.
+
+### Check rate-limited logging
+
+Bind `time-O2.ko` as `demo` on i386, x86-64 or arm64. The fixture calls
+`___ratelimit` twice across a tick wrap. It returns 42 and records
+`rate_sample: 1 callbacks suppressed` at level 4 in `printk`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_rate_printed",
+    "cpu": {"backend": "unicorn"},
+    "arguments": ["0x60000000"],
+    "heap": {"size": 4096, "fill": 0},
+    "jiffies": 3,
+    "ratelimit_layout": {"lock_size": 4, "flags_first": false, "counter": "printed"}
+  }
+}
+```
+
+For a module that calls the helper directly, set `ratelimit_layout` to
+`"btf"` and use `prepare_linux_kernel.py --driver-layouts` with matching
+BTF. The report includes the resolved layout. If supplying offsets by
+hand, use the actual raw spinlock size in bytes. Check whether `flags`
+precedes `begin` separately from the choice of
+[printed](https://github.com/torvalds/linux/blob/v6.12/lib/ratelimit.c)
+or [remaining](https://github.com/torvalds/linux/blob/v6.18/lib/ratelimit.c)
+credits. The latter requires `flags_first: true` and atomic counters.
+
+Each guest state has its own window. Exactly reaching the deadline keeps
+the current window. With the release flag set, misses stay in the state
+for the caller to report. A busy lock blocks renewal. Only the atomic
+layout can spend available credits or record a miss on this path.
+Use nonnegative signed counters, an inline qspinlock and explicit
+`jiffies`. The helper models a single caller, leaves lock metadata intact
+and records messages locally. It does not run lockdep or schedule a
+background console writer.
 
 ### Inspect network device logs
 
@@ -5025,6 +5068,64 @@ parent or supplier dependencies. It does not run callbacks, schedule
 workers, expire timers, maintain accounting clocks or control hardware.
 Unbalanced releases, transitions in progress and unused callback outcomes
 stop the run. The report gives `transactions` and `consumed`.
+
+### Replay USB interface power management
+
+With the same module, `guest_usb_pm` tests a failed resume, a successful
+retry and a mix of synchronous and asynchronous references. It checks
+both devices in guest memory before returning `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_usb_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "monotonic_ns": "0x123456789abcdef0",
+    "runtime_pm": {
+      "layout": {
+        "usage_count":16, "disable_depth":20, "runtime_status":24,
+        "last_status":28, "runtime_error":32, "usb_interface_dev":16,
+        "device_parent":8, "last_busy":40
+      },
+      "transactions": [
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+        {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+        {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+        {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+        {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}
+      ]
+    }
+  }
+}
+```
+
+- For the [USB interface helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/driver.c),
+  `device` identifies `&intf->dev`. The guest passes `intf`. The
+  `usb_interface_dev` offset connects those two addresses. The other
+  offsets are relative to `struct device`. With `--driver-layouts`, BTF
+  supplies all three additional offsets. When the interface uses a
+  separate device type, the script checks the fields it will access
+  against the primary type.
+- `usb_autopm_get_interface` and `usb_autopm_get_interface_async`
+  return zero on success and drop the acquired reference on failure.
+  `usb_autopm_put_interface` can use `defer` or a synchronous idle
+  `errno`. Asynchronous get and put only change the reference count,
+  leaving the power state unchanged. No worker runs.
+- `usb_autopm_get_interface_no_resume` increments the count without
+  resuming. `usb_autopm_put_interface_no_suspend` decrements a positive
+  count without triggering idle. For these two calls and every USB put,
+  specify `parent` and `monotonic_ns`. The model checks `intf->dev.parent`
+  at `device_parent` and writes the timestamp to the parent's 64-bit
+  `power.last_busy` at `last_busy`. A pointer mismatch leaves both
+  devices and the transaction cursor unchanged.
 
 ### Replay autosuspend policy
 
@@ -9102,6 +9203,19 @@ covers zero lengths, unaligned ranges, large zero fills, overlap in both
 directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
+
+Use `--byte-search` with `--backend` to check `memchr`, `memchr_inv` and
+`memscan` in the image. The script also calls `bcmp` when it can resolve
+that symbol. It checks the first matching or differing byte, zero-length
+ranges and no-match pointers, including unaligned buffers and bytes past
+an embedded NUL. Each call must leave the entire input unchanged.
+
+`byte_search.entries` and `byte_search.calls` give the addresses and call
+counts. `byte_search.memscan_low_byte` reports whether `memscan` converts its
+second argument to a byte before comparing. The verifier measures this
+with a positive value above 255 and checks the result again with negative
+32-bit values. This distinguishes the two [GKI conventions](#parse-driver-strings)
+even with no version label.
 
 Use `--seq-file` with `--backend` to call the image's
 [`seq_file` writers](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c).

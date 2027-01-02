@@ -1172,6 +1172,51 @@ bool recoverTerminatedSpan(HighFunc &Function,
   Body.erase(Body.begin() + I, Body.begin() + I + 2);
   return true;
 }
+// A leading check may guard the operands of a compound rejection.
+// Rejoin the two exits only for a copied literal return. Two different
+// native exits still deserve separate locations. Logical OR keeps the
+// right-hand tests (including calls or loads) behind the first check.
+bool recoverCompoundRejections(std::vector<HighStmt> &Body,
+                               const MovingBranchObserver &BeforeMove) {
+  auto Rejects = [](const HighStmt &S) {
+    return S.Kind == StmtKind::If && S.Cond && S.Body.size() == 1 &&
+           S.ElseBody.empty() && S.Body.front().Kind == StmtKind::Return &&
+           S.Body.front().RetVal &&
+           S.Body.front().RetVal->Kind == ExprKind::Const;
+  };
+  auto Join = [&](HighStmt &First, const HighStmt &Second) {
+    if (!Rejects(Second) || Second.Cond->Kind != ExprKind::BinOp ||
+        Second.Cond->Op != NdOp::BOOL_AND ||
+        Second.Body.front().sourceAddress() || !Rejects(First) ||
+        !First.Body.front().sourceAddress() ||
+        (First.Cond->Kind == ExprKind::BinOp &&
+         (First.Cond->Op == NdOp::BOOL_OR ||
+          First.Cond->Op == NdOp::BOOL_AND)) ||
+        !First.Body.front().RetVal->structuralEq(*Second.Body.front().RetVal))
+      return false;
+    auto Joined = First;
+    Joined.Cond = HighExpr::makeBinop(NdOp::BOOL_OR, First.Cond, Second.Cond);
+    if (BeforeMove) {
+      BeforeMove(First, Joined);
+      BeforeMove(Second, Joined);
+    }
+    First = std::move(Joined);
+    return true;
+  };
+  size_t Kept = 0;
+  for (auto &S : Body) {
+    if (Kept && Join(Body[Kept - 1], S))
+      continue;
+    if (&S != &Body[Kept])
+      Body[Kept] = std::move(S);
+    ++Kept;
+  }
+  if (Kept == Body.size())
+    return false;
+  Body.resize(Kept);
+  return true;
+}
+
 } // namespace
 
 bool recoverHighSourceRegions(HighFunc &Function,
@@ -1338,6 +1383,8 @@ bool recoverHighSourceRegions(HighFunc &Function,
     Changed |= flattenHighFailureGuards(Function);
     if (HasCopies && !Function.ReturnsNoValue)
       Changed |= foldHighExitCopies(Function);
+    if (Plain && Count <= limits::ir::kSourceRegionBlocks)
+      Changed |= recoverCompoundRejections(Function.Body, BeforeMove);
   }
   return Changed;
 }

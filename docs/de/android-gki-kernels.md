@@ -108,6 +108,22 @@ Die feste `init/Kconfig` aktiviert POSIX-Timer standardmäßig; die GKI-defconfi
 
 FD-Erkennung und CPU-Routing folgen außerdem dem festgelegten [6.18-Verteiler](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) und den [Uhr-ID-Definitionen](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h). FD-Uhren bleiben ohne Unterstützung. Codierte Thread-CPU-Uhren folgen der Lebensdauer lokaler Threads. ID 3 bezeichnet den Aufrufer. Der Katalog ist eine feste Gastbeobachtung; Rechte, Namensräume, Prozesslebensdauer und CPU-Abrechnung benötigen eigene Verträge.
 
+## Kopieren zwischen regulären Dateien
+
+Android 16 mit 6.12 und Android 17 mit 6.18 unterstützen `F_CREATED_QUERY` (1028) und `F_DUPFD_QUERY` (1027). Die erste Abfrage prüft, ob dieses Öffnen die Datei erzeugt hat; die zweite vergleicht, ob zwei Deskriptoren dasselbe geöffnete Objekt teilen. Ältere festgelegte Versionen liefern `EINVAL` bei gewöhnlichen Deskriptoren und `EBADF` bei `O_PATH`-Handles. Ein geschlossener Deskriptor liefert auf jeder Version `EBADF`. Beide Abfragen verlangen eine ausdrückliche GKI-Auswahl für einen lebenden Deskriptor.
+
+Für anonyme Speicherdateien nehmen alle acht Versionen `MFD_CLOEXEC` und `MFD_ALLOW_SEALING` an. `MFD_EXEC`, `MFD_NOEXEC_SEAL` und `F_SEAL_EXEC` verlangen eine gewählte GKI. Bis 6.1 liefern diese Flags `EINVAL`. Von 6.6 bis 6.18 verwendet das Modell `vm.memfd_noexec=0`. Der Standardmodus ist `0777`. `MFD_NOEXEC_SEAL` wählt `0666` und beginnt nur mit `F_SEAL_EXEC`. Die Kombination mit `MFD_EXEC` liefert `EINVAL`. `F_SEAL_EXEC` auf einer Datei mit Ausführungsbits siegelt auch Schrumpfen, Wachsen, Schreiben und künftiges Schreiben. Diese Bits betreffen nur Metadaten- und Datenoperationen.
+
+Bei gewöhnlichen Öffnungen liefert `O_NOFOLLOW` auf einem abschließenden symbolischen Link `ELOOP`. Zusammen mit `O_DIRECTORY` ergibt sich `ENOTDIR`, und die ausschließliche Erzeugung liefert `EEXIST`. Speicherdateien und Verzeichnisse teilen `O_NONBLOCK` unter Duplikaten und lassen `O_NOCTTY` beim Öffnen weg.
+
+`openat2` nimmt `RESOLVE_CACHED` auf allen acht Versionen an. Ab 6.1 liefert `O_CREAT | O_DIRECTORY` `EINVAL`. Ältere Profile modellieren diesen Erzeugungsmodus nicht. Bis 6.12 löscht die Flagprüfung das interne Bit 26. 6.18 weist es als unbekanntes Flag zurück.
+
+Mit `O_PATH` (`0x200000`) behalten `open` und `openat` nur die Pfad-, Verzeichnis-, Nichtverfolgen- und Close-on-exec-Flags. `O_NOFOLLOW` ist `0x8000` auf arm64 und `0x20000` auf x86-64. Der Pfaddeskriptor kann als Verzeichnisbasis dienen oder einen deklarierten Endlink halten. Das Abfragen liefert `POLLNVAL`. Alle acht festgelegten Versionen setzen dieses Bit in jeder `pselect6`-Ergebnismaske.
+
+Für LP64-Gäste verwendet `fallocate` den Systemaufruf 285 auf x86-64 und 47 auf arm64. Native API-28-Profile können mit `fallocate` oder `fallocate64` Bereiche in verfolgten Speicherdateien reservieren oder freigeben.
+
+Für LP64-Gäste verwendet `sendfile` den Systemaufruf 40 auf x86-64 und 71 auf arm64. `copy_file_range` verwendet 326 beziehungsweise 285. Beide teilen die [Linux-Dateioffsets und Schreibreservierungen](process-emulation.md#explicit-memory-files). Die nativen API-28-Profile akzeptieren `sendfile` und `sendfile64` auch namentlich. Verwenden Sie `syscall` oder eine Rohfalle für `copy_file_range`.
+
 ## Validierung und weitere Abdeckung
 
 `LinuxPIDFDTests.cpp` verwendet unabhängige x64/AArch64-ELF-Aufrufer mit O0/O2 für alle acht Zweige und verfügbare Backends. Geprüft werden Flags, gemeinsame Tabellen, Grenzen/Wiederverwendung, Fehlerreihenfolge, Metadatenfehler, Originalbereiche und Begrenzung, fehlende/abgeschlossene Kataloge, Nichtführer sowie Zielprüfung vor FD-Erschöpfung. `AndroidSyscallTests.cpp` wiederholt raw/Bionic-Eigentum, Zielsuche und errno in sechs O0/O2-Konfigurationen mit normalen, Android-packed- und RELR-Relokationen. Quellstände und Modellausführung belegen diese Teilmenge; native Starts sämtlicher GKI-Abbilder fehlen. Weitere Linux-Ziele benötigen dienstweise Versions-, Konfigurations- und Beobachtungsnachweise.

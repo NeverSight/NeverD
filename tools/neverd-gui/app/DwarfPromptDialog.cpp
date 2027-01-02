@@ -35,6 +35,8 @@ DwarfPromptDialog::textFor(const QJsonObject &reference) {
   text.glyph = QStringLiteral("dwarf_file");
   text.title = tr("DWARF info found");
   text.question = tr("Load DWARF debug information?");
+  text.yesText = tr("Load DWARF");
+  text.noText = tr("Skip DWARF");
   if (reference.value("location").toString() != QLatin1String(InputLocation)) {
     // A .dSYM bundle or a .debug file holds it: say which, its middle elided
     // to fit and the whole of it in the tooltip.

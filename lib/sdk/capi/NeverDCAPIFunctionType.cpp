@@ -27,12 +27,15 @@
 #include "neverd/types/TypeParse.h"
 #include "neverd/types/TypeRender.h"
 
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/JSON.h"
 
+#include <exception>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -309,6 +312,67 @@ std::optional<SourceABIValueLocation> parameterLocation(neverd_session_t Sess,
 } // namespace neverd::sdk
 
 extern "C" {
+
+int neverd_func_preview(neverd_session_t Sess, neverd_va_t Entry,
+                        const char *Declaration, neverd_func_preview_fn Read,
+                        void *Context) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return -1;
+  S->clearError();
+  try {
+    if (!S->Loaded) {
+      S->setError("no binary loaded");
+      return -1;
+    }
+    const llvm::StringRef Text(Declaration ? Declaration : "");
+    if (!Read || S->Preview || Text.trim().empty() ||
+        Text.size() > kMaxFunctionDeclarationBytes) {
+      S->setError("invalid function declaration preview");
+      return -1;
+    }
+    (void)S->synchronizeFunctions();
+    if (!S->functionIndexAt(Entry)) {
+      S->setError("no function starts at " + vaHex(Entry));
+      return -1;
+    }
+    // Match the spelling stored by neverd_func_edit (and hashed in user reads).
+    Session::DeclarationPreview Preview{Entry, Text.trim().str(), {}};
+    if (const auto Current = S->FunctionAttributeEdits.find(Entry);
+        Current != S->FunctionAttributeEdits.end() &&
+        Current->second.Type == Preview.Type) {
+      S->setError("the function has that declaration already");
+      return -1;
+    }
+    std::string Error;
+    if (!S->checkFunctionDeclaration(Preview.Type, Error)) {
+      S->setError(Error);
+      return -1;
+    }
+    // The live analysis cache borrows its debug context. Leave both together
+    // while the preview binds its own declarations against the same image.
+    S->clearPipelineResult();
+    auto OriginalDebug = std::move(S->LocalTypesDbg);
+    const bool Checked = std::exchange(S->LocalTypesChecked, false);
+    auto Entries = std::move(S->OnlyFunctionEntries);
+    S->Preview = &Preview;
+    const llvm::scope_exit Restore([&] {
+      S->clearPipelineResult();
+      Preview.Cache.reset();
+      S->Preview = nullptr;
+      S->OnlyFunctionEntries = std::move(Entries);
+      S->LocalTypesDbg = std::move(OriginalDebug);
+      S->LocalTypesChecked = Checked;
+    });
+    Read(Context);
+    return 0;
+  } catch (const std::exception &Error) {
+    S->setError(Error.what());
+  } catch (...) {
+    S->setError("unexpected function declaration preview failure");
+  }
+  return -1;
+}
 
 const char *neverd_func_type_json(neverd_session_t Sess, neverd_va_t Entry,
                                   const char *OptionsJson) {

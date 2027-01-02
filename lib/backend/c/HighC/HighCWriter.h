@@ -771,6 +771,7 @@ public:
     // No status variable when success returns before the pad.
     std::string Status, Object, Selector;
   };
+  ItaniumLanding writeItaniumLandingVariables(int Indent, bool Returns);
   void writeItaniumLandingValues(int Indent, llvm::StringRef Object,
                                  llvm::StringRef Selector);
   // The normal path ends just before a pad, or a break already
@@ -780,7 +781,14 @@ public:
     size_t Begin, End;
     // A successful call can skip a terminal cleanup. An unsuccessful
     // call can leave a whole group of calls for their common cleanup.
-    enum BreakEdge : uint8_t { Neither, OnFailure, OnSuccess } Leave;
+    // Just before the common failure test only a result needs
+    // protection: a call with no result has nothing left to skip.
+    enum BreakEdge : uint8_t {
+      Neither,
+      OnFailure,
+      OnSuccess,
+      BeforeResult
+    } Leave;
     bool Printed = false;
     const ItaniumLanding *Shared = nullptr;
   };
@@ -803,10 +811,20 @@ public:
     /// The type of the call's value its statement assigns, if it assigns it.
     TypeRef Result;
     ItaniumExit *NormalExit = nullptr;
-    /// The surrounding braces already close this call's argument record.
-    bool EndsBlock = false;
+    // A record can use its arm's braces if its names cannot shadow
+    // another record there. The last can keep the fixed local names.
+    enum class Scope { Own, Named, Last };
+    Scope RecordScope = Scope::Own;
   };
   std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
+  // A private edge to shared cleanup can carry scalar copies.
+  // The detached original disappears only after the bridge prints it.
+  struct ItaniumRelay {
+    llvm::ArrayRef<HighStmt> Body;
+    size_t Calls = 0;
+    bool Printed = false;
+  };
+  std::map<va_t, ItaniumRelay> ItaniumRelays;
   std::vector<ItaniumPad> ItaniumPads;
   std::set<const HighStmt *> ItaniumInvokesPrinted;
   /// The instructions of those calls, and the first of them rendered other
@@ -836,13 +854,15 @@ public:
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
   void collectItaniumRunTargets();
+  bool tryWriteItaniumRelay(va_t Target, size_t Calls, int Indent);
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
-  bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
-                           size_t &NextGroup);
+  bool tryWriteItaniumExit(const std::vector<HighStmt> &Body, size_t &Index,
+                           size_t End, int Indent, size_t &NextGroup);
   bool tryWriteItaniumRun(const std::vector<HighStmt> &Body, size_t &Index,
                           size_t End, int Indent);
+  enum class ItaniumRun : uint8_t { Sequence, Returns, Choice };
   void writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run, int Indent,
-                       va_t Target, bool Returns,
+                       va_t Target, ItaniumRun Kind,
                        llvm::function_ref<void()> Write);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
@@ -1577,6 +1597,9 @@ public:
   /// What the destination of \p Stmt, a call that returns nothing, holds
   /// after the call: its deferred availability flag clears, or a declared
   /// destination takes an unknown value.
+  /// Empty if no assignment survives. Like the ordinary statement
+  /// writer, records any change to a deferred flag exactly once.
+  std::string voidCallDestinationText(const HighStmt &Stmt);
   void writeVoidCallDestination(const HighStmt &Stmt, int Indent);
   /// A join cannot rely on the old value of a flag written in an arm.
   void forgetProvedFlagsWrittenIn(const std::vector<HighStmt> &Stmts);
@@ -2229,6 +2252,8 @@ public:
   std::map<const HighStmt *, unsigned> SEHLandingsAtTest;
   /// The loop whose body is printing, which a `continue` goes on with.
   const HighStmt *ContinuedLoop = nullptr;
+  /// Keep the success continue opposite the break of a failing bridge.
+  const HighStmt *ItaniumBreakLoop = nullptr;
   /// While the protected body of a __try prints: the labels where that try
   /// falls through.  A goto there leaves the body as `__leave` does.
   std::vector<va_t> LeaveTargets;
@@ -2336,6 +2361,9 @@ public:
   std::set<X87CHelper> X87Helpers;
   std::map<std::tuple<Intrinsic, uint32_t, NdMemoryAddressSpace>, std::string>
       X87ContextHelperNames;
+  // Signed IDIV guards by divisor width in bytes. The first use
+  // leaves an empty name so a lone check stays inline.
+  std::map<unsigned, std::string> X86SignedDivideChecks;
   std::map<std::pair<Intrinsic, unsigned>, std::string> X86FPStateHelpers;
   /// Raises a Windows program's divide error; empty where no division needs it.
   std::string X86DivideErrorHelper;

@@ -158,8 +158,13 @@ descriptor. Only offset `-1` updates the cursor shared through `dup`.
 Reads accept the same flags without changing the read position they select.
 For nonempty transfers `RWF_NOAPPEND` needs a selected GKI profile.
 Branches through 6.6 return `EOPNOTSUPP`. Versions 6.12 and 6.18 support
-it and reject both flags together with `EINVAL`. Other flag bits stop as
-`unsupported_service`.
+it and reject both append flags together with `EINVAL`.
+
+Regular files also accept the [per-call sync flags](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fs.h#L292-L305)
+`RWF_DSYNC` (`0x02`) and `RWF_SYNC` (`0x04`), alone, together or combined
+with an allowed append flag. Writes reach the guest file immediately.
+These flags leave `F_GETFL` unchanged and do not flush host storage.
+Other flag bits stop as `unsupported_service`.
 
 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
 provides `pread`, `pwrite`, `preadv` and `pwritev` with or without the
@@ -1308,6 +1313,12 @@ keeps `O_NOFOLLOW` and `O_NONBLOCK` in `F_GETFL` and drops `O_NOCTTY`.
 can toggle `O_NONBLOCK` for all duplicates. `FD_CLOEXEC` remains local to
 each descriptor. Nonblocking device opens still require a Binder device.
 
+Memory files and directories also accept `O_DSYNC` and `O_SYNC`. A raw
+`__O_SYNC` bit [also sets `O_DSYNC`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L1210-L1216).
+The status returned by `F_GETFL` and live `fdinfo` retains the sync mode
+across `dup` and `F_SETFL`. Device and live proc opens with these flags
+remain outside the model.
+
 **Path-only descriptors**
 
 On x86-64 and arm64, use `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)`
@@ -1438,6 +1449,32 @@ returns `EINVAL` before looking up the path or descriptor. A read-only
 descriptor returns `EINVAL`, a closed descriptor returns `EBADF`, and a
 directory path returns `EISDIR`. Exceeding the reserved extent stops with
 `unsupported_service` before changing bytes or metadata.
+
+Linux and Android LP64 guests with `linux_files` can also call the
+[descriptor synchronization services](https://github.com/torvalds/linux/blob/v6.12/fs/sync.c#L140-L293)
+through raw system calls, Bionic `syscall` or named API 28 imports.
+Numbers below are x86-64 / arm64.
+
+| Operation | Numbers | Guest result |
+| --- | --- | --- |
+| `fsync` | 74 / 82 | Success on regular files, memfds and ordinary directories, including read-only opens |
+| `fdatasync` | 75 / 83 | Same result as `fsync` |
+| `syncfs` | 306 / 267 | Success on supported descriptors, including pipes and event descriptors |
+| `sync_file_range` | 277 / 84 | Success on regular files, memfds, directories and live proc files for valid ranges |
+
+Closed, invalid and `O_PATH` descriptors return `EBADF` first.
+`sync_file_range(fd, offset, count, flags)` accepts the low three flag
+bits. The start and exclusive end must fit nonnegative signed 64-bit
+offsets. A zero count extends through EOF. Invalid flags or ranges
+return `EINVAL` before the descriptor type check. Pipes, sockets,
+eventfd, timerfd and epoll return `ESPIPE` for a valid range and `EINVAL`
+for `fsync` or `fdatasync`. These two calls also return `EINVAL` on live
+proc files and directories. Standard streams, modeled devices and pidfds
+stop with `unsupported_service`.
+
+Guest writes have already updated the snapshot. Synchronization preserves
+the cursors, data, allocation and timestamps. There is no host writeback,
+durability guarantee or delayed storage error simulation.
 
 LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324)
 works on writable memory files with `track_write_metadata` or on files

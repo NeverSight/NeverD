@@ -230,7 +230,7 @@ TEST_F(ObjectInspector, UnrealImportSymbolEvidenceIsRowEvidence) {
   write("import.dll", test::unrealImportPE());
   const auto Page = query("import.dll", json::Object{{"table", "imports"}});
   ASSERT_EQ(Page.getString("status"), "ok");
-  ASSERT_GE(Page.getArray("rows")->size(), 1u);
+  ASSERT_EQ(Page.getArray("rows")->size(), 2u);
   const auto &Import = row(Page);
   EXPECT_EQ(Import.getString("name"),
             "UE5Mock.dll!?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z");
@@ -246,6 +246,19 @@ TEST_F(ObjectInspector, UnrealImportSymbolEvidenceIsRowEvidence) {
   EXPECT_EQ(Symbol->getString("qualified_name"), "UObject::ProcessEvent");
   EXPECT_EQ(Symbol->getString("feature"), "event_dispatch");
   EXPECT_EQ(Symbol->getString("match"), "import_prefix");
+  const auto &Global = row(Page, 1);
+  EXPECT_EQ(Global.getString("name"),
+            "UE5Mock.dll!?GEngine@@3PEAVUEngine@@EA");
+  const auto *GlobalEvidence = Global.getObject("evidence");
+  ASSERT_NE(GlobalEvidence, nullptr);
+  const auto *GlobalSymbol = GlobalEvidence->getObject("unreal_symbol");
+  ASSERT_NE(GlobalSymbol, nullptr);
+  EXPECT_EQ(GlobalSymbol->getString("id"), "gengine");
+  EXPECT_EQ(GlobalSymbol->getString("qualified_name"), "GEngine");
+  EXPECT_EQ(GlobalSymbol->getString("feature"), "engine_global");
+  EXPECT_EQ(GlobalSymbol->getString("symbol_kind"), "global");
+  EXPECT_EQ(GlobalSymbol->getString("type"), "UEngine*");
+  EXPECT_EQ(GlobalSymbol->getString("match"), "import_symbol");
 }
 
 TEST_F(ObjectInspector, UnrealExportSymbolEvidenceIsRowEvidence) {
@@ -259,7 +272,7 @@ TEST_F(ObjectInspector, UnrealExportSymbolEvidenceIsRowEvidence) {
   write("export.dll", test::unrealExportPE());
   const auto Page = query("export.dll", json::Object{{"table", "exports"}});
   ASSERT_EQ(Page.getString("status"), "ok");
-  ASSERT_GE(Page.getArray("rows")->size(), 1u);
+  ASSERT_EQ(Page.getArray("rows")->size(), 2u);
   const auto &Export = row(Page);
   EXPECT_EQ(Export.getString("name"),
             "?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z");
@@ -278,6 +291,21 @@ TEST_F(ObjectInspector, UnrealExportSymbolEvidenceIsRowEvidence) {
   EXPECT_EQ(Symbol->getString("qualified_name"), "UObject::ProcessEvent");
   EXPECT_EQ(Symbol->getString("feature"), "event_dispatch");
   EXPECT_EQ(Symbol->getString("match"), "export_prefix");
+  const auto &Global = row(Page, 1);
+  EXPECT_EQ(Global.getString("name"), "?GEngine@@3PEAVUEngine@@EA");
+  const auto *GlobalEvidence = Global.getObject("evidence");
+  ASSERT_NE(GlobalEvidence, nullptr);
+  const auto *GlobalSymbols = GlobalEvidence->getArray("unreal_symbols");
+  ASSERT_NE(GlobalSymbols, nullptr);
+  ASSERT_EQ(GlobalSymbols->size(), 1u);
+  const auto *GlobalSymbol = GlobalSymbols->front().getAsObject();
+  ASSERT_NE(GlobalSymbol, nullptr);
+  EXPECT_EQ(GlobalSymbol->getString("id"), "gengine");
+  EXPECT_EQ(GlobalSymbol->getString("qualified_name"), "GEngine");
+  EXPECT_EQ(GlobalSymbol->getString("feature"), "engine_global");
+  EXPECT_EQ(GlobalSymbol->getString("symbol_kind"), "global");
+  EXPECT_EQ(GlobalSymbol->getString("type"), "UEngine*");
+  EXPECT_EQ(GlobalSymbol->getString("match"), "export_symbol");
 }
 
 // A PE image's resources, as llvm-rc compiles them and lld-link links them:
@@ -563,7 +591,7 @@ TEST_F(ObjectInspector, UnrealElfSymbolEvidenceIsRowEvidence) {
   write("object.o", test::unrealELF());
   const auto Page = query("object.o", json::Object{{"table", "symbols"}});
   ASSERT_EQ(Page.getString("status"), "ok");
-  ASSERT_EQ(Page.getArray("rows")->size(), 2u);
+  ASSERT_EQ(Page.getArray("rows")->size(), 3u);
   const auto &SymbolRow = row(Page, 1);
   EXPECT_EQ(SymbolRow.getString("name"),
             "_ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
@@ -582,6 +610,16 @@ TEST_F(ObjectInspector, UnrealElfSymbolEvidenceIsRowEvidence) {
             "APlayerController::ProjectWorldLocationToScreen");
   EXPECT_EQ(Symbol->getString("feature"), "world_to_screen");
   EXPECT_EQ(Symbol->getString("match"), "itanium_symbol_prefix");
+  const auto &GlobalRow = row(Page, 2);
+  EXPECT_EQ(GlobalRow.getString("name"), "GEngine");
+  const auto *GlobalEvidence = GlobalRow.getObject("evidence");
+  ASSERT_NE(GlobalEvidence, nullptr);
+  const auto *GlobalSymbol = GlobalEvidence->getObject("unreal_symbol");
+  ASSERT_NE(GlobalSymbol, nullptr);
+  EXPECT_EQ(GlobalSymbol->getString("id"), "gengine");
+  EXPECT_EQ(GlobalSymbol->getString("symbol_kind"), "global");
+  EXPECT_EQ(GlobalSymbol->getString("type"), "UEngine*");
+  EXPECT_EQ(GlobalSymbol->getString("match"), "itanium_symbol");
 }
 
 TEST_F(ObjectInspector, UnrealMachOSymbolEvidenceIsRowEvidence) {
@@ -594,7 +632,7 @@ TEST_F(ObjectInspector, UnrealMachOSymbolEvidenceIsRowEvidence) {
   write("object-macho.o", test::unrealMachO());
   const auto Page = query("object-macho.o", json::Object{{"table", "symbols"}});
   ASSERT_EQ(Page.getString("status"), "ok");
-  ASSERT_EQ(Page.getArray("rows")->size(), 1u);
+  ASSERT_EQ(Page.getArray("rows")->size(), 2u);
   const auto &SymbolRow = row(Page, 0);
   EXPECT_EQ(SymbolRow.getString("name"),
             "__ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
@@ -613,6 +651,16 @@ TEST_F(ObjectInspector, UnrealMachOSymbolEvidenceIsRowEvidence) {
             "APlayerController::ProjectWorldLocationToScreen");
   EXPECT_EQ(Symbol->getString("feature"), "world_to_screen");
   EXPECT_EQ(Symbol->getString("match"), "itanium_symbol_prefix");
+  const auto &GlobalRow = row(Page, 1);
+  EXPECT_EQ(GlobalRow.getString("name"), "_GEngine");
+  const auto *GlobalEvidence = GlobalRow.getObject("evidence");
+  ASSERT_NE(GlobalEvidence, nullptr);
+  const auto *GlobalSymbol = GlobalEvidence->getObject("unreal_symbol");
+  ASSERT_NE(GlobalSymbol, nullptr);
+  EXPECT_EQ(GlobalSymbol->getString("id"), "gengine");
+  EXPECT_EQ(GlobalSymbol->getString("symbol_kind"), "global");
+  EXPECT_EQ(GlobalSymbol->getString("type"), "UEngine*");
+  EXPECT_EQ(GlobalSymbol->getString("match"), "itanium_symbol");
 }
 
 TEST_F(ObjectInspector, SectionlessElfShowsZeroFillWithoutFileBytes) {

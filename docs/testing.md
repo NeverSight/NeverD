@@ -126,11 +126,15 @@ These targets build their dependencies and run CTest, for example `cmake --build
 | Loader or input relocation | The matching format fixture in `unittests/lift` | A full load and decompile test for that format |
 | Rewrite code generation | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | LLVM transform used by patching | The focused transform binary | `NeverDPatchFullTests` |
-| C API or CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp` | The related pipeline or format suite |
+| C API or CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` | The related pipeline or format suite |
 | EVM or SBF | The smallest owning `NeverDEVM*Tests` or `NeverDSBF*Tests` target | All targets of that family |
+| Cell SPU | The `SPUDecoder`, `SPUImage`, `SPUInstruction`, `SPUInstructionShape` and `FastSPU` cases | `NeverDELFIntegerTargetTests` and `NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests`, `NeverDMedStackAlignmentTests` and `FastM68K.*` | `NeverDObjectInspectorTests` and `NeverDSessionCAPITests` when raw mapping changes |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests` and `GameBoyAdvancePipeline` cases in `NeverDLiftTests` | `NeverDObjectInspectorTests` when cartridge inspection changes |
 | Libc recognition | `NeverDLibCTests` | Semantic call and ABI cases |
 | Memory-safety analysis | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | Process execution | `NeverDTestProcessTests` | One affected case on each supported host |
+| Offline function corpus | `scripts.tests.test_make_function_samples`, `scripts.tests.test_prepare_function_corpus`, `scripts.tests.test_export_function_views`, `scripts.tests.test_check_function_corpus`, `scripts.tests.test_fetch_open_function_sources`, `scripts.tests.test_make_open_function_samples`, `scripts.tests.test_function_corpus_source`, `scripts.tests.test_function_corpus_integer` | The [function corpus](function-corpus.md) pipeline |
 
 Test at the lowest stable boundary. Use a LowIR shape test to pin down a lifter, and a roundtrip when two plausible shapes could behave differently. Prefer a small assertion to a golden dump of a whole function.
 

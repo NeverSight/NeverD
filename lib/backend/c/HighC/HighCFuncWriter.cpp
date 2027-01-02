@@ -1350,8 +1350,8 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
   // survives (for example, a third arm still reads an earlier definition).
   std::string ChoiceLocal;
   if (const auto *Join = finalJoinControl(Func.Body);
-      Join && (Join->Kind == StmtKind::IfElse ||
-               Join->Kind == StmtKind::While)) {
+      Join &&
+      (Join->Kind == StmtKind::IfElse || Join->Kind == StmtKind::While)) {
     const auto &Value = Func.Body.back().RetVal;
     if (Value && Value->Kind == ExprKind::Var &&
         (Value->Var.Kind == MedVar::Temp || Value->Var.Kind == MedVar::Reg))
@@ -6321,6 +6321,37 @@ bool HighCWriter::bindIndirectReturnByLocation(const HighFunc &Func,
   return true;
 }
 
+// A call can convert a machine argument to a record pointer even if the
+// caller's own signature never names the record. Only reserve names from
+// this body, not every declaration that happens to share its C file.
+static bool reserveCalleeTypeNames(
+    CProjectionIdentifierAllocator &Names, const HighFunc &Func,
+    llvm::function_ref<std::optional<FunctionSym>(const HighExpr &)> Resolve) {
+  bool Reserved = false;
+  HighExprSet Seen;
+  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
+    if (!E || !Seen.insert(E.get()).second)
+      return;
+    if (E->Kind == ExprKind::Call && E->IntrinsicId == Intrinsic::None) {
+      if (E->SourceCallHint) {
+        const auto &Hint = E->SourceCallHint->Signature;
+        Reserved |= reserveParameterTypeNames(Names, Hint.ReturnType);
+        for (const auto &P : Hint.Parameters)
+          Reserved |= reserveParameterTypeNames(Names, P.Type);
+      } else if (const auto &Type = E->SourceCalleeType) {
+        Reserved |= reserveParameterTypeNames(Names, Type->RetType);
+        for (const auto &Param : Type->ParamTypes)
+          Reserved |= reserveParameterTypeNames(Names, Param);
+      } else if (auto Signature = Resolve(*E))
+        Reserved |= reserveParameterTypeNames(Names, *Signature);
+    }
+    E->forEachChildExpr(Visit);
+  };
+  walkStmts(Func.Body,
+            [&](const HighStmt &Stmt) { forEachExprAndFilter(Stmt, Visit); });
+  return Reserved;
+}
+
 void HighCWriter::bindParams(const HighFunc &Func) const {
   if (ParamCacheOf == &Func && ParamCacheEntry == Func.Entry &&
       ParamBindings.size() == Func.Params.size())
@@ -6454,7 +6485,11 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
     }
   // A machine name chosen by the fallback can also shadow a type.
   CProjectionIdentifierAllocator Identifiers;
-  if (!reserveParameterTypeNames(Identifiers, *DebugFn))
+  bool Reserved = reserveParameterTypeNames(Identifiers, *DebugFn);
+  if (!Func.Params.empty())
+    Reserved |= reserveCalleeTypeNames(
+        Identifiers, Func, [&](const HighExpr &E) { return debugCallee(E); });
+  if (!Reserved)
     return;
   for (size_t PI = 0; PI < Func.Params.size(); ++PI) {
     const auto Name = NameAt(PI);
@@ -7478,6 +7513,9 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
     reserveParameterTypeNames(Identifiers, Func.SourceTypeHint->ReturnType);
     for (const auto &Param : Func.Params)
       reserveParameterTypeNames(Identifiers, Param.Type);
+    if (!Func.Params.empty())
+      reserveCalleeTypeNames(Identifiers, Func,
+                             [&](const HighExpr &E) { return debugCallee(E); });
     for (size_t I = 0; I < Func.Params.size(); ++I) {
       const auto &Name = Func.Params[I].Name;
       if (!Name.empty())
@@ -8904,11 +8942,21 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   // The printed invokes are ordered by where they sit in memory, so name the
   // lowest pad: the reason then depends on the input alone.
   va_t Unlabelled = 0;
-  for (const HighStmt *Printed : ItaniumInvokesPrinted)
-    if (const va_t Landing = ItaniumInvokes.at(Printed).Landing;
-        Landing && !EmittedLabels.count(Landing) &&
+  for (const HighStmt *Printed : ItaniumInvokesPrinted) {
+    va_t Landing = ItaniumInvokes.at(Printed).Landing;
+    // A private landing either ends here or jumps to a common
+    // cleanup. Only that transfer still needs its label.
+    if (const auto I = ItaniumRelays.find(Landing);
+        I != ItaniumRelays.end() && I->second.Printed) {
+      const auto &Last = I->second.Body.back();
+      if (isNoReturnCallStmt(Last))
+        continue;
+      Landing = Last.GotoTarget;
+    }
+    if (Landing && !EmittedLabels.count(Landing) &&
         (!Unlabelled || Landing < Unlabelled))
       Unlabelled = Landing;
+  }
   if (Unlabelled)
     throw std::invalid_argument(
         "C++ exception flow has no C form: the landing pad at 0x" +

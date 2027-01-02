@@ -8563,8 +8563,24 @@ Original target: %1</source>
         <translation>PDB 파일 불러오기</translation>
     </message>
     <message>
-        <source>The input file was linked with debug information stored here:</source>
-        <translation>입력 파일은 다음 위치에 저장된 디버그 정보와 함께 링크되었습니다:</translation>
+        <source>Recorded PDB path</source>
+        <translation>기록된 PDB 경로</translation>
+    </message>
+    <message>
+        <source>Load PDB</source>
+        <translation>PDB 불러오기</translation>
+    </message>
+    <message>
+        <source>Skip PDB</source>
+        <translation>PDB 건너뛰기</translation>
+    </message>
+    <message>
+        <source>Download PDB</source>
+        <translation>PDB 다운로드</translation>
+    </message>
+    <message>
+        <source>Waiting for data…</source>
+        <translation>데이터 대기 중…</translation>
     </message>
     <message>
         <source>&amp;Browse…</source>
@@ -8589,10 +8605,6 @@ Original target: %1</source>
     <message>
         <source>A matching copy is in the symbol store:</source>
         <translation>심볼 저장소에 일치하는 사본이 있습니다:</translation>
-    </message>
-    <message>
-        <source>Do you want to load it?</source>
-        <translation>불러오시겠습니까?</translation>
     </message>
     <message>
         <source>%1 belongs to another build.</source>
@@ -8960,6 +8972,14 @@ Original target: %1</source>
         <source>Load DWARF debug information?</source>
         <translation>DWARF 디버그 정보를 불러오시겠습니까?</translation>
     </message>
+    <message>
+        <source>Load DWARF</source>
+        <translation>DWARF 불러오기</translation>
+    </message>
+    <message>
+        <source>Skip DWARF</source>
+        <translation>DWARF 건너뛰기</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8974,6 +8994,14 @@ Original target: %1</source>
     <message>
         <source>(%1)</source>
         <translation>(%1)</translation>
+    </message>
+    <message>
+        <source>Load table</source>
+        <translation>테이블 불러오기</translation>
+    </message>
+    <message>
+        <source>Skip table</source>
+        <translation>테이블 건너뛰기</translation>
     </message>
 </context>
 <context>

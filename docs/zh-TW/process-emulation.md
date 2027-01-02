@@ -235,6 +235,22 @@ Linux ELF64 與 Android API 28 共用兩組選用的工作觀測值。下例提�
 
 ## 明確的記憶體檔案
 
+在 `linux_files` 內設定 `"memfd":{"device":7,"write_limit":131072,"count":3}`，並在 `linux_time.clocks` 中提供 `CLOCK_REALTIME`。每次成功的 `memfd_create` 會消耗一個名額，關閉後名額不恢復。正整數 `count` 預設為 1，與 `file_creations` 合計最多預留 64 個物件，仍受 256 個檔案的總數限制。每個物件從 16 MiB 總預算中預留正整數 `write_limit` 加 257 位元組。
+
+名稱可以為空或包含斜線，最長 249 位元組且不含結尾 NUL。同名建立得到獨立的未連結檔案。啟用 `dynamic_proc_fds` 後，`a/b` 顯示為 `/memfd:a/b (deleted)`，不能按此名稱開啟。複製描述符共享資料、游標和封印，`MFD_CLOEXEC` 只作用於新建的描述符。配置、`st_blocks` 和資料空洞查詢使用來賓頁大小。
+
+`MFD_ALLOW_SEALING` 允許從空封印集開始，預設帶 `F_SEAL_SEAL`。透過 `fcntl` 的 `F_GET_SEALS` 和 `F_ADD_SEALS` 讀取或增加封印。禁止縮小和禁止增長分別限制長度變化，禁止增長時可能在頁邊界發生短寫。`F_SEAL_WRITE` 和 `F_SEAL_FUTURE_WRITE` 禁止寫入和打洞。非空寫入到達頁面封印檢查時，即使回傳 `EPERM` 也會更新修改時間和狀態變更時間。零長度寫入和被拒絕的截斷保留原時間。該模型不更新存取時間，不支援大頁、共享對映或執行，不存取宿主檔案。預留耗盡時明確停止，描述符表滿則回傳 `EMFILE`。
+
+x86-64 和 arm64 的 `openat2`（系統呼叫號 437）依次接收目錄描述符、路徑指標、`struct open_how` 指標和位元組數。來賓按順序寫入 `flags`、`mode`、`resolve` 三個小端 64 位元欄位。大小至少 24 位元組，最多一頁，擴充部分必須全為零。服務在讀取路徑前檢查大小、結構和旗標。以 `/files` 的目錄描述符為起點，`RESOLVE_IN_ROOT` 把 `"/data"` 和 `"../data"` 都解釋為 `/files/data`。`RESOLVE_BENEATH` 對這兩個路徑都回傳 `EXDEV`。二者不能同時指定。路徑分量和宣告的 `symbolic_links` 只在來賓目錄中解析，每次查找最多跟隨 40 個連結。`RESOLVE_NO_SYMLINKS` 禁止跟隨連結，仍允許用 `O_PATH | O_NOFOLLOW` 持有末級連結。`RESOLVE_NO_MAGICLINKS` 拒絕跟隨動態描述符連結。`RESOLVE_NO_XDEV` 將目錄視為一個掛載點，將可選的動態 `/proc` 視為另一個掛載點。`RESOLVE_CACHED` 把已提供的項視為已快取；遇到缺失項或需要建立、截斷時回傳 `EAGAIN`。合法但超出回放範圍的選項（如 `O_TMPFILE`）會停止執行。
+
+普通開啟時，末級符號連結遇到 `O_NOFOLLOW` 回傳 `ELOOP`。同時指定 `O_DIRECTORY` 回傳 `ENOTDIR`，同時指定 `O_CREAT | O_EXCL` 回傳 `EEXIST`。連結後還有路徑分量或斜線時仍需要跟隨連結，執行會明確停止。
+
+記憶體檔案和目錄接受 `O_NONBLOCK` 和 `O_NOCTTY`。`F_GETFL` 保留 `O_NOFOLLOW` 和 `O_NONBLOCK`，去掉 `O_NOCTTY`。`F_SETFL` 改動的非阻塞位由所有副本共享。`FD_CLOEXEC` 仍按描述符分別保存。裝置非阻塞開啟仍限於 Binder。
+
+選擇 `android16-6.12` 或 `android17-6.18` 後，可以透過 `fcntl(fd, F_CREATED_QUERY)` 查詢這次開啟是否用 `file_creations` 配額建立了檔案。兩種 LP64 架構的命令號都是 1028。建立檔案的描述符和副本回傳 1，刪除目錄項後仍保持該結果。重新開啟已有檔案或使用 `O_PATH` 時回傳 0。繼承的標準串流缺少建立記錄，查詢會明確停止。
+
+在 x86-64 和 arm64 上，可以用 `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)` 取得目錄描述符，再用 `openat(dir, "data", O_RDONLY)` 開啟目錄下的 `data`。路徑查找仍檢查各級目錄。路徑描述符本身不能讀取目錄項目。`O_PATH`（`0x200000`）只保留 `O_DIRECTORY`、`O_NOFOLLOW` 和 `O_CLOEXEC`。即使傳入 `O_CREAT` 或 `O_TRUNC` 也不會建立或截斷檔案。`O_PATH | O_NOFOLLOW` 可持有 `symbolic_links` 中的末級連結，再以 `readlinkat(fd, "", buf, size)` 讀取目標。複製描述符保留原物件。`F_GETFL` 回傳保留旗標，去掉 `O_CLOEXEC`，不額外加入 `O_LARGEFILE`。`F_SETFL` 回傳 `EBADF`。讀寫、`mmap`、`ioctl` 和 `getdents64` 回傳 `EBADF`。`poll` 和 `ppoll` 回傳 `POLLNVAL`。`pselect6` 會把這個已開啟的描述符放入呼叫者指定的每個集合。
+
 一般檔案可設定 `extended_attributes`，分別指定[依名稱讀取的結果與有序名稱清單](android-gki-kernels.md)。
 
 屬性值每個位元組對應的兩個十六進位字元，以及查詢和清單中名稱的 UTF-8 位元組，歸入 Linux 檔案資料預算。引號、跳脫開銷與空白仍計入 64 KiB 的中繼資料上限。
@@ -259,6 +275,12 @@ Linux ELF64 與 Android API 28 共用兩組選用的工作觀測值。下例提�
 ```
 
 各次開啟擁有獨立游標；Bionic、`syscall`、原始陷阱和 guest 執行緒共用描述符表。關閉後重用最低可用編號。支援唯讀 `open/openat`、`read/close` 及一般 `lseek`，可選 `O_CLOEXEC` 和架構對應的 `O_LARGEFILE`。只有 Bionic 轉換 errno。讀取故障保留已複製前綴；stdin 只含 `stdin_hex` 宣告的內容。絕對路徑忽略目錄描述元。相對路徑可從已開啟的目錄出發，`AT_FDCWD` 需要明確宣告 `working_directory`。開啟、存取檢查、狀態查詢、讀取連結、延伸屬性、建立目錄、重新命名和刪除都會逐段處理 `.` 與 `..`，所以 `missing/../data` 會傳回 `ENOENT`。建立一般檔案、重新命名和刪除時，父目錄的所有游標須位於起點。`dup` 副本共用游標，可用 `lseek(fd, 0, SEEK_SET)` 回到起點。目錄、寫入與連結需要各自的明確宣告。
+
+`file_renames` 可授權在同一父目錄內移動已追蹤中繼資料、連結數為一的普通檔案。預設只允許移動到空閒名稱。設定 `replace_existing` 為 true 後，`rename`、`renameat` 和零旗標的 `renameat2` 還可以覆蓋另一個符合條件的檔案。被覆蓋的檔案失去連結，已開啟的描述符仍保留其資料、位移、inode 和寫入額度。覆蓋消耗一次重新命名額度。啟用覆蓋後，`RENAME_EXCHANGE` 能交換兩個檔案的名稱並保留各自的連結數。`RENAME_NOREPLACE` 遇到已有普通檔案回傳 `EEXIST`。交換時缺少目標會回傳 `ENOENT`。未知或衝突的旗標回傳 `EINVAL`，暫不支援白化檔案。Android 的 Bionic `renameat2` 符號從 API 30 起提供。API 28 設定透過原始系統呼叫或 `syscall` 傳遞旗標，x64 呼叫號為 316，AArch64 為 276。
+
+LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324) 支援已開啟 `track_write_metadata` 的可寫記憶體檔案和工作負載中新建的檔案。它沿用寫入額度 `write_limit`、虛擬時鐘和 4 KiB 分配頁，即使擴展檔案也不移動任何游標。API 28 的 Bionic 來賓程式可按名稱匯入 `fallocate` 和 `fallocate64`。模式 `0` 預留頁面，必要時擴展檔案。`FALLOC_FL_KEEP_SIZE`（`1`）只預留頁面。首次預留會增加 `st_blocks`，但 `SEEK_DATA` 仍視該頁為空洞。寫入或再次預留時會初始化該頁。截斷到相同或更短的長度會釋放檔案末尾之外的整頁。`FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE`（`3`）將指定範圍清零，僅釋放完整覆蓋的頁，包括檔案末尾之外的預留頁。檔案長度不變。關閉的描述符回傳 `EBADF`。偏移為負或長度非正時回傳 `EINVAL`，有號區間溢位回傳 `EFBIG`。已追蹤的可寫檔案對其他模式回傳 `EOPNOTSUPP`。預留範圍超出額度或可寫檔案缺少分配追蹤時，程式會在修改檔案前以 `unsupported_service` 停止。
+
+LP64 的檔案傳輸呼叫只在已開啟的來賓普通檔案之間複製。輸出需要 `write_limit`，超出額度會在寫入前停止。成功複製沿用既有的稀疏配置與中繼資料規則。`sendfile` 使用輸出游標，以及輸入游標或指向有號 64 位元輸入位移的指標。以附加模式開啟的輸出回傳 `EINVAL`。同一檔案內重疊的範圍暫不支援。`copy_file_range` 接受兩個獨立的位移指標；空指標選擇該描述的共享游標。非零旗標或同一檔案內重疊範圍回傳 `EINVAL`。附加模式輸出回傳 `EBADF`。觀察到不同裝置編號時回傳 `EXDEV`。短複製依實際傳輸位元組推進所選位置。資料已可見後，位移寫回仍可能回傳 `EFAULT`。
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON 中繼資料 ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

@@ -16,6 +16,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QBrush>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDateTime>
@@ -144,18 +145,26 @@ QString folderOf(const QString &path) {
   return QDir::toNativeSeparators(folder);
 }
 
-/// A compact, flat keycap.
+/// Filling the existing keycap identifies the Return target even where
+/// high contrast uses the same face for the hovered row.
 void drawKey(QPainter &painter, const QRect &cap, const QString &key,
-             const QFont &font, bool highlighted) {
+             const QFont &font, bool primary, bool highlighted) {
+  const auto border = chrome("QuickStartKeyBorder");
   {
     DevicePixels device(painter);
-    painter.setPen(QPen(chrome("QuickStartKeyBorder"), device.width(1)));
-    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(border, device.width(1)));
+    painter.setBrush(primary ? QBrush(border) : QBrush());
     painter.drawRoundedRect(device.outline(cap, 1), device.length(3),
                             device.length(3));
   }
   painter.setFont(font);
-  painter.setPen(chrome(highlighted ? "QuickStartTitle" : "QuickStartKeyText"));
+  if (primary)
+    painter.setPen(chrome(Theme::instance().highContrast()
+                              ? "QuickStartSide"
+                              : "QuickStartTitle"));
+  else
+    painter.setPen(
+        chrome(highlighted ? "QuickStartTitle" : "QuickStartKeyText"));
   painter.drawText(cap, Qt::AlignCenter, key);
 }
 
@@ -230,7 +239,7 @@ protected:
 };
 
 /// A way to start: a line glyph, a title over what it does, and its key.
-/// The way Enter takes keeps its mark even under the pointer.
+/// The action Enter takes keeps its filled keycap even under the pointer.
 class StartButton final : public QPushButton {
 public:
   StartButton(QString glyphName, const char *glyphTone, QWidget *parent)
@@ -330,17 +339,6 @@ protected:
       return QStyle::visualRect(layoutDirection(), rect(), area);
     };
     const int middle = height() / 2;
-    // In high contrast the default and hover have identical fills. Keep
-    // the Return cue inside the leading padding, clear of the focus frame.
-    if (defaultAction) {
-      constexpr int size =
-          ::neverd::limits::gui_config::kQuickStartDialogGlyphSize;
-      constexpr int inset =
-          ::neverd::limits::gui_config::kQuickStartDialogActionPadding / 2;
-      fillDeviceLine(painter,
-                     visual(QRect(inset - 1, middle - size / 2, 2, size)),
-                     Qt::Vertical, chrome("QuietFocus"));
-    }
     const QRect glyphArea(
         ::neverd::limits::gui_config::kQuickStartDialogActionPadding,
         middle -
@@ -364,7 +362,7 @@ protected:
         width() - ::neverd::limits::gui_config::kQuickStartDialogActionPadding -
             capWidth(),
         middle - 10, capWidth(), 20);
-    drawKey(painter, visual(cap), key_, keyFont,
+    drawKey(painter, visual(cap), key_, keyFont, defaultAction,
             isEnabled() && (underMouse() || keyboardFocus));
 
     const int left =

@@ -239,6 +239,75 @@ class KernelSleepTests(unittest.TestCase):
             self.assertEqual(self.flags, [b"\x80"])
 
 
+class KernelByteSearchTests(unittest.TestCase):
+    def run_probe(self, arch, narrow=True, bcmp=True, fault=None):
+        names = ["memchr", "memchr_inv", "memscan", "bcmp"]
+        base = 0x12000 if arch == "x86" else 0xffff800000012000
+
+        def request(op, **kw):
+            if op == "lookup":
+                name = kw["symbol"]
+                return {"found": bcmp or name != "bcmp", "address": hex(16 + names.index(name))}
+            if op == "invoke":
+                self.call = kw["invocation"]
+                return {}
+            self.assertEqual(op, "run")
+            self.assertEqual(self.call["abi"], verify_cli.KERNEL_ABI[arch])
+            self.assertEqual(self.call["limits"], {"instructions": 100000, "timeout_microseconds": 10000000})
+            name = names[int(self.call["entry"], 16) - 16]
+            a, b, c = self.call["arguments"]
+            buf, = self.call["buffers"]
+            data = bytes.fromhex(buf["input_hex"])
+            start, size = a["offset"], c["value"]
+            block = data[start:start + size]
+            self.assertTrue(buf["capture"])
+            self.assertEqual(len(data), buf["size"])
+            if name == "bcmp":
+                other = data[b["offset"]:b["offset"] + size]
+                equal = block == other
+                if fault == "zero":
+                    equal = block.split(b"\0")[0] == other.split(b"\0")[0]
+                result = 0 if equal else 0x81234567
+                if arch != "x86":
+                    result |= 0xaabbccdd << 32
+            else:
+                target = b["value"]
+                if name != "memscan" or narrow:
+                    target &= 0xff
+                index = next((i for i, v in enumerate(block)
+                              if (v == target) != (name == "memchr_inv")), None)
+                if fault == "last" and name == "memchr" and index is not None:
+                    index = block.rindex(target)
+                if index is None and name == "memscan" and fault != "null":
+                    index = size
+                result = base + start + index if index is not None else 0
+            if fault == "write":
+                data = bytes([data[0] ^ 1]) + data[1:]
+            captured = {"address": hex(base), "bytes_hex": data.hex()}
+            return {"reason": "invocation_complete",
+                    "invocation": {"value": hex(result), "buffers": [captured]}}
+
+        return verify_cli.check_byte_search(request, arch)
+
+    def test_compares_binary_ranges_and_identifies_memscan_conversion(self):
+        for arch in verify_cli.KERNEL_ABI:
+            for narrow in (False, True):
+                with self.subTest(arch=arch, narrow=narrow):
+                    result = self.run_probe(arch, narrow)
+                    self.assertEqual(result["memscan_low_byte"], narrow)
+                    self.assertEqual(result["calls"],
+                                     {"memchr": 40, "memchr_inv": 40, "memscan": 81, "bcmp": 40})
+        self.assertNotIn("bcmp", self.run_probe("aarch64", bcmp=False)["calls"])
+
+    def test_rejects_corrupted_input_wrong_match_and_string_equality(self):
+        for fault, reason in (("zero", "bcmp"), ("last", "memchr"), ("null", "memscan"),
+                              ("write", "changed its input")):
+            with self.assertRaisesRegex(ValueError, reason):
+                self.run_probe("x86_64", fault=fault)
+        with self.assertRaisesRegex(ValueError, "missing memchr"):
+            verify_cli.check_byte_search(lambda *a, **k: {"found": False}, "x86")
+
+
 class KernelRCUReadTests(unittest.TestCase):
     def guest(self, arch, *, depth=0, special=0, broken=None):
         task, slot = 0x3200, 0x3100
@@ -298,7 +367,7 @@ class KernelRCUReadTests(unittest.TestCase):
 
     def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
         options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
-                                     shadow_call_stack=False, mount_options=False)
+                                     shadow_call_stack=False, mount_options=False, byte_search=False)
         with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
             verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
 
@@ -322,7 +391,7 @@ class KernelRCUReadTests(unittest.TestCase):
 
 class KernelDecimalTests(unittest.TestCase):
     def test_requires_a_backend_and_the_kernel_formatter(self):
-        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read"):
+        for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read", "--byte-search"):
             with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
                   mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
                   self.assertRaises(SystemExit) as exit_code):
@@ -4383,6 +4452,152 @@ class ModuleImageTests(unittest.TestCase):
                 spec = dict(runtime_pm=dict(layout=layout, transactions=invalid))
                 with self.subTest(arch=arch, rows=invalid), self.assertRaisesRegex(ValueError, "runtime_pm"):
                     module_options(kernel, module, {"environment": spec})
+
+    def test_ratelimit_layout_tracks_lock_width_and_counter_generation(self):
+        def field(name, offset, size, spelling):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
+                        size=size, type=spelling)
+
+        def record(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        def alias(name, target, size):
+            return dict(name=name, size=size, kind="typedef", origin="btf", target="struct " + target)
+
+        for arch in ("x86", "x86_64", "aarch64"):
+            word = 4 if arch == "x86" else 8
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            env = dict(ratelimit_layout="btf", jiffies=3)
+            table = dict(arch=arch, imports=[dict(name="___ratelimit", kind="function", branches=2)])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(kernel_cli.driver_btf_types(names, arch)), set(kernel_cli.RATELIMIT_TYPES))
+            with self.assertRaisesRegex(ValueError, "direct ___ratelimit"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            for lock, first, left in ((4, False, False), (4, True, False), (4, True, True),
+                                      (64, False, False), (64, True, False), (64, True, True)):
+                layout = dict(lock_size=lock, flags_first=first, counter="remaining" if left else "printed")
+                if lock == 4:
+                    begin = 20 if word == 4 and not first else 24
+                else:
+                    begin = 80 if not first else 84 if word == 4 else 88
+                size = begin + word * (1 if first else 2)
+                width = 4 if first else word
+                flags = field("flags", lock + 16 if first else begin + word, width, f"uint{8 * width}_t")
+                counter = field("rs_n_left" if left else "printed", lock + 8, 4,
+                                "struct atomic_t" if left else "int32_t")
+                state = record("ratelimit_state", size, field("lock", 0, lock, "raw_spinlock_t"),
+                               field("interval", lock, 4, "int32_t"), field("burst", lock + 4, 4, "int32_t"),
+                               counter, field("missed", lock + 12, 4, counter["type"]),
+                               field("begin", begin, word, f"uint{8 * word}_t"), flags)
+                types = [state, alias("raw_spinlock_t", "raw_spinlock", lock),
+                         record("raw_spinlock", lock, field("raw_lock", 0, 4, "arch_spinlock_t")),
+                         alias("arch_spinlock_t", "qspinlock", 4),
+                         record("qspinlock", 4, field("locked", 0, 1, "u8"), field("pending", 1, 1, "u8"),
+                                field("tail", 2, 2, "u16")),
+                         record("atomic_t", 4, field("counter", 0, 4, "int32_t"))]
+
+                def select():
+                    return driver_layouts(types, names, i386=word == 4)
+
+                self.assertEqual(select(), {"ratelimit_layout": layout})
+                prepared = module_options(kernel, module, {"environment": env}, driver_reader=select,
+                                          driver_objects=lambda _: None)
+                self.assertEqual(prepared["environment"]["ratelimit_layout"], layout)
+                mismatch = dict(env, ratelimit_layout=dict(layout, lock_size=12))
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    module_options(kernel, module, {"environment": mismatch}, driver_reader=select,
+                                   driver_objects=lambda _: None)
+                for item, key, bad in ((flags, "offset", lock), (counter, "type", "uint16_t"),
+                                       (types[2], "size", 0), (types[4]["members"][0], "offset", 1)):
+                    original = item[key]
+                    item[key] = bad
+                    with self.assertRaises(ValueError):
+                        select()
+                    item[key] = original
+            with self.assertRaisesRegex(ValueError, "requires jiffies"):
+                module_options(kernel, module, {"environment": dict(ratelimit_layout=layout)})
+            for update in (dict(lock_size=0), dict(lock_size=6), dict(lock_size=260), dict(extra=True),
+                           dict(counter="unknown"), dict(flags_first=1), dict(flags_first=False)):
+                with self.assertRaises(ValueError):
+                    kernel_cli.check_ratelimit_layout(dict(layout, **update))
+
+    def test_usb_runtime_pm_layout_and_transactions(self):
+        def field(name, offset, size, spelling, **extra):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
+                        size=size, type=spelling, **extra)
+
+        def struct(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        depth = dict(kind="bitfield", name="disable_depth", type="uint32_t", size=4,
+                     offset=8, storageOffset=8, bitOffset=64, bitWidth=3)
+        busy = field("last_busy", 40, 8, "u64")
+        power = struct("dev_pm_info", 64, field("usage_count", 0, 4, "struct atomic_t"), depth,
+                       field("runtime_status", 12, 4, "enum rpm_status"),
+                       field("runtime_error", 20, 4, "int32_t"), busy)
+        layout = dict(usage_count=32, disable_depth=40, runtime_status=44, runtime_error=52,
+                      usb_interface_dev=16, device_parent=8, last_busy=72)
+        for arch in ("x86", "x86_64", "aarch64"):
+            word = 4 if arch == "x86" else 8
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            device, parent = "0x60000010", "0x60001000"
+            get = dict(op="usb_autopm_get_interface", device=device, errno=5, latch_error=False)
+            put = dict(op="usb_autopm_put_interface", device=device, parent=parent, defer=True)
+            rows = [get, dict(op="usb_autopm_get_interface_async", device=device),
+                    dict(op="usb_autopm_get_interface_no_resume", device=device, parent=parent),
+                    dict(op="usb_autopm_put_interface_no_suspend", device=device, parent=parent),
+                    dict(op="usb_autopm_put_interface_async", device=device, parent=parent), put]
+            env = dict(monotonic_ns=0, runtime_pm=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=r["op"], kind="function", branches=1) for r in rows])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(names), set(kernel_cli.RUNTIME_PM_TYPES) | {"usb_interface"})
+            self.assertEqual(set(kernel_cli.driver_btf_types(names, arch)), set(names))
+            dev = struct("device", 128, field("parent", 8, word, "struct device *"),
+                         field("power", 32, 64, "struct dev_pm_info"))
+            interface = struct("usb_interface", 160, field("dev", 16, 128, "struct device"))
+            types = [dev, power, struct("atomic_t", 4, field("counter", 0, 4, "int32_t")),
+                     dict(name="rpm_status", kind="enum", size=4, origin="btf",
+                          values=[dict(name="RPM_ACTIVE", value=0), dict(name="RPM_SUSPENDED", value=2)]),
+                     interface]
+
+            def select(records):
+                return driver_layouts(records, names, i386=word == 4)
+
+            kernel_cli.read_usb_pm_types(types, lambda _: self.fail("unexpected BTF query"))
+            self.assertEqual(select(types), {"runtime_pm": layout})
+            ready = module_options(kernel, module, {"environment": env}, driver_reader=lambda: select(types),
+                                   driver_objects=lambda _: None)
+            self.assertEqual(ready["environment"]["runtime_pm"]["layout"], layout)
+            # Some GKI images use separately numbered tags in the interface.
+            tag, pm = "device__btf_34", "dev_pm_info__btf_59"
+            actual = struct(tag, 128, field("parent", 8, word, f"struct {tag} *"),
+                            field("power", 32, 64, f"struct {pm}", refers=pm))
+            other = dict(power, name=pm)
+            member = field("dev", 16, 128, f"struct {tag}", refers=tag)
+            tagged = [*types[:-1], struct("usb_interface", 160, member)]
+            kernel_cli.read_usb_pm_types(tagged, lambda keys: [{tag: actual, pm: other}[n] for n in keys])
+            self.assertEqual(select(tagged), select(types))
+            for bad in (dict(busy, offset=48, bitOffset=384), dict(busy, type="int64_t")):
+                with self.assertRaisesRegex(ValueError, "conflicting USB"):
+                    select([*tagged[:-1], dict(other, members=[*power["members"][:-1], bad])])
+            with self.assertRaisesRegex(ValueError, "conflicting USB"):
+                select([*tagged[:-2], dict(actual, members=[field("parent", 16, word, f"struct {tag} *"),
+                                                          actual["members"][1]]), other])
+            with self.assertRaisesRegex(ValueError, "USB dev"):
+                select([*types[:-1], struct("usb_interface", 160, dict(member, refers="device"))])
+            with self.assertRaisesRegex(ValueError, "monotonic_ns"):
+                module_options(kernel, module, {"environment": dict(runtime_pm=dict(layout=layout, transactions=rows))})
+            for bad in (dict(put, parent=0), dict(put, parent=device), dict(put, parent=0x60000000),
+                        dict(put, device=16), dict(get, parent=parent), dict(get, flags=4),
+                        dict(rows[1], errno=5), dict(rows[2], defer=True), dict(rows[4], defer=False)):
+                with self.assertRaisesRegex(ValueError, "runtime_pm"):
+                    kernel_cli.check_runtime_pm(arch, dict(layout=layout, transactions=[bad]))
+            for bad in (dict(layout, last_busy=52), dict(layout, device_parent=32),
+                        dict(layout, usb_interface_dev=2), dict(layout, last_busy=65532)):
+                with self.assertRaisesRegex(ValueError, "USB layout"):
+                    kernel_cli.check_runtime_pm(arch, dict(layout=bad, transactions=rows))
 
     def test_reset_control_getter_abis_and_shared_counts(self):
         for arch in ("x86", "x86_64", "aarch64"):

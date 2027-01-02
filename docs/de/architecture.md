@@ -1,6 +1,6 @@
 **Sprachen**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: 80284fbf9a1150bbe9079d0721542a6f9f02c799824c4e35e381a77b448f251c -->
+<!-- i18n-source: b3d2add07fb9650a7085a7d2cb75c6fb48b40734914d71ec4ed89ae64c0caf3f -->
 
 [← Dokumentationsindex](README.md)
 
@@ -116,6 +116,8 @@ Jede Komponente ist ein statisches Archiv, das `add_neverd_component_library` er
 | `lib/sigs` | Signaturparsing, Datenbanken und Matching |
 | `lib/libc` | Aufrufmodelle für Routinen der C-Bibliothek |
 
+Siehe die [Grenze der lokalen Typen](../architecture-details.md#local-types-boundary), die [Microsoft-Windows-Typbibliotheken](../microsoft-windows-types.md) und die [reproduzierbaren Typbibliotheksdaten](../type-generation-reproducibility.md).
+
 <a id="analysis-and-proofs"></a>
 <!-- i18n-section: analysis-and-proofs -->
 ### Analyse und Beweise
@@ -182,7 +184,7 @@ Laden und Rewriting liegen getrennt:
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 
-Lifter liegen in `lib/lift/<ISA>` für X86, AArch64, ARM, MIPS, RISCV und PowerPC; die Deklarationen stehen in `include/neverd/lift`. Zielspezifische LLVM-Emission liegt in `lib/backend/llvm/<ISA>`, die Codegenerierung in `lib/backend/codegen/<ISA>`.
+Lifter liegen in `lib/lift/<ISA>` für X86, AArch64, ARM, MIPS, RISCV, PowerPC, SPARC, Xtensa, AVR, M68K und SPU; die Deklarationen stehen in `include/neverd/lift`. Zielspezifische LLVM-Emission liegt in `lib/backend/llvm/<ISA>`, die Codegenerierung in `lib/backend/codegen/<ISA>`.
 
 Neue zielspezifische Regeln für gemeinsame Pässe gehören in Tabellen je Ziel, nicht in Inline-Architekturprüfungen:
 
@@ -190,7 +192,7 @@ Neue zielspezifische Regeln für gemeinsame Pässe gehören in Tabellen je Ziel,
 - Aufrufkonventionsregeln sind `CallArgumentConvention`-Einträge in `lib/ir/med/abi/<ISA>/MedCallConvention<Name>.cpp` und werden in `MedCallConvention.cpp` registriert.
 - Funktionen, die nie zurückkehren, sind je Laufzeit unter `include/neverd/libc` aufgeführt.
 
-Andere Ziele haben eigene Leitfäden: [MIPS-Analyse](mips.md), [RISC-V- und PowerPC-ELF-Analyse](riscv-powerpc.md), [EVM-Dekompilierung](evm.md) und [Solana-SBF-Dekompilierung](sbf.md). Die Verträge für Motorola 68000, AVR und 16-Bit-NE sowie die übrigen Instruktionsregeln stehen in den [Architekturdetails](architecture-details.md).
+Andere Ziele haben eigene Leitfäden: [MIPS-Analyse](mips.md), [RISC-V- und PowerPC-ELF-Analyse](riscv-powerpc.md), [SPARC](../sparc.md), [Xtensa](../xtensa.md), [AVR](../avr.md), [Game Boy Advance](../game-boy-advance.md), [16-Bit-NE](../ne.md), [EVM-Dekompilierung](evm.md) und [Solana-SBF-Dekompilierung](sbf.md). Verwaltete und Bytecode-Eingaben haben ebenfalls eigene Leitfäden: [Java-Artefakte wiederherstellen](jvm-recovery.md), [Python-Artefakte wiederherstellen](python-recovery.md), [Lua-Quelltextwiederherstellung](lua-recovery.md), [WebAssembly](../wasm.md) und [.NET-Assemblys](../cil.md). Die Verträge für Motorola 68000 sowie die übrigen Instruktionsregeln stehen in den [Architekturdetails](architecture-details.md#motorola-68000). Siehe auch [Cell SPU](architecture-details.md#cell-spu). Nutzerseitige Erklärungen zu Instruktionen und IR-Operationen stehen in der [Instruktionsreferenz](../instruction-reference.md) und der [IR-Referenz](../ir-reference.md). Siehe die [x87-Semantikverträge](../x87-semantics.md) für die Zuständigkeit der Abfragen und die aktuellen Grenzen.
 
 <a id="support-and-test-depth"></a>
 <!-- i18n-section: support-and-test-depth -->
@@ -227,7 +229,7 @@ Befehle stehen im [Testleitfaden](testing.md).
 | Strukturierten Kontrollfluss ändern | `lib/ir/high` | `NeverDCFGLoopXformTests` und Tests für strukturiertes C |
 | Eine LLVM-Transformation ergänzen | `lib/pass/ir` und `include/neverd/pass/ir` | Fokussierte Transform-Suite, plus `NeverDPatchFullTests`, falls sich die Patch-Ausgabe ändert |
 | Eine C-API-Operation ergänzen | `include/neverd/sdk/NeverDCAPI.h` und `lib/sdk/capi/NeverDCAPI*.cpp`; `SessionImpl.h` nur für Zustand | SDK- und CLI-Tests; `neverd_last_error` und Allokationskonventionen beibehalten |
-| Einen CLI-Befehl ergänzen | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp` und Dispatch in `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp` |
+| Einen CLI-Befehl ergänzen | `tools/neverd/NeverDCLIOptions.cpp`, `NeverDCLI.h`, `tools/neverd/cmd/NeverDCmd*.cpp` und Dispatch in `neverd.cpp` | `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` |
 | Speichersicherheitsanalyse ändern | `lib/safety`, `include/neverd/safety`, `include/neverd/sdk/NeverDCAPISafety.h` | `NeverDSafetyTests` und `NeverDSafetyIntegrationTests` |
 | Eine semantische Regression ergänzen | Eine fokussierte Datei in `unittests/semantic`, registriert in `unittests/semantic/CMakeLists.txt` | Das Testbinary bauen, dann `ctest -R` ausführen |
 
@@ -268,4 +270,4 @@ Das Verschieben von Dateien ändert weder Komponentenziele noch exportierte Symb
 
 Für geprüfte Verträge wählt `auto` das Hardware-Backend des Hosts, wenn die ISA passt, und sonst Unicorn. Nicht verfügbare Hardware ist ein Fehler, und die Ausführung wechselt nach einem Effekt nie das Backend. KVM unter Linux ARM64 und WHP unter Windows ARM64 haben weiterhin Validierungslücken.
 
-Siehe [CPU-Ausführung](cpu-execution.md), [CPU-Ausführung und Gastlasten](emulation.md), [Gastprozess-Emulation](process-emulation.md), [macOS/iOS-Prozessumgebungen](darwin-emulation.md), [macOS HVF](macos-hvf.md) und [Windows-Treiberemulation](driver-emulation.md).
+Siehe [CPU-Ausführung](cpu-execution.md), [CPU-Ausführung und Gastlasten](emulation.md), [Gastprozess-Emulation](process-emulation.md), [macOS/iOS-Prozessumgebungen](darwin-emulation.md), [macOS HVF](macos-hvf.md) und [Windows-Treiberemulation](driver-emulation.md). Siehe auch [Remote-Debugging](../remote-debugging.md), [Android-native Emulation](../android-native-emulation.md), [veröffentlichte Android-GKI-Kernel](android-gki-kernels.md), [Kernel-Images und -Module für Linux und Android](../linux-kernel.md), [Laufzeitmodule](runtime-modules.md), [Entpacken](unpack.md), [Treiberplanung](driver-scheduling.md) und [Offline-Prüfung von QEMU-Sicherungen](../qemu-save-snapshot.md).

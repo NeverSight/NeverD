@@ -108,6 +108,22 @@ Les versions fixées de `init/Kconfig` activent les temporisateurs POSIX par dé
 
 La distinction FD et le routage CPU suivent aussi le [répartiteur 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) et les [définitions des identifiants](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h) figés. Les horloges FD restent non prises en charge. Les horloges CPU encodées par thread suivent la durée de vie des threads locaux. L’identifiant 3 désigne le thread appelant. Le catalogue est une observation invitée fixe ; droits, espaces de noms, durée de vie et comptabilité CPU nécessitent leurs propres contrats.
 
+## Copie entre fichiers ordinaires
+
+Android 16 sur 6.12 et Android 17 sur 6.18 prennent en charge `F_CREATED_QUERY` (1028) et `F_DUPFD_QUERY` (1027). La première requête teste si cette ouverture a créé le fichier ; la seconde compare si deux descripteurs partagent le même objet ouvert. Les versions figées plus anciennes renvoient `EINVAL` sur un descripteur ordinaire et `EBADF` sur un handle `O_PATH`. Un descripteur fermé renvoie `EBADF` sur chaque version. Les deux requêtes exigent une sélection GKI explicite pour un descripteur vivant.
+
+Pour les fichiers mémoire anonymes, les huit versions acceptent `MFD_CLOEXEC` et `MFD_ALLOW_SEALING`. `MFD_EXEC`, `MFD_NOEXEC_SEAL` et `F_SEAL_EXEC` exigent une GKI sélectionnée. Jusqu’à 6.1, ces drapeaux renvoient `EINVAL`. De 6.6 à 6.18, le modèle utilise `vm.memfd_noexec=0`. Le mode par défaut est `0777`. `MFD_NOEXEC_SEAL` choisit `0666` et commence avec seulement `F_SEAL_EXEC`. Le combiner avec `MFD_EXEC` renvoie `EINVAL`. Ajouter `F_SEAL_EXEC` à un fichier avec des bits d’exécution scelle aussi la réduction, l’agrandissement, l’écriture et l’écriture future. Ces bits n’affectent que les opérations de métadonnées et de données.
+
+Pour une ouverture ordinaire, `O_NOFOLLOW` sur un lien symbolique final renvoie `ELOOP`. L’ajouter à `O_DIRECTORY` donne `ENOTDIR`, et la création exclusive renvoie `EEXIST`. Les fichiers mémoire et les répertoires partagent `O_NONBLOCK` entre duplicatas et omettent `O_NOCTTY` à l’ouverture.
+
+`openat2` accepte `RESOLVE_CACHED` sur les huit versions. À partir de 6.1, `O_CREAT | O_DIRECTORY` renvoie `EINVAL`. Les profils plus anciens ne modélisent pas ce mode de création. Jusqu’à 6.12, le contrôle des drapeaux efface le bit interne 26. 6.18 le refuse comme drapeau inconnu.
+
+Avec `O_PATH` (`0x200000`), `open` et `openat` ne conservent que les drapeaux de chemin, de répertoire, de non-suivi et de fermeture à l’exécution. `O_NOFOLLOW` vaut `0x8000` sur arm64 et `0x20000` sur x86-64. Le descripteur de chemin peut servir de base de répertoire ou tenir un lien final déclaré. L’interroger produit `POLLNVAL`. Les huit versions figées incluent ce bit dans chaque masque de résultat `pselect6`.
+
+Pour les invités LP64, `fallocate` utilise l’appel système 285 sur x86-64 et 47 sur arm64. Les profils natifs API 28 peuvent utiliser `fallocate` ou `fallocate64` pour réserver ou libérer des plages dans les fichiers mémoire suivis.
+
+Pour les invités LP64, `sendfile` utilise l’appel système 40 sur x86-64 et 71 sur arm64. `copy_file_range` utilise respectivement 326 et 285. Les deux partagent les [décalages de fichiers Linux et réservations d’écriture](process-emulation.md#explicit-memory-files). Les profils natifs API 28 acceptent aussi `sendfile` et `sendfile64` par nom. Utilisez `syscall` ou un piège brut pour `copy_file_range`.
+
 ## Validation et couverture future
 
 `LinuxPIDFDTests.cpp` exécute des ELF x64/AArch64 indépendants O0/O2 pour les huit branches et transports disponibles : drapeaux, table partagée, limites/réutilisation, ordre des erreurs, métadonnées inaccessibles, plafonnement/étendues originales, catalogues omis/fermés, non-chefs et recherche avant saturation. `AndroidSyscallTests.cpp` répète propriété raw/Bionic, recherche et errno sur six profils O0/O2 avec relocations ordinaires, Android packed et RELR. Sources et exécutions prouvent ce sous-ensemble ; aucun démarrage natif de chaque image GKI n’est établi. Étendre Linux service par service en conservant versions, configurations et observations.

@@ -203,6 +203,38 @@ TEST_P(AndroidPoll, PositionedFileIOUsesRawLibcAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, SyncModesSurviveBionicOpenAndVectorIO) {
+  selectFixture("truncate");
+  Options.LinuxFiles->DescriptorLimit = 16;
+  Options.LinuxFiles->Files["/fixture/truncate"] = {'a', 'b', 'c'};
+  Options.LinuxFiles->WriteLimits["/fixture/truncate"] = 7;
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("sync_modes", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+  }
+}
+
+TEST_P(AndroidPoll, SyncPreservesBytesAndReturnsBionicErrno) {
+  selectFixture("truncate");
+  Options.LinuxFiles->DescriptorLimit = 16;
+  Options.LinuxFiles->Files["/fixture/truncate"] = {'a', 'b', 'c'};
+  Options.LinuxFiles->WriteLimits["/fixture/truncate"] = 7;
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("sync_io", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    if (Route == 2)
+      for (auto Name : {"fsync", "fdatasync", "syncfs", "sync_file_range"})
+        EXPECT_TRUE(std::any_of(R.NativeCalls.begin(), R.NativeCalls.end(),
+                                [&](const auto &C) { return C.Name == Name; }));
+  }
+}
+
 TEST_P(AndroidPoll, TruncateUsesBionicErrnoAndLongOffsetAliases) {
   selectFixture("truncate");
   Options.LinuxFiles->DescriptorLimit = 16;

@@ -1,6 +1,6 @@
 **اللغات**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](testing.md)
 
-<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
+<!-- i18n-source: 44928f21b9887eb593524e8fa85ff7d0c77dfff0a9845ae57e96400b7000283a -->
 
 [← فهرس التوثيق](README.md)
 
@@ -128,11 +128,15 @@ ctest --test-dir build-release --build-config Release \
 | محمّل أو إعادة تمركز للمدخل | fixture الصيغة المطابق في `unittests/lift` | اختبار تحميل وفك ترجمة كامل لتلك الصيغة |
 | توليد شفرة إعادة الكتابة | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | تحويل LLVM يستخدمه التصحيح | ثنائي التحويل المركّز | `NeverDPatchFullTests` |
-| C API أو CLI | `NeverDSessionCAPITests` و`unittests/semantic/common/CLIEndToEndTests.cpp` | مجموعة الـ pipeline أو الصيغة ذات الصلة |
+| C API أو CLI | `NeverDSessionCAPITests` و`unittests/semantic/common/CLIEndToEndTests.cpp` و`tools/neverd/tests/unified_cli_test.py` | مجموعة الـ pipeline أو الصيغة ذات الصلة |
 | EVM أو SBF | أصغر هدف مالك `NeverDEVM*Tests` أو `NeverDSBF*Tests` | كل أهداف تلك العائلة |
+| Cell SPU | حالات `SPUDecoder` و`SPUImage` و`SPUInstruction` و`SPUInstructionShape` و`FastSPU` | `NeverDELFIntegerTargetTests` و`NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests` و`NeverDMedStackAlignmentTests` و`FastM68K.*` | `NeverDObjectInspectorTests` و`NeverDSessionCAPITests` عند تغيير تعيين صورة مسطحة |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests` وحالات `GameBoyAdvancePipeline` في `NeverDLiftTests` | `NeverDObjectInspectorTests` عند تغيّر فحص الخرطوشة |
 | التعرّف على libc | `NeverDLibCTests` | حالات الاستدعاء الدلالي وABI |
 | تحليل سلامة الذاكرة | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | تنفيذ العمليات | `NeverDTestProcessTests` | حالة متأثرة واحدة على كل مضيف مدعوم |
+| مجموعة الدوال دون اتصال | `scripts.tests.test_make_function_samples` و`scripts.tests.test_prepare_function_corpus` و`scripts.tests.test_export_function_views` و`scripts.tests.test_check_function_corpus` و`scripts.tests.test_fetch_open_function_sources` و`scripts.tests.test_make_open_function_samples` و`scripts.tests.test_function_corpus_source` و`scripts.tests.test_function_corpus_integer` | خط أنابيب [مجموعة الدوال](../function-corpus.md) |
 
 اختبر عند أدنى حد مستقر. استخدم اختبار شكل LowIR لتثبيت lifter، وجولة عندما قد يسلك شكلان معقولان سلوكًا مختلفًا. فضّل تأكيدًا صغيرًا على تفريغ ذهبي لدالة كاملة.
 

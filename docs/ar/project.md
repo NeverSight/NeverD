@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center" dir="rtl">
 
@@ -263,6 +263,7 @@ neverd <command> [options] <binary>
 | `decompile --func ADDR --stack-offset-names` | `.c` | تسمية المتغيرات المحلية المستقلة بحسب [الإزاحة عن مؤشر المكدس (SP) عند دخول الدالة](../gui-stack-frame.md)، مثل `local_C` عند SP − 12 |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
+| `decompile --inline-asm` | text / JSON | قائمة للقراءة فقط داخل توقيع الدالة؛ على x86 استخدم `--asm-syntax=auto|intel|att`؛ و`--language=c` يفرض غلاف C |
 | `wasm` | `.c` / JSON | [وحدات WebAssembly الثنائية](../wasm.md) |
 | `cil` | `.c` / JSON | [تجميعات ‎.NET المُدارة](../cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [ملفات تعريف خارجية لفك الترميز وملاحظات محدودة النطاق](../bytecode-profiles.md) |
@@ -272,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | تجريبي: [Android](android.md) و[iOS](ios.md) |
 | `patch` | ثنائي | إعادة كتابة شيفرة الآلة |
+| `patch-bytes` | ثنائي | معاينة تصحيحات البايت في موضعها أو تطبيقها أو التراجع عنها أو تصديرها |
+| `ne` | قائمة / C | [وحدات NE ذات 16 بت](../ne.md) |
+| `unpack` | ثنائي | [فك حزم الملفات التنفيذية المحزومة](unpack.md) |
 
 لأغراض الفحص، يحتفظ `decompile --func` (خرج C الافتراضي) وصفحتا C والتحويل من LLVM إلى C في بيئة العمل بعرض جزئي إذا حالت تعليمة دون إتمام الرفع. يعرض الشيفرة الوصفية لكل تعليمة ويحدّد مواضع الرفض بتعليمات تجميع مضمّنة وعناوينها. إذا كان طول التعليمة مجهولًا يتوقف ذلك المسار وحده دون الكتل المعروفة الأخرى. لا يمكن إعادة ترجمة هذه القائمة بوصفها شيفرة C. يظل `--check-all` وإخراج الوحدة بأكملها والرفع الأصلي يبلّغون عن الرفض الأصلي.
 
@@ -286,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# تعليمات أصلية للقراءة فقط داخل توقيع الدالة
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # استعادة المفسّر
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -318,26 +325,49 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |-------|-------|
 | `info` / `dashboard` / `headers` | البيانات الوصفية ونظرة عامة |
 | `funcs` | الدوال المكتشفة |
+| `identify` | الطرق التي يستطيع NeverD بها تحميل ملف، كما في مربع التحميل |
 | `disasm` | تفكيك دالة بالاسم أو العنوان عبر `--func`؛ أضف `--instruction` وعنوانًا سداسيًا عشريًا لفحص LowIR المستعاد |
+| `objdump` / `objedit` | [فاحص الكائنات](object-inspector.md) |
+| `isa` | [شرح تعليمات الآلة بلغات الواجهة الإحدى عشرة](../instruction-reference.md) |
+| `ir` | [شرح عمليات LowIR وMedIR بلغات الواجهة الإحدى عشرة](../ir-reference.md) |
 | `sym-explore` | استكشاف محدود لمسارات LowIR الأصلية (`--func`؛ مخرجات JSON) |
+| `concolic` | بذور فروع LowIR الشرطية المتحققة بإعادة التشغيل |
+| `simplify` | [تبسيط تعبير متجه بتات](solver.md) |
+| `optimize-ir` | تحسين LLVM IR النصي بصورة معاملاتية |
 | `scan --gguf` | [فحص النماذج المحلية ومقارنة الموترات والتحقق من إعادة بناء GGUF منفصلة](model-scan.md) |
 | `scan` | [فحص عمر الكائنات والتهيئة والحدود وسلاسل التنسيق (JSON)](memory-safety-scan.md) |
 | `hex` | تفريغ سداسي عشري عند عنوان |
 | `cfg` / `callgraph` | CFG / مخطط الاستدعاءات (JSON؛ مع DOT أو SVG اختياريًا) |
+| `paths` | مسارات الاستدعاء بين الدوال عبر نقاط عبور |
+| `calltree` | مستدعو الدالة ومستدعاها حتى عمق مختار |
 | `xrefs` | المراجع المتقاطعة |
 | `switches` | جداول القفز لعبارات switch من تحليل البرنامج كاملًا |
+| `types` | الأنواع المحلية والتخطيط وعرض المصدر |
+| `items` | تعريف عناصر البيانات أو سردها |
+| `operands` | عرض المعاملات بأساس مختار أو سرد تلك الصيغ |
+| `function-edits` | إنشاء تعديلات الدوال أو حذفها أو سردها |
+| `analysis-sections` | [سرد أقسام صورة التحليل أو إضافتها أو إزالتها](analysis-sections.md) |
 | `strings` / `search` | السلاسل النصية / البحث عن بايتات أو نص |
 | `imports` / `exports` / `symbols` / `relocs` | الجداول |
 | `segments` / `sections` / `entrypoints` | التخطيط |
 | `diff` | مقارنة ثنائيين (`-a` / `-b`) |
+| `lineage` | [تتبع الدوال عبر مقارنات ثنائية محفوظة](../binary-diff-lineage.md) |
 | `bench` | أداة قياس الأداء (أزمنة بصيغة JSON) |
 | `sigmaker` / `sigmaker --verify` | مولّد `.pat` من المكتبات الثابتة |
 | `emulate` | [محاكاة عمليات الضيف](process-emulation.md) |
+| `emulate-driver` | [محاكاة برامج تشغيل Windows](driver-emulation.md) |
+| `execution` | [التحكم في حمل عمل دائم بأسطر JSON](runtime-modules.md) |
+| `cpu-capabilities` | [الاستعلام عن إعداد CPU وقدراته وخلفياته](cpu-execution.md) |
+| `x87-capabilities` | [الإبلاغ عن قدرات x87 الدلالية المحدودة](../x87-semantics.md) |
+| `translate-object` | [ترجمة مجموعة فرعية محدودة من x86-64 إلى كائن AArch64 مدقّق](architecture-details.md) |
+| `debug` | [التصحيح عن بُعد](../remote-debugging.md) |
 | `sigs` | أنماط التواقيع (`--auto`) |
+| `modules` | فحص موارد وحدات التشغيل الصريحة أو التحقق منها |
 | `rename` / `annotate` / `bookmarks` | تعليقات الجلسة وعلاماتها |
 | `export` | تصدير النتائج |
 | `arch` | [عرض التفكيك أو مخطط تدفق التحكم أو الشيفرة شبه البرمجية باستخدام إضافة معالج مكتوبة بلغة Python (مثالا Tiny8 وZenella)](architecture-plugins.md) |
 | `plugins` | عرض الإضافات أو تشغيلها |
+| `setup-git` / `merge-project` | إعداد مشاركة git والدمج ثلاثي الاتجاه لمشاريع NeverD |
 
 تقبل معظم أوامر التحليل الخيار `--json`. يختار `sigs --auto` مجموعة التواقيع المرفقة التي تطابق الصيغة والمعمارية وعرض البت (راجع [اختيار التواقيع](signature-selection.md)). يثبّت `sigs --fetch` المكتبة في `signature/` بجانب البرنامج أو حزمة `.app`. وحدها حزم macOS الموقّعة بشهادة تستخدم دليل Application Support للمستخدم. على الطرفية، يعرض `sigs --fetch` حجم التنزيل ويطلب التأكيد. استخدم `--yes` للتنزيل دون سؤال. هذا الخيار إلزامي إذا لم يكن الإدخال القياسي متصلاً بطرفية. تُخزَّن المكتبات الكبيرة بعد تحليلها مؤقتًا في دليل ذاكرة التخزين المؤقت للمستخدم؛ ويحدّد `NEVERD_SIGNATURE_CACHE` دليلًا آخر، وتُعطّل القيمة `off` الذاكرة المؤقتة.
 
@@ -372,7 +402,7 @@ neverd_session_destroy(s);
 
 ## المساهمة
 
-تُدمج جميع أعمال التطوير في الفرع **`dev`**. يغطي [CONTRIBUTING.md](CONTRIBUTING.md) الإعداد، والفرق بين بناءي Release وDebug، وأسلوب الكتابة، والاختبارات المستهدفة، ومتطلبات طلبات السحب (pull requests). وتربط [دليل العمارة](architecture.md) و[دليل الاختبارات](testing.md) التغييرات الشائعة بالشيفرة ومجموعات الاختبار المسؤولة عنها.
+تُدمج جميع أعمال التطوير في الفرع **`dev`**. يغطي [CONTRIBUTING.md](CONTRIBUTING.md) الإعداد، والفرق بين بناءي Release وDebug، وأسلوب الكتابة، والاختبارات المستهدفة، ومتطلبات طلبات السحب (pull requests). وتربط [دليل العمارة](architecture.md) و[تفاصيل البنية](architecture-details.md) و[مبادئ التنفيذ](../development-principles.md) و[دليل الاختبارات](testing.md) و[تفاصيل الاختبارات](testing-details.md) التغييرات الشائعة بالشيفرة ومجموعات الاختبار المسؤولة عنها.
 
 <!-- i18n-section: license -->
 

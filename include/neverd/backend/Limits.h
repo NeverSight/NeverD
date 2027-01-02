@@ -323,6 +323,12 @@ inline constexpr int kHighCFuncWriterHighCWriterCollectValueForwardDepthLimit =
 /// A pair can remove two landing assignments and a jump. Do not indent
 /// more intervening statements than those three shared operations.
 inline constexpr size_t kHighCItaniumPairGap = 3;
+/// A private failure path removes one jump and its label. Keep at
+/// most that many cleanup calls with the terminal transfer.
+inline constexpr size_t kHighCItaniumPrivateActions = 2;
+/// Keep a landing out of a deeply nested failure arm. Count scopes
+/// inside the function body, not the indentation of the body itself.
+inline constexpr int kHighCItaniumPrivateDepth = 5;
 
 // lib/backend/c/HighC/HighCSourceCalls.cpp
 inline constexpr int

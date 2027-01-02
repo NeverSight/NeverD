@@ -1,6 +1,6 @@
 **언어**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # NeverD 기여 가이드
 
@@ -13,9 +13,8 @@ NeverD는 의미론을 우선하는 바이너리 분석 프로젝트입니다. �
 리비전을 명시하며, 제출하기 전에 라이선스를 확인하세요.
 제3자 고지는 원래의 라이선스에 따라 보존하세요.
 
-수정하기 전에 [아키텍처 가이드](architecture.md)를 읽으세요. 테스트 스위트 선택은
-[테스트 가이드](testing.md), 제품 계획은
-[로드맵](roadmap.md)을 참고하세요.
+수정하기 전에 [아키텍처 가이드](architecture.md)와 [아키텍처 세부 정보](architecture-details.md)를 읽으세요. 코드를 바꾸기 전에 [구현 원칙](../development-principles.md)을 읽으세요.
+테스트 스위트 선택은 [테스트 가이드](testing.md)와 [테스트 세부 정보](testing-details.md), 제품 계획은 [로드맵](roadmap.md)을 참고하세요.
 
 <!-- i18n-section: prerequisites -->
 ## 필수 도구

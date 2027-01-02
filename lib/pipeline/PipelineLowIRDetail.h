@@ -216,9 +216,12 @@ ObservedArguments observeDirectArguments(const BinaryImage &Img,
 
 /// Entries with at least one such call where every observed caller
 /// replaces the integer result on fall-through before reading any part.
+/// For an incidental loop limit, also accept a single unobserved
+/// epilogue forwarding to callers which perform the same overwrite.
 std::set<va_t> overwrittenDirectResults(const BinaryImage &Img,
-                                        const std::vector<LowFunc> &Bodies,
-                                        const std::set<va_t> &Targets);
+                                        const PipelineResult &Result,
+                                        const std::set<va_t> &Targets,
+                                        const std::set<va_t> &LoopBounds);
 
 /// Types of the conversions of an unmodified, read-only printf format.
 std::optional<std::vector<TypeRef>>

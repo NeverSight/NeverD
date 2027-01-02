@@ -28,6 +28,8 @@ SymbolTablePromptDialog::textFor(const QJsonObject &reference) {
   text.glyph = QStringLiteral("names");
   text.title = tr("Symbol table found");
   text.question = tr("Load the symbol table?");
+  text.yesText = tr("Load table");
+  text.noText = tr("Skip table");
   QStringList names;
   for (const auto &name : reference.value("names").toArray())
     names << name.toString();

@@ -295,6 +295,7 @@ protected:
   void checkDelayMismatch();
   void checkCalendar();
   void checkFixedTime();
+  void checkRateLimit();
   void checkTimeErrors();
   void checkRoundedJiffies();
   void checkModuleParameters();
@@ -6115,6 +6116,71 @@ TEST_P(LinuxI386Execution, RuntimePMReadsInlineUpdatesAndCommitsTogether) {
 }
 
 void LinuxKernelExecution::checkRuntimePM() {
+  const std::string USB = R"(
+    ,"heap":{"size":4096,"fill":0},"symbol":"guest_usb_pm",
+    "arguments":["0x60000000"],"monotonic_ns":"0x123456789abcdef0",
+    "runtime_pm":{"layout":{"usage_count":16,"disable_depth":20,
+      "runtime_status":24,"last_status":28,"runtime_error":32,
+      "usb_interface_dev":16,"device_parent":8,"last_busy":40},
+    "transactions":[
+      {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0,"errno":5,"latch_error":false},
+      {"op":"usb_autopm_get_interface","device":"0x60000010","usage":0},
+      {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":1},
+      {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":2,"parent":"0x60000200"},
+      {"op":"usb_autopm_get_interface_no_resume","device":"0x60000010","usage":1,"parent":"0x60000200"},
+      {"op":"usb_autopm_put_interface_async","device":"0x60000010","usage":2,"parent":"0x60000200"},
+      {"op":"usb_autopm_put_interface","device":"0x60000010","usage":1,"parent":"0x60000200"},
+      {"op":"usb_autopm_get_interface_async","device":"0x60000010","usage":0},
+      {"op":"usb_autopm_put_interface_no_suspend","device":"0x60000010","usage":1,"parent":"0x60000200"}]})";
+  for (auto File : {"runtime_pm-O0.ko", "runtime_pm-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = create(File, USB);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    EXPECT_EQ(Root.getObject("runtime_pm")->getString("consumed"), "0x9");
+  }
+  {
+    auto WrongParent = USB;
+    WrongParent.replace(WrongParent.find("0x60000200"), 10, "0x60000300");
+    auto Scene = create("runtime_pm-O2.ko", WrongParent);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find("parent mismatch"), std::string::npos)
+        << Stop.Diagnostic;
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000020, 4));
+    EXPECT_EQ(read32le(Bytes.data()), 2u);
+    for (uint64_t Address : {0x60000228, 0x60000328})
+      EXPECT_EQ(llvm::cantFail(Scene->Run->readMemory(Address, 8)),
+                std::vector<uint8_t>(8));
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(
+        Snapshot.getAsObject()->getObject("runtime_pm")->getString("consumed"),
+        "0x3");
+  }
+  for (auto [From, To] :
+       {std::pair<llvm::StringRef, llvm::StringRef>{R"("device_parent":8)",
+                                                    R"("device_parent":16)"},
+        {R"("last_busy":40)", R"("last_busy":32)"},
+        {R"("usb_interface_dev":16)", R"("usb_interface_dev":2)"},
+        {R"(,"monotonic_ns":"0x123456789abcdef0")", ""},
+        {R"(,"parent":"0x60000200")", ""},
+        {R"("parent":"0x60000200")", R"("parent":"0x60000000")"},
+        {R"("usb_autopm_get_interface_async")",
+         R"("usb_autopm_get_interface_async","flags":5)"}}) {
+    SCOPED_TRACE(From.str());
+    auto Invalid = USB;
+    auto Pos = Invalid.find(From.str());
+    ASSERT_NE(Pos, std::string::npos);
+    Invalid.replace(Pos, From.size(), To.str());
+    auto Scene = create("runtime_pm-O2.ko", Invalid);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
   const std::string Layout =
       R"({"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20})";
   auto Create = [&](const char *File, const std::string &Rows,
@@ -9896,6 +9962,39 @@ TEST_P(LinuxKernelExecution, StringSearchUsesGKIIntegerWidthForMemscan) {
   EXPECT_EQ(
       Snapshot.getAsObject()->getObject("kernel_calls")->getString("memscan"),
       "0x3");
+}
+
+TEST_P(LinuxKernelExecution, BinaryCompareStopsAfterTheFirstUnequalPair) {
+  for (auto Fixture : {"strings-O0.ko", "strings-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, R"(,"heap":{"size":8192,"fill":97})",
+                        R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &R = *Scene->Run;
+    ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
+    constexpr auto Middle = HeapBase + 4096;
+    constexpr auto End = Middle + 4096;
+    ASSERT_EQ(llvm::toString(R.writeMemory(Middle - 1, {0, 128, 255})), "");
+    ASSERT_EQ(llvm::toString(R.writeMemory(End - 3, {0, 128, 254})), "");
+    GuestInvocationRequest Call;
+    Call.ABI = ABI;
+    Call.Entry = symbol(R, "guest_bcmp");
+    auto Check = [&](uint64_t A, uint64_t B, uint64_t Count, bool Different) {
+      Call.Arguments = {{A, {}}, {B, {}}, {Count, {}}};
+      ASSERT_EQ(llvm::toString(R.invoke(Call)), "");
+      auto Stop = llvm::cantFail(R.run());
+      ASSERT_TRUE(Stop.Invocation) << Stop.Diagnostic;
+      EXPECT_EQ(Stop.Invocation->Value, uint64_t(Different));
+    };
+    Check(0, 0, 0, false);
+    Check(Middle - 1, End - 3, 2, false);
+    Check(Middle - 1, End - 3, 3, true);
+    Check(End - 3, Middle - 1, 4096, true);
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getObject("kernel_calls")->getString("bcmp"), "0x4");
+    EXPECT_EQ(O.getString("helper_bytes"), "0x10");
+  }
 }
 
 TEST_P(LinuxKernelExecution, StringSearchStopsAtTheMatchOrBound) {
@@ -13977,6 +14076,77 @@ void LinuxKernelExecution::checkFixedTime() {
     ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
     EXPECT_EQ(report(*Convert).getAsObject()->getString("return_value"), "0x0");
   }
+}
+
+TEST_P(LinuxKernelExecution, RateLimitWindowsTrackSuppressedMessages) {
+  checkRateLimit();
+}
+TEST_P(LinuxI386Execution, RateLimitWindowsTrackSuppressedMessages) {
+  checkRateLimit();
+}
+
+void LinuxKernelExecution::checkRateLimit() {
+  const std::string Fields =
+      R"(,"jiffies":3,"heap":{"size":4096,"fill":0},"arguments":["0x60000000"],"ratelimit_layout":)";
+  const std::string Legacy =
+      R"({"lock_size":4,"counter":"printed","flags_first":false})";
+  struct Case {
+    std::string Layout;
+    const char *Entry;
+    bool Logs;
+  };
+  for (const auto &C :
+       {Case{Legacy, "guest_rate_printed", true},
+        Case{R"({"lock_size":4,"counter":"printed","flags_first":true})",
+             "guest_rate_compact", false},
+        Case{R"({"lock_size":64,"counter":"remaining","flags_first":true})",
+             "guest_rate_remaining", true}}) {
+    SCOPED_TRACE(C.Entry);
+    for (auto File : {"time-O0.ko", "time-O2.ko"}) {
+      auto Scene =
+          create(File, Fields + C.Layout + R"(,"symbol":")" + C.Entry + "\"");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), "0x2A");
+      ASSERT_TRUE(O.getObject("ratelimit_layout"));
+      auto *Messages = O.getArray("printk");
+      if (!C.Logs) {
+        EXPECT_EQ(Messages, nullptr);
+        continue;
+      }
+      ASSERT_TRUE(Messages);
+      ASSERT_EQ(Messages->size(), 1u);
+      const auto *R = Messages->front().getAsObject();
+      ASSERT_TRUE(R);
+      EXPECT_EQ(R->getInteger("level"), 4);
+      EXPECT_EQ(R->getBoolean("newline"), true);
+      EXPECT_EQ(R->getString("text"), "rate_sample: 1 callbacks suppressed");
+    }
+  }
+  auto Fault = create("time-O2.ko",
+                      Fields + Legacy + R"(,"symbol":"guest_rate_bad_name")");
+  ASSERT_TRUE(bool(Fault)) << llvm::toString(Fault.takeError());
+  auto Stop = llvm::cantFail(Fault->Run->run());
+  EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+  auto Bytes = llvm::cantFail(Fault->Run->readMemory(0x60000000, 20));
+  EXPECT_EQ(read32le(Bytes.data() + 12), 2u);
+  EXPECT_EQ(read32le(Bytes.data() + 16), 1u);
+  EXPECT_FALSE(report(*Fault).getAsObject()->get("printk"));
+  for (auto Layout :
+       {R"({"lock_size":5,"counter":"printed","flags_first":true})",
+        R"({"lock_size":4,"counter":"remaining","flags_first":false})",
+        R"({"lock_size":4,"counter":"unknown","flags_first":false})"}) {
+    auto Invalid = create("time-O2.ko", Fields + Layout);
+    ASSERT_FALSE(bool(Invalid));
+    llvm::consumeError(Invalid.takeError());
+  }
+  auto Missing = create("time-O2.ko", R"(,"ratelimit_layout":)" + Legacy);
+  ASSERT_FALSE(bool(Missing));
+  EXPECT_NE(llvm::toString(Missing.takeError()).find("jiffies"),
+            std::string::npos);
 }
 
 TEST_P(LinuxKernelExecution, TimeRejectsMissingObservationsAndGuestWrites) {
