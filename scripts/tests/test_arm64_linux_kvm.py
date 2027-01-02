@@ -1039,9 +1039,10 @@ def check_vector_state_variants(neverd, folder):
     # Matching the physical registers does not authorize a declaration
     # for the opposite direction, or for an unknown common-kernel ABI.
     swapped = [(hyp[1 - i][0], words, None) for i, (_, words, _) in enumerate(hyp)]
+    unconfirmed = [(name, words, None) for name, words, _ in hyp]
     for version, entries in (("6.12.0-android16-test", swapped),
-                             ("6.10.0-android16-test", hyp),
-                             ("6.12.0-android15-test", hyp)):
+                             ("6.10.0-android16-test", unconfirmed),
+                             ("6.12.0-android15-test", unconfirmed)):
         cases = vector_state_sources(neverd, folder, "unconfirmed-" + version, version, entries)
         for name, _, text in cases:
             assert "naked" in text, text
