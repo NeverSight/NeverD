@@ -544,6 +544,22 @@ struct KernelClocks {
 llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
                                           bool I386);
 
+/// Driver-visible pci_dev state, independent of host PCI resources.
+struct KernelPCIDevice {
+  struct Transaction {
+    std::string Function;
+    uint64_t Device = 0;
+    uint32_t Error = 0;
+    std::optional<uint32_t> ExpectedCount;
+  };
+  static bool handles(llvm::StringRef Name);
+  uint32_t EnableCount = 0, MasterBit = 0;
+  std::vector<Transaction> Transactions;
+  size_t Next = 0, Errors = 0;
+};
+llvm::Expected<KernelPCIDevice> decodePCIDevice(const llvm::json::Value &Input,
+                                                bool I386);
+
 /// One observed device or bus access, including the PCI BIOS result.
 struct PCIConfigTransaction {
   static bool isLookup(llvm::StringRef Name);
@@ -876,6 +892,7 @@ struct KernelServices {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelPCIDevice PCIDevice;
   std::vector<PCIConfigTransaction> PCIConfig;
   size_t NextPCIConfig = 0, PCIReads = 0, PCIErrors = 0, PCILookups = 0;
   std::vector<GPIOTransaction> GPIO;
@@ -985,6 +1002,8 @@ struct KernelServices {
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Error pciDeviceCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                            llvm::StringRef Name, uint64_t Device);
   llvm::Expected<uint64_t> pciConfigCall(ExecutionBackend &CPU,
                                          const IntegerABI &ABI,
                                          llvm::StringRef Name,

@@ -116,3 +116,51 @@ Word guest_pci_lookup(void *device, void *bus) {
     return 4;
   return 42;
 }
+
+extern int pci_enable_device(void *);
+extern int pci_enable_device_mem(void *);
+extern void pci_disable_device(void *);
+extern void pci_set_master(void *);
+extern void pci_clear_master(void *);
+
+struct GuestPCI {
+  unsigned guard;
+  unsigned enables;
+  unsigned status;
+};
+
+Word guest_pci_enable(struct GuestPCI *dev, unsigned mode) {
+  dev->guard = 0x12345678;
+  dev->enables = mode == 2 ? 0x7fffffff : 0;
+  dev->status = 0xa5c35aa5;
+  if (mode == 1) {
+    pci_disable_device(dev);
+    return 6;
+  }
+  if (mode == 2)
+    return pci_enable_device(dev);
+  if (mode == 3) {
+    dev->enables = 1;
+    return pci_enable_device_mem(dev);
+  }
+  if (pci_enable_device_mem(dev) != -16 || dev->enables ||
+      dev->status != 0xa5c35aa5)
+    return 1;
+  if (pci_enable_device(dev) || dev->enables != 1)
+    return 2;
+  pci_set_master(dev);
+  if (dev->status != 0xa5c37aa5 || pci_enable_device_mem(dev) ||
+      dev->enables != 2)
+    return 3;
+  pci_disable_device(dev);
+  if (dev->enables != 1 || dev->status != 0xa5c37aa5)
+    return 4;
+  pci_clear_master(dev);
+  if (dev->status != 0xa5c35aa5)
+    return 5;
+  pci_set_master(dev);
+  pci_disable_device(dev);
+  return !dev->enables && dev->status == 0xa5c35aa5 && dev->guard == 0x12345678
+             ? 42
+             : 7;
+}

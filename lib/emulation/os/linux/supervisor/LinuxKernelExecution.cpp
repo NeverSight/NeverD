@@ -119,6 +119,7 @@ struct Configuration {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelPCIDevice PCIDevice;
   std::vector<PCIConfigTransaction> PCIConfig;
   std::vector<GPIOTransaction> GPIO;
   std::vector<RegmapTransaction> Regmap;
@@ -274,6 +275,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "runtime_pm",
                          "reset_controls",
                          "clocks",
+                         "pci_device",
                          "pci_config",
                          "gpio",
                          "regmap",
@@ -658,6 +660,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "runtime_pm",
                            "reset_controls",
                            "clocks",
+                           "pci_device",
                            "pci_config",
                            "gpio",
                            "regmap",
@@ -747,6 +750,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     if (!Clocks)
       return Clocks.takeError();
     C.Clocks = std::move(*Clocks);
+  }
+  if (const auto *Records = O->get("pci_device")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("pci_device requires a module without kernel_id");
+    auto Device = decodePCIDevice(*Records, I386);
+    if (!Device)
+      return Device.takeError();
+    C.PCIDevice = std::move(*Device);
   }
   if (const auto *Records = O->get("pci_config")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -1589,6 +1600,11 @@ struct Observation {
                               {"prepared", hex(C.Current.Prepared)},
                               {"enabled", hex(C.Current.Enabled)}};
     }
+    if (!Services.PCIDevice.Transactions.empty())
+      O["pci_device"] = j::Object{
+          {"transactions", hex(Services.PCIDevice.Transactions.size())},
+          {"consumed", hex(Services.PCIDevice.Next)},
+          {"errors", hex(Services.PCIDevice.Errors)}};
     if (!Services.PCIConfig.empty())
       O["pci_config"] =
           j::Object{{"transactions", hex(Services.PCIConfig.size())},
@@ -1907,6 +1923,7 @@ public:
     State->Services.RuntimePM = std::move(Config.RuntimePM);
     State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
+    State->Services.PCIDevice = std::move(Config.PCIDevice);
     State->Services.PCIConfig = std::move(Config.PCIConfig);
     State->Services.GPIO = std::move(Config.GPIO);
     State->Services.Regmap = std::move(Config.Regmap);

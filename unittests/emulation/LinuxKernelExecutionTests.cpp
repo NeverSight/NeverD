@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkPCIEnable();
   void checkPCICapabilities();
   void checkPCIMappings();
   void checkPCIConfig();
@@ -6839,6 +6840,85 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, PCIEnableReferencesShareGuestState) {
+  checkPCIEnable();
+}
+TEST_P(LinuxI386Execution, PCIEnableReferencesShareGuestState) {
+  checkPCIEnable();
+}
+
+void LinuxKernelExecution::checkPCIEnable() {
+  auto Fields = [](unsigned Mode, const std::string &Rows, unsigned Bit = 77) {
+    return R"(,"symbol":"guest_pci_enable","heap":{"size":4096,"fill":0},"arguments":["0x60000100",)" +
+           std::to_string(Mode) +
+           R"(],"pci_device":{"layout":{"enable_cnt":4,"is_busmaster_bit":)" +
+           std::to_string(Bit) + R"(},"transactions":[)" + Rows + "]}";
+  };
+  const std::string Rows = R"(
+    {"op":"pci_enable_device_mem","device":"0x60000100","count":0,"errno":16},
+    {"op":"pci_enable_device","device":"0x60000100","count":0},
+    {"op":"pci_set_master","device":"0x60000100","count":1},
+    {"op":"pci_enable_device_mem","device":"0x60000100","count":1},
+    {"op":"pci_disable_device","device":"0x60000100","count":2},
+    {"op":"pci_clear_master","device":"0x60000100","count":1},
+    {"op":"pci_set_master","device":"0x60000100","count":1},
+    {"op":"pci_disable_device","device":"0x60000100","count":1})";
+  for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+    auto Scene = create(File, Fields(0, Rows));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    const auto *State = Root.getObject("pci_device");
+    ASSERT_TRUE(State);
+    EXPECT_EQ(State->getString("consumed"), "0x8");
+    EXPECT_EQ(State->getString("errors"), "0x1");
+  }
+  auto Reject = [&](unsigned Mode, const char *Row, const char *Message) {
+    auto Scene = create("pci_config-O2.ko", Fields(Mode, Row));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Message), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(
+        Snapshot.getAsObject()->getObject("pci_device")->getString("consumed"),
+        "0x0");
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000104, 8));
+    EXPECT_EQ(llvm::support::endian::read32le(Bytes.data()), Mode == 2
+                                                                 ? 0x7fffffffu
+                                                             : Mode == 3 ? 1u
+                                                                         : 0u);
+    EXPECT_EQ(llvm::support::endian::read32le(Bytes.data() + 4), 0xa5c35aa5u);
+  };
+  Reject(1, R"({"op":"pci_disable_device","device":"0x60000100"})",
+         "unbalanced");
+  Reject(2, R"({"op":"pci_enable_device","device":"0x60000100"})", "overflow");
+  Reject(3, R"({"op":"pci_enable_device_mem","device":"0x60000100","errno":5})",
+         "repeated");
+  Reject(0, R"({"op":"pci_enable_device_mem","device":"0x60000100","count":1})",
+         "count");
+  Reject(0, R"({"op":"pci_enable_device_mem","device":"0x60000200"})",
+         "target");
+  for (unsigned Bit : {32u, 63u, 524288u}) {
+    auto Bad = create("pci_config-O2.ko", Fields(0, Rows, Bit));
+    ASSERT_FALSE(bool(Bad)) << Bit;
+    llvm::consumeError(Bad.takeError());
+  }
+  for (auto Row :
+       {R"({"op":"pci_enable_device","device":1})",
+        R"({"op":"pci_disable_device","device":4,"errno":22})",
+        R"({"op":"pci_enable_device","device":4,"count":2,"errno":22})",
+        R"({"op":"pci_set_master","device":4,"count":"0x80000000"})"}) {
+    auto Bad = create("pci_config-O2.ko", Fields(0, Row));
+    ASSERT_FALSE(bool(Bad)) << Row;
+    llvm::consumeError(Bad.takeError());
   }
 }
 

@@ -1564,6 +1564,43 @@ def check_clocks(arch, spec):
             live[clock] = owner, prepared, enabled, auto_p, auto_e
 
 
+def pci_device_span(layout):
+    if not isinstance(layout, dict) or layout.keys() != {"enable_cnt", "is_busmaster_bit"}:
+        raise ValueError("pci_device requires a pci_dev layout")
+    count = guest_unsigned(layout["enable_cnt"])
+    bit = guest_unsigned(layout["is_busmaster_bit"])
+    if (count is None or count > 65532 or count % 4 or bit is None or
+            bit >= 65536 * 8 or bit // 32 == count // 4):
+        raise ValueError("invalid or overlapping pci_device fields")
+    return max(count + 3, bit // 8)
+
+
+def check_pci_device(arch, policy, *, infer=False):
+    if not isinstance(policy, dict) or set(policy) - {"layout", "transactions"}:
+        raise ValueError("expected a pci_device object")
+    end = 0 if infer and "layout" not in policy else pci_device_span(policy.get("layout"))
+    maximum = (1 << (32 if arch == "x86" else 64)) - 4096 - end
+    rows = policy.get("transactions")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("pci_device requires 1 to 4096 transactions")
+    enables = ("pci_enable_device", "pci_enable_device_mem")
+    ops = set()
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or set(row) - {"op", "device", "count", "errno"}:
+            raise ValueError(f"invalid pci_device transaction {i}")
+        op = row.get("op")
+        device = guest_unsigned(row.get("device"))
+        count = guest_unsigned(row.get("count", 0))
+        error = guest_unsigned(row.get("errno", 0))
+        if (op not in enables + ("pci_disable_device", "pci_set_master", "pci_clear_master") or
+                device is None or not 0 < device <= maximum or device % 4 or
+                count is None or count > 0x7fffffff or
+                ("errno" in row and (op not in enables or count or error is None or not 1 <= error <= 4095))):
+            raise ValueError(f"invalid pci_device transaction {i}")
+        ops.add(op)
+    return sorted(ops)
+
+
 def check_pci_config(arch, rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
         raise ValueError("pci_config requires 1 to 4096 transactions")
@@ -2772,6 +2809,8 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
         requested.append("device")
     if "ratelimit_state" in names:
         requested.extend(RATELIMIT_TYPES)
+    if "pci_dev" in names:
+        requested.extend(("pci_dev", "atomic_t"))
     if "dev_pm_info" in names:
         requested.extend(RUNTIME_PM_TYPES)
         if "usb_interface" in names:
@@ -2802,7 +2841,7 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
         if "rwlock_layout" in environment:
             requested.extend(RWLOCK_TYPES)
     if set(names).difference(fixed, requested) or (module_btf and not requested):
-        raise ValueError("i386 driver BTF supports locks, runtime PM, device names, TTYs, USB requests, regulator groups, timers and deferred work")
+        raise ValueError("i386 driver BTF supports locks, PCI devices, runtime PM, device names, TTYs, USB requests, regulator groups, timers and deferred work")
     return list(dict.fromkeys(requested))
 
 
@@ -2944,11 +2983,11 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
                 character, objects, fixed_objects, cache_args, platform_calls, transport_calls, irq_calls,
                 generic_netlink, pv_query, serial_driver, urb, regulators, power, "ratelimit_layout" in env,
-                "device_name_layout" in env, "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
+                "pci_device" in env, "device_name_layout" in env, "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
             raise ValueError("--driver-layouts requires deferred_work, module_timers, xarray_mark_shift, x86_cpu, "
                              "pv_cpuid, genl_family, uart_driver, usb_urb_size, regulator_bulk, runtime_pm, ratelimit_layout, "
-                             "device_name_layout, rwsem_layout, mutex_layout, rwlock_layout, "
+                             "pci_device, device_name_layout, rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
                              "io_region, irq_action, rhashtable, net_device, "
                              "pernet_device, pernet_subsys, "
@@ -2980,6 +3019,10 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         direct(("uart_register_driver",), "expected one direct uart_register_driver import")
         if arch != "x86":
             names.append("uart_driver")
+    if "pci_device" in env:
+        for op in check_pci_device(arch, env["pci_device"], infer=True):
+            direct((op,), f"expected a direct {op} import")
+        names.extend(("pci_dev", "atomic_t"))
     if "device_name_layout" in env:
         direct(("dev_driver_string",), "expected a direct dev_driver_string import")
         names.append("device")
@@ -3322,6 +3365,25 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         require_field(field, name, start, width, spelling)
         return start
 
+    if "pci_dev" in names:
+        dev = struct("pci_dev", 4 if i386 else 8)
+        check_queue_struct(records, "atomic_t", 4, [("counter", 0, 4, "int32_t")])
+        count = offset(dev, "enable_cnt", 4, "struct atomic_t", 4)
+        flags = [m for m in dev["members"] if m["name"] == "is_busmaster"]
+        if len(flags) != 1:
+            raise ValueError("expected one pci_dev is_busmaster flag")
+        flag = flags[0]
+        pos = flag.get("offset")
+        bit = flag.get("bitOffset")
+        if (type(pos) is not int or not 0 <= pos <= dev["size"] - 4 or
+                flag.get("kind") != "bitfield" or flag.get("type") != "uint32_t" or
+                flag.get("size") != 4 or flag.get("bitWidth") != 1 or
+                flag.get("storageOffset") != pos or type(bit) is not int or
+                not pos * 8 <= bit < pos * 8 + 32):
+            raise ValueError("unsupported pci_dev is_busmaster bitfield")
+        layout = dict(enable_cnt=count, is_busmaster_bit=bit)
+        pci_device_span(layout)
+        layouts["pci_device"] = layout
     if device_names:
         word = 4 if i386 else 8
         dev = struct("device", word)
@@ -4263,7 +4325,7 @@ def check_linked_options(env, target, kernel_id):
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
                 "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
-                "pci_config", "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
+                "pci_device", "pci_config", "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
             raise ValueError(f"{key} requires a module without kernel_id")
@@ -4411,7 +4473,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "pci_config", "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
+                     "pci_device", "pci_config", "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "skb_allocator", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -4509,12 +4571,12 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
             driver_fields = ("xarray_mark_shift", "deferred_work", "x86_cpu", "module_timers",
-                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "runtime_pm", "ratelimit_layout", "device_name_layout", "mutex_layout", "rwlock_layout")
+                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "pci_device", "runtime_pm", "ratelimit_layout", "device_name_layout", "mutex_layout", "rwlock_layout")
             if (gki_from_image or
                     (driver_reader and (not driver_objects or
                                         not registrations and not any(k in env for k in driver_fields)))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, usb_urb_size, regulator_bulk, runtime_pm, ratelimit_layout, device_name_layout, x86_cpu, rwsem_layout, "
+                                 "deferred work, module timers, usb_urb_size, regulator_bulk, pci_device, runtime_pm, ratelimit_layout, device_name_layout, x86_cpu, rwsem_layout, "
                                  "mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
@@ -4566,7 +4628,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout", "skb_allocator",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "pci_config", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
+                       "usb_urb_size", "pci_device", "pci_config", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -4772,6 +4834,14 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             check_ratelimit_layout(env["ratelimit_layout"])
             if selected is not None and env["ratelimit_layout"] != selected.get("ratelimit_layout"):
                 raise ValueError("kernel BTF conflicts with ratelimit_layout")
+        if "pci_device" in env:
+            pci = env["pci_device"]
+            if selected is not None:
+                expected = selected.get("pci_device")
+                if not isinstance(pci, dict) or not expected or pci.get("layout", expected) != expected:
+                    raise ValueError("kernel BTF conflicts with pci_device")
+                pci["layout"] = expected
+            check_pci_device(arch, pci)
         if "runtime_pm" in env:
             pm = env["runtime_pm"]
             if selected is not None:

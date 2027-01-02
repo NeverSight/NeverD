@@ -8835,6 +8835,63 @@ The `pci_config` report includes `transactions`, `consumed`, `reads`,
 execution before consuming the row. Each read uses its own observation.
 Writes do not change future rows. The model performs no host PCI access.
 
+### Track PCI device enables and bus mastering
+
+Use `pci_device` with a standalone module on i386, x86-64 or arm64.
+Each transaction matches one helper and one aligned `struct pci_dev *`
+in guest memory. Bind `pci_config-O2.ko` as `core` for this example.
+The fixture initializes a small test object and returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_pci_enable",
+    "heap": {"size": 4096, "fill": 0},
+    "arguments": ["0x60000100", 0],
+    "pci_device": {
+      "layout": {"enable_cnt": 4, "is_busmaster_bit": 77},
+      "transactions": [
+        {"op": "pci_enable_device_mem", "device": "0x60000100", "count": 0, "errno": 16},
+        {"op": "pci_enable_device", "device": "0x60000100", "count": 0},
+        {"op": "pci_set_master", "device": "0x60000100", "count": 1},
+        {"op": "pci_enable_device_mem", "device": "0x60000100", "count": 1},
+        {"op": "pci_disable_device", "device": "0x60000100", "count": 2},
+        {"op": "pci_clear_master", "device": "0x60000100", "count": 1},
+        {"op": "pci_set_master", "device": "0x60000100", "count": 1},
+        {"op": "pci_disable_device", "device": "0x60000100", "count": 1}
+      ]
+    }
+  }
+}
+```
+
+For a real module, supply the **byte** offset of `enable_cnt` and the
+absolute **bit** offset of `is_busmaster` from the start of `pci_dev`.
+The count is an aligned 32-bit atomic integer. Both fields must be
+disjoint and fit in the first 64 KiB. With `--driver-layouts` omit
+`layout` to infer these fields from BTF. The script checks each named
+import and rejects conflicting offsets.
+
+- Initialize guest memory before entry. Optional `count` checks the
+  reference count **before** that call. Inline checks use the same bytes.
+- [Enabling](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L2002-L2062)
+  with `pci_enable_device` or `pci_enable_device_mem` increments the
+  count. On the first enable only, an observed `errno` of 1 through
+  4095 returns its negative and leaves both fields unchanged.
+- [Disabling](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L2128-L2139)
+  decrements the count. Only the last disable clears the master bit.
+  [Setting or clearing the bit](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L4017-L4089)
+  leaves the count and neighboring flags intact.
+
+The `pci_device` report gives `transactions`, `consumed` and `errors`.
+An observed failed enable counts as consumed. Mismatch, overflow and
+unbalanced disable stop execution before changing the device. The
+model covers these two driver-visible fields only. It performs no
+bridge, power, DMA or host configuration operations.
+
 ### Find a PCI capability
 
 Place [PCI capability lookups](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L431-L576)

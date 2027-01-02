@@ -5087,6 +5087,51 @@ class ModuleImageTests(unittest.TestCase):
                     module_options(kernel, module, {"environment": {
                         "clocks": dict(clocks, initial=invalid)}})
 
+    def test_pci_enable_count_and_bus_master_bit_share_guest_state(self):
+        flag = dict(kind="bitfield", name="is_busmaster", type="uint32_t", size=4,
+                    offset=8, storageOffset=8, bitOffset=77, bitWidth=1)
+        count = dict(kind="field", name="enable_cnt", type="struct atomic_t", size=4, offset=16, bitOffset=128)
+        counter = dict(kind="field", name="counter", type="int32_t", size=4, offset=0, bitOffset=0)
+        types = [dict(name="pci_dev", size=32, kind="struct", defined=True, origin="btf", members=[flag, count]),
+                 dict(name="atomic_t", size=4, kind="struct", defined=True, origin="btf", members=[counter])]
+        layout = dict(enable_cnt=16, is_busmaster_bit=77)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            first = dict(op="pci_enable_device_mem", device="0x60000000", count=0, errno=16)
+            rows = [first] + [dict(op=op, device=first["device"]) for op in
+                              ("pci_enable_device", "pci_set_master", "pci_clear_master", "pci_disable_device")]
+            env = dict(pci_device=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=r["op"], kind="function", branches=1) for r in rows])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(names), {"pci_dev", "atomic_t"})
+            self.assertEqual(set(driver_btf_types(names, arch)), set(names))
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=table["imports"][:-1]))
+            with self.assertRaisesRegex(ValueError, "layout"):
+                module_options(kernel, module, {"environment": env})
+            selected = driver_layouts(types, names, i386=arch == "x86")
+            self.assertEqual(selected["pci_device"], layout)
+            query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
+            ready = module_options(kernel, module, {"environment": env}, **query)
+            self.assertEqual(ready["environment"]["pci_device"]["layout"], layout)
+            for bad in (dict(flag, bitOffset=96), dict(flag, bitWidth=2), dict(flag, storageOffset=4)):
+                with self.assertRaisesRegex(ValueError, "is_busmaster"):
+                    driver_layouts([dict(types[0], members=[bad, count]), types[1]], names, i386=arch == "x86")
+            conflict = dict(pci_device=dict(layout=dict(layout, enable_cnt=12), transactions=rows))
+            with self.assertRaisesRegex(ValueError, "conflicts"):
+                module_options(kernel, module, {"environment": conflict}, **query)
+            for bad in (dict(first, count=1), dict(first, count=-1), dict(first, errno=4096),
+                        dict(first, op="pci_disable_device"), dict(first, op="pci_unknown"),
+                        dict(first, device=7), dict(first, status=0), dict(first, errno=0),
+                        dict(first, device=(1 << (32 if arch == "x86" else 64)) - 4096)):
+                with self.assertRaisesRegex(ValueError, "pci_device"):
+                    module_options(kernel, module, {"environment": dict(pci_device=dict(layout=layout, transactions=[bad]))})
+            for bad in (dict(layout, enable_cnt=8), dict(layout, enable_cnt=17),
+                        dict(layout, is_busmaster_bit=524288)):
+                with self.assertRaisesRegex(ValueError, "pci_device"):
+                    module_options(kernel, module, {"environment": dict(pci_device=dict(layout=bad, transactions=rows))})
+
     def test_pci_capability_positions_match_standard_and_extended_layouts(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

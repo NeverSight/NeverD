@@ -5047,6 +5047,44 @@ python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
 
 报告 `pci_config` 包含 `transactions`、`consumed`、`reads`、`writes` 和 `errors`。调用不匹配或目标不可写时，在消费该行前停止。每次读取以对应的记录为准，写入不会修改后续记录。整个过程不访问宿主 PCI 设备。
 
+### 跟踪 PCI 设备启用计数与总线主控位
+
+在 i386、x86-64 或 arm64 的独立模块中配置 `pci_device`。每条记录匹配一次调用及一个按 4 字节对齐的来宾 `struct pci_dev *`。将 `pci_config-O2.ko` 绑定为 `core`，以下示例会初始化一个小型测试对象，最终返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_pci_enable",
+    "heap": {"size": 4096, "fill": 0},
+    "arguments": ["0x60000100", 0],
+    "pci_device": {
+      "layout": {"enable_cnt": 4, "is_busmaster_bit": 77},
+      "transactions": [
+        {"op": "pci_enable_device_mem", "device": "0x60000100", "count": 0, "errno": 16},
+        {"op": "pci_enable_device", "device": "0x60000100", "count": 0},
+        {"op": "pci_set_master", "device": "0x60000100", "count": 1},
+        {"op": "pci_enable_device_mem", "device": "0x60000100", "count": 1},
+        {"op": "pci_disable_device", "device": "0x60000100", "count": 2},
+        {"op": "pci_clear_master", "device": "0x60000100", "count": 1},
+        {"op": "pci_set_master", "device": "0x60000100", "count": 1},
+        {"op": "pci_disable_device", "device": "0x60000100", "count": 1}
+      ]
+    }
+  }
+}
+```
+
+真实模块需要指定 `enable_cnt` 的**字节**偏移和 `is_busmaster` 相对于 `pci_dev` 起点的**位**偏移。计数是按 4 字节对齐的 32 位原子整数。两个字段不得重叠，且应位于前 64 KiB 内。用 `--driver-layouts` 时可以省略 `layout`，由脚本从 BTF 推导。脚本会核对各函数的直接导入并拒绝冲突的偏移。
+
+- 入口执行前初始化设备内存。可选的 `count` 核对本次调用前的引用计数。内联代码和导入函数读取同一份数据。
+- [启用设备](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L2002-L2062)的 `pci_enable_device` 和 `pci_enable_device_mem` 递增计数。只在首次启用时可给出 1 至 4095 的 `errno`，函数返回其负值，两个字段都保持原值。
+- [关闭设备](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L2128-L2139)递减计数，最后一次关闭才清除主控位。[设置或清除主控位](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L4017-L4089)保留计数和相邻标志。
+
+`pci_device` 报告包含 `transactions`、`consumed` 和 `errors`。预设的启用失败仍会消费记录。调用不匹配、计数溢出或未启用就关闭时，执行会在修改设备前停止。仅模拟驱动可见的这两个字段，不执行桥接、电源、DMA 或宿主配置操作。
+
 ### 查找 PCI 能力
 
 将 [PCI 能力查找](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L431-L576)与配置读写按调用顺序放在同一份 `pci_config` 中。将 `pci_config-O2.ko` 绑定为 `core`，下面的入口完成七次查找和一次字节读取后返回 `0x2A`。
