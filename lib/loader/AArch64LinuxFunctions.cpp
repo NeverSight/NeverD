@@ -1930,6 +1930,7 @@ struct TableExtent {
   llvm::SmallVector<std::pair<uint64_t, uint64_t>, 2> Guards;
   llvm::SmallVector<uint64_t, 16> Targets;
   llvm::SmallVector<uint64_t, 2> Markers;
+  llvm::SmallVector<uint64_t, 2> SelectorTargets;
   uint64_t Size = 0;
 
   explicit TableExtent(llvm::ArrayRef<std::pair<va_t, va_t>> Patches)
@@ -1939,6 +1940,7 @@ struct TableExtent {
     Guards.clear();
     Targets.clear();
     Markers.clear();
+    SelectorTargets.clear();
     Size = 0;
   }
 
@@ -1951,6 +1953,12 @@ struct TableExtent {
       std::fill(Marks.begin() + Begin / 4 + 1, Marks.begin() + Last / 4 + 1, 1);
     for (auto Target : Targets)
       if (Marks[Target / 4])
+        return false;
+    // A boot-time selector is an edge the bytes do not show. Apply the
+    // same rule as to a visible branch: control may not enter the
+    // guarded sequence past its index definition or range check.
+    for (auto Target : SelectorTargets)
+      if (Target / 4 < Marks.size() && Marks[Target / 4])
         return false;
     for (size_t I = 0; I < Marks.size(); ++I) {
       const auto Word = readLE<uint32_t>(Body + I * 4);
@@ -2346,6 +2354,9 @@ bool localDispatch(const ExtentEvidence &E, TableExtent &Table,
         E.Image.DataInCode.contains(Start + I))
       return false;
   Table.Guards.emplace_back(Begin, Offset);
+  for (const auto &P : Sites)
+    if (P.Target != InvalidVA && P.Target >= Start && P.Target < Start + Size)
+      Table.SelectorTargets.push_back(P.Target - Start);
   bool Distinct = false;
   uint64_t First = 0;
   for (unsigned I = 0; I < Count; ++I) {
@@ -2506,10 +2517,16 @@ void walkExtent(const ExtentEvidence &E, const ExtentEvidence::Interval &Region,
       Probe.Addr = S.Addr;
       Probe.IsFunc = S.IsFunc;
       ExtentWalk Scratch;
+      // The probe needs the same table machinery as the real walk: a
+      // switch dispatch closes tight through Table.Size rather than
+      // through the walked symbol size.
+      TableExtent ProbeTable(Table ? Table->Patches
+                                   : llvm::ArrayRef<std::pair<va_t, va_t>>{});
       walkExtent<ExtentLayout::Plain>(E, {}, Probe, Limit, Boundary, false,
-                                      Scratch, nullptr, nullptr,
-                                      AllowZeroFiller);
-      LooseSpan = Probe.Size != OwnedSpan;
+                                      Scratch, Table ? &ProbeTable : nullptr,
+                                      nullptr, AllowZeroFiller);
+      LooseSpan =
+          Probe.Size != OwnedSpan && ProbeTable.Size != OwnedSpan;
     }
     if (!LooseSpan)
       S.Size = 0;
