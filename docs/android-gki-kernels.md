@@ -196,6 +196,13 @@ require all `GFP_KERNEL` bits for fallback.
 and the 6.1 through 6.18 pins require `__GFP_DIRECT_RECLAIM`.
 Omit `heap.kvmalloc_requires_gfp_kernel` when selecting a GKI.
 
+When `driver_policy.debugfs` is `"off"`, both 5.10 branches return a dentry
+from [`debugfs_create_bool`](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/debugfs/file.c#888)
+and [`debugfs_create_ulong`](https://android.googlesource.com/kernel/common/+/b9c8cb19d426ec591e0a34dcc2d8638147e4ebc1/fs/debugfs/file.c#623).
+Disabled creation returns an error pointer. From 5.15 both
+[functions return void](https://android.googlesource.com/kernel/common/+/0b6028f1f30da3c2143bb40eee912c4974108e5c/fs/debugfs/file.c#614).
+Omit `driver_policy.debugfs_bool_ulong_dentry` when selecting a GKI.
+
 The same selection sets the initial timeout for [recorded `msleep` and
 `msleep_interruptible` calls](linux-kernel.md#replay-driver-delays).
 Omit `msleep_extra_tick` when selecting a GKI. Through 6.6 the timeout

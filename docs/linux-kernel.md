@@ -6913,6 +6913,13 @@ to the guest and do not change the host’s boot configuration.
   accepts null and error pointers even without this option. A live
   entry cannot be removed in this mode. No filesystem is created.
 
+With `"debugfs":"off"`, `debugfs_create_bool` and `debugfs_create_ulong`
+follow the [selected GKI](android-gki-kernels.md). On both 5.10 branches
+they return `ERR_PTR(-EPERM)`. From 5.15 they return `void`. With no GKI,
+the default remains `void`. Set `driver_policy.debugfs_bool_ulong_dentry`
+to `true` for a build with the older prototypes. The flag requires disabled
+debugfs and cannot be combined with a GKI label.
+
 ### Match guest DMI identifiers
 
 Bind `X64-dmi-O2.ko` or `AArch64-dmi-O2.ko` as `demo`. The function

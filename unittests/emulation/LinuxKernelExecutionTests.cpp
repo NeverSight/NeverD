@@ -5093,6 +5093,39 @@ TEST_P(LinuxKernelExecution, DriverPolicyObservesDisabledDebugFS) {
 }
 
 void LinuxKernelExecution::checkDisabledDebugFS() {
+  auto Check = [&](const char *File, std::string Fields, bool Legacy) {
+    SCOPED_TRACE(Fields);
+    auto Scene =
+        create(File, R"(,"symbol":"guest_debugfs_value_abi","arguments":[)" +
+                         std::to_string(Legacy) + "]," + Fields);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *Policy = O.getObject("driver_policy");
+    ASSERT_TRUE(Policy);
+    EXPECT_EQ(Policy->getBoolean("debugfs_bool_ulong_dentry"), Legacy);
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("debugfs_create_bool"), "0x1");
+    EXPECT_EQ(Calls->getString("debugfs_create_ulong"), "0x1");
+  };
+  const std::string Off = R"("driver_policy":{"debugfs":"off")";
+  for (auto File : {"drivers-O0.ko", "drivers-O2.ko"}) {
+    for (bool Legacy : {false, true})
+      Check(File,
+            Off + R"(,"debugfs_bool_ulong_dentry":)" +
+                (Legacy ? "true}" : "false}"),
+            Legacy);
+    if (GetParam().ISA != GuestArchitecture::X86)
+      for (auto GKI : {"android12-5.10", "android13-5.10", "android13-5.15",
+                       "android14-5.15", "android14-6.1", "android15-6.6",
+                       "android16-6.12", "android17-6.18"})
+        Check(File, Off + R"(},"gki":")" + GKI + "\"",
+              llvm::StringRef(GKI).ends_with("5.10"));
+  }
   for (auto Fixture : {"drivers-O0.ko", "drivers-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene = create(
@@ -5130,6 +5163,22 @@ TEST_P(LinuxKernelExecution, DriverPolicyDoesNotAssumeDebugFSState) {
 }
 
 void LinuxKernelExecution::checkDebugFSErrors() {
+  for (
+      const auto *Fields :
+      {R"(,"driver_policy":{"debugfs_bool_ulong_dentry":false})",
+       R"(,"driver_policy":{"debugfs":"off","debugfs_bool_ulong_dentry":1})",
+       R"(,"driver_policy":{"debugfs":"off","debugfs_bool_ulong_dentry":true},"gki":"android13-5.10")"}) {
+    if (GetParam().ISA == GuestArchitecture::X86 &&
+        llvm::StringRef(Fields).contains("gki"))
+      continue;
+    auto Scene =
+        create("drivers-O2.ko",
+               std::string(R"(,"symbol":"guest_debugfs_disabled")") + Fields);
+    ASSERT_FALSE(bool(Scene));
+    EXPECT_NE(
+        llvm::toString(Scene.takeError()).find("debugfs_bool_ulong_dentry"),
+        std::string::npos);
+  }
   for (auto [Mode, Error] :
        {std::pair{0, "unmodeled kernel import: debugfs_initialized"},
         std::pair{1, "cannot release a live entry"},

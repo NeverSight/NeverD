@@ -164,7 +164,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       llvm::StringSwitch<bool>(Name.drop_front(DebugFSPrefix.size()))
           .Cases({"u8", "u16", "u32", "u64", "x8", "x16", "x32", "x64"}, true)
           .Cases({"size_t", "atomic_t", "str", "regset32", "u32_array", "bool",
-                  "file_size"},
+                  "ulong", "file_size"},
                  true)
           .Default(false);
   const bool BitmapCall = bitmapHelper(Name);
@@ -683,8 +683,12 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       const auto Type = Args[1] & 0170000;
       if (Type && Type != 0100000)
         return failure("debugfs file mode requires a regular file");
-      if (DebugFSValue)
+      if (DebugFSValue) {
+        if ((Name == "debugfs_create_bool" || Name == "debugfs_create_ulong") &&
+            DriverPolicy->DebugFSBoolULongDentry.value_or(false))
+          return Return(uint64_t(-1));
         return llvm::Error::success();
+      }
       return Return(uint64_t(-1));
     }
   }
