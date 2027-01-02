@@ -776,6 +776,29 @@ i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参�
 
 [动态调试接口](https://github.com/torvalds/linux/blob/v6.1/lib/dynamic_debug.c) `__dynamic_pr_debug` 和 `__dynamic_dev_dbg` 会把正文记为 7 级，并保留调用方的非零 `debug_descriptor` 地址。设备接口还会记录 `device`，包括空设备。仅在来宾代码实际进入日志分支时记录，不修改静态键、不读取描述符标志，也不合成源文件、驱动或任务前缀。
 
+### 核对限流日志
+
+在 i386、x86-64 或 arm64 上把 `time-O2.ko` 绑定为 `demo`。测试函数跨越时钟回绕点调用两次 `___ratelimit`，成功时返回 42，`printk` 中出现一条级别 4 的 `rate_sample: 1 callbacks suppressed`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_rate_printed",
+    "cpu": {"backend": "unicorn"},
+    "arguments": ["0x60000000"],
+    "heap": {"size": 4096, "fill": 0},
+    "jiffies": 3,
+    "ratelimit_layout": {"lock_size": 4, "flags_first": false, "counter": "printed"}
+  }
+}
+```
+
+模块直接调用该函数时，可填 `"ratelimit_layout": "btf"`，用 `prepare_linux_kernel.py --driver-layouts` 从匹配的 BTF 提取布局。报告会回显实际采用的布局。手填时，`lock_size` 是原始自旋锁的字节数。分别核对 `flags` 是否排在 `begin` 前，以及内核使用[已打印次数](https://github.com/torvalds/linux/blob/v6.12/lib/ratelimit.c)还是[剩余额度](https://github.com/torvalds/linux/blob/v6.18/lib/ratelimit.c)。后者用 `"counter": "remaining"`，要求 `"flags_first": true` 和原子计数器。
+
+每个来宾状态独立计数。恰好到期时仍沿用原窗口，超过期限才重置。启用释放时汇报的标志后，抑制次数留给调用者处理。锁忙时无法刷新窗口，只有原子计数布局能继续消耗可用额度或增加抑制次数。需配置 `jiffies`，计数器限非负有符号整数，锁需内嵌 qspinlock。模型只处理单个调用者，保留锁的调试字段，日志留在本次执行的报告中，不执行锁依赖检查或后台控制台写入。
+
 ### 检查网络设备日志
 
 在 i386、x86-64 和 arm64 上将 `device-O2.ko` 绑定为 `core`，用 `arguments` 为 `["0x1230", 0]` 的配置执行 `guest_net_log`。该样例返回 42，记录 9 条消息。[网络设备日志接口](https://github.com/torvalds/linux/blob/v6.12/net/core/dev.c#L11087-L11143)在 `printk` 行中写入 `net_device`，保留原始 `struct net_device *`，包括空指针。`device` 字段仍用于 `struct device *`。消息只记录驱动提供的正文，省去未知的接口名称和注册状态。

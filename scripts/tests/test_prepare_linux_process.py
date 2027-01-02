@@ -4453,6 +4453,75 @@ class ModuleImageTests(unittest.TestCase):
                 with self.subTest(arch=arch, rows=invalid), self.assertRaisesRegex(ValueError, "runtime_pm"):
                     module_options(kernel, module, {"environment": spec})
 
+    def test_ratelimit_layout_tracks_lock_width_and_counter_generation(self):
+        def field(name, offset, size, spelling):
+            return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,
+                        size=size, type=spelling)
+
+        def record(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        def alias(name, target, size):
+            return dict(name=name, size=size, kind="typedef", origin="btf", target="struct " + target)
+
+        for arch in ("x86", "x86_64", "aarch64"):
+            word = 4 if arch == "x86" else 8
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            env = dict(ratelimit_layout="btf", jiffies=3)
+            table = dict(arch=arch, imports=[dict(name="___ratelimit", kind="function", branches=2)])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(kernel_cli.driver_btf_types(names, arch)), set(kernel_cli.RATELIMIT_TYPES))
+            with self.assertRaisesRegex(ValueError, "direct ___ratelimit"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            for lock, first, left in ((4, False, False), (4, True, False), (4, True, True),
+                                      (64, False, False), (64, True, False), (64, True, True)):
+                layout = dict(lock_size=lock, flags_first=first, counter="remaining" if left else "printed")
+                if lock == 4:
+                    begin = 20 if word == 4 and not first else 24
+                else:
+                    begin = 80 if not first else 84 if word == 4 else 88
+                size = begin + word * (1 if first else 2)
+                width = 4 if first else word
+                flags = field("flags", lock + 16 if first else begin + word, width, f"uint{8 * width}_t")
+                counter = field("rs_n_left" if left else "printed", lock + 8, 4,
+                                "struct atomic_t" if left else "int32_t")
+                state = record("ratelimit_state", size, field("lock", 0, lock, "raw_spinlock_t"),
+                               field("interval", lock, 4, "int32_t"), field("burst", lock + 4, 4, "int32_t"),
+                               counter, field("missed", lock + 12, 4, counter["type"]),
+                               field("begin", begin, word, f"uint{8 * word}_t"), flags)
+                types = [state, alias("raw_spinlock_t", "raw_spinlock", lock),
+                         record("raw_spinlock", lock, field("raw_lock", 0, 4, "arch_spinlock_t")),
+                         alias("arch_spinlock_t", "qspinlock", 4),
+                         record("qspinlock", 4, field("locked", 0, 1, "u8"), field("pending", 1, 1, "u8"),
+                                field("tail", 2, 2, "u16")),
+                         record("atomic_t", 4, field("counter", 0, 4, "int32_t"))]
+
+                def select():
+                    return driver_layouts(types, names, i386=word == 4)
+
+                self.assertEqual(select(), {"ratelimit_layout": layout})
+                prepared = module_options(kernel, module, {"environment": env}, driver_reader=select,
+                                          driver_objects=lambda _: None)
+                self.assertEqual(prepared["environment"]["ratelimit_layout"], layout)
+                mismatch = dict(env, ratelimit_layout=dict(layout, lock_size=12))
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    module_options(kernel, module, {"environment": mismatch}, driver_reader=select,
+                                   driver_objects=lambda _: None)
+                for item, key, bad in ((flags, "offset", lock), (counter, "type", "uint16_t"),
+                                       (types[2], "size", 0), (types[4]["members"][0], "offset", 1)):
+                    original = item[key]
+                    item[key] = bad
+                    with self.assertRaises(ValueError):
+                        select()
+                    item[key] = original
+            with self.assertRaisesRegex(ValueError, "requires jiffies"):
+                module_options(kernel, module, {"environment": dict(ratelimit_layout=layout)})
+            for update in (dict(lock_size=0), dict(lock_size=6), dict(lock_size=260), dict(extra=True),
+                           dict(counter="unknown"), dict(flags_first=1), dict(flags_first=False)):
+                with self.assertRaises(ValueError):
+                    kernel_cli.check_ratelimit_layout(dict(layout, **update))
+
     def test_usb_runtime_pm_layout_and_transactions(self):
         def field(name, offset, size, spelling, **extra):
             return dict(kind="field", name=name, offset=offset, bitOffset=offset * 8,

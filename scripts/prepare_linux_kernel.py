@@ -1080,6 +1080,55 @@ def check_regulators(arch, spec):
         require(row.keys() <= allowed)
 
 
+RATELIMIT_TYPES = ("ratelimit_state", "raw_spinlock_t", "raw_spinlock",
+                   "arch_spinlock_t", "qspinlock", "atomic_t")
+
+
+def check_ratelimit_layout(layout):
+    if not isinstance(layout, dict) or set(layout) != {"lock_size", "counter", "flags_first"}:
+        raise ValueError("expected ratelimit_layout with lock_size, counter and flags_first")
+    size = guest_unsigned(layout["lock_size"])
+    first = layout["flags_first"]
+    if (not size or size > 256 or size % 4 or type(first) is not bool or
+            layout["counter"] not in ("printed", "remaining") or
+            (layout["counter"] == "remaining" and not first)):
+        raise ValueError("unsupported ratelimit_layout")
+
+
+def ratelimit_layout(records, word):
+    """Validate the lock, counter and timestamp layout independently."""
+    raw = records["raw_spinlock"]
+    lock = raw["size"]
+    if (type(lock) is not int or not 4 <= lock <= 256 or lock % 4 or
+            raw["kind"] != "struct" or raw.get("defined") is not True):
+        raise ValueError("unsupported ratelimit_state lock")
+    check_lock_alias(records["raw_spinlock_t"], "raw_spinlock", lock)
+    require_field(raw["members"], "raw_lock", 0, 4, "arch_spinlock_t")
+    check_qspinlock(records)
+    members = records["ratelimit_state"]["members"]
+    left = any(m["name"] == "rs_n_left" for m in members)
+    if left:
+        check_queue_struct(records, "atomic_t", 4, [("counter", 0, 4, "int32_t")])
+    if left == any(m["name"] == "printed" for m in members):
+        raise ValueError("expected one ratelimit_state counter")
+    # The flags field moved before begin and became 32-bit while older
+    # counters were still in use. Debug lock metadata can shift both.
+    first = any(m["name"] == "flags" and m["offset"] == lock + 16 for m in members)
+    begin = (lock + (20 if first else 16) + word - 1) // word * word
+    unsigned = f"uint{8 * word}_t"
+    flags = (lock + 16, 4, "uint32_t") if first else (begin + word, word, unsigned)
+    size = begin + word * (1 if first else 2)
+    counter = "struct atomic_t" if left else "int32_t"
+    check_queue_struct(records, "ratelimit_state", size, [
+        ("lock", 0, lock, "raw_spinlock_t"), ("interval", lock, 4, "int32_t"),
+        ("burst", lock + 4, 4, "int32_t"),
+        ("rs_n_left" if left else "printed", lock + 8, 4, counter),
+        ("missed", lock + 12, 4, counter), ("begin", begin, word, unsigned), ("flags", *flags)])
+    result = dict(lock_size=lock, flags_first=first, counter="remaining" if left else "printed")
+    check_ratelimit_layout(result)
+    return result
+
+
 RUNTIME_PM_TYPES = ("device", "dev_pm_info", "atomic_t", "rpm_status")
 RUNTIME_PM_POLICY = ("pm_runtime_allow", "pm_runtime_forbid", "pm_runtime_set_autosuspend_delay",
                      "__pm_runtime_use_autosuspend")
@@ -2597,6 +2646,8 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
     fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
              "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
     requested = list(MUTEX_TYPES) if "mutex" in names else []
+    if "ratelimit_state" in names:
+        requested.extend(RATELIMIT_TYPES)
     if "dev_pm_info" in names:
         requested.extend(RUNTIME_PM_TYPES)
         if "usb_interface" in names:
@@ -2768,11 +2819,11 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     objects = [key for key in DRIVER_OBJECTS if any(key in r for r in records)]
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
                 character, objects, fixed_objects, cache_args, platform_calls, transport_calls, irq_calls,
-                generic_netlink, pv_query, serial_driver, urb, regulators, power,
+                generic_netlink, pv_query, serial_driver, urb, regulators, power, "ratelimit_layout" in env,
                 "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
             raise ValueError("--driver-layouts requires deferred_work, module_timers, xarray_mark_shift, x86_cpu, "
-                             "pv_cpuid, genl_family, uart_driver, usb_urb_size, regulator_bulk, runtime_pm, "
+                             "pv_cpuid, genl_family, uart_driver, usb_urb_size, regulator_bulk, runtime_pm, ratelimit_layout, "
                              "rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
                              "io_region, irq_action, rhashtable, net_device, "
@@ -2805,6 +2856,9 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         direct(("uart_register_driver",), "expected one direct uart_register_driver import")
         if arch != "x86":
             names.append("uart_driver")
+    if "ratelimit_layout" in env:
+        direct(("___ratelimit",), "expected a direct ___ratelimit import")
+        names.extend(RATELIMIT_TYPES)
     if power:
         ops = check_runtime_pm(arch, env["runtime_pm"], infer=True)
         for op in ops:
@@ -3140,6 +3194,9 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
             spelling = f"struct {tag} *"
         require_field(field, name, start, width, spelling)
         return start
+
+    if "ratelimit_state" in names:
+        layouts["ratelimit_layout"] = ratelimit_layout(records, 4 if i386 else 8)
 
     if "dev_pm_info" in names:
         word_size = 4 if i386 else 8
@@ -4062,7 +4119,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "ratelimit_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -4185,7 +4242,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
+                     "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "skb_allocator", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -4277,12 +4334,12 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
             driver_fields = ("xarray_mark_shift", "deferred_work", "x86_cpu", "module_timers",
-                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "runtime_pm", "mutex_layout", "rwlock_layout")
+                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "runtime_pm", "ratelimit_layout", "mutex_layout", "rwlock_layout")
             if (gki_from_image or
                     (driver_reader and (not driver_objects or
                                         not registrations and not any(k in env for k in driver_fields)))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, usb_urb_size, regulator_bulk, runtime_pm, x86_cpu, rwsem_layout, "
+                                 "deferred work, module timers, usb_urb_size, regulator_bulk, runtime_pm, ratelimit_layout, x86_cpu, rwsem_layout, "
                                  "mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
@@ -4334,7 +4391,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout", "skb_allocator",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "runtime_pm", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -4524,6 +4581,14 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             check_x86_cpu(env["x86_cpu"], arch, selected)
         if "x86_cpuid" in env:
             check_x86_cpuid(env, arch, selected)
+        if "ratelimit_layout" in env:
+            if guest_unsigned(env.get("jiffies")) is None:
+                raise ValueError("ratelimit_layout requires jiffies")
+            if selected is not None and env["ratelimit_layout"] == "btf":
+                env["ratelimit_layout"] = selected.get("ratelimit_layout")
+            check_ratelimit_layout(env["ratelimit_layout"])
+            if selected is not None and env["ratelimit_layout"] != selected.get("ratelimit_layout"):
+                raise ValueError("kernel BTF conflicts with ratelimit_layout")
         if "runtime_pm" in env:
             pm = env["runtime_pm"]
             if selected is not None:

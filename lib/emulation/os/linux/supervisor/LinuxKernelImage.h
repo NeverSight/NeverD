@@ -244,6 +244,13 @@ struct KernelHeap {
                       Allocator Source = Allocator::Guest);
 };
 
+struct RateLimitABI {
+  static constexpr unsigned MaxLockSize = 256;
+  unsigned LockSize;
+  bool FlagsFirst;
+  bool Remaining;
+};
+
 /// Clock observations. An initial jiffies offset and clock offsets
 /// cannot be recovered from the tick frequency.
 struct KernelTime {
@@ -825,6 +832,7 @@ struct KernelServices {
   std::optional<KernelSKBAllocator> SKBAllocator;
   bool QSpinlocks = false;
   bool QRWLocks = false;
+  std::optional<RateLimitABI> RateLimit;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;

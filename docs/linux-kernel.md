@@ -2358,6 +2358,45 @@ reports `device`, including a null device. The caller must already
 have taken the logging branch. NeverD does not change static keys,
 read descriptor flags or synthesize source, driver or task prefixes.
 
+### Check rate-limited logging
+
+Bind `time-O2.ko` as `demo` on i386, x86-64 or arm64. The fixture calls
+`___ratelimit` twice across a tick wrap. It returns 42 and records
+`rate_sample: 1 callbacks suppressed` at level 4 in `printk`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_rate_printed",
+    "cpu": {"backend": "unicorn"},
+    "arguments": ["0x60000000"],
+    "heap": {"size": 4096, "fill": 0},
+    "jiffies": 3,
+    "ratelimit_layout": {"lock_size": 4, "flags_first": false, "counter": "printed"}
+  }
+}
+```
+
+For a module that calls the helper directly, set `ratelimit_layout` to
+`"btf"` and use `prepare_linux_kernel.py --driver-layouts` with matching
+BTF. The report includes the resolved layout. If supplying offsets by
+hand, use the actual raw spinlock size in bytes. Check whether `flags`
+precedes `begin` separately from the choice of
+[printed](https://github.com/torvalds/linux/blob/v6.12/lib/ratelimit.c)
+or [remaining](https://github.com/torvalds/linux/blob/v6.18/lib/ratelimit.c)
+credits. The latter requires `flags_first: true` and atomic counters.
+
+Each guest state has its own window. Exactly reaching the deadline keeps
+the current window. With the release flag set, misses stay in the state
+for the caller to report. A busy lock blocks renewal. Only the atomic
+layout can spend available credits or record a miss on this path.
+Use nonnegative signed counters, an inline qspinlock and explicit
+`jiffies`. The helper models a single caller, leaves lock metadata intact
+and records messages locally. It does not run lockdep or schedule a
+background console writer.
+
 ### Inspect network device logs
 
 On i386, x86-64 and arm64, bind `device-O2.ko` as `core` and run

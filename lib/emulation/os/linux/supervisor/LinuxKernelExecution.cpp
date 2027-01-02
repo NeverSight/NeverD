@@ -130,6 +130,7 @@ struct Configuration {
   unsigned URBSize = 0;
   bool QSpinlocks = false;
   bool QRWLocks = false;
+  std::optional<RateLimitABI> RateLimit;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
@@ -291,6 +292,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "dmi",
                          "mutex_owner",
                          "mutex_layout",
+                         "ratelimit_layout",
                          "spinlock_layout",
                          "rwlock_layout",
                          "xarray_mark_shift",
@@ -620,6 +622,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "x86_cpuid",
                            "sk_buff_layout",
                            "skb_allocator",
+                           "ratelimit_layout",
                            "spinlock_layout",
                            "rwlock_layout",
                            "waitqueue_abi",
@@ -890,6 +893,25 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       (C.Dependencies.empty() || C.Imports.Declarations.empty()))
     return failure(
         "share_imports requires module dependencies and import declarations");
+  if (const auto *Layout = O->get("ratelimit_layout")) {
+    if (!C.Time.Jiffies)
+      return failure("ratelimit_layout requires jiffies");
+    auto *Fields = Layout->getAsObject();
+    if (!Fields || Fields->size() != 3)
+      return failure(
+          "ratelimit_layout requires lock_size, counter and flags_first");
+    uint64_t Size = 0;
+    if (auto E =
+            positive(*Fields, "lock_size", Size, RateLimitABI::MaxLockSize))
+      return E;
+    const auto Counter = Fields->getString("counter");
+    const auto First = Fields->getBoolean("flags_first");
+    if (Size % 4 || !First ||
+        (Counter != "printed" && Counter != "remaining") ||
+        (Counter == "remaining" && !*First))
+      return failure("unsupported ratelimit_layout");
+    C.RateLimit = RateLimitABI{unsigned(Size), *First, Counter == "remaining"};
+  }
   if (const auto *Layout = O->get("spinlock_layout")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("spinlock_layout requires a module without kernel_id");
@@ -1501,6 +1523,11 @@ struct Observation {
                     {"consumed", hex(Services.NextUSBControl)}};
     if (Services.MutexOwner)
       O["mutex_owner"] = hex(*Services.MutexOwner);
+    if (const auto &L = Services.RateLimit)
+      O["ratelimit_layout"] =
+          j::Object{{"lock_size", L->LockSize},
+                    {"flags_first", L->FlagsFirst},
+                    {"counter", L->Remaining ? "remaining" : "printed"}};
     if (Services.QSpinlocks)
       O["spinlock_layout"] = "qspinlock";
     if (Services.QRWLocks)
@@ -1787,6 +1814,7 @@ public:
     State->Services.MutexLayout = Config.MutexLayout;
     State->Services.RWSemLayout = Config.RWSemLayout;
     State->Services.ClearRWSemReader = Config.ClearRWSemReader;
+    State->Services.RateLimit = Config.RateLimit;
     State->Services.QSpinlocks = Config.QSpinlocks;
     State->Services.QRWLocks = Config.QRWLocks;
     State->Services.XArrayMarkShift = Config.XArrayMarkShift;

@@ -295,6 +295,7 @@ protected:
   void checkDelayMismatch();
   void checkCalendar();
   void checkFixedTime();
+  void checkRateLimit();
   void checkTimeErrors();
   void checkRoundedJiffies();
   void checkModuleParameters();
@@ -14075,6 +14076,77 @@ void LinuxKernelExecution::checkFixedTime() {
     ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
     EXPECT_EQ(report(*Convert).getAsObject()->getString("return_value"), "0x0");
   }
+}
+
+TEST_P(LinuxKernelExecution, RateLimitWindowsTrackSuppressedMessages) {
+  checkRateLimit();
+}
+TEST_P(LinuxI386Execution, RateLimitWindowsTrackSuppressedMessages) {
+  checkRateLimit();
+}
+
+void LinuxKernelExecution::checkRateLimit() {
+  const std::string Fields =
+      R"(,"jiffies":3,"heap":{"size":4096,"fill":0},"arguments":["0x60000000"],"ratelimit_layout":)";
+  const std::string Legacy =
+      R"({"lock_size":4,"counter":"printed","flags_first":false})";
+  struct Case {
+    std::string Layout;
+    const char *Entry;
+    bool Logs;
+  };
+  for (const auto &C :
+       {Case{Legacy, "guest_rate_printed", true},
+        Case{R"({"lock_size":4,"counter":"printed","flags_first":true})",
+             "guest_rate_compact", false},
+        Case{R"({"lock_size":64,"counter":"remaining","flags_first":true})",
+             "guest_rate_remaining", true}}) {
+    SCOPED_TRACE(C.Entry);
+    for (auto File : {"time-O0.ko", "time-O2.ko"}) {
+      auto Scene =
+          create(File, Fields + C.Layout + R"(,"symbol":")" + C.Entry + "\"");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), "0x2A");
+      ASSERT_TRUE(O.getObject("ratelimit_layout"));
+      auto *Messages = O.getArray("printk");
+      if (!C.Logs) {
+        EXPECT_EQ(Messages, nullptr);
+        continue;
+      }
+      ASSERT_TRUE(Messages);
+      ASSERT_EQ(Messages->size(), 1u);
+      const auto *R = Messages->front().getAsObject();
+      ASSERT_TRUE(R);
+      EXPECT_EQ(R->getInteger("level"), 4);
+      EXPECT_EQ(R->getBoolean("newline"), true);
+      EXPECT_EQ(R->getString("text"), "rate_sample: 1 callbacks suppressed");
+    }
+  }
+  auto Fault = create("time-O2.ko",
+                      Fields + Legacy + R"(,"symbol":"guest_rate_bad_name")");
+  ASSERT_TRUE(bool(Fault)) << llvm::toString(Fault.takeError());
+  auto Stop = llvm::cantFail(Fault->Run->run());
+  EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+  auto Bytes = llvm::cantFail(Fault->Run->readMemory(0x60000000, 20));
+  EXPECT_EQ(read32le(Bytes.data() + 12), 2u);
+  EXPECT_EQ(read32le(Bytes.data() + 16), 1u);
+  EXPECT_FALSE(report(*Fault).getAsObject()->get("printk"));
+  for (auto Layout :
+       {R"({"lock_size":5,"counter":"printed","flags_first":true})",
+        R"({"lock_size":4,"counter":"remaining","flags_first":false})",
+        R"({"lock_size":4,"counter":"unknown","flags_first":false})"}) {
+    auto Invalid = create("time-O2.ko", Fields + Layout);
+    ASSERT_FALSE(bool(Invalid));
+    llvm::consumeError(Invalid.takeError());
+  }
+  auto Missing = create("time-O2.ko", R"(,"ratelimit_layout":)" + Legacy);
+  ASSERT_FALSE(bool(Missing));
+  EXPECT_NE(llvm::toString(Missing.takeError()).find("jiffies"),
+            std::string::npos);
 }
 
 TEST_P(LinuxKernelExecution, TimeRejectsMissingObservationsAndGuestWrites) {
