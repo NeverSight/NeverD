@@ -1174,6 +1174,89 @@ TEST(MedParameterEntry,
   }
 }
 
+TEST(MedParameterEntry, ByteReadAgreesOnlyWithADeclaredBytePointer) {
+  enum Use {
+    Plain,
+    Copy,
+    Wide,
+    Narrow,
+    OtherType,
+    Observed,
+    Atomic,
+    Segmented,
+    Missing,
+    Conflict,
+    Scalar
+  };
+  for (auto A : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM}) {
+    SCOPED_TRACE(unsigned(A));
+    const auto &TRI = getTargetRegInfo(A);
+    const auto Word = TRI.PointerSize;
+    for (auto Mode : {Plain, Copy, Wide, Narrow, OtherType, Observed, Atomic,
+                      Segmented, Missing, Conflict, Scalar}) {
+      SCOPED_TRACE(Mode);
+      MedFunc F;
+      auto &Ops = F.Blocks.emplace_back().Ops;
+      auto &P = F.Params.emplace_back();
+      P.Kind = MedVar::Param;
+      P.TheArch = A;
+      P.Size = Word;
+      P.RegOff = kNoParamReg;
+      auto At = P;
+      if (Mode == Copy) {
+        auto &Move = Ops.emplace_back();
+        Move.Opcode = NdOp::COPY;
+        Move.addInput(P);
+        At.Kind = MedVar::Temp;
+        At.Id = 1;
+        Move.Output = At;
+      }
+      if (Mode == Narrow)
+        At.Size = Word / 2;
+      auto &Read = Ops.emplace_back();
+      Read.Opcode = NdOp::LOAD;
+      Read.addInput(At);
+      Read.Output.Kind = MedVar::Temp;
+      Read.Output.Id = 2;
+      Read.Output.Size = Mode == Wide ? 2 : 1;
+      Read.SourceObserved = Mode == Observed;
+      if (Mode == Atomic)
+        Read.MemoryOrdering = NdMemoryOrdering::Acquire;
+      if (Mode == Segmented)
+        Read.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+      auto pass = [&](va_t Target) {
+        auto &Call = Ops.emplace_back();
+        Call.Opcode = NdOp::CALL;
+        Call.addInput(MedVar::makeConst(Target, Word));
+        Call.addInput(P);
+      };
+      if (Mode != Missing)
+        pass(Mode == OtherType ? 0x4100 : 0x4000);
+      if (Mode == Conflict || Mode == Scalar)
+        pass(Mode == Conflict ? 0x4100 : 0x4200);
+      const auto Byte = NdType::makePtr(NdType::makeInt(1));
+      const auto Other = NdType::makePtr(NdType::makeInt(4));
+      Byte->Size = Other->Size = Word;
+      auto Type = inferMedSourcePointerParameterTypes(
+                      F, A,
+                      {{0x4000, {Byte}},
+                       {0x4100, {Other}},
+                       {0x4200, {NdType::makeInt(Word)}}})
+                      .front();
+      if (Mode != Plain && Mode != Copy) {
+        EXPECT_FALSE(Type);
+        continue;
+      }
+      ASSERT_TRUE(Type && Type->Kind == NdTypeKind::Ptr && Type->Pointee);
+      EXPECT_EQ(Type->Size, Word);
+      if (Word == 8)
+        EXPECT_EQ(Type->Pointee->Size, 1u);
+      else
+        EXPECT_EQ(Type->Pointee->Kind, NdTypeKind::Void);
+    }
+  }
+}
+
 TEST(MedParameterEntry, UnmaterializedForwardersKeepDistinctSlots) {
   for (auto Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (unsigned Mutation = 0; Mutation != 13; ++Mutation) {

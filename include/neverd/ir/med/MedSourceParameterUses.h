@@ -39,6 +39,8 @@ std::optional<std::set<uint64_t>> observedMedSourceEntryRegisters(
 /// Identify complete pointer-sized inputs forwarded to source-bound pointer
 /// parameters through copies and PHIs, without conflicting scalar uses. A
 /// full-width null comparison neither proves nor conflicts with a pointer.
+/// A plain byte load through the whole address is compatible only with
+/// byte-pointer declarations. The read alone never proves a pointer type.
 /// The result follows MedFunc::Params, including false entries for unused
 /// slots. This refines source projection candidates only: it neither mutates
 /// MedIR types nor establishes address provenance, ownership, or rewrite
