@@ -3611,6 +3611,40 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
                            static_cast<uint8_t>(*CopiedVector)};
       else if (const auto Lanes = LaneCopies.find(I); Lanes != LaneCopies.end())
         Step.VectorCopy = Lanes->second;
+        // unpcklps into an FP return register right before RETURN packs two
+        // 32-bit floats into the low 8 bytes; when nothing in the block reads
+        // the register after it, only the low 4 bytes of each operand feed the
+        // 8-byte return value (the upper lanes are padding from cvtsi2ss).
+        const bool ReturnUnpcklps = [&]() {
+          if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 3 ||
+              !Op.Inputs[0].isConst() ||
+              static_cast<Intrinsic>(Op.Inputs[0].Offset) !=
+                  Intrinsic::Unpcklps ||
+              Op.Output.Size != 16 || Op.Inputs[1].Size != 16 ||
+              Op.Inputs[2].Size != 16 || !WritesFPReturn(Op.Output) ||
+              !Block.Succs.empty() || !Block.ExceptionalSuccs.empty())
+            return false;
+          const auto OutFam = wholeVectorFamily(Img.Arch, Op.Output);
+          if (!OutFam)
+            return false;
+          bool SawReturn = false;
+          for (size_t K = I + 1; K < Block.Ops.size(); ++K) {
+            const LowOp &Later = Block.Ops[K];
+            if (Later.Opcode == NdOp::RETURN) {
+              SawReturn = true;
+              break;
+            }
+            if (Later.Opcode == NdOp::CALL || Later.Opcode == NdOp::INDIR_CALL)
+              return false;
+            for (uint8_t J = 0; J < Later.NumInputs; ++J)
+              if (Later.Inputs[J].isReg() &&
+                  sharesBytes(Later.Inputs[J], Op.Output))
+                return false;
+            if (Later.Output.isReg() && sharesBytes(Later.Output, Op.Output))
+              return false;
+          }
+          return SawReturn;
+        }();
       // A RETURN hands its caller the return register, which is no
       // argument: a function that leaves RAX alone does not read it.
       for (uint8_t In = 0; In < Op.NumInputs && Op.Opcode != NdOp::RETURN;
@@ -3643,8 +3677,11 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
                   Op.Inputs[0].Offset + Op.Inputs[1].Offset, Op.Output.Size);
           continue;
         }
+
         // An AND reads no byte the other operand masks with zero.
         uint16_t Bytes = Op.Inputs[In].Size;
+        if (ReturnUnpcklps && (In == 1 || In == 2))
+          Bytes = 4;
         if (const auto Masked = MaskedInputs.find({I, In});
             Masked != MaskedInputs.end())
           Bytes = Masked->second;
@@ -3674,7 +3711,10 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         } else if (Vector) {
           // A vector register is defined whole only by a write of all its
           // bytes; a narrower one at its start keeps the rest.
-          if (Family->second == 0 && Op.Output.Size >= 16) {
+          if (ReturnUnpcklps && Family->second == 0) {
+            Step.LowWrites[Family->first] =
+                std::max<uint8_t>(Step.LowWrites[Family->first], 8);
+          } else if (Family->second == 0 && Op.Output.Size >= 16) {
             Step.Kills |= Bit;
             // Beside lanes of another register, the low bytes are a scalar's.
             if (Step.VectorCopy)

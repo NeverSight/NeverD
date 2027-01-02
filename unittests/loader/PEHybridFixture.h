@@ -19,6 +19,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Program.h"
 
 #include <fstream>
@@ -192,6 +193,8 @@ protected:
       Linker = *Found;
     if (Linker.empty())
       GTEST_SKIP() << "lld-link is unavailable";
+    if (!linkerSupportsArm64EC(Linker))
+      GTEST_SKIP() << "lld-link >= 20 is required for ARM64EC/ARM64X fixtures";
     llvm::SmallString<128> Made;
     ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pe-hybrid", Made));
     Directory = std::string(Made);
@@ -205,6 +208,35 @@ protected:
     llvm::SmallString<128> P(Directory);
     llvm::sys::path::append(P, Name);
     return std::string(P);
+  }
+
+  static bool linkerSupportsArm64EC(llvm::StringRef LinkerPath) {
+    llvm::SmallString<128> OutFile;
+    if (llvm::sys::fs::createTemporaryFile("lld-ver", "txt", OutFile))
+      return true;
+    const llvm::StringRef Argv[] = {LinkerPath, "--version"};
+    const std::optional<llvm::StringRef> Redirects[] = {
+        std::nullopt, llvm::StringRef(OutFile), llvm::StringRef(OutFile)};
+    const int Status =
+        llvm::sys::ExecuteAndWait(LinkerPath, Argv, std::nullopt, Redirects, 30);
+    std::string Output;
+    if (auto Buf = llvm::MemoryBuffer::getFile(OutFile))
+      Output = (*Buf)->getBuffer().str();
+    llvm::sys::fs::remove(OutFile);
+    if (Status != 0)
+      return false;
+    // Parse "LLD <major>." (e.g. "Debian LLD 19.1.7" or "LLD 20.1.0").
+    // ARM64EC/ARM64X linker-synthesized CHPE symbols require LLD >= 20.
+    const size_t Pos = Output.find("LLD ");
+    if (Pos == std::string::npos)
+      return true;
+    unsigned Major = 0;
+    size_t I = Pos + 4;
+    while (I < Output.size() && Output[I] >= '0' && Output[I] <= '9') {
+      Major = Major * 10 + unsigned(Output[I] - '0');
+      ++I;
+    }
+    return Major == 0 || Major >= 20;
   }
 
   bool run(llvm::StringRef Program, llvm::ArrayRef<std::string> Args) {

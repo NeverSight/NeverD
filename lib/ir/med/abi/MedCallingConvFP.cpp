@@ -605,6 +605,23 @@ void detectFPParams(
         if (Op.NumInputs < 2 || !Op.Inputs[0].isConst() || In[0] != 0)
           return true;
         const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+        if (Id == Intrinsic::Unpcklps && Op.NumInputs == 3 &&
+            Op.Inputs[1].Size == 16 && Op.Inputs[2].Size == 16 &&
+            Op.Output.Size == 16) {
+          // unpcklps dst, src interleaves [dst[0], src[0], dst[1], src[1]]:
+          // bytes [0..3] of dst/src become output [0..7], while bytes [4..7]
+          // of dst/src move to output [8..15].  When both low 4-byte lanes are
+          // freshly computed (e.g. cvtsi2ss without xorps), the packed 2-float
+          // low eightbyte is fresh and incoming bytes live only in [8..15].
+          const uint64_t LowDst = In[1] & 0x0Fu;
+          const uint64_t LowSrc = In[2] & 0x0Fu;
+          const uint64_t HiDst = (In[1] >> 4) & 0x0Fu;
+          const uint64_t HiSrc = (In[2] >> 4) & 0x0Fu;
+          const uint64_t OutMask =
+              LowDst | (LowSrc << 4) | (HiDst << 8) | (HiSrc << 12);
+          const uint16_t Fresh = (LowDst == 0 && LowSrc == 0) ? 8 : 0;
+          return !carryBeside(Op.Output, OutMask, Fresh);
+        }
         for (uint8_t I = 1; I < Op.NumInputs; ++I) {
           if (!In[I])
             continue;

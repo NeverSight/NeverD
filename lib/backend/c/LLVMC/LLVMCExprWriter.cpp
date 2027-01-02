@@ -1241,7 +1241,12 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
     }
     if (CE->getOpcode() == llvm::Instruction::PtrToInt) {
       auto *Src = CE->getOperand(0);
-      return castStr(CE->getOpcode(), "(void*)" + valueStr(Src), Src->getType(),
+      std::string Value = valueStr(Src);
+      if (llvm::StringRef(Value).starts_with("(void *)"))
+        Value = "(void*)" + Value.substr(8);
+      else if (!llvm::StringRef(Value).starts_with("(void*)"))
+        Value = "(void*)" + Value;
+      return castStr(CE->getOpcode(), std::move(Value), Src->getType(),
                      CE->getType());
     }
     if (CE->getOpcode() == llvm::Instruction::IntToPtr) {
