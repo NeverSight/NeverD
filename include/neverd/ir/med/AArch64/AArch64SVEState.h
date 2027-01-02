@@ -59,11 +59,11 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     const LowFunc &Low, const BinaryImage &Image,
     std::optional<AArch64LinuxRoutineABI> EntryABI);
 
-/// Early Linux calls before there is a C stack preserve their return link
-/// in a physical register. Only accept the CFG's proved non-LR RETURN.
+/// Stackless Linux helpers preserve their link in a physical register.
+/// Require a proved non-LR return or a complete signed BL-to-next chain.
 std::shared_ptr<const std::string>
-recoverAArch64StacklessLinkContext(const LowFunc &Low,
-                                   const BinaryImage &Image);
+recoverAArch64StacklessLinkContext(const LowFunc &Low, const BinaryImage &Image,
+                                   bool RequireSignedChain = false);
 
 /// A private register-only leaf consumes incoming scratch registers rather
 /// than an AAPCS64 return buffer. Never applies to memory or forwarding code.

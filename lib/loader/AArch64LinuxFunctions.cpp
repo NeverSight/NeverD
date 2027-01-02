@@ -13,6 +13,7 @@
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxTargets.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Limits.h"
 #if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
@@ -7114,6 +7115,22 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
       refineExtent(Evidence, Region, Prior, Entry, Boundary, PublishedExtent,
                    Walk, &Table, nullptr, AlternativeOwner);
       Walk.Record = false;
+      // Local BL-to-next instructions do not produce a call result.
+      // Only the unique BTF definition establishes a void(void) ABI.
+      if (FlatImage && Definitions.Types && Prior.Size &&
+          Region.Storage.size() == 1 &&
+          Region.Storage.front().first == Prior.Addr + Prior.Size &&
+          Region.Storage.front().second == Entry &&
+          Definitions.Entries[I - 1].Name == Prior.Name &&
+          !Kernel.RoutineABIs.contains(Prior.Addr) &&
+          Image.BytePatchRanges.empty() && !Image.IsRelocatable) {
+        const auto *Body = fileBytes(Image, Prior.Addr, Prior.Size, true);
+        if (Body && linux_arm64::signedLinkChain(Body, Prior.Size) &&
+            Kernel.EmbeddedTextNames->localDefinition(I - 1, Prior.Name) &&
+            types::btfVoidParameters(*Definitions.Types, Prior.Name, 0))
+          Kernel.RoutineABIs.try_emplace(Prior.Addr,
+                                         AArch64LinuxRoutineABI::VoidFunction);
+      }
       if (Definitions.Types && *Previous < OriginalCount && !Table.Size &&
           !Copies.Names.empty())
         checkCaller(Evidence, Region, Prior, I - 1, Entry, true, Walk);

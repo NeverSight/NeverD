@@ -26,6 +26,7 @@
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/AArch64LinuxTargets.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -1784,16 +1785,30 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
 }
 
 std::shared_ptr<const std::string>
-recoverAArch64StacklessLinkContext(const LowFunc &Low,
-                                   const BinaryImage &Image) {
+recoverAArch64StacklessLinkContext(const LowFunc &Low, const BinaryImage &Image,
+                                   bool RequireSignedChain) {
   if (Low.Blocks.empty() || Low.Blocks.back().Ops.empty())
     return {};
   const auto &Exit = Low.Blocks.back().Ops.back();
   if (Exit.Opcode != NdOp::RETURN || Exit.NumInputs != 1 ||
       !Exit.Inputs[0].isReg() || Exit.Inputs[0].Size != 8 ||
-      Exit.Inputs[0].Offset < a64reg::X19 ||
-      Exit.Inputs[0].Offset > a64reg::X28 ||
       !Low.UnsafeIndirectBranchAddresses.empty() || !Image.AArch64LinuxKernel)
+    return {};
+  const auto Link = Exit.Inputs[0].Offset;
+  if (Link == a64reg::X30) {
+    // A signed link chain restores LR before RET. Keep every BL and
+    // the original SP; treating local links as calls invents callees.
+    const auto Count = Low.DecodedInstructionCount;
+    if (Count < 7 || Count > (InvalidVA - Low.Entry) / Width)
+      return {};
+    const auto Size = Count * Width;
+    const auto *Code = Image.readVA(Low.Entry, Size);
+    if (!Code || !linux_arm64::signedLinkChain(Code, Size))
+      return {};
+    const auto *Owner = Image.functionNameSymbolAt(Low.Entry);
+    if (!Owner || Owner->Size != Size || Image.functionHasBytePatch(Low.Entry))
+      return {};
+  } else if (RequireSignedChain || Link < a64reg::X19 || Link > a64reg::X28)
     return {};
   // No compiler frame can be added here: the incoming boot parameters
   // and the link across BL occupy registers outside of the C call ABI.

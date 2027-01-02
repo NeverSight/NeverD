@@ -20194,6 +20194,10 @@ earlier function. Check both PAC keys, a forward test, an external call
 and a saved-link chain. The CFI destination must stop before storage.
 A gap, shared or mixed storage, early return, wrong key, mismatched LR
 restore or branch bypassing authentication must leave its size unknown.
+Check the saved-link case in HighC and both LLVMC modes with and without
+a BTF prototype. Retain the exact number of local links and the same LR
+temporary, without external calls to instruction interiors. A mismatched
+restore must not select the physical body.
 
 In the idle group, check the sparse-memory init chain in isolation. A
 clobbered X0 and a live node ID meet at the same no-argument cleanup.

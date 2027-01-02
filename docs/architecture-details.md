@@ -34909,6 +34909,13 @@ register tests cannot skip authentication. A chain of `BL .+4` needs a
 matching save and restore of LR around the chain. The extent excludes
 the replacement bytes and implies no C prototype.
 
+The physical register context keeps every link to the next word at
+its original displacement, with the same LR save, restore and signed
+return. These links have no independent callee or call result. Require
+complete lift coverage and a matching, unmodified extent. A unique local
+BTF definition can prove `void(void)` separately from the instruction
+pattern; explicit source declarations retain priority.
+
 A section-boundary alias is not by itself a callable name. In typed hyp
 text an unsigned switch default may target the word just before the next
 entry. The loader can recover the extent from an adjacent low mask and

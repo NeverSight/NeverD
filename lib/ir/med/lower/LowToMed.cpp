@@ -6789,17 +6789,19 @@ LowToMedConverter::convertFunction(const LowFunc &SourceLow, Arch TheArch,
           HasAArch64SystemRegister && TransfersAArch64PlatformRegister;
       std::optional<AArch64LinuxRoutineABI> PhysicalEntryABI;
       bool KnownKernelABI = false;
+      bool NullaryVoid = false;
       bool FormatBridge = false;
       if (const auto *Kernel = Image->AArch64LinuxKernel.get()) {
         const auto ABI = Kernel->RoutineABIs.find(Low.Entry);
         KnownKernelABI = ABI != Kernel->RoutineABIs.end();
+        NullaryVoid = KnownKernelABI &&
+                      ABI->second == AArch64LinuxRoutineABI::VoidFunction;
         if (KnownKernelABI &&
             (aarch64LinuxHasPhysicalEntry(ABI->second) ||
              ABI->second == AArch64LinuxRoutineABI::KVMDebugSwitch ||
              aarch64LinuxMemoryRoutine(ABI->second) ||
              Kernel->ExceptionBodies.contains(Low.Entry) ||
-             (HasMatrixTransfer &&
-              ABI->second == AArch64LinuxRoutineABI::VoidFunction)))
+             (HasMatrixTransfer && NullaryVoid)))
           PhysicalEntryABI = ABI->second;
         else if (KnownKernelABI && SourceReturnProjectionEnabled &&
                  !BoundEntry &&
@@ -6839,6 +6841,13 @@ LowToMedConverter::convertFunction(const LowFunc &SourceLow, Arch TheArch,
                {SourceABICarrierKind::IntegerRegister, a64reg::X1, 0, 8}}};
           BoundEntry = &EFIPrefix;
         }
+      } else if (SourceReturnProjectionEnabled && NullaryVoid &&
+                 (!UserPrototypeCallees ||
+                  !UserPrototypeCallees->contains(Low.Entry))) {
+        // The loader's typed void(void) entry already owns its signature.
+        // Keep the physical links without replacing its parameter binding.
+        Func.AArch64SVEContextRestore = recoverAArch64StacklessLinkContext(
+            Low, *Image, /*RequireSignedChain=*/true);
       } else if (SourceReturnProjectionEnabled && Image->AArch64LinuxKernel &&
                  !BoundEntry && !Func.SourceTypeHint && !KnownKernelABI &&
                  (!SourceEntryTypeHints ||

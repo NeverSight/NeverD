@@ -1792,6 +1792,9 @@ nVHE 函数范围。改变认证密钥或去掉调用方的签名指令，排除
 `check_cfi_external_storage` 将整段替换指令安装到更早的函数。两种 PAC 密钥、
 向前条件分支、外部调用和成对保存 LR 的连续链接都要止于存储区前。存在间隙、
 共享或混用替换存储、提前返回、密钥或 LR 恢复寄存器不符、跳过认证时不能定长。
+在 HighC 和两种 LLVMC 模式中分别核对有、无 BTF 原型的链接序列，保留每一条
+本地链接及保存 LR 的临时寄存器，不能将内部地址变为外部调用。恢复寄存器
+不符时不得选用物理寄存器实现。
 
 `AArch64FunctionDiscovery.KernelCalledOutputClearGuardsTheFrameSave`
 分别改变写入输出参数的指令、被测寄存器和分支目标。用配套 ELF 的函数范围

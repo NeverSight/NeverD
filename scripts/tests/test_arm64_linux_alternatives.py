@@ -1902,7 +1902,7 @@ def check_cfi_external_storage(neverd, folder):
     base, table, earlier, target = 0x612000, 0x480, 0x540, 0x640
     path = folder / "cfi-external.Image"
     opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
-    good = ("signed", "key-b", "branch", "call", "links")
+    good = ("signed", "key-b", "branch", "call", "links", "typed-links")
     for case in (*good, "wrong-key", "skip-auth", "shared", "gap", "patched", "unsigned",
                  "early-ret", "into-storage", "wrong-restore", "skipped-word"):
         sign = PACIASP if case != "key-b" else 0xD503237F
@@ -1916,7 +1916,7 @@ def check_cfi_external_storage(neverd, folder):
                 body[1] = cbz_w1(target + 4, target + 12) | 31  # CBZ WZR, unconditional
         elif case == "early-ret":
             body[1] = RET
-        elif case in ("links", "wrong-restore"):
+        elif case in ("links", "typed-links", "wrong-restore"):
             # Save LR in X11, link to the next instruction three times, restore LR.
             restore = 0xAA0C03FE if case == "wrong-restore" else 0xAA0B03FE
             body = [sign, 0xAA1E03EB, *([0x94000001] * 3), restore, auth, RET]
@@ -1934,7 +1934,14 @@ def check_cfi_external_storage(neverd, folder):
             records.append((earlier + 12, storage, 13, 4))
         if case == "patched":
             records[1] = (target + 4, storage + 4, 11, 4)
+        btf = b""
+        if case == "typed-links":
+            btf = scalar_btf([(0, 13 << 24, 0), ("dest", 12 << 24, 1)])
+            labels.append((target, "tdest.0123456789abcdef0123456789abcdef"))
+            labels += [(0x1000, "D__start_rodata"), (0x1000, "R__start_BTF"),
+                       (0x1000 + len(btf), "R__stop_BTF"), (0x1000 + len(btf), "D__end_rodata")]
         data = make_image(0x1800, extra_symbols=labels, extra_records=records)
+        data[0x1000:0x1000 + len(btf)] = btf
         struct.pack_into("<II", data, table, branch(table, target), branch(table + 4, target))
         struct.pack_into("<5I", data, earlier, BTI, NOP, NOP, NOP, RET)
         struct.pack_into(f"<{len(body)}I", data, target, *body)
@@ -1946,6 +1953,16 @@ def check_cfi_external_storage(neverd, folder):
         expected = storage - target if case in good else 0
         assert sizes[target] == expected, (case, sizes)
         assert storage not in sizes and storage + 4 not in sizes, (case, sizes)
+        if case in ("links", "typed-links", "wrong-restore"):
+            for text in kernel_sources(neverd, opts, base + target, folder / "links.c"):
+                if case == "wrong-restore":
+                    assert "naked" not in text, text
+                    continue
+                assert "naked" in text and "__builtin_trap" not in text, text
+                assert "mov x11, x30" in text and "mov x30, x11" in text, text
+                assert text.count("bl .+4") == 3 and "sub_" not in text, text
+                if case == "typed-links":
+                    assert re.search(r"\bvoid dest\((?:void)?\)", text), text
 
 
 def check_named_inline_storage(neverd, folder):

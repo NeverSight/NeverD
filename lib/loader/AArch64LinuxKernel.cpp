@@ -23,6 +23,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/libc/LinuxKernelNoReturn.h"
+#include "neverd/loader/AArch64LinuxTargets.h"
 #include "neverd/loader/AArch64LinuxTrace.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Limits.h"
@@ -1628,23 +1629,6 @@ void coalescePatchRanges(PatchRanges &Storage, PatchRanges *Shared = nullptr) {
   Storage.resize(Ranges);
 }
 
-// A chain of BL .+4 falls through without calling another function.
-// Require a matching MOV pair around the entire chain, not an arbitrary
-// internal call. The caller has checked PAC, AUT and RET.
-bool savedLinkChain(const uint8_t *Code, uint64_t Size, uint32_t LinkNext) {
-  if (Size < 7 * 4)
-    return false;
-  const auto Save = readLE<uint32_t>(Code + 4);
-  const auto Temp = Save & 31;
-  if (Temp >= 30 || Save != (0xaa1e03e0u | Temp) ||
-      readLE<uint32_t>(Code + Size - 12) != (0xaa0003feu | Temp << 16))
-    return false;
-  for (uint64_t I = 8; I < Size - 12; I += 4)
-    if (readLE<uint32_t>(Code + I) != LinkNext)
-      return false;
-  return true;
-}
-
 // The linker can collect replacements for earlier functions immediately
 // after a CFI destination. That suffix says nothing about the destination's
 // size. Require an unpatched signed body with one matching AUT/RET exit.
@@ -1672,7 +1656,7 @@ bool signedCFIEnd(const BinaryImage &Image,
     if (branch::A64BranchLink.matches(Word)) {
       const auto Target = branch::a64BranchTarget(Word, Begin + I);
       if (Target == Begin + I + 4)
-        return I == 8 && savedLinkChain(Code, Size, Word);
+        return I == 8 && linux_arm64::signedLinkChain(Code, Size);
       if (!Target || *Target - Begin < Size || NoReturn.contains(*Target) ||
           Metadata.isReplacementStorage(*Target) ||
           !fileBytes(Image, *Target, 4, true))
