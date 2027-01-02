@@ -5845,12 +5845,156 @@ static bool initialResultCopy(HighCWriter &W, const HighStmt &S,
   return independentOfResult(W, Result, std::move(Work));
 }
 
+// A producer can fail either by status or by returning an empty slot.
+// The latter failure supplies its own code. Share the reporting call
+// only if the status is private: it must retain its value across the
+// slot read and the call, even when the slot itself is addressable.
+static bool writeSharedFailure(HighCWriter &W, const HighStmt &Choice,
+                               const HighStmt &Guard, const HighStmt &Ret,
+                               int Indent) {
+  if (W.Opts.TheArch != Arch::X64 || W.Opts.Format != BinaryFormat::ELF ||
+      W.GoLowered || W.FinallyTest || W.InEHClauseBody || W.InCxxCleanupBody ||
+      !W.GotoTargets.empty() || !W.GotoTargetUses.empty() ||
+      !W.SEHLandings.empty() || !W.ItaniumInvokes.empty() ||
+      !W.MsvcInvokes.empty() || Choice.Kind != StmtKind::IfElse ||
+      Choice.Body.size() != 2 || !Choice.Cond ||
+      Choice.Cond->Operands.size() != 2 ||
+      Choice.Cond->Kind != ExprKind::BinOp ||
+      Choice.Cond->Op != NdOp::INT_SLESSEQUAL ||
+      !isZeroConstant(*Choice.Cond->Operands[0]))
+    return false;
+  const auto &Status = *Choice.Cond->Operands[1];
+  const auto &Capture = Choice.Body.front();
+  const auto &Test = Choice.Body.back();
+  const auto *Value = Ret.RetVal.get();
+  if (Value->Kind == ExprKind::UnaryOp && Value->Operands.size() == 1 &&
+      (Value->Op == NdOp::INT_ZEXT || Value->Op == NdOp::INT_SEXT))
+    Value = Value->Operands[0].get();
+  auto Visible = [&](const HighStmt &S) {
+    return !W.isLabelAddress(S.Addr) &&
+           S.CxxContinuationReturnTargets.empty() && !S.AbnormalExit &&
+           !S.LeavesTry && !S.KeepsName && !W.stmtHiddenFromC(S) &&
+           !W.stmtSuppressedAsDead(S) && !W.BitFieldStatements.count(&S);
+  };
+  if (!Visible(Choice) || !Visible(Guard) || !Visible(Ret) || !Status.Type ||
+      !plainScalarCarrier(W, Status, Status.Type->Size) ||
+      !Status.structuralEq(*Value) || Capture.Kind != StmtKind::Assign ||
+      !Visible(Capture) || !Capture.Val ||
+      Capture.Val->Kind != ExprKind::Load || !Capture.Val->Type ||
+      Capture.Val->SourceObservedLoad ||
+      Capture.Val->MemoryOrdering != NdMemoryOrdering::None ||
+      Capture.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      !Capture.Dst || Capture.IsPhiCopy ||
+      !plainScalarCarrier(W, *Capture.Dst, Capture.Val->Type->Size) ||
+      W.varName(Capture.Dst->Var) == W.varName(Status.Var) ||
+      Test.Kind != StmtKind::IfElse || !Visible(Test) || !Test.Cond ||
+      Test.Cond->Kind != ExprKind::BinOp ||
+      Test.Cond->Op != NdOp::INT_NOTEQUAL || Test.Cond->Operands.size() != 2 ||
+      !Capture.Dst->structuralEq(*Test.Cond->Operands[0]) ||
+      !isZeroConstant(*Test.Cond->Operands[1]) || Test.Body.empty() ||
+      Test.ElseBody.size() < 2 || Choice.ElseBody.empty())
+    return false;
+  // Empty source labels can appear before or after a copy.
+  auto Until = [](const std::vector<HighStmt> &Body, const HighStmt *Last) {
+    return Last ? beforeAnchors(
+                      llvm::ArrayRef(Body).take_front(Last - Body.data()))
+                : nullptr;
+  };
+  const auto *First = beforeAnchors(Choice.ElseBody);
+  const auto *Set = beforeAnchors(Test.ElseBody);
+  const auto *Other = Until(Test.ElseBody, Set);
+  if (!First || !Other || Until(Choice.ElseBody, First) ||
+      Until(Test.ElseBody, Other) || !Visible(*Set) ||
+      Set->Kind != StmtKind::Assign || !Set->Dst || !Set->Val ||
+      Set->Val->Kind != ExprKind::Const ||
+      !plainScalarCarrier(W, *Set->Dst, Status.Type->Size) ||
+      W.varName(Set->Dst->Var) != W.varName(Status.Var) ||
+      highSourceLocalIdentity(Set->Dst->Var) !=
+          highSourceLocalIdentity(Status.Var))
+    return false;
+  auto Report = [&](const HighStmt &S) -> const HighExpr * {
+    const auto *Call = stmtCallExpr(S);
+    if (!Call || Call->Kind != ExprKind::Call || !Visible(S) ||
+        Call->IntrinsicId != Intrinsic::None || Call->IsIndirectCall ||
+        Call->SourceCallHint || W.statedCallSite(*Call) ||
+        isNoreturnCallExpr(*Call) ||
+        (S.Kind == StmtKind::Assign &&
+         !W.Analysis.OmittedCallResults.count(&S)))
+      return nullptr;
+    return Call;
+  };
+  const auto *A = Report(*First);
+  const auto *B = Report(*Other);
+  if (!A || !B || !A->structuralEq(*B) ||
+      W.readsThroughForwards(*A, W.varName(Status.Var)) ||
+      W.readsThroughForwards(*B, W.varName(Status.Var)))
+    return false;
+
+  // Both reporting sites are laid out after the guarded return.
+  // Retain the fall-through path when folding them into a single call.
+  if (!Choice.Addr || Choice.Addr >= Capture.Addr || Capture.Addr > Test.Addr ||
+      Test.Addr >= Guard.Addr || Guard.Addr >= Ret.Addr ||
+      Ret.Addr >= Other->Addr || Ret.Addr >= First->Addr ||
+      First->Addr == Other->Addr)
+    return false;
+  for (const auto &S : Test.Body)
+    if ((S.Kind != StmtKind::Assign && S.Kind != StmtKind::Call &&
+         S.Kind != StmtKind::ExprStmt) ||
+        S.Addr <= Test.Addr || S.Addr >= Guard.Addr || S.LeavesTry ||
+        S.AbnormalExit || W.isLabelAddress(S.Addr))
+      return false;
+  auto Exit = [&](int Level) {
+    writeStackComparison(W, Guard, Guard.Body.front(), Level);
+    W.writeStmt(Ret, Level);
+  };
+  auto &OS = W.OS;
+  const auto OK = W.condStr(*Choice.Cond);
+  // Evaluate the capture only after a successful status. Report before
+  // replacing a nonnegative status, just as on the original empty path.
+  // The two exits each check the stack exactly once.
+  W.writeMappedStmt(Choice, [&] {
+    W.emitIndent(Indent);
+    OS << "if (__builtin_expect(" << logicalConditionOperand(OK, true)
+       << " && (";
+    writeCapture(W, Capture);
+    W.writeMappedStmt(Test, [&] { OS << W.condStr(*Test.Cond); });
+    OS << "), 1)) {\n";
+    W.writeBracedBody(Test.Body, Indent + 1);
+    Exit(Indent + 1);
+    W.emitIndent(Indent);
+    OS << "}\n";
+    W.writeObserved(*Other, [&] { W.writeStmt(*First, Indent); });
+    W.emitIndent(Indent);
+    OS << "if (" << OK << ") {\n";
+    W.writeStmt(*Set, Indent + 1);
+    W.emitIndent(Indent);
+    OS << "}\n";
+    Exit(Indent);
+  });
+  return true;
+}
+
 bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
                                       const HighStmt &Ret, int Indent,
                                       const HighStmt *Check) {
   if (InferredVoid || !FuncReturnType ||
       FuncReturnType->Kind != NdTypeKind::Int || !Ret.RetVal ||
-      Ret.RetVal->Kind != ExprKind::Var || stmtHiddenFromC(Ret))
+      stmtHiddenFromC(Ret))
+    return false;
+
+  // A protected result must be fully evaluated before the guard reload,
+  // then returned without moving the access across the check.
+  if (Check && (StackCheckHelper.empty() || !DeferredUnknownFlags.empty() ||
+                !SEHLandingsBehind.empty() || !LeaveTargets.empty() ||
+                !Check->Cond || Check->Cond->Kind != ExprKind::BinOp ||
+                Check->Cond->Op != NdOp::INT_NOTEQUAL ||
+                Check->Cond->Operands.size() != 2 || Check->Body.size() != 1 ||
+                !Check->ElseBody.empty() || stmtHiddenFromC(*Check) ||
+                !isStackFailure(*this, *Check, Check->Body.front())))
+    return false;
+  if (Check && writeSharedFailure(*this, Choice, *Check, Ret, Indent))
+    return true;
+  if (Ret.RetVal->Kind != ExprKind::Var)
     return false;
 
   // A real object, a partial value or an intervening conversion must
@@ -5863,16 +6007,6 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
            T->Size == FuncReturnType->Size;
   };
 
-  // A protected result must be fully evaluated before the guard reload,
-  // then returned without moving the access across the check.
-  if (Check && (StackCheckHelper.empty() || !DeferredUnknownFlags.empty() ||
-                !SEHLandingsBehind.empty() || !LeaveTargets.empty() ||
-                !Check->Cond || Check->Cond->Kind != ExprKind::BinOp ||
-                Check->Cond->Op != NdOp::INT_NOTEQUAL ||
-                Check->Cond->Operands.size() != 2 || Check->Body.size() != 1 ||
-                !Check->ElseBody.empty() || stmtHiddenFromC(*Check) ||
-                !isStackFailure(*this, *Check, Check->Body.front())))
-    return false;
   const HighStmt *Fallback = nullptr;
   std::optional<MembershipMask> Mask;
   // Check the entire tree before printing. An arm that inherits the
