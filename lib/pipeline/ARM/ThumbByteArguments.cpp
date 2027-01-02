@@ -6,19 +6,16 @@
 
 #include "ThumbByteArguments.h"
 
+#include "ThumbSourceCalls.h"
+
 #include "neverd/debug/DebugContext.h"
-#include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
-#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/loader/BinaryImage.h"
-#include "neverd/loader/DirectBranch.h"
-#include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/STLExtras.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -145,122 +142,13 @@ void refineThumbByteInputs(const BinaryImage &Img, PipelineResult &Result,
   }
   if (Targets.empty())
     return;
-  size_t Left = ::neverd::limits::pipeline::kSourceCallerScanBytes;
-  for (const auto &S : Img.Segments)
-    if (S.isExecutable()) {
-      if (S.Data.size() > Left || (S.VA & 1))
-        return;
-      Left -= S.Data.size();
-    }
-  // A BL-shaped word can be literal data. Treat it as a demand for
-  // confirmation, not instruction or argument evidence.
-  auto Scan = [&](auto Visit) {
-    for (const auto &S : Img.Segments)
-      if (S.isExecutable())
-        forEachDirectBranch(Img.Arch, InstructionMode::Thumb, S.Data.data(),
-                            S.Data.size(), S.VA, Visit);
-  };
-  const auto Width = getDirectBranchLength(Img.Arch);
-  auto IsCall = [&](va_t VA) {
-    const auto *Bytes = Img.readVA(VA, Width);
-    if (!Bytes || !Img.hasExecutableCodeOwnerRange(VA, Width) ||
-        Img.instructionModeAt(VA) != InstructionMode::Thumb)
-      return false;
-    auto Branch = decodeDirectBranch(Img.Arch, InstructionMode::Thumb, Bytes,
-                                     Width, VA, {.Calls = true});
-    return Branch && Branch->TargetIsThumb;
-  };
-  struct Site {
-    va_t Target;
-    va_t Entry = InvalidVA;
-    bool Found = false;
-  };
-  std::map<va_t, Site> Sites;
-  bool Complete = true;
-  Scan([&](va_t VA, va_t Target) {
-    if (!Targets.count(Target))
-      return;
-    if (!IsCall(VA) ||
-        Sites.size() >=
-            ::neverd::limits::pipeline::kSourceCallerFrameBytes / Width ||
-        !Sites.emplace(VA, Site{Target}).second)
-      Complete = false;
-  });
-  if (!Complete || Sites.empty())
+  if (!visitDirectThumbCalls(
+          Img, [&](va_t Target) { return Targets.count(Target) != 0; },
+          [&](va_t Target, const LowBlock &B, size_t I) {
+            for (auto &Role : Targets.at(Target))
+              observeThumbInput(llvm::ArrayRef(B.Ops).take_front(I), Role);
+          }))
     return;
-
-  // A single-function run need not discover every function. Use the
-  // nearest preceding direct-call target as a possible frame start.
-  // Confirm each site in that function's original LowIR basic block.
-  auto Anchor = [&](va_t Address) {
-    auto It = Sites.lower_bound(Address);
-    if (It != Sites.end() &&
-        (It->second.Entry == InvalidVA || It->second.Entry < Address))
-      It->second.Entry = Address;
-  };
-  if (Img.Entry && Img.Entry != InvalidVA)
-    Anchor(Img.Entry & ~va_t(1));
-  for (const auto &S : Img.Symbols)
-    if (S.IsFunc && !S.IsBoundaryGuess)
-      Anchor(S.Addr & ~va_t(1));
-  Scan([&](va_t VA, va_t Target) {
-    if (Target <= Sites.rbegin()->first && IsCall(VA))
-      Anchor(Target);
-  });
-  std::map<va_t, std::vector<va_t>> Frames;
-  va_t Owner = InvalidVA;
-  for (auto &[VA, At] : Sites) {
-    if (At.Entry != InvalidVA)
-      Owner = At.Entry;
-    if (Owner == InvalidVA ||
-        VA - Owner >= ::neverd::limits::pipeline::kSourceCallerFrameBytes ||
-        Img.functionHasBytePatch(Owner) ||
-        Img.instructionModeAt(Owner) != InstructionMode::Thumb ||
-        !Img.hasExecutableCodeOwnerRange(Owner, VA - Owner + Width))
-      return;
-    At.Entry = Owner;
-    Frames[Owner].push_back(VA);
-    if (Frames.size() > ::neverd::limits::pipeline::kSourceCallerFrames)
-      return;
-  }
-
-  Decoder Dec;
-  if (!Dec.init(Img))
-    return;
-  Dec.readsWholeFunctions();
-  CFGBuilder Builder;
-  size_t Bytes = ::neverd::limits::pipeline::kSourceCallerFrameBytes;
-  for (const auto &[Address, Calls] : Frames) {
-    const auto F = Builder.buildIntegerFrameProof(Img, Dec, Address, "");
-    if (F.AnalysisOnly || !F.hasCompleteLiftCoverage())
-      return;
-    for (const auto &B : F.Blocks) {
-      if (B.EndAddr - B.StartAddr > Bytes)
-        return;
-      Bytes -= B.EndAddr - B.StartAddr;
-      auto It = Sites.lower_bound(B.StartAddr);
-      if (It == Sites.end() || It->first >= B.EndAddr)
-        continue;
-      for (const auto &[I, Op] : llvm::enumerate(B.Ops)) {
-        if (Op.Opcode != NdOp::CALL)
-          continue;
-        auto Pos = Sites.find(Op.Addr);
-        if (Pos == Sites.end())
-          continue;
-        auto &At = Pos->second;
-        if (At.Entry != Address || At.Found || !Op.NumInputs ||
-            !Op.Inputs[0].isConst() || Op.Inputs[0].Offset != At.Target ||
-            !B.ExceptionalPreds.empty())
-          return;
-        At.Found = true;
-        for (auto &Role : Targets.at(At.Target))
-          observeThumbInput(llvm::ArrayRef(B.Ops).take_front(I), Role);
-      }
-    }
-    for (va_t Call : Calls)
-      if (!Sites.at(Call).Found)
-        return;
-  }
   for (auto &[Target, Inputs] : Targets)
     for (auto &Role : Inputs)
       if (Role.Loaded && !Role.Rejected)

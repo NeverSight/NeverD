@@ -56,6 +56,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "ARM/ThumbSourceCalls.h"
 #include "PipelineCallAbiDetail.h"
 #include "PipelineLowIRDetail.h"
 #include "PipelineReturnModelingDetail.h"
@@ -1750,6 +1751,10 @@ public:
     if (Projection == MedStackProjection::Source)
       bindEmbeddedReturns();
     if (!OmittedBodyDemand && Projection == MedStackProjection::Source &&
+        Img.Arch == Arch::ARM && Img.ARMMicrocontrollerProfile && Img.isELF() &&
+        !Img.IsRelocatable && !Img.ExceptionMetadata.GoModule)
+      checkThumbGuardResults();
+    if (!OmittedBodyDemand && Projection == MedStackProjection::Source &&
         Img.Arch == Arch::X64 && Img.isELF() && !Img.IsRelocatable) {
       checkTailReturns();
       checkDiscardedPredicates();
@@ -2255,6 +2260,186 @@ private:
         llvm::append_range(Work, Blocks[I].Succs);
     }
     return false;
+  }
+
+  // The same exit joins a rejected predicate and the last iteration of
+  // a counted walk. A call writes the word at the SSA level on each side,
+  // but on the backedge that word may just be the address passed to it.
+  const MedOp *guardedStreamAction(const FunctionFacts &F) const {
+    if (F.Returns.size() != 1 || F.SelectsReturnValue)
+      return nullptr;
+    const auto &R = F.Returns.front();
+    auto Word = [&](const MedVar &V) {
+      return V.Kind == MedVar::Reg && V.RegOff == TRI.IntReturnReg &&
+             V.Size == TRI.FullRegWidth;
+    };
+    auto Direct = [&](const MedOp *Op) {
+      return Op && Op->Opcode == NdOp::CALL && Word(Op->Output) &&
+             Op->NumInputs && Op->Inputs[0].isConst() && !Op->IsTailCall &&
+             !Op->DoesNotReturn &&
+             Op->RegisterContract == CallRegisterContract::Platform &&
+             !Op->SourceCallHint;
+    };
+    const auto &Blocks = F.Func->Blocks;
+    const auto &Exit = *R.Block;
+    if (R.Origin != ReturnRegister::Origin::Definition || !R.Value ||
+        !Word(*R.Value) || !Exit.ExceptionalPreds.empty() ||
+        Exit.Preds.size() < 2 || Exit.Preds.size() > 3)
+      return nullptr;
+    const auto *Guard = zeroEdge(*F.Func, Blocks.front(), Exit);
+    if (!Guard || !Word(*Guard) || !Direct(F.Defs.lookup(keyOf(*Guard))))
+      return nullptr;
+    auto Phi = [&](const MedVar &V, const MedBlock &B) -> const PhiNode * {
+      auto It = F.Phis.find(keyOf(V));
+      if (It == F.Phis.end() || It->second.Block != &B ||
+          !hasCompleteOrdinaryPhiInputs(B, *It->second.Phi,
+                                        {B.Preds.begin(), B.Preds.end()}))
+        return nullptr;
+      return It->second.Phi;
+    };
+    const auto *Returned = Phi(*R.Value, Exit);
+    if (!Returned)
+      return nullptr;
+    const MedBlock *Header = nullptr;
+    const PhiNode *Carried = nullptr;
+    for (auto &[Pred, V] : Returned->Args) {
+      if (!Word(V))
+        return nullptr;
+      if (V == *Guard)
+        continue;
+      if (Header || static_cast<unsigned>(Pred) >= Blocks.size())
+        return nullptr;
+      auto *From = &Blocks[Pred];
+      if (From->Ops.size() == 1 && From->Ops.front().Opcode == NdOp::BRANCH &&
+          From->Preds.size() == 1 && From->Succs.size() == 1 &&
+          From->ExceptionalPreds.empty() && From->ExceptionalSuccs.empty() &&
+          static_cast<unsigned>(From->Preds.front()) < Blocks.size())
+        From = &Blocks[From->Preds.front()];
+      if (From->Preds.size() != 2 || From->Succs.size() != 2 ||
+          !From->ExceptionalPreds.empty() || !From->ExceptionalSuccs.empty() ||
+          From->Ops.size() != 2)
+        return nullptr;
+      Carried = Phi(V, *From);
+      if (!Carried)
+        return nullptr;
+      Header = From;
+    }
+    if (!Header)
+      return nullptr;
+    // A zero-based unit step below a positive bound takes the backedge
+    // at least once. The loop cannot leave the preheader's word.
+    auto &Cmp = Header->Ops.front(), &Br = Header->Ops.back();
+    if (Br.Opcode != NdOp::COND_BR || Br.NumInputs != 2 ||
+        Br.Inputs[1] != Cmp.Output || !Br.Inputs[0].isConst() ||
+        Cmp.NumInputs != 2 ||
+        (Cmp.Opcode != NdOp::INT_SLESSEQUAL &&
+         Cmp.Opcode != NdOp::INT_LESSEQUAL && Cmp.Opcode != NdOp::INT_SLESS &&
+         Cmp.Opcode != NdOp::INT_LESS) ||
+        Cmp.Inputs[0].isConst() || Cmp.Inputs[0].Size != 4 ||
+        !isScalarLiteral(Cmp.Inputs[1]) || Cmp.Inputs[1].Size != 4 ||
+        !Cmp.Inputs[1].ConstVal || Cmp.Inputs[1].ConstVal >= INT32_MAX)
+      return nullptr;
+    const auto *Index = Phi(Cmp.Inputs[0], *Header);
+    if (!Index)
+      return nullptr;
+    const MedBlock *Latch = nullptr;
+    for (auto &[Id, Val] : Index->Args) {
+      if (Val.Size != 4)
+        return nullptr;
+      if (isScalarLiteral(Val) && !Val.ConstVal)
+        continue;
+      if (Latch || Val.isConst() || static_cast<unsigned>(Id) >= Blocks.size())
+        return nullptr;
+      const auto &B = Blocks[Id];
+      if (B.Preds.size() != 1 || B.Preds.front() != Header->Id ||
+          B.Succs.size() != 1 || B.Succs.front() != Header->Id ||
+          B.StartAddr != Br.Inputs[0].ConstVal || !B.ExceptionalPreds.empty() ||
+          !B.ExceptionalSuccs.empty())
+        return nullptr;
+      const auto *Step = F.Defs.lookup(keyOf(Val));
+      if (!Step || Step->Opcode != NdOp::INT_ADD || Step->NumInputs != 2 ||
+          Step->Inputs[0] != Index->Output || Step->Inputs[0].Size != 4 ||
+          !isScalarLiteral(Step->Inputs[1]) || Step->Inputs[1].ConstVal != 1)
+        return nullptr;
+      Latch = &B;
+    }
+    if (!Latch)
+      return nullptr;
+    // Require the address actually left in R0 at the call to use the
+    // counter. An unrelated index calculation before a reload is not enough.
+    for (auto &[Pred, V] : Carried->Args)
+      if (Pred == Latch->Id && Word(V)) {
+        auto *Call = F.Defs.lookup(keyOf(V));
+        if (!Direct(Call))
+          return nullptr;
+        const MedOp *Address = nullptr;
+        bool Indexed = false;
+        for (auto &Op : Latch->Ops) {
+          if (&Op == Call)
+            return Address && Address->Opcode == NdOp::INT_ADD && Indexed
+                       ? Call
+                       : nullptr;
+          if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+              Op.Opcode == NdOp::INTRINSIC)
+            return nullptr;
+          if (Word(Op.Output)) {
+            if (Op.NumInputs != 2 ||
+                (Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_LEFT &&
+                 Op.Opcode != NdOp::INT_MULT))
+              return nullptr;
+            bool Used = false;
+            for (unsigned I = 0; I < Op.NumInputs; ++I)
+              if (Op.Inputs[I].Size == 4 &&
+                  (Op.Inputs[I] == Index->Output ||
+                   (Indexed && Address && Op.Inputs[I] == Address->Output)))
+                Used = true;
+            Indexed = Used;
+            Address = &Op;
+          }
+        }
+      }
+    return nullptr;
+  }
+
+  void checkThumbGuardResults() {
+    std::map<va_t, va_t> Actions;
+    for (const auto &S : States) {
+      const auto &F = *S.Func;
+      auto Entry = F.Entry;
+      if (!S.Settles || !S.IntegerResult || F.SkippedSSA || F.AnalysisOnly ||
+          F.IsVariadic || F.CC != CallingConv::ARM_AAPCS ||
+          !F.CompleteLiftCoverage || F.DefinedReturnBytes ||
+          !F.UnsafeIndirectBranchAddresses.empty() || Entry == Img.Entry ||
+          Img.functionHasBytePatch(Entry) || Img.findExportAt(Entry) ||
+          Result.CallUserPrototypes.count(Entry) ||
+          Result.CallPrototypeArguments.count(Entry) ||
+          Img.instructionModeAt(Entry) != InstructionMode::Thumb)
+        continue;
+      if (auto *Call = guardedStreamAction(S.Facts)) {
+        if (!Img.BytePatchRanges.empty() &&
+            llvm::any_of(F.Blocks, [&](const MedBlock &B) {
+              return Img.hasBytePatchIn(B.StartAddr, B.EndAddr - B.StartAddr);
+            }))
+          continue;
+        if (Dbg)
+          if (const auto D = Dbg->resolveFunction(Entry);
+              D && D->enteredAt(Entry) && D->ReturnType)
+            continue;
+        Actions.emplace(Entry, Call->Inputs[0].ConstVal);
+      }
+    }
+    if (Actions.empty())
+      return;
+    for (const auto &F : Result.MedFuncs)
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          for (unsigned I = Op.Opcode == NdOp::CALL; I < Op.NumInputs; ++I)
+            if (Op.Inputs[I].isConst())
+              Actions.erase(Op.Inputs[I].ConstVal & ~va_t(1));
+    if (!Actions.empty())
+      for (auto E :
+           pipeline_detail::discardedThumbStreamResults(Img, Result, Actions))
+        States[IndexOf.at(E)].DiscardedPredicate = true;
   }
 
   // A guarded action can return the zero which skipped the action

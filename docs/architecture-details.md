@@ -7774,6 +7774,20 @@ tail transfers to the same registered stub, complete coverage, no local
 definition behind that stub and no selected caller. A declaration or
 an established width of the forwarding function takes precedence.
 
+A Thumb loop can leave two different kinds of incidental word in R0.
+The path skipping the loop still has the predicate it tested. The other
+path calls a step with an address derived from the induction variable.
+Require a first iteration, a store through the address, and a complete
+direct call graph of the step that never writes R0. A recursive or
+indirect call is not that proof. Check actual callers too: a code pointer
+in the image, a patched or unconfirmed site, or even one use before a
+full replacement keeps the result. This is a source-only inference for
+linked M-profile code. It does not change the machine return register.
+
+When two checks guard the final loop in a void function, HighC can keep
+them in a single short-circuit condition. Only a bare early return can
+fall through this way. Its source location follows the second comparison.
+
 HighC uses the same thread-word description for a direct ELF stack check.
 When the mismatch path only calls the non-returning library routine
 `__stack_chk_fail`, the C spells that test as `neverd_check_stack_guard`.

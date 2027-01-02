@@ -47,6 +47,7 @@ add_neverd_component_library(NeverDPipeline
   PipelineLibraryRecognition.cpp
   PipelineLowIR.cpp
   ARM/ThumbByteArguments.cpp
+  ARM/ThumbSourceCalls.cpp
   MIPS/MIPS16EntryAdapter.cpp
   MIPS/MIPS16ReturnAdapter.cpp
   PipelineSEHRuntimeMemory.cpp
