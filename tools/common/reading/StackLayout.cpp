@@ -1861,6 +1861,12 @@ nameStackOffsets(Text Source, const std::vector<StackSlotName> &Slots) {
         auto &C = It->second;
         if (Body == Text::npos || Previous == "." || Previous == "->") {
           C.Rejected = true;
+        } else if (Previous == "char" && Depth == 1 &&
+                   leftTrim(Code[Code.row(T.Begin)]) ==
+                       "char* " + std::string(Name) + ";") {
+          if (C.GuardBytes || C.Body != Text::npos)
+            C.Rejected = true;
+          C.Body = Body;
         } else if (Previous == "stat" && Depth == 1 &&
                    leftTrim(Code[Code.row(T.Begin)]) ==
                        "struct stat " + std::string(Name) + ";") {

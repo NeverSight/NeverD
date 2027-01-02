@@ -1383,6 +1383,12 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     DeclaredNames.insert(Name);
     emitIndent(1);
     TypeRef Ty = Local.Type;
+    // A result may now be printed directly under its stack home's name.
+    if (auto Saved = CallResultTypes.find(Name);
+        Saved != CallResultTypes.end() && Saved->second && Ty &&
+        Ty->Kind == NdTypeKind::Int && Ty->Size == Saved->second->Size &&
+        Saved->second->Kind == NdTypeKind::Ptr)
+      Ty = Saved->second;
     if (CurrentFunc)
       if (TypeRef DebugTy =
               debugTypeForDisplacement(*CurrentFunc, Local.StackOff))
@@ -2536,6 +2542,184 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     for (auto &[Disp, Slot] : FrameSlots)
       Slot.AddressTaken = true;
   indexFrameSlotNames();
+}
+
+/// An ordinary whole-word read can still pass its bits to an integer local.
+/// Do not turn arithmetic, a narrower access, or an observed read of that
+/// word into an operation on a C pointer.
+static bool readsTextHome(HighCWriter &W, const HighStmt &S,
+                          const HighExpr &Load, const HighExpr *Parent) {
+  if (Load.SourceObservedLoad ||
+      Load.MemoryOrdering != NdMemoryOrdering::None ||
+      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  if (!Parent)
+    return (S.Kind == StmtKind::Assign && S.Val.get() == &Load && S.Dst &&
+            S.Dst->Kind == ExprKind::Var) ||
+           S.Kind == StmtKind::Return || S.Cond.get() == &Load;
+  if (Parent->Kind == ExprKind::BinOp &&
+      (Parent->Op == NdOp::INT_EQUAL || Parent->Op == NdOp::INT_NOTEQUAL))
+    return llvm::any_of(Parent->Operands, [](const ExprPtr &E) {
+      return E->Kind == ExprKind::Const && !E->ConstVal;
+    });
+  if (Parent->Kind != ExprKind::Call || Parent->IndirectTarget)
+    return false;
+  const auto Target = W.debugCallee(*Parent);
+  if (!Target || !W.positionalDebugSignature(*Target, Parent))
+    return false;
+  for (const auto &[I, Arg] : llvm::enumerate(Parent->Operands))
+    if (Arg.get() == &Load &&
+        (I >= Target->Params.size() || !Target->Params[I].second ||
+         Target->Params[I].second->Kind != NdTypeKind::Ptr))
+      return false;
+  return true;
+}
+
+/// A saved text pointer may be initialized with zero. Require a single
+/// declared producer for every other write. Only consider frames which
+/// were already shown to have independent, unescaped slots.
+static void typeSavedTextPointers(HighCWriter &W, const HighFunc &Func) {
+  const auto Width = pointerBytes(W.Opts.TheArch);
+  if (!Width || (W.FrameSlots.empty() && Func.Locals.empty()) ||
+      W.FrameAddressEscapes || W.CallResultTypes.empty())
+    return;
+  struct Result {
+    TypeRef Type;
+    const HighExpr *Definition = nullptr;
+    unsigned Stores = 0;
+  };
+  std::map<std::string, Result> Results;
+  for (const auto &[Name, T] : W.CallResultTypes)
+    if (T && T->Kind == NdTypeKind::Ptr && T->Size == Width && T->Pointee &&
+        T->Pointee->Kind == NdTypeKind::Int && T->Pointee->Size == 1 &&
+        T->Pointee->SourceName == "char" && !T->DisplayPointeeConst &&
+        !T->DisplayPointeeVolatile && T->TypedefName.empty() &&
+        !W.AddressTakenNames.count(Name))
+      Results.emplace(Name, Result{T});
+  if (Results.empty())
+    return;
+
+  const auto Word = [&](const TypeRef &T) {
+    return T && T->Kind == NdTypeKind::Int && !T->IsEnum && T->Size == Width &&
+           T->SourceName.empty() && T->TypedefName.empty();
+  };
+  struct Home {
+    const HighExpr *Value = nullptr;
+    bool Conflict = false;
+    bool Null = false;
+    bool Read = false;
+    bool Hidden = false;
+  };
+  std::map<int64_t, Home> Homes;
+  HighExprSet Seen;
+  llvm::SmallVector<std::pair<const HighExpr *, const HighExpr *>, 16> Pending;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Dst &&
+        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi)) {
+      auto R = Results.find(W.varName(S.Dst->Var));
+      if (R != Results.end()) {
+        if (R->second.Definition || S.Kind != StmtKind::Assign ||
+            S.Dst->Kind != ExprKind::Var || S.IsPhiCopy ||
+            S.Dst->Var.Size != Width || !S.Val ||
+            S.Val->Kind != ExprKind::Call || !S.Val->Type ||
+            S.Val->Type->Size != Width)
+          Results.erase(R);
+        else
+          R->second.Definition = S.Dst.get();
+      }
+    }
+    if (S.Kind == StmtKind::Store && S.StoreAddr) {
+      if (auto D = W.frameDisplacement(*S.StoreAddr)) {
+        auto &H = Homes[*D];
+        const auto &V = S.StoreVal;
+        if (!V || !Word(V->Type) || S.ObservedStore ||
+            S.MemoryOrdering != NdMemoryOrdering::None ||
+            S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          H.Conflict = true;
+        else if (V->Kind == ExprKind::Const && !V->ConstVal)
+          H.Null = true;
+        else if (V->Kind == ExprKind::Var && !H.Value) {
+          H.Value = V.get();
+          H.Hidden = W.Analysis.DeadStmts.count(&S);
+          if (auto R = Results.find(W.varName(V->Var)); R != Results.end())
+            ++R->second.Stores;
+        } else
+          H.Conflict = true;
+      }
+    }
+    forEachExprAndFilter(S, [&](const ExprPtr &Root) {
+      Pending.emplace_back(Root.get(), nullptr);
+      while (!Pending.empty()) {
+        auto [E, Parent] = Pending.pop_back_val();
+        if (E->Kind == ExprKind::Load || E->Kind == ExprKind::Store) {
+          if (auto D = W.frameDisplacement(*E->Operands.front())) {
+            auto &H = Homes[*D];
+            H.Read = true;
+            if (E->Kind == ExprKind::Store || !Word(E->Type) ||
+                !readsTextHome(W, S, *E, Parent))
+              H.Conflict = true;
+          }
+        }
+        if (Seen.insert(E).second)
+          E->forEachChildExpr([&](const ExprPtr &Child) {
+            Pending.emplace_back(Child.get(), E);
+          });
+      }
+    });
+  });
+
+  std::set<int64_t> Locals;
+  for (const auto &Local : Func.Locals)
+    if (Word(Local.Type))
+      Locals.insert(Local.StackOff);
+  for (const auto &[D, H] : Homes) {
+    if (H.Conflict || !H.Value || H.Value->Var.Size != Width || D >= 0 ||
+        D % Width || Func.FrameSize <= 0 || D < -Func.FrameSize)
+      continue;
+    const auto Name = W.varName(H.Value->Var);
+    const auto R = Results.find(Name);
+    if (R == Results.end() || !R->second.Definition ||
+        R->second.Definition->Var != H.Value->Var)
+      continue;
+    // Never replace a frame edit, value binding or source declaration.
+    const auto Id = "stack:" + std::to_string(D);
+    if ((W.Opts.FrameVariables && W.Opts.FrameVariables->count(D)) ||
+        (W.Opts.VariableTypes &&
+         W.Opts.VariableTypes->Locals.count({Func.Entry, Id})) ||
+        W.statedVariableType(H.Value->Var) ||
+        W.debugTypeForDisplacement(Func, D) ||
+        !W.debugNameForDisplacement(Func, D).empty())
+      continue;
+    const auto &Type = R->second.Type;
+    const auto SlotName = frameSlotName(D);
+    auto I = W.FrameSlots.find(D);
+    if (I == W.FrameSlots.end()) {
+      // All reads of a single spill may have forwarded to the captured
+      // result. Keep the recovered local, not a second store or a second
+      // execution of the call. The machine value retains its own identity.
+      if (!H.Hidden || H.Null || H.Read || !Locals.count(D) ||
+          R->second.Stores != 1 || W.ProjectedResultNames.count(Name) ||
+          W.namesFileScope(SlotName) || W.isReservedParamDisplayName(SlotName))
+        continue;
+      W.ProjectedResultNames[Name] = SlotName;
+      W.CallResultTypes[SlotName] = Type;
+    } else {
+      auto &Slot = I->second;
+      if (H.Hidden || !Word(Slot.Type) || Slot.AddressTaken || Slot.Chosen ||
+          Slot.FilterWrites || Slot.RegionBytes || !Slot.Interior.empty() ||
+          Slot.MinStoreSize != Width || Slot.Name != SlotName ||
+          W.CopyForward.count(Slot.Name))
+        continue;
+      Slot.Type = Type;
+      W.DeclaredCTypes[Slot.Name] = Type;
+    }
+    if (W.Opts.SourceMap) {
+      auto &Variables = W.Opts.SourceMap->Variables;
+      if (auto Entry = Variables.find({Func.Entry, Id});
+          Entry != Variables.end())
+        Entry->second.Type = Type;
+    }
+  }
 }
 
 void HighCWriter::forEachNameRead(
@@ -8160,6 +8344,8 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
     if (!ProjectFrameAliasesIntoStorage)
       FrameAliases.clear();
   } else {
+    if (!PreserveFrameStores)
+      typeSavedTextPointers(*this, Func);
     walkStmts(Func.Body, [&](const HighStmt &Stmt) {
       if (Stmt.Kind != StmtKind::Assign || !Stmt.Dst || !Stmt.Val ||
           Stmt.Dst->Kind != ExprKind::Var ||
