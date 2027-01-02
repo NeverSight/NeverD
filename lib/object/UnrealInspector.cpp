@@ -210,13 +210,20 @@ std::optional<json::Object> buildVersion(Report &Out) {
   const auto Version =
       Series + "." + std::to_string(*Root->getInteger("PatchVersion"));
   const auto CL = *Root->getInteger("Changelist");
+  const StringRef Branch = *Root->getString("BranchName");
+  const auto BuildId = Root->getString("BuildId");
   Out.Summary["format"] = "unreal";
   Out.Summary["profile"] = "build-manifest";
   Out.Summary["file_kind"] = "metadata";
   Out.Summary["unreal_build"] =
       json::Object{{"status", known(Series) ? "build_declaration" : "unknown"},
                    {"version", Version},
-                   {"changelist", CL ? json::Value(CL) : json::Value(nullptr)}};
+                   {"changelist", CL ? json::Value(CL) : json::Value(nullptr)},
+                   {"branch", Branch.empty() ? json::Value(nullptr)
+                                             : json::Value(Branch.str())},
+                   {"build_id", BuildId && !BuildId->empty()
+                                    ? json::Value(BuildId->str())
+                                    : json::Value(nullptr)}};
   Out.tables({{"headers", "Headers"}});
   if (Out.wants("headers")) {
     Out.add({"unreal.build.version", "Declared build", Version,
@@ -224,6 +231,12 @@ std::optional<json::Object> buildVersion(Report &Out) {
     Out.add({"unreal.build.changelist", "Changelist",
              CL ? std::to_string(CL) : "unspecified",
              "Zero does not identify a release build"});
+    Out.add({"unreal.build.branch", "Declared branch",
+             Branch.empty() ? "unspecified" : Branch.str(),
+             "Build.version declaration for this manifest only"});
+    Out.add({"unreal.build.id", "Declared Build ID",
+             BuildId && !BuildId->empty() ? BuildId->str() : "unspecified",
+             "Module compatibility identity, not a verified executable version"});
   }
   inspectUnrealFingerprint(Out);
   return Out.finish();
