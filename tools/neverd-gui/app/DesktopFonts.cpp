@@ -51,6 +51,15 @@ QFont readingFont() {
   return font;
 }
 
+QFont emphasized(QFont font) {
+  if (font.weight() < QFont::Bold) {
+    font.setStyleName({});
+    font.setWeight(font.weight() < QFont::DemiBold ? QFont::DemiBold
+                                                   : QFont::Bold);
+  }
+  return font;
+}
+
 QFont withDesktopMetrics(QFont font, const QString &language) {
   // The bundled CJK faces already have regional glyphs. Shaping them
   // again with the desktop's OpenType language can turn an SC comma into

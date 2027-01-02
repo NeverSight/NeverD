@@ -19,6 +19,8 @@ namespace neverd::gui::fonts {
 
 void loadBundled(const QString &resourcePrefix);
 QFont readingFont();
+/// Emphasize a heading or active tab without reducing an accessibility weight.
+QFont emphasized(QFont font);
 QFont withDesktopMetrics(QFont font, const QString &language);
 QStringList configureFallbacks(const QString &language);
 

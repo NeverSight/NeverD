@@ -1,6 +1,7 @@
 #include "WorkbenchStyle.h"
 
 #include "../Config.h"
+#include "DesktopFonts.h"
 #include "DevicePixels.h"
 #include "Icons.h"
 #include "Language.h"
@@ -777,18 +778,6 @@ QRect tabContents(const QRect &tab) {
                       -config::kWorkbenchStyleTabPadding.bottom());
 }
 
-/// Distinguish the focused pane even when high contrast uses the same
-/// ink on every selected page. Keep the platform's reading size and any
-/// heavier weight already chosen for accessibility.
-QFont activeTabFont(QFont font) {
-  if (font.weight() < QFont::Bold) {
-    font.setStyleName({});
-    font.setWeight(font.weight() < QFont::DemiBold ? QFont::DemiBold
-                                                   : QFont::Bold);
-  }
-  return font;
-}
-
 /// A hovered tab gains contrast without reading as the current page.
 QColor tabText(const QStyleOptionTab &tab) {
   if (!(tab.state & QStyle::State_Enabled))
@@ -1389,7 +1378,7 @@ void WorkbenchStyle::drawControl(ControlElement element,
       painter->save();
       if (tab->state.testFlags(State_Enabled | State_Selected | State_Active) &&
           !verticalTab(*tab)) {
-        painter->setFont(activeTabFont(painter->font()));
+        painter->setFont(fonts::emphasized(painter->font()));
         label.fontMetrics = painter->fontMetrics();
         // A squeezed bar may have elided the title in the regular face.
         // Fit the emphasized glyphs in the same slot, away from the cross.
@@ -1649,7 +1638,7 @@ QSize WorkbenchStyle::sizeFromContents(ContentsType type,
     // Reserve the wider title on every page. Selecting a tab or moving
     // between panes must not move its neighbors or the close target.
     if (widget && !verticalTab(*tab) && !tab->text.isEmpty()) {
-      const QFontMetrics active(activeTabFont(widget->font()), widget);
+      const QFontMetrics active(fonts::emphasized(widget->font()), widget);
       const auto title = [&](const QFontMetrics &font) {
         return font.size(Qt::TextShowMnemonic, tab->text).width();
       };

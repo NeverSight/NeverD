@@ -37,6 +37,7 @@
 #include "JumpDialog.h"
 #include "Language.h"
 #include "LoadFileDialog.h"
+#include "LoadHeading.h"
 #include "LoadQuestionDialog.h"
 #include "MapPromptDialog.h"
 #include "ModelScanDialog.h"
@@ -2167,6 +2168,38 @@ private slots:
     QVERIFY(hint->text().isEmpty());
   }
 
+  void stackedJumpHistoryPagesFromTheInput() {
+    const auto cleanup =
+        qScopeGuard([] { QSettings().remove("jump/history"); });
+    QStringList history;
+    for (int i = 0; i < 10; ++i)
+      history << QStringLiteral("main+%1").arg(i);
+    QSettings().setValue("jump/history", history);
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    JumpDialog dialog(session, space, std::nullopt);
+    auto *list = dialog.findChild<QListWidget *>("jumpMatches");
+    auto *input = dialog.findChild<QLineEdit *>("jumpInput");
+    auto *panes = dialog.findChild<QSplitter *>();
+    QVERIFY(list && input && panes);
+    dialog.resize(520, 340);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTRY_COMPARE(panes->orientation(), Qt::Vertical);
+    // A small logical desktop stacks the panes even at the default width.
+    // Leave the list open at its smallest height above the preview.
+    panes->setSizes({1, panes->height()});
+    QTest::keyClick(input, Qt::Key_Down);
+    QCOMPARE(list->currentRow(), 0);
+    QTest::keyClick(input, Qt::Key_PageDown);
+    const int page = list->currentRow();
+    QVERIFY(page > 1);
+    QTest::keyClick(input, Qt::Key_PageUp);
+    QVERIFY(list->currentRow() < page);
+    QCOMPARE(dialog.focusWidget(), input);
+    QVERIFY(input->text().isEmpty());
+  }
+
   void jumpHistoryKeepsTheWholeHintVisible_data() { addThemeChoices(); }
 
   void jumpHistoryKeepsTheWholeHintVisible() {
@@ -2641,6 +2674,26 @@ private slots:
     }
     QVERIFY(dialog.height() >=
             dialog.layout()->totalHeightForWidth(dialog.width()));
+  }
+
+  void loadHeadingsRespectTheReadingWeight() {
+    for (const auto weight :
+         {QFont::Normal, QFont::DemiBold, QFont::ExtraBold}) {
+      QWidget parent;
+      QVBoxLayout layout(&parent);
+      auto *title = new QLabel(&parent);
+      auto reading = title->font();
+      reading.setPixelSize(17);
+      reading.setStyleName({});
+      reading.setWeight(weight);
+      title->setFont(reading);
+      addLoadHeading(layout, *title, QStringLiteral("map_file"));
+      QCOMPARE(title->font().pixelSize(), reading.pixelSize());
+      if (weight < QFont::Bold)
+        QVERIFY(title->font().weight() > weight);
+      else
+        QCOMPARE(title->font().weight(), weight);
+    }
   }
 
   void mapQuestionComparesBuilds_data() { addThemeChoices(); }
