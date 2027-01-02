@@ -33,6 +33,13 @@ messageLookupDirectives(const std::set<std::string> &Headers,
          "#undef ngettext\n#undef dngettext\n";
 }
 
+/// C requires a FILE typedef, not a matching struct tag. Declaring
+/// our own opaque struct FILE can conflict with the header's typedef.
+inline bool headerOwnsOpaqueRecord(const std::string &Name,
+                                   const std::set<std::string> &Headers) {
+  return Name == "FILE" && Headers.count("stdio.h");
+}
+
 /// Tags and known typedefs in a runtime prototype come from its named
 /// header, including tags nested inside callback parameters. Callers use this
 /// only when they include that header, so debug types must not redefine them.
