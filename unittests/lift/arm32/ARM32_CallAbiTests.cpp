@@ -805,6 +805,72 @@ std::vector<uint8_t> thumbBL(va_t From, va_t To) {
 }
 } // namespace
 
+TEST(ARM32_DirectCalls, RegisterHomesAreNotAnExtraCallbackArgumentList) {
+  constexpr va_t Caller = 0x401000;
+  enum Setup { Homes, Extra, Reused, Forwarded };
+  for (Setup Kind : {Homes, Extra, Reused, Forwarded}) {
+    SCOPED_TRACE(int(Kind));
+    // The incoming words go to private homes. One path returns without
+    // calling. The other reloads each word to its original register and
+    // passes it to the callback read from the first argument.
+    const bool Separate = Kind == Extra || Kind == Forwarded;
+    const bool Late = Kind == Extra || Kind == Reused;
+    const uint8_t Base = Separate ? 1 : 0;
+    std::vector<uint8_t> Code = {
+        0xB0, 0xB5,             // push {r4,r5,r7,lr}
+        0x86, 0xB0,             // sub sp,#24
+        Base, 0xAF,             // add r7,sp,#4 or #0
+        0xF8, 0x60, 0xB9, 0x60, // str r0,[r7,#12]; str r1,[r7,#8]
+        0x7A, 0x60, 0x3B, 0x60, // str r2,[r7,#4]; str r3,[r7]
+        0x04, 0x68};            // ldr r4,[r0]
+    // A distinct stacked copy of r3 is a fifth argument even if it
+    // too was stored by the predecessor and carries the same value.
+    if (Kind == Forwarded)
+      Code.insert(Code.end(), {0, 0x93}); // str r3,[sp]
+    Code.insert(Code.end(),
+                {0x00, 0x2C,                               // cmp r4,#0
+                 static_cast<uint8_t>(Late ? 6 : 4), 0xD0, // beq out
+                 0x3B, 0x68, 0x7A, 0x68,   // ldr r3,[r7]; ldr r2,[r7,#4]
+                 0xB9, 0x68, 0xF8, 0x68}); // ldr r1,[r7,#8]; ldr r0,[r7,#12]
+    // A fifth argument can occupy a slot below the homes or reuse one
+    // after its last load. Neither store is a copy to a parameter home.
+    if (Late)
+      Code.insert(Code.end(), {17, 0x25, 0, 0x95}); // movs r5,#17; str r5,[sp]
+    Code.insert(Code.end(), {0xA0, 0x47,            // blx r4
+                             6, 0xB0, 0xB0, 0xBD}); // out: add sp,#24; pop
+    auto Img = thumbImage(std::move(Code), {{Caller, "invoke"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = true;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OnlyFunctionEntries = {Caller};
+    const auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 1u);
+    const auto &Call = Calls.front();
+    EXPECT_TRUE(Call.IsIndirect);
+    EXPECT_EQ(Call.Args.size(), Kind == Homes ? 4u : 5u);
+    if (Late && Call.Args.size() > 4)
+      EXPECT_TRUE(Call.Args[4].isConst() && Call.Args[4].ConstVal == 17);
+    CEmitterOptions C;
+    C.TheArch = Img.Arch;
+    C.Format = Img.Format;
+    C.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+    Out.flush();
+    const auto Arguments = Kind == Homes ? "arg1, arg2, arg3);"
+                           : Late        ? "arg1, arg2, arg3, 0x11);"
+                                         : "arg1, arg2, arg3, arg3);";
+    EXPECT_NE(Source.find(Arguments), std::string::npos) << Source;
+  }
+}
+
 TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
   constexpr va_t Caller = 0x401000, Callee = 0x401020;
   for (bool ReadsR0 : {false, true}) {

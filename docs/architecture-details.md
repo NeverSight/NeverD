@@ -6822,6 +6822,13 @@ has four-byte pointers but eight-byte argument registers and stack slots.
 Tail-forwarded stack operands and the caller parameters they introduce retain
 that slot width.
 
+At an untyped indirect call, a predecessor may have stored incoming register
+parameters in the caller's frame. Once the integer register bank is full, a
+trailing stack word is not another argument when this block reloads that exact
+word into the same register. Distinct stacked copies, stores in the call block
+and declared stack arguments keep their positions. The stores and loads remain
+in the IR.
+
 A writable function-pointer variable may borrow its initializer's known call
 contract while keeping its runtime target. Its variadic summary is an open
 scan bound, not a fixed argument count: it cannot manufacture unwritten inputs
