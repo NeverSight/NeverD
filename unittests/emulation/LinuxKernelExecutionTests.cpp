@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkPCIConfig();
   void checkGPIO();
   void checkTreeCells();
   void checkTreeStrings();
@@ -6836,6 +6837,89 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, PCIConfigUsesExactWidthsStatusAndGuestABI) {
+  checkPCIConfig();
+}
+TEST_P(LinuxI386Execution, PCIConfigUsesExactWidthsStatusAndGuestABI) {
+  checkPCIConfig();
+}
+
+void LinuxKernelExecution::checkPCIConfig() {
+  const std::string Fields =
+      R"(,"symbol":"guest_pci_config","arguments":[7,8],"pci_config":[)";
+  const std::string First =
+      R"({"op":"pci_read_config_byte","device":7,"offset":9,"value":"0xab","status":0})";
+  const std::string Rows = First + R"(,
+    {"op":"pci_write_config_byte","device":7,"offset":9,"value":90,"status":0},
+    {"op":"pci_read_config_word","device":7,"offset":4,"value":"0xfeda","status":0},
+    {"op":"pci_write_config_word","device":7,"offset":4,"value":"0x9876","status":0},
+    {"op":"pci_read_config_dword","device":7,"offset":4092,"value":"0x87654321","status":0},
+    {"op":"pci_write_config_dword","device":7,"offset":4092,"value":"0xdecafbad","status":"0x88"},
+    {"op":"pci_bus_read_config_byte","bus":8,"devfn":0,"offset":4095,"status":"0x86"},
+    {"op":"pci_bus_write_config_byte","bus":8,"devfn":0,"offset":255,"value":165,"status":0},
+    {"op":"pci_bus_read_config_word","bus":8,"devfn":255,"offset":6,"status":"0x81","value":0},
+    {"op":"pci_bus_write_config_word","bus":8,"devfn":255,"offset":6,"value":"0xfeda","status":0},
+    {"op":"pci_bus_read_config_dword","bus":8,"devfn":39,"offset":256,"value":"0x10203040","status":0},
+    {"op":"pci_bus_write_config_dword","bus":8,"devfn":39,"offset":256,"value":"0xfedcba98","status":0},
+    {"op":"pci_read_config_word","device":7,"offset":3,"status":"0x87"},
+    {"op":"pci_bus_write_config_dword","bus":8,"devfn":39,"offset":5,"value":0,"status":"0x87"}])";
+  for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = create(File, Fields + Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    const auto *State = Root.getObject("pci_config");
+    ASSERT_TRUE(State);
+    EXPECT_EQ(State->getString("transactions"), "0xE");
+    EXPECT_EQ(State->getString("consumed"), "0xE");
+    EXPECT_EQ(State->getString("reads"), "0x7");
+    EXPECT_EQ(State->getString("writes"), "0x7");
+    EXPECT_EQ(State->getString("errors"), "0x5");
+  }
+  auto Stopped = [&](const std::string &Options, llvm::StringRef Diagnostic,
+                     llvm::StringRef Consumed) {
+    auto Scene = create("pci_config-O2.ko", Options);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Diagnostic.str()), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("pci_config");
+    ASSERT_TRUE(State);
+    EXPECT_EQ(State->getString("consumed"), Consumed);
+  };
+  Stopped(Fields + First + "]", "exhausted", "0x1");
+  Stopped(
+      Fields + First +
+          R"(,{"op":"pci_write_config_byte","device":7,"offset":9,"value":91,"status":0}])",
+      "write mismatch", "0x1");
+  auto Mismatch = Rows;
+  Mismatch.replace(Mismatch.find("\"devfn\":0"), 9, "\"devfn\":1");
+  Stopped(Fields + Mismatch, "devfn mismatch", "0x6");
+  Stopped(
+      R"(,"symbol":"guest_pci_read","arguments":[7,1],"pci_config":[{"op":"pci_read_config_dword","device":7,"offset":4,"value":12,"status":0}])",
+      "not writable", "0x0");
+
+  for (
+      auto Row :
+      {R"({"op":"pci_read_config_byte","device":7,"offset":9,"status":0})",
+       R"({"op":"pci_read_config_word","device":7,"offset":9,"value":0,"status":0})",
+       R"({"op":"pci_read_config_dword","device":7,"offset":9,"value":0,"status":135})",
+       R"({"op":"pci_write_config_byte","device":7,"offset":9,"value":256,"status":0})",
+       R"({"op":"pci_bus_read_config_byte","bus":8,"devfn":256,"offset":9,"value":0,"status":0})",
+       R"({"op":"pci_read_config_byte","device":7,"offset":4096,"status":134})",
+       R"({"op":"pci_read_config_byte","device":7,"offset":0,"status":1})"}) {
+    auto Bad = create("pci_config-O2.ko", Fields + Row + "]");
+    ASSERT_FALSE(bool(Bad)) << Row;
+    llvm::consumeError(Bad.takeError());
   }
 }
 

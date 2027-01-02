@@ -2002,6 +2002,7 @@ functions never service a call.
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiochip_get_data`, `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | [GPIO chip data and consumer descriptors](#replay-a-gpio-consumer) |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
+| `pci_read_config_*`, `pci_write_config_*` and `pci_bus_*` counterparts | [Replay PCI configuration accesses](#replay-pci-configuration-accesses) |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
 | `i2c_transfer`, `__i2c_transfer` and `i2c_transfer_buffer_flags` | [Combined I²C messages, partial completions and single-buffer transfers](#replay-i2c-message-transfers) |
 | `i2c_smbus_read_*` and `i2c_smbus_write_*` | Observed byte, byte-data, word-data, SMBus block and I²C block transfers |
@@ -8747,6 +8748,49 @@ Scalar accesses return zero or the negative of the declared `errno`
 observation of 1 to 65536 bytes. The execution JSON and helper transfer
 budgets also apply. A write checks its observed input. Any subsequent
 read needs its own observation.
+
+### Replay PCI configuration accesses
+
+For a standalone module on i386, x86-64 or arm64, supply 1 to 4096
+observed `pci_config` calls in execution order. Omit `kernel_id`. In
+`pci_config-O2.ko` the following example returns zero and writes
+`78 56 34 12` to the guest output buffer.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_pci_read",
+    "arguments": [7, "0x60000100"],
+    "heap": {"size": 4096, "fill": 165},
+    "pci_config": [
+      {"op": "pci_read_config_dword", "device": 7, "offset": 4, "status": 0, "value": "0x12345678"}
+    ]
+  }
+}
+```
+
+- Use the exact [device helper](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/access.c#L526-L578)
+  name `pci_read_config_byte`, `pci_write_config_word` or another
+  combination of read/write and byte/word/dword. Match `device` to the
+  first argument. For [bus helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/access.c#L22-L74)
+  such as `pci_bus_read_config_dword` use `bus` and `devfn` (0–255)
+  instead. Identities are nonzero guest pointers outside the error range.
+- Give a byte `offset` from 0 through 4095 and a [PCI BIOS status](https://github.com/torvalds/linux/blob/v6.12/include/linux/pci.h#L717-L723)
+  (`0`, `0x81`, `0x83`, `0x86`, `0x87`, `0x88` or `0x89`).
+  Use `value` for the observed input of every write and the output of
+  each successful read. It must fit the unsigned access width.
+- For an unaligned access specify `0x87`. An unaligned read omits
+  `value` and leaves the destination intact. Other failed reads default
+  to all ones. Supply an explicit `value` to reproduce
+  [older bus behavior](https://github.com/torvalds/linux/blob/v5.15/drivers/pci/access.c#L32-L45).
+
+The `pci_config` report includes `transactions`, `consumed`, `reads`,
+`writes` and `errors`. A mismatched call or an unwritable output stops
+execution before consuming the row. Each read uses its own observation.
+Writes do not change future rows. The model performs no host PCI access.
 
 ### Replay USB control transfers
 

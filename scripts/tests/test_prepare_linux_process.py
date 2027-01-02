@@ -5054,6 +5054,33 @@ class ModuleImageTests(unittest.TestCase):
                     module_options(kernel, module, {"environment": {
                         "clocks": dict(clocks, initial=invalid)}})
 
+    def test_pci_config_access_width_status_and_bus_identity(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            pointer = (1 << (32 if arch == "x86" else 64)) - 4096
+            read = dict(op="pci_read_config_byte", device=hex(pointer), offset=4095,
+                        value=255, status=0)
+            bus = dict(op="pci_bus_read_config_dword", bus=42, devfn=0,
+                       offset="0xffc", status="0x86")
+            write = dict(bus, op="pci_bus_write_config_dword", devfn=255,
+                         value="0xffffffff", status=0)
+            rows = [read, bus, dict(bus, value=0), write,
+                    dict(bus, offset=3, status=0x87),
+                    dict(write, offset=3, status=0x87)]
+            ready = module_options(kernel, module, {"environment": {"pci_config": rows}})
+            self.assertEqual(ready["environment"]["pci_config"], rows)
+            for bad in ([], [read] * 4097, [True], [dict(read, value=256)],
+                        [dict(read, status=1)], [dict(read, offset=4096)],
+                        [dict(read, device=pointer + 1)], [dict(read, device=0)],
+                        [dict(read, status=False)], [dict(read, op="pci_read_config_qword")],
+                        [dict(bus, devfn=256)], [dict(bus, device=1)], [dict(bus, offset=3)],
+                        [dict(bus, offset=1, status=0x87, value=0)],
+                        [dict(bus, status=0)], [dict(write, offset=1)],
+                        [dict(write, value=0x100000000)], [dict(write, errno=5)]):
+                with self.assertRaisesRegex(ValueError, "pci_config"):
+                    module_options(kernel, module, {"environment": {"pci_config": bad}})
+
     def test_gpio_chip_data_does_not_change_consumer_ownership(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

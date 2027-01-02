@@ -119,6 +119,7 @@ struct Configuration {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  std::vector<PCIConfigTransaction> PCIConfig;
   std::vector<GPIOTransaction> GPIO;
   std::vector<RegmapTransaction> Regmap;
   std::vector<I2CTransaction> I2C;
@@ -273,6 +274,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "runtime_pm",
                          "reset_controls",
                          "clocks",
+                         "pci_config",
                          "gpio",
                          "regmap",
                          "i2c",
@@ -656,6 +658,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "runtime_pm",
                            "reset_controls",
                            "clocks",
+                           "pci_config",
                            "gpio",
                            "regmap",
                            "i2c",
@@ -744,6 +747,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     if (!Clocks)
       return Clocks.takeError();
     C.Clocks = std::move(*Clocks);
+  }
+  if (const auto *Records = O->get("pci_config")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("pci_config requires a module without kernel_id");
+    auto Transactions = decodePCIConfig(*Records, I386);
+    if (!Transactions)
+      return Transactions.takeError();
+    C.PCIConfig = std::move(*Transactions);
   }
   if (const auto *Records = O->get("gpio")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -1578,6 +1589,13 @@ struct Observation {
                               {"prepared", hex(C.Current.Prepared)},
                               {"enabled", hex(C.Current.Enabled)}};
     }
+    if (!Services.PCIConfig.empty())
+      O["pci_config"] =
+          j::Object{{"transactions", hex(Services.PCIConfig.size())},
+                    {"consumed", hex(Services.NextPCIConfig)},
+                    {"reads", hex(Services.PCIReads)},
+                    {"writes", hex(Services.NextPCIConfig - Services.PCIReads)},
+                    {"errors", hex(Services.PCIErrors)}};
     if (!Services.GPIO.empty())
       O["gpio"] = j::Object{{"transactions", hex(Services.GPIO.size())},
                             {"consumed", hex(Services.NextGPIO)},
@@ -1887,6 +1905,7 @@ public:
     State->Services.RuntimePM = std::move(Config.RuntimePM);
     State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
+    State->Services.PCIConfig = std::move(Config.PCIConfig);
     State->Services.GPIO = std::move(Config.GPIO);
     State->Services.Regmap = std::move(Config.Regmap);
     State->Services.I2C = std::move(Config.I2C);

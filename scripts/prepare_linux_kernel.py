@@ -1525,6 +1525,42 @@ def check_clocks(arch, spec):
             live[clock] = owner, prepared, enabled, auto_p, auto_e
 
 
+def check_pci_config(arch, rows):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("pci_config requires 1 to 4096 transactions")
+    maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+    for i, row in enumerate(rows):
+        def require(ok):
+            if not ok:
+                raise ValueError(f"invalid pci_config[{i}] transaction")
+
+        def number(key, high, low=0):
+            value = guest_unsigned(row.get(key))
+            require(value is not None and low <= value <= high)
+            return value
+
+        require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        match = re.fullmatch(r"pci_(bus_)?(read|write)_config_(byte|word|dword)", row["op"])
+        require(match)
+        bus, direction, suffix = match.groups()
+        width = {"byte": 1, "word": 2, "dword": 4}[suffix]
+        target = {"bus", "devfn"} if bus else {"device"}
+        require(row.keys() <= target | {"op", "offset", "status", "value"})
+        number("bus" if bus else "device", maximum, 1)
+        if bus:
+            number("devfn", 255)
+        offset = number("offset", 4095)
+        status = number("status", 255)
+        require(status in (0, 0x81, 0x83, 0x86, 0x87, 0x88, 0x89))
+        if offset % width:
+            require(status == 0x87)
+            if direction == "read":
+                require("value" not in row)
+                continue
+        if direction == "write" or not status or "value" in row:
+            number("value", (1 << (8 * width)) - 1)
+
+
 def check_gpio(arch, rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
         raise ValueError("gpio requires 1 to 4096 transactions")
@@ -4167,7 +4203,7 @@ def check_linked_options(env, target, kernel_id):
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
                 "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "msleep_extra_tick", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio",
-                "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
+                "pci_config", "i2c", "smbus", "usb_control", "sk_buff_layout", "skb_allocator", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
             raise ValueError(f"{key} requires a module without kernel_id")
@@ -4315,7 +4351,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
+                     "pci_config", "usb_control", "i2c", "smbus", "regmap", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "skb_allocator", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -4470,7 +4506,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout", "skb_allocator",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
+                       "usb_urb_size", "pci_config", "i2c", "regmap", "smbus", "runtime_pm", "ratelimit_layout", "device_name_layout", "reset_controls", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -4490,6 +4526,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             check_reset_controls(arch, env["reset_controls"])
         if "clocks" in env:
             check_clocks(arch, env["clocks"])
+        if "pci_config" in env:
+            check_pci_config(arch, env["pci_config"])
         if "gpio" in env:
             check_gpio(arch, env["gpio"])
         if "port_io" in env:

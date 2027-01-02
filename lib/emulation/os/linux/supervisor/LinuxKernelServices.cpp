@@ -145,6 +145,11 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool GPIOAccess = !GPIO.empty() && (Name.starts_with("gpiod_") ||
                                             Name.starts_with("devm_gpiod_") ||
                                             Name == "gpiochip_get_data");
+  const bool PCIConfigAccess =
+      !PCIConfig.empty() && (Name.starts_with("pci_read_config_") ||
+                             Name.starts_with("pci_write_config_") ||
+                             Name.starts_with("pci_bus_read_config_") ||
+                             Name.starts_with("pci_bus_write_config_"));
   const bool RegisterAccess = !Regmap.empty() && Name.starts_with("regmap_");
   const bool I2CAccess =
       !I2C.empty() && (Name == "i2c_transfer" || Name == "__i2c_transfer" ||
@@ -226,8 +231,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       !KernelURBs::handles(Name) && Name != "seq_write" &&
       Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
       !SupplyAccess && !RuntimePMAccess && !ResetAccess && !ClockAccess &&
-      !GPIOAccess && !RegisterAccess && !I2CAccess && !SMBusAccess &&
-      BufferOp == KernelUserBuffer::Operation::None &&
+      !GPIOAccess && !PCIConfigAccess && !RegisterAccess && !I2CAccess &&
+      !SMBusAccess && BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",          "__memcpy",
                    "__memmove",  "__memset", "strlen",          "strnlen",
@@ -841,6 +846,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return resetCall(CPU, ABI, Name, Args);
   if (ClockAccess)
     return clockCall(CPU, ABI, Name, Args);
+  if (PCIConfigAccess)
+    return Return(pciConfigCall(CPU, ABI, Name, Args));
   if (GPIOAccess)
     return gpioCall(CPU, ABI, Name, Args);
   if (RegisterAccess)

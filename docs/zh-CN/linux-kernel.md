@@ -4995,6 +4995,32 @@ python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
 - 上述操作默认返回零。`errno` 可取 1 到 4095，来宾收到对应的负数。
 - `bulk_read` 和 `bulk_write` 的 `bytes_hex` 使用来宾字节序，`width` 可取 1、2、4，计数按完整寄存器计算。`raw_read` 和 `raw_write` 使用传输字节序，计数按字节计算。这四种操作需要 1 到 65536 字节的完整成功观测，同时遵守执行 JSON 和服务传输上限。后续读取需另行声明。
 
+### 回放 PCI 配置读写
+
+在 i386、x86-64 或 arm64 的独立模块上按调用顺序提供 1 至 4096 条 `pci_config` 记录。省略 `kernel_id`。下面用 `pci_config-O2.ko` 的 `guest_pci_read` 读取双字，预期返回 0，并将 `78 56 34 12` 写入来宾缓冲区。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_pci_read",
+    "arguments": [7, "0x60000100"],
+    "heap": {"size": 4096, "fill": 165},
+    "pci_config": [
+      {"op": "pci_read_config_dword", "device": 7, "offset": 4, "status": 0, "value": "0x12345678"}
+    ]
+  }
+}
+```
+
+- `op` 使用[设备接口](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/access.c#L526-L578)的完整名称，如 `pci_read_config_byte` 或 `pci_write_config_word`。读写均支持 `byte`、`word` 和 `dword`。`device` 匹配第一个参数。[总线接口](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/access.c#L22-L74)如 `pci_bus_read_config_dword` 使用 `bus` 和 `devfn`（0 至 255）。设备和总线地址须为非零来宾指针，避开错误指针区间。
+- `offset` 是 0 至 4095 的字节偏移。`status` 填 [PCI BIOS 状态码](https://github.com/torvalds/linux/blob/v6.12/include/linux/pci.h#L717-L723)，支持 `0`、`0x81`、`0x83`、`0x86`、`0x87`、`0x88` 和 `0x89`。写入时 `value` 是预期参数，读取成功时是输出，均须符合访问宽度的无符号范围。
+- 未对齐时指定 `0x87`。未对齐的读取省略 `value`，保留原目标内容。其他失败的读取默认写入全 1。可显式指定 `value` 复现[旧版总线行为](https://github.com/torvalds/linux/blob/v5.15/drivers/pci/access.c#L32-L45)。
+
+报告 `pci_config` 包含 `transactions`、`consumed`、`reads`、`writes` 和 `errors`。调用不匹配或目标不可写时，在消费该行前停止。每次读取以对应的记录为准，写入不会修改后续记录。整个过程不访问宿主 PCI 设备。
+
 ### 回放 USB 控制传输
 
 把 `I386-usb_control-O2.ko`、`X64-usb_control-O2.ko` 或 `AArch64-usb_control-O2.ko` 作为模块 `demo`。示例请求四个字节，收到两个。驱动确认后两个字节和缓冲区两侧的字节都未被改动，随后返回 42。

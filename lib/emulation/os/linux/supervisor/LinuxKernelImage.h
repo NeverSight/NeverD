@@ -538,6 +538,19 @@ struct KernelClocks {
 llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
                                           bool I386);
 
+/// One observed device or bus access, including the PCI BIOS result.
+struct PCIConfigTransaction {
+  std::string Function;
+  uint64_t Target = 0;
+  std::optional<uint8_t> DevFn;
+  uint16_t Offset = 0;
+  uint8_t Width = 0, Status = 0;
+  bool IsWrite = false;
+  std::optional<uint32_t> Value;
+};
+llvm::Expected<std::vector<PCIConfigTransaction>>
+decodePCIConfig(const llvm::json::Value &Input, bool I386);
+
 /// One GPIO consumer call. Descriptor values are opaque guest identities,
 /// scoped to the acquisition and release operations in this stream.
 struct GPIOTransaction {
@@ -854,6 +867,8 @@ struct KernelServices {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  std::vector<PCIConfigTransaction> PCIConfig;
+  size_t NextPCIConfig = 0, PCIReads = 0, PCIErrors = 0;
   std::vector<GPIOTransaction> GPIO;
   size_t NextGPIO = 0, LiveGPIO = 0;
   std::vector<RegmapTransaction> Regmap;
@@ -961,6 +976,10 @@ struct KernelServices {
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Expected<uint64_t> pciConfigCall(ExecutionBackend &CPU,
+                                         const IntegerABI &ABI,
+                                         llvm::StringRef Name,
+                                         llvm::ArrayRef<uint64_t> Args);
   llvm::Error gpioCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                        llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Expected<uint64_t> regmapCall(ExecutionBackend &CPU,
