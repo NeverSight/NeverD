@@ -5089,6 +5089,29 @@ python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
 
 报告给出 `transactions`、`consumed` 和 `errors`。该模型只处理掩码协商，不执行 DMA 传输、IOMMU 映射、缓存同步或宿主硬件操作。
 
+### 在网络设备注册前切换链路状态
+
+独立驱动可以列出注册前使用的 `net_device` 客户机地址。[Linux 辅助函数](https://github.com/torvalds/linux/blob/v6.12/net/sched/sch_generic.c#L550-L596) `netif_carrier_on` 和 `netif_carrier_off` 分别清除或设置 [`__LINK_STATE_NOCARRIER`](https://github.com/torvalds/linux/blob/v6.12/include/linux/netdevice.h#L298-L305)，与驱动内联的 `netif_carrier_ok` 读取同一个客户机字。此时 `netif_carrier_event` 不改变设备。将上面的一个 PCI 测试模块绑定为 `demo`，该示例返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_carrier",
+    "heap": {"size": 4096, "fill": 165},
+    "arguments": ["0x60000100", 0],
+    "netif_carrier": {
+      "devices": ["0x60000100"],
+      "layout": {"state": 16, "reg_state": 32}
+    }
+  }
+}
+```
+
+示例偏移仅适用于测试模块。运行真实驱动时可以省略 `layout`，结合匹配的 BTF 使用 `--driver-layouts`，也可以给出本机字长字段 `state` 和注册字节 `reg_state` 的字节偏移。注册字节也可以占枚举字段开头的八位。遇到未列出的设备或非 `NETREG_UNINITIALIZED` 状态时，执行在写入前停止。报告用 `up` 和 `down` 记录实际变化，用 `unchanged` 记录重复请求，用 `events` 记录事件调用。该模型不调度链路监视任务，不更新已注册设备的计数器，也不启动看门狗。
+
 ### 持有已初始化设备的引用
 
 独立模块可以列出已经初始化的客户机设备地址。[`get_device` 和 `put_device`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L3543-L3557) 读写驱动内联代码使用的同一个 32 位引用计数。将上面的一个 PCI 测试模块绑定为 `demo`，该示例返回 42。

@@ -545,6 +545,15 @@ struct KernelClocks {
 llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
                                           bool I386);
 
+/// Guest net_device objects that have not entered the linkwatch subsystem.
+struct KernelCarrier {
+  uint32_t State = 0, Registration = 0;
+  std::set<uint64_t> Devices;
+  uint64_t Up = 0, Down = 0, Unchanged = 0, Events = 0;
+  static llvm::Expected<KernelCarrier> decode(const llvm::json::Value &Input,
+                                              bool I386);
+};
+
 /// Initialized device objects whose final release belongs to the caller.
 struct KernelDeviceRefs {
   uint32_t Offset = 0;
@@ -953,6 +962,7 @@ struct KernelServices {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelCarrier Carrier;
   KernelDeviceRefs DeviceRefs;
   KernelDMABuffers DMABuffers;
   KernelDMAMasks DMAMasks;
@@ -1067,6 +1077,8 @@ struct KernelServices {
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Expected<uint64_t> carrierCall(ExecutionBackend &CPU,
+                                       llvm::StringRef Name, uint64_t Device);
   llvm::Expected<uint64_t> deviceRefCall(ExecutionBackend &CPU, bool Get,
                                          uint64_t Device);
   llvm::Expected<uint64_t> dmaBufferCall(ExecutionBackend &CPU,

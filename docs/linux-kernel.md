@@ -8912,6 +8912,42 @@ The report gives `transactions`, `consumed` and `errors`. This models mask
 negotiation only. DMA transfers, IOMMU mappings, cache synchronization
 and host hardware are outside this model.
 
+### Set carrier state before network device registration
+
+For a standalone driver, list the guest `net_device` addresses it can use
+before registration. The [Linux helpers](https://github.com/torvalds/linux/blob/v6.12/net/sched/sch_generic.c#L550-L596)
+`netif_carrier_on` and `netif_carrier_off` clear or set
+[`__LINK_STATE_NOCARRIER`](https://github.com/torvalds/linux/blob/v6.12/include/linux/netdevice.h#L298-L305)
+in the same guest word that `netif_carrier_ok` tests inline.
+`netif_carrier_event` leaves the device unchanged at this stage.
+Bind a PCI fixture above as `demo` to run this example. It returns 42.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_carrier",
+    "heap": {"size": 4096, "fill": 165},
+    "arguments": ["0x60000100", 0],
+    "netif_carrier": {
+      "devices": ["0x60000100"],
+      "layout": {"state": 16, "reg_state": 32}
+    }
+  }
+}
+```
+
+The offsets above are for the fixture. For a real driver, omit `layout`
+and use `--driver-layouts` with matching BTF, or supply the byte offsets
+of the native word `state` and the registration byte `reg_state`.
+The latter can also occupy the first eight bits of an enum field.
+Unlisted devices and states other than `NETREG_UNINITIALIZED` stop before
+any write. The report counts transitions in `up` and `down`, repeated
+requests in `unchanged` and event calls in `events`. Linkwatch work,
+registered device counters and watchdog timers are outside this model.
+
 ### Hold references to initialized devices
 
 For a standalone module, list the guest device addresses whose lifetimes

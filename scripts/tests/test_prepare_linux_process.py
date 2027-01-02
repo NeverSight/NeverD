@@ -5252,6 +5252,54 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "pci_regions"):
                     module_options(kernel, module, {"environment": {"pci_regions": bad}})
 
+    def test_carrier_uses_a_guest_word_and_a_registration_byte(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            word = 4 if arch == "x86" else 8
+            policy = dict(devices=["0x60000100", 0x60000200])
+            env = dict(netif_carrier=policy)
+            helpers = ("netif_carrier_on", "netif_carrier_off", "netif_carrier_event")
+            table = dict(arch=arch, imports=[dict(name=op, kind="function", branches=2) for op in helpers])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(driver_btf_types(names, arch), ["net_device"])
+            state = dict(kind="field", name="state", size=word, type=f"uint{8 * word}_t",
+                         offset=16, bitOffset=128)
+            byte = dict(kind="field", name="reg_state", type="u8", size=1, offset=32, bitOffset=256)
+            flag = dict(byte, kind="bitfield", type="enum /* anonymous */", size=4, storageOffset=32, bitWidth=8)
+
+            def layouts(member):
+                dev = dict(name="net_device", kind="struct", origin="btf", defined=True, size=128,
+                           members=[state, member])
+                return driver_layouts([dev], names, i386=word == 4, carrier=True)
+
+            exact = dict(state=16, reg_state=32)
+            for member in (byte, flag):
+                selected = layouts(member)
+                self.assertEqual(selected, {"netif_carrier": exact})
+                query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
+                ready = module_options(kernel, module, {"environment": env}, **query)
+                self.assertEqual(ready["environment"]["netif_carrier"], dict(policy, layout=exact))
+            for invalid in (dict(flag, bitWidth=7), dict(flag, bitOffset=257),
+                            dict(byte, offset=17, bitOffset=136), dict(byte, type="int32_t")):
+                with self.assertRaises(ValueError):
+                    layouts(invalid)
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(table, imports=[]))
+            with self.assertRaisesRegex(ValueError, "conflicts"):
+                module_options(kernel, module, {"environment": {
+                    "netif_carrier": dict(policy, layout=dict(exact, state=8))}}, **query)
+            with self.assertRaisesRegex(ValueError, "netif_carrier"):
+                module_options(kernel, module, {"environment": {
+                    "netif_carrier": dict(policy, layout=exact)}}, kernel_id="vmlinux")
+            for invalid in (policy, dict(policy, layout=dict(exact, state=9)),
+                            dict(policy, layout=dict(exact, reg_state=16)),
+                            dict(policy, layout=dict(exact, reg_state=65536)),
+                            dict(layout=exact, devices=[8, "0x8"]), dict(layout=exact, devices=[0]),
+                            dict(layout=exact, devices=[(1 << (word * 8)) - 4096])):
+                with self.assertRaisesRegex(ValueError, "netif_carrier"):
+                    module_options(kernel, module, {"environment": {"netif_carrier": invalid}})
+
     def test_device_refs_resolve_the_nested_counter_with_their_own_imports(self):
         def record(name, size, member, offset, width, spelling):
             item = dict(kind="field", name=member, type=spelling, size=width,

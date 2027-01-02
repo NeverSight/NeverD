@@ -119,6 +119,7 @@ struct Configuration {
   KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
+  KernelCarrier Carrier;
   KernelDeviceRefs DeviceRefs;
   KernelDMABuffers DMABuffers;
   KernelDMAMasks DMAMasks;
@@ -310,6 +311,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "mutex_owner",
                          "mutex_layout",
                          "ratelimit_layout",
+                         "netif_carrier",
                          "device_refs",
                          "device_name_layout",
                          "spinlock_layout",
@@ -683,6 +685,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "sk_buff_layout",
                            "skb_allocator",
                            "ratelimit_layout",
+                           "netif_carrier",
                            "device_refs",
                            "device_name_layout",
                            "spinlock_layout",
@@ -987,6 +990,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       (C.Dependencies.empty() || C.Imports.Declarations.empty()))
     return failure(
         "share_imports requires module dependencies and import declarations");
+  if (const auto *V = O->get("netif_carrier")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("netif_carrier requires a standalone module");
+    auto Carrier = KernelCarrier::decode(*V, I386);
+    if (!Carrier)
+      return Carrier.takeError();
+    C.Carrier = std::move(*Carrier);
+  }
   if (const auto *V = O->get("device_refs")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("device_refs requires a standalone module");
@@ -1649,6 +1660,11 @@ struct Observation {
                               {"prepared", hex(C.Current.Prepared)},
                               {"enabled", hex(C.Current.Enabled)}};
     }
+    if (const auto &N = Services.Carrier; !N.Devices.empty())
+      O["netif_carrier"] = j::Object{{"up", hex(N.Up)},
+                                     {"down", hex(N.Down)},
+                                     {"unchanged", hex(N.Unchanged)},
+                                     {"events", hex(N.Events)}};
     if (const auto &R = Services.DeviceRefs; !R.Devices.empty())
       O["device_refs"] = j::Object{{"gets", hex(R.Gets)},
                                    {"puts", hex(R.Puts)},
@@ -1989,6 +2005,7 @@ public:
     State->Services.RuntimePM = std::move(Config.RuntimePM);
     State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
+    State->Services.Carrier = std::move(Config.Carrier);
     State->Services.DeviceRefs = std::move(Config.DeviceRefs);
     State->Services.DMABuffers = std::move(Config.DMABuffers);
     State->Services.DMAMasks = std::move(Config.DMAMasks);

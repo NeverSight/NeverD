@@ -330,6 +330,40 @@ Word guest_dma_buffers(void *dev, Word bits, Word bad) {
   return 42;
 }
 
+extern void netif_carrier_on(void *);
+extern void netif_carrier_off(void *);
+extern void netif_carrier_event(void *);
+
+Word guest_carrier(unsigned char *dev, Word bad) {
+  volatile Word *state = (volatile Word *)(dev + 16);
+  const Word original = (Word)0xa55a7788fedcba01ULL;
+  dev[32] = 0;
+  *state = original;
+  netif_carrier_on(dev);
+  if (*state != original)
+    return 1;
+  netif_carrier_off(dev);
+  netif_carrier_off(dev);
+  if (*state != (original | 4))
+    return 2;
+  netif_carrier_event(dev);
+  if (*state != (original | 4))
+    return 3;
+  netif_carrier_on(dev);
+  if (*state != original || dev[15] != 0xa5 || dev[16 + sizeof(Word)] != 0xa5 ||
+      dev[31] != 0xa5 || dev[33] != 0xa5)
+    return 4;
+  if (bad == 1) {
+    netif_carrier_off(dev + 8);
+  } else if (bad == 2) {
+    dev[32] = 1;
+    netif_carrier_off(dev);
+  } else if (bad == 3) {
+    netif_carrier_on((void *)0);
+  }
+  return 42;
+}
+
 extern void *get_device(void *);
 extern void put_device(void *);
 

@@ -73,6 +73,25 @@ def private_flags(fields):
     return 0
 
 
+def registration_offset(dev, require_field):
+    """Read the registration byte in both the enum bitfield and u8 layouts."""
+    entries = [m for m in dev["members"] if m["name"] == "reg_state"]
+    if len(entries) != 1:
+        raise ValueError("expected one net_device.reg_state member")
+    field = entries[0]
+    pos = field["offset"]
+    if type(pos) is not int or not 0 <= pos < dev["size"]:
+        raise ValueError("invalid net_device.reg_state offset")
+    if field["kind"] == "bitfield":
+        if (field["size"] != 4 or field["type"] != "enum /* anonymous */" or
+                field["storageOffset"] != pos or field["bitOffset"] != pos * 8 or
+                field["bitWidth"] != 8 or pos % 4 or pos > dev["size"] - 4):
+            raise ValueError("unsupported net_device.reg_state bitfield")
+    else:
+        require_field(entries, "reg_state", pos, 1, "u8")
+    return pos
+
+
 def net_device_layout(struct, require_field):
     """Extract checked byte offsets from the kernel BTF, including anonymous fields."""
     dev, ops, net = struct("net_device"), struct("net_device_ops"), struct("possible_net_t")
@@ -89,6 +108,9 @@ def net_device_layout(struct, require_field):
     fields = dev["members"]
     layout = dict(size=dev["size"], ops_size=ops["size"])
     for name, (width, _, spelling) in FIELDS.items():
+        if name == "reg_state":
+            layout[name] = registration_offset(dev, require_field)
+            continue
         matches = [m for m in fields if m["name"] == name]
         if name == "priv_flags" and not matches:
             layout[name] = private_flags(fields)
@@ -97,13 +119,7 @@ def net_device_layout(struct, require_field):
             raise ValueError(f"expected one net_device.{name} member")
         field = matches[0]
         pos = field["offset"]
-        if name == "reg_state" and field["kind"] == "bitfield":
-            if (field["size"] != 4 or field["type"] != "enum /* anonymous */" or
-                    field["storageOffset"] != pos or field["bitOffset"] != pos * 8 or
-                    field["bitWidth"] != 8 or pos % 4 or pos > dev["size"] - 4):
-                raise ValueError("unsupported net_device.reg_state bitfield")
-        else:
-            require_field(matches, name, pos, width, spelling)
+        require_field(matches, name, pos, width, spelling)
         layout[name] = pos
     check_layout(layout)
     return layout

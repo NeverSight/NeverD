@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkCarrier();
   void checkDeviceRefs();
   void checkDMABuffers();
   void checkDMAMasks();
@@ -6845,6 +6846,61 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, CarrierUpdatesOnlyBeforeRegistration) {
+  checkCarrier();
+}
+TEST_P(LinuxI386Execution, CarrierUpdatesOnlyBeforeRegistration) {
+  checkCarrier();
+}
+
+void LinuxKernelExecution::checkCarrier() {
+  auto Fields = [](unsigned Bad, const std::string &Policy) {
+    return R"(,"symbol":"guest_carrier","heap":{"size":4096,"fill":165},"arguments":["0x60000100",)" +
+           std::to_string(Bad) + R"(],"netif_carrier":)" + Policy;
+  };
+  const std::string Policy =
+      R"({"devices":["0x60000100"],"layout":{"state":16,"reg_state":32}})";
+  for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+    for (unsigned Bad : {0u, 1u, 2u, 3u}) {
+      SCOPED_TRACE(Bad);
+      auto Scene = create(File, Fields(Bad, Policy));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      auto Snapshot = report(*Scene);
+      if (Bad) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+        EXPECT_NE(Stop.Diagnostic.find(Bad == 2 ? "NETREG_UNINITIALIZED"
+                                                : "undeclared"),
+                  std::string::npos)
+            << Stop.Diagnostic;
+      } else {
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+        EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+      }
+      auto *State = Snapshot.getAsObject()->getObject("netif_carrier");
+      ASSERT_TRUE(State);
+      EXPECT_EQ(State->getString("up"), "0x1");
+      EXPECT_EQ(State->getString("down"), "0x1");
+      EXPECT_EQ(State->getString("unchanged"), "0x2");
+      EXPECT_EQ(State->getString("events"), "0x1");
+      auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x6000010f, 19));
+      EXPECT_EQ(Bytes.front(), 0xa5);
+      EXPECT_EQ(Bytes[1], 1);
+      EXPECT_EQ(Bytes[17], Bad == 2);
+      EXPECT_EQ(Bytes.back(), 0xa5);
+    }
+  }
+  for (auto Bad : {R"({"devices":[],"layout":{"state":16,"reg_state":32}})",
+                   R"({"devices":[8,8],"layout":{"state":8,"reg_state":4}})",
+                   R"({"devices":[8],"layout":{"state":8,"reg_state":10}})",
+                   R"({"devices":[8],"layout":{"state":7,"reg_state":32}})",
+                   R"({"devices":[0],"layout":{"state":16,"reg_state":32}})"}) {
+    auto Scene = create("pci_config-O2.ko", Fields(0, Bad));
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
   }
 }
 
