@@ -8577,8 +8577,24 @@ Original target: %1</source>
         <translation>Загрузить файл PDB</translation>
     </message>
     <message>
-        <source>The input file was linked with debug information stored here:</source>
-        <translation>Входной файл скомпонован с отладочной информацией, сохранённой здесь:</translation>
+        <source>Recorded PDB path</source>
+        <translation>Записанный путь к PDB</translation>
+    </message>
+    <message>
+        <source>Load PDB</source>
+        <translation>Загрузить PDB</translation>
+    </message>
+    <message>
+        <source>Skip PDB</source>
+        <translation>Без PDB</translation>
+    </message>
+    <message>
+        <source>Download PDB</source>
+        <translation>Скачать PDB</translation>
+    </message>
+    <message>
+        <source>Waiting for data…</source>
+        <translation>Ожидание данных…</translation>
     </message>
     <message>
         <source>&amp;Browse…</source>
@@ -8603,10 +8619,6 @@ Original target: %1</source>
     <message>
         <source>A matching copy is in the symbol store:</source>
         <translation>В хранилище символов есть подходящая копия:</translation>
-    </message>
-    <message>
-        <source>Do you want to load it?</source>
-        <translation>Загрузить её?</translation>
     </message>
     <message>
         <source>%1 belongs to another build.</source>
@@ -8976,6 +8988,14 @@ Original target: %1</source>
         <source>Load DWARF debug information?</source>
         <translation>Загрузить отладочную информацию DWARF?</translation>
     </message>
+    <message>
+        <source>Load DWARF</source>
+        <translation>Загрузить DWARF</translation>
+    </message>
+    <message>
+        <source>Skip DWARF</source>
+        <translation>Без DWARF</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8990,6 +9010,14 @@ Original target: %1</source>
     <message>
         <source>(%1)</source>
         <translation>(%1)</translation>
+    </message>
+    <message>
+        <source>Load table</source>
+        <translation>Загрузить таблицу</translation>
+    </message>
+    <message>
+        <source>Skip table</source>
+        <translation>Без таблицы</translation>
     </message>
 </context>
 <context>

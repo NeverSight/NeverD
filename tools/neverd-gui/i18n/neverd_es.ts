@@ -8570,8 +8570,24 @@ Destino original: %1</translation>
         <translation>Cargar archivo PDB</translation>
     </message>
     <message>
-        <source>The input file was linked with debug information stored here:</source>
-        <translation>El archivo de entrada se enlazó con información de depuración almacenada aquí:</translation>
+        <source>Recorded PDB path</source>
+        <translation>Ruta PDB registrada</translation>
+    </message>
+    <message>
+        <source>Load PDB</source>
+        <translation>Cargar PDB</translation>
+    </message>
+    <message>
+        <source>Skip PDB</source>
+        <translation>Omitir PDB</translation>
+    </message>
+    <message>
+        <source>Download PDB</source>
+        <translation>Descargar PDB</translation>
+    </message>
+    <message>
+        <source>Waiting for data…</source>
+        <translation>Esperando datos…</translation>
     </message>
     <message>
         <source>&amp;Browse…</source>
@@ -8596,10 +8612,6 @@ Destino original: %1</translation>
     <message>
         <source>A matching copy is in the symbol store:</source>
         <translation>Hay una copia coincidente en el almacén de símbolos:</translation>
-    </message>
-    <message>
-        <source>Do you want to load it?</source>
-        <translation>¿Desea cargarla?</translation>
     </message>
     <message>
         <source>%1 belongs to another build.</source>
@@ -8968,6 +8980,14 @@ Destino original: %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>¿Cargar la información de depuración DWARF?</translation>
     </message>
+    <message>
+        <source>Load DWARF</source>
+        <translation>Cargar DWARF</translation>
+    </message>
+    <message>
+        <source>Skip DWARF</source>
+        <translation>Omitir DWARF</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8982,6 +9002,14 @@ Destino original: %1</translation>
     <message>
         <source>(%1)</source>
         <translation>(%1)</translation>
+    </message>
+    <message>
+        <source>Load table</source>
+        <translation>Cargar tabla</translation>
+    </message>
+    <message>
+        <source>Skip table</source>
+        <translation>Omitir tabla</translation>
     </message>
 </context>
 <context>

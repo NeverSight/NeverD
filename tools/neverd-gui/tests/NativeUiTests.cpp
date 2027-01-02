@@ -71,6 +71,7 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStyle>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
@@ -1838,6 +1839,20 @@ private slots:
     QCOMPARE(options->currentRow(), 1);
     QVERIFY(prompt->hasFocus());
     capture(panel, "commands-hover");
+    // Leave the leading inset clear even when the keyboard selection is
+    // different from the row under the mouse. Compare the same two edges
+    // in light, dark and both high-contrast directions.
+    const auto current = options->visualItemRect(options->currentItem());
+    const auto choices = viewport->grab().toImage();
+    const auto inset = [&](const QRect &area, int x) {
+      const auto point =
+          QStyle::visualPos(options->layoutDirection(), area,
+                            QPoint(area.left() + x, area.center().y()));
+      return choices.pixelColor(point * choices.devicePixelRatio());
+    };
+    QCOMPARE(inset(current, 4), inset(current, 7));
+    if (!palette.highContrast())
+      QVERIFY(inset(current, 4) != inset(hoverRow, 4));
     prompt->clear();
     QTest::keyClicks(prompt, "/");
     const auto *intro = panel->findChild<QWidget *>("NeverDHarnessWelcome");

@@ -162,7 +162,7 @@ LoadQuestionDialog::LoadQuestionDialog(const QString &name, const Text &text,
 }
 
 void LoadQuestionDialog::fitHeight() {
-  layout()->activate();
+  fitLoadActions(*this);
   const int needed = heightForWidth(width());
   if (maximumHeight() != needed)
     setFixedHeight(needed);

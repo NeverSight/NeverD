@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// IDA's "Load PDB file" question, and the download and browse steps that
-/// follow a "Yes" when no matching copy is on this computer.
+/// are available when no matching copy is on this computer.
 //===----------------------------------------------------------------------===//
 
 #include "PdbPromptDialog.h"
@@ -107,8 +107,7 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
       lines = addLoadHeading(*layout, *source, QStringLiteral("symbol_file"));
     } else {
       auto *heading = line(this, "heading");
-      heading->setText(
-          tr("The input file was linked with debug information stored here:"));
+      heading->setText(tr("Recorded PDB path"));
       lines = addLoadHeading(*layout, *heading, QStringLiteral("symbol_file"));
       source->setFont(code);
       source->setProperty("statusLine", true);
@@ -144,9 +143,9 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
   lines->addSpacing(::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
 
   buttons_ = new QDialogButtonBox(this);
-  buttons_->setCenterButtons(true);
   yes_ = buttons_->addButton(QDialogButtonBox::Yes);
   no_ = buttons_->addButton(QDialogButtonBox::No);
+  no_->setText(tr("Skip PDB"));
   cancel_ = buttons_->addButton(QDialogButtonBox::Cancel);
   retry_ = buttons_->addButton(QDialogButtonBox::Retry);
   browse_ = buttons_->addButton(tr("&Browse…"), QDialogButtonBox::AcceptRole);
@@ -201,7 +200,9 @@ void PdbPromptDialog::ask() {
                         : tr("A matching copy is in the symbol store:"));
     if (location != QLatin1String("recorded"))
       showPath(found.value("path").toString());
-    question_->setText(tr("Do you want to load it?"));
+    // The two paths and the named action already describe the choice.
+    question_->hide();
+    yes_->setText(tr("Load PDB"));
     setButtons({yes_, no_});
     return;
   }
@@ -225,6 +226,7 @@ void PdbPromptDialog::ask() {
     setButtons({browse_, no_});
     return;
   }
+  yes_->setText(tr("Download PDB"));
   const QUrl server(servers.first().toObject().value("url").toString());
   where_->setText(tr("No matching copy is on this computer. Only the PDB's "
                      "name and build identity are sent to look for it."));
@@ -263,6 +265,11 @@ void PdbPromptDialog::showServer() {
   if (where_->text() == text)
     return;
   where_->setText(text);
+  // Reserve the count line before the first byte, including on handoff
+  // to another server. Keep Cancel under the pointer as progress arrives.
+  progress_->setRange(0, 0);
+  detail_->setText(tr("Waiting for data…"));
+  detail_->show();
   fit();
 }
 
@@ -281,10 +288,6 @@ void PdbPromptDialog::progress(qint64 received, qint64 total) {
                               locale.formattedDataSize(total)));
   } else {
     detail_->setText(locale.formattedDataSize(received));
-  }
-  if (detail_->isHidden()) {
-    detail_->show();
-    fit();
   }
 }
 
@@ -373,7 +376,7 @@ void PdbPromptDialog::keyPressEvent(QKeyEvent *event) {
 void PdbPromptDialog::setButtons(std::initializer_list<QPushButton *> shown) {
   // The locations can differ only in the part elided on screen. Announce
   // both on each answer, without carrying the last prompt into a transfer.
-  if (!question_->isHidden()) {
+  if (progress_->isHidden()) {
     QStringList context;
     if (!sourceDescription_.isEmpty())
       context << sourceDescription_;
@@ -382,7 +385,8 @@ void PdbPromptDialog::setButtons(std::initializer_list<QPushButton *> shown) {
       context << path_->accessibleName();
     if (!detail_->isHidden())
       context << detail_->text();
-    context << question_->text();
+    if (!question_->isHidden())
+      context << question_->text();
     const auto description = context.join(u'\n');
     for (auto *answer : shown)
       answer->setAccessibleDescription(description);
@@ -406,7 +410,7 @@ void PdbPromptDialog::fit() {
   // Lines and buttons shown or hidden reach the layouts' sizes once their
   // layout requests are handled, the button box's among them.
   QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
-  layout()->activate();
+  fitLoadActions(*this);
   setFixedHeight(heightForWidth(width()));
 }
 

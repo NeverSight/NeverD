@@ -194,17 +194,27 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
         const QJsonObject query{{"query", hexAddress(*address)}};
         // Recovery only observes the marked command and a fresh name. It never
         // reissues an uncertain edit, even if the original name is still there.
+        const bool receiptOnly = kind == "receipt";
         const auto verify = [this, peer, history, query, mark, review, undo,
-                             epoch, stale] {
+                             epoch, stale, receiptOnly] {
           if (!peer || session_.epoch() != epoch)
             return;
-          const auto after = session_.revision();
+          // A successful write itself turns on the Save prompt. Only its
+          // immediate readback may see that flag; a later receipt request
+          // still requires a clean session.
+          const auto unchanged = [this, epoch, after = session_.revision(),
+                                  receiptOnly] {
+            if (session_.epoch() != epoch || session_.revision() != after)
+              return false;
+            return receiptOnly ? !session_.dirty()
+                               : !session_.hasUncommittedChanges();
+          };
           const auto unknown = [peer, stale](const QString &, const QString &) {
             answer(peer, "uncertain", stale);
           };
           session_.read(
               "history", history, peer,
-              [this, peer, query, mark, review, undo, epoch, after,
+              [this, peer, query, mark, review, undo, unchanged,
                unknown](const QJsonObject &head) {
                 if (!peer ||
                     head[undo ? "next_review" : "last_review"] != mark ||
@@ -212,10 +222,9 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
                   return unknown({}, {});
                 session_.read(
                     "resolve", query, peer,
-                    [this, peer, review, undo, head, epoch, after,
+                    [peer, review, undo, head, unchanged,
                      unknown](const QJsonObject &value) {
-                      if (!peer || session_.epoch() != epoch ||
-                          session_.revision() != after || session_.dirty() ||
+                      if (!peer || !unchanged() ||
                           value["function_address"] != review["address"] ||
                           value["name"] != review[undo ? "before" : "after"])
                         return unknown({}, {});
@@ -236,7 +245,7 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
               },
               unknown);
         };
-        if (kind == "receipt")
+        if (receiptOnly)
           return verify();
         session_.read(
             "resolve", query, peer,

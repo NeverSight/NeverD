@@ -943,9 +943,10 @@ The command palette is a searchable list, not a menu. Use `Input` and
 `CommandInputActive` for search, not the form `TextField`. Its fill
 should be lighter than the window in both standard themes. Keep the results
 and footer on one window surface. Inset the rounded rows and let them inherit
-`ListSelection` from the view style. Put a short Return cue in the selected
-row's leading padding, not on hover. Mirror it and let the high-contrast
-outline replace it. Filter to one hit, then none: reserve one row, not the
+`ListSelection` from the view style. Leave the leading inset empty, even
+on a result with no icon. Use the whole row, not a stripe beside the icon.
+In high contrast keep a solid outline for selection and a dashed one for
+hover. Filter to one hit, then none: reserve one row, not the
 scroll area's default minimum. Keep the search field anchored and center
 the empty state without a blank footer. Prefer the name to the key in a
 narrow row, but show both on hover if the key won't fit.
@@ -967,7 +968,8 @@ against its actual paper on normal, hovered and selected rows. In high
 contrast keep the paper clear and use the selection text on a selected row.
 Keep New, Go and Previous in their action colors. A quiet change of fill
 indicates what Enter will do, independently of the keyboard focus frame.
-Keep a small leading mark on that target when a different action is hovered.
+Fill the existing shortcut key on that target. Moving over a different
+action must neither transfer the key treatment nor add a leading bar.
 An empty history takes neither a tab stop nor space for file actions. Do
 not display a version label without a version. A live language change
 updates key badges and relative dates without rebuilding the recent list.
@@ -2023,10 +2025,12 @@ action for both replacement and deletion.
   Check a screen smaller than the minimum dialog at 175% and 200% as
   well as a wide screen. The frame stays single even if the platform
   cannot recenter the window. Minimize and restore without size drift.
-- Keep a short mark in the leading padding of Quick Start's Return target.
-  Use `QuietFocus` for 3:1 or better against the row, not the keycap border.
-  Hover another action without transferring the mark. Test high contrast
-  where the two fills can be identical, and mirror the mark in RTL.
+- On Quick Start's Return target, use the neutral row face, stronger
+  title and filled keycap in the existing slot. The ordinary keys remain
+  outlines. Check 4.5:1 for the letter against its actual fill, including
+  in high contrast where the action and hover faces can coincide. Sweep
+  the pointer across the rows with and without history. Check both text
+  directions and leave `QuietFocus` to the keyboard frame.
 - A missing path is not a disabled row. Keep the filename and folder legible,
   use the themed question-mark badge and a written **Missing** status, and
   offer **Choose file…** only for that selection. Reserve its header space so
@@ -2192,8 +2196,9 @@ action for both replacement and deletion.
   line. Widen it again; the selected name, full address and preview
   must stay together, without pulling a manual scroll to the selection.
 - Distinguish the row under the pointer from the one Return will take.
-  In Jump use the command palette's leading mark or the existing high
-  contrast frame, never both. Check the interval between edits, not just
+  Use the same uninterrupted row face in Jump and the command palette,
+  including at the leading edge. Keep the high-contrast selection frame.
+  Check the interval between edits, not just
   the settled result: clear the gutter with the old preview and show the
   next resolved destination even if the list is still loading.
   Check the count while moving through history with a narrow footer.
@@ -2362,7 +2367,14 @@ action for both replacement and deletion.
   banner. Align supporting text with the question. Use the symbols, DWARF,
   MAP and PDB glyphs; reserve the warning triangle for a mismatch and keep
   the safe answer as its default. Paths elide in the middle, sample names
-  at the end. For MAP, name the actions: **Skip MAP** still opens the
+  at the end. Give the answers verbs, not Yes and No. Distinguish
+  loading a local PDB from downloading one, with the destination host
+  and disclosure still visible. Measure the action row after polish: a
+  large Japanese font can require a wider prompt. Let explanatory lines
+  wrap, not the two actions. Keep the width through a transfer. Reserve
+  the count line before the first byte, and compare Cancel's hit area
+  before and after the total arrives.
+  For MAP, **Skip MAP** still opens the
   input; **Load anyway** uses the mismatched file. Lead with the mismatch
   and align the two build stamps or section placements by owner. A long
   label may wrap in its own column. Shorten a long section name in the
@@ -2392,6 +2404,15 @@ action for both replacement and deletion.
   1× and 2×. A transparent pen still insets the fill; use zero width.
 
 ### Resizable forms and translated actions
+
+- Resize General below the height of its settings. Scroll only the form
+  and keep OK and Cancel in view. Preserve the opening width when the
+  vertical scrollbar appears. In Declare, narrow to the true resize limit
+  and show a diagnostic. The message can take room from the editor, not
+  displace the button the user just clicked.
+- Test plugin names that differ only at the end. In the context menu
+  settings, type half an icon path, then correct it. Reserve the same
+  preview slot for the command name in all three states.
 
 - Use `WrappingDialog` when the layout owns the dialog's minimum height
   and a form, explanation or command row can wrap. Measure after Qt
@@ -4087,9 +4108,10 @@ the workbench.
   column width for its translated description. Glide the selection only
   for a visible single step. Test immediate Enter, key repeat, wraps and
   reduced motion. In high contrast preserve the paired foreground and outline.
-  In both chats select the fourth result using the keyboard, hover the
-  third and check that the active command, return cue and hover fill
-  remain distinct. Scroll past
+  In both chats select the fourth result using the keyboard and hover
+  the third. Keep the selected command distinct from the hover fill. In
+  the workbench picker, match the host list's solid selection and dashed
+  hover outlines in high contrast; no leading stripe. Scroll past
   the first page, then dismiss and reopen. Verify the glyphs against the
   same actions in the workspace menu, not only against each other.
 - Check both sidebar headings at zero, one and several items. The add

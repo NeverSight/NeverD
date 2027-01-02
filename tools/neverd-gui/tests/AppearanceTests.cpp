@@ -18,10 +18,12 @@
 #include "CommandInput.h"
 #include "ComparisonDialog.h"
 #include "ConnectionsDialog.h"
+#include "DeclareTypesDialog.h"
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
 #include "DisassemblyView.h"
 #include "Docking.h"
+#include "DwarfPromptDialog.h"
 #include "EmptyState.h"
 #include "ExportDataDialog.h"
 #include "FilterExcerpt.h"
@@ -46,6 +48,7 @@
 #include "PdbPromptDialog.h"
 #include "QuickStartDialog.h"
 #include "ReportTable.h"
+#include "ReviewAppearance.h"
 #include "RewriteFunctionDialog.h"
 #include "ScriptRecoveryDialog.h"
 #include "SecondaryTextDelegate.h"
@@ -54,6 +57,7 @@
 #include "SettingsKeys.h"
 #include "ShortcutHint.h"
 #include "SoftwareUpdateDialog.h"
+#include "SymbolTablePromptDialog.h"
 #include "Theme.h"
 #include "TitleBar.h"
 #include "WindowFrame.h"
@@ -95,7 +99,6 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLabel>
-#include <QLibraryInfo>
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
@@ -104,6 +107,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QNetworkAccessManager>
 #include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
@@ -142,6 +146,7 @@
 #include <QWindow>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
 #include <kddockwidgets/qtwidgets/views/MainWindow.h>
 #include <memory>
@@ -204,14 +209,7 @@ void addControlThemes() {
   QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
 }
 
-void addThemeChoices() {
-  QTest::addColumn<int>("choice");
-  QTest::newRow("dark") << int(Theme::Choice::Dark);
-  QTest::newRow("light") << int(Theme::Choice::Light);
-  QTest::newRow("hc-dark") << int(Theme::Choice::HighContrastDark);
-  QTest::newRow("hc-light") << int(Theme::Choice::HighContrastLight);
-  QTest::newRow("system") << int(Theme::Choice::System);
-}
+using test::addThemeChoices;
 
 /// A dock only as wide as the function name, before its icon and scroll bar.
 int nameOnlyWidth(const ChooserView &list) {
@@ -763,7 +761,12 @@ private slots:
     }
     const auto key = theme.chrome("QuickStartKeyText");
     QVERIFY(contrast(key, side) >= 4.5);
-    // Keycaps have an outline, but the action shows through the middle.
+    // The Return target fills its existing keycap. Other keys show the
+    // action through the middle, including during a press.
+    const auto cap = theme.chrome("QuickStartKeyBorder");
+    const auto ink =
+        theme.highContrast() ? side : theme.chrome("QuickStartTitle");
+    QVERIFY(contrast(ink, cap) >= 4.5);
     for (const char *role : {"QuickStartDefaultAction", "QuickStartActionHover",
                              "QuickStartPressed"}) {
       const auto face = over(theme.chrome(role), side);
@@ -798,6 +801,8 @@ private slots:
 
   void quickStartHistoryFocus() {
     QFETCH(int, choice);
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     auto &theme = Theme::instance();
     const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
       QSettings().remove(settings::RecentFiles);
@@ -817,6 +822,20 @@ private slots:
     auto *startup = dialog.findChild<QCheckBox *>("quickStartAtStartup");
     QVERIFY(list && pick && startup);
     QVERIFY(!pick->isVisible());
+    const auto actions = dialog.findChildren<QPushButton *>("quickStartAction");
+    QCOMPARE(actions.size(), 3);
+    auto *previous = actions.last();
+    QVERIFY(previous->isDefault());
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(dialog.grab().save(captures + "/quick-start-history-" +
+                                 QTest::currentDataTag() + ".png"));
+      QVERIFY(previous->parentWidget()
+                  ->grab(previous->geometry())
+                  .save(captures + "/previous-" + QTest::currentDataTag() +
+                        ".png"));
+    }
     list->setFocus(Qt::TabFocusReason);
     QTRY_VERIFY(list->hasFocus());
     const auto initial = list->geometry();
@@ -824,7 +843,6 @@ private slots:
     QTRY_VERIFY(pick->isVisible());
     QCOMPARE(list->currentRow(), 1);
     QCOMPARE(list->geometry(), initial);
-    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     qreal weakest = 21;
     for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
       if (direction == Qt::RightToLeft) {
@@ -840,7 +858,6 @@ private slots:
       dialog.setAttribute(Qt::WA_KeyboardFocusChange);
       const auto focused = list->viewport()->grab(row).toImage();
       if (!captures.isEmpty()) {
-        QVERIFY(QDir().mkpath(captures));
         const auto stem = dialog.isRightToLeft() ? "/recent-rtl-" : "/recent-";
         QVERIFY(dialog.grab().save(captures + stem + QTest::currentDataTag() +
                                    ".png"));
@@ -861,6 +878,8 @@ private slots:
 
   void quickStartKeepsReturnDistinctFromHover() {
     QFETCH(int, choice);
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     auto &theme = Theme::instance();
     const auto restore = qScopeGuard(
         [&theme, previous = theme.choice()] { theme.setChoice(previous); });
@@ -897,24 +916,25 @@ private slots:
       QCOMPARE(pixel(go, 0), theme.chrome("ButtonHoverBorder"));
     else
       QCOMPARE(pixel(go, 0), pixel(go, 10));
-    // In high contrast the two fills coincide. The default mark must
-    // stay with the Return target in either reading direction.
-    const auto mark = theme.chrome("QuietFocus");
-    constexpr int inset =
-        ::neverd::limits::gui_config::kQuickStartDialogActionPadding / 2;
-    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
-      dialog.setLayoutDirection(direction);
-      QCOMPARE(pixel(start, inset), mark);
-      QVERIFY(contrast(mark, pixel(start, 10)) >= 3.0);
-      QVERIFY(pixel(go, inset) != mark);
-      QVERIFY(pixel(actions[2], inset) != mark);
-    }
-    dialog.setLayoutDirection(Qt::LeftToRight);
     const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     if (!captures.isEmpty()) {
       QVERIFY(QDir().mkpath(captures));
       QVERIFY(dialog.grab().save(captures + "/quick-start-" +
                                  QTest::currentDataTag() + ".png"));
+    }
+    // Leave both leading margins clear. Return fills just the existing
+    // shortcut key, even when high contrast gives both faces the same tint.
+    constexpr int padding =
+        ::neverd::limits::gui_config::kQuickStartDialogActionPadding;
+    const auto face = over(theme.chrome("QuickStartDefaultAction"), side);
+    const int insideKey = start->width() - padding - 4;
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog.setLayoutDirection(direction);
+      QVERIFY(withinTolerance(pixel(start, padding / 2), face, 1));
+      QVERIFY(withinTolerance(pixel(go, padding / 2), hover, 1));
+      QCOMPARE(pixel(actions[2], padding / 2), side);
+      QCOMPARE(pixel(start, insideKey), theme.chrome("QuickStartKeyBorder"));
+      QVERIFY(withinTolerance(pixel(go, insideKey), hover, 1));
     }
     go->setDown(true);
     QVERIFY(withinTolerance(pixel(go, 10),
@@ -2059,6 +2079,8 @@ private slots:
 
   void jumpHistoryKeepsTheExpressionEditable() {
     QFETCH(int, choice);
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     auto &theme = Theme::instance();
     const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
       QSettings().remove("jump/history");
@@ -2121,12 +2143,11 @@ private slots:
       QCOMPARE(dialog.focusWidget(), input);
       QCOMPARE(list->selectedItems().value(0), first);
       const auto image = list->viewport()->grab().toImage();
-      const auto marked = [&](QListWidgetItem *item) {
+      const auto margin = [&](QListWidgetItem *item, int inset) {
         const auto rect = list->visualItemRect(item);
-        const auto mark = QStyle::visualRect(
-            direction, rect, QRect(rect.left() + 2, rect.center().y(), 2, 1));
-        return image.pixelColor(mark.topLeft() * image.devicePixelRatio()) ==
-               theme.chrome("RowIconNavigation");
+        const auto point = QStyle::visualPos(
+            direction, rect, QPoint(rect.left() + inset, rect.center().y()));
+        return image.pixelColor(point * image.devicePixelRatio());
       };
       if (!captures.isEmpty())
         QVERIFY(dialog.grab().save(captures +
@@ -2134,8 +2155,12 @@ private slots:
                                         ? "/jump-selected-"
                                         : "/jump-selected-rtl-") +
                                    QTest::currentDataTag() + ".png"));
-      QCOMPARE(marked(first), !theme.highContrast());
-      QVERIFY(!marked(second));
+      QCOMPARE(margin(first, 2), margin(first, 5));
+      QCOMPARE(margin(second, 2), margin(second, 5));
+      if (!theme.highContrast()) {
+        QCOMPARE(margin(first, 2), theme.chrome("ListSelection"));
+        QVERIFY(margin(first, 2) != margin(second, 2));
+      }
     }
     dialog.setLayoutDirection(originalDirection);
     QTest::keyClick(input, Qt::Key_Up);
@@ -2356,17 +2381,8 @@ private slots:
 
   void loadFileKeepsItsChoicesAndFeedbackTogether() {
     QFETCH(int, choice);
-    QTranslator translation, qt;
-    const auto catalog = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
-    if (!catalog.isEmpty()) {
-      QVERIFY(translation.load(catalog));
-      QVERIFY(QCoreApplication::installTranslator(&translation));
-      // Use the same localized standard buttons as the desktop, if installed.
-      if (qt.load(QLocale(translation.language()), QStringLiteral("qtbase"),
-                  QStringLiteral("_"),
-                  QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
-        QVERIFY(QCoreApplication::installTranslator(&qt));
-    }
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
@@ -2613,14 +2629,98 @@ private slots:
              theme.chrome("SecondaryText"));
   }
 
+  void loadQuestionLeavesRoomForThePolishedAnswers() {
+    DwarfPromptDialog dialog(QJsonObject{{"location", "input"}});
+    // Model a pair of wide translated actions without requiring a specific
+    // system font. The heading can wrap, but neither answer may be clipped.
+    dialog.setFixedWidth(300);
+    dialog.setStyleSheet(
+        QStringLiteral("QDialogButtonBox QPushButton { min-width: 150px; }"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(buttons);
+    QTRY_VERIFY(buttons->width() >= buttons->sizeHint().width());
+    for (auto *button : buttons->buttons()) {
+      QVERIFY(buttons->rect().contains(button->geometry()));
+      QVERIFY(button->width() >= button->sizeHint().width());
+    }
+    QCOMPARE_GE(dialog.height(),
+                dialog.layout()->totalHeightForWidth(dialog.width()));
+  }
+
+  void loadQuestionsNameTheirActions_data() { addThemeChoices(); }
+
+  void loadQuestionsNameTheirActions() {
+    QFETCH(int, choice);
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    const auto check = [](QDialog &dialog, const QString &load,
+                          const QString &skip) {
+      dialog.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+      const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+      if (!folder.isEmpty()) {
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(dialog.grab().save(folder + "/" + dialog.objectName() + "-" +
+                                   QTest::currentDataTag() + ".png"));
+      }
+      auto *buttons = dialog.findChild<QDialogButtonBox *>();
+      auto *yes = dialog.findChild<QPushButton *>("yes");
+      auto *no = dialog.findChild<QPushButton *>("no");
+      QVERIFY(buttons && yes && no && yes->isDefault());
+      QVERIFY(!buttons->centerButtons());
+      QCOMPARE(yes->text(), load);
+      QCOMPARE(no->text(), skip);
+      for (auto *answer : {yes, no}) {
+        QVERIFY(!answer->accessibleDescription().isEmpty());
+        QVERIFY(buttons->rect().contains(answer->geometry()));
+        QVERIFY(answer->width() >= answer->sizeHint().width());
+      }
+      QTest::keyClick(&dialog, Qt::Key_Escape);
+      QCOMPARE(dialog.result(), int(QDialog::Rejected));
+    };
+    DwarfPromptDialog dwarf(
+        {{"location", "split"}, {"path", "/Canvas/build/Gallery.debug"}});
+    check(dwarf, DwarfPromptDialog::tr("Load DWARF"),
+          DwarfPromptDialog::tr("Skip DWARF"));
+    SymbolTablePromptDialog symbols(
+        {{"table", ".symtab"},
+         {"names", QJsonArray{"draw", "resize", "close"}}});
+    check(symbols, SymbolTablePromptDialog::tr("Load table"),
+          SymbolTablePromptDialog::tr("Skip table"));
+    Session session(QStringLiteral("unused-worker"));
+    // The workbench asks after the worker has replied. Let the unused
+    // worker report its translated start error before building this prompt.
+    QTRY_VERIFY(!session.starting());
+    const QJsonObject server{{"url", "https://symbols.example.org"}};
+    PdbPromptDialog pdb(
+        session, {},
+        {{"file", "Gallery.pdb"}, {"servers", QJsonArray{server}}});
+    check(pdb, PdbPromptDialog::tr("Download PDB"),
+          PdbPromptDialog::tr("Skip PDB"));
+    QCOMPARE(pdb.windowTitle(), PdbPromptDialog::tr("Load PDB file"));
+    QVERIFY(!pdb.findChild<QNetworkAccessManager *>());
+    auto *yes = pdb.findChild<QPushButton *>("yes");
+    QVERIFY(yes &&
+            yes->accessibleDescription().contains("symbols.example.org"));
+  }
+
   void pdbPromptAlignsBothLocations_data() { addThemeChoices(); }
   void pdbPromptAlignsBothLocations() {
     QFETCH(int, choice);
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     auto &theme = Theme::instance();
     const auto restore = qScopeGuard(
         [&theme, previous = theme.choice()] { theme.setChoice(previous); });
     theme.setChoice(Theme::Choice(choice));
     Session session(QStringLiteral("unused-worker"));
+    QTRY_VERIFY(!session.starting());
     const auto original = QStringLiteral("C:/Projects/Canvas/") +
                           QStringLiteral("build/").repeated(16) +
                           QStringLiteral("Gallery & Notes.pdb");
@@ -2645,6 +2745,8 @@ private slots:
       QVERIFY(dialog.grab().save(folder + "/pdb-" + QTest::currentDataTag() +
                                  ".png"));
     }
+    QCOMPARE(yes->text(), PdbPromptDialog::tr("Load PDB"));
+    QCOMPARE(no->text(), PdbPromptDialog::tr("Skip PDB"));
     QCOMPARE(path->font().family(), recorded->font().family());
     QCOMPARE(path->alignment(), recorded->alignment());
     QCOMPARE(recorded->accessibleName(), original);
@@ -2700,22 +2802,8 @@ private slots:
 
   void mapQuestionComparesBuilds() {
     QFETCH(int, choice);
-    const auto direction = QGuiApplication::layoutDirection();
-    const auto restoreDirection = qScopeGuard(
-        [direction] { QGuiApplication::setLayoutDirection(direction); });
-    QTranslator translation, qt;
-    const auto catalog = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
-    if (!catalog.isEmpty()) {
-      QVERIFY(translation.load(catalog));
-      QVERIFY(QCoreApplication::installTranslator(&translation));
-      const QLocale locale(translation.language());
-      if (qt.load(locale, QStringLiteral("qtbase"), QStringLiteral("_"),
-                  QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
-        QVERIFY(QCoreApplication::installTranslator(&qt));
-      // As in applyLanguage, use the catalog's direction even if the
-      // platform does not provide Qt's own translation.
-      QGuiApplication::setLayoutDirection(locale.textDirection());
-    }
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
@@ -3191,6 +3279,80 @@ private slots:
       }
     });
     commandInput(&window, {"Save", "Name:", "save", "Save", {}}, {});
+  }
+
+  void declarationActionsStayPutAtMinimumSize_data() { addThemeChoices(); }
+
+  void declarationActionsStayPutAtMinimumSize() {
+    QFETCH(int, choice);
+    test::ReviewLanguage language;
+    QVERIFY(language.install());
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    std::function<void(const QJsonObject &)> reply;
+    DeclareTypesDialog dialog(
+        QStringLiteral("c"),
+        QStringLiteral("struct Packet {\n    wire_length_t length;\n};"),
+        [&](const QString &, const QString &, auto done) { reply = done; });
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *editor = dialog.findChild<QPlainTextEdit *>("declareEditor");
+    auto *problems = dialog.findChild<QListWidget *>("declareProblems");
+    auto *position = dialog.findChild<QLabel *>("declarePosition");
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    auto *declare = dialog.findChild<QPushButton *>("declare");
+    QVERIFY(editor && problems && position && buttons && declare);
+    const auto capture = [&](const QString &state) {
+      const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+      if (!folder.isEmpty()) {
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(dialog.grab().save(folder + "/declare-" + state + "-" +
+                                   QTest::currentDataTag() + ".png"));
+      }
+    };
+    capture("open");
+    const auto opening = dialog.size();
+    // Use the actual resize limit. An answer should take space from the
+    // editor, not grow the window or displace the next click.
+    dialog.resize(1, 1);
+    QCoreApplication::processEvents();
+    const auto action = [&] {
+      return QRect(declare->mapTo(&dialog, QPoint()), declare->size());
+    };
+    capture("narrow");
+    const QRect target = action();
+    const auto size = dialog.size();
+    declare->click();
+    QVERIFY(reply && editor->isReadOnly());
+    QCoreApplication::processEvents();
+    QCOMPARE(action(), target);
+    const QJsonObject problem{{"line", 2},
+                              {"column", 5},
+                              {"message", "Unknown type 'wire_length_t' in the "
+                                          "declaration of member 'length'."}};
+    reply({{"problems", QJsonArray{problem}}});
+    QCoreApplication::processEvents();
+    capture("problem");
+    QVERIFY(problems->isVisible());
+    QCOMPARE(dialog.focusWidget(), editor);
+    QCOMPARE(dialog.size(), size);
+    QCOMPARE(action(), target);
+    QVERIFY(size.width() < opening.width());
+    QVERIFY(position->geometry().bottom() < buttons->y());
+    QVERIFY(dialog.contentsRect().contains(target));
+    QVERIFY(declare->width() >= declare->sizeHint().width());
+    for (auto *label : dialog.findChildren<QLabel *>())
+      if (label->isVisible() && label->wordWrap())
+        QVERIFY(label->height() >= label->heightForWidth(label->width()));
+    editor->insertPlainText(QStringLiteral("unsigned "));
+    QCoreApplication::processEvents();
+    QVERIFY(!problems->isVisible());
+    QCOMPARE(action(), target);
+    dialog.resize(dialog.sizeHint());
+    QTRY_COMPARE(position->geometry().center().y(),
+                 buttons->geometry().center().y());
   }
 
   void typeResetKeepsItsRoleBesideApply() {
