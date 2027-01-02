@@ -2026,6 +2026,7 @@ functions never service a call.
 | `kmem_cache_alloc_trace`, `kmalloc_trace`, `__kmalloc_cache_noprof`, `kmem_cache_alloc` | Allocation from an explicitly declared kernel cache slot |
 | `printk`, `_printk`, `sprintf`, `snprintf`, `scnprintf`, `kasprintf` | LP64 integer, byte string and character conversions, %% and bounded widths and precision |
 | `dev_err_probe`, `dev_warn_probe` | [Probe errors and deferrals](#check-probe-errors-and-deferrals) with the original errno |
+| `dev_printk_emit` | Numeric priority, guest device address and returned message length |
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
 | `netdev_printk`, `netdev_emerg` through `netdev_info`, `__dynamic_netdev_dbg` | [Network device log](#inspect-network-device-logs) with the original interface pointer |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
@@ -2378,6 +2379,17 @@ add `device` to each `printk` row. The helper supplies the level, or
 `_dev_printk` takes a kernel priority prefix as its first argument.
 The message retains bytes supplied by the driver, including embedded
 priority-like prefixes. No host device, driver name or bus is consulted.
+
+[`dev_printk_emit`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L4654-L4667)
+takes a priority from 0 to 7, a nonzero guest device pointer and a
+variadic format. It returns the number of bytes in the recorded body.
+[The kernel log path](https://github.com/torvalds/linux/blob/v6.12/kernel/printk/printk.c#L2131-L2193)
+removes leading kernel control prefixes and one final LF. The explicit
+level wins even when it is zero. The record keeps the continuation flag
+and sets `newline` even when the format supplies no LF. Each call records
+one message. No console output or merging with earlier records occurs.
+Try `guest_emit` in `device-O2.ko` with arguments `["0x1230",0]`. A return
+value of 42 checks the three lengths 32, 0 and 5.
 
 The [dynamic debug helpers](https://github.com/torvalds/linux/blob/v6.1/lib/dynamic_debug.c)
 `__dynamic_pr_debug` and `__dynamic_dev_dbg` record a level 7 body and

@@ -229,7 +229,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                   true)
            .Cases({"_printk", "printk", "snprintf", "scnprintf", "sprintf",
                    "sscanf", "__request_module", "__symbol_get", "___drm_dbg",
-                   "__drm_dev_dbg", "kasprintf", "devm_kasprintf"},
+                   "__drm_dev_dbg", "dev_printk_emit", "kasprintf",
+                   "devm_kasprintf"},
                   true)
            .Cases(
                {"devm_kmalloc", "devm_kfree", "devm_kmemdup", "devm_kstrdup"},
@@ -363,7 +364,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return print(CPU, ABI, Name).takeError();
   if (Name == "sscanf")
     return Return(scanKernelInput(*this, CPU, ABI));
-  if (Probe || (Name == "__request_module" && !ModuleRequests.empty()) ||
+  if (Probe || Name == "dev_printk_emit" ||
+      (Name == "__request_module" && !ModuleRequests.empty()) ||
       Name == "_printk" || Name == "printk" || Name == "snprintf" ||
       Name == "scnprintf" || Name == "sprintf" || Name == "kasprintf" ||
       Name == "devm_kasprintf" || Name == "sysfs_emit" ||

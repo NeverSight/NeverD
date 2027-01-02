@@ -787,6 +787,8 @@ i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参�
 
 `_dev_emerg` 到 `_dev_info` 的日志在 `printk` 记录中增加 `device`，级别由函数决定。`_dev_printk` 从第一个参数读取内核优先级前缀。正文中形似前缀的字节会保留。记录不会补造主机上的设备名或总线信息。格式化缓冲区还支持 `sprintf`、`snprintf` 和 `scnprintf`。
 
+[`dev_printk_emit`](https://github.com/torvalds/linux/blob/v6.12/drivers/base/core.c#L4654-L4667) 接收 0 到 7 的整数优先级、非零来宾设备指针和变参格式串，返回记录正文的字节数。[内核日志路径](https://github.com/torvalds/linux/blob/v6.12/kernel/printk/printk.c#L2131-L2193) 会去掉开头的内核控制前缀和末尾的一个换行符。显式级别 0 也会保留。记录会保存 `continuation` 标志，即使原文没有换行符也会设置 `newline`。每次调用单独记录一条消息，不合并历史记录，也不写主机控制台。可用参数 `["0x1230",0]` 调用 `device-O2.ko` 的 `guest_emit`，返回 42 表示三次长度检查分别得到 32、0 和 5。
+
 三种架构的 [`%pe` 错误指针](https://docs.kernel.org/core-api/printk-formats.html#error-pointers)接受按有符号数解释后介于 −4095 到 −1 的参数。输出使用 [Linux 6.12 的符号名称](https://github.com/torvalds/linux/blob/v6.12/lib/errname.c)，例如 `ERR_PTR(-16)` 显示为 `-EBUSY`。未知错误码以十进制输出。
 
 - `%pV` 按来宾布局读取 [`va_format`](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L1584-L1596)，用临时游标读取整数和指针参数，保留调用者的参数位置。支持 i386 cdecl、x86-64 SysV 和 arm64 AAPCS64 对应的寄存器保存区与栈，最多嵌套四层，共用 64 个参数字的额度。

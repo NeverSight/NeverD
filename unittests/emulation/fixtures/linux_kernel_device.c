@@ -97,6 +97,29 @@ int guest_bad_device(struct Device *Dev, Word Mode) {
   return 0;
 }
 
+extern int dev_printk_emit(int, const struct Device *, const char *, ...);
+
+Word guest_emit(struct Device *dev, unsigned mode) {
+  if (mode == 1)
+    return dev_printk_emit(-1, dev, "default");
+  if (mode == 2)
+    return dev_printk_emit(8, dev, "invalid");
+  if (mode == 3)
+    return dev_printk_emit(6, 0, "no device");
+  if (mode == 4)
+    return dev_printk_emit(1, (void *)-1L, "error");
+  if (mode == 5)
+    return dev_printk_emit(7, dev, "%0513u", 0U);
+  if (mode == 6)
+    return dev_printk_emit(3, dev, "incomplete %q");
+  if (dev_printk_emit(0, dev, "\0014\001c%s %u %d %llx %ld %u\n", "bus", 12U,
+                      -7, 0x12345678deadbeefULL, -3L, 98U) != 32 ||
+      dev_printk_emit(7, dev, "\n") != 0 ||
+      dev_printk_emit(5, dev, "ready") != 5)
+    return 1;
+  return 42;
+}
+
 extern int dev_err_probe(const struct Device *, int, const char *, ...);
 extern int dev_warn_probe(const struct Device *, int, const char *, ...);
 

@@ -276,6 +276,7 @@ protected:
   void checkTimerWheel();
   void checkDynamicDebug();
   void checkManagedDevice();
+  void checkDeviceEmit();
   void checkDeviceProbeErrors();
   void checkNetworkLogs();
   void checkSupplies();
@@ -6917,6 +6918,56 @@ void LinuxKernelExecution::checkNetworkLogs() {
         << Stop.Diagnostic;
     EXPECT_FALSE(report(*Scene).getAsObject()->get("printk"));
   }
+}
+
+TEST_P(LinuxKernelExecution, DeviceEmitReturnsBodyBytes) { checkDeviceEmit(); }
+TEST_P(LinuxI386Execution, DeviceEmitReturnsBodyBytes) { checkDeviceEmit(); }
+
+void LinuxKernelExecution::checkDeviceEmit() {
+  auto Create = [&](const char *Fixture, unsigned Mode) {
+    return create(Fixture, R"(,"symbol":"guest_emit","arguments":["0x1230",)" +
+                               std::to_string(Mode) + "]");
+  };
+  for (auto File : {"device-O0.ko", "device-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *Records = Root.getArray("printk");
+    ASSERT_TRUE(Records && Records->size() == 3);
+    auto Check = [&](unsigned I, unsigned Level, llvm::StringRef Text) {
+      auto *Entry = (*Records)[I].getAsObject();
+      ASSERT_NE(Entry, nullptr);
+      EXPECT_EQ(Entry->getString("text"), Text);
+      EXPECT_EQ(Entry->getInteger("level"), Level);
+      EXPECT_EQ(Entry->getString("device"), "0x1230");
+      EXPECT_EQ(Entry->getBoolean("newline"), true);
+      EXPECT_EQ(Entry->getBoolean("continuation"), I == 0);
+    };
+    Check(0, 0, "bus 12 -7 12345678deadbeef -3 98");
+    Check(1, 7, "");
+    Check(2, 5, "ready");
+  }
+  auto Reject = [&](unsigned Mode, llvm::StringRef Error) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("device-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains(Error))
+        << Stop.Diagnostic;
+    EXPECT_FALSE(report(*Scene).getAsObject()->get("printk"));
+  };
+  Reject(1, "requires a priority");
+  Reject(2, "requires a priority");
+  Reject(3, "invalid device pointer");
+  Reject(4, "invalid device pointer");
+  Reject(5, "kernel log record budget");
+  Reject(6, "unsupported kernel format");
 }
 
 TEST_P(LinuxKernelExecution, DeviceProbeErrorsRetainErrnoAndReason) {
