@@ -149,7 +149,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       !PCIConfig.empty() && (Name.starts_with("pci_read_config_") ||
                              Name.starts_with("pci_write_config_") ||
                              Name.starts_with("pci_bus_read_config_") ||
-                             Name.starts_with("pci_bus_write_config_"));
+                             Name.starts_with("pci_bus_write_config_") ||
+                             PCIConfigTransaction::isLookup(Name));
   const bool RegisterAccess = !Regmap.empty() && Name.starts_with("regmap_");
   const bool I2CAccess =
       !I2C.empty() && (Name == "i2c_transfer" || Name == "__i2c_transfer" ||

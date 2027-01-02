@@ -5087,6 +5087,26 @@ class ModuleImageTests(unittest.TestCase):
                     module_options(kernel, module, {"environment": {
                         "clocks": dict(clocks, initial=invalid)}})
 
+    def test_pci_capability_positions_match_standard_and_extended_layouts(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            first = dict(op="pci_find_capability", device=7, cap=9, value=64)
+            second = dict(first, op="pci_find_next_capability", start=64, value="0xfc")
+            bus = dict(op="pci_bus_find_capability", bus=8, devfn=0, cap=255, value=0)
+            ext = dict(first, op="pci_find_ext_capability", cap="0xffff", value=256)
+            last = dict(ext, op="pci_find_next_ext_capability", start=256, value="0xffc")
+            rows = [first, second, bus, ext, last, dict(last, start=0, value=0)]
+            ready = module_options(kernel, module, {"environment": {"pci_config": rows}})
+            self.assertEqual(ready["environment"]["pci_config"], rows)
+            for bad in (dict(first, cap=256), dict(first, value=256), dict(first, value=63),
+                        dict(first, value=65), dict(first, status=0), dict(first, start=0),
+                        dict(bus, devfn=256), dict(bus, device=42), dict(second, start=0),
+                        dict(second, start=252), dict(ext, cap=65536), dict(ext, value=252),
+                        dict(last, start=4096), dict(last, start=257), dict(last, value=4096)):
+                with self.assertRaisesRegex(ValueError, "pci_config"):
+                    module_options(kernel, module, {"environment": {"pci_config": [bad]}})
+
     def test_pci_config_access_width_status_and_bus_identity(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

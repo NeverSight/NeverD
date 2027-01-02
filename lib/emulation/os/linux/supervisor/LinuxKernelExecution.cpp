@@ -1594,7 +1594,9 @@ struct Observation {
           j::Object{{"transactions", hex(Services.PCIConfig.size())},
                     {"consumed", hex(Services.NextPCIConfig)},
                     {"reads", hex(Services.PCIReads)},
-                    {"writes", hex(Services.NextPCIConfig - Services.PCIReads)},
+                    {"writes", hex(Services.NextPCIConfig - Services.PCIReads -
+                                   Services.PCILookups)},
+                    {"lookups", hex(Services.PCILookups)},
                     {"errors", hex(Services.PCIErrors)}};
     if (!Services.GPIO.empty())
       O["gpio"] = j::Object{{"transactions", hex(Services.GPIO.size())},

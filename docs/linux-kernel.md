@@ -8835,6 +8835,50 @@ The `pci_config` report includes `transactions`, `consumed`, `reads`,
 execution before consuming the row. Each read uses its own observation.
 Writes do not change future rows. The model performs no host PCI access.
 
+### Find a PCI capability
+
+Place [PCI capability lookups](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L431-L576)
+in the same `pci_config` sequence as configuration reads and writes.
+For example, bind `pci_config-O2.ko` as `core`. The entry returns
+`0x2A` after seven lookups and one byte read.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_pci_lookup",
+    "arguments": [7, 8],
+    "pci_config": [
+      {"op":"pci_find_capability","device":7,"cap":9,"value":64},
+      {"op":"pci_read_config_byte","device":7,"offset":67,"value":8,"status":0},
+      {"op":"pci_find_next_capability","device":7,"start":64,"cap":9,"value":252},
+      {"op":"pci_find_next_capability","device":7,"start":252,"cap":9,"value":0},
+      {"op":"pci_bus_find_capability","bus":8,"devfn":0,"cap":255,"value":128},
+      {"op":"pci_find_ext_capability","device":7,"cap":65535,"value":256},
+      {"op":"pci_find_next_ext_capability","device":7,"start":256,"cap":65535,"value":4092},
+      {"op":"pci_find_next_ext_capability","device":7,"start":0,"cap":1,"value":0}
+    ]
+  }
+}
+```
+
+- For `pci_find_capability` and `pci_find_next_capability` use a
+  `device` and an 8-bit `cap` ID. For `pci_bus_find_capability`
+  use `bus` and `devfn` in place of `device`.
+- Supply the observed position in `value`. Zero means no match.
+  Conventional positions are multiples of four from 64 to 252.
+  For `pci_find_ext_capability` and `pci_find_next_ext_capability`
+  use a 16-bit ID and positions from 256 to 4092, also four-byte aligned.
+- Only the two `next` helpers take `start`, the previous position.
+  `pci_find_next_ext_capability` also accepts zero to begin the search.
+  A nonzero result must differ from `start`. Omit `status` and `offset`.
+
+Each matching lookup increments `consumed` and `lookups`, including
+a search that returns zero. The environment replays the helper result
+directly. It does not walk guest configuration bytes.
+
 ### Replay USB control transfers
 
 Load `I386-usb_control-O2.ko`, `X64-usb_control-O2.ko` or

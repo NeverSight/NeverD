@@ -16,6 +16,13 @@
 #include "llvm/Support/Endian.h"
 
 namespace neverd::emulation::linux_supervisor {
+bool PCIConfigTransaction::isLookup(llvm::StringRef Name) {
+  return Name == "pci_find_capability" || Name == "pci_find_next_capability" ||
+         Name == "pci_bus_find_capability" ||
+         Name == "pci_find_ext_capability" ||
+         Name == "pci_find_next_ext_capability";
+}
+
 namespace {
 using namespace execution_json;
 namespace j = llvm::json;
@@ -23,12 +30,66 @@ constexpr uint8_t BadRegister = 0x87;
 
 uint32_t mask(unsigned Width) { return UINT32_MAX >> (32 - 8 * Width); }
 
+llvm::Error decodeDevFn(const j::Object &O, PCIConfigTransaction &T) {
+  auto DevFn = number(O.get("devfn"), "devfn");
+  if (!DevFn)
+    return DevFn.takeError();
+  if (*DevFn > UINT8_MAX)
+    return failure("invalid PCI devfn");
+  T.DevFn = uint8_t(*DevFn);
+  return llvm::Error::success();
+}
+
+llvm::Error decodeLookup(const j::Object &O, PCIConfigTransaction &T,
+                         uint64_t Max) {
+  const llvm::StringRef Name = T.Function;
+  const bool Bus = Name == "pci_bus_find_capability";
+  const bool Next = Name.starts_with("pci_find_next_");
+  const bool Extended = Name.ends_with("_ext_capability");
+  if (Bus) {
+    if (auto E = keys(O, {"op", "bus", "devfn", "cap", "value"}))
+      return E;
+    if (auto E = decodeDevFn(O, T))
+      return E;
+  } else if (auto E = keys(O, {"op", "device", "cap", "start", "value"}))
+    return E;
+  if (auto E = positive(O, Bus ? "bus" : "device", T.Target, Max))
+    return E;
+  auto ID = number(O.get("cap"), "cap");
+  if (!ID)
+    return ID.takeError();
+  if (*ID > (Extended ? UINT16_MAX : UINT8_MAX))
+    return failure("invalid PCI capability ID");
+  T.Capability = uint16_t(*ID);
+  auto Position = [Extended](uint64_t V) {
+    return V % 4 == 0 && (Extended ? V >= 256 && V < 4096 : V >= 64 && V < 256);
+  };
+  if (Next) {
+    auto Start = number(O.get("start"), "start");
+    if (!Start)
+      return Start.takeError();
+    if (!Position(*Start) && !(Extended && !*Start))
+      return failure("invalid PCI capability start");
+    T.Offset = uint16_t(*Start);
+  } else if (O.get("start"))
+    return failure("unexpected PCI capability start");
+  auto Result = number(O.get("value"), "value");
+  if (!Result)
+    return Result.takeError();
+  if (*Result && (!Position(*Result) || *Result == T.Offset))
+    return failure("invalid PCI capability position");
+  T.Value = uint32_t(*Result);
+  return llvm::Error::success();
+}
+
 llvm::Error decode(const j::Object &O, PCIConfigTransaction &T, uint64_t Max) {
   auto Function = text(O, "op", 48);
   if (!Function)
     return Function.takeError();
   T.Function = std::move(*Function);
   llvm::StringRef Op = T.Function;
+  if (PCIConfigTransaction::isLookup(Op))
+    return decodeLookup(O, T, Max);
   if (!Op.consume_front("pci_"))
     return failure("unsupported PCI configuration operation");
   const bool Bus = Op.consume_front("bus_");
@@ -46,12 +107,8 @@ llvm::Error decode(const j::Object &O, PCIConfigTransaction &T, uint64_t Max) {
   if (Bus) {
     if (auto E = keys(O, {"op", "bus", "devfn", "offset", "status", "value"}))
       return E;
-    auto DevFn = number(O.get("devfn"), "devfn");
-    if (!DevFn)
-      return DevFn.takeError();
-    if (*DevFn > UINT8_MAX)
-      return failure("invalid PCI devfn");
-    T.DevFn = uint8_t(*DevFn);
+    if (auto E = decodeDevFn(O, T))
+      return E;
   } else if (auto E = keys(O, {"op", "device", "offset", "status", "value"}))
     return E;
   if (auto E = positive(O, Bus ? "bus" : "device", T.Target, Max))
@@ -135,6 +192,21 @@ KernelServices::pciConfigCall(ExecutionBackend &CPU, const IntegerABI &ABI,
     return failure("PCI configuration operation or target mismatch");
   if (T.DevFn && uint32_t(Args[1]) != *T.DevFn)
     return failure("PCI devfn mismatch");
+  if (T.Capability) {
+    const bool Next = Name.starts_with("pci_find_next_");
+    if (Next) {
+      const uint32_t Start = Name.ends_with("_ext_capability")
+                                 ? uint16_t(Args[1])
+                                 : uint8_t(Args[1]);
+      if (Start != T.Offset)
+        return failure("PCI capability start mismatch");
+    }
+    if (uint32_t(Args[Next || T.DevFn ? 2 : 1]) != *T.Capability)
+      return failure("PCI capability ID mismatch");
+    ++NextPCIConfig;
+    ++PCILookups;
+    return *T.Value;
+  }
   if (uint32_t(Args[T.DevFn ? 2 : 1]) != T.Offset)
     return failure("PCI configuration offset mismatch");
 

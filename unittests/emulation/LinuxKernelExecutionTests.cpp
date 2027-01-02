@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkPCICapabilities();
   void checkPCIMappings();
   void checkPCIConfig();
   void checkGPIO();
@@ -6838,6 +6839,66 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, PCICapabilitiesCheckListPositions) {
+  checkPCICapabilities();
+}
+TEST_P(LinuxI386Execution, PCICapabilitiesCheckListPositions) {
+  checkPCICapabilities();
+}
+
+void LinuxKernelExecution::checkPCICapabilities() {
+  const std::string Fields =
+      R"(,"symbol":"guest_pci_lookup","arguments":[7,8],"pci_config":[)";
+  const std::string Rows = R"(
+    {"op":"pci_find_capability","device":7,"cap":9,"value":64},
+    {"op":"pci_read_config_byte","device":7,"offset":67,"value":8,"status":0},
+    {"op":"pci_find_next_capability","device":7,"start":64,"cap":9,"value":252},
+    {"op":"pci_find_next_capability","device":7,"start":252,"cap":9,"value":0},
+    {"op":"pci_bus_find_capability","bus":8,"devfn":0,"cap":255,"value":128},
+    {"op":"pci_find_ext_capability","device":7,"cap":65535,"value":256},
+    {"op":"pci_find_next_ext_capability","device":7,"start":256,"cap":65535,"value":4092},
+    {"op":"pci_find_next_ext_capability","device":7,"start":0,"cap":1,"value":0}])";
+  for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+    auto Scene = create(File, Fields + Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    const auto *State = Root.getObject("pci_config");
+    ASSERT_TRUE(State);
+    EXPECT_EQ(State->getString("lookups"), "0x7");
+    EXPECT_EQ(State->getString("reads"), "0x1");
+    EXPECT_EQ(State->getString("writes"), "0x0");
+    EXPECT_EQ(State->getString("errors"), "0x0");
+  }
+  auto Mismatch = Rows;
+  Mismatch.replace(Mismatch.find("\"start\":64"), 10, "\"start\":68");
+  auto Wrong = create("pci_config-O2.ko", Fields + Mismatch);
+  ASSERT_TRUE(bool(Wrong)) << llvm::toString(Wrong.takeError());
+  auto Stop = llvm::cantFail(Wrong->Run->run());
+  EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+  EXPECT_NE(Stop.Diagnostic.find("start mismatch"), std::string::npos)
+      << Stop.Diagnostic;
+  auto Snapshot = report(*Wrong);
+  EXPECT_EQ(
+      Snapshot.getAsObject()->getObject("pci_config")->getString("consumed"),
+      "0x2");
+  for (
+      auto Row :
+      {R"({"op":"pci_find_capability","device":7,"cap":256,"value":0})",
+       R"({"op":"pci_find_capability","device":7,"cap":9,"value":65})",
+       R"({"op":"pci_find_capability","device":7,"cap":9,"value":256})",
+       R"({"op":"pci_find_next_capability","device":7,"cap":9,"value":64,"start":64})",
+       R"({"op":"pci_find_ext_capability","device":7,"cap":9,"value":252})",
+       R"({"op":"pci_find_next_ext_capability","device":7,"cap":9,"value":0})"}) {
+    auto Bad = create("pci_config-O2.ko", Fields + Row + "]");
+    ASSERT_FALSE(bool(Bad)) << Row;
+    llvm::consumeError(Bad.takeError());
   }
 }
 

@@ -1579,6 +1579,27 @@ def check_pci_config(arch, rows):
             return value
 
         require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        lookups = {"pci_find_capability", "pci_bus_find_capability",
+                   "pci_find_next_capability", "pci_find_ext_capability",
+                   "pci_find_next_ext_capability"}
+        if row["op"] in lookups:
+            bus = row["op"] == "pci_bus_find_capability"
+            extended = row["op"].endswith("_ext_capability")
+            next_cap = row["op"].startswith("pci_find_next_")
+            target = {"bus", "devfn"} if bus else {"device"}
+            keys = target | {"op", "cap", "value"}
+            require(row.keys() == (keys | {"start"} if next_cap else keys))
+            number("bus" if bus else "device", maximum, 1)
+            if bus:
+                number("devfn", 255)
+            number("cap", 65535 if extended else 255)
+            low, high = (256, 4095) if extended else (64, 255)
+            start = number("start", high) if next_cap else 0
+            if next_cap:
+                require((extended and start == 0) or (start >= low and start % 4 == 0))
+            value = number("value", high)
+            require(not value or (value >= low and value % 4 == 0 and value != start))
+            continue
         match = re.fullmatch(r"pci_(bus_)?(read|write)_config_(byte|word|dword)", row["op"])
         require(match)
         bus, direction, suffix = match.groups()

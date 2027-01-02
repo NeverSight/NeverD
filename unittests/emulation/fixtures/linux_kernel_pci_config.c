@@ -92,3 +92,27 @@ Word guest_pci_map(void *dev, Word mode) {
   pci_iounmap(dev, p);
   return 42;
 }
+
+extern unsigned char pci_find_capability(void *, int);
+extern unsigned char pci_bus_find_capability(void *, unsigned, int);
+extern unsigned char pci_find_next_capability(void *, unsigned char, int);
+extern unsigned short pci_find_ext_capability(void *, int);
+extern unsigned short pci_find_next_ext_capability(void *, unsigned short, int);
+
+Word guest_pci_lookup(void *device, void *bus) {
+  unsigned char pos = pci_find_capability(device, 9);
+  unsigned char type = 0;
+  if (pos != 0x40 || pci_read_config_byte(device, pos + 3, &type) || type != 8)
+    return 1;
+  pos = pci_find_next_capability(device, pos, 9);
+  if (pos != 0xfc || pci_find_next_capability(device, pos, 9))
+    return 2;
+  if (pci_bus_find_capability(bus, 0, 0xff) != 0x80)
+    return 3;
+  unsigned short ext = pci_find_ext_capability(device, 0xffff);
+  if (ext != 0x100 ||
+      pci_find_next_ext_capability(device, ext, 0xffff) != 0xffc ||
+      pci_find_next_ext_capability(device, 0, 1))
+    return 4;
+  return 42;
+}

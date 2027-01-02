@@ -546,9 +546,12 @@ llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
 
 /// One observed device or bus access, including the PCI BIOS result.
 struct PCIConfigTransaction {
+  static bool isLookup(llvm::StringRef Name);
   std::string Function;
   uint64_t Target = 0;
   std::optional<uint8_t> DevFn;
+  std::optional<uint16_t> Capability;
+  // Configuration byte offset, or the predecessor for a capability search.
   uint16_t Offset = 0;
   uint8_t Width = 0, Status = 0;
   bool IsWrite = false;
@@ -874,7 +877,7 @@ struct KernelServices {
   KernelResets Resets;
   KernelClocks Clocks;
   std::vector<PCIConfigTransaction> PCIConfig;
-  size_t NextPCIConfig = 0, PCIReads = 0, PCIErrors = 0;
+  size_t NextPCIConfig = 0, PCIReads = 0, PCIErrors = 0, PCILookups = 0;
   std::vector<GPIOTransaction> GPIO;
   size_t NextGPIO = 0, LiveGPIO = 0;
   std::vector<RegmapTransaction> Regmap;

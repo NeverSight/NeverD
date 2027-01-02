@@ -5047,6 +5047,38 @@ python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
 
 报告 `pci_config` 包含 `transactions`、`consumed`、`reads`、`writes` 和 `errors`。调用不匹配或目标不可写时，在消费该行前停止。每次读取以对应的记录为准，写入不会修改后续记录。整个过程不访问宿主 PCI 设备。
 
+### 查找 PCI 能力
+
+将 [PCI 能力查找](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L431-L576)与配置读写按调用顺序放在同一份 `pci_config` 中。将 `pci_config-O2.ko` 绑定为 `core`，下面的入口完成七次查找和一次字节读取后返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "cpu": {"backend": "unicorn"},
+    "symbol": "guest_pci_lookup",
+    "arguments": [7, 8],
+    "pci_config": [
+      {"op":"pci_find_capability","device":7,"cap":9,"value":64},
+      {"op":"pci_read_config_byte","device":7,"offset":67,"value":8,"status":0},
+      {"op":"pci_find_next_capability","device":7,"start":64,"cap":9,"value":252},
+      {"op":"pci_find_next_capability","device":7,"start":252,"cap":9,"value":0},
+      {"op":"pci_bus_find_capability","bus":8,"devfn":0,"cap":255,"value":128},
+      {"op":"pci_find_ext_capability","device":7,"cap":65535,"value":256},
+      {"op":"pci_find_next_ext_capability","device":7,"start":256,"cap":65535,"value":4092},
+      {"op":"pci_find_next_ext_capability","device":7,"start":0,"cap":1,"value":0}
+    ]
+  }
+}
+```
+
+- `pci_find_capability` 和 `pci_find_next_capability` 使用 `device` 和 8 位能力编号 `cap`。`pci_bus_find_capability` 用 `bus` 和 `devfn` 指定目标。
+- `value` 是观察到的能力位置，零表示未找到。常规位置为 64 至 252 之间的 4 字节对齐偏移。`pci_find_ext_capability` 和 `pci_find_next_ext_capability` 使用 16 位编号，偏移从 256 到 4092，同样按 4 字节对齐。
+- 仅两个带 `next` 的函数要求用 `start` 指定上一个位置。`pci_find_next_ext_capability` 也允许用零开始查找。非零返回位置必须与 `start` 不同。省略 `status` 和 `offset`。
+
+每次匹配调用都会使 `consumed` 和 `lookups` 各加一，未找到能力时也计数。环境直接回放查找结果，不会遍历来宾配置空间。
+
 ### 回放 USB 控制传输
 
 把 `I386-usb_control-O2.ko`、`X64-usb_control-O2.ko` 或 `AArch64-usb_control-O2.ko` 作为模块 `demo`。示例请求四个字节，收到两个。驱动确认后两个字节和缓冲区两侧的字节都未被改动，随后返回 42。
