@@ -158,6 +158,15 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                  true)
           .Default(false);
 
+  constexpr llvm::StringLiteral DebugFSPrefix = "debugfs_create_";
+  const bool DebugFSValue =
+      Name.starts_with(DebugFSPrefix) &&
+      llvm::StringSwitch<bool>(Name.drop_front(DebugFSPrefix.size()))
+          .Cases({"u8", "u16", "u32", "u64", "x8", "x16", "x32", "x64"}, true)
+          .Cases({"size_t", "atomic_t", "str", "regset32", "u32_array", "bool",
+                  "file_size"},
+                 true)
+          .Default(false);
   const bool BitmapCall = bitmapHelper(Name);
   const bool BitmapHeap = KernelHeap::bitmapHelper(Name);
   const bool RWSem =
@@ -210,13 +219,14 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "remove_wait_queue" || Name == "init_wait_entry" ||
       Name == "prepare_to_wait_event" || Name == "finish_wait" ||
       (Name == "schedule" && WaitEvent);
-  if (I386 && !Number && !BitmapCall && !BitmapHeap && !Large && !USB &&
-      !RWSem && !Spin && !Completion && !Queue && !Packet && !Enqueue &&
-      !Dequeue && !Purge && !SeqText && !KernelURBs::handles(Name) &&
-      Name != "seq_write" && Name != "skb_unlink" && !PropertyAccess &&
-      !RegulatorAccess && !SupplyAccess && !RuntimePMAccess && !ResetAccess &&
-      !ClockAccess && !GPIOAccess && !RegisterAccess && !I2CAccess &&
-      !SMBusAccess && BufferOp == KernelUserBuffer::Operation::None &&
+  if (I386 && !DebugFSValue && !Number && !BitmapCall && !BitmapHeap &&
+      !Large && !USB && !RWSem && !Spin && !Completion && !Queue && !Packet &&
+      !Enqueue && !Dequeue && !Purge && !SeqText &&
+      !KernelURBs::handles(Name) && Name != "seq_write" &&
+      Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
+      !SupplyAccess && !RuntimePMAccess && !ResetAccess && !ClockAccess &&
+      !GPIOAccess && !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",          "__memcpy",
                    "__memmove",  "__memset", "strlen",          "strnlen",
@@ -251,7 +261,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "get_random_u64", "get_random_bytes"},
                   true)
            .Cases({"__local_bh_enable_ip", "__local_bh_disable_ip"}, true)
-           .Cases({"einj_cxl_is_initialized", "debugfs_create_bool"}, true)
+           .Case("einj_cxl_is_initialized", true)
            .Cases({"acpi_get_table", "acpi_get_table_header",
                    "acpi_get_table_by_index", "acpi_put_table",
                    "acpi_resources_are_enforced",
@@ -304,7 +314,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "debugfs_lookup_and_remove", "debugfs_remove",
                    "debugfs_create_dir", "debugfs_create_file",
                    "debugfs_create_file_full", "debugfs_create_file_short",
-                   "debugfs_create_file_unsafe", "debugfs_create_file_size"},
+                   "debugfs_create_file_unsafe", "debugfs_create_blob"},
                   true)
            .Default(false) &&
       !TimeHelper && !Delay && !DeviceLog && !Probe && Virtual.empty() &&
@@ -663,14 +673,17 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
           "debugfs_remove cannot release a live entry with debugfs off");
     if (Name == "debugfs_create_dir")
       return Return(uint64_t(-1)); // ERR_PTR(-EPERM)
-    if (Name == "debugfs_create_file" || Name == "debugfs_create_file_full" ||
+    // debugfs_create_blob masks its mode to regular-file permission bits.
+    if (Name == "debugfs_create_blob")
+      return Return(uint64_t(-1));
+    if (DebugFSValue || Name == "debugfs_create_file" ||
+        Name == "debugfs_create_file_full" ||
         Name == "debugfs_create_file_short" ||
-        Name == "debugfs_create_file_unsafe" ||
-        Name == "debugfs_create_file_size" || Name == "debugfs_create_bool") {
+        Name == "debugfs_create_file_unsafe") {
       const auto Type = Args[1] & 0170000;
       if (Type && Type != 0100000)
         return failure("debugfs file mode requires a regular file");
-      if (Name == "debugfs_create_file_size" || Name == "debugfs_create_bool")
+      if (DebugFSValue)
         return llvm::Error::success();
       return Return(uint64_t(-1));
     }

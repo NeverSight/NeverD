@@ -5109,11 +5109,18 @@ void LinuxKernelExecution::checkDisabledDebugFS() {
     auto *Calls = O.getObject("kernel_calls");
     ASSERT_TRUE(Calls);
     EXPECT_EQ(Calls->getString("debugfs_remove"), "0x2");
-    for (auto Name :
-         {"debugfs_initialized", "debugfs_lookup", "debugfs_create_dir",
-          "debugfs_create_file", "debugfs_create_file_full",
-          "debugfs_create_file_short", "debugfs_create_file_unsafe",
-          "debugfs_create_file_size", "debugfs_lookup_and_remove"})
+    for (auto Name : {"debugfs_initialized",        "debugfs_lookup",
+                      "debugfs_create_dir",         "debugfs_create_file",
+                      "debugfs_create_file_full",   "debugfs_create_file_short",
+                      "debugfs_create_file_unsafe", "debugfs_create_file_size",
+                      "debugfs_lookup_and_remove",  "debugfs_create_u8",
+                      "debugfs_create_u16",         "debugfs_create_u32",
+                      "debugfs_create_u64",         "debugfs_create_x8",
+                      "debugfs_create_x16",         "debugfs_create_x32",
+                      "debugfs_create_x64",         "debugfs_create_size_t",
+                      "debugfs_create_atomic_t",    "debugfs_create_str",
+                      "debugfs_create_regset32",    "debugfs_create_u32_array",
+                      "debugfs_create_blob"})
       EXPECT_EQ(Calls->getString(Name), "0x1") << Name;
   }
 }
@@ -5126,11 +5133,12 @@ void LinuxKernelExecution::checkDebugFSErrors() {
   for (auto [Mode, Error] :
        {std::pair{0, "unmodeled kernel import: debugfs_initialized"},
         std::pair{1, "cannot release a live entry"},
-        std::pair{2, "regular file"}}) {
+        std::pair{2, "regular file"}, std::pair{3, "regular file"},
+        std::pair{4, "unmodeled kernel import: debugfs_create_u32_array"}}) {
     SCOPED_TRACE(Mode);
     std::string Fields = R"(,"symbol":"guest_debugfs_disabled","arguments":[)";
     Fields += std::to_string(Mode) + "]";
-    if (Mode)
+    if (Mode && Mode != 4)
       Fields += R"(,"driver_policy":{"debugfs":"off"})";
     auto Scene = create("drivers-O2.ko", Fields);
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());

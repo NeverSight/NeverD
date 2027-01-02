@@ -6903,8 +6903,13 @@ to the guest and do not change the host’s boot configuration.
   Directory and regular file creation return
   [`ERR_PTR(-EPERM)`](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/inode.c#L322-L328).
   This includes [full and short file operations](https://github.com/torvalds/linux/blob/v7.0/fs/debugfs/inode.c#L342-L350)
-  and the unsafe variant. `debugfs_create_file_size` and
-  `debugfs_lookup_and_remove` have no effect. [`debugfs_remove`](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/inode.c#L769-L772)
+  and the unsafe variant. [`debugfs_create_blob`](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/file.c#L1082-L1088)
+  masks the mode to permissions and returns the same error pointer.
+  `debugfs_create_file_size` and `debugfs_lookup_and_remove` have no effect.
+  The void [value and array helpers](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/file.c#L514-L1245)
+  with prefix `debugfs_create_` and suffix `u8`, `u16`, `u32`, `u64`,
+  `x8`, `x16`, `x32`, `x64`, `size_t`, `atomic_t`, `str`, `regset32`
+  or `u32_array` check for a regular file mode and leave the data untouched. [`debugfs_remove`](https://github.com/torvalds/linux/blob/v6.12/fs/debugfs/inode.c#L769-L772)
   accepts null and error pointers even without this option. A live
   entry cannot be removed in this mode. No filesystem is created.
 

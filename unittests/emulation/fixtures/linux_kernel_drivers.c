@@ -815,6 +815,24 @@ Word guest_major_collision(Word mode) {
   return major < 0 ? (Word)(unsigned)-major : (Word)major;
 }
 
+// Only the disabled-debugfs ABI is exercised. Values remain opaque.
+extern void debugfs_create_u8(const char *, unsigned short, void *, void *);
+extern void debugfs_create_u16(const char *, unsigned short, void *, void *);
+extern void debugfs_create_u32(const char *, unsigned short, void *, void *);
+extern void debugfs_create_u64(const char *, unsigned short, void *, void *);
+extern void debugfs_create_x8(const char *, unsigned short, void *, void *);
+extern void debugfs_create_x16(const char *, unsigned short, void *, void *);
+extern void debugfs_create_x32(const char *, unsigned short, void *, void *);
+extern void debugfs_create_x64(const char *, unsigned short, void *, void *);
+extern void debugfs_create_size_t(const char *, unsigned short, void *, void *);
+extern void debugfs_create_atomic_t(const char *, unsigned short, void *,
+                                    void *);
+extern void debugfs_create_str(const char *, unsigned short, void *, void *);
+extern void debugfs_create_regset32(const char *, unsigned short, void *,
+                                    void *);
+extern void debugfs_create_u32_array(const char *, unsigned short, void *,
+                                     void *);
+extern void *debugfs_create_blob(const char *, unsigned short, void *, void *);
 extern _Bool debugfs_initialized(void);
 extern void *debugfs_create_dir(const char *, void *);
 extern void *debugfs_create_file(const char *, unsigned short, void *, void *,
@@ -838,6 +856,10 @@ Word guest_debugfs_disabled(Word mode) {
   }
   if (mode == 2)
     return (Word)debugfs_create_file("dir", 0040700, 0, 0, 0);
+  if (mode == 3 || mode == 4) {
+    debugfs_create_u32_array("array", mode == 3 ? 0040700 : 0444, 0, 0);
+    return 0;
+  }
   if (debugfs_initialized() || debugfs_lookup(name, 0))
     return 1;
   void *denied = (void *)-1L;
@@ -848,6 +870,21 @@ Word guest_debugfs_disabled(Word mode) {
       debugfs_create_file_short("short", 0400, dir, 0, 0, 0) != denied)
     return 2;
   debugfs_create_file_size("sized", 0600, dir, 0, 0, 7);
+  debugfs_create_u8("u8", 0400, dir, (void *)1);
+  debugfs_create_u16("u16", 0200, dir, (void *)1);
+  debugfs_create_u32("u32", 0600, dir, (void *)1);
+  debugfs_create_u64("u64", 0100444, dir, (void *)1);
+  debugfs_create_x8("x8", 0400, dir, (void *)1);
+  debugfs_create_x16("x16", 0200, dir, (void *)1);
+  debugfs_create_x32("x32", 0600, dir, (void *)1);
+  debugfs_create_x64("x64", 0100444, dir, (void *)1);
+  debugfs_create_size_t("size_t", 0400, dir, (void *)1);
+  debugfs_create_atomic_t("atomic_t", 0200, dir, (void *)1);
+  debugfs_create_str("str", 0600, dir, (void *)1);
+  debugfs_create_regset32("regset32", 0100444, dir, (void *)1);
+  debugfs_create_u32_array("u32_array", 0400, dir, (void *)1);
+  if (debugfs_create_blob("blob", 0040700, dir, (void *)1) != denied)
+    return 3;
   debugfs_lookup_and_remove(name, 0);
   debugfs_remove(0);
   debugfs_remove(dir);
