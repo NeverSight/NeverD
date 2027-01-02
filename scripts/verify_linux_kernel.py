@@ -304,6 +304,92 @@ def check_snprintf(request, arch):
     return counts
 
 
+def dma_layout_argument(text):
+    if __package__:
+        from .linux_image import unique_object
+    else:
+        from linux_image import unique_object
+    value = json.loads(text, object_pairs_hook=unique_object)
+    if not isinstance(value, dict):
+        raise ValueError("expected a DMA layout object")
+    return value
+
+
+def check_dma_masks(request, arch, records, explicit=None):
+    """Run both mask setters on a guest device with no mapping operations."""
+    if __package__:
+        from . import prepare_linux_kernel as kernel
+    else:
+        import prepare_linux_kernel as kernel
+
+    width = 4 if arch == "x86" else 8
+    if explicit is None:
+        layout = kernel.driver_layouts(records, ["device", "scatterlist"], i386=width == 4)["dma_masks"]
+        size = next(r["size"] for r in records if r["name"] == "device")
+    else:
+        size = max(4096, kernel.dma_mask_span(explicit, width == 4) + 1)
+        layout = {key: kernel.guest_unsigned(value) for key, value in explicit.items()}
+    slot = (size + 15) & ~7
+    require(slot + 16 <= 65536, "DMA device exceeds guest probe storage")
+    pointer = layout["dma_mask"]
+    coherent = layout["coherent_dma_mask"]
+    sync = layout.get("dma_skip_sync_bit")
+    source = layout.get("dma_coherent_bit")
+    entries = {}
+    for name in ("dma_set_mask", "dma_set_coherent_mask"):
+        entry = request("lookup", instance_id="core", symbol=name)
+        require(entry["found"], f"missing {name}")
+        entries[name] = entry["address"]
+
+    calls = 0
+    for bits in (64, 63, 56, 52, 48, 44, 40, 36, 33, 32):
+        mask = (1 << bits) - 1
+        value = mask & ((1 << layout["address_bits"]) - 1)
+        for streaming, missing in ((True, False), (True, True), (False, False)):
+            name = "dma_set_mask" if streaming else "dma_set_coherent_mask"
+            data = bytearray(slot + 16)
+            data[slot - 8:] = b"\x5a" * 24
+            data[coherent:coherent + 8] = b"\xa5" * 8
+            # Start with the opposite sync bit so a missing write is observable.
+            if sync is not None:
+                skip = source is None or bits % 2 == 1
+                if source is not None and skip:
+                    data[source // 8] |= 1 << (source % 8)
+                if not skip:
+                    data[sync // 8] |= 1 << (sync % 8)
+            buffer = {"size": len(data), "input_hex": data.hex(), "capture": True}
+            if not missing:
+                buffer["pointers"] = [{"at": pointer, "buffer": 0, "offset": slot}]
+            request("invoke", invocation={
+                "entry": entries[name], "abi": KERNEL_ABI[arch],
+                "limits": {"instructions": 100000, "events": 4000, "timeout_microseconds": 10000000},
+                "arguments": [{"buffer": 0}, {"u64" if width == 4 else "value": hex(mask)}],
+                "buffers": [buffer],
+            })
+            event = request("run")
+            require(event.get("reason") == "invocation_complete", event)
+            result = event["invocation"]
+            captured, = result["buffers"]
+            where = f"{name}({bits} bits, null={missing})"
+            expected = -5 if missing else 0
+            require(int(result["value"], 16) & 0xffffffff == expected & 0xffffffff,
+                    f"{where} returned {result['value']}")
+            if not missing:
+                data[pointer:pointer + width] = (int(captured["address"], 16) + slot).to_bytes(width, "little")
+                at = slot if streaming else coherent
+                data[at:at + 8] = value.to_bytes(8, "little")
+                if streaming and sync is not None:
+                    data[sync // 8] ^= 1 << (sync % 8)
+            observed = bytes.fromhex(captured["bytes_hex"])
+            require(len(observed) == len(data), f"{where} yielded an incomplete capture")
+            if observed != data:
+                offset = next(i for i, (x, y) in enumerate(zip(data, observed)) if x != y)
+                raise ValueError(f"{where} disagrees at byte {offset}")
+            calls += 1
+    return {"calls": calls, "layout": "explicit" if explicit is not None else "btf",
+            "address_bits": layout["address_bits"], "sync_bit": sync, "entries": entries}
+
+
 def check_device_names(request, arch, records, offsets=None):
     """Compare dev_driver_string's result with the original guest name pointers."""
     if __package__:
@@ -989,7 +1075,9 @@ def call(cli, directory, options, arch, kernel_config):
         config["environment"]["shadow_call_stack"] = True
     if options.bitmap_logic:
         config["run"]["limits"]["instructions"] += 2000000
-    if options.byte_search or options.snprintf or options.device_names or options.bitmap_logic:
+    if options.dma_masks:
+        config["run"]["limits"]["instructions"] += 3000000
+    if options.byte_search or options.snprintf or options.device_names or options.bitmap_logic or options.dma_masks:
         # Multiple calls share a run budget. Each invocation also has
         # its own timeout and instruction limit.
         config["run"]["limits"]["timeout_microseconds"] = options.timeout * 1000000
@@ -997,12 +1085,16 @@ def call(cli, directory, options, arch, kernel_config):
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     if options.rcu_read:
         require(kernel_config.get("CONFIG_PREEMPT_RCU") != "n", "--rcu-read requires CONFIG_PREEMPT_RCU")
-    rcu_records = device_records = None
+    rcu_records = device_records = dma_records = None
     types = []
     if options.rcu_read and options.rcu_offsets is None:
         types.append("task_struct")
     if options.device_names and options.device_offsets is None:
         types.extend(("device", "device_driver", "bus_type", "class"))
+    if options.dma_masks and options.dma_layout is None:
+        if "device" not in types:
+            types.append("device")
+        types.append("scatterlist")
     if types:
         if __package__:
             from .prepare_linux_kernel import read_kernel_types
@@ -1011,19 +1103,21 @@ def call(cli, directory, options, arch, kernel_config):
         records = read_kernel_types(cli, directory / "payload", options.timeout, types)
         if "task_struct" in types:
             rcu_records = [r for r in records if r["name"] == "task_struct"]
-        if "device" in types:
-            device_records = [r for r in records if r["name"] != "task_struct"]
+        if "device_driver" in types:
+            device_records = [r for r in records if r["name"] not in ("task_struct", "scatterlist")]
+        if "scatterlist" in types:
+            dma_records = [r for r in records if r["name"] in ("device", "scatterlist")]
     measure_ticks = options.ticks or options.interruptible_sleep
     paused = (options.parameters or measure_ticks or options.edge_cases or options.rcu_read or
               options.bit_counts or options.mount_options or options.memory_ops or options.byte_search or
               options.seq_file or options.tty_baud or options.calendar or options.decimal or
-              options.snprintf or options.device_names or options.bitmap_logic)
+              options.snprintf or options.device_names or options.bitmap_logic or options.dma_masks)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or measure_ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
                                   options.calendar or options.decimal or options.rcu_read or options.byte_search or
-                                  options.snprintf or options.device_names or options.bitmap_logic):
+                                  options.snprintf or options.device_names or options.bitmap_logic or options.dma_masks):
             task_size = 16384
             if options.rcu_read:
                 end = rcu_records[0]["size"] if rcu_records else max(options.rcu_offsets) + 4
@@ -1081,6 +1175,8 @@ def call(cli, directory, options, arch, kernel_config):
                 if options.device_names:
                     checks["device_names"] = check_device_names(request, arch, device_records,
                                                                  options.device_offsets)
+                if options.dma_masks:
+                    checks["dma_masks"] = check_dma_masks(request, arch, dma_records, options.dma_layout)
                 if options.bitmap_logic:
                     checks["bitmap_logic"] = check_bitmap_logic(request, arch)
                 if options.byte_search:
@@ -1283,6 +1379,10 @@ def main():
                         help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
     parser.add_argument("--snprintf", action="store_true",
                         help="check snprintf and scnprintf lengths, integer widths, truncation and sentinels")
+    parser.add_argument("--dma-masks", action="store_true",
+                        help="check streaming and coherent device masks, null pointers and direct DMA sync flags")
+    parser.add_argument("--dma-layout", type=dma_layout_argument, metavar="JSON",
+                        help="supply a dma_masks layout object for --dma-masks in place of BTF")
     parser.add_argument("--device-names", action="store_true",
                         help="check driver, bus and class name selection by dev_driver_string")
     parser.add_argument("--device-offsets", nargs=3, type=lambda s: int(s, 0),
@@ -1328,6 +1428,10 @@ def main():
         parser.error("--edge-cases requires --backend")
     if args.snprintf and not args.backend:
         parser.error("--snprintf requires --backend")
+    if args.dma_layout is not None and not args.dma_masks:
+        parser.error("--dma-layout requires --dma-masks")
+    if args.dma_masks and not args.backend:
+        parser.error("--dma-masks requires --backend")
     if args.device_offsets is not None and not args.device_names:
         parser.error("--device-offsets requires --device-names")
     if args.device_names and not args.backend:

@@ -307,6 +307,72 @@ class KernelFormatTests(unittest.TestCase):
                                       "aarch64")
 
 
+class KernelDMAMaskTests(unittest.TestCase):
+    def run_probe(self, arch, *, narrow=False, fault=None):
+        width = 4 if arch == "x86" else 8
+        layout = {"dma_mask": 8, "coherent_dma_mask": 16, "address_bits": 32 if narrow else 64,
+                  "dma_skip_sync_bit": 196, "dma_coherent_bit": 197}
+        base = 0x123400 if width == 4 else 0xffff800012340000
+        seen = set()
+
+        def request(op, **kw):
+            if op == "lookup":
+                return {"found": fault != "missing", "address": "0x40" if kw["symbol"] == "dma_set_mask" else "0x80"}
+            if op == "run":
+                return {"reason": "invocation_complete", "invocation": self.result}
+            self.assertEqual(op, "invoke")
+            call = kw["invocation"]
+            self.assertEqual(call["abi"], verify_cli.KERNEL_ABI[arch])
+            self.assertEqual(call["arguments"][0], {"buffer": 0})
+            mask = int(call["arguments"][1]["u64" if width == 4 else "value"], 16)
+            streaming = call["entry"] == "0x40"
+            buf, = call["buffers"]
+            raw = bytearray.fromhex(buf["input_hex"])
+            missing = "pointers" not in buf
+            seen.add((mask, streaming, missing))
+            if not missing:
+                pointer, = buf["pointers"]
+                slot = pointer["offset"]
+                self.assertEqual(pointer, {"buffer": 0, "at": 8, "offset": len(raw) - 16})
+                raw[8:8 + width] = (base + slot).to_bytes(width, "little")
+                at = slot if streaming else 16
+                if narrow or fault == "truncate":
+                    mask &= 0xffffffff
+                raw[at:at + 8] = mask.to_bytes(8, "little")
+                if streaming and fault != "sync":
+                    raw[24] = (raw[24] & ~16) | ((raw[24] & 32) >> 1)
+            if fault == "guard":
+                raw[-1] ^= 1
+            value = 0xfffffffb if missing and fault != "null" else 0
+            self.result = {"value": hex(value), "buffers": [{"bytes_hex": raw.hex(), "address": hex(base)}]}
+            return {}
+
+        result = verify_cli.check_dma_masks(request, arch, None, layout)
+        self.assertEqual(result["calls"], 30)
+        self.assertEqual(len(seen), 30)
+        self.assertEqual(result["address_bits"], layout["address_bits"])
+        self.assertEqual(result["sync_bit"], 196)
+        self.assertEqual(result["layout"], "explicit")
+
+    def test_streaming_coherent_and_null_masks(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                self.run_probe(arch)
+        self.run_probe("x86", narrow=True)
+
+    def test_rejects_wrong_masks_sync_bit_and_neighbors(self):
+        for fault in ("missing", "truncate", "sync", "guard", "null"):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                self.run_probe("x86_64", fault=fault)
+        for raw in ('{"dma_mask":0,"dma_mask":1}', '[]', 'null'):
+            with self.assertRaises(ValueError):
+                verify_cli.dma_layout_argument(raw)
+        with (mock.patch.object(sys, "argv", ["verify", "--dma-layout", "{}", "kernel"]),
+              mock.patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit)):
+            verify_cli.main()
+        self.assertIn("--dma-layout requires --dma-masks", err.getvalue())
+
+
 class KernelDeviceNameTests(unittest.TestCase):
     def run_probe(self, arch, fault=None, explicit=False):
         width = 4 if arch == "x86" else 8
@@ -588,7 +654,7 @@ class KernelRCUReadTests(unittest.TestCase):
     def test_rejects_disabled_preemption_before_loading_the_task_layout(self):
         options = argparse.Namespace(backend="unicorn", rcu_read=True, rcu_offsets=None,
                                      shadow_call_stack=False, mount_options=False, byte_search=False, snprintf=False,
-                                     device_names=False, bitmap_logic=False)
+                                     device_names=False, dma_masks=False, bitmap_logic=False)
         with self.assertRaisesRegex(ValueError, "requires CONFIG_PREEMPT_RCU"):
             verify_cli.call("missing", Path("."), options, "aarch64", {"CONFIG_PREEMPT_RCU": "n"})
 
@@ -613,7 +679,7 @@ class KernelRCUReadTests(unittest.TestCase):
 class KernelDecimalTests(unittest.TestCase):
     def test_requires_a_backend_and_the_kernel_formatter(self):
         for flag in ("--decimal", "--shadow-call-stack", "--interruptible-sleep", "--rcu-read",
-                     "--byte-search", "--bitmap-logic"):
+                     "--byte-search", "--bitmap-logic", "--dma-masks"):
             with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
                   mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
                   self.assertRaises(SystemExit) as exit_code):

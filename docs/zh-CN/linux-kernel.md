@@ -5746,6 +5746,15 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --snprintf /images/kernel
 ```
 
+配合 `--backend` 使用 `--dma-masks`，可在初始清零、采用直接 DMA 的来宾设备上调用 `dma_set_mask` 和 `dma_set_coherent_mask`。脚本对 32 至 64 位范围内十种掩码宽度进行 30 次调用。检查项包括两个掩码及其相邻字节、可选的同步标志，以及流式指针为空时的 `-EIO`。所选内核需要支持这些直接 DMA 地址范围。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --dma-masks /images/kernel
+```
+
+脚本默认从 BTF 读取 `device` 和 `scatterlist`。缺少这些信息时，给 `--dma-layout` 传入匹配的[掩码布局](#协商驱动-dma-掩码) JSON 对象。例如 `'{"dma_mask":348,"coherent_dma_mask":352,"address_bits":64}'` 适用于验证所用的 Debian 6.1 i386 PAE 构建。其他内核需要核实偏移。结果包含入口地址、地址宽度、布局来源、可选的同步位和调用次数。
+
 对提供 `dev_driver_string` 的 i386、x86-64 或 arm64 内核，同时使用 `--device-names` 与 `--backend`。驱动、总线和设备类各有三种状态，分别为对象不存在、对象的名称指针为空、对象提供名称。脚本检查全部 27 种组合是否返回对应的来宾指针，或在三个对象都缺失时返回空字符串。每次调用后还会逐字节比较来宾缓冲区。
 
 ```sh
