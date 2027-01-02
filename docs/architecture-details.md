@@ -33602,6 +33602,9 @@ selected headers. An array parameter, a callback or an opaque pointer can
 establish a pointer register even when its full type is unknown. Keep such
 declarations out of CFI group inference. They can supply a signature only
 at the matching export CRC or the verified, non-exported definition.
+An explicit `signed` or trailing `int` on a short, long or long long
+integer declaration preserves its C type. In particular, `long` and
+`long long` still have distinct codes even though both use 64 bits.
 An unambiguous scalar or pointer typedef can supply such a register too.
 For a compat build, follow the arm64 header's direct include of
 `asm-generic/compat.h` only for the initial fixed-width scalar typedefs.
