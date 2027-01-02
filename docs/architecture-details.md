@@ -34703,6 +34703,10 @@ The BRK immediate alone cannot distinguish a WARN from a BUG. Fast
 continues at a verified WARN only if the following instruction fits
 within the same function and lies outside replacement storage. Editing
 the site or its bug table invalidates that evidence.
+Fast also excludes replacement storage when it checks for code after
+a call inferred to be non-returning. The stored instructions run at
+their original patch sites. They give no evidence of a return edge
+from the preceding call.
 
 On a repacked arm64 boot ELF, allocated sections can have different file
 offsets from the load headers. The loader checks the entry header and the

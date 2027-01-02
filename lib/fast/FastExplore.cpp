@@ -465,7 +465,12 @@ bool FunctionExplorer::followInferredEnds(ExploredFunction &Function) {
     InferredEnds.clear();
   std::unique_ptr<InternalNoReturnIndex> GBAProofs;
   for (const InferredEnd &End : InferredEnds) {
+    // Linux can place the alternate instructions for earlier sites
+    // immediately after the call. They execute at those sites and are
+    // not evidence that this call has a continuation.
     if (seen(End.Next) || startsAnotherFunction(End.Next) ||
+        (Image.AArch64LinuxKernel &&
+         Image.AArch64LinuxKernel->isReplacementStorage(End.Next)) ||
         !enterCode(End.Next) ||
         literalAt(End.Next, End.Mode.value_or(InstructionMode::Default)) ||
         fillerAt(End.Next, End.Mode, /*UpToKnown=*/true))

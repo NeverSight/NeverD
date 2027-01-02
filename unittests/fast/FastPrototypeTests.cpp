@@ -3102,6 +3102,48 @@ TEST(FastPrototype, KernelRecordAddressAndReassignedRegisterAreSeparate) {
   expectHas(Number, "lookup", {"lookup(uint64_t x0 /* address */)"});
 }
 
+TEST(FastPrototype, KernelCallCannotResumeIntoAlternativeStorage) {
+  constexpr va_t Entry = 0x401000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = Entry;
+  Image.Format = BinaryFormat::Raw;
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : {
+           0x94000004u, // bl stop_here
+           0xf8bfc388u, // ldapr x8, [x28]
+           0xf8bfc388u, // ldapr x8, [x28]
+           0xd65f03c0u, // next_body: ret
+           0xd503201fu, // stop_here: nop
+           0x17ffffffu, // b stop_here
+       }) {
+    Code.resize(Code.size() + 4);
+    writeLE<uint32_t>(&Code[Code.size() - 4], Word);
+  }
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::vector<std::pair<va_t, std::string>> Functions = {
+      {Entry, "start_here"},
+      {Entry + 12, "next_body"},
+      {Entry + 16, "stop_here"}};
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Image.AArch64LinuxKernel = Kernel;
+  // Exactly the same code can be a real continuation in the absence
+  // of any alternative record.
+  const auto Ordinary = fasttest::decompile(Image, Functions);
+  expectHas(Ordinary, "start_here", {"goto next_body"});
+  Kernel->ReplacementRanges.emplace_back(Entry + 4, Entry + 12);
+  Image.DataInCode.insert(Entry + 4);
+  Image.DataInCode.insert(Entry + 8);
+  const auto Stored = fasttest::decompile(Image, Functions);
+  expectHas(Stored, "start_here", {"stop_here(", "// does not return"});
+  EXPECT_EQ(functionText(Stored, "start_here").find("goto next_body"),
+            std::string::npos)
+      << Stored;
+}
+
 TEST(FastPrototype, KernelInputDependsOnTheObservedReturnOrCallArgument) {
   constexpr va_t Entry = 0x401000;
   BinaryImage Image;
