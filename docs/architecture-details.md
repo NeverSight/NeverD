@@ -7882,6 +7882,15 @@ callers. A stored Thumb pointer can locate a callback to check, never
 prove a call. A pointer or jump to a forwarding frame, an unverified
 caller, a cycle, or an exhausted search budget keeps the value.
 
+On x86-64 ELF a failed status and an empty out parameter can reach
+the same diagnostic at two sites after the returning epilogue. When
+those sites agree on the call, arguments and result use, HighC can
+keep one diagnostic. Short-circuit the load on a failed status. Keep
+the fall-through success path, report before replacing the status on
+the empty path, and run the stack check once on either exit. A status
+whose address escapes, an observed load or different call-site types
+preclude the rewrite.
+
 When two checks guard the final loop in a void function, HighC can keep
 them in a single short-circuit condition. Only a bare early return can
 fall through this way. Its source location follows the second comparison.

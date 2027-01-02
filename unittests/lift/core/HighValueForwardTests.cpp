@@ -2786,6 +2786,121 @@ TEST(HighValueForward, NativeThreadReadsNeedTheMatchingTargetAndExit) {
   EXPECT_EQ(Print().find(Native), std::string::npos);
 }
 
+TEST(HighValueForward, ASharedFailureRetainsTheOriginalStatus) {
+  auto Probe = HighExpr::makeCall("probe_item", 0x2030, {input()});
+  Probe->Type = NdType::makeInt(8, true);
+  auto Report = [](va_t At, int Id) {
+    auto E =
+        HighExpr::makeCall("report_failure", 0x2010, {constant(3), input()});
+    E->Type = NdType::makeInt(8, true);
+    auto S = assign(local(Id), E);
+    S.Addr = At;
+    return S;
+  };
+  auto Data = HighExpr::makeLoad(input(), NdType::makeInt(8, true));
+  auto Found =
+      when(op(NdOp::INT_NOTEQUAL, local(2), constant(0), true),
+           {assign(local(1), op(NdOp::INT_ADD, local(2), constant(1)))});
+  Found.Kind = StmtKind::IfElse;
+  Found.ElseBody = {Report(0x1040, 3), assign(local(1), constant(-2))};
+  auto Success = when(op(NdOp::INT_SLESSEQUAL, constant(0), local(1), true),
+                      {assign(local(2), Data), Found});
+  Success.Kind = StmtKind::IfElse;
+  Success.ElseBody = {Report(0x1050, 4)};
+  auto Cookie = HighExpr::makeLoad(constant(0x28), NdType::makeInt(8, false));
+  Cookie->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  HighStmt Fail;
+  Fail.Kind = StmtKind::Call;
+  Fail.CallExpr = HighExpr::makeCall("__stack_chk_fail", 0x2400, {});
+  auto Guard = when(op(NdOp::INT_NOTEQUAL, input(), Cookie, true), {Fail});
+  auto F = function(
+      "find_item", {assign(local(1), Probe), Success, Guard, result(local(1))});
+  auto &Fork = F.Body[1];
+  Fork.Addr = 0x1004;
+  Fork.Body[0].Addr = 0x1008;
+  Fork.Body[1].Addr = 0x100c;
+  Fork.Body[1].Body[0].Addr = 0x1010;
+  F.Body[2].Addr = 0x1018;
+  F.Body[3].Addr = 0x1020;
+  HighSourceMap Sources;
+  for (auto *S :
+       {&Fork, &Fork.Body[0], &Fork.Body[1], &Fork.Body[1].ElseBody[0],
+        &Fork.ElseBody[0], &F.Body[2], &F.Body[3]})
+    Sources.push_back(observeHighStatement(F.Entry, {S->Addr, 1}, *S));
+  CSourceMap Positions;
+  Positions.HighSources = &Sources;
+  auto Print = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions O;
+    O.TheArch = Arch::X64;
+    O.Format = BinaryFormat::ELF;
+    O.SourceMap = Map;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, O));
+    const auto At = C.find("/* neverd.entry:");
+    EXPECT_NE(At, std::string::npos);
+    return At == std::string::npos ? std::string() : C.substr(At);
+  };
+  const auto C = Print(&Positions);
+  SCOPED_TRACE(C);
+  EXPECT_NE(C.find(" && "), std::string::npos);
+  EXPECT_NE(C.find("__builtin_expect("), std::string::npos);
+  EXPECT_EQ(llvm::StringRef(C).count("report_failure("), 1u);
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_check_stack_guard("), 2u);
+  EXPECT_LT(C.find("report_failure("), C.rfind("if ("));
+  for (const auto &Observation :
+       {0x1004u, 0x1008u, 0x100cu, 0x1040u, 0x1050u, 0x1018u, 0x1020u}) {
+    bool Seen = false;
+    for (const auto &A : Positions.Anchors)
+      for (const auto &O : A.Occurrences)
+        Seen |= O.Address == Observation;
+    EXPECT_TRUE(Seen) << Observation;
+  }
+  compileAndRun(R"(
+#include <stdint.h>
+static uint64_t saved;
+static unsigned checks, reports, probes;
+static int64_t probe_item(uint64_t address) {
+  saved = address;
+  ++probes;
+  return address ? 3 : -5;
+}
+static void report_failure(uint64_t reason, uint64_t address) {
+  if (reason != 3 || address != saved || probes != checks + 1) __builtin_trap();
+  ++reports;
+}
+static uint64_t neverd_mem_load_fs_u64(uintptr_t offset) { return saved; }
+static void neverd_check_stack_guard(int intact) {
+  if (!intact || probes != ++checks) __builtin_trap();
+}
+)" + C + R"(
+int main(void) {
+  uint64_t item = 0;
+  if (find_item(0) != (uint64_t)-5 || reports != 1) return 1;
+  if (find_item((uintptr_t)&item) != (uint64_t)-2 || reports != 2) return 2;
+  item = 17;
+  return find_item((uintptr_t)&item) != 18 || reports != 2 || checks != 3;
+}
+)");
+  auto Separate = [&] {
+    EXPECT_EQ(llvm::StringRef(Print()).count("report_failure("), 2u);
+  };
+  Data->SourceObservedLoad = true;
+  Separate();
+  Data->SourceObservedLoad = false;
+  Fork.Body[1].Body.front().Addr = 0x1080;
+  Separate();
+  Fork.Body[1].Body.front().Addr = 0x1010;
+  Fork.Body[1].ElseBody[0].Val->DoesNotReturn = true;
+  Separate();
+  Fork.Body[1].ElseBody[0].Val->DoesNotReturn = false;
+  F.Body[3].Addr = 0x1060;
+  EXPECT_EQ(Print().find("__builtin_expect("), std::string::npos);
+  F.Body[3].Addr = 0x1020;
+  F.Body[1].ElseBody[0].Val->Operands[0] = constant(4);
+  EXPECT_EQ(llvm::StringRef(Print()).count("report_failure("), 2u);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});
