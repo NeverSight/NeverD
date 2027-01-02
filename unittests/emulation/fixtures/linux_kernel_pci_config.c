@@ -53,3 +53,42 @@ Word guest_pci_config(void *device, void *bus) {
 Word guest_pci_read(void *device, unsigned *output) {
   return pci_read_config_dword(device, 4, output);
 }
+
+extern void *pci_iomap(void *, int, Word);
+extern void *pci_iomap_range(void *, int, Word, Word);
+extern void *pci_iomap_wc(void *, int, Word);
+extern void *pci_iomap_wc_range(void *, int, Word, Word);
+extern void pci_iounmap(void *, void *);
+extern void iounmap(void *);
+
+Word guest_pci_map(void *dev, Word mode) {
+  unsigned char *p = pci_iomap_range(dev, 2, 35, 4);
+  if (!p || p[0] != 0x23 || p[3] != 0x76)
+    return 1;
+  if (mode == 1) {
+    pci_iounmap((void *)9, p);
+    return 2;
+  }
+  if (mode == 2) {
+    iounmap(p);
+    return 3;
+  }
+  if (mode == 3)
+    return (Word)pci_iomap(dev, 2, 0);
+  pci_iounmap(dev, p);
+  if (mode == 4) {
+    pci_iounmap(dev, p);
+    return 4;
+  }
+  p = pci_iomap(dev, 2, 0);
+  if (!p || p[35] != 0x23 || p[38] != 0x76)
+    return 5;
+  pci_iounmap(dev, p);
+  if (pci_iomap_wc(dev, 3, 8))
+    return 6;
+  p = pci_iomap_wc_range(dev, 4, 35, 1024);
+  if (!p || p[0] != 0x23 || p[3] != 0x76)
+    return 7;
+  pci_iounmap(dev, p);
+  return 42;
+}

@@ -284,6 +284,7 @@ protected:
   void checkRuntimePM();
   void checkResets();
   void checkClocks();
+  void checkPCIMappings();
   void checkPCIConfig();
   void checkGPIO();
   void checkTreeCells();
@@ -6837,6 +6838,103 @@ void LinuxKernelExecution::checkClocks() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, PCIMemoryBARsMatchOwnersAndClipRanges) {
+  checkPCIMappings();
+}
+TEST_P(LinuxI386Execution, PCIMemoryBARsMatchOwnersAndClipRanges) {
+  checkPCIMappings();
+}
+
+void LinuxKernelExecution::checkPCIMappings() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  const bool ARM = GetParam().ISA == GuestArchitecture::AArch64;
+  auto Fields = [](unsigned Mode, unsigned Page, bool Narrow) {
+    auto S =
+        R"(,"symbol":"guest_pci_map","arguments":[7,)" + std::to_string(Mode);
+    S += R"(],"kernel_page_size":)" + std::to_string(Page);
+    S +=
+        R"(,"io_mappings":{"address_bits":)" + std::to_string(Narrow ? 32 : 64);
+    S += R"(,"requests":[)";
+    return S;
+  };
+  auto Rows = [](unsigned Page, bool Narrow) {
+    std::string Bytes(2 * Page, '0');
+    Bytes.replace(70, 8, "23010276");
+    const std::string Shared = std::string(R"(,"device":7,"bar_start":")") +
+                               (Narrow ? "0x12340000" : "0x112340000") +
+                               R"(","bar_size":39,"bytes_hex":")" + Bytes +
+                               "\"}";
+    return R"({"op":"pci_iomap_range","bar":2,"offset":35,"maxlen":4)" +
+           Shared + R"(,{"op":"pci_iomap","bar":2,"maxlen":0)" + Shared +
+           R"(,{"op":"pci_iomap_wc","device":7,"bar":3,"maxlen":8,"bar_start":0,"bar_size":0,"fail":true},)" +
+           R"({"op":"pci_iomap_wc_range","bar":4,"offset":35,"maxlen":1024)" +
+           Shared + "]}";
+  };
+
+  for (unsigned Page : {4096u, 16384u, 65536u}) {
+    if (!ARM && Page != 4096)
+      continue;
+    for (bool Narrow : {false, true}) {
+      if (!I386 && Narrow)
+        continue;
+      for (auto File : {"pci_config-O0.ko", "pci_config-O2.ko"}) {
+        SCOPED_TRACE(File);
+        SCOPED_TRACE(Page);
+        auto Scene = create(File, Fields(0, Page, Narrow) + Rows(Page, Narrow));
+        ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+        auto Stop = llvm::cantFail(Scene->Run->run());
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+        auto Snapshot = report(*Scene);
+        const auto &Root = *Snapshot.getAsObject();
+        EXPECT_EQ(Root.getString("return_value"), "0x2A");
+        const auto *IO = Root.getObject("io_mappings");
+        ASSERT_TRUE(IO);
+        EXPECT_EQ(IO->getString("active"), "0x0");
+        EXPECT_EQ(IO->getString("released"), "0x3");
+        EXPECT_EQ(IO->getString("consumed"), "0x4");
+        auto *Records = IO->getArray("records");
+        ASSERT_TRUE(Records && Records->size() == 4);
+        auto &First = *(*Records)[0].getAsObject();
+        EXPECT_EQ(First.getString("physical"),
+                  Narrow ? "0x12340023" : "0x112340023");
+        EXPECT_EQ(First.getString("device"), "0x7");
+        EXPECT_EQ(First.getInteger("bar"), 2);
+        EXPECT_EQ(First.getString("offset"), "0x23");
+        EXPECT_EQ((*Records)[1].getAsObject()->getString("size"), "0x27");
+        EXPECT_EQ((*Records)[2].getAsObject()->getString("status"), "failed");
+        EXPECT_EQ((*Records)[3].getAsObject()->getString("size"), "0x4");
+      }
+    }
+  }
+
+  for (unsigned Mode : {1u, 2u, 3u, 4u}) {
+    auto Scene = create("pci_config-O2.ko",
+                        Fields(Mode, 4096, false) + Rows(4096, false));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    const auto *Error = Mode == 3   ? "overlap"
+                        : Mode == 4 ? "active mapping"
+                                    : "owner mismatch";
+    EXPECT_NE(Stop.Diagnostic.find(Error), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *IO = Snapshot.getAsObject()->getObject("io_mappings");
+    ASSERT_TRUE(IO);
+    EXPECT_EQ(IO->getString("consumed"), "0x1");
+    EXPECT_EQ(IO->getString("active"), Mode == 4 ? "0x0" : "0x1");
+  }
+  for (
+      auto Row :
+      {R"({"op":"pci_iomap","device":7,"bar":6,"maxlen":8,"bar_start":0,"bar_size":0,"fail":true})",
+       R"({"op":"pci_iomap","device":7,"bar":2,"bar_start":7,"bar_size":8,"offset":0,"maxlen":1,"fail":true})",
+       R"({"op":"pci_iomap","device":7,"bar":2,"bar_start":"0xffffffffffffffff","bar_size":8,"maxlen":1,"fail":true})"}) {
+    auto Bad = create("pci_config-O0.ko", Fields(0, 4096, false) + Row + "]}");
+    ASSERT_FALSE(bool(Bad)) << Row;
+    llvm::consumeError(Bad.takeError());
   }
 }
 

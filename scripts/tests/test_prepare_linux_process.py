@@ -4116,6 +4116,39 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     prepare(bad)
 
+    def test_pci_mappings_use_resource_addresses_and_word_sized_limits(self):
+        def prepare(arch, row, bits=64, page=None):
+            kernel = images(arch)[0]
+            if page:
+                kernel["linux_arm64_image"] = {"page_size": page}
+            module = dict(self.module, arch=arch)
+            table = dict(address_bits=bits, requests=[row])
+            result = module_options(kernel, module, {"environment": {"io_mappings": table}})
+            self.assertEqual(result["environment"]["io_mappings"], table)
+
+        pci = dict(op="pci_iomap_range", device=7, bar=5, bar_start="0x100000fff",
+                   bar_size=8192, offset=0, maxlen=2, bytes_hex="ab" * 8192)
+        prepare("x86", pci)
+        prepare("x86_64", dict(pci, op="pci_iomap_wc_range", bar_size=2, maxlen=0))
+        shorter = dict(pci, bar_size=2, offset=1, bytes_hex="cd" * 4096)
+        prepare("x86", dict(shorter, bar_start=4095), 32)
+        for page in (4096, 16384, 65536):
+            prepare("aarch64", dict(shorter, bytes_hex="ff" * page), page=page)
+        miss = dict(op="pci_iomap_wc", device=7, bar=0, bar_start=0, bar_size=0,
+                    maxlen=0, fail=True)
+        prepare("x86", miss, 32)
+        prepare("x86", dict(miss, op="pci_iomap", bar_start=4096, bar_size=16), 32)
+        for row in (dict(pci, device=0), dict(pci, bar=6), dict(pci, physical=4096),
+                    dict(pci, bar_start="0xfffffffffffffff0"), dict(pci, prot=7),
+                    dict(pci, maxlen=1 << 32), dict(pci, offset=1 << 32),
+                    dict(pci, offset=8192), dict(pci, bytes_hex="11" * 4096),
+                    dict(pci, op="pci_iomap"), dict(miss, offset=0),
+                    dict(miss, device=0xfffff001), dict(miss, fail=False)):
+            with self.assertRaisesRegex(ValueError, "io_mappings"):
+                prepare("x86", row)
+        with self.assertRaisesRegex(ValueError, "bar_start"):
+            prepare("x86", pci, 32)
+
     def test_io_mappings_follow_the_module_abi_and_kernel_page_size(self):
         def prepare(arch, table, page=None, **opts):
             kernel = images(arch)[0]

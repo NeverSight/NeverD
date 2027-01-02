@@ -355,14 +355,20 @@ public:
   llvm::json::Object report() const;
 
 private:
+  struct PCIBar {
+    uint64_t Device, Bar, Start, Length, MaxLength, Offset = 0;
+  };
   struct Request {
     std::string Function;
     uint64_t Physical, Size, Page, Offset;
+    std::optional<PCIBar> PCI;
     std::optional<uint64_t> Protection;
     std::vector<uint8_t> Storage;
     bool Active = false;
     uint64_t address() const { return Storage.empty() ? 0 : Page + Offset; }
   };
+  static llvm::Error decodePCI(Request &R, const llvm::json::Object &Row,
+                               uint64_t Limit, bool I386);
   std::vector<Request> Requests;
   uint64_t Reserved = 0, Next = 0, Released = 0;
   unsigned AddressBits = 64;

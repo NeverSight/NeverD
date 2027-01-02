@@ -2002,6 +2002,7 @@ functions never service a call.
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiochip_get_data`, `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | [GPIO chip data and consumer descriptors](#replay-a-gpio-consumer) |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
+| `pci_iomap`, `pci_iomap_range`, `pci_iomap_wc`, `pci_iomap_wc_range`, `pci_iounmap` | [Map a PCI memory BAR](#map-a-pci-memory-bar) |
 | `pci_read_config_*`, `pci_write_config_*` and `pci_bus_*` counterparts | [Replay PCI configuration accesses](#replay-pci-configuration-accesses) |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
 | `i2c_transfer`, `__i2c_transfer` and `i2c_transfer_buffer_flags` | [Combined I²C messages, partial completions and single-buffer transfers](#replay-i2c-message-transfers) |
@@ -8445,6 +8446,48 @@ when the driver copies platform data. To test cleanup, set `resource_errno`
 or `data_errno` to 12 for a failed copy, or set `add_errno` for a failed
 registration. Inspect the individual statuses in `driver_registrations.records`
 to distinguish a failed step from a skipped one.
+
+### Map a PCI memory BAR
+
+Use [`io_mappings`](#read-a-guest-io-mapping) for a read-only snapshot
+of a PCI memory BAR. The module must call a
+[PCI mapping helper](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/iomap.c#L28-L144).
+Use the exact `op` and provide the guest `device` pointer, `bar` (0–5),
+`bar_start` and `bar_size` in bytes, and the `maxlen` argument. Range
+helpers also require `offset`. On i386 the resource fields follow
+`address_bits`, but the device, offset and maximum length are 32-bit
+[ABI arguments](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/pci_iomap.h#L10-L19).
+
+The effective address is `bar_start + offset`. The length is the
+remaining range, capped by a nonzero `maxlen`. Zero starts or offsets
+at or beyond the end require `fail=true`. Supply full guest pages in
+`bytes_hex` for successful requests. Reported `physical` and `size`
+describe the selected subrange. Release it with `pci_iounmap` using
+the original device and the exact returned pointer. PCI and ordinary
+mappings share the 16 MiB limit and cannot overlap active physical pages.
+
+Bind `pci_config-O2.ko` as `core`. This example returns `0x2A` after
+three releases and one failed mapping. The last request exposes four
+bytes of the BAR despite the larger maximum length.
+
+```python
+page = bytearray(4096)
+page[35:39] = bytes.fromhex("23010276")
+bar = dict(device=7, bar_start="0x112340000", bar_size=39, bytes_hex=page.hex())
+requests = [
+    dict(bar, op="pci_iomap_range", bar=2, offset=35, maxlen=4),
+    dict(bar, op="pci_iomap", bar=2, maxlen=0),
+    dict(op="pci_iomap_wc", device=7, bar=3, bar_start=0, bar_size=0,
+         maxlen=8, fail=True),
+    dict(bar, op="pci_iomap_wc_range", bar=4, offset=35, maxlen=1024),
+]
+environment = dict(kind="linux-kernel", module_id="core", cpu=dict(backend="unicorn"),
+                   symbol="guest_pci_map", arguments=[7, 0], kernel_page_size=4096,
+                   io_mappings=dict(address_bits=64, requests=requests))
+```
+
+This covers memory BARs only. The model records the caller's mapping
+variant without simulating cache attributes, posted writes or host hardware.
 
 ### Read a guest I/O mapping
 

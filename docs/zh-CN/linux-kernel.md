@@ -4802,6 +4802,32 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 `io_resources` 包含 1 到 64 个纯 `IORESOURCE_IO` 区间。有名称时精确匹配，省略表示空指针。按访客 `struct resource` 的实际字节数选择 `resource_size`，i386 支持 32 或 40，64 位目标支持 64 或 96。驱动复制平台数据时，用 `data_hex` 给出 1 到 4096 字节的准确内容。验证清理路径时，可以把 `resource_errno` 或 `data_errno` 设为 12 以模拟复制失败，也可以用 `add_errno` 模拟注册失败。查看 `driver_registrations.records` 中各步骤的状态可以区分失败和未执行。
 
+### 映射 PCI 内存 BAR
+
+使用 [`io_mappings`](#读取访客-io-映射) 提供只读的 PCI 内存 BAR 快照。`op` 填模块调用的 [PCI 映射函数](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/iomap.c#L28-L144)全名。需要提供来宾 `device` 指针、`bar`（0 至 5）、以字节计的 `bar_start` 和 `bar_size` 以及 `maxlen` 参数。范围接口另需 `offset`。i386 的资源地址和长度遵循 `address_bits`，但设备指针、偏移和最大长度按 [32 位 ABI 参数](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/pci_iomap.h#L10-L19)传递。
+
+有效地址为 `bar_start + offset`。有效长度取偏移后的剩余长度，`maxlen` 非零时还受其限制。起始地址为零或偏移达到或超过总长度时必须填 `fail=true`。成功请求在 `bytes_hex` 里提供完整的来宾页。报告的 `physical` 和 `size` 是本次选中的子范围。释放时用原设备和精确返回指针调用 `pci_iounmap`。PCI 和普通映射共用 16 MiB 配额，活动映射不得占用重叠的物理页。
+
+将 `pci_config-O2.ko` 绑定为 `core`。示例中成功映射并释放三次，另有一次映射失败。最后一次请求尽管最大长度较大，BAR 只剩 4 字节。预期入口返回 `0x2A`。
+
+```python
+page = bytearray(4096)
+page[35:39] = bytes.fromhex("23010276")
+bar = dict(device=7, bar_start="0x112340000", bar_size=39, bytes_hex=page.hex())
+requests = [
+    dict(bar, op="pci_iomap_range", bar=2, offset=35, maxlen=4),
+    dict(bar, op="pci_iomap", bar=2, maxlen=0),
+    dict(op="pci_iomap_wc", device=7, bar=3, bar_start=0, bar_size=0,
+         maxlen=8, fail=True),
+    dict(bar, op="pci_iomap_wc_range", bar=4, offset=35, maxlen=1024),
+]
+environment = dict(kind="linux-kernel", module_id="core", cpu=dict(backend="unicorn"),
+                   symbol="guest_pci_map", arguments=[7, 0], kernel_page_size=4096,
+                   io_mappings=dict(address_bits=64, requests=requests))
+```
+
+仅支持内存 BAR。保留调用方选择的映射接口名称，不模拟缓存属性、延迟写入或宿主硬件。
+
 ### 读取访客 I/O 映射
 
 将 `X64-firmware-O2.ko` 或 `AArch64-firmware-O2.ko` 绑定为 `demo`。使用

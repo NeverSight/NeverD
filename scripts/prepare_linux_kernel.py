@@ -734,6 +734,40 @@ def check_port_resources(arch, env, rows, queues):
         raise ValueError("inconsistent platform resource_size_t width")
 
 
+def pci_mapping_range(row, bits, arch):
+    allowed = {"op", "device", "bar", "bar_start", "bar_size", "offset",
+               "maxlen", "fail", "bytes_hex"}
+    if row.keys() - allowed:
+        raise ValueError("invalid PCI io_mappings fields")
+    limit = (1 << bits) - 1
+    word_max = (1 << (32 if arch == "x86" else 64)) - 1
+
+    def number(key, high, low=0):
+        n = guest_unsigned(row.get(key))
+        if n is None or not low <= n <= high:
+            raise ValueError(f"invalid PCI io_mappings {key}")
+        return n
+
+    number("device", word_max - 4095, 1)
+    number("bar", 5)
+    start = number("bar_start", limit)
+    length = number("bar_size", limit)
+    if start + length > limit + 1:
+        raise ValueError("PCI io_mappings BAR exceeds guest resource width")
+    if row["op"].endswith("_range"):
+        offset = number("offset", word_max)
+    elif "offset" in row:
+        raise ValueError("PCI io_mappings offset requires a range")
+    else:
+        offset = 0
+    maxlen = number("maxlen", word_max)
+    if not start or length <= offset:
+        if row.get("fail") is not True:
+            raise ValueError("unavailable PCI io_mappings range requires fail=true")
+        return 0, 0
+    return start + offset, min(length - offset, maxlen or length)
+
+
 def check_io_mappings(arch, env):
     table = env["io_mappings"]
     if not isinstance(table, dict) or table.keys() - {"address_bits", "requests"}:
@@ -751,16 +785,21 @@ def check_io_mappings(arch, env):
                   "ioremap_np", "ioremap_prot")
     if arch == "aarch64":
         operations += ("__ioremap_prot",)
+    pci_ops = ("pci_iomap", "pci_iomap_range", "pci_iomap_wc", "pci_iomap_wc_range")
     reserved = 0
     for row in rows:
-        if (not isinstance(row, dict) or
-                row.keys() - {"op", "physical", "size", "prot", "fail", "bytes_hex"} or
-                row.get("op") not in operations):
+        if not isinstance(row, dict):
             raise ValueError("invalid io_mappings request")
-        physical, size = map(guest_unsigned, (row.get("physical"), row.get("size")))
-        if (physical is None or size is None or not 1 <= size <= 16 << 20 or
-                physical + size > 1 << bits):
-            raise ValueError("invalid io_mappings range")
+        if row.get("op") in pci_ops:
+            physical, size = pci_mapping_range(row, bits, arch)
+        else:
+            if (row.keys() - {"op", "physical", "size", "prot", "fail", "bytes_hex"} or
+                    row.get("op") not in operations):
+                raise ValueError("invalid io_mappings request")
+            physical, size = map(guest_unsigned, (row.get("physical"), row.get("size")))
+            if (physical is None or size is None or not 1 <= size <= 16 << 20 or
+                    physical + size > 1 << bits):
+                raise ValueError("invalid io_mappings range")
         if row["op"] in ("ioremap_prot", "__ioremap_prot"):
             prot = i386_word if arch == "x86" else guest_unsigned
             if prot(row.get("prot")) is None:

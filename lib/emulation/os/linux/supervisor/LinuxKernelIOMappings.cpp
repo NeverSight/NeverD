@@ -31,6 +31,11 @@ bool withProtection(llvm::StringRef Name) {
   return Name == "ioremap_prot" || Name == "__ioremap_prot";
 }
 
+bool mapsPCI(llvm::StringRef Name) {
+  return Name == "pci_iomap" || Name == "pci_iomap_range" ||
+         Name == "pci_iomap_wc" || Name == "pci_iomap_wc_range";
+}
+
 bool mapsIO(llvm::StringRef Name) {
   return Name == "ioremap" || Name == "ioremap_cache" || Name == "ioremap_uc" ||
          Name == "ioremap_wc" || Name == "ioremap_wt" || Name == "ioremap_np" ||
@@ -39,13 +44,62 @@ bool mapsIO(llvm::StringRef Name) {
 } // namespace
 
 bool KernelIOMappings::handles(llvm::StringRef Name) {
-  return Name == "iounmap" || mapsIO(Name);
+  return Name == "iounmap" || Name == "pci_iounmap" || mapsIO(Name) ||
+         mapsPCI(Name);
 }
 
 bool KernelIOMappings::contains(uint64_t Address) const {
   return llvm::any_of(Requests, [&](const Request &R) {
     return R.Active && Address >= R.Page && Address - R.Page < R.Storage.size();
   });
+}
+
+llvm::Error KernelIOMappings::decodePCI(Request &R, const j::Object &Row,
+                                        uint64_t Limit, bool I386) {
+  if (auto E = keys(Row, {"op", "device", "bar", "bar_start", "bar_size",
+                          "offset", "maxlen", "fail", "bytes_hex"}))
+    return E;
+  auto &P = R.PCI.emplace(PCIBar{});
+  const uint64_t WordMax = I386 ? UINT32_MAX : UINT64_MAX;
+  if (auto E = positive(Row, "device", P.Device, WordMax - 4095))
+    return E;
+  auto Read = [&](llvm::StringRef Key, uint64_t &Field,
+                  uint64_t Max) -> llvm::Error {
+    auto V = number(Row.get(Key), Key);
+    if (!V)
+      return V.takeError();
+    if (*V > Max)
+      return failure("invalid PCI mapping " + Key);
+    Field = *V;
+    return llvm::Error::success();
+  };
+  if (auto E = Read("bar", P.Bar, 5))
+    return E;
+  if (auto E = Read("bar_start", P.Start, Limit))
+    return E;
+  if (auto E = Read("bar_size", P.Length, Limit))
+    return E;
+  if (P.Length && P.Length - 1 > Limit - P.Start)
+    return failure("PCI memory BAR exceeds the guest resource width");
+  if (llvm::StringRef(R.Function).ends_with("_range")) {
+    if (auto E = Read("offset", P.Offset, WordMax))
+      return E;
+  } else if (Row.get("offset"))
+    return failure("PCI offset requires a range mapping");
+  if (auto E = Read("maxlen", P.MaxLength, WordMax))
+    return E;
+  // BAR addresses use resource_size_t, whereas both range arguments
+  // are unsigned long even on i386 with 64-bit resources.
+  if (!P.Start || P.Offset >= P.Length) {
+    if (Row.getBoolean("fail") != true)
+      return failure("unavailable PCI memory range requires fail=true");
+    return llvm::Error::success();
+  }
+  R.Physical = P.Start + P.Offset;
+  R.Size = P.Length - P.Offset;
+  if (P.MaxLength && P.MaxLength < R.Size)
+    R.Size = P.MaxLength;
+  return llvm::Error::success();
 }
 
 llvm::Expected<KernelIOMappings> KernelIOMappings::decode(const j::Value &V,
@@ -77,26 +131,31 @@ llvm::Expected<KernelIOMappings> KernelIOMappings::decode(const j::Value &V,
     const auto *Row = Item.getAsObject();
     if (!Row)
       return failure("expected an I/O mapping request");
-    if (auto E =
-            keys(*Row, {"op", "physical", "size", "prot", "fail", "bytes_hex"}))
-      return std::move(E);
     auto Name = Row->getString("op");
-    if (!Name || !mapsIO(*Name) ||
+    if (!Name || (!mapsIO(*Name) && !mapsPCI(*Name)) ||
         (*Name == "__ioremap_prot" && ISA != GuestArchitecture::AArch64))
       return failure("unsupported I/O mapping operation");
-    auto Physical = number(Row->get("physical"), "physical");
-    if (!Physical)
-      return Physical.takeError();
-    auto Size = number(Row->get("size"), "size");
-    if (!Size)
-      return Size.takeError();
-    if (!*Size || *Size > MaxBytes || *Physical > Limit ||
-        *Size - 1 > Limit - *Physical)
-      return failure("invalid I/O mapping range");
     Request R{};
     R.Function = Name->str();
-    R.Physical = *Physical;
-    R.Size = *Size;
+    if (mapsPCI(*Name)) {
+      if (auto E = decodePCI(R, *Row, Limit, I386))
+        return std::move(E);
+    } else {
+      if (auto E = keys(
+              *Row, {"op", "physical", "size", "prot", "fail", "bytes_hex"}))
+        return std::move(E);
+      auto Physical = number(Row->get("physical"), "physical");
+      if (!Physical)
+        return Physical.takeError();
+      auto Size = number(Row->get("size"), "size");
+      if (!Size)
+        return Size.takeError();
+      if (!*Size || *Size > MaxBytes || *Physical > Limit ||
+          *Size - 1 > Limit - *Physical)
+        return failure("invalid I/O mapping range");
+      R.Physical = *Physical;
+      R.Size = *Size;
+    }
     R.Offset = R.Physical % Granule;
     if (withProtection(*Name)) {
       auto Prot = number(Row->get("prot"), "prot");
@@ -115,6 +174,8 @@ llvm::Expected<KernelIOMappings> KernelIOMappings::decode(const j::Value &V,
     } else {
       // Require every byte made visible to the guest, including prefixes
       // and suffixes around an unaligned physical range.
+      if (R.Size > MaxBytes)
+        return failure("I/O mapping exceeds the guest storage budget");
       const uint64_t Length = llvm::alignTo(R.Offset + R.Size, Granule);
       const auto Bytes = Row->getString("bytes_hex");
       if (Length > MaxBytes - Result.Reserved || !Bytes ||
@@ -136,10 +197,13 @@ llvm::Expected<KernelIOMappings> KernelIOMappings::decode(const j::Value &V,
 llvm::Error KernelIOMappings::enter(ExecutionBackend &CPU,
                                     const IntegerABI &ABI, llvm::StringRef Name,
                                     const uint64_t (&Args)[3]) {
-  if (Name == "iounmap") {
+  if (Name == "iounmap" || Name == "pci_iounmap") {
+    const bool PCI = Name == "pci_iounmap";
     for (auto &R : Requests) {
-      if (!R.Active || R.address() != Args[0])
+      if (!R.Active || R.address() != Args[PCI ? 1 : 0])
         continue;
+      if (R.PCI.has_value() != PCI || (PCI && R.PCI->Device != Args[0]))
+        return failure("I/O mapping owner mismatch");
       if (auto E = CPU.addressSpace()->unmap(R.Page, R.Storage.size()))
         return E;
       R.Active = false;
@@ -157,8 +221,27 @@ llvm::Error KernelIOMappings::enter(ExecutionBackend &CPU,
   const bool Split =
       Info.Architecture == GuestArchitecture::X86 && AddressBits == 64;
   const uint64_t Physical = Split ? Args[0] | (Args[1] << 32) : Args[0];
-  if (R.Function != Name || R.Physical != Physical ||
-      R.Size != Args[Split ? 2 : 1])
+  if (R.Function != Name)
+    return failure("I/O mapping operation or range mismatch");
+  if (R.PCI) {
+    const auto &P = *R.PCI;
+    if (P.Device != Args[0] || uint32_t(Args[1]) != P.Bar)
+      return failure("PCI mapping device or BAR mismatch");
+    uint64_t MaxLength = Args[2];
+    if (Name.ends_with("_range")) {
+      if (P.Offset != Args[2])
+        return failure("PCI mapping offset mismatch");
+      auto SP = CPU.readRegister(Info.StackPointer);
+      if (!SP)
+        return SP.takeError();
+      auto Value = ABI.readArgument(CPU, (*SP)[0], 3);
+      if (!Value)
+        return Value.takeError();
+      MaxLength = *Value;
+    }
+    if (MaxLength != P.MaxLength)
+      return failure("PCI mapping maxlen mismatch");
+  } else if (R.Physical != Physical || R.Size != Args[Split ? 2 : 1])
     return failure("I/O mapping operation or range mismatch");
   if (R.Protection) {
     uint64_t Value = Args[2];
@@ -217,6 +300,14 @@ j::Object KernelIOMappings::report() const {
                 {"mapped_bytes", Hex(R.Storage.size())}};
     if (I < Next)
       O["address"] = Hex(R.address());
+    if (R.PCI) {
+      O["device"] = Hex(R.PCI->Device);
+      O["bar"] = R.PCI->Bar;
+      O["bar_start"] = Hex(R.PCI->Start);
+      O["bar_size"] = Hex(R.PCI->Length);
+      O["offset"] = Hex(R.PCI->Offset);
+      O["maxlen"] = Hex(R.PCI->MaxLength);
+    }
     if (R.Protection)
       O["prot"] = Hex(*R.Protection);
     Records.push_back(std::move(O));
