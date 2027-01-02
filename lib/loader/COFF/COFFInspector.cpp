@@ -803,7 +803,7 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
           (Header->Characteristics & COFF::IMAGE_SCN_CNT_CODE) != 0;
       UnrealSections.push_back(
           {Header->PointerToRawData, ImageBase + Header->VirtualAddress,
-           RawFile.slice(Header->PointerToRawData, Avail), Exec});
+           RawFile.slice(Header->PointerToRawData, Avail), Exec, Obj.is64()});
     }
     inspectUnrealBinaryIdentity(Out, UnrealSections);
   }

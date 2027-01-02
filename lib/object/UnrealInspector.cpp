@@ -71,9 +71,11 @@ static std::optional<json::Object> globalSymbolEvidence(StringRef Symbol,
     if (Symbol != Spelling)
       continue;
     std::string Match = Lane.str();
-    if (StringRef(Match).ends_with("_prefix"))
-      Match = Match.substr(0, Match.size() - (sizeof("_prefix") - 1)) +
-              "_symbol";
+    if (StringRef(Match).ends_with("_prefix")) {
+      Match.resize(Match.size() - (sizeof("_prefix") - 1));
+      if (!StringRef(Match).ends_with("_symbol"))
+        Match += "_symbol";
+    }
     return json::Object{{"id", Record.ID.str()},
                         {"feature", Record.Feature.str()},
                         {"name", Record.Name.str()},
@@ -391,6 +393,11 @@ void inspectUnrealBinaryIdentity(Report &Out,
              Identity.MatchedRelease->Tag.str(),
              "Verified official release table match (" +
                  Identity.MatchedRelease->Source.str() + ")"});
+  } else if (Identity.MatchedUDKRelease) {
+    Out.add({"unreal.engine_identity.release", "Official UDK release",
+             Identity.MatchedUDKRelease->Label.str(),
+             "Verified official UDK release table match (" +
+                 Identity.MatchedUDKRelease->Source.str() + ")"});
   }
   if (Identity.DeclaredBuildId) {
     Out.add({"unreal.engine_identity.build_id", "Declared module Build ID",

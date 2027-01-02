@@ -1,10 +1,10 @@
-//===- UnrealReleaseTable.inc - Verified official UE4/UE5 builds -*- C++ -*-===//
+//===- UnrealReleaseTable.inc - Verified official UE/UDK builds -*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 //
-// Verified official Epic Games Launcher UE4.x and UE5.x release builds.
+// Verified official Epic Games Launcher UE4.x/UE5.x and UDK (UE3) release builds.
 // Each row is preceded by a public source that states the exact engine version
 // and changelist (for example a Build.version manifest or an engine log).
 // Unverified changelists are intentionally omitted.
@@ -14,6 +14,16 @@
 //===----------------------------------------------------------------------===//
 
 static constexpr OfficialUnrealRelease kOfficialUnrealReleases[] = {
+    // Source: https://forums.unrealengine.com/t/very-low-fps-issue-4-5-4-5-1-4-6-preview/295441/4
+    {4, 5, 0, 2316912, "++depot+UE4-Releases+4.5", "4.5.0-release", "Epic Games Launcher 4.5.0"},
+    // Source: https://forums.unrealengine.com/t/editor-crashed-access-violation-after-pressing-play-or-compile-button/316471
+    {4, 7, 6, 2513093, "++depot+UE4-Releases+4.7", "4.7.6-release", "Epic Games Launcher 4.7.6"},
+    // Source: https://forums.unrealengine.com/t/4-11-error-build/359241
+    {4, 11, 2, 2946394, "++UE4+Release-4.11", "4.11.2-release", "Epic Games Launcher 4.11.2"},
+    // Source: https://forums.unrealengine.com/t/open-url-returns-false-after-upgrade/366196/2
+    {4, 13, 0, 3072953, "++UE4+Release-4.13", "4.13.0-release", "Epic Games Launcher 4.13.0"},
+    // Source: https://forums.unrealengine.com/t/output-log-keeps-generating-steamvr-108-error/374784/2
+    {4, 13, 2, 3172292, "++UE4+Release-4.13", "4.13.2-release", "Epic Games Launcher 4.13.2"},
     // Source: https://forums.unrealengine.com/t/how-to-stop-multiple-instances-of-visual-studio/105675
     {4, 18, 3, 3832480, "++UE4+Release-4.18", "4.18.3-release", "Epic Games Launcher 4.18.3"},
     // Source: https://github.com/bowser-js/bowser/issues/263
@@ -64,4 +74,34 @@ static constexpr OfficialUnrealRelease kOfficialUnrealReleases[] = {
     {5, 7, 4, 51494982, "++UE5+Release-5.7", "5.7.4-release", "Epic Games Launcher 5.7.4"},
     // Source: https://forums.unrealengine.com/t/ue-5-8-bundled-dbghelp-10-0-25291-1000-versus-sdk-10-0-19041-tps-metadata-package-and-notices-clarification/2843927
     {5, 8, 0, 55116800, "++UE5+Release-5.8", "5.8.0-release", "Epic Games Launcher 5.8.0"},
+    // Source: https://forums.unrealengine.com/t/ue-5-8-2-github-release-source-vs-launcher-cl-56702186-provenance-clarification/2835062
+    {5, 8, 2, 56702186, "++UE5+Release-5.8", "5.8.2-release", "Epic Games Launcher 5.8.2"},
+    // Source: https://forums.unrealengine.com/t/ue-5-9-bug-report-editor-deadlocks-on-first-frame-on-macos-when-stage-manager-is-on/2886418
+    // Cross-verified: https://forums.unrealengine.com/t/unreal-engine-5-9-0-macos-code-signing-and-gatekeeper-verification-failure/2881896
+    {5, 9, 0, 61469031, "++UE5+Release-5.9", "5.9.0-release", "Epic Games Launcher 5.9.0"},
+};
+
+// Verified official UDK (Unreal Engine 3) releases.
+// Sorted by EngineVersion.
+static constexpr OfficialUDKRelease kOfficialUDKReleases[] = {
+    // Source: https://en.namu.wiki/w/%EC%96%B8%EB%A6%AC%EC%96%BC%20%EC%97%94%EC%A7%84/UDK
+    {8788, 976115, "UDK-2011-08", "UDK 2011-08-BETA"},
+    // Source: https://en.namu.wiki/w/%EC%96%B8%EB%A6%AC%EC%96%BC%20%EC%97%94%EC%A7%84/UDK
+    {10246, 1340247, "UDK-2012-07", "UDK 2012-07-BETA"},
+    // Source: https://en.namu.wiki/w/%EC%96%B8%EB%A6%AC%EC%96%BC%20%EC%97%94%EC%A7%84/UDK
+    {10499, 1426632, "UDK-2012-11", "UDK 2012-11-BETA"},
+    // Source: https://en.namu.wiki/w/%EC%96%B8%EB%A6%AC%EC%96%BC%20%EC%97%94%EC%A7%84/UDK
+    {10897, 1532151, "UDK-2013-02", "UDK 2013-02-BETA"},
+    // Source: https://en.namu.wiki/w/%EC%96%B8%EB%A6%AC%EC%96%BC%20%EC%97%94%EC%A7%84/UDK
+    {10905, 1667866, "UDK-2013-05", "UDK 2013-05"},
+    // Source: https://en.namu.wiki/w/%EC%96%B8%EB%A6%AC%EC%96%BC%20%EC%97%94%EC%A7%84/UDK
+    {10907, 1715227, "UDK-2013-07", "UDK 2013-07"},
+    // Source: https://forums.unrealengine.com/t/could-someone-work-out-what-verison-of-udk-i-need-to-download-and-where-to-download/20841
+    {12097, 1999891, "UDK-2014-02", "UDK 2014-02"},
+    // Source: https://en.namu.wiki/w/%EC%96%B8%EB%A6%AC%EC%96%BC%20%EC%97%94%EC%A7%84/UDK
+    {12264, 2062495, "UDK-2014-05", "UDK 2014-05"},
+    // Source: https://en.namu.wiki/w/%EC%96%B8%EB%A6%AC%EC%96%BC%20%EC%97%94%EC%A7%84/UDK
+    {12466, 2243543, "UDK-2014-08", "UDK 2014-08"},
+    // Source: https://oldunreal.com/wiki/index.php?title=List_of_Unreal_Engine_games&diff=cur&oldid=22816
+    {12791, 2424394, "UDK-2015-02", "UDK 2015-02"},
 };

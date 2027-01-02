@@ -467,7 +467,7 @@ public:
           const bool Exec = (SH.sh_flags & ELF::SHF_EXECINSTR) != 0;
           UnrealSections.push_back(
               {SH.sh_offset, SH.sh_addr,
-               RawFile.slice(SH.sh_offset, Avail), Exec});
+               RawFile.slice(SH.sh_offset, Avail), Exec, ELFT::Is64Bits});
         }
       }
       inspectUnrealBinaryIdentity(Out, UnrealSections);

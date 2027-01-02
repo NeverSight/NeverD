@@ -5,11 +5,11 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Static Engine Build Identity detection for Unreal Engine 4/5 PE, ELF and
-/// Mach-O binaries, kept strictly separate from MSVC toolchain (Rich header)
-/// identification, Unreal asset serialization versions, and module Build IDs.
-///
-/// Phase 1 covers UE4.x and UE5.x; UE3/UDK historical builds are out of scope.
+/// Static Engine Build Identity detection for Unreal Engine 3/UDK, 4, and 5
+/// PE, ELF, and Mach-O (including universal/fat) binaries across x86-64,
+/// x86-32, AArch64, and ARMv7. Kept strictly separate from MSVC toolchain
+/// (Rich header) identification, Unreal asset serialization versions, and
+/// module Build IDs.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -52,6 +52,8 @@ struct UnrealEngineVersion {
   uint16_t Minor = 0;
   std::optional<uint16_t> Patch;
   std::optional<uint32_t> Changelist;
+  /// UE3/UDK GEngineVersion integer (e.g. 12791 for UDK-2015-02).
+  std::optional<uint32_t> EngineVersion;
   std::string Branch;
 
   std::string formatVersion() const;
@@ -62,10 +64,15 @@ enum class UnrealEvidenceKind : uint8_t {
   FullVersionStringUTF16,
   FullVersionStringASCII,
   EngineVersionStringsTripletX64,
+  EngineVersionStringsTripletX86,
   EngineVersionStringsTripletARM64,
   FEngineVersionStoreX64,
+  FEngineVersionStoreX86,
+  FEngineVersionStoreARM64,
   BranchStringUTF16,
   BranchStringASCII,
+  UE3BuildStringUTF16,
+  UE3BuildStringASCII,
   PEVersionResource,
   AdjacentBuildManifest,
 };
@@ -84,7 +91,7 @@ struct UnrealEvidence {
   std::string SourcePath;
 };
 
-/// One verified official Epic Games Launcher release entry.
+/// One verified official Epic Games Launcher UE4/UE5 release entry.
 struct OfficialUnrealRelease {
   uint16_t Major = 0;
   uint16_t Minor = 0;
@@ -95,12 +102,21 @@ struct OfficialUnrealRelease {
   llvm::StringLiteral Source;
 };
 
+/// One verified official UDK (Unreal Engine 3) release entry.
+struct OfficialUDKRelease {
+  uint32_t EngineVersion = 0;
+  uint32_t Changelist = 0;
+  llvm::StringLiteral Label;
+  llvm::StringLiteral Source;
+};
+
 /// A mapped section view of an opened PE, ELF, or Mach-O binary.
 struct UnrealSectionView {
   uint64_t FileOffset = 0;
   uint64_t VirtualAddress = 0;
   llvm::ArrayRef<uint8_t> Bytes;
   bool Executable = false;
+  bool Is64Bit = true;
 };
 
 /// Resolved Engine Build Identity report for an opened artifact.
@@ -108,6 +124,7 @@ struct UnrealBuildIdentity {
   EngineBuildState State = EngineBuildState::Unknown;
   std::optional<UnrealEngineVersion> Version;
   const OfficialUnrealRelease *MatchedRelease = nullptr;
+  const OfficialUDKRelease *MatchedUDKRelease = nullptr;
   /// Optional module BuildId declared by Build.version. Strictly a module
   /// compatibility token, never treated as an engine release version.
   std::optional<std::string> DeclaredBuildId;
@@ -120,12 +137,23 @@ struct UnrealBuildIdentity {
 /// All verified official UE4/UE5 release table entries.
 llvm::ArrayRef<OfficialUnrealRelease> officialUnrealReleases();
 
+/// All verified official UDK (UE3) release table entries.
+llvm::ArrayRef<OfficialUDKRelease> officialUDKReleases();
+
 /// Look up an exact official UE4/UE5 release by (Major, Minor, Patch,
 /// Changelist) and optional Branch. Returns nullptr when no entry matches.
 const OfficialUnrealRelease *
 lookupOfficialUnrealRelease(uint16_t Major, uint16_t Minor, uint16_t Patch,
                             uint32_t Changelist,
                             llvm::StringRef Branch = {});
+
+/// Look up an exact official UDK (UE3) release by Label/EngineVersion/Changelist.
+/// Requires at least two agreeing identifiers (e.g. Label+Changelist,
+/// Label+EngineVersion, or EngineVersion+Changelist) to return an exact match.
+const OfficialUDKRelease *
+lookupOfficialUDKRelease(llvm::StringRef Label,
+                         std::optional<uint32_t> EngineVersion,
+                         std::optional<uint32_t> Changelist);
 
 /// Parse an Unreal Build.version JSON manifest into an evidence record.
 /// Returns true on success; on failure sets OutError and leaves OutEvidence
