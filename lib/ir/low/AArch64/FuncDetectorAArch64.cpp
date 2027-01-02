@@ -194,11 +194,24 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
       Data != Img.DataInCode.end() && *Data < Marker)
     return Standalone;
   if (CalledGuard) {
-    const auto Delta = branch::a64ConditionalBranchDisplacement(
-        readLE<uint32_t>(Bytes + Size - 4));
+    if (MarkerWord == aarch64::kBTI_C)
+      return Standalone;
+    const uint32_t Test = readLE<uint32_t>(Bytes + Size - 4);
+    const auto Delta = branch::a64ConditionalBranchDisplacement(Test);
     if (!Delta || *Delta <= 4 ||
         (Next != Starts.end() && uint64_t(*Delta) >= *Next - (Marker - 4)))
       return Standalone;
+    const va_t Target = (Marker - 4) + static_cast<uint64_t>(*Delta);
+    if (!Img.hasExecutableCodeOwnerRange(Target, 4))
+      return Standalone;
+    if (Size == 8) {
+      // Match `ldrb wT, [x0]` followed by `cbz/cbnz wT, target`.
+      const uint32_t Load = readLE<uint32_t>(Bytes);
+      const unsigned Reg = Load & 31u;
+      if ((Load & 0xFFFFFFE0u) != 0x39400000u ||
+          (Test & 0xFE00001Fu) != (0x34000000u | Reg))
+        return Standalone;
+    }
   }
   // BTI j is an indirect jump landing pad, not a separate call entry.
   if (readLE<uint32_t>(Bytes + Size - 4) == JumpLanding)
