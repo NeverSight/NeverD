@@ -1647,9 +1647,14 @@ join sites call the same entry. A missing callee input cannot erase it.
 A frame address formed in R3 and copied into R1 just before a word
 reload into R0 can leave a second copy live above the arguments. Ask the
 same reader about the two prepared words. Accept only an ordinary leaf
-with full-width inputs in R0 and R1 and no other inputs. A higher input,
+with inputs in R0 and R1 and no other inputs. A higher input,
 a potential forwarding call, or a truncated path leaves the original
 argument recovery in place.
+For a Thumb BL after a store and a literal pair, an unrelated save can
+look like the beginning of the outgoing stack arguments. Query the
+callee before counting that save. A byte or halfword confined to one
+register still occupies the entire register slot. Bound argument count
+only; never truncate the value passed or change a literal-pool load.
 If a join takes R1 from an actual call clobber on one incoming edge,
 the R0 setup may follow a loop test. In that case the first instruction
 before the call may instead copy a register to R0 or load a full word
@@ -16489,6 +16494,14 @@ pipeline must also prove that the callee never reads the incoming `r0`
 and overwrites the whole register in the entry block. Later arguments
 keep their positions.
 
+The source projection asks a separate question about a byte parameter
+of a Thumb function. The low byte must be the only part read. A direct
+caller must extend a byte load into the whole argument register; other
+calls may also supply representable constants. Check every candidate BL
+at an actual instruction boundary in its caller. An ambiguous frame,
+conflicting use, patch or exhausted budget leaves a word in C. These
+observations do not rule out indirect callers or change the machine ABI.
+
 For the numeric helpers in `LibCCompilerRuntime.h`, both C routes count
 the input words of the base procedure call standard even in a VFP build.
 For example, `__aeabi_i2d` takes one word and `__aeabi_dadd` takes four.
@@ -17766,6 +17779,14 @@ at the first loop test, an unscaled sign or zero extension, and a unit
 update of that same index on the back edge. Only the first visit proves
 the base came from the parameter. A call on a later trip can change
 memory, so keep every reload rather than forwarding the entry value.
+
+When both words have pointer width, use the loop test to distinguish
+them. The index is the word initialized to zero in the preheader, used
+in the bound check and incremented on the only back edge. The other
+word must come from a whole entry parameter spill. The body must read a
+byte through their unscaled sum. Reject alternate entries, overlapping
+writes and ambiguous calls before the first read. This recovers a byte
+pointer, not a bound or an immutable value.
 
 When a stack argument advances in its own incoming slot, use the ABI's
 mutable home and entry-SP offsets. Require the very same reload to supply
