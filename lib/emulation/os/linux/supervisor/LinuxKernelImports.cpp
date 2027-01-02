@@ -62,8 +62,8 @@ llvm::Error LinkedHeapImports::decode(const llvm::json::Value &V,
       } else if (*Name != "__kmalloc" && *Name != "__kmalloc_noprof" &&
                  *Name != "kfree" && *Name != "kfree_sensitive" &&
                  *Name != "kmemdup" && *Name != "kmemdup_noprof" &&
-                 *Name != "kmemdup_nul" && *Name != "kvfree" &&
-                 *Name != "kvfree_sensitive" &&
+                 *Name != "kmemdup_nul" && *Name != "kvmemdup" &&
+                 *Name != "kvfree" && *Name != "kvfree_sensitive" &&
                  !KernelHeap::bitmapHelper(*Name) &&
                  !KernelHeap::resizeHelper(*Name) &&
                  !KernelHeap::nodeHelper(*Name) &&

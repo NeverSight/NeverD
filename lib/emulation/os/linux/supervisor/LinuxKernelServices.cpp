@@ -247,7 +247,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
            .Cases(
                {"devm_kmalloc", "devm_kfree", "devm_kmemdup", "devm_kstrdup"},
                true)
-           .Cases({"kvfree", "kvfree_sensitive"}, true)
+           .Cases({"kvmemdup", "kvfree", "kvfree_sensitive"}, true)
            .Cases({"__kmalloc", "__kmalloc_noprof", "kmem_cache_alloc_trace",
                    "kmalloc_trace", "__kmalloc_cache_noprof",
                    "kmem_cache_alloc", "kfree", "kfree_sensitive", "kmemdup",
@@ -928,14 +928,14 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     Name = Name.drop_front(2);
   const bool Managed = Name == "devm_kmemdup";
   const bool AppendNUL = Name == "kmemdup_nul";
-  const bool Duplicate =
-      Managed || AppendNUL || Name == "kmemdup" || Name == "kmemdup_noprof";
+  const bool Duplicate = Managed || AppendNUL || Name == "kmemdup" ||
+                         Name == "kmemdup_noprof" || Name == "kvmemdup";
   if (Name != "memcpy" && Name != "memmove" && Name != "memset" && !Duplicate)
     return Return(stringCall(CPU, Name, Args[0], Args[1], Args[2]));
   auto [Dest, Source, Size] = Args;
+  std::optional<uint64_t> Device;
   if (Duplicate) {
     uint32_t Flags = Args[2];
-    std::optional<uint64_t> Device;
     if (Managed) {
       // devm_kmemdup has four fixed arguments. Its flags are on the
       // stack with i386 regparm(3) and in a register on LP64.
@@ -955,35 +955,50 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       return Return(0);
     if (AppendNUL && Size == Info.wordMax())
       return failure("kernel kmemdup_nul size overflow");
+    const uint64_t KVArgs[] = {Size, Flags, UINT32_MAX};
     auto Address =
-        Heap.allocate(CPU, Size + AppendNUL, Flags, Transferred, Device);
+        Name == "kvmemdup"
+            ? Heap.allocateNode(CPU, ABI, "kvmalloc_node", KVArgs, Transferred)
+            : Heap.allocate(CPU, Size + AppendNUL, Flags, Transferred, Device);
     if (!Address || !*Address)
       return Return(std::move(Address));
     Dest = *Address;
   }
-  if (Size + AppendNUL >
-      limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
-    return failure("kernel memory helper budget exhausted");
   if (!Size && !AppendNUL)
     return CPU.writeRegister(Info.Result, {Dest, 0});
-  if (Name == "memcpy" &&
-      (Dest < Source ? Source - Dest : Dest - Source) < Size)
-    return failure("overlapping memcpy arguments");
-  std::vector<uint8_t> Bytes(Size + AppendNUL, uint8_t(Source));
-  if (Name != "memset" && Size) {
-    auto Readable = CPU.canAccess(Source, Size, Read);
-    if (!Readable)
-      return Readable.takeError();
-    if (!*Readable)
-      return failure("kernel helper source is not readable");
-    if (auto E =
-            CPU.read(Source, llvm::MutableArrayRef(Bytes).take_front(Size)))
+  auto Copy = [&]() -> llvm::Error {
+    if (Size + AppendNUL >
+        limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
+      return failure("kernel memory helper budget exhausted");
+    if (Name == "memcpy" &&
+        (Dest < Source ? Source - Dest : Dest - Source) < Size)
+      return failure("overlapping memcpy arguments");
+    std::vector<uint8_t> Bytes(Size + AppendNUL, uint8_t(Source));
+    if (Name != "memset" && Size) {
+      auto Readable = CPU.canAccess(Source, Size, Read);
+      if (!Readable)
+        return Readable.takeError();
+      if (!*Readable)
+        return failure("kernel helper source is not readable");
+      if (auto E =
+              CPU.read(Source, llvm::MutableArrayRef(Bytes).take_front(Size)))
+        return E;
+    }
+    if (AppendNUL)
+      Bytes.back() = 0;
+    return store(CPU, Dest, Bytes);
+  };
+  if (auto E = Copy()) {
+    if (!Duplicate)
       return E;
+    // A rejected source or exhausted transfer budget must not strand
+    // the speculative copy in either arena.
+    const auto Owner = Heap.isVmallocAddress(Dest)
+                           ? KernelHeap::Allocator::Virtual
+                           : KernelHeap::Allocator::Guest;
+    return llvm::joinErrors(
+        std::move(E), Heap.release(CPU, Dest, 0, Transferred, Device, Owner));
   }
-  if (AppendNUL)
-    Bytes.back() = 0;
-  if (auto E = store(CPU, Dest, Bytes))
-    return E;
   return CPU.writeRegister(Info.Result, {Dest, 0});
 }
 } // namespace neverd::emulation::linux_supervisor

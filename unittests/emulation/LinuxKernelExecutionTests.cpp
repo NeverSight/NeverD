@@ -341,6 +341,7 @@ protected:
   void checkMemoryPages();
   void checkNodeHeap();
   void checkBitmapStorage();
+  void checkKvmemdup();
   void checkHeapResize();
   void checkKvmallocFallback();
   void checkVirtualHeap();
@@ -9426,6 +9427,50 @@ void LinuxKernelExecution::checkBitmapStorage() {
       EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
       EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos)
           << Stop.Diagnostic;
+    }
+  }
+}
+
+TEST_P(LinuxKernelExecution, KvmemdupCopiesIntoEitherArenaAndRollsBack) {
+  checkKvmemdup();
+}
+TEST_P(LinuxI386Execution, KvmemdupCopiesIntoEitherArenaAndRollsBack) {
+  checkKvmemdup();
+}
+
+void LinuxKernelExecution::checkKvmemdup() {
+  for (auto File : {"memory-O0.ko", "memory-O2.ko"}) {
+    SCOPED_TRACE(File);
+    for (unsigned Mode = 0; Mode < 8; ++Mode) {
+      SCOPED_TRACE(Mode);
+      auto Options =
+          R"(,"symbol":"guest_kvmemdup","arguments":[)" + std::to_string(Mode) +
+          (Mode ? ",4097" : ",17") +
+          R"(,0],"kernel_page_size":4096,"heap":{"size":4096,"fill":165,"vmalloc_size":8192})";
+      auto Scene = create(File, Options);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      auto Snapshot = report(*Scene);
+      auto &Root = *Snapshot.getAsObject();
+      auto &H = *Root.getObject("heap");
+      EXPECT_EQ(H.getString("live"), "0x0");
+      EXPECT_EQ(H.getString("allocated_bytes"), "0x0");
+      EXPECT_EQ(H.getString("allocations"), H.getString("frees"));
+      if (Mode >= 4) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+        EXPECT_NE(Stop.Diagnostic.find("source is not readable"),
+                  std::string::npos)
+            << Stop.Diagnostic;
+        EXPECT_EQ(H.getString("frees"), "0x1");
+        continue;
+      }
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      EXPECT_EQ(Root.getString("return_value"), "0x2A");
+      EXPECT_EQ(H.getString("failed"), Mode < 2 ? "0x0" : "0x1");
+      EXPECT_EQ(H.getString("peak_bytes"), Mode == 0   ? "0x20"
+                                           : Mode == 1 ? "0x2000"
+                                                       : "0x0");
+      EXPECT_EQ(Root.getObject("kernel_calls")->getString("kvmemdup"), "0x2");
     }
   }
 }

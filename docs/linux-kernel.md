@@ -2021,6 +2021,7 @@ functions never service a call.
 | `down_read`, `down_write`, `up_read`, `up_write`, `downgrade_write` | [Exercise a reader-writer semaphore](#exercise-a-reader-writer-semaphore) |
 | `__kmalloc`, `__kmalloc_noprof`, `kfree`, `kfree_sensitive`, `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kstrdup`, `kstrndup` | Optional private allocation arena |
 | `vmalloc`, `vzalloc`, `vcalloc`, `is_vmalloc_addr`, `vfree` and variants | [Virtual kernel pages](#allocate-virtual-kernel-pages) |
+| `kvmemdup` | [Copy to a regular or virtual allocation](#duplicate-a-kernel-buffer) |
 | `ksize`, `krealloc`, `krealloc_noprof`, `krealloc_node_align_noprof` | [Resize ordinary allocations](#resize-ordinary-kernel-allocations) |
 | `bitmap_alloc`, `bitmap_zalloc`, `bitmap_alloc_node`, `bitmap_zalloc_node`, `bitmap_free` | [Whole guest words in the private heap](#allocate-kernel-bitmaps) |
 | `__kmalloc_node`, `kvmalloc_node`, `kvmalloc_node_noprof`, `__kmalloc_node_noprof`, `__kvmalloc_node_noprof`, `kvfree`, `kvfree_sensitive` | [Private heap with an explicit node ABI](#select-a-node-allocation-abi) |
@@ -9208,6 +9209,24 @@ counts both arenas in live blocks, failures, bytes and peak usage.
   variant clears at most the requested length. No physical page lookup,
   reclaim, asynchronous freeing or user mapping is modeled.
 
+### Duplicate a kernel buffer
+
+[`kvmemdup`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L148-L166)
+accepts the source, byte count and GFP flags on i386, x86-64 and arm64.
+It uses the [`kvmalloc` fallback rules](#select-a-node-allocation-abi)
+and copies exactly that many bytes. A zero length returns `ZERO_SIZE_PTR`.
+If allocation fails, it returns null without reading the source. Once an
+allocation succeeds, an unreadable source or an exhausted copy budget
+stops execution and releases the temporary allocation. This cleanup also
+applies to `kmemdup`, `kmemdup_noprof`, `kmemdup_nul` and `devm_kmemdup`.
+Release a successful `kvmemdup` copy with `kvfree`. This works with
+`heap.linked_imports` when both calls select the same heap.
+
+For a 4 KiB page, set `heap` to
+`{"size":4096,"fill":165,"vmalloc_size":8192}`. Calling
+`guest_kvmemdup(1, 4097, 0)` from `memory-O2.ko` should return `0x2A`
+after checking and releasing a two-page copy.
+
 ### Resize ordinary kernel allocations
 
 On i386, x86-64 and arm64, `ksize` reports the private allocator's
@@ -9354,7 +9373,7 @@ module still reads 5 and 3 from the provider. Expect `init_status` 42248
 for `heap_function` and `heap_caches`.
 
 - Supported direct imports are `__kmalloc`, `__kmalloc_noprof`,
-  `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kfree`, `kfree_sensitive` and
+  `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kvmemdup`, `kfree`, `kfree_sensitive` and
   the [virtual heap helpers](#allocate-virtual-kernel-pages).
   [Resizing](#resize-ordinary-kernel-allocations) and
   [bitmap allocation](#allocate-kernel-bitmaps) are also available. The

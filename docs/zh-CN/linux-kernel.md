@@ -890,6 +890,12 @@ i386、x86-64 和 arm64 可用 `device-O2.ko` 的 `guest_probe`。下面的配�
 - [`vmalloc_array`、`vcalloc` 以及双下划线形式](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L733-L771) 接收元素数和单个元素大小。双下划线形式还接收标志。`vzalloc`、`vcalloc` 或 `__GFP_ZERO` 会清零，否则使用 `heap.fill`。零字节、乘法溢出和连续空间不足返回空指针。要求特定内存区、指定节点或保证成功时停止调用。
 - [`is_vmalloc_addr`](https://github.com/torvalds/linux/blob/v6.12/mm/vmalloc.c#L74-L79) 按虚拟区地址范围判断，包含空闲页。`vfree` 接受尚未释放的虚拟块首地址或空指针。`kfree` 拒绝虚拟块。[`kvfree` 和 `kvfree_sensitive`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L654-L678) 可以释放来自两区的普通来宾分配，清零长度上限是原始请求字节数。当前不模拟物理页查找、回收、异步释放或用户映射。
 
+### 复制内核缓冲区
+
+[`kvmemdup`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L148-L166) 在 i386、x86-64 和 arm64 上接收源地址、字节数和 GFP 标志。它按 [`kvmalloc` 的回退规则](#选择带-numa-节点参数的分配接口)分配目标，按指定字节数复制。长度为零时返回 `ZERO_SIZE_PTR`。分配失败时返回空指针，不读取源地址。若分配成功后发现源地址不可读或复制预算不足，执行会停止并释放临时分配。`kmemdup`、`kmemdup_noprof`、`kmemdup_nul` 和 `devm_kmemdup` 也遵循这条清理规则。成功的 `kvmemdup` 副本用 `kvfree` 释放。使用 `heap.linked_imports` 时请把两次调用都绑定到同一个堆。
+
+以 4 KiB 页为例，将 `heap` 设为 `{"size":4096,"fill":165,"vmalloc_size":8192}`，调用 `memory-O2.ko` 的 `guest_kvmemdup(1, 4097, 0)`。预期返回 `0x2A`，两页副本已验证并释放。
+
 ### 调整普通内核分配的大小
 
 i386、x86-64 和 arm64 上的 `ksize` 返回来宾分配器提供的容量。`kmalloc_caches` 的 96 字节槽即使占用 128 字节的底层块，也只报告 96 字节。其他普通分配按伙伴系统的块大小计算，最小 16 字节。空指针和 `ZERO_SIZE_PTR` 返回 0。
@@ -979,7 +985,7 @@ python3 scripts/prepare_linux_kernel.py --kernel "$fixtures/X64-linked-heap.elf"
 
 依赖读取填充值 165 和清零字节，主模块仍从内核读取 5 和 3。`init_status` 应为 42248（`0xA508`）。来宾堆分配和释放各两次，没有在用块。可在主模块或 `dependencies` 对应条目的 `declared_imports` 中查看 `heap_function` 和 `heap_caches`。
 
-- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kfree`、`kfree_sensitive` 和[内核虚拟页辅助函数](#分配内核虚拟页)。也支持[调整普通内核分配的大小](#调整普通内核分配的大小)和[位图分配](#分配内核位图)。还可以按实际的参数布局指定[带 NUMA 节点参数的分配接口](#选择带-numa-节点参数的分配接口)。
+- 支持的直接调用包括 `__kmalloc`、`__kmalloc_noprof`、`kmemdup`、`kmemdup_noprof`、`kmemdup_nul`、`kvmemdup`、`kfree`、`kfree_sensitive` 和[内核虚拟页辅助函数](#分配内核虚拟页)。也支持[调整普通内核分配的大小](#调整普通内核分配的大小)和[位图分配](#分配内核位图)。还可以按实际的参数布局指定[带 NUMA 节点参数的分配接口](#选择带-numa-节点参数的分配接口)。
 - 选择 `kmem_cache_alloc_trace`、`kmalloc_trace` 或 `__kmalloc_cache_noprof` 时同时选中该模块的 `kmalloc_caches` 引用。按上节填写准确的槽位。选用缓存的模块共享这张表，内核的代码和数据保持原样。
 
 ### 绑定内核并重放总线驱动注册

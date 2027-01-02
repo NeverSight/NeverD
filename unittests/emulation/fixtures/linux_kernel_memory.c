@@ -41,6 +41,45 @@ extern void *vmalloc(Word);
 extern void vfree(const void *);
 extern _Bool is_vmalloc_addr(const void *);
 
+extern void *kvmemdup(const void *, Word, unsigned);
+extern void *kmemdup(const void *, Word, unsigned);
+extern void *kmemdup_nul(const void *, Word, unsigned);
+extern void *devm_kmemdup(void *, const void *, Word, unsigned);
+
+Word guest_kvmemdup(Word mode, Word count, unsigned char *src) {
+  static unsigned char local[4097];
+  if (mode == 4)
+    return (Word)kmemdup((void *)1, 19, 0);
+  if (mode == 5)
+    return (Word)kvmemdup((void *)1, count, 0xcc0);
+  if (mode == 6)
+    return (Word)devm_kmemdup((void *)0x1000, (void *)1, 19, 0);
+  if (mode == 7)
+    return (Word)kmemdup_nul((void *)1, 19, 0);
+  if (!src) {
+    if (!count || count > sizeof(local))
+      return 1;
+    src = local;
+    src[0] = 0x23;
+    src[count / 2] = 0x69;
+    src[count - 1] = 0xfa;
+  }
+  if ((Word)kvmemdup(0, 0, 0) != 16)
+    return 2;
+  unsigned char *p =
+      kvmemdup(src, mode == 3 ? ~(Word)0 : count, mode == 2 ? 0 : 0xcc0);
+  if (mode == 2 || mode == 3)
+    return p ? 3 : 42;
+  if (!p || p == src || is_vmalloc_addr(p) != (mode == 1) || p[0] != src[0] ||
+      p[count / 2] != src[count / 2] || p[count - 1] != src[count - 1])
+    return 4;
+  p[0] ^= 1;
+  if (src[0] == p[0])
+    return 5;
+  kvfree(p);
+  return 42;
+}
+
 Word guest_kvmalloc(Word Page, Word Mode) {
   const Word Count = Page + 1;
   unsigned char *p;
