@@ -911,6 +911,16 @@ string pool. These records have no namespace. When present, each CRC
 occupies the low 32 bits of a zero-extended 64-bit slot. If the pointer
 and relative formats both match, the loader rejects the table.
 
+In some Android 4.4 and 4.9 kernels the export slots are initially zero.
+NeverD checks the [early arm64 relocation loop](https://github.com/torvalds/linux/blob/v4.9/arch/arm64/kernel/head.S)
+in `__relocate_kernel` or `__primary_switch`, its offset and size literals,
+and the link address against kallsyms. It resolves contiguous public and
+GPL tables in a temporary copy. Every pointer and 64-bit version slot needs
+one matching `R_AARCH64_RELATIVE`, including a zero CRC. A missing record,
+overlap, duplicate or conflicting on-disk value invalidates both tables.
+This query leaves the image unchanged. Kernel execution separately validates
+the other boot relocations.
+
 Some Linux 6.1 and later kernels include only text kallsyms. When the kernel version and read-only interval are known,
 the loader can recover a unique pair of sorted PREL32 tables followed by
 one CRC per record and a contiguous string pool. Both runs must agree

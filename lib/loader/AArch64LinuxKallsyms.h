@@ -403,6 +403,12 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
 /// ABI candidates shared by real routines and validated CFI jump slots.
 std::optional<AArch64LinuxRoutineABI> cfiCallbackABI(llvm::StringRef Name);
 
+/// Verify the early arm64 literal-based RELA loop against embedded symbols.
+/// PC and Length delimit the entry in file coordinates. Does not patch bytes.
+bool readLegacyBootRelocations(KernelSymbols &Symbols,
+                               llvm::ArrayRef<uint8_t> Bytes, uint64_t PC,
+                               uint64_t Length);
+
 /// Locate the embedded kallsyms layout in a linked arm64 boot Image.
 /// Returned addresses use the Image load base, including for an EFI stub.
 std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,

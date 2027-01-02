@@ -519,6 +519,143 @@ TEST(LinuxKernelExports, Arm64GlobalDefinitionNeedsBothTablesAndCode) {
   EXPECT_TRUE(linuxArm64TextDefinitions(Image, Entry).empty());
 }
 
+TEST(LinuxKernelExports, Arm64LegacyBootLiteralsRequireTheLoopAndLinkedBase) {
+  std::string B(0x400, 0);
+  nativePut(B, 0, 0x14000010, 4);
+  nativePut(B, 8, 0x80000, 8);
+  nativePut(B, 16, 0x2000, 8);
+  nativePut(B, 56, 0x644d5241, 4);
+  constexpr uint32_t Words[] = {
+      0x18000309, 0x1800030a, 0x92c007eb, 0xf2b0000b, 0xf280000b, 0x8b17016b,
+      0x8b0b0129, 0x8b0a012a, 0xeb0a013f, 0x54000102, 0xa8c1b12b, 0xf85f812d,
+      0x71100d9f, 0x54ffff61, 0x8b1701ad, 0xf837696d, 0x17fffff8};
+  for (size_t I = 0; I < std::size(Words); ++I)
+    nativePut(B, 0x80 + 4 * I, Words[I], 4);
+  constexpr auto Linked = ARMBase + 0x80000;
+  nativePut(B, 0xe0, 0x80300, 4);
+  nativePut(B, 0xe4, 48, 4);
+  nativePut(B, 0x300, Linked + 0x200, 8);
+  nativePut(B, 0x308, llvm::ELF::R_AARCH64_RELATIVE, 8);
+  nativePut(B, 0x310, Linked, 8);
+  linux_arm64::KernelSymbols Symbols;
+  Symbols.ImageBase = 0x100000;
+  Symbols.LinkText = Linked;
+  const auto Read = [&](const std::string &Data,
+                        unsigned Length = sizeof(Words)) {
+    Symbols.RelaStart.reset();
+    Symbols.RelaEnd.reset();
+    const bool Found = linux_arm64::readLegacyBootRelocations(
+        Symbols, llvm::arrayRefFromStringRef(Data), 0x80, Length);
+    EXPECT_EQ(Symbols.RelaStart.has_value(), Found);
+    EXPECT_EQ(Symbols.RelaEnd.has_value(), Found);
+    if (Found) {
+      EXPECT_EQ(Symbols.RelaStart, 0x100300u);
+      EXPECT_EQ(Symbols.RelaEnd, 0x100330u);
+    }
+    return Found;
+  };
+  EXPECT_TRUE(Read(B));
+  EXPECT_FALSE(Read(B, sizeof(Words) - 4));
+  EXPECT_FALSE(Read(B.substr(0, 0x32f)));
+  const auto Reject = [&](unsigned At, uint64_t Value, unsigned Width = 4) {
+    SCOPED_TRACE(At);
+    auto Bad = B;
+    nativePut(Bad, At, Value, Width);
+    EXPECT_FALSE(Read(Bad));
+  };
+  Reject(0x80, 0x58000309); // 64-bit load
+  Reject(0x84, 0x1800032a); // unrelated size literal
+  Reject(0x88, 0x92c007cb); // different KIMAGE_VADDR
+  Reject(0xac, 0xd503201f); // missing load of the addend
+  Reject(0xe0, 0x7fff8);
+  Reject(0xe0, 0x80301);
+  Reject(0xe4, 47);
+  Symbols.LinkText = 0;
+  EXPECT_FALSE(Read(B));
+  Symbols.RelativeBaseField = 0x200;
+  EXPECT_TRUE(Read(B));
+  Reject(0x300, Linked + 0x208, 8);
+  Reject(0x310, Linked + 8, 8);
+  Reject(0x318, Linked + 0x200, 8);
+  Symbols.ImageBase = InvalidVA - 0x310;
+  EXPECT_FALSE(Read(B));
+}
+
+TEST(LinuxKernelExports, Arm64RelocatedPairsNeedEveryValueNameAndCRC) {
+  constexpr va_t Base = 0x400000;
+  std::string B(0x400, 0);
+  nativePut(B, 0, 0x14000010, 4);
+  nativePut(B, 16, 0x2000, 8);
+  nativePut(B, 56, 0x644d5241, 4);
+  B.replace(0x230, 11, "alpha\0zeta\0", 11);
+  const auto Record = [&](unsigned I, unsigned VA, uint64_t Value) {
+    nativePut(B, 0x300 + I * 24, ARMBase + VA, 8);
+    nativePut(B, 0x308 + I * 24, llvm::ELF::R_AARCH64_RELATIVE, 8);
+    nativePut(B, 0x310 + I * 24, Value, 8);
+  };
+  // Not in address order. A prefilled slot agreeing with the RELA is valid.
+  Record(0, 0x228, 0);
+  Record(1, 0x200, ARMBase + 0x100);
+  Record(2, 0x218, ARMBase + 0x236);
+  Record(3, 0x120, ARMBase + 0x130);
+  Record(4, 0x208, ARMBase + 0x230);
+  Record(5, 0x210, ARMBase + 0x1ff8);
+  Record(6, 0x220, 0xff123456);
+  nativePut(B, 0x218, ARMBase + 0x236, 8);
+  BinaryImage Image;
+  Image.Base = Base;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Raw.assign(B.begin(), B.end());
+  auto &S = Image.addSegment("Image", Base, 0x2000);
+  S.Data.assign(B.begin(), B.end());
+  S.FileSz = S.Data.size();
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->ReadOnlyData = {Base + 0x200, Base + 0x300};
+  Meta->LinkedTextBase = ARMBase;
+  Meta->BootRelocations = {Base + 0x300, 7 * 24};
+  Meta->ExportBoundaries = {{"__start___ksymtab", Base + 0x200},
+                            {"__stop___ksymtab", Base + 0x210},
+                            {"__start___ksymtab_gpl", Base + 0x210},
+                            {"__stop___ksymtab_gpl", Base + 0x220},
+                            {"__start___kcrctab", Base + 0x220},
+                            {"__stop___kcrctab", Base + 0x228},
+                            {"__start___kcrctab_gpl", Base + 0x228},
+                            {"__stop___kcrctab_gpl", Base + 0x230}};
+  Image.AArch64LinuxKernel = Meta;
+  const auto Entries = linuxKernelExports(Image);
+  ASSERT_EQ(Entries.size(), 2u);
+  EXPECT_EQ(Entries[0].Name, "alpha");
+  EXPECT_EQ(Entries[0].Address, Base + 0x100);
+  EXPECT_EQ(Entries[0].Version, 0xff123456u);
+  EXPECT_EQ(Entries[1].Name, "zeta");
+  EXPECT_EQ(Entries[1].Address, Base + 0x1ff8);
+  EXPECT_EQ(Entries[1].Version, 0u);
+  EXPECT_TRUE(std::equal(S.Data.begin(), S.Data.end(), Image.Raw.begin()));
+  const auto Reject = [&](unsigned At, uint64_t Value) {
+    SCOPED_TRACE(At);
+    auto Bad = B;
+    nativePut(Bad, At, Value, 8);
+    S.Data.assign(Bad.begin(), Bad.end());
+    EXPECT_TRUE(linuxKernelExports(Image).empty());
+    S.Data.assign(B.begin(), B.end());
+  };
+  Reject(0x218, ARMBase + 0x230);
+  Reject(0x300, ARMBase + 0x108); // absent CRC, even when zero
+  Reject(0x308, llvm::ELF::R_AARCH64_ABS64);
+  Reject(0x310, uint64_t(1) << 32);
+  Reject(0x328, ARMBase + 0x2000);
+  Reject(0x330, ARMBase + 0x238); // no RELA for a prefilled name
+  Reject(0x348, ARMBase + 0x228); // duplicate
+  Reject(0x348, ARMBase + 0x1ff); // partial overlap
+  Reject(0x348, ARMBase + 0x20c);
+  Reject(0x368, (uint64_t(1) << 32) | llvm::ELF::R_AARCH64_RELATIVE);
+  Meta->BootRelocations.second -= 1;
+  EXPECT_TRUE(linuxKernelExports(Image).empty());
+  Meta->BootRelocations = {Base + 0x300, 0};
+  EXPECT_TRUE(linuxKernelExports(Image).empty());
+}
+
 TEST(LinuxKernelExports, Arm64AbsolutePairsUseTheLinkedTextAndBootSize) {
   // Old Android kernels store unsigned long CRC slots and omit namespaces.
   // Include a zero-filled object outside the file and a suffix in the pool.

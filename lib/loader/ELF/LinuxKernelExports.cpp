@@ -26,6 +26,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELF.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 
@@ -237,6 +238,7 @@ struct Tables {
   const Section *Names = nullptr, *Public = nullptr, *GPL = nullptr;
   const Section *PublicCRC = nullptr, *GPLCRC = nullptr, *Text = nullptr;
   std::optional<va_t> FlatLinkBase;
+  std::pair<va_t, uint64_t> FlatRelocations{};
 
   bool fromELF(const BinaryImage &Image) {
     for (const auto &S : Image.Sections) {
@@ -290,13 +292,84 @@ struct Tables {
     S.Size = S.FileSz = End - Last;
     Names = &S;
     FlatLinkBase = Meta.LinkedTextBase;
+    FlatRelocations = Meta.BootRelocations;
     return true;
+  }
+
+  // Before PREL32, relocatable arm64 Images could contain *zeroes* in
+  // every export and version slot. The linker need not sort the RELAs.
+  // Materialize only the confirmed table bytes, in one pass, without
+  // modifying the Image or making an index of all the kernel's pointers.
+  bool relocatePairs(const BinaryImage &Image, const ExportLayout &Layout,
+                     std::vector<uint8_t> &Values) const {
+    const auto [Table, Bytes] = FlatRelocations;
+    constexpr size_t RelaBytes = 24;
+    if (!Public || !GPL || Public->VA < Image.Base || Public->VA % 8 ||
+        Table % 8 || Table < Names->VA + Names->Size || Bytes % RelaBytes ||
+        Bytes / RelaBytes > limits::loader::kMaxLinuxKernelSymbols ||
+        Table > InvalidVA - Bytes || Image.hasBytePatchIn(Table, Bytes))
+      return false;
+    const va_t Start = Public->VA;
+    auto Next = Start;
+    for (const auto *S : {Public, GPL}) {
+      if (S->VA != Next || S->Size % 16)
+        return false;
+      Next += S->Size;
+    }
+    if (Next == Start ||
+        (Next - Start) / 16 > limits::loader::kMaxLinuxKernelSymbols)
+      return false;
+    const bool Versions =
+        (PublicCRC && PublicCRC->Size) || (GPLCRC && GPLCRC->Size);
+    for (const auto &[Exports, CRC] :
+         {std::pair{Public, PublicCRC}, std::pair{GPL, GPLCRC}}) {
+      if (!CRC) {
+        if (Versions)
+          return false;
+        continue;
+      }
+      if (CRC->VA != Next || (Versions && CRC->Size != Exports->Size / 2))
+        return false;
+      Next += CRC->Size;
+    }
+    if (Next != Names->VA || Next - Image.Base > Layout.ImageSize ||
+        Image.hasBytePatchIn(Start, Next - Start))
+      return false;
+    const auto *Records = Image.readVA(Table, Bytes);
+    const auto *Slots = Image.readVA(Start, Next - Start);
+    if (!Records || !Slots)
+      return false;
+    const va_t First = Layout.LinkedText + (Start - Image.Base);
+    const va_t Last = Layout.LinkedText + (Next - Image.Base);
+    Values.assign(Next - Start, 0xff);
+    size_t Remaining = Values.size() / 8;
+    for (uint64_t I = 0; I < Bytes; I += RelaBytes) {
+      const va_t Field = readLE<uint64_t>(Records + I);
+      if (Field >= Last || (Field < First && First - Field >= 8))
+        continue;
+      if (Field < First || (Field - First) % 8 || Field % 8 ||
+          readLE<uint64_t>(Records + I + 8) != llvm::ELF::R_AARCH64_RELATIVE)
+        return false;
+      const auto Index = Field - First;
+      const auto Value = readLE<uint64_t>(Records + I + 16);
+      const auto Prior = readLE<uint64_t>(Slots + Index);
+      auto *Dest = Values.data() + Index;
+      if (Value == InvalidVA || (Prior && Prior != Value) ||
+          readLE<uint64_t>(Dest) != InvalidVA)
+        return false;
+      llvm::support::endian::write64le(Dest, Value);
+      --Remaining;
+    }
+    return Remaining == 0;
   }
 
   std::vector<LinuxKernelExport>
   read(const BinaryImage &Image, bool TextOnly,
        LinuxExportReader Resolve = nullptr) const {
+    std::vector<uint8_t> Values;
     auto Region = [&](const Section &S) -> LinuxExportRegion {
+      if (!Values.empty() && &S != Names)
+        return {S.VA, llvm::ArrayRef(Values).slice(S.VA - Public->VA, S.Size)};
       if (Resolve)
         return Resolve(S);
       if (const auto *Data = Image.readVA(S.VA, S.Size))
@@ -331,6 +404,9 @@ struct Tables {
         Other = ExportLayout{ExportLayout::Arm64Pointers, *FlatLinkBase, Size};
     }
     if (Other) {
+      if (!Relative && Other->Kind == ExportLayout::Arm64Pointers &&
+          FlatRelocations.second && !relocatePairs(Image, *Other, Values))
+        return {};
       std::vector<LinuxKernelExport> Absolute;
       if (Read(*Other, Absolute) == Relative)
         return {};
